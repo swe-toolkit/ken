@@ -1101,7 +1101,7 @@ impl StaticTransitionPlan<'_> {
     /// Declaration and CapturingClosure scopes, in identity order. This is the
     /// only enumerator of replacements; every re-issuing family and the owner
     /// validator read it, and nothing else.
-    pub(in crate::cranelift_backend) fn closure_argument_replacements(
+    pub(in crate::cranelift_backend::planning) fn closure_argument_replacements(
         &self,
         owner: PredeclaredFunctionId,
     ) -> Vec<ClosureArgumentSpecializationId> {
@@ -1678,7 +1678,7 @@ impl StaticTransitionPlan<'_> {
     /// original owner `O`, and `closure_argument_static_index(S, p)` names a
     /// static argument. Static-ness is read from the specialization record,
     /// never from whether a W ordinal exists.
-    pub(in crate::cranelift_backend) fn static_slot_specialization(
+    pub(in crate::cranelift_backend::planning) fn static_slot_specialization(
         &self,
         emission: ContinuationEmissionOwner,
         coordinate: super::continuations::ContinuationSourceCoordinate,
@@ -1991,7 +1991,7 @@ impl StaticTransitionPlan<'_> {
     /// The workers a call of a static formal can reach: that formal's argument
     /// worker in every specialization of its declaration. `None` when the
     /// callee is not a static formal.
-    pub(in crate::cranelift_backend) fn static_formal_call_targets(
+    pub(in crate::cranelift_backend::planning) fn static_formal_call_targets(
         &self,
         callee: StaticOriginId,
     ) -> Result<Option<BTreeSet<PredeclaredFunctionId>>, CraneliftBackendError> {
@@ -2016,7 +2016,7 @@ impl StaticTransitionPlan<'_> {
     /// The workers a curried call `p a… b…` reaches when `callee` is the
     /// inner application `p a…` of a static formal whose argument body is a
     /// lexical closure: that inner closure's worker in every specialization.
-    pub(in crate::cranelift_backend) fn static_formal_curried_call_targets(
+    pub(in crate::cranelift_backend::planning) fn static_formal_curried_call_targets(
         &self,
         callee: StaticOriginId,
     ) -> Result<Option<BTreeSet<PredeclaredFunctionId>>, CraneliftBackendError> {

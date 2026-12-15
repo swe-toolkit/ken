@@ -3735,6 +3735,13 @@ struct Lowering<'a> {
     /// Physical owner of the Function currently emitted. Unlike the ambient
     /// record authority above, it survives nested effect/consumer rebindings.
     emitting_function_owner: Option<ContinuationEmissionOwner>,
+    /// CAPACITY step 7, item 3: the raw source function whose body the
+    /// Function now emitted lowers, from the semantic plane
+    /// (`StaticTransitionPlan::body_raw_owner`). Body provenance, never
+    /// instance identity. Installed with physical placement by
+    /// `AmbientBodyAuthority::bind_body`; source-iterated raw-owner plan
+    /// records are compared against it and refuse on mismatch.
+    body_raw_owner: Option<PredeclaredFunctionId>,
     /// **`RT-DECL-CLOSURE-PORT` `D7`** — the exact declared function whose body
     /// is being emitted, which scopes this body's allocation EVENTS.
     ///

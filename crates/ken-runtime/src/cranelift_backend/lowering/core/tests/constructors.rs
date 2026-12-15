@@ -351,6 +351,7 @@ fn run_dynamic_constructor_dispatch_fixture(
         defining_unit: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
+        body_raw_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
         aggregate_allocations: None,
@@ -2423,6 +2424,7 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
         defining_unit: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
+        body_raw_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
         aggregate_allocations: None,
@@ -2572,7 +2574,7 @@ fn c1_d3_producer_screens_admissibility_before_it_touches_the_carrier() {
     // step, so neither arm may be decided by a missing-producer refusal that is
     // an artifact of the rig.
     let wrap_occurrence = plan
-        .source_aggregate_occurrence(construct_origin, PlannedAggregateShape::Constructor)
+        .source_aggregate_occurrence_in_body(None, construct_origin, PlannedAggregateShape::Constructor)
         .expect("the planned `Construct` has an ownership record at its own origin");
     let closure_body = inert_test_static_origin();
     let mut compiler = bare_carrier_test_lowering(&seed_env, plan);
@@ -3282,7 +3284,7 @@ fn assert_carried_deadline_outer_tag(operation: ken_host::HostOpV1, slot_index: 
     let valid_origin = plan.child_static_origin(root, 0).unwrap();
     let effect_origin = plan.child_static_origin(root, 1).unwrap();
     let slot = EffectSeatSlot::Argument(slot_index);
-    let seat = plan.host_effect_seat(effect_origin, slot).unwrap();
+    let seat = plan.host_effect_seat(None, effect_origin, slot).unwrap();
     let tag = |origin| plan.constructor_symbol_identity(origin).unwrap().tag_abi_word().unwrap();
     let expected_tag = tag(valid_origin);
     let other_tag = tag(seat.child_origin);
@@ -4316,11 +4318,11 @@ fn c2_ac4_runtime_host_result_selects_a_separately_generated_nested_payload() {
     // from the plan at the aggregate's OWN origin and passed in, never minted
     // here and never inherited from whatever coordinate the transfer uses.
     let nested_read_some_occurrence = plan
-        .source_aggregate_occurrence(nested_read_some_origin, PlannedAggregateShape::Constructor)
+        .source_aggregate_occurrence_in_body(None, nested_read_some_origin, PlannedAggregateShape::Constructor)
         .expect("a planned `Construct` has an ownership record at its own origin");
     // `D3` move 2 — same shape, at the ordinary producer's own origin.
     let ordinary_result_occurrence = plan
-        .source_aggregate_occurrence(ordinary_producer_origin, PlannedAggregateShape::Constructor)
+        .source_aggregate_occurrence_in_body(None, ordinary_producer_origin, PlannedAggregateShape::Constructor)
         .expect("a planned `Construct` has an ownership record at its own origin");
     // `D3` move 4 — stop 1. The edge emits ONE body and production binds both
     // ambient facts for that body's lifetime (`AmbientBodyAuthority::bind`,
@@ -4845,7 +4847,7 @@ fn host_result_transfer_materializes_only_the_runtime_selected_payload() {
     };
     let (plan, origin) = planned_root_occurrence(&source);
     let occurrence = plan
-        .source_aggregate_occurrence(origin, PlannedAggregateShape::Constructor)
+        .source_aggregate_occurrence_in_body(None, origin, PlannedAggregateShape::Constructor)
         .expect("the hostile alternative has a planner-issued allocation record");
     let identity = plan
         .constructor_symbol_identity(origin)
@@ -4994,7 +4996,7 @@ fn ac_c7_lowered_ctor(
         constructor: format!("ctor:fixture::C1::{name}"),
         synthesized_identity: None,
         occurrence: Some(
-            plan.source_aggregate_occurrence(origin, PlannedAggregateShape::Constructor)
+            plan.source_aggregate_occurrence_in_body(None, origin, PlannedAggregateShape::Constructor)
                 .expect("a planned `Construct` has an ownership record at its own origin"),
         ),
         args: Vec::new(),
@@ -5086,7 +5088,7 @@ fn ac_c7_project_edge(fields: [(&str, &str); 2], project: &str) -> (i64, u64, u6
     // is a fail-closed absence, not a licence to fall back to the transfer
     // coordinate.
     let record_occurrence = plan
-        .source_aggregate_occurrence(record_origin, PlannedAggregateShape::Record)
+        .source_aggregate_occurrence_in_body(None, record_origin, PlannedAggregateShape::Record)
         .expect("the planned record has an ownership record at its own origin");
     let seed_env = NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
     let (_module, code) = ac_c7_compile_edge(&seed_env, plan, move |compiler, builder| {
@@ -5227,7 +5229,7 @@ fn ac_c7_lowered_wrap(
         constructor: format!("ctor:fixture::C1::{outer}"),
         synthesized_identity: None,
         occurrence: Some(
-            plan.source_aggregate_occurrence(origin, PlannedAggregateShape::Constructor)
+            plan.source_aggregate_occurrence_in_body(None, origin, PlannedAggregateShape::Constructor)
                 .expect("the planned wrapper has an ownership record at its own origin"),
         ),
         args: vec![ConstructorField::specialized(ac_c7_lowered_ctor(
@@ -6061,7 +6063,7 @@ fn ac_c4_lowered_wrap2(
         constructor: format!("ctor:fixture::C1::{outer}"),
         synthesized_identity: None,
         occurrence: Some(
-            plan.source_aggregate_occurrence(origin, PlannedAggregateShape::Constructor)
+            plan.source_aggregate_occurrence_in_body(None, origin, PlannedAggregateShape::Constructor)
                 .expect("the planned wrapper has an ownership record at its own origin"),
         ),
         args: vec![
@@ -6509,7 +6511,7 @@ fn c1_d3_ac_c4_the_recursor_capsule_is_refused_before_its_residual_is_read() {
     // producer occurrence, so the refusal each one earns is the one the row is
     // about rather than a rig artifact.
     let wrap_occurrence = plan
-        .source_aggregate_occurrence(construct_origin, PlannedAggregateShape::Constructor)
+        .source_aggregate_occurrence_in_body(None, construct_origin, PlannedAggregateShape::Constructor)
         .expect("the planned `Construct` has an ownership record at its own origin");
     let mut compiler = bare_carrier_test_lowering(&seed_env, plan);
 

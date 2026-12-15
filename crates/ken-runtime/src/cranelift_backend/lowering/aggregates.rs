@@ -1546,7 +1546,7 @@ impl<'a> Lowering<'a> {
                 }
                 let expected = self
                     .static_transition_plan
-                    .source_aggregate_occurrence(child_origin, child_shape)?;
+                    .source_aggregate_occurrence_in_body(self.body_raw_owner, child_origin, child_shape)?;
                 // ⭐ The child must carry the occurrence the planner planned AT
                 // THAT POSITION -- not merely some record of the same shape, and
                 // not the same producer's record reached from elsewhere in the
@@ -2368,7 +2368,7 @@ impl<'a> Lowering<'a> {
                 // producer, which for those is the rig that built them.
                 None => self
                     .static_transition_plan
-                    .source_aggregate_occurrence(origin, shape)?,
+                    .source_aggregate_occurrence_in_body(self.body_raw_owner, origin, shape)?,
             };
             Ok((occurrence, class))
         }
@@ -6287,7 +6287,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         // unusable: the plan can answer at exactly this origin, and the template
         // is refused anyway because it does not carry the answer itself.
         let wrap_occurrence = plan
-            .source_aggregate_occurrence(construct_origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_in_body(None, construct_origin, PlannedAggregateShape::Constructor)
             .expect("the planned `Construct` has an ownership record at its own origin");
         let mut compiler = bare_carrier_test_lowering(&seed_env, plan);
 
@@ -6690,7 +6690,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, construct_origin) = planned_root_occurrence(&construct);
         let wrap_occurrence = plan
-            .source_aggregate_occurrence(construct_origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_in_body(None, construct_origin, PlannedAggregateShape::Constructor)
             .expect("the planned `Construct` has an ownership record at its own origin");
         let wrap_identity = plan
             .constructor_symbol_identity(construct_origin)
@@ -6863,7 +6863,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, construct_origin) = planned_root_occurrence(&fixture);
         let wrap_occurrence = plan
-            .source_aggregate_occurrence(construct_origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_in_body(None, construct_origin, PlannedAggregateShape::Constructor)
             .expect("the planned `Construct` has an ownership record at its own origin");
         assert_eq!(
             plan.aggregate_record_view(wrap_occurrence)
@@ -6952,7 +6952,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, origin) = planned_root_occurrence(&fixture);
         let occurrence = plan
-            .source_aggregate_occurrence(origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_in_body(None, origin, PlannedAggregateShape::Constructor)
             .expect("source Construct has an ownership record");
         let owners = plan.aggregate_record_view(occurrence).unwrap().children()[0]
             .owners
@@ -7032,7 +7032,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, origin) = planned_root_occurrence(&fixture);
         let occurrence = plan
-            .source_aggregate_occurrence(origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_in_body(None, origin, PlannedAggregateShape::Constructor)
             .expect("source Construct has an ownership record");
         let record = plan.aggregate_record_view(occurrence).unwrap();
         let [left, right] = record.children() else {
@@ -7192,6 +7192,8 @@ pub(in crate::cranelift_backend) struct PendingTransferHelper {
     pub(in crate::cranelift_backend) seat: StaticOriginId,
     pub(in crate::cranelift_backend) owner: ContinuationEmissionOwner,
     pub(in crate::cranelift_backend) unit: PredeclaredFunctionId,
+    /// CAPACITY step 7, item 3: the requesting body's raw owner.
+    pub(in crate::cranelift_backend) body_raw_owner: PredeclaredFunctionId,
     pub(in crate::cranelift_backend) signature: cranelift_codegen::ir::Signature,
     pub(in crate::cranelift_backend) placeholder: u32,
     name: cranelift_codegen::ir::UserExternalNameRef,
@@ -7537,7 +7539,8 @@ impl<'a> Lowering<'a> {
                 return Ok(None);
             };
             // The helper is keyed on, and emitted under, this body's own owner.
-            let (Some(owner), Some(unit)) = (self.defining_emission_owner, self.defining_unit) else {
+            let (Some(owner), Some(unit), Some(body_raw_owner)) =
+                (self.defining_emission_owner, self.defining_unit, self.body_raw_owner) else {
                 return Ok(None);
             };
             let mut signature_key = String::new();
@@ -7598,6 +7601,7 @@ impl<'a> Lowering<'a> {
                         seat: origin,
                         owner,
                         unit,
+                        body_raw_owner,
                         signature,
                         placeholder,
                         name,
@@ -7794,7 +7798,8 @@ impl<'a> Lowering<'a> {
                 decline(self, builder, "services");
                 return Ok(None);
             };
-            let (Some(owner), Some(unit)) = (self.defining_emission_owner, self.defining_unit) else {
+            let (Some(owner), Some(unit), Some(body_raw_owner)) =
+                (self.defining_emission_owner, self.defining_unit, self.body_raw_owner) else {
                 decline(self, builder, "owner/unit");
                 return Ok(None);
             };
@@ -7846,6 +7851,7 @@ impl<'a> Lowering<'a> {
                         seat: disposition.parent,
                         owner,
                         unit,
+                        body_raw_owner,
                         signature,
                         placeholder,
                         name,

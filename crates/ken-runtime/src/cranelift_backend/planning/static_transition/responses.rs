@@ -4855,7 +4855,7 @@ impl StaticTransitionPlan<'_> {
         self.static_response_feasibility_ledger_filtered(None)
     }
 
-    pub(in crate::cranelift_backend) fn is_static_response_effect(
+    pub(in crate::cranelift_backend::planning) fn is_static_response_effect(
         &self,
         effect_origin: StaticOriginId,
     ) -> bool {
@@ -4864,7 +4864,7 @@ impl StaticTransitionPlan<'_> {
             .any(|row| row.effect_origin() == effect_origin)
     }
 
-    pub(in crate::cranelift_backend) fn is_static_response_operation_root(
+    pub(in crate::cranelift_backend::planning) fn is_static_response_operation_root(
         &self,
         origin: StaticOriginId,
     ) -> bool {
@@ -4896,15 +4896,18 @@ impl StaticTransitionPlan<'_> {
     /// population does, `None` when the origin is not a response operation root.
     /// Consumed by the lowering production site as a TOTAL match (§7): adding a
     /// `ResponseDisposition` variant reddens the build there.
+    ///
+    /// CAPACITY step 7, item 3: the per-instance view. A specialized row is
+    /// selected only at its `base_owner`; see
+    /// [`Self::specialized_response_rows_at`].
     pub(in crate::cranelift_backend) fn response_disposition_at_operation_root(
         &self,
         origin: StaticOriginId,
-    ) -> Option<ResponseDisposition> {
-        if self
-            .static_response_continuations
-            .iter()
-            .any(|row| row.operation_root_origin == origin)
-        {
+        placement: Option<ContinuationEmissionOwner>,
+    ) -> Result<Option<ResponseDisposition>, CraneliftBackendError> {
+        Ok(if self.specialized_response_rows_at(
+            "operation root", origin, |row| row.operation_root_origin == origin, placement,
+        )? {
             Some(ResponseDisposition::Specialized)
         } else if self
             .static_response_deferred
@@ -4914,7 +4917,37 @@ impl StaticTransitionPlan<'_> {
             Some(ResponseDisposition::Deferred)
         } else {
             None
+        })
+    }
+
+    /// CAPACITY step 7, items 3 and 5: the per-instance view of
+    /// `static_response_continuations` at one source key. Rows are written per
+    /// emission owner (`base_owner`), so the table is multi-valued per key;
+    /// the view selects rows whose `base_owner` is the lowering placement.
+    /// Rows at the key with none at the placement refuse: an existential
+    /// over every instance's rows would let one instance read another's
+    /// specialization. Deferred rows carry no instance field and pass through.
+    fn specialized_response_rows_at(
+        &self,
+        key_kind: &str,
+        key: StaticOriginId,
+        matches: impl Fn(&StaticResponseContinuation) -> bool,
+        placement: Option<ContinuationEmissionOwner>,
+    ) -> Result<bool, CraneliftBackendError> {
+        let owners = self.static_response_continuations.iter()
+            .filter(|row| matches(row))
+            .map(|row| row.base_owner)
+            .collect::<BTreeSet<_>>();
+        if owners.is_empty() {
+            return Ok(false);
         }
+        if placement.is_some_and(|placement| owners.contains(&placement)) {
+            return Ok(true);
+        }
+        Err(planner_error(format!(
+            "CAPACITY item 5 stop: static_response_continuations at {key_kind} {key:?} has rows at \
+             base owners {owners:?}, none at the lowering placement {placement:?}"
+        )))
     }
 
     /// Only the marked plane can mint `BracketOwned`; no Phase-B classifier
@@ -5296,7 +5329,7 @@ impl StaticTransitionPlan<'_> {
     /// body is contained by every other candidate K body. That fallback handler
     /// must also contain a unit-less P1. Selection is by structural ownership,
     /// never by specialization ordinal, origin proximity, or runtime state.
-    pub(in crate::cranelift_backend) fn deferred_response_handler_owner(
+    pub(in crate::cranelift_backend::planning) fn deferred_response_handler_owner(
         &self,
         row: &DeferredResponseRow,
     ) -> Result<Option<ContinuationEmissionOwner>, CraneliftBackendError> {
@@ -5706,9 +5739,9 @@ impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn specialized_response_at_vis(
         &self,
         vis_origin: StaticOriginId,
-    ) -> bool {
-        self.static_response_continuations.iter()
-            .any(|row| row.vis_origin == vis_origin)
+        placement: Option<ContinuationEmissionOwner>,
+    ) -> Result<bool, CraneliftBackendError> {
+        self.specialized_response_rows_at("vis", vis_origin, |row| row.vis_origin == vis_origin, placement)
     }
 
     /// The classify verdict for a response `Vis` keyed by its host-effect origin
@@ -5717,12 +5750,11 @@ impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn response_disposition_at_effect(
         &self,
         effect_origin: StaticOriginId,
-    ) -> Option<ResponseDisposition> {
-        if self
-            .static_response_continuations
-            .iter()
-            .any(|row| row.effect_origin() == effect_origin)
-        {
+        placement: Option<ContinuationEmissionOwner>,
+    ) -> Result<Option<ResponseDisposition>, CraneliftBackendError> {
+        Ok(if self.specialized_response_rows_at(
+            "effect", effect_origin, |row| row.effect_origin() == effect_origin, placement,
+        )? {
             Some(ResponseDisposition::Specialized)
         } else if self
             .static_response_deferred
@@ -5732,7 +5764,7 @@ impl StaticTransitionPlan<'_> {
             Some(ResponseDisposition::Deferred)
         } else {
             None
-        }
+        })
     }
 
     /// Return the exact installed rows and all response demands that can be
@@ -6017,7 +6049,7 @@ impl StaticTransitionPlan<'_> {
         Ok(Some(row.k_ret_identity()))
     }
 
-    pub(in crate::cranelift_backend) fn checked_ih_static_response_return_boundary(
+    pub(in crate::cranelift_backend::planning) fn checked_ih_static_response_return_boundary(
         &self,
         selected_caller: &ContinuationCallIdentity,
     ) -> Result<Option<Vec<CheckedIhStaticResponseReturnBoundary>>, CraneliftBackendError> {

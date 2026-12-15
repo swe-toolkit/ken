@@ -4499,7 +4499,7 @@ eliminated_origin: static_origin,
     ) -> Result<bool, CraneliftBackendError> {
         let status = self
             .static_transition_plan
-            .case_emission_status(static_origin, index)?
+            .case_emission_status(self.body_raw_owner, static_origin, index)?
             .ok_or_else(|| {
                 unsupported(LoweringCause::PlannerInvariant,
                     "Match",
@@ -5139,7 +5139,7 @@ eliminated_origin: static_origin,
             for position in 0..cases[index].binders {
                 let child = self.emit_carrier_field(builder, scrutinee, position)?;
                 let expected = self.static_transition_plan
-                    .recursive_residual_binder_affected(constructor_identity, position);
+                    .recursive_residual_binder_affected(constructor_identity, position)?;
                 #[cfg(feature = "px8-ds-test-support")]
                 let before = recursive_residual_class_calls(builder.func, self.carrier_refs()?.class);
                 #[cfg(feature = "px8-ds-test-support")]
@@ -7266,7 +7266,7 @@ impl<'a> Lowering<'a> {
             ),
             // `D7` -- the allocation lane is the second fact resolved
             // at the producer and carried with the template.
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
                 static_origin,
                 PlannedAggregateShape::Constructor,
             )?),

@@ -7356,6 +7356,88 @@ impl StaticTransitionPlan<'_> {
         Ok(EffectiveInstance::CapturingWorker { capturing, function: self.closure_argument_function(capturing)? })
     }
 
+    /// The raw source function whose body contains `body_root`: the owner a
+    /// source-iterated plan record names. Body provenance, never instance
+    /// identity (CAPACITY step 7, item 3).
+    pub(in crate::cranelift_backend) fn body_raw_owner(
+        &self, body_root: StaticOriginId,
+    ) -> Result<PredeclaredFunctionId, CraneliftBackendError> {
+        self.semantic.function_owner(body_root)?
+            .ok_or_else(|| planner_error("a lowered body has no function owner"))
+    }
+
+    /// CAPACITY step 7, item 3: the emission-plane cross-check of
+    /// [`Self::body_raw_owner`]. The two planes are independent: the semantic
+    /// owner of the body root, against a generated context's `raw_owner`, a
+    /// capturing worker's or closure-argument unit's `original_owner`, and the
+    /// unit function otherwise. Every source present must agree; a
+    /// disagreement is the ruling's stop, never resolved by choosing a side.
+    pub(in crate::cranelift_backend) fn check_body_raw_owner(
+        &self,
+        authority: PredeclaredFunctionId,
+        owner: ContinuationEmissionOwner,
+        function: PredeclaredFunctionId,
+        context_raw_owner: Option<PredeclaredFunctionId>,
+    ) -> Result<(), CraneliftBackendError> {
+        let mut sources = Vec::new();
+        if let Some(raw) = context_raw_owner {
+            sources.push(("context raw_owner", raw));
+        }
+        if let EffectiveInstance::CapturingWorker { capturing, .. } = self.effective_instance(owner, function)? {
+            sources.push(("capturing worker original_owner",
+                self.closure_argument_specialization(capturing)?.original_owner));
+        }
+        let ca_unit = self.abi.closure_argument_descriptors.iter()
+            .find(|descriptor| descriptor.function == function)
+            .and_then(|descriptor| match descriptor.definition {
+                AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => Some(specialization),
+                _ => None,
+            });
+        match (ca_unit, context_raw_owner) {
+            (Some(specialization), _) => sources.push(("closure-argument unit original_owner",
+                self.closure_argument_specialization(specialization)?.original_owner)),
+            (None, None) => sources.push(("unit function", function)),
+            (None, Some(_)) => {}
+        }
+        for (source, raw) in sources {
+            if raw != authority {
+                return Err(planner_error(format!(
+                    "CAPACITY item 3 stop: body raw owner {authority:?} (semantic) disagrees with {source} {raw:?} for owner {owner:?}, function {function:?}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// CAPACITY step 7, item 3(a): a source-iterated, single-valued plan record
+    /// names a raw owner as provenance. Every lowering read compares it with
+    /// the body raw owner of the Function being lowered and refuses a
+    /// mismatch; it never selects. `body_raw_owner` is `None` only outside
+    /// every bound body, which production lowering refuses; unit-test
+    /// harnesses that build a bare `Lowering` bind no body.
+    pub(in crate::cranelift_backend) fn check_raw_owner_record(
+        table: &str,
+        key: impl std::fmt::Debug,
+        record_owner: Option<PredeclaredFunctionId>,
+        body_raw_owner: Option<PredeclaredFunctionId>,
+    ) -> Result<(), CraneliftBackendError> {
+        let Some(body) = body_raw_owner else {
+            if cfg!(test) {
+                return Ok(());
+            }
+            return Err(planner_error(format!(
+                "CAPACITY item 3: a {table} record at {key:?} is read outside any lowered body"
+            )));
+        };
+        if record_owner != Some(body) {
+            return Err(planner_error(format!(
+                "CAPACITY item 3 stop: the {table} record at {key:?} names raw owner {record_owner:?}, \
+                 but the body being lowered is {body:?}"
+            )));
+        }
+        Ok(())
+    }
+
     /// The ABI header of [`Self::effective_instance`].
     pub(in crate::cranelift_backend) fn effective_abi_header(
         &self,

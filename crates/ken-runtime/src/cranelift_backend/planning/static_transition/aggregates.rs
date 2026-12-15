@@ -6939,7 +6939,7 @@ fn checked_ih_escape_subtree_contains(
             RuntimeExpr::Match { cases, .. } => {
                 pending.push(plan.semantic.child_origin(origin, 0)?);
                 for ordinal in 0..cases.len() {
-                    match plan.case_emission_status(origin, ordinal)? {
+                    match plan.planned_case_emission(origin, ordinal)?.map(|record| record.status) {
                         Some(super::CaseEmissionStatus::Reachable) => pending
                             .push(plan.semantic.child_origin(origin, 1 + ordinal)?),
                         Some(super::CaseEmissionStatus::Eliminated) => {}
@@ -11848,7 +11848,25 @@ impl<'src> StaticTransitionPlan<'src> {
     ///
     /// Absence is a loud failure for the same reason the lane's absence is: an
     /// occurrence the planner never interned is one whose meet was never taken.
-    pub(in crate::cranelift_backend) fn source_aggregate_occurrence(
+    /// CAPACITY step 7, item 3(a): the lowering read of a Source record. The
+    /// record's raw owner is provenance; it is compared with the body raw
+    /// owner of the Function being lowered. Synthesized records are keyed on
+    /// their emission owner ([`Self::synthesized_aggregate_occurrence`]).
+    pub(in crate::cranelift_backend) fn source_aggregate_occurrence_in_body(
+        &self,
+        body_raw_owner: Option<PredeclaredFunctionId>,
+        origin: StaticOriginId,
+        shape: PlannedAggregateShape,
+    ) -> Result<AggregateOccurrenceId, CraneliftBackendError> {
+        let id = self.source_aggregate_occurrence(origin, shape)?;
+        let record = self.aggregate_ownership.get(id.0 as usize).ok_or_else(|| {
+            planner_error("aggregate occurrence identity is outside this plan's population")
+        })?;
+        Self::check_raw_owner_record("aggregate_ownership", origin, record.owner, body_raw_owner)?;
+        Ok(id)
+    }
+
+    pub(in crate::cranelift_backend::planning) fn source_aggregate_occurrence(
         &self,
         origin: StaticOriginId,
         shape: PlannedAggregateShape,
@@ -12782,7 +12800,7 @@ impl<'src> StaticTransitionPlan<'src> {
         Ok(first)
     }
 
-    pub(in crate::cranelift_backend) fn recursive_residual_for_store(
+    pub(in crate::cranelift_backend::planning) fn recursive_residual_for_store(
         &self,
         owner: ContinuationEmissionOwner,
         parent: StaticOriginId,
@@ -12833,23 +12851,47 @@ impl<'src> StaticTransitionPlan<'src> {
         Ok(Some(first))
     }
 
+    /// CAPACITY step 7, item 5: `recursive_residual_dispositions` is written
+    /// per continuation context (owner, context, specialization), so it is
+    /// multi-valued at a source key, and these two readers have no instance
+    /// of their own to select by: the worker-body reader runs in the lexical
+    /// body, the binder reader at an eliminator that may sit in another
+    /// function. The view therefore admits only a key at which every
+    /// instance's record agrees on `wrapped()`; an instance-dependent answer
+    /// refuses rather than letting one instance read another's.
+    fn recursive_residual_uniform_wrapped(
+        &self,
+        key: impl std::fmt::Debug,
+        matches: impl Fn(&RecursiveResidualDisposition) -> bool,
+    ) -> Result<bool, CraneliftBackendError> {
+        let verdicts = self.recursive_residual_dispositions.iter()
+            .filter(|entry| matches(entry))
+            .map(|entry| (entry.wrapped(), entry.owner))
+            .collect::<Vec<_>>();
+        let wrapped = verdicts.iter().any(|(wrapped, _)| *wrapped);
+        if wrapped && verdicts.iter().any(|(wrapped, _)| !*wrapped) {
+            return Err(planner_error(format!(
+                "CAPACITY item 5 stop: recursive_residual_dispositions at {key:?} differ per instance: {verdicts:?}"
+            )));
+        }
+        Ok(wrapped)
+    }
+
     pub(in crate::cranelift_backend) fn recursive_residual_for_worker_body(
         &self,
         worker_body: StaticOriginId,
-    ) -> bool {
-        self.recursive_residual_dispositions.iter().any(|entry| {
-            entry.wrapped() && entry.worker_body_origin == worker_body
-        })
+    ) -> Result<bool, CraneliftBackendError> {
+        self.recursive_residual_uniform_wrapped(("worker body", worker_body),
+            |entry| entry.worker_body_origin == worker_body)
     }
 
     pub(in crate::cranelift_backend) fn recursive_residual_binder_affected(
         &self,
         constructor: super::ConstructorIdentity,
         position: usize,
-    ) -> bool {
-        self.recursive_residual_dispositions.iter().any(|entry| {
-            entry.wrapped() && entry.constructor == constructor && entry.position as usize == position
-        })
+    ) -> Result<bool, CraneliftBackendError> {
+        self.recursive_residual_uniform_wrapped(("binder", &constructor, position),
+            |entry| entry.constructor == constructor && entry.position as usize == position)
     }
 
     pub(in crate::cranelift_backend) fn aggregate_record_view(
