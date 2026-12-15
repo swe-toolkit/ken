@@ -815,7 +815,8 @@ pub(super) fn apply_static_worker_member_mutation(plan: &mut StaticTransitionPla
         StaticWorkerMemberMutation::MisdeclareMemberContract => {
             for descriptor in &mut plan.abi.descriptors {
                 if defines_member(&descriptor.definition) {
-                    descriptor.header.parameters = descriptor.header.parameters.wrapping_add(1);
+                    // Raw by design: a test mutation of the descriptor, not emitted under any owner.
+                    descriptor.raw_header.raw_mut().parameters = descriptor.raw_header.raw().parameters.wrapping_add(1);
                 }
             }
         }
@@ -957,13 +958,14 @@ pub(super) fn validate_static_worker_member_population(
                 member
             }
         };
-        if member.header.parameters != worker.declared_arity {
+        // Raw by design: validation of an interned key against the member its capturing_worker selects, not emitted under any owner.
+        if member.raw_header.raw().parameters != worker.declared_arity {
             return Err(planner_error(
                 "a planned static-worker member declares a different parameter count than the \
                  specialization interned against it",
             ));
         }
-        if member.header.captures as usize != worker.captures.len() {
+        if member.raw_header.raw().captures as usize != worker.captures.len() {
             return Err(planner_error(
                 "a planned static-worker member declares a different capture count than the \
                  specialization interned against it",
@@ -6630,7 +6632,8 @@ mod tests {
             .into_iter()
             .filter_map(|unit| match unit.definition() {
                 AbiUnitDefinition::SchedulingEntry { ingress } => {
-                    Some((ingress, unit.header().parameters))
+                    // Raw by design: a test reading the declared descriptor, not emitted under any owner.
+                    Some((ingress, unit.raw_header().raw().parameters))
                 }
                 AbiUnitDefinition::ClosureBody { .. }
                 | AbiUnitDefinition::CallableDeclaration { .. }
@@ -6699,7 +6702,7 @@ mod tests {
                 // its captures silently dropped from the measured population.
                 AbiUnitDefinition::ClosureBody { .. }
                 | AbiUnitDefinition::CallableDeclaration { .. } => {
-                    Some(unit.header().captures)
+                    Some(unit.raw_header().raw().captures)
                 }
                 AbiUnitDefinition::SchedulingEntry { .. }
                 | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
@@ -6732,7 +6735,7 @@ mod tests {
                 // its captures silently dropped from the measured population.
                 AbiUnitDefinition::ClosureBody { .. }
                 | AbiUnitDefinition::CallableDeclaration { .. } => {
-                    Some(unit.header().captures)
+                    Some(unit.raw_header().raw().captures)
                 }
                 AbiUnitDefinition::SchedulingEntry { .. }
                 | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
