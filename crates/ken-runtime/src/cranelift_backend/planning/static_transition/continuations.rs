@@ -7284,6 +7284,18 @@ fn closure_argument_emission_root(
     Err(planner_error("a continuation emitter chain does not terminate"))
 }
 
+impl StaticTransitionPlan<'_> {
+    /// The closure-argument root a body emitted under `owner` belongs to, by
+    /// the same emission-owner walk the planner used to give its envelope W's
+    /// ABI (`closure_argument_worker_provenance`). `None` off a CA chain.
+    pub(in crate::cranelift_backend) fn closure_argument_root_of(
+        &self,
+        owner: ContinuationEmissionOwner,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        closure_argument_emission_root(&self.continuation_specializations, owner)
+    }
+}
+
 pub(super) fn build_continuation_specialization_plan(
     plan: &StaticTransitionPlan<'_>,
 ) -> Result<

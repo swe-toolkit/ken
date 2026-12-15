@@ -1903,15 +1903,21 @@ impl WorkerTargets {
     /// Replace the raw worker of each capturing closure an emission of a
     /// closure-argument specialization constructs or receives with that
     /// specialization's worker, in this function's own tables only.
+    ///
+    /// `root` is the closure-argument root of the emission owner this body is
+    /// defined under, from [`StaticTransitionPlan::closure_argument_root_of`]:
+    /// the same emission-owner walk the planner used to give the body's
+    /// envelope W's ABI (Architect evt_1nggwfd703v4n). It is never read off
+    /// the function's definition kind.
     fn override_specialized_in_func<M: Module>(
         &self,
         plan: &StaticTransitionPlan<'_>,
-        definition: AbiUnitDefinition,
+        root: Option<ClosureArgumentSpecializationId>,
         module: &mut M,
         func: &mut Function,
         local: &mut FunctionLocalRefs,
     ) -> Result<(), CraneliftBackendError> {
-        let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = definition else {
+        let Some(specialization) = root else {
             return Ok(());
         };
         let template_only = plan.closure_argument_template_overrides(specialization)?;
@@ -6077,6 +6083,14 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
             &compiler.static_transition_plan, module, &mut func,
         )?;
         function_local.worker_templates = worker_targets.templates().clone();
+        // Architect evt_1nggwfd703v4n: the closure-argument root of the owner
+        // this body is emitted under; the static response body is emitted under its owner's base owner (bound at its AmbientBodyAuthority below).
+        let closure_argument_root = compiler
+            .static_transition_plan
+            .closure_argument_root_of(emission.owner.base_owner())?;
+        worker_targets.override_specialized_in_func(
+            &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
+        )?;
         let expected_context_target =
             bundle.context(emission.owner.k_context()).ok_or_else(|| {
                 backend_module(
@@ -7295,6 +7309,14 @@ pub(super) fn stage_continuation_bodies<M: Module>(
             &compiler.static_transition_plan, module, &mut func,
         )?;
         function_local.worker_templates = worker_targets.templates().clone();
+        // Architect evt_1nggwfd703v4n: the closure-argument root of the owner
+        // this body is emitted under; the specialization body is emitted under its own specialization (bound below).
+        let closure_argument_root = compiler
+            .static_transition_plan
+            .closure_argument_root_of(ContinuationEmissionOwner::Specialization(unit.id))?;
+        worker_targets.override_specialized_in_func(
+            &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
+        )?;
         function_local.context_calls = declare_context_calls_in_func(
             module,
             &mut func,
@@ -8013,6 +8035,14 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             &compiler.static_transition_plan, module, &mut func,
         )?;
         function_local.worker_templates = worker_targets.templates().clone();
+        // Architect evt_1nggwfd703v4n: the closure-argument root of the owner
+        // this body is emitted under; the context body is emitted under its enclosing specialization.
+        let closure_argument_root = compiler
+            .static_transition_plan
+            .closure_argument_root_of(ContinuationEmissionOwner::Specialization(context.enclosing))?;
+        worker_targets.override_specialized_in_func(
+            &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
+        )?;
         function_local.context_calls = declare_context_calls_in_func(
             module,
             &mut func,
@@ -8826,6 +8856,14 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
             &compiler.static_transition_plan, module, &mut func,
         )?;
         function_local.worker_templates = worker_targets.templates().clone();
+        // Architect evt_1nggwfd703v4n: the closure-argument root of the owner
+        // this body is emitted under; the fusion body is emitted under its producer's causal owner.
+        let closure_argument_root = compiler
+            .static_transition_plan
+            .closure_argument_root_of(ContinuationEmissionOwner::Predeclared(fusion.producer_owner))?;
+        worker_targets.override_specialized_in_func(
+            &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
+        )?;
         function_local.context_calls = declare_context_calls_in_func(
             module,
             &mut func,
@@ -12075,8 +12113,18 @@ fn define_unit_body<M: Module>(
     // `D5a` checkpoint 1: the raw template contracts, beside the call targets
     // and deliberately not derived from them.
     function_local.worker_templates = worker_targets.templates().clone();
+    // The closure-argument root of this unit's emission owner: the CA
+    // function's own specialization, or the root a continuation
+    // specialization's emission chain ends in.
+    let closure_argument_root = match unit.definition {
+        AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => Some(specialization),
+        AbiUnitDefinition::ContinuationSpecialization { specialization } => compiler
+            .static_transition_plan
+            .closure_argument_root_of(ContinuationEmissionOwner::Specialization(specialization))?,
+        _ => None,
+    };
     worker_targets.override_specialized_in_func(
-        &compiler.static_transition_plan, unit.definition, module, &mut func, &mut function_local,
+        &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
     )?;
     if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition {
         for (body, target) in compiler.static_transition_plan
