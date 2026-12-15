@@ -83,8 +83,41 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
    measured row. First measure, at all five sites on the three
    plan-ownership rows, `(site, emission owner, resolved root, override
    applied)`; expected: u0:53 and u0:134 applied, check 5 sees 7 = 7 and
-   23 = 23.
-5. **Capacity repair: arm C, ruled** (Architect `evt_5rhk2hg7skec7` on
+   23 = 23. Done at WIP `dfe7a7ac6` (AC-1b and both mutations red).
+5. **Wall 3b, one ABI authority per emitted unit (units.rs:7754), ruled**
+   (Architect `evt_316mna6t0xazs`, shape (a), on Research advisory
+   `evt_14fw0ezh612yt`; done before arm C). Structural closure of the §1b
+   predicate below, not a fourth site fix.
+   - **Step 1.** Add `StaticTransitionPlan::effective_abi_header(owner)`
+     next to `closure_argument_root_of` in continuations.rs. The None arm
+     returns the raw `AbiDescriptor` header (abi.rs:516) of the owner's
+     function. The Some arm returns the header the planner already builds
+     the CA-root worker run from, via `closure_argument_worker_provenance`
+     (continuations.rs:7215), reused, not recomputed.
+   - **Step 2.** Rename the descriptor field `header` to `raw_header`, typed
+     `RawAbiHeader(AbiFrameHeader)` with no Deref and one accessor
+     `raw()`, on `AbiDescriptor` and any descriptor whose header a
+     CA-rooted unit can read. Each compile error is one census row:
+     classify it (i) migrate to `effective_abi_header(owner)` or (ii) raw
+     by design, with a one-line comment. Log (file:line, class, reason).
+     Must migrate: OwnedContext `raw_parameters`/`raw_captures`
+     (units.rs:7843-7925, keyed on the context's emission owner) and the
+     planner twin at continuations.rs:3512. Regex census at `dfe7a7ac6`:
+     68 lines in 14 files.
+   - **Step 3.** The context-body template site (units.rs:8287) routes
+     through `override_specialized_in_func` with
+     `root = closure_argument_root_of(<context's emission owner>)`. Narrow
+     D5a clause 1 to: "Descriptor, provenance and source-binding authority
+     are RETAINED when the context's emission root is not a
+     closure-argument specialization; under such a root the context's ABI
+     is `effective_abi_header` and its template is the specialized
+     worker's."
+   - Retained: Wall 1; Wall 2 rule (ii) and
+     `validate_run_argument_slot_law`; the Wall 3 accessor, override and
+     five-site log; arm-C WIP `6831941e8`, unmeasured, beneath.
+   - Measure first, per row: (site, owner, root, header source raw or
+     instance, override applied).
+6. **Capacity repair: arm C, ruled** (Architect `evt_5rhk2hg7skec7` on
    D0 `evt_75dwkv3z5zm17`). Outline the per-call residual decode
    (`decode_recursive_residual` under `call_declared_context`, calls.rs:1402)
    by the `emit_outlined_carrier_transfer` mechanism: one helper per static
@@ -103,6 +136,8 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
   equal to the interpreter's. r19 still runs natively.
 - **AC-1b (Wall 3).** selected_pending and line_service move past
   core.rs:14825.
+- **AC-1c (Wall 3b).** selected_pending, line_service and supervisor pass
+  units.rs:7754, and the step-2 census has zero unclassified readers.
 - **AC-1a (arm C).** u2:99's measured instruction count is recorded below
   the limit; the Architect predicts about 0.3M.
 - **AC-2.** Each mutation goes red on a named row, then green on restore:
@@ -114,10 +149,16 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
   returns `None` for `Specialization` owners, and selected_pending goes red
   on the verbatim "declares 5 captures but 7" text; dropping the override
   at a sibling site the measurement shows CA-rooted goes red on that row
-  (if no sibling is CA-rooted, a measured GAP, not a pass).
+  (if no sibling is CA-rooted, a measured GAP, not a pass). Wall 3b's: M1,
+  `effective_abi_header` returns the raw header for a Some root, and
+  selected_pending goes red at :7754 on the verbatim operand-count text
+  (8 operands against 1 parameters plus 5 captures); M2 bypasses the
+  continuations.rs:3512 twin and goes red on a row, or no row reaches it
+  and it is a measured GAP, not a pass.
 - **AC-2a.** Helper keys are logged. Their count equals the distinct
   (owner, context, slot) identities, at most 11, and no two keys differ
-  only by an SSA value.
+  only by an SSA value. Measure it from a per-row, supervisor-only
+  helper-key log; the mixed three-row log cannot.
 - **Carried items,** owned here once `close` is reached.
 - **AC-3.** Every new test file has its `scripts/ci-read-sets.tsv` row,
   and CI is green.
@@ -135,14 +176,22 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
 - Wall 3: a CA-rooted body is reached at a site with no emission owner;
   after the override, check 4 (parameter count) or check 6 (slots and
   offsets) disagrees; a ninth reader.
+- Wall 3b: a CA-rooted reader with no emission owner; a fourth ABI plane
+  (for example a call site keyed on the callee's raw descriptor) that step
+  2 cannot classify; any (ii) reason other than "not emitted under any
+  owner"; a new N0002, or u2:99 not moving toward 2^23.
 
 Arm D (why source coordinate 2222/1 is emitted 1,211 times across 11
 contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 2 (Architect `evt_1nggwfd703v4n`; continue under the Wall 3
-ruling, no recut; Research fires at 3).
+§1a count 3 (Architect `evt_4e3v7jnm8b0zc`; Research advisory
+`evt_14fw0ezh612yt`; ruled `evt_316mna6t0xazs`, amend in place as Wall 3b,
+no recut; next Research trigger at 6). §1b: entries 2 and 3 share the
+predicate "the ABI of a unit emitted under a closure-argument
+specialization is read from the raw owner's authority, not from its
+emission root"; Wall 3b is its answer. Entry 1 is independent.
 
 1. Wall 2 field identity: run-word identity included slot, a per-argument
    attribute (slot = argument.position), so words of one run collided;
@@ -151,6 +200,11 @@ ruling, no recut; Research fires at 3).
    AbiUnitDefinition, not the unit's emission-owner root, so a CA-rooted
    continuation unit checked W's captures against the raw descriptor;
    keyed on definition kind read as CA identity.
+3. generated execution contexts took raw_parameters/raw_captures from the raw
+   owner's ABI descriptor (units.rs:7843-7925, OwnedContext; planner twin
+   continuations.rs:3512 reads descriptor.header the same way) while the
+   planner gave the context a CA-root worker run (8=1+7, 24=1+23, 37=1+36);
+   keyed on the raw owner's descriptor read as the context's ABI.
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
