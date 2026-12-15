@@ -25,9 +25,9 @@ checksum of the whole file:
 - `crc32_append`: the one-shot `crc32` of a concatenation equals the chunked
   update finished once.
 
-The tool turns each byte into the package's `Octet` bit by bit, least
-significant first; argument parsing and the output line are its own
-definitions.
+Each chunk's bytes become the package's `Octet`s through `from_host` from
+`Application.Service.Connection`; argument parsing and the output line are
+the tool's own definitions.
 
 - **0:** Every file was summed.
 - **1:** A file could not be opened or read. Stderr names it as given, as

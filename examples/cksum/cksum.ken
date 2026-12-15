@@ -1,5 +1,7 @@
 program capabilities FS APartial
 
+import Application.Service.Connection (from_host)
+
 import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
@@ -31,11 +33,9 @@ import Capability.System.Resource
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
-import Data.Collections.Derived (map, reverse)
+import Data.Collections.Derived (reverse)
 
 import Protocol.Encoding.Crc32 (Crc32, crc32_final, crc32_init, crc32_update, crc32_value)
-
-import Protocol.Encoding.Varint (MkOctet, Octet)
 
 -- cksum -a crc32b FILE... prints `CRC SIZE FILE` for each operand, in order:
 -- the decimal CRC-32 of the file's bytes, its size in bytes, and its name.
@@ -280,7 +280,7 @@ fn fed (seen : Sum) (octets : Bytes) : Sum =
   match seen {
     MkSum register size ↦
       MkSum
-        (crc32_update register (map UInt8 Octet octet_of (bytes_to_list octets)))
+        (crc32_update register (from_host (bytes_to_list octets)))
         (add_int size (bytes_length octets))
   }
 
@@ -347,20 +347,3 @@ proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode vis
 fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
 
 fn t (text : String) : Bytes = bytes_encode text
-
--- A byte as the CRC package's Octet: bit i of the byte, least significant
--- first, is MkOctet position i.
-fn octet_of (byte : UInt8) : Octet =
-  let
-    c0 = uint8_to_int byte;
-    c1 = div_int c0 (2 : Int);
-    c2 = div_int c1 (2 : Int);
-    c3 = div_int c2 (2 : Int);
-    c4 = div_int c3 (2 : Int);
-    c5 = div_int c4 (2 : Int);
-    c6 = div_int c5 (2 : Int);
-    c7 = div_int c6 (2 : Int)
-  in
-    MkOctet (odd c0) (odd c1) (odd c2) (odd c3) (odd c4) (odd c5) (odd c6) (odd c7)
-
-fn odd (n : Int) : Bool = eq_int (mod_int n (2 : Int)) (1 : Int)
