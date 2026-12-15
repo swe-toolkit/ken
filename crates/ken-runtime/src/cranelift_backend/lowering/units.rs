@@ -4553,8 +4553,15 @@ fn emit_pending_vis_owner_loop(
                 offset: region.discriminant,
                 source: PendingVisStoreSource::Cleared,
             });
-        let nested =
-            AmbientBodyAuthority::bind(compiler, row.base_owner(), row.effect_source_owner());
+        // CAPACITY step 7b (AC-B ruling): the effect's own source body owner.
+        let effect_body_raw_owner =
+            compiler.static_transition_plan.source_body_owner(row.effect_origin())?;
+        let nested = AmbientBodyAuthority::bind(
+            compiler,
+            row.base_owner(),
+            row.effect_source_owner(),
+            effect_body_raw_owner,
+        );
         let effect = lower_static_response_effect(
             compiler,
             builder,
@@ -4726,8 +4733,13 @@ fn emit_pending_vis_owner_loop(
                     compiler.function_local.pending_vis_slot_stores.push(PendingVisSlotStore {
                         inst: cleared, offset: region.discriminant, source: PendingVisStoreSource::Cleared,
                     });
+                    // CAPACITY step 7b (AC-B ruling): the arm Effect's own
+                    // source body owner.
+                    let effect_body_raw_owner = compiler
+                        .static_transition_plan
+                        .source_body_owner(arm.arm.route.effect_origin)?;
                     let nested = AmbientBodyAuthority::bind(
-                        compiler, initial.base_owner(), arm.arm.source_owner);
+                        compiler, initial.base_owner(), arm.arm.source_owner, effect_body_raw_owner);
                     let effect = compiler.lower_expr(builder, SourceOccurrence {
                         expr: &arm.effect, static_origin: arm.arm.route.effect_origin,
                     }, &effect_environment);
@@ -9119,9 +9131,25 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
             // this cut**. Fusing the two lowering steps is what removed the seam
             // the switch used to sit at, so it has to be reintroduced
             // deliberately rather than restored.
+            //
+            // CAPACITY step 7b (AC-B ruling): the scope installs the source
+            // body owner of the claim's producer body root, checked against the
+            // producer's planned unit before the bind.
+            let producer_body_raw_owner =
+                compiler.static_transition_plan.source_body_owner(fusion.producer_body)?;
+            compiler.static_transition_plan.check_body_raw_owner(
+                producer_body_raw_owner,
+                causal_owner,
+                fusion.producer_unit,
+                None,
+            )?;
             let lowered = {
-                let ambient =
-                    AmbientBodyAuthority::bind(compiler, causal_owner, fusion.producer_unit);
+                let ambient = AmbientBodyAuthority::bind(
+                    compiler,
+                    causal_owner,
+                    fusion.producer_unit,
+                    producer_body_raw_owner,
+                );
                 // `RT-LEXICAL-R3-FUSION-EMITTER` `D1` — arm the interior switch
                 // for the extent of THIS region's body, and no longer.
                 //

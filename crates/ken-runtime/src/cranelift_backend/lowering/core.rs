@@ -2017,10 +2017,17 @@ pub(super) struct AmbientBodyAuthority {
 
 impl AmbientBodyAuthority {
     /// Bind one emitted body's authority, before any source lowering.
+    ///
+    /// CAPACITY step 7b (AC-B ruling): every scope, nested or physical, also
+    /// installs the source body owner of the body being entered, supplied by
+    /// the caller from the planner-issued root of that body. A nested scope
+    /// that lowers another function's source inline otherwise leaves the
+    /// enclosing body's owner in place for its readers.
     pub(super) fn bind(
         compiler: &mut Lowering<'_>,
         owner: ContinuationEmissionOwner,
         unit: DefiningUnit,
+        body_raw_owner: SourceBodyOwner,
     ) -> Self {
         let scope = Self {
             enclosing_owner: compiler.defining_emission_owner,
@@ -2031,6 +2038,7 @@ impl AmbientBodyAuthority {
         };
         compiler.defining_emission_owner = Some(owner);
         compiler.defining_unit = Some(unit);
+        compiler.body_raw_owner = Some(body_raw_owner);
         // `D8o` — the observation, taken AFTER installation and read back out of
         // the LIVE fields, under the Function currently being defined.
         //
@@ -2070,11 +2078,10 @@ impl AmbientBodyAuthority {
         unit: DefiningUnit,
         body_raw_owner: SourceBodyOwner,
     ) -> Self {
-        let mut scope = Self::bind(compiler, owner, unit);
+        let mut scope = Self::bind(compiler, owner, unit, body_raw_owner);
         scope.physical_body = true;
         // Step 7b: the sole `PhysicalOwner` construction site.
         compiler.emitting_function_owner = Some(PhysicalOwner::placed(owner));
-        compiler.body_raw_owner = Some(body_raw_owner);
         scope
     }
 
@@ -2089,9 +2096,9 @@ impl AmbientBodyAuthority {
         }
         compiler.defining_emission_owner = self.enclosing_owner;
         compiler.defining_unit = self.enclosing_unit;
+        compiler.body_raw_owner = self.enclosing_body_raw_owner;
         if self.physical_body {
             compiler.emitting_function_owner = self.enclosing_physical;
-            compiler.body_raw_owner = self.enclosing_body_raw_owner;
         }
     }
 }
@@ -6074,16 +6081,25 @@ impl<'a> Lowering<'a> {
                 // **Never `Fusion`**: that stays region and definition identity
                 // only. `release` restores the producer's facts, which is the
                 // third phase and is why the guard is scoped rather than set.
-                let switch = self
+                //
+                // CAPACITY step 7b (AC-B ruling): the scope also installs the
+                // source body owner of the consumer continuation it enters,
+                // from the region's own `continuation_origin`, checked against
+                // the consumer's planned unit before anything is bound.
+                let switch = match self
                     .fused_consumer_authority
                     .filter(|(origin, _)| *origin == eliminator.static_origin)
-                    .map(|(_, consumer_owner)| {
-                        AmbientBodyAuthority::bind(
-                            self,
-                            ContinuationEmissionOwner::Predeclared(consumer_owner.function()),
-                            consumer_owner,
-                        )
-                    });
+                {
+                    Some((_, consumer_owner)) => {
+                        let owner = ContinuationEmissionOwner::Predeclared(consumer_owner.function());
+                        let body_raw_owner =
+                            self.static_transition_plan.source_body_owner(eliminator.static_origin)?;
+                        self.static_transition_plan
+                            .check_body_raw_owner(body_raw_owner, owner, consumer_owner, None)?;
+                        Some(AmbientBodyAuthority::bind(self, owner, consumer_owner, body_raw_owner))
+                    }
+                    None => None,
+                };
                 let lowered = if case.ih_binder_count() != 0 || self.is_lifted_host_target(eliminator.checked_frame_id) {
                     self.lower_source_machine(builder, case_body, &case_env, &active_state)
                 } else if remaining_eliminators.is_empty() {
@@ -9747,11 +9763,20 @@ impl<'a> Lowering<'a> {
         };
         // Under the R target's OWN checked authority, released on the error path
         // too so an early exit cannot leave it installed over the caller's body.
-        let ambient = AmbientBodyAuthority::bind(
-            self,
-            ContinuationEmissionOwner::Specialization(realization.target()),
+        //
+        // CAPACITY step 7b (AC-B ruling): including the source body owner of
+        // the worker body being entered, checked before the bind.
+        let target_owner = ContinuationEmissionOwner::Specialization(realization.target());
+        let body_raw_owner =
+            self.static_transition_plan.source_body_owner(operands.body.worker_body_origin)?;
+        self.static_transition_plan.check_body_raw_owner(
+            body_raw_owner,
+            target_owner,
             operands.consumer_owner,
-        );
+            Some(operands.consumer_owner),
+        )?;
+        let ambient =
+            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner);
         #[cfg(test)]
         let post_field_direct_call_scope = D2fPostFieldDirectCallScope::enter();
         let lowered = super::units::lower_continuation_selected_case_body(
@@ -13141,11 +13166,21 @@ impl<'a> Lowering<'a> {
         // exit here would leave the target's authority installed over the rest
         // of the caller's body, and the next reader in it would see facts
         // belonging to a specialization it is not lowering.
-        let ambient = AmbientBodyAuthority::bind(
-            self,
-            ContinuationEmissionOwner::Specialization(target),
+        //
+        // CAPACITY step 7b (AC-B ruling): the source body owner of the worker
+        // body being entered is computed and checked before the bind, so a
+        // refusal leaves nothing installed.
+        let target_owner = ContinuationEmissionOwner::Specialization(target);
+        let body_raw_owner =
+            self.static_transition_plan.source_body_owner(operands.body.worker_body_origin)?;
+        self.static_transition_plan.check_body_raw_owner(
+            body_raw_owner,
+            target_owner,
             operands.consumer_owner,
-        );
+            Some(operands.consumer_owner),
+        )?;
+        let ambient =
+            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner);
         let lowered = super::units::lower_continuation_selected_case_body(
             self,
             builder,
@@ -13288,11 +13323,18 @@ impl<'a> Lowering<'a> {
             _ => None,
         };
         let target = identity.target();
-        let ambient = AmbientBodyAuthority::bind(
-            self,
-            ContinuationEmissionOwner::Specialization(target),
+        // CAPACITY step 7b (AC-B ruling): as at the other selected-case seams.
+        let target_owner = ContinuationEmissionOwner::Specialization(target);
+        let body_raw_owner =
+            self.static_transition_plan.source_body_owner(operands.body.worker_body_origin)?;
+        self.static_transition_plan.check_body_raw_owner(
+            body_raw_owner,
+            target_owner,
             operands.consumer_owner,
-        );
+            Some(operands.consumer_owner),
+        )?;
+        let ambient =
+            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner);
         let lowered = super::units::lower_continuation_selected_case_body(
             self,
             builder,
