@@ -24,6 +24,8 @@ crates/ken-cli/tests/cat_coreutils_cut.rs	catalog/packages/	ken-cli::cat_coreuti
 crates/ken-cli/tests/cat_coreutils_cut.rs	examples/cut/cut.ken	ken-cli::cat_coreutils_cut
 crates/ken-cli/tests/cat_coreutils_head.rs	catalog/packages/	ken-cli::cat_coreutils_head
 crates/ken-cli/tests/cat_coreutils_head.rs	examples/head/head.ken	ken-cli::cat_coreutils_head
+crates/ken-cli/tests/cat_coreutils_join.rs	catalog/packages/	ken-cli::cat_coreutils_join
+crates/ken-cli/tests/cat_coreutils_join.rs	examples/join/join.ken	ken-cli::cat_coreutils_join
 crates/ken-cli/tests/cat_coreutils_sort.rs	catalog/packages/	ken-cli::cat_coreutils_sort
 crates/ken-cli/tests/cat_coreutils_sort.rs	examples/sort/sort.ken	ken-cli::cat_coreutils_sort
 crates/ken-cli/tests/cat_coreutils_tac.rs	catalog/packages/	ken-cli::cat_coreutils_tac
@@ -968,6 +970,8 @@ crates/ken-cli/tests/cat_coreutils_cut.rs	membership:examples	ken-cli::cat_coreu
 crates/ken-cli/tests/cat_coreutils_cut.rs	membership:examples/cut	ken-cli::cat_coreutils_cut
 crates/ken-cli/tests/cat_coreutils_head.rs	membership:examples	ken-cli::cat_coreutils_head
 crates/ken-cli/tests/cat_coreutils_head.rs	membership:examples/head	ken-cli::cat_coreutils_head
+crates/ken-cli/tests/cat_coreutils_join.rs	membership:examples	ken-cli::cat_coreutils_join
+crates/ken-cli/tests/cat_coreutils_join.rs	membership:examples/join	ken-cli::cat_coreutils_join
 crates/ken-cli/tests/cat_coreutils_sort.rs	membership:examples	ken-cli::cat_coreutils_sort
 crates/ken-cli/tests/cat_coreutils_sort.rs	membership:examples/sort	ken-cli::cat_coreutils_sort
 crates/ken-cli/tests/cat_coreutils_tac.rs	membership:examples	ken-cli::cat_coreutils_tac

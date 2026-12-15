@@ -1,0 +1,570 @@
+program capabilities FS APartial
+
+import Algorithm.Sorting.MergeJoin (merge_join)
+
+import Algorithm.Sorting.SortedCompare (Compared, FirstOnly, InBoth, SecondOnly)
+
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readRange)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+import Core.Classes.LawfulClasses (bytes_ord_leq)
+
+import Data.Collections.Derived (list_append, map)
+
+import Data.Text.Lines (is_newline, join_fields, lines)
+
+-- join [-a N] [-v N] FILE1 FILE2 joins two files sorted on their first field.
+-- Each line is a record whose key is its first blank-separated field. The rows
+-- are merge_join of the two record lists under one order, bytes_ord_leq on the
+-- keys, so equal keys pair as a cross product with FILE1 major. A paired row
+-- prints the key, the rest of FILE1's fields and the rest of FILE2's fields,
+-- separated by single spaces. -aN also prints FILE N's unpaired records, and
+-- -vN prints them instead of the paired rows. Both inputs are checked for
+-- order before the walk, and unsorted input prints no rows.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match invocation paired_only (Nil Bytes) argv {
+            Usage ↦ usage;
+            BadNumber value ↦ invalid_number value;
+            Run print first second ↦ join_files cap print first second
+          }
+      }
+  }
+
+proc usage : HostIO APartial ExitCode visits [Console] =
+  complain (t "usage: join [-a N] [-v N] FILE1 FILE2") (ExitCode.Failure 2)
+
+proc invalid_number (value : Bytes) : HostIO APartial ExitCode visits [Console] =
+  complain
+    (bytes_concat (t "join: invalid file number: '") (bytes_concat value (t "'")))
+    (ExitCode.Failure 1)
+
+-- Which rows are printed: the paired rows, FILE1's unpaired records and
+-- FILE2's unpaired records.
+data Print = MkPrint Bool Bool Bool
+
+const paired_only : Print = MkPrint True False False
+
+data Invocation = Usage | BadNumber Bytes | Run Print Bytes Bytes
+
+-- An -a or -v option, with its value attached or in the next argument. The
+-- Bool is True for -v, which also stops the paired rows.
+data Argument = Operand | Attached Bool Bytes | Detached Bool | Unsupported
+
+data Side = One | Two
+
+-- Options and operands may be interleaved; the operands are collected, newest
+-- first, in `files`. Options apply in order, and the first invalid one ends
+-- the scan. Exactly two operands are required.
+fn invocation (print : Print) (files : List Bytes) (argv : List Bytes) : Invocation =
+  match argv {
+    Nil ↦ operands print files;
+    Cons first rest ↦
+      match argument first {
+        Operand ↦ invocation print (Cons Bytes first files) rest;
+        Unsupported ↦ Usage;
+        Attached only value ↦
+          match side value {
+            None ↦ BadNumber value;
+            Some chosen ↦ invocation (shown_side print only chosen) files rest
+          };
+        Detached only ↦
+          match rest {
+            Nil ↦ Usage;
+            Cons value more ↦
+              match side value {
+                None ↦ BadNumber value;
+                Some chosen ↦ invocation (shown_side print only chosen) files more
+              }
+          }
+      }
+  }
+
+fn operands (print : Print) (files : List Bytes) : Invocation =
+  match files {
+    Nil ↦ Usage;
+    Cons second earlier ↦
+      match earlier {
+        Nil ↦ Usage;
+        Cons first extra ↦
+          match extra {
+            Nil ↦ Run print first second;
+            Cons _ _ ↦ Usage
+          }
+      }
+  }
+
+-- A dash followed by `a` or `v` is an option; any other argument that starts
+-- with a dash, a lone dash included, is unsupported.
+fn argument (raw : Bytes) : Argument =
+  match bytes_to_list raw {
+    Nil ↦ Operand;
+    Cons dash rest ↦
+      match eq_int (uint8_to_int dash) (45 : Int) {
+        False ↦ Operand;
+        True ↦
+          match rest {
+            Nil ↦ Unsupported;
+            Cons letter value ↦
+              match option_letter letter {
+                None ↦ Unsupported;
+                Some only ↦
+                  match value {
+                    Nil ↦ Detached only;
+                    Cons _ _ ↦ Attached only (list_to_bytes value)
+                  }
+              }
+          }
+      }
+  }
+
+-- `a` is Some False and `v` is Some True.
+fn option_letter (letter : UInt8) : Option Bool =
+  match eq_int (uint8_to_int letter) (97 : Int) {
+    True ↦ Some Bool False;
+    False ↦
+      match eq_int (uint8_to_int letter) (118 : Int) {
+        True ↦ Some Bool True;
+        False ↦ None Bool
+      }
+  }
+
+-- The file number: exactly `1` or `2`.
+fn side (value : Bytes) : Option Side =
+  match bytes_to_list value {
+    Nil ↦ None Side;
+    Cons digit rest ↦
+      match rest {
+        Cons _ _ ↦ None Side;
+        Nil ↦
+          match eq_int (uint8_to_int digit) (49 : Int) {
+            True ↦ Some Side One;
+            False ↦
+              match eq_int (uint8_to_int digit) (50 : Int) {
+                True ↦ Some Side Two;
+                False ↦ None Side
+              }
+          }
+      }
+  }
+
+-- Adds the side's unpaired records; -v also removes the paired rows. Neither
+-- ever adds the paired rows back, so the options commute.
+fn shown_side (print : Print) (only : Bool) (chosen : Side) : Print =
+  match print {
+    MkPrint paired one two ↦
+      match chosen {
+        One ↦ MkPrint (kept only paired) True two;
+        Two ↦ MkPrint (kept only paired) one True
+      }
+  }
+
+fn kept (only : Bool) (paired : Bool) : Bool =
+  match only {
+    True ↦ False;
+    False ↦ paired
+  }
+
+data Outcome = Whole Bytes | Unreadable | Exceeded
+
+-- Reads FILE1, then FILE2, and reports the first that cannot be read.
+proc join_files
+      (cap : Cap APartial) (print : Print) (first : Bytes) (second : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    Outcome
+    ExitCode
+    (read_file cap first)
+    (λoutcome.
+      match outcome {
+        Unreadable ↦ unreadable first;
+        Exceeded ↦ exceeded first;
+        Whole contents ↦ join_second cap print first contents second
+      })
+
+proc join_second
+      (cap : Cap APartial) (print : Print) (first : Bytes) (contents : Bytes) (second : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    Outcome
+    ExitCode
+    (read_file cap second)
+    (λoutcome.
+      match outcome {
+        Unreadable ↦ unreadable second;
+        Exceeded ↦ exceeded second;
+        Whole others ↦ join_records print first (records contents) second (records others)
+      })
+
+proc unreadable (path : Bytes) : HostIO APartial ExitCode visits [Console] =
+  complain (bytes_concat (t "cannot read file: ") path) (ExitCode.Failure 1)
+
+proc exceeded (path : Bytes) : HostIO APartial ExitCode visits [Console] =
+  complain (bytes_concat (t "file exceeds the requested range: ") path) (ExitCode.Failure 1)
+
+-- Checks all of FILE1's order, then FILE2's, with the order the walk uses, and
+-- walks only when both are sorted.
+proc join_records
+      (print : Print) (first : Bytes) (ones : List Record) (second : Bytes) (twos : List Record)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match first_descent by_key ones {
+    Descends number line ↦ unsorted first number line;
+    Sorted ↦
+      match first_descent by_key twos {
+        Descends number line ↦ unsorted second number line;
+        Sorted ↦ emit print (merge_join Record by_key ones twos)
+      }
+  }
+
+proc unsorted
+      (path : Bytes) (number : Int) (line : Bytes)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  complain
+    (bytes_concat
+      (t "join: ")
+      (bytes_concat
+        path
+        (bytes_concat
+          (t ":")
+          (bytes_concat
+            (decimal number)
+            (bytes_concat
+              (t ": is not sorted: ")
+              (bytes_concat line (t "\njoin: input is not in sorted order")))))))
+    (ExitCode.Failure 1)
+
+fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
+
+-- One line: its key (the first field, or empty when the line has no fields),
+-- the remaining fields, and the line itself without its LF.
+data Record = MkRecord Bytes (List (List UInt8)) Bytes
+
+-- The one order: records compare by key alone.
+fn by_key (left : Record) (right : Record) : Bool =
+  bytes_ord_leq (record_key left) (record_key right)
+
+fn record_key (item : Record) : Bytes =
+  match item {
+    MkRecord k _ _ ↦ k
+  }
+
+-- Whether a record list is sorted under `le`, deciding the adjacent-pair
+-- property; Descends names the first record, counting from 1, that its
+-- predecessor may not precede.
+data Descent = Sorted | Descends Int Bytes
+
+fn first_descent (le : Record → Record → Bool) (records : List Record) : Descent =
+  match records {
+    Nil ↦ Sorted;
+    Cons head rest ↦ descent le (1 : Int) head rest
+  }
+
+fn descent
+      (le : Record → Record → Bool) (number : Int) (previous : Record) (rest : List Record)
+    : Descent =
+  match rest {
+    Nil ↦ Sorted;
+    Cons current more ↦
+      match le previous current {
+        True ↦ descent le (add_int number (1 : Int)) current more;
+        False ↦ Descends (add_int number (1 : Int)) (raw current)
+      }
+  }
+
+fn raw (item : Record) : Bytes =
+  match item {
+    MkRecord _ _ line ↦ line
+  }
+
+-- The records of the file, one per line, as sort cuts them. A nonempty
+-- unterminated tail is the last record and has no LF to remove.
+fn records (contents : Bytes) : List Record = map (List UInt8) Record record_of (lines contents)
+
+fn record_of (entry : List UInt8) : Record = keyed (without_newline entry)
+
+fn keyed (line : List UInt8) : Record =
+  match split_blanks line {
+    Nil ↦ MkRecord (t "") (Nil (List UInt8)) (list_to_bytes line);
+    Cons first rest ↦ MkRecord (list_to_bytes first) rest (list_to_bytes line)
+  }
+
+fn without_newline (entry : List UInt8) : List UInt8 =
+  match entry {
+    Nil ↦ Nil UInt8;
+    Cons x rest ↦
+      match rest {
+        Nil ↦
+          match is_newline x {
+            True ↦ Nil UInt8;
+            False ↦ Cons UInt8 x (Nil UInt8)
+          };
+        Cons _ _ ↦ Cons UInt8 x (without_newline rest)
+      }
+  }
+
+-- The printed line of one row, or None when its kind is not printed. Every
+-- row is rebuilt from its fields, one space apart.
+fn line_of (print : Print) (row : Compared Record) : Option Bytes =
+  match print {
+    MkPrint paired one two ↦
+      match row {
+        FirstOnly x ↦ shown one (unpaired x);
+        SecondOnly y ↦ shown two (unpaired y);
+        InBoth x y ↦ shown paired (joined x y)
+      }
+  }
+
+fn unpaired (item : Record) : List UInt8 =
+  match item {
+    MkRecord k rest _ ↦ join_fields (32 : UInt8) (Cons (List UInt8) (bytes_to_list k) rest)
+  }
+
+fn joined (x : Record) (y : Record) : List UInt8 =
+  match x {
+    MkRecord k first _ ↦
+      match y {
+        MkRecord _ second _ ↦
+          join_fields
+            (32 : UInt8)
+            (Cons (List UInt8) (bytes_to_list k) (list_append (List UInt8) first second))
+      }
+  }
+
+fn shown (printed : Bool) (line : List UInt8) : Option Bytes =
+  match printed {
+    True ↦ Some Bytes (bytes_concat (list_to_bytes line) (t "\n"));
+    False ↦ None Bytes
+  }
+
+-- Writes each printed row to stdout, in order; exits with 3 at the first write
+-- that fails.
+proc emit
+      (print : Print) (rows : List (Compared Record))
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match rows {
+    Nil ↦ host_pure APartial ExitCode ExitCode.Success;
+    Cons row rest ↦
+      match line_of print row {
+        None ↦ emit print rest;
+        Some line ↦
+          host_bind
+            APartial
+            (Result IOError Unit)
+            ExitCode
+            (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout line))
+            (λwritten.
+              match written {
+                Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+                Ok _ ↦ emit print rest
+              })
+      }
+  }
+
+-- The client buffer's capacity in octets.
+const chunk_capacity : Int = 4096
+
+-- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
+const range_length : Int = 9007199254740992
+
+proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Outcome))
+    Outcome
+    (withResource APartial Unit Outcome cap path ResourceOpenMode.ResourceRead (read_open))
+    (λopened.
+      host_pure
+        APartial
+        Outcome
+        (match opened {
+          Err _ ↦ Unreadable;
+          Ok bracket ↦ bracket_outcome bracket
+        }))
+
+proc read_open
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError (ResourceBracketResult Unit Outcome))
+    (ResourceBodyResult Unit Outcome)
+    (withBuffer APartial Unit Outcome chunk_capacity (read_whole file))
+    (λbuffered.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk
+          Unit
+          Outcome
+          (match buffered {
+            Err _ ↦ Unreadable;
+            Ok bracket ↦ bracket_outcome bracket
+          })))
+
+proc read_whole
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    (ResourceBodyResult Unit Outcome)
+    (readRange
+      APartial
+      ResourceError
+      Bytes
+      file
+      buffer
+      (0 : Int)
+      range_length
+      (t "")
+      (read_chunk buffer))
+    (λended.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
+
+-- One readRange step: append this chunk to the octets read so far.
+proc read_chunk
+      (buffer : BufferHandle) (offset : Int) (seen : Bytes) (span : BufferSpan)
+    : HostIO APartial (Result ResourceError Bytes)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError Bytes)
+    (Result ResourceError Bytes)
+    (freeze APartial buffer span)
+    (λfrozen.
+      host_pure
+        APartial
+        (Result ResourceError Bytes)
+        (match frozen {
+          Err e ↦ Err ResourceError Bytes e;
+          Ok octets ↦ Ok ResourceError Bytes (bytes_concat seen octets)
+        }))
+
+-- End of file is the only success. Complete or Short would mean the file has
+-- 2^53 octets or more; neither is reachable below that size, and both fail
+-- closed.
+fn ended_outcome
+      (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    : Outcome =
+  match ended {
+    Ok (ReadRangeEof _ contents) ↦ Whole contents;
+    Ok (ReadRangeComplete _) ↦ Exceeded;
+    Ok (ReadRangeShort _ _) ↦ Exceeded;
+    Err (ReadRangeFailed _) ↦ Unreadable;
+    Err (ReadRangeStepFailed _) ↦ Unreadable
+  }
+
+fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
+  match bracket {
+    ResourceBracketOk outcome ↦ outcome;
+    ResourceBracketBodyError _ ↦ Unreadable;
+    ResourceBracketReleaseError _ ↦ Unreadable;
+    ResourceBracketBodyAndReleaseError _ _ ↦ Unreadable
+  }
+
+-- Writes one line to stderr and exits with `code`, or with 3 if the write
+-- fails.
+proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+fn t (text : String) : Bytes = bytes_encode text
+
+-- The fields of a line: maximal runs of non-blank bytes, in order. Leading and
+-- trailing blanks and runs of blanks make no empty field, so a blank-only line
+-- has none.
+fn split_blanks (line : List UInt8) : List (List UInt8) =
+  match line {
+    Nil ↦ Nil (List UInt8);
+    Cons x rest ↦
+      match is_blank x {
+        True ↦ split_blanks rest;
+        False ↦ field_cons (starts_field rest) x (split_blanks rest)
+      }
+  }
+
+-- Whether the bytes after a non-blank byte continue its field.
+fn starts_field (rest : List UInt8) : Bool =
+  match rest {
+    Nil ↦ False;
+    Cons next _ ↦
+      match is_blank next {
+        True ↦ False;
+        False ↦ True
+      }
+  }
+
+fn field_cons (continues : Bool) (x : UInt8) (fields : List (List UInt8)) : List (List UInt8) =
+  match continues {
+    False ↦ Cons (List UInt8) (Cons UInt8 x (Nil UInt8)) fields;
+    True ↦
+      match fields {
+        Nil ↦ Cons (List UInt8) (Cons UInt8 x (Nil UInt8)) (Nil (List UInt8));
+        Cons first later ↦ Cons (List UInt8) (Cons UInt8 x first) later
+      }
+  }
+
+-- Blanks are space (32) and tab (9) only; CR, VT and FF are field bytes.
+fn is_blank (b : UInt8) : Bool =
+  match eq_int (uint8_to_int b) (32 : Int) {
+    True ↦ True;
+    False ↦ eq_int (uint8_to_int b) (9 : Int)
+  }
