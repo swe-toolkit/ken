@@ -244,7 +244,10 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 6 (entry 6 at 16ea01231; second Research trigger). Architect
+§1a count 8 (entries 7 and 8 at step-7 WIP 6dfd15765, Architect
+`evt_3bk86vbbxn4vw`; the 9th advancing stop holds for Research and the
+Steward before any ruling). Count 6 (entry 6 at 16ea01231; second Research
+trigger). Architect
 `evt_4e3v7jnm8b0zc`; Research advisory `evt_14fw0ezh612yt`; ruled
 `evt_316mna6t0xazs`, amend in place as Wall 3b, no recut; entry 4
 `evt_59f7a6rgymf7z`; entry 5 `evt_570vg9fnkbq4k`; entry 6
@@ -290,6 +293,17 @@ after the step-4 population measurement. Entry 1 is independent.
    k_placement; keyed on the raw settlement origin, membership in the raw-vs-
    instance class pending probe P6 (two instances of one source bracket, or two
    distinct source brackets).
+7. EffectAuthority::bind (core.rs:6906) got the inside-body raw-owner
+   authority set/restore: a fifth bind site outside the five ruled
+   candidates; keyed on which bind site installed the authority.
+8. Specialized validation seed source moved from row.producer_call_origin
+   (lowered in Sp(k)) to the owner's selected-caller construct origin; keyed
+   on which emitted call enters the dispatching Function.
+
+Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
+a fact keyed where the source was written, at a site chosen by where the
+code was emitted. If entry 9 falls in that class, it is named as the
+predicate there, not ruled as a 9th entry.
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
