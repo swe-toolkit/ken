@@ -942,6 +942,7 @@ fn run_px8j_malformed_recursor_consumer(
     let recursor = Lowered::ComputationalRecursorClosure {
         residual: Box::new(LoweringOperand::Specialized(Lowered::Closure {
             captures: Vec::new(),
+            words: Vec::new(),
             params: Vec::new(),
             // An inert residual body. This test drives the recursor-malformation
             // validator and never lowers the body, so the inert planned origin is
@@ -1240,6 +1241,7 @@ fn run_px8ds_edge_consumer(
     let recursor = Lowered::ComputationalRecursorClosure {
         residual: Box::new(LoweringOperand::Specialized(Lowered::Closure {
             captures: Vec::new(),
+            words: Vec::new(),
             params: Vec::new(),
             // An inert residual body, as in the PX8J fixture above: the carrier is
             // the origin, and this test never lowers the body.

@@ -1646,7 +1646,9 @@ impl StaticTransitionPlan<'_> {
         let (worker, slots) = super::continuations::closure_capture_slots(self, root, seat)?;
         Ok((worker, slots.into_iter().map(|slot| match slot {
             ClosureCaptureSlot::Literal { origin, .. } => ClosureCaptureWord::Occurrence(origin),
-            ClosureCaptureSlot::Run { source, .. } => ClosureCaptureWord::StaticArgumentRun(source),
+            ClosureCaptureSlot::Run { argument, word, slot, source } => {
+                ClosureCaptureWord::StaticArgumentRun { argument, word, slot, source }
+            }
         }).collect()))
     }
 

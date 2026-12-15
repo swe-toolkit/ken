@@ -2594,6 +2594,7 @@ fn c1_d3_producer_screens_admissibility_before_it_touches_the_carrier() {
         occurrence: Some(wrap_occurrence),
         args: vec![ConstructorField::specialized(Lowered::Closure {
             captures: Vec::new(),
+            words: Vec::new(),
             params: Vec::new(),
             body: closure_body,
             boundary_environment: None,
@@ -6529,6 +6530,7 @@ fn c1_d3_ac_c4_the_recursor_capsule_is_refused_before_its_residual_is_read() {
             "a SPECIALIZED residual -- the behaviour that must not have changed",
             LoweringOperand::Specialized(Lowered::Closure {
                 captures: Vec::new(),
+                words: Vec::new(),
                 params: Vec::new(),
                 body: inert_test_static_origin(),
                 boundary_environment: None,
@@ -11269,6 +11271,7 @@ fn selection_template_with_boundary_closure_is_refused_not_inlined() {
             success,
             error: Box::new(Lowered::Closure {
                 captures: Vec::new(),
+                words: Vec::new(),
                 params: Vec::new(),
                 body: root,
                 boundary_environment: Some(record),

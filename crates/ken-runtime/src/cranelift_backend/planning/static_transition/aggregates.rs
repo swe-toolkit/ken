@@ -4877,7 +4877,7 @@ impl StaticTransitionPlan<'_> {
                             super::continuations::ClosureCaptureWord::Occurrence(origin) => {
                                 child.origin != Some(*origin)
                             }
-                            super::continuations::ClosureCaptureWord::StaticArgumentRun(_) => {
+                            super::continuations::ClosureCaptureWord::StaticArgumentRun { .. } => {
                                 child.origin.is_some()
                             }
                         }
@@ -5080,6 +5080,34 @@ impl StaticTransitionPlan<'_> {
             return Ok(None);
         };
         self.boundary_closure_environment(ContinuationEmissionOwner::Predeclared(owner), seat)
+    }
+
+    /// The boundary closure environment of the closure value a direct call
+    /// to `callee` returns from the closure literal at `seat`, keyed by the
+    /// emission owner the callee is lowered under
+    /// ([`StaticTransitionPlan::abi_unit_emission_owner`]), which is the
+    /// owner its emitter keys the same environment by. A closure-argument
+    /// unit emits under `ClosureArgument(S)`, where a capturing worker's
+    /// environment holds its static runs and names its worker; reading the
+    /// body's predeclared owner instead would decode another emission's
+    /// environment. Every other call keeps the predeclared owner.
+    pub(in crate::cranelift_backend) fn callee_boundary_closure_environment(
+        &self,
+        callee: Option<PredeclaredFunctionId>,
+        seat: StaticOriginId,
+    ) -> Result<Option<BoundaryClosureEnvironment>, CraneliftBackendError> {
+        if let Some(callee) = callee {
+            if let Some(descriptor) = self
+                .abi
+                .closure_argument_descriptors
+                .iter()
+                .find(|descriptor| descriptor.function == callee)
+            {
+                let owner = self.abi_unit_emission_owner(&descriptor.definition, callee)?;
+                return self.boundary_closure_environment(owner, seat);
+            }
+        }
+        self.predeclared_boundary_closure_environment(seat)
     }
 
     /// Resolve one exact two-endpoint checked-IH environment transport.
@@ -5578,13 +5606,18 @@ fn checked_ih_coordinate_run(
         };
         let word = match source {
             ContinuationWorkerCaptureSource::Lexical(sourced) => super::continuations::ClosureCaptureWord::Occurrence(*sourced),
-            ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => super::continuations::ClosureCaptureWord::StaticArgumentRun(
-                unit.worker_captures().get(*ordinal as usize)
-                    .filter(|capture| capture.ordinal() == *ordinal)
-                    .and_then(|capture| capture.run_source())
-                    .cloned()
-                    .ok_or_else(|| planner_error("a static argument run word has no issued source"))?,
-            ),
+            ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot } => {
+                super::continuations::ClosureCaptureWord::StaticArgumentRun {
+                    argument: *argument,
+                    word: *word,
+                    slot: *slot,
+                    source: unit.worker_captures().get(*ordinal as usize)
+                        .filter(|capture| capture.ordinal() == *ordinal)
+                        .and_then(|capture| capture.run_source())
+                        .cloned()
+                        .ok_or_else(|| planner_error("a static argument run word has no issued source"))?,
+                }
+            }
             ContinuationWorkerCaptureSource::Seed => return Err(planner_error(
                 "checked-IH captured environment: a capture in the ruled run has no source \
                  occurrence, so its field identity cannot be admitted from the plan",
@@ -6522,7 +6555,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
                         };
                         (Some(*sourced), aggregate_child_referent_owners(plan, &child_authority)?)
                     }
-                    super::continuations::ClosureCaptureWord::StaticArgumentRun(source) => {
+                    super::continuations::ClosureCaptureWord::StaticArgumentRun { source, .. } => {
                         if source.referent_affinity.is_empty() {
                             return Err(planner_error(
                                 "a static argument run word has no derived referent owners",
@@ -6662,7 +6695,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
                 }
                 // A run word has no source occurrence in the worker's
                 // closure; its owners are its issued source's affinity.
-                super::continuations::ClosureCaptureWord::StaticArgumentRun(source) => {
+                super::continuations::ClosureCaptureWord::StaticArgumentRun { source, .. } => {
                     if source.referent_affinity.is_empty() {
                         return Err(planner_error(
                             "a static argument run word has no derived referent owners",
@@ -7584,7 +7617,7 @@ fn fresh_result_destination(
                     for (capture_ordinal, capture_occurrence) in
                         environment.capture_words().iter().enumerate().filter_map(|(ordinal, word)| match word {
                             super::continuations::ClosureCaptureWord::Occurrence(origin) => Some((ordinal, *origin)),
-                            super::continuations::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                            super::continuations::ClosureCaptureWord::StaticArgumentRun { .. } => None,
                         })
                     {
                         let Some(
@@ -8256,7 +8289,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn validate_checke
                 .get(capture.capture_ordinal as usize)
                 .and_then(|word| match word {
                     super::continuations::ClosureCaptureWord::Occurrence(origin) => Some(*origin),
-                    super::continuations::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                    super::continuations::ClosureCaptureWord::StaticArgumentRun { .. } => None,
                 });
             if destination_environment.seat() != capture.closure_origin
                 || destination_environment.body_origin() != capture.closure_body_origin
@@ -11097,7 +11130,7 @@ fn boundary_continuation_result_proofs(
                                 super::continuations::ClosureCaptureWord::Occurrence(origin) => {
                                     *source != ContinuationWorkerCaptureSource::Lexical(*origin)
                                 }
-                                super::continuations::ClosureCaptureWord::StaticArgumentRun(run) => {
+                                super::continuations::ClosureCaptureWord::StaticArgumentRun { source: run, .. } => {
                                     !matches!(source, ContinuationWorkerCaptureSource::StaticArgumentRun { .. })
                                         || provenance.get(position).and_then(|capture| capture.run_source())
                                             != Some(run)
