@@ -11225,7 +11225,13 @@ impl<'a> Lowering<'a> {
             .into_iter()
             .map(LoweringEnvironmentBinding::Value)
             .collect();
-        let answer = self.lower_expr(builder, payload, &frame_env)?;
+        // CAPACITY step 7b follow-up: the payload is a child of the transport
+        // unit's planner-named worker body root, another source body entered
+        // inline here. Released before `?`.
+        let entry = SourceBodyEntry::enter(self, body_origin)?;
+        let answer = self.lower_expr(builder, payload, &frame_env);
+        entry.release(self);
+        let answer = answer?;
         if match &answer {
             LoweringOperand::Specialized(Lowered::RecursiveBackedge) => true,
             LoweringOperand::Residual(_) => false,

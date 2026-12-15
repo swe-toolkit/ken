@@ -21,7 +21,7 @@
 //! ⛔ **not** because this module filters them out. There is deliberately no
 //! filter here to get wrong.
 
-use super::core::{AmbientBodyAuthority, CheckedFrameFunctionScope, CheckedTokenFunctionScope};
+use super::core::{AmbientBodyAuthority, CheckedFrameFunctionScope, CheckedTokenFunctionScope, SourceBodyEntry};
 use super::*;
 use crate::cranelift_backend::surface::{LoweringCause, define_native_function};
 // `close_host_effect_seat_ledger`'s own `#[cfg(test)]` mutation check reaches
@@ -4073,6 +4073,11 @@ pub(super) fn lower_static_response_effect(
                             }
                         })
                         .collect::<Result<Vec<_>, _>>()?;
+                    // CAPACITY step 7b follow-up: the row's effect environment
+                    // names this operation argument's retained root, which may
+                    // sit in another source body than the effect. Entered
+                    // inline; released before `?`.
+                    let entry = SourceBodyEntry::enter(compiler, *origin)?;
                     let lowered = compiler.lower_expr(
                         builder,
                         SourceOccurrence {
@@ -4080,7 +4085,9 @@ pub(super) fn lower_static_response_effect(
                             static_origin: *origin,
                         },
                         &argument_environment,
-                    )?;
+                    );
+                    entry.release(compiler);
+                    let lowered = lowered?;
                     if lowered_arguments.insert(*origin, lowered.clone()).is_some() {
                         return Err(backend_module(
                             LoweringCause::PlannerInvariant,
