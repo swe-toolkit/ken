@@ -708,6 +708,35 @@ impl StaticTransitionPlan<'_> {
     /// A response drive may consult an admitted pending route's immutable owner
     /// evidence, without recomputing the source-to-emission relation locally.
     /// An ordinary response with no pending witness retains its existing plan.
+    /// The owner-keyed form of [`Self::selected_pending_response_at_vis`]: only
+    /// witnesses admitted under `owner`, the first component of their key
+    /// (Architect evt_5bkh2a1n6yjxp). One Vis body lowered under two
+    /// closure-argument specializations has one witness per owner.
+    pub(in crate::cranelift_backend) fn selected_pending_response_at_vis_under(
+        &self,
+        owner: ContinuationEmissionOwner,
+        vis: StaticOriginId,
+    ) -> Result<Option<&SelectedPendingLeafResponse>, CraneliftBackendError> {
+        let mut found = None;
+        for admission in self.selected_pending_calls.values() {
+            let PendingCallAdmission::ValidatedResponseOwner(witness) = admission else {
+                continue;
+            };
+            if witness.emission_owner() != owner {
+                continue;
+            }
+            for response in witness.responses().iter().filter(|row| row.vis == vis) {
+                if found.is_some_and(|previous| previous != response) {
+                    return Err(planner_error(
+                        "two admitted pending leaves under one emission owner disagree on a response emission",
+                    ));
+                }
+                found = Some(response);
+            }
+        }
+        Ok(found)
+    }
+
     pub(in crate::cranelift_backend) fn selected_pending_response_at_vis(
         &self,
         vis: StaticOriginId,
