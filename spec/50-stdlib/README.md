@@ -1038,6 +1038,9 @@ selector is specified in §1.4, not §2.
 - [Byte translation, deletion and squeezing](78-byte-translation.md) —
   `Data.Text.Translate` specifies ordered byte translation, deletion and
   squeezing across chunks with at most one carried byte.
+- [Folding lines at a byte width](79-byte-folding.md) — `Data.Text.Fold`
+  specifies byte-mode folding with optional breaks at blanks and bounded
+  pending state across chunks.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
