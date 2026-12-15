@@ -2059,6 +2059,42 @@ impl StaticTransitionPlan<'_> {
         coordinate: super::ContinuationSourceCoordinate,
         declared_slot: u32,
     ) -> Result<(), CraneliftBackendError> {
+        // A static formal's run word: the coordinate names `id`'s own entry,
+        // as the projection's run-word arm issued it (continuations.rs, the
+        // `source_owner == function` arm). Membership is that run, from its
+        // one authority; never a numeric agreement.
+        if let super::ContinuationSourceCoordinate::EntryAbi { source_owner, source_abi_position, .. } = coordinate {
+            if source_owner == self.closure_argument_function(id)? {
+                let record = self.closure_argument_specialization(id)?;
+                let mut found = None;
+                for (index, argument) in record.arguments.iter().enumerate() {
+                    if argument.worker.is_some() || argument.captures == 0 {
+                        continue;
+                    }
+                    let run = super::continuations::closure_argument_static_formal_run(self, id, index)?;
+                    if run.iter().any(|member| member.coordinate == coordinate)
+                        && found.replace(index).is_some()
+                    {
+                        return Err(planner_error(
+                            "a closure-argument entry coordinate is a word of two static argument runs",
+                        ));
+                    }
+                }
+                if found.is_none() {
+                    return Err(planner_error(
+                        "a closure-argument entry frame declares no static-argument run word for \
+                         this specialization-owned coordinate",
+                    ));
+                }
+                if source_abi_position != declared_slot {
+                    return Err(planner_error(
+                        "an entry-frame claim's declared slot is not the position at which that \
+                         closure-argument frame declares the run word",
+                    ));
+                }
+                return Ok(());
+            }
+        }
         let original_owner = self.closure_argument_specialization(id)?.original_owner;
         let source_position = super::continuations::predeclared_entry_frame_slot(self, original_owner, coordinate)?
             .ok_or_else(|| planner_error(
