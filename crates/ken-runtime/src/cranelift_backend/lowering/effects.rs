@@ -4302,11 +4302,53 @@ impl<'a> Lowering<'a> {
                     infeasible.reason(),
                 ))
             })?;
-        let mut members = specialized
+        // CAPACITY step 7, item 5 (Architect evt_7fate02bzk72b): rows are
+        // written per K unit, so several rows can share this effect key with
+        // different contents. Only the row this body emits for -- its exact
+        // response-owner identity -- contributes; zero rows after filtering,
+        // or rows at the key with no response-owner identity in scope,
+        // refuse. There is no fallback to the union over every row.
+        let at_key = specialized
             .iter()
             .filter(|row| row.effect_origin() == effect_origin)
-            .map(StaticResponseContinuation::vis_origin)
-            .collect::<BTreeSet<_>>();
+            .collect::<Vec<_>>();
+        let mut members = BTreeSet::new();
+        if !at_key.is_empty() {
+            let Some(owner_id) = self.function_local.static_response_owner else {
+                return Err(backend_module(LoweringCause::PlannerInvariant, format!(
+                    "CAPACITY item 5 stop: grafted-spine terminal members at effect {effect_origin:?} \
+                     have {} specialized rows, but the body lowering the effect holds no response-owner \
+                     identity (placement {:?})",
+                    at_key.len(), self.emitting_function_owner,
+                )));
+            };
+            let owners = self
+                .static_transition_plan
+                .static_response_owner_specializations()?
+                .map_err(|infeasible| {
+                    backend_module(LoweringCause::Fragment, format!(
+                        "compile-time response specialization is infeasible at {:?}: {}",
+                        infeasible.vis_origin(),
+                        infeasible.reason(),
+                    ))
+                })?;
+            let row_id = owners
+                .iter()
+                .find(|owner| owner.id() == owner_id)
+                .map(|owner| owner.response())
+                .ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,
+                    "a response-owner identity has no planned owner specialization".to_string()))?;
+            members.extend(at_key.iter()
+                .filter(|row| row.id() == row_id)
+                .map(|row| row.vis_origin()));
+            if members.is_empty() {
+                return Err(backend_module(LoweringCause::PlannerInvariant, format!(
+                    "CAPACITY item 5: grafted-spine terminal members at effect {effect_origin:?} have \
+                     {} specialized rows, none of them this body's response row {row_id:?}",
+                    at_key.len(),
+                )));
+            }
+        }
         members.extend(
             self.static_transition_plan
                 .static_response_deferred()
