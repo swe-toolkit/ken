@@ -406,6 +406,78 @@ class ParserTests(unittest.TestCase):
                 self.assertEqual(self.opaque_trace([self.sibling_killed, self.opaque_entry,
                                                    *tail, self.opaque_tid_killed]), [('16717', form)])
 
+    # Reduced from the complete raw trace of run 49476326174 (shard 5,
+    # lang_elab_native_stack_depth): a helper sends SIGABRT to the ken child
+    # 17173, its thread 17176 prints an identity-free entry, and the group is
+    # then reaped by that signal. 17172 stands in for the unrelated group
+    # whose record (17171 close in the raw trace) falls between entry and reap.
+    fatal_signal_entry = '17176 ???( <unfinished ...>'
+    fatal_signal_delivery = '17173 --- SIGABRT {si_signo=SIGABRT, si_code=SI_USER, si_pid=17174, si_uid=1001} ---'
+    fatal_signal_start = [
+        '17172 execve("/tmp/sh", ["sh"], 0x1) = 0',
+        '17172 clone3({flags=CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND, exit_signal=SIGCHLD, '
+        'stack=0x768f5b13a000, stack_size=0x9000}, 88) = 17173',
+        '17173 execve("/tmp/ken", ["ken", "repl"], 0x1) = 0',
+        '17173 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|'
+        'CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7b70d24f1ce8, parent_tid=0x7b70d24f1990, exit_signal=0, '
+        'stack=0x7b70d24e1000, stack_size=0xf200, tls=0x7b70d24f16c0} => {parent_tid=[17175]}, 88) = 17175',
+        '17173 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|'
+        'CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7b70d21ffce8, parent_tid=0x7b70d21ff990, exit_signal=0, '
+        'stack=0x7b70c21ff000, stack_size=0xffff200, tls=0x7b70d21ff6c0} => {parent_tid=[17176]}, 88) = 17176',
+    ]
+    fatal_signal_end = [
+        '17172 close(4<pipe:[48551]>)            = 0',
+        '17175 +++ killed by SIGABRT (core dumped) +++',
+        '17176 +++ killed by SIGABRT (core dumped) +++',
+        '17173 +++ killed by SIGABRT (core dumped) +++',
+        '17172 +++ killed by SIGABRT (core dumped) +++',
+    ]
+
+    def fatal_signal_trace(self, records):
+        discharged = []
+        reads = list(trace_events(records, '/checkout', group_exit_unfinished=lambda *item: discharged.append(item)))
+        self.assertEqual([read.path for read in reads], ['/tmp/sh', '/tmp/ken'])
+        return discharged
+
+    def assert_fatal_signal_refused(self, records):
+        discharged = []
+        with self.assertRaises(AuditError) as error:
+            list(trace_events(records, '/checkout', group_exit_unfinished=lambda *item: discharged.append(item)))
+        self.assertEqual(str(error.exception),
+                         f'audit inconclusive (opaque record) without known group exit: {self.fatal_signal_entry!r}')
+        self.assertEqual(discharged, [])
+
+    def test_opaque_entry_discharged_by_delivered_fatal_signal(self):
+        # (d) a delivery stop for SIG_X on the entry's group precedes the
+        # entry; (a)-(c) the entry's next record is its own SIG_X reap and
+        # every group record from entry to reap is a SIG_X reap.
+        records = [*self.fatal_signal_start, self.fatal_signal_delivery, self.fatal_signal_entry,
+                   *self.fatal_signal_end]
+        self.assertEqual(self.fatal_signal_trace(records), [('17176', 'killed')])
+
+    def test_opaque_entry_fatal_signal_refusals(self):
+        start, delivery, entry, end = (self.fatal_signal_start, self.fatal_signal_delivery,
+                                       self.fatal_signal_entry, self.fatal_signal_end)
+        other_group = delivery.replace('17173 ---', '17172 ---', 1)
+        group_stop = '17173 --- stopped by SIGABRT ---'
+        sigkill = [line.replace('SIGABRT (core dumped)', 'SIGKILL') for line in end]
+        for label, records in (
+            ('c1 no delivery stop', [*start, entry, *end]),
+            ('c2 delivery between entry and reap', [*start, entry, delivery, *end]),
+            ('c3 delivered signal differs from reaps', [*start, delivery.replace('SIGABRT', 'SIGSEGV'), entry, *end]),
+            ('c4 delivery on another known group', [*start, other_group, entry, *end]),
+            ('c5 group-stop is not a delivery', [*start, group_stop, entry, *end]),
+            ('c6 entry resumes before its reap',
+             [*start, delivery, entry, '17176 <... ??? resumed>)              = ?', *end]),
+            ('c7 sibling exits normally between entry and reap',
+             [*start, delivery, entry, *[line.replace('killed by SIGABRT (core dumped)', 'exited with 0')
+                                         if line.startswith('17175 ') else line for line in end]]),
+            ('c8 SIGKILL is never a delivery witness',
+             [*start, delivery.replace('SIGABRT', 'SIGKILL'), entry, *sigkill]),
+        ):
+            with self.subTest(label):
+                self.assert_fatal_signal_refused(records)
+
     def test_archived_unpaired_mrc_group_exit(self):
         # Reduced from the archived local strace 6.13 MRC capture around line
         # 14997. Start at the decoded group parent; omit independent TIDs.

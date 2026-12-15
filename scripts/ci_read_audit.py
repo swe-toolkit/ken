@@ -88,10 +88,11 @@ OPAQUE_CALL = re.compile(r"(\d+)\s+\?\?\?\(\)\s+=\s+(\?|\? <unavailable>)$")
 OPAQUE_START = re.compile(r"(\d+)\s+\?\?\?\(\s*<unfinished \.\.\.>$")
 OPAQUE_END = re.compile(r"(\d+)\s+<\.\.\. \?\?\? resumed>\)\s+= \?$")
 EXITED = re.compile(r"(\d+)\s+\+\+\+ exited with \d+ \+\+\+$")
-KILLED = re.compile(r"(\d+)\s+\+\+\+ killed by SIG[A-Z0-9_]+(?: \(core dumped\))? \+\+\+$")
+KILLED = re.compile(r"(\d+)\s+\+\+\+ killed by (SIG[A-Z0-9_]+)(?: \(core dumped\))? \+\+\+$")
 SUPERSEDED = re.compile(r"(\d+)\s+\+\+\+ superseded by execve in pid (\d+) \+\+\+$")
 TID_PREFIX = re.compile(r"(?:\[pid\s+(\d+)\]|(\d+))\s+")
-SIGNAL = re.compile(r"\d+\s+--- (?:SIG[A-Z0-9_]+ \{.*\}|stopped by SIG[A-Z0-9_]+) ---$")
+# Group 1: a signal-delivery stop's signal; group 2: a group-stop's signal.
+SIGNAL = re.compile(r"\d+\s+--- (?:(SIG[A-Z0-9_]+) \{.*\}|stopped by (SIG[A-Z0-9_]+)) ---$")
 CHILD_TID = re.compile(r"[1-9]\d*$")
 CLONE_FLAG = re.compile(r"[A-Z][A-Z0-9_]*")
 ERRNO_RESULT = re.compile(r"-1 [A-Z][A-Z0-9_]*(?: \(.*\))?$")
@@ -347,14 +348,17 @@ def trace_records(lines, *, require_closed=True):
                 raise AuditError(f"record before reap after result placeholder of TID {tid}: {line!r}")
             if reap:
                 reaped.add(tid)
-            if SIGNAL.fullmatch(line):
+            if signal := SIGNAL.fullmatch(line):
                 if tid in pending or tid in opaque:
                     crossed.add(tid)
+                stop = ("delivered", signal[1]) if signal[1] else ("stopped", signal[2])
+                queued[index] = (tid, *stop, None, line)
                 continue
             if OPAQUE_CALL.fullmatch(line):
                 if tid in pending or tid in opaque:
                     raise AuditError(f"identity-free call after known unfinished entry: {line!r}")
                 awaiting_reap.add(tid)
+                queued[index] = (tid, "opaque call", "", None, line)
                 continue
             if match := DETACHED.fullmatch(line):
                 detached = True
@@ -363,6 +367,9 @@ def trace_records(lines, *, require_closed=True):
         if require_closed and (EXITED.fullmatch(line) or SUPERSEDED.fullmatch(line)):
             if tid in opaque:
                 terminal.add(tid)
+            queued[index] = (tid, "exited", "", None, line)
+            while queued and (first := next(iter(queued))) not in creations:
+                yield queued.pop(first)
             continue
         if (match := OPAQUE_START.fullmatch(line)) or (killed := KILLED.fullmatch(line)):
             if match:
@@ -374,7 +381,7 @@ def trace_records(lines, *, require_closed=True):
             else:
                 if killed[1] in opaque:
                     terminal.add(killed[1])
-                queued[index] = (killed[1], "killed", "", None, line)
+                queued[index] = (killed[1], "killed", killed[2], None, line)
             while queued and (first := next(iter(queued))) not in creations:
                 yield queued.pop(first)
             continue
@@ -395,6 +402,7 @@ def trace_records(lines, *, require_closed=True):
             if original := opaque.get(pid):
                 if EXITED.fullmatch(line):
                     terminal.add(pid)
+                    queued[index] = (pid, "exited", "", None, line)
                     continue
                 raise AuditError(f"syscall after identity-free unfinished record {original!r}: {line!r}")
         if match := START.fullmatch(line):
@@ -498,13 +506,23 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
     fd_tables = {}
     pending_fds = {}
     groups, group_exits, killed_groups, discharged = {}, collections.defaultdict(set), set(), {}
-    undischarged = None  # first opaque entry without a prior group witness
+    # Opaque entries without a prior group witness, in record order. Each may
+    # still be discharged by its own fatal-signal reap (see the "killed" arm).
+    undischarged = {}  # pid -> (entry line, group, group records since, signals delivered before)
+    delivered = collections.defaultdict(set)  # group -> signals with a delivery stop so far
     null_statx_tids = []
     first_record = True
     lines, traced = trace_body(lines)
     fd_protocol = FD_PROOF_SYSCALLS <= traced
     for pid, syscall, args, result, line in trace_records(lines, require_closed=require_closed):
         try:
+            for _, pending_group, seen, _ in undischarged.values():
+                if groups.get(pid) == pending_group:
+                    seen.append((syscall, args))
+            if syscall == "delivered" and (group := groups.get(pid)) is not None:
+                delivered[group].add(args)
+            if syscall in {"exited", "delivered", "stopped", "opaque call"}:
+                continue  # census-only records, surfaced for the checks above
             if first_record and syscall in EXECS and pid.isdecimal():
                 groups[pid] = pid
             first_record = False
@@ -512,6 +530,16 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
             if syscall == "exit_group" and group is not None:
                 group_exits[group].add(pid)
             if syscall == "killed":
+                if (entry := undischarged.get(pid)) is not None:
+                    # Discharge only if the group saw a delivery stop for this
+                    # catchable signal before the entry, the entry's next
+                    # record is this reap, and every group record since the
+                    # entry, this one included, is a reap by the same signal.
+                    _, _, since, before = entry
+                    if (args in before and args != "SIGKILL"
+                            and all(seen == ("killed", args) for seen in since)):
+                        del undischarged[pid]
+                        discharged[pid] = "killed"
                 if group is not None:
                     killed_groups.add(group)
                 elif not require_closed:
@@ -522,10 +550,9 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                     raise AuditError(f"audit inconclusive (opaque record) without known group exit: {line!r}")
                 if group in killed_groups or group_exits[group] - {pid}:
                     discharged[pid] = "unpaired"
-                elif undischarged is None:
-                    # Neither a later reap nor a placeholder resume shows
-                    # that this entry did not execute.
-                    undischarged = line
+                else:
+                    # No prior witness shows that this entry did not execute.
+                    undischarged[pid] = (line, group, [], frozenset(delivered[group]))
                 continue
             if syscall == "??? resumed":
                 if pid in discharged:
@@ -596,8 +623,9 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                 fd_tables.pop(pid, None)
         except (ValueError, SyntaxError, IndexError, StopIteration) as error:
             raise AuditError(f"{error}: {line!r}") from error
-    if undischarged is not None:
-        raise AuditError(f"audit inconclusive (opaque record) without known group exit: {undischarged!r}")
+    if undischarged:
+        first, *_ = next(iter(undischarged.values()))
+        raise AuditError(f"audit inconclusive (opaque record) without known group exit: {first!r}")
     if tolerated_null_statx is not None:
         for pid in null_statx_tids:
             tolerated_null_statx(pid)
