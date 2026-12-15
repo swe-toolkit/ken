@@ -88,7 +88,9 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
    (Architect `evt_316mna6t0xazs`, shape (a), on Research advisory
    `evt_14fw0ezh612yt`; done before arm C). Structural closure of the §1b
    predicate below, not a fourth site fix.
-   - **Step 1.** Add `StaticTransitionPlan::effective_abi_header(owner)`
+   - **Step 1.** Add
+     `StaticTransitionPlan::effective_abi_header(owner, function)` (an
+     instance is emission owner plus raw function, `evt_59f7a6rgymf7z` Q2)
      next to `closure_argument_root_of` in continuations.rs. The None arm
      returns the raw `AbiDescriptor` header (abi.rs:516) of the owner's
      function. The Some arm returns the header the planner already builds
@@ -101,8 +103,10 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
      classify it (i) migrate to `effective_abi_header(owner)` or (ii) raw
      by design, with a one-line comment. Log (file:line, class, reason).
      Must migrate: OwnedContext `raw_parameters`/`raw_captures`
-     (units.rs:7843-7925, keyed on the context's emission owner) and the
-     planner twin at continuations.rs:3512. Regex census at `dfe7a7ac6`:
+     (units.rs:7843-7925, keyed on the context's emission owner). The
+     planner twin at continuations.rs:3512 is (ii) raw by design
+     (`evt_59f7a6rgymf7z` Q1: no owner in its signature, :3504 refuses any
+     non-raw seed, the remap is downstream). Regex census at `dfe7a7ac6`:
      68 lines in 14 files.
    - **Step 3.** The context-body template site (units.rs:8287) routes
      through `override_specialized_in_func` with
@@ -117,6 +121,24 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
      five-site log; arm-C WIP `6831941e8`, unmeasured, beneath.
    - Measure first, per row: (site, owner, root, header source raw or
      instance, override applied).
+   - Done at WIP `7e61c217f`: AC-1c passes on all three rows; M1 red; M2
+     red on selected_pending. Two refusals follow past :7754 (inventory
+     line 4).
+   - **Step 4, measurement return, no repair** (`evt_59f7a6rgymf7z` Q3),
+     per row from its own run: (a) selected_pending at the failing `vis`:
+     each admitted witness's key, emission owner and matching responses
+     (owner, disposition, relocated joins), and the instance key each
+     caller holds (units.rs:6104, responses.rs:5277), naming any
+     `DeferredResponseRow` field that identifies the producer's emission;
+     (b) calls.rs:1879 on line_service and supervisor: fill site, emission
+     owner and function, reference origin and symbol, the owner passed to
+     `declare_in_func`, and every owner whose edges hold that reference;
+     (c) the population: every `StaticTransitionPlan` accessor called from
+     `lowering/` keyed on a `StaticOriginId` without an emission owner
+     whose result carries an owner field, with file:line and one
+     supervisor run's call count. No repair and no arm-C mutations until
+     the Architect rules on it; the running arm-C AC-1a/AC-2a measurement
+     may finish.
 6. **Capacity repair: arm C, ruled** (Architect `evt_5rhk2hg7skec7` on
    D0 `evt_75dwkv3z5zm17`). Outline the per-call residual decode
    (`decode_recursive_residual` under `call_declared_context`, calls.rs:1402)
@@ -153,8 +175,8 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
   `effective_abi_header` returns the raw header for a Some root, and
   selected_pending goes red at :7754 on the verbatim operand-count text
   (8 operands against 1 parameters plus 5 captures); M2 bypasses the
-  continuations.rs:3512 twin and goes red on a row, or no row reaches it
-  and it is a measured GAP, not a pass.
+  continuations.rs:3512 twin and goes red on a row (met: selected_pending,
+  `evt_59f7a6rgymf7z`).
 - **AC-2a.** Helper keys are logged. Their count equals the distinct
   (owner, context, slot) identities, at most 11, and no two keys differ
   only by an SSA value. Measure it from a per-row, supervisor-only
@@ -186,12 +208,14 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 3 (Architect `evt_4e3v7jnm8b0zc`; Research advisory
+§1a count 4 (Architect `evt_4e3v7jnm8b0zc`; Research advisory
 `evt_14fw0ezh612yt`; ruled `evt_316mna6t0xazs`, amend in place as Wall 3b,
-no recut; next Research trigger at 6). §1b: entries 2 and 3 share the
-predicate "the ABI of a unit emitted under a closure-argument
-specialization is read from the raw owner's authority, not from its
-emission root"; Wall 3b is its answer. Entry 1 is independent.
+no recut; entry 4 `evt_59f7a6rgymf7z`; next Research trigger at 6). §1b:
+entries 2 and 3 share the predicate "the ABI of a unit emitted under a
+closure-argument specialization is read from the raw owner's authority, not
+from its emission root"; Wall 3b is its answer. Entry 4 is the same
+predicate with "ABI" removed: non-ABI members of the class, ruled only
+after the step-4 population measurement. Entry 1 is independent.
 
 1. Wall 2 field identity: run-word identity included slot, a per-argument
    attribute (slot = argument.position), so words of one run collided;
@@ -205,6 +229,12 @@ emission root"; Wall 3b is its answer. Entry 1 is independent.
    continuations.rs:3512 reads descriptor.header the same way) while the
    planner gave the context a CA-root worker run (8=1+7, 24=1+23, 37=1+36);
    keyed on the raw owner's descriptor read as the context's ABI.
+4. after Wall 3b, two plan lookups consulted while emitting under a CA root
+   are keyed on raw source identity: selected_pending_response_at_vis(vis)
+   (one Vis body under two CA specializations; each witness carries its
+   emission owner, the query drops it) and function_local.declaration_calls
+   at calls.rs:1879 (keyed on the reference origin; edges declared from the
+   raw owner); keyed on raw source origin read as instance identity.
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
