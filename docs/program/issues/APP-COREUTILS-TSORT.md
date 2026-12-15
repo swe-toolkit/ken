@@ -6,7 +6,7 @@ owner: ergo
 size: M
 tier: T2
 gate: architect
-depends_on: []
+depends_on: [CAT-VECTOR-FIN-DECEQ]
 blocks: []
 github: null
 origin: "Operator 2026-12-11: verified coreutils. Ergo client of the landed Algorithm.Graphs.Dependency (L3b); needs no new package beyond the AC-0 ruling. Steward-framed, 2026-12-15."
@@ -26,6 +26,11 @@ test.
 
 ## Settled inputs
 
+- **Governing ruling.** AC-0 is met: Architect evt_5q0twye3n90tg rules
+  the route, the `DecEq (Fin n)` home and the loop reporting. A later
+  ruling in that thread governs over it. Write the tool against an
+  abstract `(d : DecEq (Fin n))` now. AC-1 waits for
+  CAT-VECTOR-FIN-DECEQ to land.
 - **Release.** Ready now. `Algorithm.Graphs.Dependency` is on main:
   `Graph`, `TopoOrder` (unique, complete, every edge forward),
   `OrderOrCycle` and `dependency_order_or_cycle` (:1144). `Finite (Fin n)`
@@ -53,7 +58,8 @@ test.
   - A 1000-edge chain `i i+1` prints `1` to `1001` in order.
 - **GNU errors.**
   - A cycle: GNU prints `tsort: FILE: input contains a loop:`, then one
-    `tsort: TOKEN` line per loop member, to standard error. It still
+    `tsort: TOKEN` line per loop member, to standard error. One run can
+    print several blocks; the five loop rows in the ruling are AC-1 rows. It still
     prints every token to standard output and exits 1. `a b`, `b a`,
     `c c` prints `c a b` on standard output and `a`, `b` as the loop.
   - An odd token count prints `tsort: FILE: input contains an odd number
@@ -89,7 +95,9 @@ test.
 - **AC-3.** Mutations, each red on a named row and green on restore:
   - visit successors in input order instead of reverse input order;
   - start the queue in input order instead of byte-sorted order;
-  - exit 0 when the input contains a loop.
+  - exit 0 when the input contains a loop;
+  - enqueue a successor before its last predecessor is printed. This must
+    go red as the internal-error exit, not as a wrong order.
 - **AC-4.** Every new test file has its `scripts/ci-read-sets.tsv` row.
   CI is green.
 
