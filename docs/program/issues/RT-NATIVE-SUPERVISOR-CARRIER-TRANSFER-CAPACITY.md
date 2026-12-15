@@ -217,6 +217,25 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
      planner-issued root origin; `check_body_raw_owner` disagrees at a
      checked site; a reader refuses; a new first refusal outside aggregate
      ownership.
+   - **AC-B inline root entries** (Architect `evt_4v72cbmwtwww2`, on stop
+     `evt_4tfrhn0yg53d` at WIP `4121e396d`). A body-only `SourceBodyEntry`
+     (enter swaps only `body_raw_owner`; release restores it) wraps every
+     inline entry into another body's retained root, starting with
+     `lower_bracket_lexical_k` (core.rs:3970), `lower_construct_bracket_entry`
+     (:18368) and `drive_response_at_source` (:6637, :6687). Each entry
+     must match a planner fact naming that body: the `k_body_origin()`
+     guard after `settle_bracket_at_source` (:7797, :18364); the existing
+     `worker_body_origin` check at :6687; at :6637, enter only if a fact
+     names the body. A test-only census records each occurrence whose
+     `source_body_owner` differs from the installed owner. Gates: AC-B on
+     all three fixtures; AC-B(b) zero census edges on all three (a further
+     retained-root entry with a naming fact is pre-authorized and counted);
+     M-K (drop the :3970 enter: P6 -> P4 at O1399 and the :2371 refusal);
+     M-decl (flip the guard: "a settled bracket K is not its row's K
+     body"); M-release (GAP allowed); M4'. Then P7. Stops: an edge reached
+     through `child_occurrence` with no root entry; an edge through a root
+     with no naming fact (including :6637); a reader refuses at zero
+     edges; a new first refusal.
 
 ## Acceptance
 
@@ -286,8 +305,10 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 10 (entry 10 at step-7b WIP 6ef14c10f, Architect
-`evt_2vcj9cka2fdff`, advancing; next Research trigger at 12). Count 9
+§1a count 11 (entry 11 at step-7b WIP 4121e396d, Architect
+`evt_4v72cbmwtwww2`, advancing; at the next advancing stop the Architect
+holds and calls Research before ruling). Count 10 (entry 10 at step-7b WIP
+6ef14c10f, Architect `evt_2vcj9cka2fdff`). Count 9
 (entry 9 at step-7 WIP 850568a04, Architect `evt_73mfbbk8x0p28`; answered
 by step 7b, `evt_3fdxx73seqpc6`). Count 8 (entries 7 and 8 at step-7 WIP 6dfd15765, Architect
 `evt_3bk86vbbxn4vw`). Count 6 (entry 6 at 16ea01231; second Research
@@ -353,6 +374,9 @@ after the step-4 population measurement. Entry 1 is independent.
 10. nested non-physical ambient scopes lowered a foreign body under the
     enclosing body's SourceBodyOwner — keyed on the physical-body flag
     (only bind_body and EffectAuthority installed body_raw_owner)
+11. The bracket lexical K root is entered inline (core.rs:3970, via
+    ProducerTrampolineWork::LexicalK) and installs no source-body owner.
+    Keyed on: inline entry into another body's retained root.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
@@ -364,6 +388,9 @@ Entry 10 is in entry 9's class: two SourceBodyOwner roles are live at
 once, the emitting root and the entered body. Step 7b typed the roles but
 left one binder switching emission authority without body provenance; the
 required-argument bind closes it (`evt_2vcj9cka2fdff`).
+Entries 10 and 11 are one defect (`evt_4v72cbmwtwww2`): an inline entry
+into another source body's retained root does not install that body's
+owner. The census-measured `SourceBodyEntry` closes the class.
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
