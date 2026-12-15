@@ -6101,7 +6101,10 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         #[cfg(feature = "px8-ds-test-support")]
         let pending_vis_owner = compiler
             .static_transition_plan
-            .selected_pending_response_at_vis(emission.row.vis_origin())?
+            .selected_pending_response_at_vis_under(
+                emission.owner.selected_caller().emission_owner(),
+                emission.row.vis_origin(),
+            )?
             .is_some();
         #[cfg(feature = "px8-ds-test-support")]
         let body_mutation = claim_static_response_owner_body_mutation(|mutation| match mutation {
@@ -8022,11 +8025,18 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         function_local.verifies_recorded_discharges = true;
         function_local.grafted_spine_scope =
             Some(GraftedSpineFunctionScope::ContinuationContext(context.id));
-        // The raw body's OWN call edges, declared into this function. They are
-        // the raw owner's edges because the body is the raw owner's body; what
-        // this context changes is the environment, never which callees the
-        // source names.
-        let declared_calls = call_edges.declare_in_func(context.raw_owner, module, &mut func)?;
+        // The call edges of the instance this context's emission owner makes
+        // of the raw body (Architect evt_5bkh2a1n6yjxp): the same
+        // `effective_instance` the context's ABI header comes from, so header
+        // and edges name one function. Off a closure-argument root that is the
+        // raw owner; under one whose scope gives the raw closure a capturing
+        // worker W, it is W. The context changes the environment, never which
+        // callees the source names.
+        let instance = compiler
+            .static_transition_plan
+            .effective_instance(ContinuationEmissionOwner::Specialization(context.enclosing), context.raw_owner)?
+            .function();
+        let declared_calls = call_edges.declare_in_func(instance, module, &mut func)?;
         function_local.unit_calls = declared_calls.static_bodies;
         // This generated Function is owned by the enclosing specialization even
         // though it lowers the raw owner's body. Retained closures reaching that
@@ -8035,7 +8045,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         // claims before body emission; the later call lookup remains unchanged
         // and fail-closed.
         call_edges.declare_retained_body_targets_in_func(
-            context.raw_owner,
+            instance,
             module,
             &mut func,
             &mut function_local.unit_calls,
@@ -12032,7 +12042,14 @@ fn define_unit_body<M: Module>(
         .abi_unit_emission_owner(&unit.definition, unit.function)?;
     function_local.grafted_spine_scope =
         Some(GraftedSpineFunctionScope::Predeclared(unit.function));
-    let declared_calls = call_edges.declare_in_func(unit.function, module, &mut func)?;
+    // The edges of the same instance `unit_abi_header` takes this unit's ABI
+    // from, so header and edges cannot drift (Architect evt_5bkh2a1n6yjxp).
+    // Raw for every unit lowered as itself.
+    let instance = compiler
+        .static_transition_plan
+        .effective_instance(emission_owner, unit.function)?
+        .function();
+    let declared_calls = call_edges.declare_in_func(instance, module, &mut func)?;
     // `D3` — this ordinary Function declares its OWN `FuncRef` for every causal
     // token it owns, keyed by the four-field identity. Minted here, into this
     // `Function`; never passed across functions.

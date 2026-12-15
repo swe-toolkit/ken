@@ -7288,6 +7288,21 @@ fn closure_argument_emission_root(
     Err(planner_error("a continuation emitter chain does not terminate"))
 }
 
+/// The planned function whose identity a body has when emitted under an owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::cranelift_backend) enum EffectiveInstance {
+    Raw(PredeclaredFunctionId),
+    CapturingWorker { capturing: ClosureArgumentSpecializationId, function: PredeclaredFunctionId },
+}
+
+impl EffectiveInstance {
+    pub(in crate::cranelift_backend) fn function(self) -> PredeclaredFunctionId {
+        match self {
+            Self::Raw(function) | Self::CapturingWorker { function, .. } => function,
+        }
+    }
+}
+
 impl StaticTransitionPlan<'_> {
     /// The closure-argument root a body emitted under `owner` belongs to, by
     /// the same emission-owner walk the planner used to give its envelope W's
@@ -7299,44 +7314,58 @@ impl StaticTransitionPlan<'_> {
         closure_argument_emission_root(&self.continuation_specializations, owner)
     }
 
-    /// The ABI of `function`'s body when it is emitted under `owner`
-    /// (Architect evt_316mna6t0xazs, Wall 3b, shape (a): instance-keyed ABI,
-    /// shared body).
+    /// `function`'s body as `owner` instantiates it (Wall 3b, shape (a)). The
+    /// one authority for both the ABI header and the call edges of an emitted
+    /// body (Architect evt_5bkh2a1n6yjxp).
     ///
-    /// Off a closure-argument root this is the function's own descriptor
-    /// header. Under a root, a closure body whose literal has a capturing
-    /// worker `W` in that root's scope takes `W`'s expanded header: the
-    /// `closure_capturing_worker` selection `closure_argument_worker_provenance`
-    /// uses to give the planner's run `W`'s words. A closure-argument unit's
-    /// own descriptor is already its instance header.
+    /// Off a closure-argument root the instance is the function itself. Under
+    /// a root, a closure body whose literal has a capturing worker `W` in that
+    /// root's scope is `W`: the `closure_capturing_worker` selection
+    /// `closure_argument_worker_provenance` uses to give the planner's run
+    /// `W`'s words. A closure-argument unit is already its own instance.
     ///
     /// `function` is a parameter because an emission owner alone does not
-    /// name the raw body: a generated context and its enclosing
-    /// specialization share one owner.
+    /// name the raw body: a generated context shares its enclosing
+    /// specialization's owner.
+    pub(in crate::cranelift_backend) fn effective_instance(
+        &self,
+        owner: ContinuationEmissionOwner,
+        function: PredeclaredFunctionId,
+    ) -> Result<EffectiveInstance, CraneliftBackendError> {
+        let descriptor = self.abi.descriptors.iter()
+            .chain(self.abi.closure_argument_descriptors.iter())
+            .find(|descriptor| descriptor.function == function)
+            .ok_or_else(|| planner_error("an effective instance names a function with no descriptor"))?;
+        let closure_origin = match descriptor.definition {
+            AbiUnitDefinition::ClosureBody { defining_origin, .. } => defining_origin,
+            AbiUnitDefinition::CallableDeclaration { declaration_origin, .. } => declaration_origin,
+            _ => return Ok(EffectiveInstance::Raw(function)),
+        };
+        let root = self.closure_argument_root_of(owner)?;
+        let Some(capturing) = closure_capturing_worker(self, root, closure_origin)? else {
+            return Ok(EffectiveInstance::Raw(function));
+        };
+        Ok(EffectiveInstance::CapturingWorker { capturing, function: self.closure_argument_function(capturing)? })
+    }
+
+    /// The ABI header of [`Self::effective_instance`].
     pub(in crate::cranelift_backend) fn effective_abi_header(
         &self,
         owner: ContinuationEmissionOwner,
         function: PredeclaredFunctionId,
     ) -> Result<AbiFrameHeader, CraneliftBackendError> {
-        let descriptor = self.abi.descriptors.iter()
-            .chain(self.abi.closure_argument_descriptors.iter())
-            .find(|descriptor| descriptor.function == function)
-            .ok_or_else(|| planner_error("an effective ABI header names a function with no descriptor"))?;
-        let closure_origin = match descriptor.definition {
-            AbiUnitDefinition::ClosureBody { defining_origin, .. } => defining_origin,
-            AbiUnitDefinition::CallableDeclaration { declaration_origin, .. } => declaration_origin,
-            // The instance is the function itself.
-            _ => return Ok(descriptor.raw_header.raw()),
-        };
-        let root = self.closure_argument_root_of(owner)?;
-        let Some(capturing) = closure_capturing_worker(self, root, closure_origin)? else {
-            return Ok(descriptor.raw_header.raw());
-        };
-        let worker = self.closure_argument_function(capturing)?;
-        self.abi.closure_argument_descriptors.get(capturing.0 as usize)
-            .filter(|descriptor| descriptor.function == worker)
-            .map(|descriptor| descriptor.raw_header.raw())
-            .ok_or_else(|| planner_error("a capturing worker selected for an instance ABI has no descriptor"))
+        match self.effective_instance(owner, function)? {
+            EffectiveInstance::Raw(function) => self.abi.descriptors.iter()
+                .chain(self.abi.closure_argument_descriptors.iter())
+                .find(|descriptor| descriptor.function == function)
+                .map(|descriptor| descriptor.raw_header.raw())
+                .ok_or_else(|| planner_error("an effective ABI header names a function with no descriptor")),
+            EffectiveInstance::CapturingWorker { capturing, function } => self.abi
+                .closure_argument_descriptors.get(capturing.0 as usize)
+                .filter(|descriptor| descriptor.function == function)
+                .map(|descriptor| descriptor.raw_header.raw())
+                .ok_or_else(|| planner_error("a capturing worker selected for an instance ABI has no descriptor")),
+        }
     }
 
     /// The ABI of an emittable unit lowered as itself, under its own emission
