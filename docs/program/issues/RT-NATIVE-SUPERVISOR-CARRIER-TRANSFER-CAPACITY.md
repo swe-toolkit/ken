@@ -175,6 +175,34 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
    - **Retain.** Every entry 1 to 5 fix and pin stays, with its regression
      tests unchanged. `BracketRegionKey`, the analysis pass and the
      line-225 sentinel do not change.
+8. **Step 7b: owner roles get their own types** (Architect
+   `evt_3fdxx73seqpc6`, after Research `evt_750k26vbexjg7`; Steward scope
+   `evt_6bddqmehk2thy`, amend in place). Start from WIP `850568a04`. Step 7's
+   per-instance view and items A, M-a, M-b and M-c (with AbortExit) do not
+   change.
+   - **Types.** `SourceBodyOwner`, `DefiningUnit` and `PhysicalOwner`, each
+     with one constructor (`source_body_owner(origin)`, the renamed
+     `body_raw_owner`; `DefiningUnit::stamp` in planning only;
+     `AmbientBodyAuthority::bind_body`). Planner tables are keyed by their
+     writer's role, and the `Lowering` fields and row accessors return their
+     role's type, as the ruling lists.
+   - **Item B.** `EffectAuthority::bind` takes a `DefiningUnit` and installs
+     `source_body_owner(effect_origin)`. The base-owner root derivation, the
+     debug cross-check and the M4 seam are deleted.
+   - **C1.** At the candidate SHA, a grep of `crates/ken-runtime` finds the
+     three constructors called only at their ruled sites, each reported by
+     file:line, and no call from lowering to `DefiningUnit::stamp`.
+   - **C2.** Passing `self.defining_unit` where effects.rs:579 reads
+     `self.body_raw_owner` fails `scripts/ken-cargo check -p ken-runtime`
+     with E0308 naming both types. Quote the error, then revert.
+   - **AC-B.** PX8-F 637, line_service 1442 and supervisor 1091 run with no
+     item-3 refusal, then continue to P7.
+   - **M4'.** Installing `source_body_owner` of the enclosing body root
+     brings the item-3 refusal back on all three fixtures.
+   - **Stops.** AC-B still refuses on any fixture;
+     `source_body_owner(effect_origin)` differs from the measured
+     host_effect_seats writer (P8/P34/P26); an owner-typed field fits no
+     role (report it, do not add a fourth role).
 
 ## Acceptance
 
@@ -244,9 +272,10 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 8 (entries 7 and 8 at step-7 WIP 6dfd15765, Architect
-`evt_3bk86vbbxn4vw`; the 9th advancing stop holds for Research and the
-Steward before any ruling). Count 6 (entry 6 at 16ea01231; second Research
+§1a count 9 (entry 9 at step-7 WIP 850568a04, Architect
+`evt_73mfbbk8x0p28`; answered by step 7b, `evt_3fdxx73seqpc6`; next Research
+trigger at 12). Count 8 (entries 7 and 8 at step-7 WIP 6dfd15765, Architect
+`evt_3bk86vbbxn4vw`). Count 6 (entry 6 at 16ea01231; second Research
 trigger). Architect
 `evt_4e3v7jnm8b0zc`; Research advisory `evt_14fw0ezh612yt`; ruled
 `evt_316mna6t0xazs`, amend in place as Wall 3b, no recut; entry 4
@@ -299,11 +328,20 @@ after the step-4 population measurement. Entry 1 is independent.
 8. Specialized validation seed source moved from row.producer_call_origin
    (lowered in Sp(k)) to the owner's selected-caller construct origin; keyed
    on which emitted call enters the dispatching Function.
+9. step-7 item B: `EffectAuthority::bind` (core.rs:6906, the Some arm
+   reached from bracket_emission.rs:131) derived the authority from
+   body_raw_owner(base_owner's continuation root). That resolves to the
+   base's specialization consumer (P6/P30/P25), while the effect and its
+   host_effect_seats record belong to effect_source_owner (P8/P34/P26), and
+   the physical body is a third owner (Sp(2)/Sp(25)/Sp(99)). Keyed on the
+   continuation base's consumer, read as the effect's defining unit.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
-code was emitted. If entry 9 falls in that class, it is named as the
-predicate there, not ruled as a 9th entry.
+code was emitted. Entry 9 is in that class. Its predicate
+(`evt_73mfbbk8x0p28`): owner identities with different roles share one type,
+so a reader can consult a fact by the wrong role and still compile. Step 7b
+closes it.
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
