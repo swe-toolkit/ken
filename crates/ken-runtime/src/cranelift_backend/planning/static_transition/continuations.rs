@@ -3517,6 +3517,7 @@ pub(super) fn walk_continuation_value_environment(
             descriptor.raw_header.raw().parameters,
             descriptor.raw_header.raw().captures,
             converts,
+            |_, _| Ok(()),
         )?;
     walk_continuation_value_environment_impl(plan, origin, target, &lexical_entry)
 }
@@ -7299,6 +7300,13 @@ impl EffectiveInstance {
     pub(in crate::cranelift_backend) fn function(self) -> PredeclaredFunctionId {
         match self {
             Self::Raw(function) | Self::CapturingWorker { function, .. } => function,
+        }
+    }
+
+    pub(in crate::cranelift_backend) fn capturing(self) -> Option<ClosureArgumentSpecializationId> {
+        match self {
+            Self::Raw(_) => None,
+            Self::CapturingWorker { capturing, .. } => Some(capturing),
         }
     }
 }

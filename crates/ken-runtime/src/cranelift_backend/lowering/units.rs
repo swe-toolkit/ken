@@ -7714,6 +7714,7 @@ pub(in crate::cranelift_backend) fn generated_context_source_environment<T>(
     raw_parameters: u32,
     raw_captures: u32,
     converts_source_parameters: bool,
+    rebuild_static_formals: impl FnOnce(&mut Vec<T>, &mut Vec<T>) -> Result<(), CraneliftBackendError>,
 ) -> Result<Vec<T>, CraneliftBackendError> {
     let raw_parameters = usize::try_from(raw_parameters).map_err(|_| {
         backend_module(
@@ -7745,6 +7746,10 @@ pub(in crate::cranelift_backend) fn generated_context_source_environment<T>(
     }
 
     let mut captures = combined_parameters.split_off(raw_parameters);
+    // A closure-argument instance's static formals, rebuilt from its ABI runs
+    // before the source conversion (the ordinary unit's order); identity for
+    // every raw instance.
+    rebuild_static_formals(&mut combined_parameters, &mut captures)?;
     if converts_source_parameters {
         combined_parameters.reverse();
     }
@@ -8032,10 +8037,10 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         // raw owner; under one whose scope gives the raw closure a capturing
         // worker W, it is W. The context changes the environment, never which
         // callees the source names.
-        let instance = compiler
+        let effective = compiler
             .static_transition_plan
-            .effective_instance(ContinuationEmissionOwner::Specialization(context.enclosing), context.raw_owner)?
-            .function();
+            .effective_instance(ContinuationEmissionOwner::Specialization(context.enclosing), context.raw_owner)?;
+        let instance = effective.function();
         let declared_calls = call_edges.declare_in_func(instance, module, &mut func)?;
         function_local.unit_calls = declared_calls.static_bodies;
         // This generated Function is owned by the enclosing specialization even
@@ -8282,12 +8287,21 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
                 }
             }
             let context_converts = source_body_binding_order(context.raw_owner_definition)?;
+            // The context carries the instance's ABI, so a capturing-worker
+            // instance's static formals are rebuilt here exactly as its own
+            // unit body rebuilds them (Architect evt_5rtv6fwsjc9yz).
             let env = generated_context_source_environment(
                 context_parameters,
                 context_captures,
                 context.raw_parameters,
                 context.raw_captures,
                 context_converts,
+                |parameters, captures| match effective.capturing() {
+                    Some(capturing) => reconstruct_closure_argument_static_formals(
+                        compiler, capturing, parameters, captures,
+                    ),
+                    None => Ok(()),
+                },
             )?;
             #[cfg(test)]
             let raw_parameter_count = usize::try_from(context.raw_parameters)
@@ -11958,6 +11972,55 @@ fn define_transfer_helper_bodies<M: Module>(
     Ok(())
 }
 
+/// Rebuild a closure-argument instance's static formals from its ABI runs
+/// (Architect evt_5rtv6fwsjc9yz): one authority for the ordinary unit body and
+/// the generated context body, which both carry the instance's ABI.
+///
+/// The instance ABI ends its Capture run with each static argument's lexical
+/// capture words. Those words are split off and every planned static formal is
+/// re-inserted at its source position as a `StaticWorker`: a declaration's
+/// static formal is a parameter, a capturing closure's static slot is a
+/// capture. Positions ascend, so each insertion lands at its source position.
+/// Runs before any source binding-order conversion, because positions name
+/// source positions.
+fn reconstruct_closure_argument_static_formals(
+    compiler: &Lowering<'_>,
+    specialization: ClosureArgumentSpecializationId,
+    parameters: &mut Vec<LoweringEnvironmentBinding>,
+    captures: &mut Vec<LoweringEnvironmentBinding>,
+) -> Result<(), CraneliftBackendError> {
+    let spec = compiler.static_transition_plan.closure_argument_specialization(specialization)?.clone();
+    let mut own_capture_count = captures.len();
+    for argument in &spec.arguments {
+        own_capture_count = own_capture_count.checked_sub(argument.captures as usize)
+            .ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,
+                "closure argument slots omit required lexical captures".to_string()))?;
+    }
+    let lexical = captures.split_off(own_capture_count);
+    let mut slots = lexical.into_iter();
+    for argument in &spec.arguments {
+        let operands = slots.by_ref().take(argument.captures as usize)
+            .map(|binding| binding.value_at("a static argument capture slot").cloned())
+            .collect::<Result<Vec<_>, _>>()?;
+        let binding = compiler.construct_static_worker_binding(
+            argument.closure_origin, argument.body_origin, argument.arity,
+            argument.captures as usize, operands, StaticWorkerCallRoute::RawWorker,
+            ContinuationDischarge::DirectSpecializationCall,
+        )?;
+        let position = argument.position as usize;
+        let run = match spec.scope {
+            crate::cranelift_backend::planning::ClosureArgumentScope::Declaration => &mut *parameters,
+            crate::cranelift_backend::planning::ClosureArgumentScope::CapturingClosure { .. } => &mut *captures,
+        };
+        if position > run.len() {
+            return Err(backend_module(LoweringCause::PlannerInvariant,
+                "closure argument position is outside the source run".to_string()));
+        }
+        run.insert(position, LoweringEnvironmentBinding::StaticWorker(binding));
+    }
+    Ok(())
+}
+
 fn define_unit_body<M: Module>(
     module: &mut M,
     compiler: &mut Lowering<'_>,
@@ -12405,38 +12468,7 @@ fn define_unit_body<M: Module>(
         // of the Capture run, so concatenating the two IS the descriptor order
         // — which is what the non-source arms below must keep byte-identically.
         if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition {
-            let spec = compiler.static_transition_plan.closure_argument_specialization(specialization)?.clone();
-            let mut own_capture_count = captures.len();
-            for argument in &spec.arguments {
-                own_capture_count = own_capture_count.checked_sub(argument.captures as usize)
-                    .ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,
-                        "closure argument slots omit required lexical captures".to_string()))?;
-            }
-            let lexical = captures.split_off(own_capture_count);
-            let mut slots = lexical.into_iter();
-            for argument in &spec.arguments {
-                let operands = slots.by_ref().take(argument.captures as usize)
-                    .map(|binding| binding.value_at("a static argument capture slot").cloned())
-                    .collect::<Result<Vec<_>, _>>()?;
-                let binding = compiler.construct_static_worker_binding(
-                    argument.closure_origin, argument.body_origin, argument.arity,
-                    argument.captures as usize, operands, StaticWorkerCallRoute::RawWorker,
-                    ContinuationDischarge::DirectSpecializationCall,
-                )?;
-                let position = argument.position as usize;
-                // A declaration's static formal is a parameter; a capturing
-                // closure's static slot is a capture. Positions ascend, so
-                // each insertion lands at its source position.
-                let run = match spec.scope {
-                    crate::cranelift_backend::planning::ClosureArgumentScope::Declaration => &mut parameters,
-                    crate::cranelift_backend::planning::ClosureArgumentScope::CapturingClosure { .. } => &mut captures,
-                };
-                if position > run.len() {
-                    return Err(backend_module(LoweringCause::PlannerInvariant,
-                        "closure argument position is outside the source run".to_string()));
-                }
-                run.insert(position, LoweringEnvironmentBinding::StaticWorker(binding));
-            }
+            reconstruct_closure_argument_static_formals(compiler, specialization, &mut parameters, &mut captures)?;
         }
         let converts = source_body_binding_order(unit.definition)?;
         if converts {

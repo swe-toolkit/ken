@@ -3358,7 +3358,7 @@ fn generated_context_pairing_words(selected: u64) -> (Vec<u64>, Vec<u64>) {
     let mut expected = combined_parameters.clone();
     expected.extend(context_captures.iter().copied());
     let observed =
-        generated_context_source_environment(combined_parameters, context_captures, 1, 4, true)
+        generated_context_source_environment(combined_parameters, context_captures, 1, 4, true, |_, _| Ok(()))
             .expect("the raw owner's 1+4 header matches the context Parameter run");
     (observed, expected)
 }
@@ -4157,7 +4157,7 @@ fn carried_non_bool_match_refuses_structural_and_bounded_nat_spills() {
 /// guessed from the context descriptor.
 #[test]
 fn generated_context_pairing_refuses_raw_owner_header_mismatch() {
-    let error = generated_context_source_environment(vec![0u64; 5], vec![0u64; 3], 2, 4, true)
+    let error = generated_context_source_environment(vec![0u64; 5], vec![0u64; 3], 2, 4, true, |_, _| Ok(()))
         .expect_err("a 2+4 raw header cannot describe five context parameters");
     assert_eq!(
         error,
