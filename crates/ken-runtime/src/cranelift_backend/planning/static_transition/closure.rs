@@ -1643,7 +1643,7 @@ impl<'src> StaticTransitionPlan<'src> {
     /// | realization | retargets when |
     /// |---|---|
     /// | the specialization's static worker call | a generated context exists for `(S, B)` |
-    /// | the carried source-machine invocation resuming `S`'s match at `S`'s position | [`Self::carried_invocation_context`] binds one |
+    /// | the carried source-machine invocation resuming `S`'s match at `S`'s position | [`Self::carried_invocation_context_in`] binds one |
     ///
     /// ⇒ The edge is superseded exactly when **every** specialization selecting
     /// `B` binds a context through that same method — the one the emission seam
@@ -1797,16 +1797,25 @@ impl<'src> StaticTransitionPlan<'src> {
     /// ⛔ **A source edge, predecessor or provenance is never deleted by this.**
     /// It answers which `Function` one already-planned emitted call transfers
     /// to; the call, its edge and its causal ancestry are untouched.
-    pub(in crate::cranelift_backend) fn carried_invocation_context(
+    ///
+    /// `reading` is the emission owner of the unit lowering is defining
+    /// (`RT-NATIVE-CLOSURE-ARGUMENT-CARRIED-CONTEXT-EMISSION-ROOT`): the
+    /// candidates are the copies that share its emission root, so a per-S
+    /// continuation copy of a closure-argument specialization binds only its
+    /// own context. A predeclared or fusion root shares with every
+    /// non-closure-argument copy, so the ordinary population's candidates are
+    /// unchanged. `None` keeps every copy as a candidate.
+    pub(in crate::cranelift_backend) fn carried_invocation_context_in(
         &self,
+        reading: Option<ContinuationEmissionOwner>,
         continuation_origin: StaticOriginId,
         recursive_position: u32,
         worker_body_origin: StaticOriginId,
     ) -> Result<Option<ContinuationContextId>, CraneliftBackendError> {
-        self.carried_invocation_context_under(None, continuation_origin, recursive_position, worker_body_origin)
+        self.carried_invocation_context_under(reading, continuation_origin, recursive_position, worker_body_origin)
     }
 
-    /// [`Self::carried_invocation_context`] for a planning reader that holds
+    /// [`Self::carried_invocation_context_in`] for a planning reader that holds
     /// the selecting unit itself: the candidates are the copies that share
     /// that unit's emission root, so a per-S copy binds only its own context.
     pub(in crate::cranelift_backend) fn carried_invocation_context_for_unit(
@@ -1822,9 +1831,9 @@ impl<'src> StaticTransitionPlan<'src> {
         )
     }
 
-    /// The coordinate-only form serves lowering, which emits no
-    /// closure-argument-rooted unit yet: its candidates are every copy, and
-    /// more than one bound context stays the hard stop below.
+    /// The shared resolution. A `None` reading keeps every copy as a
+    /// candidate; more than one bound context among the candidates stays the
+    /// hard stop below.
     fn carried_invocation_context_under(
         &self,
         reading: Option<ContinuationEmissionOwner>,

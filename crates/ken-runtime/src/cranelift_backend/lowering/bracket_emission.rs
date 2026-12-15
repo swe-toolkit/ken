@@ -205,8 +205,8 @@ impl Lowering<'_> {
         }).collect::<Result<BTreeSet<_>, _>>()?;
         let mut carried_insts = BTreeSet::new();
         for (record, inst) in &carried {
-            if self.static_transition_plan.carried_invocation_context(
-                record.continuation_origin, record.recursive_position, record.body_origin,
+            if self.static_transition_plan.carried_invocation_context_in(
+                Some(emission_owner), record.continuation_origin, record.recursive_position, record.body_origin,
             )? != Some(record.context) {
                 return Err(Self::bracket_error("a carried-invocation context call does not resolve to its planner binding"));
             }
