@@ -1,6 +1,6 @@
 program capabilities FS APartial, Net Loopback
 
-import Application.Service.Connection (Wire, from_host, to_host, http1_reader, visible_text)
+import Application.Service.Connection (Wire, http1_reader, visible_text)
 
 import Application.Service.Lifecycle (serve)
 
@@ -22,7 +22,7 @@ import Data.Numeric.Nat.Arithmetic (add)
 
 import Data.Vector.Vector (VCons, VNil)
 
-import Protocol.Encoding.Varint (Octet)
+import Protocol.Encoding.Varint (Octet, from_host, to_host)
 
 import Protocol.Http1.Message
   (Field,

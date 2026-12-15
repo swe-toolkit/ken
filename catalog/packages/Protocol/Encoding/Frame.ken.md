@@ -692,9 +692,9 @@ reader must tell it from damage and from a torn record, and the existing
 type and laws do not change.
 
 The laws hold over `List Octet` only. A client reading host `Bytes` relies
-on an unproved adapter from `UInt8` to `Octet`, and the reverse adapter is
-likewise unproved client glue. Frame adds no bridge, trusted fact or proof
-about host bytes.
+on Varint's `from_host`, an unproved adapter from `UInt8` to `Octet`, and
+the reverse adapter `to_host` is likewise unproved client glue. Frame adds
+no bridge, trusted fact or proof about host bytes.
 
 ## 6. References
 

@@ -25,12 +25,8 @@ checksum of the whole file:
 - `crc32_append`: the one-shot `crc32` of a concatenation equals the chunked
   update finished once.
 
-The `List UInt8 → List Octet` adapter (`octet_of`, LSB-first, matching
-`MkOctet b0 … b7`) duplicates `Application.Service.Connection.from_host`,
-the catalog's only public provider. It is local because importing that
-module's closure raised `ken check` on this file from 6.3 s to 79.9 s.
-It retires, by import, when `from_host` moves to `Protocol.Encoding`
-beside `Octet`.
+Each chunk becomes the package's `List Octet` through `from_host`, imported
+from `Protocol.Encoding.Varint`.
 
 - **0:** Every file was summed.
 - **1:** A file could not be opened or read. Stderr names it as given, as

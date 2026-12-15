@@ -25,7 +25,7 @@ const OCTET_LAWS: [&str; 2] = ["octet_eq_self", "octet_eq_sound"];
 /// `Core.Logic.Compare.list_eq` and `octet_eq`.
 const LIST_LAWS: [&str; 2] = ["octets_eq_self", "octets_eq_sound"];
 /// The client-visible surface, exactly (spec 73 §§1.1, 1.3 and 1.5).
-const PUBLIC: [&str; 24] = [
+const PUBLIC: [&str; 27] = [
     "Octet",
     "MkOctet",
     "VarintResult",
@@ -36,6 +36,9 @@ const PUBLIC: [&str; 24] = [
     "VarintWithin",
     "VarintOverCap",
     "octet_value",
+    "from_host",
+    "to_host",
+    "octet_of_code",
     "octet_eq",
     "encode",
     "decode",

@@ -1,6 +1,6 @@
 program capabilities FS AFull, Net Loopback Unix
 
-import Application.Service.Connection (Wire, from_host, http1_reader, to_host, visible_text)
+import Application.Service.Connection (Wire, http1_reader, visible_text)
 
 import Application.Service.Lifecycle (serve)
 
@@ -80,7 +80,7 @@ import Protocol.Encoding.Frame
 import Protocol.Encoding.RecordLog
   (Recovery, Recovered, encode_record, encode_log, recover, recover_torn_tail)
 
-import Protocol.Encoding.Varint (Octet, octet_eq, octet_value)
+import Protocol.Encoding.Varint (Octet, from_host, octet_eq, octet_value, to_host)
 
 import Protocol.Http1.Message
   (Field,
