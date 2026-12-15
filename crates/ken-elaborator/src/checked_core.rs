@@ -5417,11 +5417,18 @@ fn parameter_irrelevant_dependent_motive_body(
     if dependent_parameters.is_empty() {
         return Ok(false);
     }
-    for ctor in &data.constructors {
-        let Some((_, mut ty)) = delivered_constructor_signature(semantic, &ctor.symbol)? else {
-            return Ok(false);
-        };
-        for depth in 0..data.parameter_count + ctor.argument_count {
+    // The declared constructor population, from the family's delivered
+    // declaration bytes: `data.constructors` may be partial or empty.
+    let Some((declared_parameters, constructors)) =
+        delivered_family_constructor_signatures(semantic, &family)?
+    else {
+        return Ok(false);
+    };
+    if declared_parameters != data.parameter_count {
+        return Ok(false);
+    }
+    for (fields, mut ty) in constructors {
+        for depth in 0..data.parameter_count + fields {
             let mut pi = CanonicalCursor::new(&ty);
             if pi.read_tag()? != "pi" {
                 return Ok(false);
@@ -5444,6 +5451,46 @@ fn parameter_irrelevant_dependent_motive_body(
         }
     }
     Ok(true)
+}
+
+/// Every declared constructor of `family`, read from its delivered
+/// declaration bytes, with the declared parameter count. Each entry is the
+/// constructor's field count and its checked type (parameter Pis first).
+/// `None` when the family declaration is not delivered.
+fn delivered_family_constructor_signatures(
+    semantic: &CheckedCoreSemanticInputs,
+    family: &StableSymbol,
+) -> Result<Option<(usize, Vec<(usize, Vec<u8>)>)>, String> {
+    let Some(bytes) = semantic.declarations.get(family) else {
+        return Ok(None);
+    };
+    let mut cursor = CanonicalCursor::new(bytes);
+    cursor.expect_tag("inductive")?;
+    if decode_stable_symbol(&mut cursor)? != *family {
+        return Err(format!("family {family} has mismatched declaration bytes"));
+    }
+    decode_level_params(&mut cursor)?;
+    let parameters = capture_canonical_terms(&mut cursor)?.len();
+    skip_terms(&mut cursor)?; // indices
+    skip_level(&mut cursor)?;
+    skip_term(&mut cursor)?; // former type
+    cursor.expect_tag("constructors")?;
+    let mut constructors = Vec::new();
+    for _ in 0..cursor.read_len()? {
+        cursor.expect_tag("constructor")?;
+        decode_stable_symbol(&mut cursor)?;
+        let fields = capture_canonical_terms(&mut cursor)?.len();
+        skip_terms(&mut cursor)?; // target indices
+        constructors.push((fields, capture_canonical_term(&mut cursor)?));
+        cursor.expect_tag("recursive_positions")?;
+        for _ in 0..cursor.read_len()? {
+            cursor.read_u64()?;
+        }
+    }
+    if cursor.remaining() != 0 {
+        return Err("inductive declaration has trailing bytes".into());
+    }
+    Ok(Some((parameters, constructors)))
 }
 
 fn mentions_motive_binder(body: &[u8], binders: usize) -> Result<bool, String> {

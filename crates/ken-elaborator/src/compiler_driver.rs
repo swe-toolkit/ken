@@ -2878,6 +2878,18 @@ fn prepare_native_program_from_elaborated(
         }
         barrier_ids.push(id);
     }
+    // The normalizer unfolds from the whole checked environment, including
+    // declarations reached only through erased positions (a match motive, a
+    // type argument) that runtime reachability does not walk. Every recursive
+    // transparent declaration is therefore a barrier, not only the reachable
+    // ones; executable selection above stays reachability-keyed.
+    for decl in env.env.decls() {
+        if let Decl::Transparent { id, .. } = decl {
+            if env.env.is_recursive_transparent(*id) && !barrier_ids.contains(id) {
+                barrier_ids.push(*id);
+            }
+        }
+    }
     let normalization_env = env.env.with_recursion_barriers(&barrier_ids).map_err(|_| {
         NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
             section: "transparent recursive declaration",
