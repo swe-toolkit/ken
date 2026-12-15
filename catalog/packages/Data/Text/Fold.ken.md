@@ -62,7 +62,7 @@ import Data.Collections.Derived (filter, list_append, list_concat, map, take)
 
 import Data.Collections.List (length)
 
-import Data.Numeric.Nat.Order (leq_nat_successor_bound, lt_nat)
+import Data.Numeric.Nat.Order (leq_nat_weaken_right, lt_nat)
 
 import Data.Text.Lines (is_newline, split_lines)
 
@@ -496,6 +496,169 @@ fn fold_pending (s : FoldState) : List UInt8 =
   }
 ```
 
+### The six laws
+
+These are the six theorems of §79.3, in its order. `fold_erase` rests on
+`segments_erase` and `move_erase`. `fold_fits` rests on `segments_gather`.
+`fold_maximal` rests on `maximal_parts`, `segments_break`, `cut_take`,
+`cut_drop` and `cut_matches`. `fold_chunked` rests on `emit_append` and
+`final_append`. `fold_stream` rests on `stream_meaning`, `meaning_cut` and
+`records_meaning`. `fold_bounded` rests on `final_reach` and `final_clean`.
+The subsections after this one prove those lemmas.
+
+```ken
+pub theorem fold_erase
+      (at_blanks : Bool) (width : Nat) (line : List UInt8)
+    : Equal (List UInt8) (list_concat UInt8 (fold_line at_blanks width line)) line =
+  segments_erase at_blanks width line (Nil UInt8)
+
+pub theorem fold_fits
+      (at_blanks : Bool)
+      (width : Nat)
+      (line : List UInt8)
+      (positive : IsTrue (lt_nat Zero width))
+      (nonempty : IsTrue (fold_nonempty line))
+      (fits : IsTrue (leq_nat (length UInt8 line) width))
+    : Equal
+        (List (List UInt8))
+        (fold_line at_blanks width line)
+        (Cons (List UInt8) line (Nil (List UInt8))) =
+  fits_at at_blanks width line positive nonempty fits
+
+pub theorem fold_maximal
+      (at_blanks : Bool)
+      (width : Nat)
+      (line : List UInt8)
+      (positive : IsTrue (lt_nat Zero width))
+      (wide : IsTrue (lt_nat width (length UInt8 line)))
+    : Equal
+        (List (List UInt8))
+        (fold_line at_blanks width line)
+        (Cons
+          (List UInt8)
+          (take UInt8 (fold_cut at_blanks width line) line)
+          (fold_line at_blanks width (fold_drop (fold_cut at_blanks width line) line))) =
+  J
+    (λk _.
+      Equal
+        (List (List UInt8))
+        (fold_line at_blanks width line)
+        (line_after at_blanks width (take UInt8 k line) (fold_drop k line)))
+    (maximal_at at_blanks width line positive wide)
+    (cut_matches at_blanks width line)
+
+pub theorem fold_chunked
+      (at_blanks : Bool) (width : Nat) (s : FoldState) (a : List UInt8) (b : List UInt8)
+    : Equal FoldStep
+        (fold_step at_blanks width s (list_append UInt8 a b))
+        (fold_join_steps at_blanks width s a b) =
+  match s {
+    MkFoldState pend ↦
+      trans
+        FoldStep
+        (MkFoldStep
+          (fold_emit at_blanks width pend (list_append UInt8 a b))
+          (MkFoldState (fold_final at_blanks width pend (list_append UInt8 a b))))
+        (MkFoldStep
+          (list_append
+            UInt8
+            (fold_emit at_blanks width pend a)
+            (fold_emit at_blanks width (fold_final at_blanks width pend a) b))
+          (MkFoldState (fold_final at_blanks width pend (list_append UInt8 a b))))
+        (MkFoldStep
+          (list_append
+            UInt8
+            (fold_emit at_blanks width pend a)
+            (fold_emit at_blanks width (fold_final at_blanks width pend a) b))
+          (MkFoldState (fold_final at_blanks width (fold_final at_blanks width pend a) b)))
+        (cong
+          (List UInt8)
+          FoldStep
+          (fold_emit at_blanks width pend (list_append UInt8 a b))
+          (list_append
+            UInt8
+            (fold_emit at_blanks width pend a)
+            (fold_emit at_blanks width (fold_final at_blanks width pend a) b))
+          (λe.
+            MkFoldStep
+              e
+              (MkFoldState (fold_final at_blanks width pend (list_append UInt8 a b))))
+          (sym
+            (List UInt8)
+            (list_append
+              UInt8
+              (fold_emit at_blanks width pend a)
+              (fold_emit at_blanks width (fold_final at_blanks width pend a) b))
+            (fold_emit at_blanks width pend (list_append UInt8 a b))
+            (emit_append at_blanks width pend a b)))
+        (cong
+          (List UInt8)
+          FoldStep
+          (fold_final at_blanks width pend (list_append UInt8 a b))
+          (fold_final at_blanks width (fold_final at_blanks width pend a) b)
+          (λt.
+            MkFoldStep
+              (list_append
+                UInt8
+                (fold_emit at_blanks width pend a)
+                (fold_emit at_blanks width (fold_final at_blanks width pend a) b))
+              (MkFoldState t))
+          (final_append at_blanks width pend a b))
+  }
+
+pub theorem fold_stream
+      (at_blanks : Bool) (width : Nat) (xs : List UInt8)
+    : Equal
+        (List UInt8)
+        (list_append
+          UInt8
+          (fold_emissions (fold_step at_blanks width fold_start xs))
+          (fold_finish (fold_next (fold_step at_blanks width fold_start xs))))
+        (fold_list at_blanks width xs) =
+  trans
+    (List UInt8)
+    (fold_flow at_blanks width (Nil UInt8) xs)
+    (fold_meaning at_blanks width (Nil UInt8) xs)
+    (fold_list at_blanks width xs)
+    (stream_meaning at_blanks width xs (Nil UInt8) Proved)
+    (sym
+      (List UInt8)
+      (fold_list at_blanks width xs)
+      (fold_meaning at_blanks width (Nil UInt8) xs)
+      (trans
+        (List UInt8)
+        (records_out at_blanks width (split_lines xs))
+        (records_out at_blanks width (prefix_records (Nil UInt8) (split_lines xs)))
+        (fold_meaning at_blanks width (Nil UInt8) xs)
+        (cong
+          (List (List UInt8))
+          (List UInt8)
+          (split_lines xs)
+          (prefix_records (Nil UInt8) (split_lines xs))
+          (records_out at_blanks width)
+          (sym
+            (List (List UInt8))
+            (prefix_records (Nil UInt8) (split_lines xs))
+            (split_lines xs)
+            (prefix_nil (split_lines xs))))
+        (records_meaning at_blanks width xs (Nil UInt8) Proved Proved)))
+
+pub theorem fold_bounded
+      (at_blanks : Bool) (width : Nat) (xs : List UInt8) (positive : IsTrue (lt_nat Zero width))
+    : (held : IsTrue
+        (leq_nat
+          (length UInt8 (fold_pending (fold_next (fold_step at_blanks width fold_start xs))))
+          width))
+      × Equal
+        (List UInt8)
+        (filter
+          UInt8
+          is_newline
+          (fold_pending (fold_next (fold_step at_blanks width fold_start xs))))
+        (Nil UInt8) =
+  bounded_at at_blanks width xs positive
+```
+
 ### List and length facts
 
 These are facts about `list_append`, `take`, `fold_drop` and the length
@@ -518,9 +681,6 @@ theorem append_nil
 
 fn append_tail (tail : List UInt8) (front : List UInt8) : List UInt8 =
   list_append UInt8 front tail
-
-theorem leq_step (k : Nat) (n : Nat) (h : IsTrue (leq_nat k n)) : IsTrue (leq_nat k (Suc n)) =
-  (proof trans for leq_nat) k n (Suc n) h (leq_nat_successor_bound n)
 
 theorem fits_room
       (acc : List UInt8) (c : UInt8) (p : List UInt8) (n : Nat)
@@ -548,7 +708,7 @@ theorem suffix_fits
     Cons x rest ↦
       match n {
         Zero ↦ λh. absurd h;
-        Suc n2 ↦ λh. leq_step (length UInt8 suf) n2 (suffix_fits rest suf n2 h)
+        Suc n2 ↦ λh. leq_nat_weaken_right (length UInt8 suf) n2 (suffix_fits rest suf n2 h)
       }
   }
 
@@ -1312,24 +1472,6 @@ theorem last_erase
     Cons x rest ↦ Refl
   }
 
-pub theorem fold_erase
-      (at_blanks : Bool) (width : Nat) (line : List UInt8)
-    : Equal (List UInt8) (list_concat UInt8 (fold_line at_blanks width line)) line =
-  segments_erase at_blanks width line (Nil UInt8)
-
-pub theorem fold_fits
-      (at_blanks : Bool)
-      (width : Nat)
-      (line : List UInt8)
-      (positive : IsTrue (lt_nat Zero width))
-      (nonempty : IsTrue (fold_nonempty line))
-      (fits : IsTrue (leq_nat (length UInt8 line) width))
-    : Equal
-        (List (List UInt8))
-        (fold_line at_blanks width line)
-        (Cons (List UInt8) line (Nil (List UInt8))) =
-  fits_at at_blanks width line positive nonempty fits
-
 theorem fits_at
       (at_blanks : Bool) (width : Nat) (line : List UInt8)
     : IsTrue (lt_nat Zero width)
@@ -1708,28 +1850,6 @@ theorem cut_matches
     False ↦ Refl
   }
 
-pub theorem fold_maximal
-      (at_blanks : Bool)
-      (width : Nat)
-      (line : List UInt8)
-      (positive : IsTrue (lt_nat Zero width))
-      (wide : IsTrue (lt_nat width (length UInt8 line)))
-    : Equal
-        (List (List UInt8))
-        (fold_line at_blanks width line)
-        (Cons
-          (List UInt8)
-          (take UInt8 (fold_cut at_blanks width line) line)
-          (fold_line at_blanks width (fold_drop (fold_cut at_blanks width line) line))) =
-  J
-    (λk _.
-      Equal
-        (List (List UInt8))
-        (fold_line at_blanks width line)
-        (line_after at_blanks width (take UInt8 k line) (fold_drop k line)))
-    (maximal_at at_blanks width line positive wide)
-    (cut_matches at_blanks width line)
-
 theorem maximal_at
       (at_blanks : Bool) (width : Nat) (line : List UInt8)
     : IsTrue (lt_nat Zero width)
@@ -1781,65 +1901,6 @@ is `emit_append` for the emissions and `final_append` for the state, each
 carried into `MkFoldStep` with `cong`.
 
 ```ken
-pub theorem fold_chunked
-      (at_blanks : Bool) (width : Nat) (s : FoldState) (a : List UInt8) (b : List UInt8)
-    : Equal FoldStep
-        (fold_step at_blanks width s (list_append UInt8 a b))
-        (fold_join_steps at_blanks width s a b) =
-  match s {
-    MkFoldState pend ↦
-      trans
-        FoldStep
-        (MkFoldStep
-          (fold_emit at_blanks width pend (list_append UInt8 a b))
-          (MkFoldState (fold_final at_blanks width pend (list_append UInt8 a b))))
-        (MkFoldStep
-          (list_append
-            UInt8
-            (fold_emit at_blanks width pend a)
-            (fold_emit at_blanks width (fold_final at_blanks width pend a) b))
-          (MkFoldState (fold_final at_blanks width pend (list_append UInt8 a b))))
-        (MkFoldStep
-          (list_append
-            UInt8
-            (fold_emit at_blanks width pend a)
-            (fold_emit at_blanks width (fold_final at_blanks width pend a) b))
-          (MkFoldState (fold_final at_blanks width (fold_final at_blanks width pend a) b)))
-        (cong
-          (List UInt8)
-          FoldStep
-          (fold_emit at_blanks width pend (list_append UInt8 a b))
-          (list_append
-            UInt8
-            (fold_emit at_blanks width pend a)
-            (fold_emit at_blanks width (fold_final at_blanks width pend a) b))
-          (λe.
-            MkFoldStep
-              e
-              (MkFoldState (fold_final at_blanks width pend (list_append UInt8 a b))))
-          (sym
-            (List UInt8)
-            (list_append
-              UInt8
-              (fold_emit at_blanks width pend a)
-              (fold_emit at_blanks width (fold_final at_blanks width pend a) b))
-            (fold_emit at_blanks width pend (list_append UInt8 a b))
-            (emit_append at_blanks width pend a b)))
-        (cong
-          (List UInt8)
-          FoldStep
-          (fold_final at_blanks width pend (list_append UInt8 a b))
-          (fold_final at_blanks width (fold_final at_blanks width pend a) b)
-          (λt.
-            MkFoldStep
-              (list_append
-                UInt8
-                (fold_emit at_blanks width pend a)
-                (fold_emit at_blanks width (fold_final at_blanks width pend a) b))
-              (MkFoldState t))
-          (final_append at_blanks width pend a b))
-  }
-
 theorem final_append
       (at_blanks : Bool) (width : Nat) (pend : List UInt8) (a : List UInt8) (b : List UInt8)
     : Equal
@@ -2196,21 +2257,6 @@ theorem final_clean
             (next_reach at_blanks width pend c (is_newline c) reach)
             (next_clean at_blanks width pend c (is_newline c) Refl reach clean)
   }
-
-pub theorem fold_bounded
-      (at_blanks : Bool) (width : Nat) (xs : List UInt8) (positive : IsTrue (lt_nat Zero width))
-    : (held : IsTrue
-        (leq_nat
-          (length UInt8 (fold_pending (fold_next (fold_step at_blanks width fold_start xs))))
-          width))
-      × Equal
-        (List UInt8)
-        (filter
-          UInt8
-          is_newline
-          (fold_pending (fold_next (fold_step at_blanks width fold_start xs))))
-        (Nil UInt8) =
-  bounded_at at_blanks width xs positive
 
 theorem bounded_at
       (at_blanks : Bool) (width : Nat) (xs : List UInt8)
@@ -3296,43 +3342,6 @@ theorem records_meaning
             content
             clean
   }
-
-pub theorem fold_stream
-      (at_blanks : Bool) (width : Nat) (xs : List UInt8)
-    : Equal
-        (List UInt8)
-        (list_append
-          UInt8
-          (fold_emissions (fold_step at_blanks width fold_start xs))
-          (fold_finish (fold_next (fold_step at_blanks width fold_start xs))))
-        (fold_list at_blanks width xs) =
-  trans
-    (List UInt8)
-    (fold_flow at_blanks width (Nil UInt8) xs)
-    (fold_meaning at_blanks width (Nil UInt8) xs)
-    (fold_list at_blanks width xs)
-    (stream_meaning at_blanks width xs (Nil UInt8) Proved)
-    (sym
-      (List UInt8)
-      (fold_list at_blanks width xs)
-      (fold_meaning at_blanks width (Nil UInt8) xs)
-      (trans
-        (List UInt8)
-        (records_out at_blanks width (split_lines xs))
-        (records_out at_blanks width (prefix_records (Nil UInt8) (split_lines xs)))
-        (fold_meaning at_blanks width (Nil UInt8) xs)
-        (cong
-          (List (List UInt8))
-          (List UInt8)
-          (split_lines xs)
-          (prefix_records (Nil UInt8) (split_lines xs))
-          (records_out at_blanks width)
-          (sym
-            (List (List UInt8))
-            (prefix_records (Nil UInt8) (split_lines xs))
-            (split_lines xs)
-            (prefix_nil (split_lines xs))))
-        (records_meaning at_blanks width xs (Nil UInt8) Proved Proved)))
 ```
 
 ## Design notes
@@ -3405,8 +3414,8 @@ that §79.1 names. It does not use `uint8_deceq_eq` or `is_ascii_space`.
    the `assoc` and `right_unit` proofs for `list_append` and the `append`
    proof for `filter`, from `Data.Collections.Derived`; `length` from
    `Data.Collections.List`; `lt_nat`, its attached proofs and
-   `leq_nat_successor_bound` from `Data.Numeric.Nat.Order`; `IsTrue`,
-   `leq_nat`, its `trans` proof, `bool_not` and `bool_or` from
+   `leq_nat_weaken_right` from `Data.Numeric.Nat.Order`; `IsTrue`,
+   `leq_nat`, `bool_not` and `bool_or` from
    `Core.Classes.LawfulClasses`; and `cong`, `sym` and `trans` from
    `Core.Logic.Transport`.
 5. **`trusted_base()` delta.** **Zero.** The entry declares no postulate,
