@@ -20,9 +20,10 @@ the adapter below. `line_service` is not a client of this contract.
 
 ### 1.1 Connection: public types and operations
 
-`Octet` is from `Protocol.Encoding.Varint` (§73.1). `Wire` is definitionally
-`List Octet`; it does not add a representation. `q` is the framed item type
-and `r` is the framing refusal type.
+`Octet`, `from_host`, `to_host` and `octet_of_code` are from
+`Protocol.Encoding.Varint` (§73.1). `Wire` is definitionally `List Octet`;
+it does not add a representation. `q` is the framed item type and `r` is
+the framing refusal type.
 
 ```ken
 pub const Wire : Type = List Octet
@@ -69,9 +70,6 @@ pub fn answer_all
       (state : s) (items : List q)
     : Pair s (List (List Octet))
 
-pub fn from_host (bytes : List UInt8) : Wire
-pub fn to_host (wire : Wire) : Option (List UInt8)
-pub fn octet_of_code (number : Int) : Octet
 pub fn visible (text : String) : Bool
 pub fn visible_text (text : String) (ok : IsTrue (visible text)) : Wire
 ```
@@ -89,8 +87,8 @@ the character range, not a protocol's token or field grammar.
 `IsTrue` and `charToInt` are from `Core.Classes.LawfulClasses`.
 
 The other public names are the three predicates and the theorems in §1.4 and
-§1.5. `prepend`, `drain_on`, `drain_after`, `http1_decision`, `remainder` and
-the proof helpers are private.
+§1.5. `prepend`, `drain_on`, `drain_after`, `http1_decision` and the proof
+helpers are private.
 
 ### 1.2 Connection: framing, reply fold and byte bridge
 
@@ -128,28 +126,9 @@ with the list of separate replies in that same order. For no items it returns
 the input state and an empty reply list. It does not evaluate a refusal reply
 or perform I/O.
 
-The bridge preserves the conversion behavior of the original `kv_service`
-adapter. `Connection` imports `octet_value` from `Protocol.Encoding.Varint`
-(chapter 73 §1.1) for the unsigned value of all eight bits.
-
-`octet_of_code n` returns the octet whose bits encode `n` when
-`0 ≤ n ≤ 255`: bit `i` is `True` exactly when `floor(n / 2^i)` is odd.
-Outside that range the conversion saturates, not wraps: inputs below 0
-return all `False` bits, and inputs above 255 return all `True` bits.
-In particular, `octet_of_code 256` returns the octet with code 255, not 0.
-
-`from_host` replaces each `UInt8` value `b` by the octet with code
-`uint8_to_int b`, preserving list length and order. `to_host` replaces each
-octet `o` by the `UInt8` value of `octet_value o`, preserving length and order,
-and wraps the result in `Some`. An empty list converts to an empty list in
-both directions (`Some` of an empty list for `to_host`).
-Every octet code is in `0..255`, so the checked `intToUInt8` conversion
-(§35.5) succeeds for each element and `to_host` never returns `None` on a
-`Wire` value. The `Option` result type is unchanged.
-
-This discharges the placement deferral in §73. The conversion behavior
-above is not a checked bridge law; no round-trip theorem or trusted fact
-is added.
+The byte bridge is specified in §73.1. `Connection` imports `octet_value`
+from `Protocol.Encoding.Varint` (chapter 73 §1.1) for the unsigned value
+of all eight bits.
 
 ### 1.3 Lifecycle: service loop and peer close
 

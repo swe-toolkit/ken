@@ -11,7 +11,8 @@
 Encoding domain. Its catalog home is
 `catalog/packages/Protocol/Encoding/Varint.ken.md`. It uses existing Core
 proof vocabulary and Data types and operations; it adds no reverse
-Protocol dependency. It works on `List Octet`, not a host byte stream.
+Protocol dependency. The codec works on `List Octet`, not a host byte
+stream.
 The intended client is the `kv_service` record log, which will use this
 codec for lengths through the separate framing package in §2.
 
@@ -41,6 +42,9 @@ pub data VarintResult : Type where {
 export VarintValue, VarintIncomplete, VarintMalformed
 
 pub fn octet_value (octet : Octet) : Int
+pub fn from_host (bytes : List UInt8) : List Octet
+pub fn to_host (octets : List Octet) : Option (List UInt8)
+pub fn octet_of_code (number : Int) : Octet
 pub fn octet_eq (x : Octet) (y : Octet) : Bool
 pub fn encode (n : Nat) : List Octet
 pub fn decode (input : List Octet) : VarintResult
@@ -59,6 +63,27 @@ for `False` at bit `i`. The result is
 `d_0 + 2*d_1 + 4*d_2 + 8*d_3 + 16*d_4 + 32*d_5 + 64*d_6 + 128*d_7`,
 in `0..255`. This operation counts bit 7 with weight 128; it does not
 interpret it as a varint continuation or convert to host `UInt8`.
+
+The bridge preserves the conversion behavior of the original `kv_service`
+adapter.
+
+`octet_of_code n` returns the octet whose bits encode `n` when
+`0 ≤ n ≤ 255`: bit `i` is `True` exactly when `floor(n / 2^i)` is odd.
+Outside that range the conversion saturates, not wraps: inputs below 0
+return all `False` bits, and inputs above 255 return all `True` bits.
+In particular, `octet_of_code 256` returns the octet with code 255, not 0.
+
+`from_host` replaces each `UInt8` value `b` by the octet with code
+`uint8_to_int b`, preserving list length and order. `to_host` replaces each
+octet `o` by the `UInt8` value of `octet_value o`, preserving length and order,
+and wraps the result in `Some`. An empty list converts to an empty list in
+both directions (`Some` of an empty list for `to_host`).
+Every octet code is in `0..255`, so the checked `intToUInt8` conversion
+(§35.5) succeeds for each element and `to_host` never returns `None` on a
+`List Octet` value. The `Option` result type is unchanged.
+
+The conversion behavior above is not a checked bridge law; no round-trip
+theorem or trusted fact is added. The `remainder` helper is private.
 
 `octet_eq x y` is `True` exactly when all eight corresponding bits agree,
 including bit 7. It compares the structural bits, not their numeric values
@@ -102,8 +127,9 @@ The uncapped contract requires the public theorems below to have checked
 bodies in the catalog without adding to the exact trusted identity set.
 `list_append` is the public operation from `Data.Collections.Derived`.
 State the public declarations in order: `Octet`, `VarintResult`,
-`octet_value`, `octet_eq`, `encode`, `decode`, and these laws, before
-the private proof and codec machinery.
+`octet_value`, the three host-byte adapter operations (§1.1), `octet_eq`,
+`encode`, `decode`, and these laws, before the private proof and codec
+machinery.
 
 1. `decode_encode` gives a reader the value just written and the
    unchanged suffix, so reading a record length does not consume its
@@ -454,9 +480,9 @@ The laws apply only to `List Octet`. `bytes_to_list` and `list_to_bytes`
 expose `List UInt8`, not `List Octet` (see the
 [primitive registry](../10-kernel/18a-primitive-registry.md)). Their
 inverse facts do not relate individual bits across the two octet types.
-A client reading host `Bytes` relies on an unproved `UInt8`-to-`Octet`
-adapter. The reverse adapter is likewise unproved client glue. Frame
-adds no bridge export, trusted fact, or proof about host bytes.
+A client reading host `Bytes` relies on the unproved `UInt8`-to-`Octet`
+adapter in §1.1. The reverse adapter is likewise unproved client glue.
+Frame adds no bridge export, trusted fact, or proof about host bytes.
 
 ### 2.4 Capped unframing
 

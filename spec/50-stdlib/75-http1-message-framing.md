@@ -686,10 +686,10 @@ and `NotAllowed`. It answers `Missing` when the check refuses or lookup gives
 not strip the prefix again or compare methods itself.
 
 `file_service` lists GET for `/files/`. On `Matched` it converts the suffix
-with `to_host` and applies its existing relative-path check. Other lookup
-results and conversion or path-check refusals answer `BadRequest`. It does not
-strip the prefix again. In particular, the router does not turn a `?` in a
-file name into a query separator.
+with `to_host` (§73.1) and applies its existing relative-path check. Other
+lookup results and conversion or path-check refusals answer `BadRequest`.
+It does not strip the prefix again. In particular, the router does not turn
+a `?` in a file name into a query separator.
 
 The following are conformance requirements, not executed results. Give
 routes distinct tags within each fixture. Use literal octets and compare
