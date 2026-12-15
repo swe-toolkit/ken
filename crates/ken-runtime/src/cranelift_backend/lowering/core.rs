@@ -15621,7 +15621,7 @@ impl<'a> Lowering<'a> {
                     && matches!(value, Lowered::Closure { .. } | Lowered::DeclarationClosure { .. })
                     && !value.contains_boundary_closure_environment()?
                     && self.function_local.static_response_owner.is_none()
-                    && self.static_transition_plan.specialized_response_at_vis(origin, self.emitting_function_owner)?
+                    && self.static_transition_plan.specialized_response_at_vis(origin)
                 {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "StaticResponseDeferred",
@@ -18231,12 +18231,8 @@ impl<'a> Lowering<'a> {
             Ok(None) => return ConstructBracketEntry::Unmarked,
             Err(error) => return ConstructBracketEntry::Done(Box::new(Err(error))),
         };
-        let ordinary = match self.static_transition_plan
-            .response_disposition_at_operation_root(static_origin, self.emitting_function_owner) {
-            Ok(disposition) => disposition,
-            Err(error) => return ConstructBracketEntry::Done(Box::new(Err(error))),
-        };
-        if ordinary.is_some() {
+        if self.static_transition_plan
+            .response_disposition_at_operation_root(static_origin).is_some() {
             return ConstructBracketEntry::Done(Box::new(Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 "a marked S acquired an ordinary operation-root disposition".to_string(),
@@ -19592,7 +19588,7 @@ impl<'a> Lowering<'a> {
         use crate::cranelift_backend::planning::{ResponseDisposition, StaticResponseSite};
         match self
             .static_transition_plan
-            .response_disposition_at_operation_root(static_origin, self.emitting_function_owner)?
+            .response_disposition_at_operation_root(static_origin)
         {
             // A response root is compiler control only in a function
             // whose incoming callers are all retargeted to its owner.
