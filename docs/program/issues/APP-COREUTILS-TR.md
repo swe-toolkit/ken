@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TR
 title: "The coreutils tr tool does not exist. Build examples/tr over the catalog translation, deletion and chunked squeeze operations so its output is the package result on the file, matching LC_ALL=C tr"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

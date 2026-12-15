@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CALLABLE-ANSWER-STUCK-HEAD
 title: "A recursive callable whose codomain reduces to Nat only through a match (large elimination) still native-builds and traps with a malformed ExitCode, because the answer-head reducer reports the stuck match as Other and Other rides the root site. Refuse or resolve undecided heads instead of trapping"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T2
@@ -59,8 +59,13 @@ splitting Other so that an undecided head is refused by name.
 - **AC-0.** The Architect rules the repair shape.
 - **AC-1.** CLI rows for q1 and q2 either give exec equal to run or are
   refused at build by name, as AC-0 rules. Neither traps.
-- **AC-2.** A mutation that returns the undecided case to `Ok(())`
-  reddens the q1 and q2 rows and leaves the Symbol rows unchanged.
+- **AC-2.** Two mutations, each reddening a reachable row and leaving
+  the Symbol rows unchanged. (a) Returning the undecided case to
+  `Ok(())` reddens the stuck-binder named-refusal rows (scalar and
+  non-scalar). (b) Making the constructor-reference arm return
+  undecided reddens the DM, q1 and q2 rows. Under amended AC-0 q1 and
+  q2 resolve to Symbol, so (a) cannot reach them (ruling
+  `evt_7by39t9hh5scf`).
 - **AC-3.** The BY-INSTANTIATION and ALIAS-DEPTH suites stay green by
   exact name. Full CI is green on the exact candidate.
 
