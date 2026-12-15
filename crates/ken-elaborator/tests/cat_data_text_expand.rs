@@ -385,16 +385,123 @@ fn cites(env: &ElabEnv, client: &str, owner: GlobalId, law: &str) {
     panic!("{client} must cite the {law} Const");
 }
 
-/// The seed's one Ken fence.
+/// The seed's one Ken fence. It is shared by every case of the seed.
 fn seed_block() -> &'static str {
     let open = "```ken\n";
+    assert_eq!(SEED.matches(open).count(), 1, "seed has one Ken fence");
     let start = SEED.find(open).expect("seed has a Ken fence") + open.len();
     let length = SEED[start..].find("```").expect("seed's Ken fence closes");
-    assert!(
-        !SEED[start + length + 3..].contains(open),
-        "seed has one Ken fence"
-    );
     &SEED[start..start + length]
+}
+
+/// Why a case could not be selected from a seed.
+#[derive(Debug, PartialEq, Eq)]
+enum Selection {
+    Missing,
+    Ambiguous(usize),
+}
+
+/// The body of the case whose `##` heading is exactly `heading`: the text
+/// after the heading line, up to the next `##` heading or Ken fence. A
+/// missing or repeated heading is refused.
+fn select_case<'s>(seed: &'s str, heading: &str) -> Result<&'s str, Selection> {
+    let marker = format!("\n## {heading}\n");
+    match seed.matches(marker.as_str()).count() {
+        0 => return Err(Selection::Missing),
+        1 => {}
+        n => return Err(Selection::Ambiguous(n)),
+    }
+    let start = seed.find(marker.as_str()).expect("counted once") + marker.len();
+    let rest = &seed[start..];
+    let end = [rest.find("\n## "), rest.find("\n```")]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(rest.len());
+    Ok(&rest[..end])
+}
+
+/// The text of the bullet `- key:` of a case body, with its continuation
+/// lines. The case must state it exactly once.
+fn bullet<'s>(case: &'s str, key: &str) -> Option<&'s str> {
+    let marker = format!("\n- {key}:");
+    let text = format!("\n{case}");
+    match text.matches(marker.as_str()).count() {
+        0 => return None,
+        1 => {}
+        n => panic!("case states `{key}` {n} times"),
+    }
+    let start = text.find(marker.as_str()).expect("counted once") + marker.len() - 1;
+    let rest = &case[start..];
+    let end = [rest.find("\n- "), rest.find("\n\n")]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+/// The byte strings written as Ken `b"..."` literals in `text`, in order.
+fn byte_literals(text: &str) -> Vec<Vec<u8>> {
+    let mut literals = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find("b\"") {
+        let mut bytes = Vec::new();
+        let mut chars = rest[open + 2..].char_indices();
+        let close = loop {
+            let (at, c) = chars.next().expect("byte literal closes");
+            match c {
+                '"' => break at,
+                '\\' => match chars.next().expect("escape continues").1 {
+                    'x' => {
+                        let high = chars.next().expect("hex digit").1;
+                        let low = chars.next().expect("hex digit").1;
+                        let code = format!("{high}{low}");
+                        bytes.push(u8::from_str_radix(&code, 16).expect("hex escape"));
+                    }
+                    'r' => bytes.push(b'\r'),
+                    't' => bytes.push(b'\t'),
+                    'n' => bytes.push(b'\n'),
+                    other => bytes.push(u8::try_from(other).expect("ASCII escape")),
+                },
+                other => bytes.push(u8::try_from(other).expect("ASCII byte")),
+            }
+        };
+        literals.push(bytes);
+        rest = &rest[open + 2 + close + 1..];
+    }
+    literals
+}
+
+/// The seed table's rows: the value names of each row and the first byte
+/// string of its expected observation.
+fn seed_table() -> Vec<(Vec<String>, Vec<u8>)> {
+    SEED.lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(|line| {
+            let cells: Vec<&str> = line.split(" | ").collect();
+            let names = cells[0]
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect();
+            let observation = byte_literals(cells[1])
+                .into_iter()
+                .next()
+                .expect("table row names an observation");
+            (names, observation)
+        })
+        .collect()
+}
+
+/// The seed values whose table observation is `bytes`.
+fn values_observing(table: &[(Vec<String>, Vec<u8>)], bytes: &[u8]) -> Vec<String> {
+    table
+        .iter()
+        .filter(|(_, observation)| observation == bytes)
+        .flat_map(|(names, _)| names.clone())
+        .collect()
 }
 
 /// The package's checked source, as the literate extractor tangles it.
@@ -650,38 +757,106 @@ fn completion_laws_check_at_stated_types() {
     }
 }
 
+/// The three seed cases, by heading, with the output and refused-twin bytes
+/// this test expects each case to state.
+const SEED_CASES: [(&str, &[u8], Option<&[u8]>); 3] = [
+    (
+        "stdlib/text/expand-carries-column",
+        b"a\x08b   c",
+        Some(b"a\x08b    c"),
+    ),
+    (
+        "stdlib/text/expand-carriage-return-advances",
+        b"ab\rc    d",
+        Some(b"ab\rc   d"),
+    ),
+    ("stdlib/text/expand-initial-only", b"    a\tb", None),
+];
+
 /// Source: the seed `conformance/stdlib/text/seed-text-expand.md` (§80.5)
 /// and the frame's AC-2. Promise class: normative compatibility vector: each
-/// expected byte string is the seed table's answer for its input.
-/// MEASURED: the seed's Ken fence elaborates as written after the package
-/// loads. `bs_whole` and `bs_carried` evaluate to `a\x08b   c` and the twin
-/// `bs_reset` to `a\x08b    c`; `cr_whole` and `cr_carried` evaluate to
-/// `ab\rc    d` and the twin `cr_reset` to `ab\rc   d`; `initial_only`
-/// evaluates to `    a\tb`. Each twin is unequal to its positive row.
+/// expected byte string is the selected seed case's answer for its input.
+/// MEASURED: each of the three cases is selected by its exact `##` heading,
+/// which occurs once. Its `expect:` bullet's first byte literal, and its
+/// `refused twin:` bullet's first byte literal where it has one, equal the
+/// bytes this test expects for that heading. The seed's one Ken fence
+/// elaborates as written after the package loads. Every seed value whose
+/// table observation is the case's expected output evaluates to it, and
+/// every value whose observation is the case's twin bytes evaluates to them;
+/// each case binds at least one value, and each twin is unequal to its
+/// case's output. The three cases together bind every value in the table.
 /// CLAIMED: the true column crosses a chunk boundary, including one at a CR;
 /// CR advances the column; `-i` expands only the leading HT.
 /// THE GAP: finite rows, not the laws; the kernel checks the laws in the
 /// package. The twins must elaborate and evaluate, so an import or evaluation
-/// failure panics instead of counting as the expected disagreement.
+/// failure panics instead of counting as the expected disagreement. A
+/// renamed heading, a changed expectation, or a table value no case binds is
+/// breaking.
 #[test]
-fn seed_rows_evaluate_and_twins_disagree() {
+fn seed_cases_selected_by_heading_evaluate() {
     let mut env = loaded();
     env.elaborate_file(seed_block())
         .expect("the seed's Ken fence elaborates");
-    assert_rows(
-        &env,
-        &[
-            ("bs_whole", list(b"a\x08b   c")),
-            ("bs_carried", list(b"a\x08b   c")),
-            ("bs_reset", list(b"a\x08b    c")),
-            ("cr_whole", list(b"ab\rc    d")),
-            ("cr_carried", list(b"ab\rc    d")),
-            ("cr_reset", list(b"ab\rc   d")),
-            ("initial_only", list(b"    a\tb")),
-        ],
+    let table = seed_table();
+    let mut bound = BTreeSet::new();
+    for (heading, output, twin) in SEED_CASES {
+        let case = select_case(SEED, heading)
+            .unwrap_or_else(|refusal| panic!("seed case {heading}: {refusal:?}"));
+        let expect = bullet(case, "expect").unwrap_or_else(|| panic!("{heading} states expect"));
+        assert_eq!(
+            byte_literals(expect).first().map(Vec::as_slice),
+            Some(output),
+            "{heading} expects the output this test checks"
+        );
+        let stated_twin = bullet(case, "refused twin")
+            .map(|text| byte_literals(text).into_iter().next().expect("twin bytes"));
+        assert_eq!(
+            stated_twin.as_deref(),
+            twin,
+            "{heading} states the twin this test checks"
+        );
+        let mut expected: Vec<(String, &[u8])> = Vec::new();
+        let positive = values_observing(&table, output);
+        assert!(!positive.is_empty(), "{heading} binds a seed value");
+        expected.extend(positive.into_iter().map(|name| (name, output)));
+        if let Some(twin) = twin {
+            assert_ne!(twin, output, "{heading}'s twin disagrees with its output");
+            let twins = values_observing(&table, twin);
+            assert!(!twins.is_empty(), "{heading} binds its twin value");
+            expected.extend(twins.into_iter().map(|name| (name, twin)));
+        }
+        bound.extend(expected.iter().map(|(name, _)| name.clone()));
+        let rows: Vec<(&str, Row)> = expected
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), list(bytes)))
+            .collect();
+        assert_rows(&env, &rows);
+    }
+    let tabled: BTreeSet<String> = table.into_iter().flat_map(|(names, _)| names).collect();
+    assert_eq!(bound, tabled, "the selected cases bind every table value");
+}
+
+/// Source: the frame's AC-2 seed read. Promise class: durable invariant.
+/// MEASURED: on planted seed texts, a heading that is absent is refused as
+/// missing, a heading that occurs twice is refused as ambiguous, a heading
+/// that is a prefix of another is not selected by it, and a selected case
+/// ends at the next heading.
+/// CLAIMED: the seed read cannot silently fall back to another case or to
+/// the whole file.
+/// THE GAP: the fixtures are planted text, not the landed seed; the landed
+/// seed's selection is measured in `seed_cases_selected_by_heading_evaluate`.
+#[test]
+fn seed_case_selection_fails_closed() {
+    let planted = "# Seed\n\n## case-a\n\n- expect: b\"x\"\n\n## case-ab\n\n- expect: b\"y\"\n";
+    assert_eq!(select_case(planted, "case-b"), Err(Selection::Missing));
+    assert_eq!(select_case(planted, "case"), Err(Selection::Missing));
+    let selected = select_case(planted, "case-a").expect("case-a is selected");
+    assert_eq!(byte_literals(selected), vec![b"x".to_vec()]);
+    let doubled = format!("{planted}\n## case-a\n\n- expect: b\"z\"\n");
+    assert_eq!(
+        select_case(&doubled, "case-a"),
+        Err(Selection::Ambiguous(2))
     );
-    assert_ne!(list(b"a\x08b    c"), list(b"a\x08b   c"));
-    assert_ne!(list(b"ab\rc   d"), list(b"ab\rc    d"));
 }
 
 /// Source: §80.1 and §80.2. Promise class: normative compatibility vector:
