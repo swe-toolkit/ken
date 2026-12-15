@@ -49,12 +49,23 @@ struct OkArm {
     acquire_constructor_id: GlobalId,
 }
 
+struct PendingOutcome<'a> {
+    binder: Binder<'a>,
+    acquire_index: usize,
+}
+
+enum DeliveringArm<'a> {
+    Resource(OkArm),
+    Outcome(PendingOutcome<'a>),
+}
+
 struct Collector<'a> {
     owner: &'a StableSymbol,
     prelude: &'a PreludeEnv,
     symbols: &'a BTreeMap<GlobalId, StableSymbol>,
     resource_id: GlobalId,
     ok_method: usize,
+    nonblocking_id: Option<GlobalId>,
     regions: BTreeMap<Vec<usize>, NormalizedBracketRegion>,
 }
 
@@ -78,6 +89,18 @@ impl<'a> Collector<'a> {
     fn is_resource_type(&self, term: &Term) -> bool {
         let (head, args) = term_application_spine_exact(term);
         matches!(head, Term::Const { id, .. } if *id == self.resource_id) && args.len() == 1
+    }
+
+    fn outcome_resource<'t>(&self, ty: &'t Term) -> Option<&'t Term> {
+        let (head, args) = term_application_spine_exact(ty);
+        match (head, args.as_slice()) {
+            (Term::IndFormer { id, .. } | Term::Const { id, .. }, [resource])
+                if Some(*id) == self.nonblocking_id && self.is_resource_type(resource) =>
+            {
+                Some(*resource)
+            }
+            _ => None,
+        }
     }
 
     fn acquire<'t>(
@@ -115,6 +138,7 @@ impl<'a> Collector<'a> {
             self.prelude.px11_op_ids[7],
             self.prelude.px11_op_ids[11],
             self.prelude.px12_op_ids[0],
+            self.prelude.px12_nonblocking_op_ids[0],
             self.prelude.px12_counter_op_ids[0],
             self.prelude.px12_timer_op_ids[0],
             self.prelude.px12_signal_op_ids[0],
@@ -141,7 +165,14 @@ impl<'a> Collector<'a> {
         {
             return Err(self.invalid(path, "acquire response binder is not Result"));
         }
-        if result_args.len() != 2 || !self.is_resource_type(result_args[1]) {
+        let delivers_resource = |ty| {
+            if op == self.prelude.px12_nonblocking_op_ids[0] {
+                self.outcome_resource(ty).is_some()
+            } else {
+                self.is_resource_type(ty)
+            }
+        };
+        if result_args.len() != 2 || !delivers_resource(result_args[1]) {
             return Err(self.invalid(path, "acquire response is not Result of Resource"));
         }
         let mut response_binder_path = path.to_vec();
@@ -154,15 +185,16 @@ impl<'a> Collector<'a> {
         }))
     }
 
-    fn ok_arm(
+    fn ok_arm<'t>(
         &self,
         term: &Term,
         index: usize,
-        child: &Term,
+        child: &'t Term,
         path: &[usize],
         binders: &[Binder<'_>],
         acquires: &[Acquire<'_>],
-    ) -> Result<Option<OkArm>, CompilerDriverError> {
+        outcomes: &[PendingOutcome<'_>],
+    ) -> Result<Option<DeliveringArm<'t>>, CompilerDriverError> {
         let Term::Elim {
             fam,
             params,
@@ -173,10 +205,15 @@ impl<'a> Collector<'a> {
         else {
             return Ok(None);
         };
-        if *fam != self.prelude.result_id
-            || index != params.len() + 1 + self.ok_method
-            || methods.len() <= self.ok_method
-        {
+        let result_ok = *fam == self.prelude.result_id
+            && index == params.len() + 1 + self.ok_method
+            && methods.len() > self.ok_method;
+        // The checked Nonblocking family declares Completed before WouldBlock.
+        let completed = Some(*fam) == self.nonblocking_id
+            && params.len() == 1
+            && index == 2
+            && methods.len() == 2;
+        if !result_ok && !completed {
             return Ok(None);
         }
         let Term::Var(scrut_index) = scrut.as_ref() else {
@@ -185,27 +222,55 @@ impl<'a> Collector<'a> {
         let Some(scrut_binder) = binders.iter().rev().nth(*scrut_index) else {
             return Ok(None);
         };
-        let Some(acquire) = acquires.iter().rev().find(|acquire| {
-            acquire.response_binder_path == scrut_binder.path
-                && acquire.response_ty == scrut_binder.ty
-        }) else {
-            return Ok(None);
+        let (acquire_index, expected_ty) = if result_ok {
+            let Some((acquire_index, acquire)) = acquires.iter().enumerate().rev().find(|(_, acquire)| {
+                acquire.response_binder_path == scrut_binder.path
+                    && acquire.response_ty == scrut_binder.ty
+            }) else {
+                return Ok(None);
+            };
+            let (_, response_args) = term_application_spine_exact(acquire.response_ty);
+            (acquire_index, response_args[1])
+        } else {
+            let Some(outcome) = outcomes.iter().rev().find(|outcome| {
+                outcome.binder.path == scrut_binder.path && outcome.binder.ty == scrut_binder.ty
+            }) else {
+                return Ok(None);
+            };
+            let Some(resource) = self.outcome_resource(outcome.binder.ty) else {
+                return Err(self.invalid(path, "acquire outcome is not Nonblocking of Resource"));
+            };
+            (outcome.acquire_index, resource)
         };
-        let Term::Lam(resource_ty, _) = child else {
-            return Err(self.invalid(path, "acquire Ok method has no resource binder"));
+        let Term::Lam(binder_ty, _) = child else {
+            return Err(self.invalid(path, if completed {
+                "acquire Completed method has no resource binder"
+            } else {
+                "acquire Ok method has no resource binder"
+            }));
         };
-        let (_, response_args) = term_application_spine_exact(acquire.response_ty);
-        if !self.is_resource_type(resource_ty) || resource_ty.as_ref() != response_args[1] {
-            return Err(self.invalid(path, "acquire Ok binder differs from response Resource"));
+        if binder_ty.as_ref() != expected_ty {
+            return Err(self.invalid(path, if completed {
+                "acquire Completed binder differs from outcome Resource"
+            } else {
+                "acquire Ok binder differs from response Resource"
+            }));
         }
-        let mut resource_binder_path = path.to_vec();
-        resource_binder_path.push(index);
-        Ok(Some(OkArm {
-            resource_binder_path,
+        let mut binder_path = path.to_vec();
+        binder_path.push(index);
+        if result_ok && self.outcome_resource(binder_ty).is_some() {
+            return Ok(Some(DeliveringArm::Outcome(PendingOutcome {
+                binder: Binder { path: binder_path, ty: binder_ty },
+                acquire_index,
+            })));
+        }
+        let acquire = &acquires[acquire_index];
+        Ok(Some(DeliveringArm::Resource(OkArm {
+            resource_binder_path: binder_path,
             acquire_vis_path: acquire.vis_path.clone(),
             acquire_response_binder_path: acquire.response_binder_path.clone(),
             acquire_constructor_id: acquire.constructor_id,
-        }))
+        })))
     }
 
     fn finalizer(
@@ -283,6 +348,7 @@ impl<'a> Collector<'a> {
         binders: &mut Vec<Binder<'t>>,
         acquires: &mut Vec<Acquire<'t>>,
         ok_arms: &mut Vec<OkArm>,
+        outcomes: &mut Vec<PendingOutcome<'t>>,
         extends_parent_application: bool,
     ) -> Result<(), CompilerDriverError> {
         let acquire = self.acquire(term, path)?;
@@ -299,10 +365,13 @@ impl<'a> Collector<'a> {
                 Term::Let { ty, .. } if index == 2 => Some(ty.as_ref()),
                 _ => None,
             };
-            let ok = self.ok_arm(term, index, child, path, binders, acquires)?;
-            let pushed_ok = ok.is_some();
-            if let Some(ok) = ok {
-                ok_arms.push(ok);
+            let arm = self.ok_arm(term, index, child, path, binders, acquires, outcomes)?;
+            let pushed_ok = matches!(arm, Some(DeliveringArm::Resource(_)));
+            let pushed_outcome = matches!(arm, Some(DeliveringArm::Outcome(_)));
+            match arm {
+                Some(DeliveringArm::Resource(ok)) => ok_arms.push(ok),
+                Some(DeliveringArm::Outcome(outcome)) => outcomes.push(outcome),
+                None => {}
             }
             if let Some(ty) = binder_ty {
                 binders.push(Binder {
@@ -317,6 +386,7 @@ impl<'a> Collector<'a> {
                 binders,
                 acquires,
                 ok_arms,
+                outcomes,
                 index == 0 && matches!(term, Term::App(_, _)),
             )?;
             path.pop();
@@ -325,6 +395,9 @@ impl<'a> Collector<'a> {
             }
             if pushed_ok {
                 ok_arms.pop();
+            }
+            if pushed_outcome {
+                outcomes.pop();
             }
         }
         if pushed_acquire {
@@ -358,6 +431,7 @@ pub(super) fn collect_normalized_bracket_regions(
     symbols: &BTreeMap<GlobalId, StableSymbol>,
     resource_id: GlobalId,
     ok_method: usize,
+    nonblocking_id: Option<GlobalId>,
 ) -> Result<Vec<NormalizedBracketRegion>, CompilerDriverError> {
     let mut collector = Collector {
         owner,
@@ -365,10 +439,12 @@ pub(super) fn collect_normalized_bracket_regions(
         symbols,
         resource_id,
         ok_method,
+        nonblocking_id,
         regions: BTreeMap::new(),
     };
     collector.visit(
         term,
+        &mut Vec::new(),
         &mut Vec::new(),
         &mut Vec::new(),
         &mut Vec::new(),
@@ -540,6 +616,7 @@ mod tests {
             &symbols,
             prelude.resource_id,
             1,
+            None,
         )
         .expect("both leaves have one Ok binder");
         assert_eq!(grouped.len(), 1);
@@ -552,9 +629,102 @@ mod tests {
             &symbols,
             prelude.resource_id,
             1,
+            None,
         )
         .expect("omitting the constructor yields no region");
         assert!(absent.is_empty());
+    }
+
+    /// Promise class: durable collector binder authority, tested on a
+    /// hand-built normalized Term rather than source reachability.
+    /// The two same-typed outcome binders differ only in lexical provenance.
+    /// A release in WouldBlock instead reads the outer resource, which must
+    /// not inherit the sibling Completed arm's bracket authority.
+    #[test]
+    fn nonblocking_delivery_requires_acquired_outcome_and_completed_arm() {
+        let mut prelude = empty_prelude_env();
+        prelude.result_id = GlobalId(101);
+        prelude.vis_id = GlobalId(103);
+        prelude.inl_id = GlobalId(104);
+        prelude.px12_nonblocking_op_ids[0] = GlobalId(105);
+        prelude.private_bracket_release_id = GlobalId(106);
+        prelude.resource_id = GlobalId(107);
+        let nonblocking = GlobalId(108);
+        let kind = Term::constructor(GlobalId(109), vec![]);
+        let resource = app(Term::const_(prelude.resource_id, vec![]), [kind.clone()]);
+        let outcome = app(Term::indformer(nonblocking, vec![]), [resource.clone()]);
+        let err = Term::const_(GlobalId(110), vec![]);
+        let result = app(
+            Term::indformer(prelude.result_id, vec![]),
+            [err.clone(), outcome.clone()],
+        );
+        let ty = Term::ty(ken_kernel::Level::Zero);
+        let release = |index| {
+            app(
+                Term::constructor(prelude.private_bracket_release_id, vec![]),
+                [ty.clone(), kind.clone(), Term::var(index)],
+            )
+        };
+        let elim = |fam, params, methods, scrut| Term::Elim {
+            fam,
+            level_args: vec![],
+            params,
+            motive: Box::new(ty.clone()),
+            methods,
+            indices: vec![],
+            scrut: Box::new(Term::var(scrut)),
+        };
+        let op = prelude.px12_nonblocking_op_ids[0];
+        let operation = app(
+            Term::constructor(prelude.inl_id, vec![]),
+            [ty.clone(), ty.clone(), Term::constructor(op, vec![])],
+        );
+        let owner = StableSymbol::declaration("synthetic-nonblocking-collector", &[], "main");
+        let symbols = BTreeMap::from([(
+            op,
+            StableSymbol::constructor(&owner, "PrivateNetAcceptNonblocking"),
+        )]);
+        let collect = |scrut, would_block| {
+            let inner = elim(
+                nonblocking,
+                vec![resource.clone()],
+                vec![Term::lam(resource.clone(), release(0)), would_block],
+                scrut,
+            );
+            let outer = elim(
+                prelude.result_id,
+                vec![err.clone(), outcome.clone()],
+                vec![ty.clone(), Term::lam(outcome.clone(), inner)],
+                0,
+            );
+            let tree = Term::lam(
+                resource.clone(),
+                Term::lam(
+                    outcome.clone(),
+                    app(
+                        Term::constructor(prelude.vis_id, vec![]),
+                        [ty.clone(), ty.clone(), ty.clone(), operation.clone(), Term::lam(result.clone(), outer)],
+                    ),
+                ),
+            );
+            collect_normalized_bracket_regions(
+                &owner, &tree, &prelude, &symbols, prelude.resource_id, 1, Some(nonblocking),
+            )
+        };
+        let rows = collect(0, ty.clone()).expect("acquired Completed resource pairs");
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].ok_resource_binder_path.ends_with(&[4, 1, 2]));
+        assert_eq!(rows[0].finalizer_paths.len(), 1);
+        for (scrut, would_block) in [(0, release(3)), (2, ty.clone())] {
+            let error = collect(scrut, would_block).expect_err("not an acquired resource binder");
+            assert!(matches!(
+                error,
+                CompilerDriverError::InvalidBracketRegion {
+                    reason: "finalizer operand lacks its acquire Ok binder",
+                    ..
+                }
+            ));
+        }
     }
 
     /// Promise class: durable arity guard on the maximal private application
@@ -579,6 +749,7 @@ mod tests {
             &BTreeMap::new(),
             prelude.resource_id,
             1,
+            None,
         )
         .expect_err("private finalizer with two operands is not a valid region");
         assert_eq!(error.code(), ken_diagnostic::Code::new("E0084"));

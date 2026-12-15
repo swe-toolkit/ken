@@ -73,6 +73,8 @@ pub(super) struct BracketRoles {
     in_l: RuntimeSymbol,
     result_err: RuntimeSymbol,
     result_ok: RuntimeSymbol,
+    completed: RuntimeSymbol,
+    would_block: RuntimeSymbol,
 }
 
 impl From<&NativeProcessSymbols> for BracketRoles {
@@ -81,6 +83,8 @@ impl From<&NativeProcessSymbols> for BracketRoles {
             ret: symbols.itree_ret.clone(), vis: symbols.itree_vis.clone(),
             in_l: symbols.coproduct_in_l.clone(), result_err: symbols.result_err.clone(),
             result_ok: symbols.result_ok.clone(),
+            completed: symbols.px12_nonblocking_symbols[0].clone(),
+            would_block: symbols.px12_nonblocking_symbols[1].clone(),
         }
     }
 }
@@ -785,8 +789,25 @@ pub(super) fn build_bracket_static_regions(plan: &StaticTransitionPlan<'_>,
         if !is_construct(plan, acquire_error, &roles.ret, 1)? {
             return Err(planner_error("acquire failure does not return to Resume"));
         }
-        let body_entry = child(plan, k, 1 + ok)?;
-        // D.Ok must be the positional ancestor of the authenticated Finalizer.
+        let ok_entry = child(plan, k, 1 + ok)?;
+        let nested = matches!(expr(plan, ok_entry)?, RuntimeExpr::Match { scrutinee, cases, .. }
+            if matches!(scrutinee.as_ref(), RuntimeExpr::Var(0))
+                && cases.iter().any(|case| case.constructor == roles.completed));
+        let body_entry = if nested {
+            // The checked Ok binder is Nonblocking (Resource K). Only Completed
+            // delivers a resource; WouldBlock leaves through the same Ret/Resume
+            // path as Err, without entering the acquired body or settling it.
+            let (completed, would_block) =
+                select_cases(plan, ok_entry, &roles.completed, &roles.would_block)?;
+            let no_resource = child(plan, ok_entry, 1 + would_block)?;
+            if !is_construct(plan, no_resource, &roles.ret, 1)? {
+                return Err(planner_error("acquire WouldBlock does not return to Resume"));
+            }
+            child(plan, ok_entry, 1 + completed)?
+        } else {
+            ok_entry
+        };
+        // The delivering arm must be the positional ancestor of the authenticated Finalizer.
         let mut ancestor = settlement;
         let mut in_body = ancestor == body_entry;
         while let Some(&(p, _)) = parents.get(&ancestor) {
@@ -1157,7 +1178,8 @@ mod tests {
         BracketRoles {
             ret: "checked-Ret".into(), vis: "checked-Vis".into(),
             in_l: "checked-InL".into(), result_err: "checked-Err".into(),
-            result_ok: "checked-Ok".into(),
+            result_ok: "checked-Ok".into(), completed: "checked-Completed".into(),
+            would_block: "checked-WouldBlock".into(),
         }
     }
 
