@@ -4769,6 +4769,28 @@ eliminated_origin: static_origin,
             .filter(|descriptor| descriptor.emitted)
             .map(|descriptor| descriptor.index)
             .collect();
+        // RT-NATIVE-NAT-RECURSION-LEAF-FAMILY-EMISSION: a case the planner
+        // ELIMINATED (closed producer set without its constructor) is never
+        // lowered here, so its planned joins are statically unselected.
+        // Disposition them from the planner's own subtree inventory, as the
+        // ordinary Match closeout does. Joins lowering consumed are skipped by
+        // the callee, so consumed and dispositioned stay disjoint.
+        let case_bodies = self
+            .static_transition_plan
+            .source_match_case_body_origins(static_origin)?;
+        if case_bodies.len() != cases.len() {
+            return Err(unsupported(
+                LoweringCause::PlannerInvariant,
+                "Match",
+                "a carried source match's case bodies disagree with its case list",
+            ));
+        }
+        for descriptor in descriptors.iter().filter(|descriptor| !descriptor.emitted) {
+            self.disposition_statically_unselected_source_subtree(
+                case_bodies[descriptor.index],
+                super::joins::UnselectedRootSeat::CarriedCaseEliminated,
+            )?;
+        }
 
         // The two Result alternatives are resolved INDEPENDENTLY. A decoded
         // `HostResult` is a fact about the word, not about the case list, so
