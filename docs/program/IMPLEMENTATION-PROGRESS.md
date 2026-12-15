@@ -24,7 +24,7 @@ the committed file matches the generator's output.
 
 ## Last generated
 
-2026-12-15 19:13:44Z — from 1639 issue file(s) in `docs/program/issues/`.
+2026-12-15 19:50:45Z — from 1639 issue file(s) in `docs/program/issues/`.
 
 ## Work-item status
 
@@ -1132,7 +1132,7 @@ the committed file matches the generator's output.
 | `RT-NATIVE-PREPARATION-STAGES-EXPLICIT` | prepare_native_program_from_elaborated sets main_has_host_effect to true after checked-main admission and still branches on it three times, including an alternate erasure call, and its normalization, erasure and planning, and artifact binding steps have no code-level boundaries. Make checked-host preparation unconditional and give the three stages boundaries, with closure membership, hashes and plan bytes unchanged | ready | runtime | M | architect | — |
 | `RT-NATIVE-PRODUCER-ALTERNATIVE-ANSWER-READER` | A checked-IH transport's answer is written as a labelled producer-alternative record, but nothing in the native backend reads that label and unwraps its Child: the seat's assertion validates the word and returns it still labelled, and the word travels as an ordinary Carried operand, so an ordinary Result match consumes it and traps at run time (B-closure stop 11, trap 46). AC-0 measured that no labelled answer is both minted and read, so delete the label: the writer returns the producer's word and the seat passes it through | merged | runtime | M | architect | — |
 | `RT-NATIVE-READEOF-WITNESS-FOLD` | Two-quarter native carried-value fold: un-ignore the ReadEof full-program row via a new zero-TCB rt_cap41 executing native-closure witness, and confirm the already-green SemanticErrorV1 (InvalidOffset) row stays rearmed. Honest progress toward RT-NATIVE-CARRIED-VALUE's four-value PX8 closure; Wrote and ReadSome remain #[ignore]d under the composed-return arc and this node does NOT close the parent. | merged | runtime | S | none | — |
-| `RT-NATIVE-RECURSIVE-INVOCATION-APP-ORDER` | Recursive-invocation templates are matched to their consume site by traversal ordinal, and erasure's order differs by arm and route, so a recursive call can take another occurrence's template. Key each template by its checked node identity and refuse a template that is never consumed | ready | verify | M | architect | — |
+| `RT-NATIVE-RECURSIVE-INVOCATION-APP-ORDER` | Recursive-invocation templates are matched to their consume site by traversal ordinal, and erasure's order differs by arm and route, so a recursive call can take another occurrence's template. Key each template by its checked node identity | ready | verify | M | architect | — |
 | `RT-NATIVE-RECURSIVE-INVOCATION-TEMPLATE-BINDING` | tree_mirror runs on the interpreter but native-build refuses at walk_complete_batches with checked_recursive_invocation_mismatch (a recursive application template's callee/group/SCC/arity binding is stale) | active | verify | M | architect | — |
 | `RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT` | Past the template ledger, supervisor and line_service refuse because a pending checked recursive-invocation marker is consumed by a different callee. Consume it at the call it belongs to | merged | runtime | M | architect | — |
 | `RT-NATIVE-RECURSIVE-MARKER-TWO-ARM` | A recursive proc whose host_bind continuation matches the answer and recurses from two arms refuses native-build with N0003 'recursive invocation occurrence marker was consumed twice'. Let each arm's recursive invocation consume its own marker, so m5 and f17 build with exec = run | merged | verify | M | architect | — |

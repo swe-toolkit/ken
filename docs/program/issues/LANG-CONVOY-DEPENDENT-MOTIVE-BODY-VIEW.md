@@ -54,8 +54,10 @@ shape, with rows. No kernel or surface change.
 
 ## Symptom inventory
 
-§1a count 2 (Architect `evt_45e12b30k0q3t`; D0.4 attribution probe at
-`bab6a14af` before any repair; next trigger 3). Count 1: Architect
+§1a count 2 (Architect `evt_45e12b30k0q3t`; next trigger 3). D0.4
+measured, non-advancing; repair R3a-R3c ruled at `evt_4sz59w7p2e9wn`
+(an inert immediate fills an erased constructor field's slot, atop
+`bab6a14af`). Count 1: Architect
 `evt_7p31j6cz1q90`, D0 measurement first, repair boundary `omega_erasure.rs`
 plus `compiler_driver.rs` :2840-2960. The datagram app's E0084
 `idle_events` marker is its own open boundary, not an acceptance row here.
@@ -67,4 +69,5 @@ plus `compiler_driver.rs` :2840-2960. The datagram app's E0084
    unmeasured).
 2. Ω-classified subterm reaches a computational lowering arm in
    decide_member once normalization terminates (A1 E0079, bab6a14af) —
-   keyed on the subterm's position (pending D0.4)
+   keyed on the subterm's position: a constructor field
+   (`IdAbsent` field 0, `lower_constructor_application`, D0.4)

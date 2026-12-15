@@ -1,6 +1,6 @@
 ---
 id: RT-NATIVE-RECURSIVE-INVOCATION-APP-ORDER
-title: "Recursive-invocation templates are matched to their consume site by traversal ordinal, and erasure's order differs by arm and route, so a recursive call can take another occurrence's template. Key each template by its checked node identity and refuse a template that is never consumed"
+title: "Recursive-invocation templates are matched to their consume site by traversal ordinal, and erasure's order differs by arm and route, so a recursive call can take another occurrence's template. Key each template by its checked node identity"
 status: ready
 owner: verify
 size: M
@@ -9,7 +9,7 @@ gate: architect
 depends_on: [RT-NATIVE-RECURSIVE-INVOCATION-TEMPLATE-BINDING]
 blocks: []
 github: null
-origin: "Post-merge Adversary finding on RT-NATIVE-RECURSIVE-INVOCATION-TEMPLATE-BINDING 832303f3d (evt_5wnhd8dq1w03r). Recut 2026-12-15 on Architect AC-0 ruling evt_654ywg9gn1zd1: the ordinal-order fix cannot close the class. Steward-framed."
+origin: "Post-merge Adversary finding on RT-NATIVE-RECURSIVE-INVOCATION-TEMPLATE-BINDING 832303f3d (evt_5wnhd8dq1w03r). Recut 2026-12-15 on Architect AC-0 ruling evt_654ywg9gn1zd1: the ordinal-order fix cannot close the class. Steward-framed. AC-3 withdrawn on Architect AC-0 route ruling evt_5ztzqfkrfmt2m."
 ---
 
 # Recursive-invocation templates are keyed by checked node identity
@@ -17,8 +17,8 @@ origin: "Post-merge Adversary finding on RT-NATIVE-RECURSIVE-INVOCATION-TEMPLATE
 ## Objective
 
 Erasure finds a recursive call's template by the call's checked node,
-not by the order it visits nodes in. Every supplied template is
-consumed exactly once, or the build refuses.
+not by the order it visits nodes in. A consuming arm that misses its
+template refuses; plan-free routes do not consume templates.
 
 ## Settled inputs (Architect `evt_654ywg9gn1zd1`, main `cbbea6c87`)
 
@@ -48,12 +48,14 @@ consumed exactly once, or the build refuses.
 
 ## Acceptance
 
-- **AC-0.** Before the refusal lands, count the native-built corpus
-  programs that have a recursive call in an erased argument, a type
-  position or a host operation argument. Those programs would newly
-  refuse under AC-3. Post the count, and the Architect's per-route
-  ruling on whether plan-free host operation lowering must consume,
-  on the WP thread.
+- **AC-0.** Done (`evt_2t1msefebk3kn`, base `48c04e1b2`): 134
+  programs that build today carry 218 unconsumed seeds, dominated by
+  plan-free whole declarations (`lower_top_level_body` :6590 →
+  `lower_body_term_inner` :7034). Architect ruling
+  `evt_5ztzqfkrfmt2m`: plan-free lowering (whole declarations and
+  host-operation arguments) stays outside the template population.
+  The only consume sites are :4127 and :5756, and their miss,
+  mismatch and duplicate arms already fail closed.
 - **AC-1.** A checked preorder node id is stamped on
   `CheckedCoreRecursiveCallView` and carried in
   `CheckedRecursiveInvocationSeed` in place of `occurrence_ordinal`.
@@ -63,10 +65,11 @@ consumed exactly once, or the build refuses.
 - **AC-2.** The computational-IH call family
   (`compiler_driver.rs:2157-2166`) is re-keyed the same way, or the WP
   thread records an Architect ruling that it is out of scope.
-- **AC-3.** `validate_total_computational_ih_seed_consumption` (:2130)
-  refuses `checked_recursive_invocation_unconsumed` when a supplied
-  template was not consumed (code in the ruling). It goes there, not
-  in the infallible `finish`.
+- **AC-3.** Withdrawn (`evt_5ztzqfkrfmt2m`). Do not add
+  `checked_recursive_invocation_unconsumed`. The existing slot and
+  call totality checks in
+  `validate_total_computational_ih_seed_consumption` (:2131/:2148)
+  stay as they are.
 - **AC-4.** Pins in `crates/ken-cli/tests`:
   - repro c gets past `checked_recursive_invocation_mismatch`, and the
     first refusal it reaches is pinned by name;
@@ -74,19 +77,22 @@ consumed exactly once, or the build refuses.
     `call_template_id` against the template stamped at its checked
     node. Pass or fail of the native build does not count;
   - a constructor applied to `(ping a) (pong b)` binds each template
-    to its own call.
+    to its own call;
+  - with one node's seed removed from the supplied map, the native
+    build refuses `checked_recursive_invocation_missing` at that node.
 - **AC-5.** Mutations: re-keying the lookup on traversal order turns
-  the twin row red, and dropping the AC-3 check turns an
-  unconsumed-template row red. Both restore green. Every new test file
+  the twin row red, and making `consume_recursive_invocation` (:2168)
+  return the owner's first seed instead of the `(owner, node_id)`
+  lookup turns the constructor row red. Both restore green. Every new test file
   has its `scripts/ci-read-sets.tsv` row. CI is green.
 
 ## Stop conditions
 
-- AC-0 finds native-built corpus programs that would newly refuse.
-  Report the count before AC-3 lands.
 - The fix changes the kernel or the trusted base.
 
 Checks: 7 fired: this recut follows the Architect's enumeration of
 every arm and both routes; the earlier order-swap frame closed one
-arm and broke the constructor sibling. 6 fired: the population count
-is AC-0, ahead of the new refusal.
+arm and broke the constructor sibling. 6 fired: AC-0 measured 134
+building programs with unconsumed seeds, so the totality refusal is
+withdrawn rather than landed. 8 fired: the AC-5 mutation names the
+constructor row, which a wrong per-node binding reddens.
