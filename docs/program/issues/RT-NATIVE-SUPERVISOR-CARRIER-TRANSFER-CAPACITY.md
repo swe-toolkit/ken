@@ -305,9 +305,11 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 11 (entry 11 at step-7b WIP 4121e396d, Architect
-`evt_4v72cbmwtwww2`, advancing; at the next advancing stop the Architect
-holds and calls Research before ruling). Count 10 (entry 10 at step-7b WIP
+§1a count 12 (entry 12 at step-7b WIP d54aa593a, Architect
+`evt_1ykm8e396bb93`, advancing under the `evt_3b2xv38rzjz1w` item 4
+pre-commit; ruling held for Research; P7 log-only measurement runs; next
+Research trigger at 15). Count 11 (entry 11 at step-7b WIP 4121e396d,
+Architect `evt_4v72cbmwtwww2`). Count 10 (entry 10 at step-7b WIP
 6ef14c10f, Architect `evt_2vcj9cka2fdff`). Count 9
 (entry 9 at step-7 WIP 850568a04, Architect `evt_73mfbbk8x0p28`; answered
 by step 7b, `evt_3fdxx73seqpc6`). Count 8 (entries 7 and 8 at step-7 WIP 6dfd15765, Architect
@@ -377,6 +379,10 @@ after the step-4 population measurement. Entry 1 is independent.
 11. The bracket lexical K root is entered inline (core.rs:3970, via
     ProducerTrampolineWork::LexicalK) and installs no source-body owner.
     Keyed on: inline entry into another body's retained root.
+12. After the 7b owner-role fixes, line_service and supervisor reach N0003
+    at LoweringEnvironmentBinding::value_at: a StaticWorkerBinding Var in
+    value position, where the pin expects the N0001 closure-capture
+    refusal. Keyed on: binder (pending the P7 log).
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
