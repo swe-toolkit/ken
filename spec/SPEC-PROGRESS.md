@@ -7,7 +7,7 @@ readers use those declarations and their stated scope; this index does not
 invent a separate maturity judgment.
 
 The chapters remain authoritative for their own declarations. This index is a
-measured view of all 83 Markdown files under `spec/` at this update. It is not
+measured view of all 86 Markdown files under `spec/` at this update. It is not
 a build tracker, a next-action queue, or a substitute for the work-package
 nodes under `docs/program/issues/`.
 
@@ -139,6 +139,8 @@ that same text, including its qualifications.
 | `50-stdlib/75-http1-message-framing.md` | `DRAFT v0 (SPEC-PROTOCOL-HTTP1-MESSAGE-FRAMING §1; SPEC-PROTOCOL-HTTP1-ROUTING §2)` | §1 specifies `Protocol.Http1.Message` over structural `Octet` from Varint, with strict request framing and a checked-input response writer. Four completion obligations cover round trip with a preserved suffix (including empty field values), strict prefixes with sufficient allowance, distinct head and body allowance refusals, and the decimal length independently observed on the serialized response. Framing AC-0 on `81f3035e1` checked only the reduced nonempty one-field round trip and closed probes, with unchanged scratch trusted identities (114 → 114); that evidence does not establish the final laws, seed, catalog child or landed-base D0 recheck. §2 specifies `Protocol.Http1.Route`: sound first match, exact method-not-allowed results, and application-owned path and status policy. Routing AC-0 at `b5226d10a` checked all four theorem statements with proof bodies in scratch on `2e7778ecf`; routing catalog delivery, endpoint migration, and conformance are not claimed. |
 | `50-stdlib/76-application-stream-service-lifecycle.md` | `DRAFT v0 (SPEC-APPLICATION-STREAM-SERVICE-LIFECYCLE)` | Specifies the Connection and Lifecycle contracts. Five completion laws are owed; `incomplete_holds` and the HTTP instance `split_two_pipelined` were checked only in scratch. |
 | `50-stdlib/77-text-lines.md` | `DRAFT v0 (SPEC-DATA-TEXT-LINES)` | Specifies `Data.Text.Lines`: LF records, ASCII word counts, chunked counting and head, and five Completion laws. Catalog proofs and seed execution against the catalog are owed. |
+| `50-stdlib/78-byte-translation.md` | `DRAFT v0 (SPEC-DATA-TEXT-TRANSLATE)` | Specifies `Data.Text.Translate`: byte translation, deletion, chunked squeezing, and five Completion theorems. Catalog implementation and checked laws are separate. |
+| `50-stdlib/79-byte-folding.md` | `DRAFT v0 (SPEC-DATA-TEXT-FOLD)` | Specifies `Data.Text.Fold`: byte-width folding with optional breaks at blanks, bounded pending state, and six Completion laws. Display-column mode is excluded. Catalog implementation, checked laws, and conformance execution are not claimed. |
 | `50-stdlib/README.md` | `DRAFT v0` | Binding standard-package-tier boundary and derivation-path requirement. |
 | `60-security/61-information-flow.md` | `Sec1 + Sec1ct elaborated; implementation-ready for WS-Sec` | Normative for the declared IFC and constant-time discipline; surface spelling remains proposal-level. |
 | `60-security/62-authority.md` | `Sec2 elaborated; implementation-ready for Team Verify (WS-Sec)` | Normative for authority, attenuation, revocation contract, and audit points; spelling and named runtime mechanisms remain qualified. |
@@ -167,7 +169,7 @@ opening status note. They receive no inferred axis value:
   chapter.
 - `_notes/analysis-digest.md` — the background design note declares no status.
 
-The other 80 inputs have status text, including the opening notes in
+The other 83 inputs have status text, including the opening notes in
 `50-stdlib/71-serialization.md` and `50-stdlib/73-protocol-encoding.md`. This
 report does not repair or add chapter declarations.
 
