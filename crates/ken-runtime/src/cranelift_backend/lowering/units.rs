@@ -47,13 +47,41 @@ use cranelift_module::FuncId;
 /// agreement is the class of evidence that made a nine-versus-nine coincidence
 /// look like confirmation during this slice's measurement; the whole point of a
 /// bijection is the part a count cannot see.
-/// **`RT-CHECKED-IH-CAPTURED-ENV-SCHEMA` tier 1 -- admit one capture's source
-/// occurrence, or REFUSE.**
+/// The admitted field identity of one worker capture: a planner-issued source
+/// occurrence, or a closure-argument worker's static argument run word named by
+/// its specialization coordinates. Never derived from a position.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AdmittedCaptureField {
+    Occurrence(StaticOriginId),
+    StaticArgumentRun { argument: u32, word: u32, slot: u32 },
+}
+
+/// Whether two admitted field identities name the same field. The two variants
+/// are separate index spaces, so an occurrence never collides with a run word.
+/// Within run words both the coordinate pair and the slot must be unique,
+/// because the coordinate law makes the slot a function of (argument, word).
+fn admitted_fields_collide(a: &AdmittedCaptureField, b: &AdmittedCaptureField) -> bool {
+    use AdmittedCaptureField::{Occurrence, StaticArgumentRun};
+    match (a, b) {
+        (Occurrence(x), Occurrence(y)) => x == y,
+        (
+            StaticArgumentRun { argument: a1, word: w1, slot: s1 },
+            StaticArgumentRun { argument: a2, word: w2, slot: s2 },
+        ) => (a1, w1) == (a2, w2) || s1 == s2,
+        _ => false,
+    }
+}
+
+/// **`RT-CHECKED-IH-CAPTURED-ENV-SCHEMA` tier 1 -- admit one capture's field
+/// identity, or REFUSE.**
 ///
 /// `Lexical` carries the planner-issued occurrence, which is the field-identity
-/// authority. `Seed` carries none: a seed capture has no source occurrence, so
-/// there is nothing to admit and a label would have to be invented. That is the
-/// fabrication this slice exists to prevent, so it fails closed.
+/// authority. A closure-argument worker's static argument run word has no source
+/// occurrence; it is admitted by the specialization coordinates the planner
+/// issued for it, `(argument, word, slot)`. `Seed` is the only unsourced
+/// capture: it carries neither, so there is nothing to admit and a label would
+/// have to be invented. That is the fabrication this slice exists to prevent,
+/// so it fails closed.
 ///
 /// There is deliberately NO positional fallback. Falling back to "capture i gets
 /// occurrence i" would compile, would pass on any population whose ordinals
@@ -62,22 +90,24 @@ use cranelift_module::FuncId;
 fn admitted_capture_source(
     ordinal: u32,
     source: &ContinuationWorkerCaptureSource,
-) -> Result<StaticOriginId, CraneliftBackendError> {
+) -> Result<AdmittedCaptureField, CraneliftBackendError> {
     match source {
-        ContinuationWorkerCaptureSource::Lexical(origin) => Ok(*origin),
+        ContinuationWorkerCaptureSource::Lexical(origin) => {
+            Ok(AdmittedCaptureField::Occurrence(*origin))
+        }
+        ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot } => {
+            Ok(AdmittedCaptureField::StaticArgumentRun {
+                argument: *argument,
+                word: *word,
+                slot: *slot,
+            })
+        }
         ContinuationWorkerCaptureSource::Seed => Err(backend_module(
             LoweringCause::PlannerInvariant,
             format!(
                 "checked-IH captured environment: capture {ordinal} is a seed capture with no \
              source occurrence, so its field identity cannot be admitted from the plan \
              and must not be invented",
-            ),
-        )),
-        ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => Err(backend_module(
-            LoweringCause::Fragment,
-            format!(
-                "checked-IH captured environment: capture {ordinal} is a closure-argument \
-             worker's static argument run word, which has no source occurrence",
             ),
         )),
     }
@@ -99,7 +129,7 @@ fn admitted_capture_source(
 /// that the i-th `WorkerCapture` role in the envelope issued.
 fn validate_admitted_matches_role_sequence(
     envelope: &[ContinuationOrdinaryEnvelopeRole],
-    capture_sources: &[(u32, StaticOriginId)],
+    capture_sources: &[(u32, AdmittedCaptureField)],
 ) -> Result<(), CraneliftBackendError> {
     let mut index = 0usize;
     for role in envelope {
@@ -154,7 +184,7 @@ fn validate_admitted_matches_role_sequence(
 }
 
 fn validate_captured_environment_bijection(
-    capture_sources: &[(u32, StaticOriginId)],
+    capture_sources: &[(u32, AdmittedCaptureField)],
     capture_count: usize,
 ) -> Result<(), CraneliftBackendError> {
     // Unreachable from the single call site today: that loop pushes to
@@ -175,7 +205,7 @@ fn validate_captured_environment_bijection(
         ));
     }
     let mut seen_ordinals: Vec<u32> = Vec::with_capacity(capture_sources.len());
-    let mut seen_sources: Vec<StaticOriginId> = Vec::with_capacity(capture_sources.len());
+    let mut seen_sources: Vec<AdmittedCaptureField> = Vec::with_capacity(capture_sources.len());
     for (index, (ordinal, source)) in capture_sources.iter().enumerate() {
         let expected = u32::try_from(index).map_err(|_| {
             backend_module(
@@ -200,11 +230,11 @@ fn validate_captured_environment_bijection(
                 format!("checked-IH captured environment: capture ordinal {ordinal} appears twice",),
             ));
         }
-        if seen_sources.contains(source) {
+        if seen_sources.iter().any(|seen| admitted_fields_collide(seen, source)) {
             return Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 format!(
-                    "checked-IH captured environment: source occurrence {source:?} is claimed by \
+                    "checked-IH captured environment: field identity {source:?} is claimed by \
                  two captures, so the admitted mapping is not injective",
                 ),
             ));
@@ -3489,7 +3519,7 @@ pub(super) fn lower_continuation_selected_case_body(
     // has no source occurrence, and inventing a label for it is the exact
     // fabrication this slice exists to prevent -- so it fails closed rather than
     // taking a positional fallback.
-    let mut capture_sources: Vec<(u32, StaticOriginId)> = Vec::new();
+    let mut capture_sources: Vec<(u32, AdmittedCaptureField)> = Vec::new();
     for (position, role) in envelope.iter().enumerate() {
         if let ContinuationOrdinaryEnvelopeRole::WorkerCapture {
             ordinal, source, ..
@@ -12705,8 +12735,10 @@ mod captured_environment_bijection {
 
     /// The admitted run measured on the checked family: nine captures, ordinals
     /// contiguous from zero, each with its own sourced occurrence.
-    fn measured_run() -> Vec<(u32, StaticOriginId)> {
-        (0..9u32).map(|i| (i, origin(703 - i))).collect()
+    fn measured_run() -> Vec<(u32, AdmittedCaptureField)> {
+        (0..9u32)
+            .map(|i| (i, AdmittedCaptureField::Occurrence(origin(703 - i))))
+            .collect()
     }
 
     #[test]
@@ -12798,7 +12830,7 @@ mod captured_environment_bijection {
                 .expect("a lexical capture carries its source occurrence");
         assert_eq!(
             admitted,
-            origin(42),
+            AdmittedCaptureField::Occurrence(origin(42)),
             "the admitted occurrence must be the plan's own, never derived from the ordinal"
         );
     }
@@ -12833,8 +12865,11 @@ mod admitted_matches_role_sequence {
         ]
     }
 
-    fn admitted() -> Vec<(u32, StaticOriginId)> {
-        vec![(0, origin(17)), (1, origin(4))]
+    fn admitted() -> Vec<(u32, AdmittedCaptureField)> {
+        vec![
+            (0, AdmittedCaptureField::Occurrence(origin(17))),
+            (1, AdmittedCaptureField::Occurrence(origin(4))),
+        ]
     }
 
     #[test]
