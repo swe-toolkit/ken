@@ -26,11 +26,12 @@ checksum is intended for cryptographic integrity.
 ```ken
 import Data.Collections.Derived (list_append)
 
-pub fn bsd_sum_step (s : Int) (byte : UInt8) : Int =
-  let rotated =
-    add_int (div_int s (2 : Int)) (mul_int (mod_int s (2 : Int)) (32768 : Int))
-  in
-    mod_int (add_int rotated (uint8_to_int byte)) (65536 : Int)
+pub fn bsd_sum (bytes : List UInt8) : Int = bsd_sum_from (0 : Int) bytes
+
+pub fn sysv_sum (bytes : List UInt8) : Int = sysv_finish (sysv_total_from (0 : Int) bytes)
+
+pub fn sum_blocks (block_size : Int) (byte_count : Int) : Int =
+  div_int (add_int byte_count (sub_int block_size (1 : Int))) block_size
 
 pub fn bsd_sum_from (s : Int) (bytes : List UInt8) : Int =
   match bytes {
@@ -38,16 +39,11 @@ pub fn bsd_sum_from (s : Int) (bytes : List UInt8) : Int =
     Cons byte rest ↦ bsd_sum_from (bsd_sum_step s byte) rest
   }
 
-pub fn bsd_sum (bytes : List UInt8) : Int = bsd_sum_from (0 : Int) bytes
-
-pub fn sysv_total_step (t : Int) (byte : UInt8) : Int =
-  mod_int (add_int t (uint8_to_int byte)) (4294967296 : Int)
-
-pub fn sysv_total_from (t : Int) (bytes : List UInt8) : Int =
-  match bytes {
-    Nil ↦ t;
-    Cons byte rest ↦ sysv_total_from (sysv_total_step t byte) rest
-  }
+pub fn bsd_sum_step (s : Int) (byte : UInt8) : Int =
+  let rotated =
+    add_int (div_int s (2 : Int)) (mul_int (mod_int s (2 : Int)) (32768 : Int))
+  in
+    mod_int (add_int rotated (uint8_to_int byte)) (65536 : Int)
 
 pub fn sysv_finish (t : Int) : Int =
   let r =
@@ -55,10 +51,14 @@ pub fn sysv_finish (t : Int) : Int =
   in
     add_int (mod_int r (65536 : Int)) (div_int r (65536 : Int))
 
-pub fn sysv_sum (bytes : List UInt8) : Int = sysv_finish (sysv_total_from (0 : Int) bytes)
+pub fn sysv_total_from (t : Int) (bytes : List UInt8) : Int =
+  match bytes {
+    Nil ↦ t;
+    Cons byte rest ↦ sysv_total_from (sysv_total_step t byte) rest
+  }
 
-pub fn sum_blocks (block_size : Int) (byte_count : Int) : Int =
-  div_int (add_int byte_count (sub_int block_size (1 : Int))) block_size
+pub fn sysv_total_step (t : Int) (byte : UInt8) : Int =
+  mod_int (add_int t (uint8_to_int byte)) (4294967296 : Int)
 ```
 
 ## 3. Using it
