@@ -246,7 +246,7 @@ pub theorem unexpand_single_blank (all : Bool) (tab_size : Nat) (c : Nat) (l : B
         ((blank : IsTrue (input_blank following)) →
           (first : Equal ExpandStep
             (expand_byte False tab_size (MkExpandState c l) b)
-            (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime True))) →
+            (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l))) →
           starts_with_unexpand_ht (l5_emissions all tab_size c l b following))
 
 pub theorem unexpand_converts (all : Bool) (tab_size : Nat) (c : Nat) (l : Bool)
@@ -301,8 +301,8 @@ pub theorem unexpand_leading_scope (tab_size : Nat) (c : Nat)
 - **L5 — single blank.** When `h = 0` and `p` is false, an eligible SP
   reaching a stop stays an SP before a nonblank. Before a blank, the
   two-byte step begins with `unexpand_ht` when `first` gives the actual
-  returned §80 step with the leading flag still true. This premise names
-  the carried eligibility, not a classifier fact about a literal. EOF
+  returned §80 step with the incoming leading flag preserved. This premise
+  names the carried eligibility, not a classifier fact about a literal. EOF
   preserves the SP via `unexpand_finish`; LF takes the nonblank arm.
 - **L6 — conversion.** When `p` is true and an eligible SP reaches a stop,
   exactly one `unexpand_ht` is emitted for the current run. In an incoming
@@ -326,30 +326,32 @@ this argument. L2–L8 do not require facts about the value of an emitted
 literal: they use input classifications, structural equalities and
 bounds, or equalities to the named bytes.
 
-The following private composition lemma discharges L5's `first` in
-leading-only mode. `other` is §80's `expand_other` specialized at
-`initial = False`, `l = True`, and the input `b`, with the two negative
-LF and BS premises already supplied from L1 by transport along
-`uint8_deceq_sound`. Only `not_converted` remains to be supplied. Given
-`sp_not_tab` and `sp_blank` from L1, transport both to `b`. At `False`
-expansion mode, `converts False True` is true; a case split on the
-input tab test gives `not_converted` from the negative tab test. Apply
-`other`, then replace its `bool_and True (is_blank b)` flag with `True`.
-The column is `Suc c`. The lemma introduces no literal premise into L5.
+The following private composition lemma discharges L5's `first` for either
+incoming leading flag. `other` is §80's `expand_other` specialized at
+`initial = False` and the input `b`, with the two negative LF and BS
+premises already supplied from L1 by transport along `uint8_deceq_sound`.
+Only `not_converted` remains to be supplied. Given `sp_not_tab` and
+`sp_blank` from L1, transport both to `b`. `converts False l` reduces to
+`True` for every `l`; a case split on the input tab test gives
+`not_converted` from the negative tab test. Apply `other` and split on
+`l`: at `False` the returned flag reduces to `False`; at `True` rewrite
+`is_blank b` by the transported `sp_blank`. In both cases the returned
+flag is `l`. The column is `Suc c`. The lemma introduces no literal
+premise into L5.
 
 ```ken
-theorem first_space_leading (tab_size : Nat) (c : Nat) (b : UInt8)
+theorem first_space_preserves (tab_size : Nat) (c : Nat) (l : Bool) (b : UInt8)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
       (other : IsTrue (bool_not (bool_and (is_tab b) True)) →
         Equal ExpandStep
-          (expand_byte False tab_size (MkExpandState c True) b)
+          (expand_byte False tab_size (MkExpandState c l) b)
           (MkExpandStep (Cons UInt8 b (Nil UInt8))
-            (MkExpandState (Suc c) (bool_and True (is_blank b)))))
+            (MkExpandState (Suc c) (bool_and l (is_blank b)))))
       (sp_not_tab : IsTrue (bool_not (is_tab expand_sp)))
       (sp_blank : IsTrue (is_blank expand_sp))
     : Equal ExpandStep
-        (expand_byte False tab_size (MkExpandState c True) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) True))
+        (expand_byte False tab_size (MkExpandState c l) b)
+        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) l))
 ```
 
 ## 4. Worked observations and refused twins
