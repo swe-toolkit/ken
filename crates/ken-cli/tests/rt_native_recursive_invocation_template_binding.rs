@@ -110,10 +110,11 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 #[test]
 fn even_odd_pure_match_matches_interpreter() {
     // The argument count keeps `even` from normalizing away in main, so both
-    // functions are lowered. With no arguments the parity of 3 is odd.
+    // functions are lowered. With no arguments the parity of 3 is odd. The
+    // argv projection is spelled locally because CI's language lane keeps only
+    // the catalog modules in `scripts/ci-language-layer.txt`.
     let source = r#"program capabilities FS APartial
 import Capability.Console.Text (print_line)
-import Capability.Process.Arguments (process_arguments)
 import Capability.Process.Exit (host_program)
 fn even (n : Nat) : Bool =
   match n {
@@ -128,6 +129,10 @@ fn odd (n : Nat) : Bool =
     Zero ↦ False ;
     Suc m ↦ even m
   }
+fn arguments (input : ProcessInput) : List Bytes =
+  match input {
+    MkProcessInput argv environment working_directory ↦ argv
+  }
 fn count (xs : List Bytes) : Nat =
   match xs {
     Nil ↦ Zero ;
@@ -135,7 +140,7 @@ fn count (xs : List Bytes) : Nat =
   }
 proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
   : HostIO APartial ExitCode visits [Console] =
-  match even (Suc (Suc (Suc (count (process_arguments input))))) {
+  match even (Suc (Suc (Suc (count (arguments input))))) {
     True ↦ host_program APartial (print_line "even") ;
     False ↦ host_program APartial (print_line "odd")
   }
