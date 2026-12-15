@@ -2097,26 +2097,93 @@ impl AmbientBodyAuthority {
 
 /// A marked S's host effect borrows its base owner's records while code stays
 /// in the same emitted Function. Release restores exactly the prior authority.
+///
+/// CAPACITY step 7 (Architect B ruling): the effect's source lies inside its
+/// base owner's unit body, so the binding also installs that body's raw owner
+/// as the raw-owner authority and restores the enclosing one on release;
+/// the innermost binding wins. There is no fallback to the physical Function.
 struct EffectAuthority {
     enclosing_owner: Option<ContinuationEmissionOwner>,
     enclosing_unit: Option<PredeclaredFunctionId>,
+    enclosing_body_raw_owner: Option<PredeclaredFunctionId>,
 }
 
 impl EffectAuthority {
     fn bind(compiler: &mut Lowering<'_>, owner: ContinuationEmissionOwner,
-            unit: PredeclaredFunctionId) -> Self {
+            unit: PredeclaredFunctionId) -> Result<Self, CraneliftBackendError> {
+        let body_root = compiler.emission_owner_body_root(owner)?.ok_or_else(|| {
+            unsupported(LoweringCause::PlannerInvariant,
+                "StaticResponseDeferred",
+                "a marked S effect's base owner has no unit body root",
+            )
+        })?;
+        let body_raw_owner = compiler.static_transition_plan.body_raw_owner(body_root)?;
+        debug_assert_eq!(
+            body_raw_owner, unit,
+            "a marked S effect's base-owner body raw owner disagrees with its effect source owner"
+        );
         let scope = Self {
             enclosing_owner: compiler.defining_emission_owner,
             enclosing_unit: compiler.defining_unit,
+            enclosing_body_raw_owner: compiler.body_raw_owner,
         };
         compiler.defining_emission_owner = Some(owner);
         compiler.defining_unit = Some(unit);
-        scope
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        let skip = effect_authority_raw_owner_skipped();
+        #[cfg(not(any(test, feature = "px8-ds-test-support")))]
+        let skip = false;
+        if !skip {
+            compiler.body_raw_owner = Some(body_raw_owner);
+        }
+        Ok(scope)
     }
 
     fn release(self, compiler: &mut Lowering<'_>) {
         compiler.defining_emission_owner = self.enclosing_owner;
         compiler.defining_unit = self.enclosing_unit;
+        compiler.body_raw_owner = self.enclosing_body_raw_owner;
+    }
+}
+
+// M4 mutation seam: skip the raw-owner install, so the marked S effect's
+// seat records compare against the physical body again.
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+fn effect_authority_raw_owner_skipped() -> bool {
+    std::env::var_os("KEN_MUTATION_M4_SKIP_EFFECT_RAW_OWNER").is_some()
+}
+
+impl Lowering<'_> {
+    /// The unit body root of an emission owner: a specialization's
+    /// continuation origin, or the body occurrence of the emittable unit
+    /// emitted under a predeclared or closure-argument owner. `None` when no
+    /// planned body carries that owner.
+    fn emission_owner_body_root(
+        &self,
+        owner: ContinuationEmissionOwner,
+    ) -> Result<Option<StaticOriginId>, CraneliftBackendError> {
+        let plan = &self.static_transition_plan;
+        if let ContinuationEmissionOwner::Specialization(id) = owner {
+            return Ok(plan
+                .continuation_units()?
+                .iter()
+                .find(|unit| unit.id() == id)
+                .map(|unit| unit.continuation_origin()));
+        }
+        let mut roots = Vec::new();
+        for unit in plan.emittable_units()? {
+            if plan.abi_unit_emission_owner(&unit.definition(), unit.function())? == owner {
+                roots.push(unit.body_occurrence());
+            }
+        }
+        match roots.as_slice() {
+            [] => Ok(None),
+            [root] => Ok(Some(*root)),
+            _ => Err(unsupported(LoweringCause::PlannerInvariant,
+                "StaticResponseDeferred",
+                "an emission owner names more than one unit body root",
+            )),
+        }
     }
 }
 
@@ -3215,11 +3282,38 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
                     "a response owner does not name exactly one validated response row".to_string(),
                 ));
             };
+            // The owner is entered only at its selected caller; that token
+            // call is tagged with its construct occurrence. `row.
+            // producer_call_origin()` is lowered inside the K specialization
+            // and is not on the owner's dispatch path.
             rows.insert(GraftedSpineValidationRow::Specialized {
                 owner: owner.id(),
                 member: row.vis_origin(),
-                expected_source: row.producer_call_origin(),
+                expected_source: owner.selected_caller().producer_construct_origin(),
             });
+        }
+        // Pre-query population pin: one specialized row per response owner.
+        let specialized_owners = rows
+            .iter()
+            .filter_map(|row| match row {
+                GraftedSpineValidationRow::Specialized { owner, .. } => Some(*owner),
+                GraftedSpineValidationRow::Deferred { .. } => None,
+            })
+            .collect::<BTreeSet<_>>();
+        let specialized_rows = rows
+            .iter()
+            .filter(|row| matches!(row, GraftedSpineValidationRow::Specialized { .. }))
+            .count();
+        if specialized_rows != owners.len() || specialized_owners.len() != owners.len() {
+            return Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                format!(
+                    "grafted-spine validation covers {specialized_rows} specialized rows over {} owners; \
+                     the planner has {} response owners",
+                    specialized_owners.len(),
+                    owners.len()
+                ),
+            ));
         }
         rows.extend(static_transition_plan.static_response_deferred().iter().map(|row| {
             GraftedSpineValidationRow::Deferred {
@@ -6903,7 +6997,8 @@ impl<'a> Lowering<'a> {
         // owner, even when this S is emitted in another owner's body. This
         // binding ends before K: its closure and arguments stay copy-lexical.
         let authority = effect_authority
-            .map(|(owner, unit)| EffectAuthority::bind(self, owner, unit));
+            .map(|(owner, unit)| EffectAuthority::bind(self, owner, unit))
+            .transpose()?;
         let response = self.lower_process_host_effect(
             builder,
             family,
@@ -9901,14 +9996,20 @@ impl<'a> Lowering<'a> {
         // `D1`/`D2` — settlement is NOT here. It sits inside
         // `claim_and_call_resolved_continuation`, which both direct consumption
         // seats funnel through. See the note there.
-        let claimed = self.claim_and_call_resolved_continuation(
-            builder,
-            &identity,
-            fields,
-            recursive_position,
-            producer_env,
-            eliminators,
-        )?;
+        // CAPACITY step 7 (Architect A ruling): the selected token call is
+        // the call that enters a response owner's dispatching Function, so it
+        // carries the construct occurrence this lowering holds. The
+        // detached-result seat has no construct occurrence and stays untagged.
+        let claimed = self.with_grafted_spine_call_source(producer_construct_origin, |this| {
+            this.claim_and_call_resolved_continuation(
+                builder,
+                &identity,
+                fields,
+                recursive_position,
+                producer_env,
+                eliminators,
+            )
+        })?;
         Ok(Some(ClaimedContinuationResult {
             identity,
             recursive_position: position,
