@@ -208,11 +208,13 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 5 (Architect `evt_4e3v7jnm8b0zc`; Research advisory
-`evt_14fw0ezh612yt`; ruled `evt_316mna6t0xazs`, amend in place as Wall 3b,
-no recut; entry 4 `evt_59f7a6rgymf7z`; entry 5 `evt_570vg9fnkbq4k`, Q4
-measurement pending; next Research trigger at 6, and the §1b predicate
-question is due at entry 6). §1b:
+§1a count 6 (entry 6 at 16ea01231; second Research trigger). Architect
+`evt_4e3v7jnm8b0zc`; Research advisory `evt_14fw0ezh612yt`; ruled
+`evt_316mna6t0xazs`, amend in place as Wall 3b, no recut; entry 4
+`evt_59f7a6rgymf7z`; entry 5 `evt_570vg9fnkbq4k`; entry 6
+`evt_18et697vk0k0r`, held `evt_59e9apgpccgcs` pending probe P6 and the
+Research advisory; a structural recut follows if P6 confirms class
+membership (§1b-ii). §1b:
 entries 2 and 3 share the predicate "the ABI of a unit emitted under a
 closure-argument specialization is read from the raw owner's authority, not
 from its emission root"; Wall 3b is its answer. Entry 4 is the same
@@ -244,6 +246,14 @@ after the step-4 population measurement. Entry 1 is independent.
    ClosureArgumentSpecialization unit) does not match the lowered closure
    binding at calls.rs:1744; keyed on pending Q4, which tells whether the
    binding is a raw-identity closure or a capturing-worker closure.
+6. after the entry-5 static-formal rebuild, lowering a context body emitted as
+   instance W reaches BracketSettlementView::settlement_at(origin, placement)
+   (brackets.rs:386-401), which looks up by_settlement: BTreeMap<StaticOriginId,
+   Vec<BracketSettlementId>> and refuses when more than one region shares the
+   origin, BEFORE consulting the placement argument the regions carry as
+   k_placement; keyed on the raw settlement origin, membership in the raw-vs-
+   instance class pending probe P6 (two instances of one source bracket, or two
+   distinct source brackets).
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
