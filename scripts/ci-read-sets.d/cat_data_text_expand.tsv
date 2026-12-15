@@ -1,0 +1,2 @@
+crates/ken-elaborator/tests/cat_data_text_expand.rs	catalog/packages/	ken-elaborator::cat_data_text_expand
+crates/ken-elaborator/tests/cat_data_text_expand.rs	conformance/stdlib/text/seed-text-expand.md	ken-elaborator::cat_data_text_expand
