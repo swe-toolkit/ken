@@ -7077,9 +7077,11 @@ impl<'a> Lowering<'a> {
                     // stack the carried match lowers under, unless the kept prefix
                     // holds a clause of its own, whose settlement carries the outer
                     // frames.
+                    // The regions this emission instance lowers (step 7).
+                    let placement = self.checked_placement_owner(self.emitting_function_owner)?;
                     let is_clause = |origin: StaticOriginId| {
                         self.bracket_view
-                            .regions()
+                            .regions_at(placement)
                             .any(|region| region.clause_origin() == Some(origin))
                     };
                     let kept_holds_clause = is_clause(first.static_origin)
@@ -7093,7 +7095,7 @@ impl<'a> Lowering<'a> {
                     ) {
                         let dropped = &remaining_origins[prefix_len..];
                         record_dropped_bracket_return_clauses(
-                            self.bracket_view.regions().filter_map(|region| {
+                            self.bracket_view.regions_at(placement).filter_map(|region| {
                                 let clause = region.clause_origin()?;
                                 dropped
                                     .contains(&clause)
@@ -7690,7 +7692,7 @@ impl<'a> Lowering<'a> {
         eliminators: &[EliminatorFrame<'b>],
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
         let physical = self.checked_placement_owner(self.emitting_function_owner)?;
-        if let Some(region) = self.bracket_view.settlement_at(
+        if let Some(region) = self.bracket_view.settlement_for(
             static_origin, physical,
         )?.cloned() {
             match region.mode() {
@@ -9755,14 +9757,16 @@ impl<'a> Lowering<'a> {
         if eliminators.iter().any(|frame| matches!(frame, EliminatorFrame::Active(_))) {
             return Ok(());
         }
-        for region in self.bracket_view.clauses_inside(body) {
+        // The regions this emission instance lowers (step 7, item 3).
+        let placement = self.checked_placement_owner(self.emitting_function_owner)?;
+        for region in self.bracket_view.clauses_inside_at(body, placement)? {
             let Some(clause) = region.clause_origin() else { continue };
             if region.clause_scrutinee_contains(head)
                 && !eliminators.iter().any(|frame| matches!(frame,
                     EliminatorFrame::Computational(computational)
                         if computational.static_origin == clause
                             || (region.clause_scrutinee_contains(computational.static_origin)
-                                && self.bracket_view.regions().any(|nested|
+                                && self.bracket_view.regions_at(placement).any(|nested|
                                     nested.clause_origin() == Some(computational.static_origin)))))
             {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -18210,7 +18214,7 @@ impl<'a> Lowering<'a> {
             Ok(owner) => owner,
             Err(error) => return ConstructBracketEntry::Done(Box::new(Err(error))),
         };
-        let region = match self.bracket_view.settlement_at(
+        let region = match self.bracket_view.settlement_for(
             static_origin, physical,
         ) {
             Ok(Some(region)) => region.clone(),

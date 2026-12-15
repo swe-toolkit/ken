@@ -192,7 +192,8 @@ impl Lowering<'_> {
         use cranelift_codegen::ir::{ExternalName, InstructionData};
         use std::collections::{BTreeMap, BTreeSet};
 
-        let pairs: Vec<_> = self.bracket_view.regions()
+        // The regions this Function's emission instance lowers (step 7).
+        let pairs: Vec<_> = self.bracket_view.regions_at(Some(emission_owner))
             .filter_map(BracketSettlement::k_transfer_pair).collect();
         let pending = std::mem::take(&mut self.function_local.pending_k_transfer_discharges);
         let carried = std::mem::take(&mut self.function_local.carried_invocation_emissions);

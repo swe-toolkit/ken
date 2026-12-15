@@ -33,7 +33,7 @@ impl BracketSettlementLedger {
     pub(super) fn open(view: &BracketSettlementControlView) -> Self {
         Self {
             claims: view
-                .regions()
+                .region_identities()
                 .map(|region| {
                     (
                         region.id(),
