@@ -147,8 +147,34 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
    `residual.slot()`); stack-slot handoff, status 0 or -1 to the same
    refusal exit; AGG's gates, with any decline logged. The design is the
    ruling's. Grep whether `call_declared_context_at_seat` (:1493) reaches
-   the decode, and route it through the same helper if it does. Then the
-   close pass.
+   the decode, and route it through the same helper if it does. The
+   close pass follows step 7.
+7. **Structural closure: one per-instance plan view for lowering** (recut,
+   Architect `evt_5gv5rwp6m516m`, after P6; Research `evt_7we53vgwzx2jg`).
+   Entries 2 to 6 share one predicate: a plan table consulted during
+   emission is keyed on raw source identity while the code emitted is one
+   instance. Close the class rather than re-keying a seventh site.
+   Start from the clean WIP `16ea01231`.
+   - **AC-0 census (ring).** At `16ea01231`, list every planner table a
+     lowering site in core.rs or its callees indexes by a raw identity
+     (`StaticOriginId`, `RuntimeSymbol`, or a binder path with no instance
+     part). For each, record the key, the instance field at the call site,
+     and whether two instances can share a key. That list is the reach; do
+     not stop at brackets. Also establish whether each region's
+     `k_placement` maps one to one onto a Q3 holder before any holder is
+     used as an instance key.
+   - **Projection.** Before lowering emission owner P, build P's view from
+     each censused table. For brackets: settlement origin to the region
+     whose `k_placement` is P. The treatment of regions with
+     `row.is_none()` is settled from the census, not assumed. The
+     uniqueness refusal moves into the projection and fires only when two
+     regions share both origin and placement.
+   - **Closure.** The raw-keyed maps become private to the planning module,
+     at a visibility no lowering site can reach, so a new raw lookup does
+     not compile.
+   - **Retain.** Every entry 1 to 5 fix and pin stays, with its regression
+     tests unchanged. `BracketRegionKey`, the analysis pass and the
+     line-225 sentinel do not change.
 
 ## Acceptance
 
@@ -160,6 +186,13 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
   core.rs:14825.
 - **AC-1c (Wall 3b).** selected_pending, line_service and supervisor pass
   units.rs:7754, and the step-2 census has zero unclassified readers.
+- **AC-1d (step 7).** line_service and supervisor pass the settlement
+  refusal, each placement lowering its own region. selected_pending keeps
+  0 multi-id settlements and its sentinel output. Mutation: a projection
+  that ignores placement and returns every region for the origin
+  reproduces the multi-instance refusal on line_service, and region 4's
+  continuation is lowered for no placement other than Specialization(2).
+  The AC-0 census table is in the handoff, every row closed or projected.
 - **AC-1a (arm C).** u2:99's measured instruction count is recorded below
   the limit; the Architect predicts about 0.3M.
 - **AC-2.** Each mutation goes red on a named row, then green on restore:
@@ -202,6 +235,9 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
   (for example a call site keyed on the callee's raw descriptor) that step
   2 cannot classify; any (ii) reason other than "not emitted under any
   owner"; a new N0002, or u2:99 not moving toward 2^23.
+- Step 7: a censused table whose consumer has no instance at the call
+  site; a projection collision (two regions sharing origin and
+  placement); a lowering site that needs a raw-keyed map after closure.
 
 Arm D (why source coordinate 2222/1 is emitted 1,211 times across 11
 contexts) is a question, not scope: record it as a measured GAP at close.
@@ -212,9 +248,9 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 `evt_4e3v7jnm8b0zc`; Research advisory `evt_14fw0ezh612yt`; ruled
 `evt_316mna6t0xazs`, amend in place as Wall 3b, no recut; entry 4
 `evt_59f7a6rgymf7z`; entry 5 `evt_570vg9fnkbq4k`; entry 6
-`evt_18et697vk0k0r`, held `evt_59e9apgpccgcs` pending probe P6 and the
-Research advisory; a structural recut follows if P6 confirms class
-membership (§1b-ii). §1b:
+`evt_18et697vk0k0r`; P6 classified it in the class (`evt_5gv5rwp6m516m`,
+non-advancing), so §1b-ii applies and step 7 closes the class; next
+Research trigger at 9. §1b:
 entries 2 and 3 share the predicate "the ABI of a unit emitted under a
 closure-argument specialization is read from the raw owner's authority, not
 from its emission root"; Wall 3b is its answer. Entry 4 is the same
