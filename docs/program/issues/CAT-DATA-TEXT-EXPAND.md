@@ -6,7 +6,7 @@ owner: foundation
 size: M
 tier: T2
 gate: architect
-depends_on: [SPEC-DATA-TEXT-EXPAND]
+depends_on: [SPEC-DATA-TEXT-EXPAND, SPEC-DATA-TEXT-EXPAND-LAW-PREMISES]
 blocks: []
 github: null
 origin: "Operator 2026-12-11: verified coreutils. Catalog child of SPEC-DATA-TEXT-EXPAND. Foundation ring (L3) builds the component; Ergo builds the expand client. Steward-framed, 2026-12-15."
@@ -22,15 +22,18 @@ The client is `examples/expand`, framed after this lands.
 
 ## Settled inputs
 
-- **Release.** Release when SPEC-DATA-TEXT-EXPAND AC-1 `6d7a9941f`
-  (routed) lands. Its AC-2 seed `2e53293dc` may land later; AC-2 below
-  waits for it, and nothing else does.
-- **The contract.** It is §80 at AC-1. Take the names, types and helper
-  shapes from the landed text, not from this frame:
+- **Release.** Release when SPEC-DATA-TEXT-EXPAND-LAW-PREMISES lands.
+  The EXPAND AC-2 seed may land later; AC-2 below waits for it, and
+  nothing else does.
+- **The contract.** It is §80 as amended by
+  SPEC-DATA-TEXT-EXPAND-LAW-PREMISES (Architect `evt_5hdf1zak1eqjd`).
+  Take the names, types and helper shapes from the landed text, not from
+  this frame:
   - `ExpandState`, `expand_start`, `ExpandStep`, `is_tab`,
     `is_backspace`, `expand_byte`, `expand_step` (its recursive shape
     is normative), `expand_list` and `expand_bytes`;
-  - the private `converts`, `not_space`, `emissions`, `next` and
+  - the public `expand_sp`, and the private `converts`,
+    `is_expand_sp`, `sp_or_not_tab`, `emissions`, `next` and
     `expand_join_steps`;
   - the five theorems `expand_newline`, `expand_backspace`,
     `expand_other`, `expand_no_tab` and `expand_chunked`, and
@@ -57,6 +60,10 @@ surface or host change. Add one test file under
 
 ## Acceptance
 
+- **AC-0.** Before module authoring, compile a skeleton of `expand_byte`
+  and `expand_step` with all six law statements at the WP base, and
+  report each law as checked or refused. No postulate. A refused law is
+  a stop, not a workaround.
 - **AC-1.** All six laws are kernel-checked at their stated types.
   Mutations, each red and then green on restore:
   - store the column modulo `tab_size`, and the BS-then-HT row from
@@ -86,3 +93,9 @@ exist on main 27aa7b7eb. 8 fired: the modulo-column mutation leaves
 every row that never steps back across a stop unchanged, so AC-1 names
 the one §80 row that distinguishes it: BS then HT from column four gives
 one SP honestly and four under the mutant.
+
+## SYMPTOM INVENTORY (append one line per hard-stop; never rewrite history)
+
+1. §80 laws stated through a byte-value test on a literal the kernel
+   cannot reduce (`not_space sp`, `is_tab sp`) — keyed on the literal
+   value of an emitted byte.

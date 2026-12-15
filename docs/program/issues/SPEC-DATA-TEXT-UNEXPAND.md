@@ -6,7 +6,7 @@ owner: spec
 size: M
 tier: T1
 gate: architect
-depends_on: [SPEC-DATA-TEXT-EXPAND]
+depends_on: [SPEC-DATA-TEXT-EXPAND, SPEC-DATA-TEXT-EXPAND-LAW-PREMISES]
 blocks: []
 github: null
 origin: "Operator 2026-12-11: verified coreutils; 2026-12-06: breadth over new laws on completed packages. Next Spec contract after SPEC-DATA-TEXT-EXPAND; it reuses §80's column model. Steward-framed, 2026-12-15."
@@ -70,8 +70,13 @@ with blanks held.
 
 ## Acceptance
 
-- **AC-0.** The Architect rules the home, the law list and the BS
-  hypothesis before any text is written.
+- **AC-0.** Met. The governing rulings are the Architect's latest in
+  `thr_27rpdde5wvrfk`: home and law list `evt_5pq16e7zad62m`, the L6
+  split `evt_5brh5fwtgqhw8`, and the round-trip premises
+  `evt_5xwvgn8mr23ze`. Where these differ from this frame, the rulings
+  govern; a later Architect post in that thread governs over them.
+  AC-1 starts from main after SPEC-DATA-TEXT-EXPAND-LAW-PREMISES lands,
+  since the chapter reuses `expand_sp`.
 - **AC-1.** The chapter, with every measured row derivable from its
   rules. Each law has a named refused twin: the single-blank rule
   violated, held blanks dropped at the chunk boundary, and an HT that
