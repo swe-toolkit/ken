@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[allow(unused_imports)]
 use super::*;
 use super::super::{planner_capacity_error, planner_error, StaticTransitionPlan, StaticOriginId};
+use super::super::owner_roles::DefiningUnit;
 use crate::RuntimeExpr;
 
 /// **`D3` — one exact call edge a fusion composes, with the coordinates the
@@ -770,6 +771,16 @@ impl FusionRegionClaim {
 
     pub(in crate::cranelift_backend) fn consumer_owner(&self) -> PredeclaredFunctionId {
         self.consumer_owner
+    }
+
+    /// Step 7b: the region's producer as the defining unit of its body.
+    pub(in crate::cranelift_backend) fn producer_defining_unit(&self) -> DefiningUnit {
+        DefiningUnit::stamp(self.producer_owner)
+    }
+
+    /// Step 7b: the region's consumer as a defining unit.
+    pub(in crate::cranelift_backend) fn consumer_defining_unit(&self) -> DefiningUnit {
+        DefiningUnit::stamp(self.consumer_owner)
     }
 
     pub(in crate::cranelift_backend) fn redirect(&self) -> EmittableCallEdge {

@@ -1355,7 +1355,7 @@ impl StaticTransitionPlan<'_> {
         &self,
         record: &super::responses::StaticResponseContinuation,
     ) -> Result<Option<PredeclaredFunctionId>, CraneliftBackendError> {
-        let provenance = [record.effect_source_owner(), record.operation_source_owner()];
+        let provenance = [record.effect_source_owner().function(), record.operation_source_owner().function()];
         self.reissued_record_refusal(record.base_owner(), &provenance)
     }
 
@@ -1384,8 +1384,8 @@ impl StaticTransitionPlan<'_> {
                 root_replaced_owner,
                 root_is_replaced_declaration: matches!(root,
                     ContinuationEmissionOwner::Predeclared(owner) if excluded.contains(&owner)),
-                effect_source_owner: record.effect_source_owner().0,
-                operation_source_owner: record.operation_source_owner().0,
+                effect_source_owner: record.effect_source_owner().function().0,
+                operation_source_owner: record.operation_source_owner().function().0,
                 owner_refusal: self.response_row_refusal(record)?.map(|owner| owner.0),
             });
         }

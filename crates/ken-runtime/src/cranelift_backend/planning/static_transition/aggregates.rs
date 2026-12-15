@@ -11854,7 +11854,7 @@ impl<'src> StaticTransitionPlan<'src> {
     /// their emission owner ([`Self::synthesized_aggregate_occurrence`]).
     pub(in crate::cranelift_backend) fn source_aggregate_occurrence_in_body(
         &self,
-        body_raw_owner: Option<PredeclaredFunctionId>,
+        body_raw_owner: Option<super::owner_roles::SourceBodyOwner>,
         origin: StaticOriginId,
         shape: PlannedAggregateShape,
     ) -> Result<AggregateOccurrenceId, CraneliftBackendError> {

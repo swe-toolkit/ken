@@ -7159,7 +7159,7 @@ pub(in crate::cranelift_backend) struct TransferHelperState {
 
 struct TransferHelperCaller {
     function: UserFuncName,
-    index: BTreeMap<(ContinuationEmissionOwner, PredeclaredFunctionId, StaticOriginId, String), usize>,
+    index: BTreeMap<(ContinuationEmissionOwner, DefiningUnit, StaticOriginId, String), usize>,
     /// Residual-decode helpers, keyed on the static identity of one bound
     /// decode: the defining emission owner, the bound context and the
     /// residual's issued slot. No SSA value or word content enters the key.
@@ -7191,9 +7191,9 @@ enum TransferHelperBody {
 pub(in crate::cranelift_backend) struct PendingTransferHelper {
     pub(in crate::cranelift_backend) seat: StaticOriginId,
     pub(in crate::cranelift_backend) owner: ContinuationEmissionOwner,
-    pub(in crate::cranelift_backend) unit: PredeclaredFunctionId,
+    pub(in crate::cranelift_backend) unit: DefiningUnit,
     /// CAPACITY step 7, item 3: the requesting body's raw owner.
-    pub(in crate::cranelift_backend) body_raw_owner: PredeclaredFunctionId,
+    pub(in crate::cranelift_backend) body_raw_owner: SourceBodyOwner,
     pub(in crate::cranelift_backend) signature: cranelift_codegen::ir::Signature,
     pub(in crate::cranelift_backend) placeholder: u32,
     name: cranelift_codegen::ir::UserExternalNameRef,

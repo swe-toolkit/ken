@@ -2009,9 +2009,9 @@ pub(super) struct CheckedFrameBranchScope {
 /// it is in.
 pub(super) struct AmbientBodyAuthority {
     enclosing_owner: Option<ContinuationEmissionOwner>,
-    enclosing_unit: Option<PredeclaredFunctionId>,
-    enclosing_physical: Option<ContinuationEmissionOwner>,
-    enclosing_body_raw_owner: Option<PredeclaredFunctionId>,
+    enclosing_unit: Option<DefiningUnit>,
+    enclosing_physical: Option<PhysicalOwner>,
+    enclosing_body_raw_owner: Option<SourceBodyOwner>,
     physical_body: bool,
 }
 
@@ -2020,7 +2020,7 @@ impl AmbientBodyAuthority {
     pub(super) fn bind(
         compiler: &mut Lowering<'_>,
         owner: ContinuationEmissionOwner,
-        unit: PredeclaredFunctionId,
+        unit: DefiningUnit,
     ) -> Self {
         let scope = Self {
             enclosing_owner: compiler.defining_emission_owner,
@@ -2049,9 +2049,9 @@ impl AmbientBodyAuthority {
             compiler
                 .defining_emission_owner
                 .expect("just installed above"),
-            compiler.defining_unit.expect("just installed above"),
+            compiler.defining_unit.expect("just installed above").function(),
             scope.enclosing_owner,
-            scope.enclosing_unit,
+            scope.enclosing_unit.map(DefiningUnit::function),
         );
         scope
     }
@@ -2067,12 +2067,13 @@ impl AmbientBodyAuthority {
     pub(super) fn bind_body(
         compiler: &mut Lowering<'_>,
         owner: ContinuationEmissionOwner,
-        unit: PredeclaredFunctionId,
-        body_raw_owner: PredeclaredFunctionId,
+        unit: DefiningUnit,
+        body_raw_owner: SourceBodyOwner,
     ) -> Self {
         let mut scope = Self::bind(compiler, owner, unit);
         scope.physical_body = true;
-        compiler.emitting_function_owner = Some(owner);
+        // Step 7b: the sole `PhysicalOwner` construction site.
+        compiler.emitting_function_owner = Some(PhysicalOwner::placed(owner));
         compiler.body_raw_owner = Some(body_raw_owner);
         scope
     }
@@ -2098,30 +2099,20 @@ impl AmbientBodyAuthority {
 /// A marked S's host effect borrows its base owner's records while code stays
 /// in the same emitted Function. Release restores exactly the prior authority.
 ///
-/// CAPACITY step 7 (Architect B ruling): the effect's source lies inside its
-/// base owner's unit body, so the binding also installs that body's raw owner
-/// as the raw-owner authority and restores the enclosing one on release;
-/// the innermost binding wins. There is no fallback to the physical Function.
+/// CAPACITY step 7b (Architect owner-role ruling): the binding also installs
+/// the source body owner of the effect origin itself, the semantic owner the
+/// effect's source-iterated seat records name. The innermost binding wins.
 struct EffectAuthority {
     enclosing_owner: Option<ContinuationEmissionOwner>,
-    enclosing_unit: Option<PredeclaredFunctionId>,
-    enclosing_body_raw_owner: Option<PredeclaredFunctionId>,
+    enclosing_unit: Option<DefiningUnit>,
+    enclosing_body_raw_owner: Option<SourceBodyOwner>,
 }
 
 impl EffectAuthority {
     fn bind(compiler: &mut Lowering<'_>, owner: ContinuationEmissionOwner,
-            unit: PredeclaredFunctionId) -> Result<Self, CraneliftBackendError> {
-        let body_root = compiler.emission_owner_body_root(owner)?.ok_or_else(|| {
-            unsupported(LoweringCause::PlannerInvariant,
-                "StaticResponseDeferred",
-                "a marked S effect's base owner has no unit body root",
-            )
-        })?;
-        let body_raw_owner = compiler.static_transition_plan.body_raw_owner(body_root)?;
-        debug_assert_eq!(
-            body_raw_owner, unit,
-            "a marked S effect's base-owner body raw owner disagrees with its effect source owner"
-        );
+            unit: DefiningUnit, effect_origin: StaticOriginId)
+            -> Result<Self, CraneliftBackendError> {
+        let source = compiler.static_transition_plan.source_body_owner(effect_origin)?;
         let scope = Self {
             enclosing_owner: compiler.defining_emission_owner,
             enclosing_unit: compiler.defining_unit,
@@ -2129,13 +2120,7 @@ impl EffectAuthority {
         };
         compiler.defining_emission_owner = Some(owner);
         compiler.defining_unit = Some(unit);
-        #[cfg(any(test, feature = "px8-ds-test-support"))]
-        let skip = effect_authority_raw_owner_skipped();
-        #[cfg(not(any(test, feature = "px8-ds-test-support")))]
-        let skip = false;
-        if !skip {
-            compiler.body_raw_owner = Some(body_raw_owner);
-        }
+        compiler.body_raw_owner = Some(source);
         Ok(scope)
     }
 
@@ -2143,47 +2128,6 @@ impl EffectAuthority {
         compiler.defining_emission_owner = self.enclosing_owner;
         compiler.defining_unit = self.enclosing_unit;
         compiler.body_raw_owner = self.enclosing_body_raw_owner;
-    }
-}
-
-// M4 mutation seam: skip the raw-owner install, so the marked S effect's
-// seat records compare against the physical body again.
-#[cfg(any(test, feature = "px8-ds-test-support"))]
-fn effect_authority_raw_owner_skipped() -> bool {
-    std::env::var_os("KEN_MUTATION_M4_SKIP_EFFECT_RAW_OWNER").is_some()
-}
-
-impl Lowering<'_> {
-    /// The unit body root of an emission owner: a specialization's
-    /// continuation origin, or the body occurrence of the emittable unit
-    /// emitted under a predeclared or closure-argument owner. `None` when no
-    /// planned body carries that owner.
-    fn emission_owner_body_root(
-        &self,
-        owner: ContinuationEmissionOwner,
-    ) -> Result<Option<StaticOriginId>, CraneliftBackendError> {
-        let plan = &self.static_transition_plan;
-        if let ContinuationEmissionOwner::Specialization(id) = owner {
-            return Ok(plan
-                .continuation_units()?
-                .iter()
-                .find(|unit| unit.id() == id)
-                .map(|unit| unit.continuation_origin()));
-        }
-        let mut roots = Vec::new();
-        for unit in plan.emittable_units()? {
-            if plan.abi_unit_emission_owner(&unit.definition(), unit.function())? == owner {
-                roots.push(unit.body_occurrence());
-            }
-        }
-        match roots.as_slice() {
-            [] => Ok(None),
-            [root] => Ok(Some(*root)),
-            _ => Err(unsupported(LoweringCause::PlannerInvariant,
-                "StaticResponseDeferred",
-                "an emission owner names more than one unit body root",
-            )),
-        }
     }
 }
 
@@ -3710,13 +3654,13 @@ impl<'a> Lowering<'a> {
     /// even when both values have the same enum type.
     pub(super) fn checked_placement_owner(
         &self,
-        selected: Option<ContinuationEmissionOwner>,
+        selected: Option<PhysicalOwner>,
     ) -> Result<Option<ContinuationEmissionOwner>, CraneliftBackendError> {
         if selected != self.emitting_function_owner {
             return Err(backend_module(LoweringCause::PlannerInvariant,
                 "placement read through effect authority".to_string()));
         }
-        Ok(selected)
+        Ok(selected.map(PhysicalOwner::emission_owner))
     }
 
     pub(super) fn resume_active_continuation(
@@ -4800,7 +4744,7 @@ impl<'a> Lowering<'a> {
         let mut matched = ledger.planned().iter().copied().filter(|fusion| {
             ledger.claim(*fusion).is_some_and(|claim| {
                 claim.continuation_origin() == continuation_origin
-                    && claim.consumer_owner() == defining
+                    && claim.consumer_defining_unit() == defining
             })
         });
         let Some(fusion) = matched.next() else {
@@ -6136,7 +6080,7 @@ impl<'a> Lowering<'a> {
                     .map(|(_, consumer_owner)| {
                         AmbientBodyAuthority::bind(
                             self,
-                            ContinuationEmissionOwner::Predeclared(consumer_owner),
+                            ContinuationEmissionOwner::Predeclared(consumer_owner.function()),
                             consumer_owner,
                         )
                     });
@@ -6644,7 +6588,7 @@ impl<'a> Lowering<'a> {
         operation_root_origin: StaticOriginId,
         effect_origin: StaticOriginId,
         planned_operation: ken_host::HostOpV1,
-        effect_authority: Option<(ContinuationEmissionOwner, PredeclaredFunctionId)>,
+        effect_authority: Option<(ContinuationEmissionOwner, DefiningUnit)>,
         producer_eliminators: Option<&[EliminatorFrame<'_>]>,
         row: &crate::cranelift_backend::planning::DeferredResponseRow,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
@@ -6755,7 +6699,7 @@ impl<'a> Lowering<'a> {
         operation_root_origin: StaticOriginId,
         effect_origin: StaticOriginId,
         planned_operation: ken_host::HostOpV1,
-        effect_authority: Option<(ContinuationEmissionOwner, PredeclaredFunctionId)>,
+        effect_authority: Option<(ContinuationEmissionOwner, DefiningUnit)>,
     ) -> Result<(StaticOriginId, Vec<LoweringEnvironmentBinding>), CraneliftBackendError> {
         let [operation, k] = lowered_args else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -6997,7 +6941,7 @@ impl<'a> Lowering<'a> {
         // owner, even when this S is emitted in another owner's body. This
         // binding ends before K: its closure and arguments stay copy-lexical.
         let authority = effect_authority
-            .map(|(owner, unit)| EffectAuthority::bind(self, owner, unit))
+            .map(|(owner, unit)| EffectAuthority::bind(self, owner, unit, effect_origin))
             .transpose()?;
         let response = self.lower_process_host_effect(
             builder,
@@ -9705,7 +9649,7 @@ impl<'a> Lowering<'a> {
                  realize one region twice",
             )
         })?;
-        if claim.consumer_owner() != defining {
+        if claim.consumer_defining_unit() != defining {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "StaticContinuationFusion",
                 "a fusion-owned outer realization's region claim names a different consumer than \
@@ -12145,7 +12089,7 @@ impl<'a> Lowering<'a> {
         fields: &[LoweringOperand],
         recursive_position: usize,
         producer_env: &[LoweringEnvironmentBinding],
-        defining: PredeclaredFunctionId,
+        defining: DefiningUnit,
         defining_owner: ContinuationEmissionOwner,
         operand_environment: ContinuationOperandEnvironment,
     ) -> Result<ContinuationCallOperands, CraneliftBackendError> {
@@ -13023,7 +12967,7 @@ impl<'a> Lowering<'a> {
                 worker_declared_arity: unit.worker_declared_arity(),
                 worker_capture_count: unit.worker_capture_count(),
             },
-            consumer_owner: unit.consumer_owner(),
+            consumer_owner: unit.consumer_defining_unit(),
             envelope,
             ordinary,
             worker_captures,
@@ -14221,10 +14165,10 @@ impl<'a> Lowering<'a> {
             .values()
             .find(|realization| realization.fusion() == fusion)
             .map(|realization| realization.target());
-        let owner_is_lawful = defining_owner == ContinuationEmissionOwner::Predeclared(defining)
+        let owner_is_lawful = defining_owner == ContinuationEmissionOwner::Predeclared(defining.function())
             || r_target
                 .is_some_and(|target| defining_owner == ContinuationEmissionOwner::Specialization(target));
-        if claim.consumer_owner() != defining || !owner_is_lawful {
+        if claim.consumer_defining_unit() != defining || !owner_is_lawful {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "StaticContinuationFusion",
                 "a fused consuming call was reached outside both the claim's consumer owner and \
@@ -14406,7 +14350,7 @@ impl<'a> Lowering<'a> {
                     ),
                 ));
             };
-            if source_owner != defining {
+            if source_owner != defining.function() {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
                     "StaticContinuationFusion",
                     format!(
@@ -14627,7 +14571,7 @@ impl<'a> Lowering<'a> {
         env: &[LoweringEnvironmentBinding],
     ) -> Result<SplicedClosureCaptures, CraneliftBackendError> {
         let capturing_worker = match self.defining_unit {
-            Some(unit) => self.static_transition_plan.constructs_capturing_worker(unit, static_origin)?,
+            Some(unit) => self.static_transition_plan.constructs_capturing_worker(unit.function(), static_origin)?,
             None => false,
         };
         let mut operands = Vec::with_capacity(captures.len());
@@ -14684,7 +14628,7 @@ impl<'a> Lowering<'a> {
         spliced: &SplicedClosureCaptures,
     ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
         let worker = match self.defining_unit {
-            Some(unit) => self.static_transition_plan.capturing_worker_of(unit, closure_origin)?,
+            Some(unit) => self.static_transition_plan.capturing_worker_of(unit.function(), closure_origin)?,
             None => None,
         };
         if worker.is_some() != spliced.has_static_slot {

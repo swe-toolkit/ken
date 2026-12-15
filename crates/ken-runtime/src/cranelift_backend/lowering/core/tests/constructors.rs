@@ -4479,7 +4479,7 @@ fn c2_ac4_runtime_host_result_selects_a_separately_generated_nested_payload() {
                 }],
             });
             compiler.defining_emission_owner = Some(producer_emission_owner);
-            compiler.defining_unit = Some(producer_defining_unit);
+            compiler.defining_unit = Some(crate::cranelift_backend::planning::DefiningUnit::for_test(producer_defining_unit));
             // `D5` CURRENCY, corrected at `D4`. Both halves of what stood
             // here are now false, and the second was false the moment it was
             // written.
@@ -7505,7 +7505,7 @@ fn invocation_return_transport_selection_is_per_producer_in_production() {
     let seed_env = NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
     let mut destination_compiler = bare_carrier_test_lowering(&seed_env, plan.clone());
     destination_compiler.defining_emission_owner = Some(owner);
-    destination_compiler.defining_unit = Some(defining_unit);
+    destination_compiler.defining_unit = Some(crate::cranelift_backend::planning::DefiningUnit::for_test(defining_unit));
     destination_compiler.process_object = true;
     let mut destination_func = Function::with_name_signature(
         UserFuncName::user(0, 0),
@@ -7542,7 +7542,7 @@ fn invocation_return_transport_selection_is_per_producer_in_production() {
     let (_module, code) =
         ac_c7_try_compile_edge_with_operands(&seed_env, plan, 1, |compiler, builder, operands| {
             compiler.defining_emission_owner = Some(owner);
-            compiler.defining_unit = Some(defining_unit);
+            compiler.defining_unit = Some(crate::cranelift_backend::planning::DefiningUnit::for_test(defining_unit));
             compiler.process_object = true;
             let ordinary_env = [LoweringEnvironmentBinding::Value(
                 LoweringOperand::Specialized(Lowered::Bool {
@@ -11265,7 +11265,7 @@ fn selection_template_with_boundary_closure_is_refused_not_inlined() {
     let result = ac_c7_try_compile_edge_with_operands(&seed_env, plan, 1, |compiler, builder, params| {
         compiler.function_local.services_pointer = Some(params[0]);
         compiler.defining_emission_owner = Some(ContinuationEmissionOwner::Predeclared(unit));
-        compiler.defining_unit = Some(unit);
+        compiler.defining_unit = Some(crate::cranelift_backend::planning::DefiningUnit::for_test(unit));
         compiler.begin_transfer_helpers(builder.func.name.clone());
         let success = builder.ins().iconst(types::I64, 0);
         let ok = builder.ins().iconst(types::I64, 0);

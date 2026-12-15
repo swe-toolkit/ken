@@ -264,7 +264,7 @@ pub(super) use static_transition::{
 pub(super) use static_transition::{
     AbiCaptureProvenance, AbiCarrier, AbiFrameHeader, AbiOwnership, AbiProcessParameter,
     AbiRootIngress, AbiSlot, AbiSlotKind, AbiStorageOwner, AbiUnitDefinition,
-    expected_capture_slot, EmittableCallKind, PredeclaredFunctionId,
+    expected_capture_slot, EmittableCallKind, PredeclaredFunctionId, DefiningUnit, PhysicalOwner, SourceBodyOwner,
 };
 
 pub(super) fn native_join_plan_for_program(

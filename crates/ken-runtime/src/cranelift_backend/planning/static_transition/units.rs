@@ -141,6 +141,12 @@ impl<'plan> EmittableUnit<'plan> {
         self.function
     }
 
+    /// Step 7b: this unit as the defining unit of its own body, stamped by
+    /// the planner.
+    pub(in crate::cranelift_backend) fn defining_unit(self) -> super::owner_roles::DefiningUnit {
+        super::owner_roles::DefiningUnit::stamp(self.function)
+    }
+
     /// The occurrence origin of this unit's body, for
     /// [`StaticTransitionPlan::source_occurrence`].
     ///

@@ -440,6 +440,7 @@ pub(in crate::cranelift_backend) use core::SplicedCaptureWord;
 pub(in crate::cranelift_backend) use super::planning::{
     StaticContinuationFusionDescriptor, StaticContinuationFusionKey, StaticContinuationFusionPlan,
 };
+use super::planning::{DefiningUnit, PhysicalOwner, SourceBodyOwner};
 #[cfg(feature = "px8-ds-test-support")]
 use super::planning::{
     checked_ih_generated_entry_arrival_mutation,
@@ -3721,7 +3722,7 @@ struct Lowering<'a> {
     /// definition identity only (Architect `evt_4vqey13cxxjqs`); the authority
     /// that runs here is the *consumer's* `Predeclared` owner, and it is
     /// restored to the producer's on the way out.
-    fused_consumer_authority: Option<(StaticOriginId, PredeclaredFunctionId)>,
+    fused_consumer_authority: Option<(StaticOriginId, DefiningUnit)>,
     continuation_candidates: Option<units::ContinuationCandidateLedger>,
     /// **`RT-DECL-CLOSURE-PORT` `D5a`** — the emission owner of the context
     /// currently being defined, in the generalized domain.
@@ -3734,14 +3735,15 @@ struct Lowering<'a> {
     defining_emission_owner: Option<ContinuationEmissionOwner>,
     /// Physical owner of the Function currently emitted. Unlike the ambient
     /// record authority above, it survives nested effect/consumer rebindings.
-    emitting_function_owner: Option<ContinuationEmissionOwner>,
+    emitting_function_owner: Option<PhysicalOwner>,
     /// CAPACITY step 7, item 3: the raw source function whose body the
     /// Function now emitted lowers, from the semantic plane
-    /// (`StaticTransitionPlan::body_raw_owner`). Body provenance, never
+    /// (`StaticTransitionPlan::source_body_owner`). Body provenance, never
     /// instance identity. Installed with physical placement by
-    /// `AmbientBodyAuthority::bind_body`; source-iterated raw-owner plan
-    /// records are compared against it and refuse on mismatch.
-    body_raw_owner: Option<PredeclaredFunctionId>,
+    /// `AmbientBodyAuthority::bind_body`, and by `EffectAuthority::bind` for a
+    /// marked S effect (step 7b); source-iterated raw-owner plan records are
+    /// keyed by this role and refuse on mismatch.
+    body_raw_owner: Option<SourceBodyOwner>,
     /// **`RT-DECL-CLOSURE-PORT` `D7`** — the exact declared function whose body
     /// is being emitted, which scopes this body's allocation EVENTS.
     ///
@@ -3770,7 +3772,7 @@ struct Lowering<'a> {
     checked_call_ledger: Option<units::CheckedCallLedger>,
     /// The exact unit currently being defined, so `D3`'s owner check compares
     /// against a fact supplied independently of the token.
-    defining_unit: Option<PredeclaredFunctionId>,
+    defining_unit: Option<DefiningUnit>,
     process_object: bool,
     process_symbols: crate::NativeProcessSymbols,
     binder_ih_fields: crate::CheckedBinderIhFields,
@@ -8911,7 +8913,7 @@ impl<'a> Lowering<'a> {
         let mut matched = ledger.planned().iter().copied().filter(|fusion| {
             ledger
                 .claim(*fusion)
-                .is_some_and(|claim| claim.seat() == seat && claim.consumer_owner() == defining)
+                .is_some_and(|claim| claim.seat() == seat && claim.consumer_defining_unit() == defining)
         });
         let Some(fusion) = matched.next() else {
             return Ok(None);
@@ -8944,7 +8946,7 @@ impl<'a> Lowering<'a> {
                      indexing one run with the other's index",
                 ));
             };
-            if source_owner != defining {
+            if source_owner != defining.function() {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
                     "StaticContinuationFusion",
                     format!(
@@ -12775,7 +12777,7 @@ struct ContinuationCallOperands {
     /// The owner of the source body this specialization lowers — the
     /// continuation's own consumer. Carried because the local composition binds
     /// it as the ambient defining unit, exactly as the definition pass does.
-    consumer_owner: PredeclaredFunctionId,
+    consumer_owner: DefiningUnit,
     /// The planner's ordinary envelope, as the assembly consumed it. Carried
     /// so the body lowering reads the SAME sequence the operands were assembled
     /// from, including any test perturbation, rather than re-projecting it.
@@ -15012,7 +15014,7 @@ impl<'a> Lowering<'a> {
             return Ok(None);
         };
         let units = self.static_transition_plan.emittable_units()?;
-        let Some(unit) = units.into_iter().find(|unit| unit.function() == unit_id) else {
+        let Some(unit) = units.into_iter().find(|unit| unit.defining_unit() == unit_id) else {
             return Ok(None);
         };
         let AbiUnitDefinition::CallableDeclaration { declaration_origin, .. } = unit.definition()
