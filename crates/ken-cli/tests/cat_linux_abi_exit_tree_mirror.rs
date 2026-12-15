@@ -183,13 +183,16 @@ impl HostHandler for ScriptedHost {
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// Transition sentinel: retire or retarget when native erasure binds the
-/// checked recursive invocation in `walk_complete_batches`. A different
-/// first refusal is not evidence of this boundary.
-/// Source: this WP's AC-1 and Architect D4 ruling `evt_2zb3ypy5p3xdq`; this
-/// is a diagnostic transition sentinel, not a normative behavior vector.
+/// Transition sentinel: retire or retarget when B1a direct-style lowering
+/// consumes the performed call that `execute_actions` binds with `host_bind`
+/// and matches on in its continuation. A different first refusal is not
+/// evidence of this boundary.
+/// Source: RT-NATIVE-RECURSIVE-INVOCATION-TEMPLATE-BINDING AC-1, which bound
+/// the recursive invocation in `walk_complete_batches` (Architect AC-0
+/// `evt_3hgkax0658dx5`) and measured this as the next first refusal. This is
+/// a diagnostic transition sentinel, not a normative behavior vector.
 #[test]
-fn tree_mirror_native_refuses_recursive_invocation_mismatch() {
+fn tree_mirror_native_refuses_performed_call_scrutinee_not_direct() {
     use ken_elaborator::checked_core::StableSymbol;
     use ken_elaborator::compiler_driver::NativeProgramBuildError;
     use ken_elaborator::erasure::ErasureError;
@@ -238,10 +241,10 @@ fn tree_mirror_native_refuses_recursive_invocation_mismatch() {
                         &error,
                         NativeProgramBuildError::Erasure(ErasureError::ExpressionLowering {
                             symbol,
-                            lane: "checked_recursive_invocation_mismatch",
+                            lane: "performed_call_scrutinee_not_direct",
                             ..
                         }) if symbol == &StableSymbol::declaration(
-                            "native-program", &[], "walk_complete_batches",
+                            "native-program", &[], "execute_actions",
                         )
                     ),
                     "first native build refusal changed: {error:?}"
