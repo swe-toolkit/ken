@@ -24,6 +24,8 @@ use ken_kernel::{
     Term,
 };
 
+#[path = "elab/instance_head_sorts.rs"]
+mod instance_head_sorts;
 #[path = "elab/refinement_snapshot.rs"]
 mod refinement_snapshot;
 #[path = "elab/refined_recursion.rs"]
@@ -21612,24 +21614,12 @@ fn check_instance_field_purity(
     }
 }
 
-fn push_type0_params(cx: &mut ElabCtx, count: usize) {
-    for _ in 0..count {
-        cx.ctx.push(Term::ty(Level::Zero));
-    }
+fn push_head_params(cx: &mut ElabCtx, sorts: &[Term]) {
+    cx.ctx.extend_tel(sorts);
 }
 
-fn close_type0_pis(mut ty: Term, count: usize) -> Term {
-    for _ in 0..count {
-        ty = Term::pi(Term::ty(Level::Zero), ty);
-    }
-    ty
-}
-
-fn close_type0_lams(mut body: Term, count: usize) -> Term {
-    for _ in 0..count {
-        body = Term::lam(Term::ty(Level::Zero), body);
-    }
-    body
+fn close_head_lams(body: Term, sorts: &[Term]) -> Term {
+    sorts.iter().rev().fold(body, |body, sort| Term::lam(sort.clone(), body))
 }
 
 /// An imported class carries its checked ID. A local class not yet selected
@@ -21756,14 +21746,14 @@ fn elab_instance_decl(
 ) -> Result<ElabResult, ElabError> {
     let span = &rdecl.span;
     let class_type_id = checked_class_id(class_env, globals, class_name, selected_class_id, span)?;
-    let (class_module, class_kind) = {
+    let (class_module, class_kind, class_param_kind) = {
         let ci = class_env.class_by_id(class_type_id).expect("selected class was checked");
-        (ci.module_id, ci.kind.clone())
+        (ci.module_id, ci.kind.clone(), ci.param_kind)
     };
     let head_name = head_type_name(head_type);
     // Compute the key in the same context that elaborates the head, so
     // orphan ownership and overlap cannot disagree about alias identity.
-    let elaborated = {
+    let elaborated = (|| {
         let mut cx = ElabCtx::new(
             env,
             globals,
@@ -21773,13 +21763,16 @@ fn elab_instance_decl(
             format!("{class_name}.{head_name}"),
         )
         .with_preconditions(preconditions, PremiseHoles::Refused);
-        push_type0_params(&mut cx, head_params.len());
+        let sorts = instance_head_sorts::infer_sorts(
+            &mut cx, head_params.len(), head_type, class_param_kind,
+        )?;
+        push_head_params(&mut cx, &sorts);
         elab_type(&mut cx, head_type).map(|h| {
             let h = cx.metas.zonk_term(&h);
             let key = instance_head_key(cx.env, &cx.ctx, head_type, &h);
-            (h, key)
+            (h, key, sorts)
         })
-    };
+    })();
     // An imported alias does not make this module the owner of its target.
     // A head that does not elaborate keeps the declaration-site spelling test,
     // so an unresolvable head is still refused as an orphan before its error.
@@ -21789,7 +21782,7 @@ fn elab_instance_decl(
             .is_some_and(|module| *module == class_env.current_module)
     };
     let in_head_module = match &elaborated {
-        Ok((_, InstanceHeadKey::Global(id))) => owned_here(Some(*id)),
+        Ok((_, InstanceHeadKey::Global(id), _)) => owned_here(Some(*id)),
         Ok(_) => false,
         Err(_) => owned_here(named_head_id(head_type, globals)),
     };
@@ -21800,7 +21793,7 @@ fn elab_instance_decl(
             span: span.clone(),
         });
     }
-    let (head_core, head_key) = elaborated?;
+    let (head_core, head_key, sorts) = elaborated?;
     let instance_key = (class_type_id, head_key);
     if class_kind == ClassKind::Structure {
         if let Some(existing) = class_env.instances_by_id.get(&instance_key) {
@@ -21833,7 +21826,7 @@ fn elab_instance_decl(
             format!("{class_name}.{head_name}"),
         )
         .with_preconditions(preconditions, PremiseHoles::Refused);
-        push_type0_params(&mut cx, head_params.len());
+        push_head_params(&mut cx, &sorts);
         constraints
             .iter()
             .map(|constraint| {
@@ -21859,9 +21852,9 @@ fn elab_instance_decl(
             .into_iter()
             .unzip()
     };
-    let closed_instance_ty = close_type0_pis(
+    let closed_instance_ty = ken_kernel::env::telescope_to_pi(
+        &sorts,
         wrap_premise_pis(instance_ty.clone(), &constraint_core_types),
-        head_params.len(),
     );
 
     // ---- direct-self-reference detection (`39 §6.4`, scope-limited) -------
@@ -21930,7 +21923,7 @@ fn elab_instance_decl(
             )
             .with_classes(&*class_env, provenance, standard_operators, *effect_rows, Vec::new())
             .with_preconditions(preconditions, PremiseHoles::Reported);
-            push_type0_params(&mut cx, head_params.len());
+            push_head_params(&mut cx, &sorts);
             for (index, constraint_ty) in constraint_core_types.iter().enumerate() {
                 cx.ctx.push(weaken(constraint_ty, index as i64));
             }
@@ -21949,12 +21942,12 @@ fn elab_instance_decl(
             let obligations = std::mem::take(&mut cx.obligations);
             (ordered_vals, field_effect_rows, obligations)
         };
-        let pair_chain = close_type0_lams(
+        let pair_chain = close_head_lams(
             wrap_premise_lams_from_full(
                 build_pair_chain(&ordered_vals, class_env.record_nil_val_id),
                 &constraint_core_types,
             ),
-            head_params.len(),
+            &sorts,
         );
         let inst_ty = closed_instance_ty.clone();
         let ids = declare_recursive_group(env, vec![(vec![], inst_ty)], |_ids| vec![pair_chain])
@@ -21976,7 +21969,7 @@ fn elab_instance_decl(
             )
             .with_classes(&*class_env, provenance, standard_operators, *effect_rows, Vec::new())
             .with_preconditions(preconditions, PremiseHoles::Reported);
-            push_type0_params(&mut cx, head_params.len());
+            push_head_params(&mut cx, &sorts);
             let (ordered_vals, field_effect_rows) = compute_ordered_field_values(
                 &mut cx,
                 class_env,
@@ -21992,9 +21985,9 @@ fn elab_instance_decl(
             let obligations = std::mem::take(&mut cx.obligations);
             (ordered_vals, field_effect_rows, obligations)
         };
-        let pair_chain = close_type0_lams(
+        let pair_chain = close_head_lams(
             build_pair_chain(&ordered_vals, class_env.record_nil_val_id),
-            head_params.len(),
+            &sorts,
         );
         let id = declare_def(env, vec![], closed_instance_ty, pair_chain).map_err(|e| {
             ElabError::KernelRejected {

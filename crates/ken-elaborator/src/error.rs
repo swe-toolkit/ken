@@ -322,6 +322,13 @@ pub enum ElabError {
         head_type: String,
         span: Span,
     },
+    /// One implicit head binder was used at two non-convertible sorts.
+    InstanceHeadSortMismatch {
+        name: String,
+        first: Box<ken_kernel::Term>,
+        second: Box<ken_kernel::Term>,
+        span: Span,
+    },
     /// Two instances registered under the same `(class, head-type)` key
     /// (`39 §6.1`). Reports both candidate spans.
     OverlappingInstances {
@@ -904,6 +911,10 @@ impl fmt::Display for ElabError {
                 "orphan instance at {}-{}: instance of '{}' for '{}' must be declared \
                  in the module of the class or the head type",
                 span.start, span.end, class, head_type,
+            ),
+            ElabError::InstanceHeadSortMismatch { name, first, second, span } => write!(
+                f, "instance head variable `{name}` has incompatible sorts {first:?} and {second:?} at {}..{}",
+                span.start, span.end,
             ),
             ElabError::OverlappingInstances {
                 class,

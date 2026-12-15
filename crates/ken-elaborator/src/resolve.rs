@@ -241,8 +241,8 @@ pub(crate) enum RDeclKind {
     InstanceDecl {
         /// Selected imported class identity; local classes defer to admission.
         class_id: Option<ken_kernel::GlobalId>,
-        /// Free lowercase type variables generalized from the instance head.
-        /// Each is implicitly bound at `Type0`.
+        /// Free lowercase variables generalized from the instance head, in
+        /// binder order. Elaboration derives their sorts from their positions.
         head_params: Vec<String>,
         head_type: RType,
         /// Resolved constraint list, in source order.
