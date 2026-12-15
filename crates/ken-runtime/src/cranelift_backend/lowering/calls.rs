@@ -1919,7 +1919,7 @@ impl<'a> Lowering<'a> {
             // The declared call record against the plan's immutable descriptor:
             // header, the whole slot run (carrier, ownership, storage owner,
             // width/alignment, kind and ordinal), and the offsets.
-            if unit.header() != declared.header {
+            if self.static_transition_plan.unit_abi_header(unit)? != declared.header {
                 return Err(backend(BackendFailure::PlannerInvariant(
                     "declaration call record header disagrees with its validated descriptor"
                         .to_string(),

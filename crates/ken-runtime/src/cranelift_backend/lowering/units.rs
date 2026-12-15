@@ -2049,7 +2049,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
                 crate::cranelift_backend::planning::ClosureArgumentScope::Declaration
             ) {
                 let (offsets, frame_bytes) = unit.slot_offsets()?;
-                if frame_bytes != unit.header().frame_bytes {
+                if frame_bytes != plan.unit_abi_header(unit)?.frame_bytes {
                     return Err(backend_module(
                         LoweringCause::PlannerInvariant,
                         "worker template frame size disagrees with its slot run".to_string(),
@@ -2059,7 +2059,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
                 specialized_templates.insert(unit.function(), WorkerTemplate {
                     origin,
                     call_site_origin: origin,
-                    header: unit.header(),
+                    header: plan.unit_abi_header(unit)?,
                     slots: unit.slots().to_vec(),
                     offsets,
                 });
@@ -2067,7 +2067,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
             continue;
         }
         let (offsets, frame_bytes) = unit.slot_offsets()?;
-        if frame_bytes != unit.header().frame_bytes {
+        if frame_bytes != plan.unit_abi_header(unit)?.frame_bytes {
             return Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 "worker template frame size disagrees with its slot run".to_string(),
@@ -2080,7 +2080,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
                 WorkerTemplate {
                     origin,
                     call_site_origin: origin,
-                    header: unit.header(),
+                    header: plan.unit_abi_header(unit)?,
                     slots: unit.slots().to_vec(),
                     offsets,
                 },
@@ -2118,7 +2118,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
             )
         })?;
         let (offsets, frame_bytes) = unit.slot_offsets()?;
-        if frame_bytes != unit.header().frame_bytes {
+        if frame_bytes != plan.unit_abi_header(unit)?.frame_bytes {
             return Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 "worker target frame size disagrees with its slot run".to_string(),
@@ -2131,7 +2131,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
             origin,
             call_site_origin: origin,
             kind: EmittableCallKind::StaticBody,
-            header: unit.header(),
+            header: plan.unit_abi_header(unit)?,
             slots: unit.slots().to_vec(),
             offsets,
         };
@@ -2440,7 +2440,7 @@ pub(in crate::cranelift_backend) fn resolve_call_edges(
             ));
         }
         let (offsets, frame_bytes) = unit.slot_offsets()?;
-        if frame_bytes != unit.header().frame_bytes {
+        if frame_bytes != plan.unit_abi_header(unit)?.frame_bytes {
             return Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 "call edge target frame size disagrees with its slot run".to_string(),
@@ -2465,7 +2465,7 @@ pub(in crate::cranelift_backend) fn resolve_call_edges(
                     EmittableCallKind::Declaration => edge.call_site_origin(),
                 },
                 kind: edge.kind(),
-                header: unit.header(),
+                header: plan.unit_abi_header(unit)?,
                 slots: unit.slots().to_vec(),
                 offsets,
             },
@@ -6372,8 +6372,11 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
                             .into_iter()
                             .find(|unit| unit.function() == source_owner)
                             .expect("response EntryAbi source has an emittable owner");
-                        if source.header().parameters >= 2
-                            && source_abi_position < source.header().parameters
+                        // Raw by design: a test-support observer of the source
+                        // unit's declared entry, not emitted under any owner.
+                        let declared = source.raw_header().raw();
+                        if declared.parameters >= 2
+                            && source_abi_position < declared.parameters
                         {
                             let source_slot = source
                                 .slots()
@@ -7759,11 +7762,16 @@ pub(in crate::cranelift_backend) fn generated_context_source_environment<T>(
 /// ⛔ **Two different questions about the raw unit, and they are decided by
 /// different authorities. Do not answer one with the other.**
 ///
-/// 1. **Descriptor, provenance and source-binding authority are RETAINED.**
-///    The raw `ClosureBody` keeps its own descriptor, its own ABI, and its
-///    status as the source binding for this body — the template lowered here
-///    *is* that body, unchanged. ⛔ Nothing about this retarget mutates,
-///    unions, or suffixes the raw descriptor.
+/// 1. **Descriptor, provenance and source-binding authority are RETAINED
+///    when the context's emission root is not a closure-argument
+///    specialization; under such a root the context's ABI is
+///    `effective_abi_header` and its template is the specialized worker's.**
+///    (Architect evt_316mna6t0xazs, Wall 3b, shape (a).) Off such a root the
+///    raw `ClosureBody` keeps its own descriptor, its own ABI, and its status
+///    as the source binding for this body — the template lowered here *is*
+///    that body, unchanged. Under such a root the body is still shared, and
+///    only its ABI is read from the instance. ⛔ Nothing about this retarget
+///    mutates, unions, or suffixes the raw descriptor.
 /// 2. **Executable `Function` declaration/definition membership is NOT
 ///    retained by default.** It is decided from the **post-retarget final
 ///    graph**, by `StaticTransitionPlan::template_only_worker_bodies`: a raw
@@ -7828,7 +7836,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         .static_transition_plan
         .emittable_units()?
         .into_iter()
-        .map(|unit| (unit.function(), unit.definition(), unit.header()))
+        .map(|unit| (unit.function(), unit.definition()))
         .collect::<Vec<_>>();
     let contexts = compiler
         .static_transition_plan
@@ -7840,16 +7848,26 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             // `D2` — a context whose raw owner has no descriptor is a context
             // whose body has no declared ABI, which is not a binding-order
             // question to answer conservatively.
-            let (raw_owner_definition, raw_header) = unit_authorities
+            let raw_owner_definition = unit_authorities
                 .iter()
-                .find(|(function, _, _)| *function == raw_owner)
-                .map(|(_, definition, header)| (*definition, *header))
+                .find(|(function, _)| *function == raw_owner)
+                .map(|(_, definition)| *definition)
                 .ok_or_else(|| {
                     backend_module(
                         LoweringCause::PlannerInvariant,
                         "a generated context's raw owner has no ABI descriptor".to_string(),
                     )
                 })?;
+            // Architect evt_316mna6t0xazs, Wall 3b: the raw body's ABI as
+            // this context's emission owner instantiates it. Under a
+            // closure-argument root whose scope gives the raw closure a
+            // capturing worker W, that is W's expanded header, which is the
+            // run the planner gave the context's Parameter slots. Off such a
+            // root it is the raw owner's own header.
+            let raw_header = compiler.static_transition_plan.effective_abi_header(
+                ContinuationEmissionOwner::Specialization(context.enclosing_specialization()),
+                raw_owner,
+            )?;
             let checked_ih_generated_entry_access = compiler
                 .static_transition_plan
                 .checked_ih_generated_entry_access_for_context(
@@ -9415,7 +9433,7 @@ pub(super) fn define_root_adapter<M: Module>(
         )
     })?;
     let (offsets, frame_bytes) = root.slot_offsets()?;
-    if frame_bytes != root.header().frame_bytes {
+    if frame_bytes != compiler.static_transition_plan.unit_abi_header(root)?.frame_bytes {
         return Err(backend_module(
             LoweringCause::PlannerInvariant,
             "root adapter target frame size disagrees with its slot run".to_string(),
@@ -9461,7 +9479,7 @@ pub(super) fn define_root_adapter<M: Module>(
             // against the `body_origin` the unit actually lowers, so naming the
             // entry here would disagree exactly on that case.
             call_site_origin: root_origin,
-            header: root.header(),
+            header: compiler.static_transition_plan.unit_abi_header(root)?,
             slots: root.slots().to_vec(),
             offsets,
             result_contract: None,
@@ -11686,7 +11704,7 @@ pub(super) fn define_unit_bodies<M: Module>(
                 function: unit.function(),
                 body_occurrence: unit.body_occurrence(),
                 definition: unit.definition(),
-                header: unit.header(),
+                header: compiler.static_transition_plan.unit_abi_header(unit)?,
                 slots: unit.slots().to_vec(),
                 offsets,
                 frame_bytes,

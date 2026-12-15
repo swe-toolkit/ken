@@ -1771,7 +1771,8 @@ impl StaticTransitionPlan<'_> {
         let key = match record.scope {
             ClosureArgumentScope::Declaration => source_position,
             ClosureArgumentScope::CapturingClosure { .. } => {
-                match source_position.checked_sub(base.header.parameters) {
+                // Raw by design: a closure-argument coordinate in its base declaration, not emitted under any owner.
+                match source_position.checked_sub(base.raw_header.raw().parameters) {
                     Some(capture) => capture,
                     // A capturing closure's own parameters are never static.
                     None => return Ok(None),
@@ -1798,8 +1799,9 @@ impl StaticTransitionPlan<'_> {
         let base = self.abi.descriptors.get(record.original_owner.0 as usize)
             .filter(|descriptor| descriptor.function == record.original_owner)
             .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
-        let parameters = base.header.parameters;
-        let inputs = parameters.checked_add(base.header.captures)
+        // Raw by design: a closure-argument entry position in its base declaration, not emitted under any owner.
+        let parameters = base.raw_header.raw().parameters;
+        let inputs = parameters.checked_add(base.raw_header.raw().captures)
             .ok_or_else(|| planner_capacity_error("closure argument entry run exhausted"))?;
         if source_position >= inputs {
             return Err(planner_error("a closure argument entry position is outside its source run"));
@@ -2446,8 +2448,9 @@ mod static_index_tests {
             .position(|(index, descriptor)| descriptor.function.0 as usize == index)
             .expect("the witness has an indexed source descriptor");
         let owner = plan.abi.descriptors[index].function;
-        plan.abi.descriptors[index].header.parameters = 2;
-        plan.abi.descriptors[index].header.captures = 2;
+        // Raw by design: a test fixture corrupting a descriptor, not emitted under any owner.
+        plan.abi.descriptors[index].raw_header.raw_mut().parameters = 2;
+        plan.abi.descriptors[index].raw_header.raw_mut().captures = 2;
         let parameters = 2;
         let (_, declaration_origin) = plan.declaration_occurrences.iter().next()
             .map(|(symbol, origin)| (symbol.clone(), *origin))

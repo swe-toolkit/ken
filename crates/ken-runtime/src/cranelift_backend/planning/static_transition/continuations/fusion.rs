@@ -2653,7 +2653,14 @@ impl<'src> super::StaticTransitionPlan<'src> {
             // run is a new ABI disposition: it refuses before fusion-ABI
             // installation rather than being folded into the ordinary
             // parameter run or the continuation-capture suffix.
-            let producer_captures = producer.header.captures;
+            // Wall 3b: the producer body as its causal owner instantiates it.
+            // A Predeclared owner has no closure-argument root, so this is
+            // the producer's own header.
+            let producer_header = self.effective_abi_header(
+                ContinuationEmissionOwner::Predeclared(producer.function),
+                producer.function,
+            )?;
+            let producer_captures = producer_header.captures;
             #[cfg(test)]
             let producer_captures = if FUSION_PRODUCER_CAPTURE_MUTATION.with(Cell::get)
                 == FusionProducerCaptureMutation::ForceNonEmptyAfterSelection
@@ -2673,7 +2680,7 @@ impl<'src> super::StaticTransitionPlan<'src> {
             }
             projections.push(abi::PlannedStaticContinuationFusionAbi {
                 id,
-                producer_parameters: producer.header.parameters,
+                producer_parameters: producer_header.parameters,
                 continuation_inputs: &key.continuation_inputs,
             });
         }

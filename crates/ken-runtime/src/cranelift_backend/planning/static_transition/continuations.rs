@@ -3139,10 +3139,11 @@ pub(super) fn continuation_owner_entry_sources(
         .iter()
         .find(|descriptor| descriptor.function == owner)
         .ok_or_else(|| planner_error("continuation source owner has no ABI descriptor"))?;
+    // Raw by design: the raw owner's own entry-source enumeration, not emitted under any owner.
     let input_count = descriptor
-        .header
+        .raw_header.raw()
         .parameters
-        .checked_add(descriptor.header.captures)
+        .checked_add(descriptor.raw_header.raw().captures)
         .ok_or_else(|| planner_capacity_error("continuation input population exhausted"))?;
     let start = usize::try_from(descriptor.slots.start)
         .map_err(|_| planner_capacity_error("continuation ABI range exhausted"))?;
@@ -3167,7 +3168,7 @@ pub(super) fn continuation_owner_entry_sources(
             ),
             AbiSlotKind::Capture => {
                 let source_abi_position = descriptor
-                    .header
+                    .raw_header.raw()
                     .parameters
                     .checked_add(slot.ordinal)
                     .ok_or_else(|| {
@@ -3512,8 +3513,9 @@ pub(super) fn walk_continuation_value_environment(
         crate::cranelift_backend::lowering::units::generated_context_source_environment(
             abi_entry,
             Vec::new(),
-            descriptor.header.parameters,
-            descriptor.header.captures,
+            // Raw by design: a lexical walk seeded from the raw owner's exact entry run, checked above, not emitted under any owner.
+            descriptor.raw_header.raw().parameters,
+            descriptor.raw_header.raw().captures,
             converts,
         )?;
     walk_continuation_value_environment_impl(plan, origin, target, &lexical_entry)
@@ -4977,14 +4979,15 @@ pub(super) fn closure_argument_static_formal_run(
         .filter(|descriptor| descriptor.function == record.original_owner)
         .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
     let first = match record.scope {
-        super::closure_arguments::ClosureArgumentScope::Declaration => base.header.captures,
+        // Raw by design: a static formal run read off the base and closure-argument descriptors, not emitted under any owner.
+        super::closure_arguments::ClosureArgumentScope::Declaration => base.raw_header.raw().captures,
         super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
             u32::try_from(retained)
                 .map_err(|_| planner_capacity_error("closure argument capture count exhausted"))?
         }
     };
     let (starts, end) = abi::closure_argument_capture_runs(record, first)?;
-    if end != descriptor.header.captures {
+    if end != descriptor.raw_header.raw().captures {
         return Err(planner_error(
             "a closure argument capture run ends past its specialization's entry captures",
         ));
@@ -5003,12 +5006,12 @@ pub(super) fn closure_argument_static_formal_run(
     for ordinal in 0..argument.captures {
         let capture = starts[index].checked_add(ordinal)
             .ok_or_else(|| planner_capacity_error("closure argument capture run exhausted"))?;
-        if capture >= descriptor.header.captures {
+        if capture >= descriptor.raw_header.raw().captures {
             return Err(planner_error(
                 "a closure argument capture run ends past its specialization's entry captures",
             ));
         }
-        let position = descriptor.header.parameters.checked_add(capture)
+        let position = descriptor.raw_header.raw().parameters.checked_add(capture)
             .ok_or_else(|| planner_capacity_error("closure argument entry position exhausted"))?;
         let slot = slots.get(position as usize).copied()
             .filter(|slot| slot.kind == AbiSlotKind::Capture && slot.ordinal == capture)
@@ -5109,7 +5112,8 @@ pub(super) fn closure_argument_continuation_inputs(
                 .filter(|descriptor| descriptor.function == record.original_owner)
                 .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
             let first = match record.scope {
-                super::closure_arguments::ClosureArgumentScope::Declaration => base.header.captures,
+                // Raw by design: closure-argument continuation inputs built from the base and closure-argument descriptors, not emitted under any owner.
+                super::closure_arguments::ClosureArgumentScope::Declaration => base.raw_header.raw().captures,
                 super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
                     u32::try_from(retained)
                         .map_err(|_| planner_capacity_error("closure argument capture count exhausted"))?
@@ -5128,14 +5132,14 @@ pub(super) fn closure_argument_continuation_inputs(
                     specialization: specialization.0,
                     source_owner: record.original_owner.0,
                     formal: source_abi_position,
-                    source_parameters: base.header.parameters,
+                    source_parameters: base.raw_header.raw().parameters,
                     capturing_scope: matches!(
                         record.scope,
                         super::closure_arguments::ClosureArgumentScope::CapturingClosure { .. }
                     ),
                     argument_closure_origin: argument.closure_origin.0,
-                    entry_parameters: descriptor.header.parameters,
-                    entry_captures: descriptor.header.captures,
+                    entry_parameters: descriptor.raw_header.raw().parameters,
+                    entry_captures: descriptor.raw_header.raw().captures,
                     argument_captures: argument.captures,
                     first_run_ordinal: first,
                     arguments: record.arguments.iter()
@@ -7294,6 +7298,56 @@ impl StaticTransitionPlan<'_> {
     ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
         closure_argument_emission_root(&self.continuation_specializations, owner)
     }
+
+    /// The ABI of `function`'s body when it is emitted under `owner`
+    /// (Architect evt_316mna6t0xazs, Wall 3b, shape (a): instance-keyed ABI,
+    /// shared body).
+    ///
+    /// Off a closure-argument root this is the function's own descriptor
+    /// header. Under a root, a closure body whose literal has a capturing
+    /// worker `W` in that root's scope takes `W`'s expanded header: the
+    /// `closure_capturing_worker` selection `closure_argument_worker_provenance`
+    /// uses to give the planner's run `W`'s words. A closure-argument unit's
+    /// own descriptor is already its instance header.
+    ///
+    /// `function` is a parameter because an emission owner alone does not
+    /// name the raw body: a generated context and its enclosing
+    /// specialization share one owner.
+    pub(in crate::cranelift_backend) fn effective_abi_header(
+        &self,
+        owner: ContinuationEmissionOwner,
+        function: PredeclaredFunctionId,
+    ) -> Result<AbiFrameHeader, CraneliftBackendError> {
+        let descriptor = self.abi.descriptors.iter()
+            .chain(self.abi.closure_argument_descriptors.iter())
+            .find(|descriptor| descriptor.function == function)
+            .ok_or_else(|| planner_error("an effective ABI header names a function with no descriptor"))?;
+        let closure_origin = match descriptor.definition {
+            AbiUnitDefinition::ClosureBody { defining_origin, .. } => defining_origin,
+            AbiUnitDefinition::CallableDeclaration { declaration_origin, .. } => declaration_origin,
+            // The instance is the function itself.
+            _ => return Ok(descriptor.raw_header.raw()),
+        };
+        let root = self.closure_argument_root_of(owner)?;
+        let Some(capturing) = closure_capturing_worker(self, root, closure_origin)? else {
+            return Ok(descriptor.raw_header.raw());
+        };
+        let worker = self.closure_argument_function(capturing)?;
+        self.abi.closure_argument_descriptors.get(capturing.0 as usize)
+            .filter(|descriptor| descriptor.function == worker)
+            .map(|descriptor| descriptor.raw_header.raw())
+            .ok_or_else(|| planner_error("a capturing worker selected for an instance ABI has no descriptor"))
+    }
+
+    /// The ABI of an emittable unit lowered as itself, under its own emission
+    /// owner ([`Self::abi_unit_emission_owner`]).
+    pub(in crate::cranelift_backend) fn unit_abi_header(
+        &self,
+        unit: super::units::EmittableUnit<'_>,
+    ) -> Result<AbiFrameHeader, CraneliftBackendError> {
+        let owner = self.abi_unit_emission_owner(&unit.definition(), unit.function())?;
+        self.effective_abi_header(owner, unit.function())
+    }
 }
 
 pub(super) fn build_continuation_specialization_plan(
@@ -7926,7 +7980,8 @@ pub(super) fn generated_context_parameter_members(
             "a generated context's raw owner is not the closure its worker was built from",
         ));
     }
-    if descriptor.header.parameters != worker.declared_arity {
+    // Raw by design: which raw captures a context's worker keeps, enumerated over the raw owner, not emitted under any owner.
+    if descriptor.raw_header.raw().parameters != worker.declared_arity {
         return Err(planner_error(
             "a generated context's parameter run and its raw owner's entry run disagree in shape",
         ));
@@ -8007,7 +8062,7 @@ pub(super) fn generated_context_parameter_members(
     }
     // The raw captures the worker does not keep are exactly its capturing
     // worker's static slots; a source-shaped worker keeps every one.
-    let dropped = (0..descriptor.header.captures)
+    let dropped = (0..descriptor.raw_header.raw().captures)
         .filter(|capture| !kept.contains(capture))
         .collect::<BTreeSet<_>>();
     let statics = match worker.capturing_worker {
