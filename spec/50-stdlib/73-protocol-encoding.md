@@ -890,3 +890,121 @@ pub theorem base64_encode_decode (text : List Octet) (xs : List Octet)
 These are the package's Completion laws; client normalization is not a
 premise of any law. Catalog delivery must preserve the exact trusted
 identity set and add no primitive, kernel rule, class, or surface form.
+
+## 6. Base32 over octets
+
+`Protocol.Encoding.Base32` is the pure codec for the standard Base32
+alphabet (RFC 4648 §6). It uses the `Octet` of §1.1 for both payload and
+ASCII text; it does not use `Char`, `String`, or a shared Base64 codec.
+
+### 6.1 Public operations
+
+```ken
+pub fn base32_encode (bytes : List Octet) : List Octet
+pub fn base32_decode (text : List Octet) : Option (List Octet)
+pub fn base32_quanta (n : Nat) : Nat
+```
+
+`base32_quanta n` is the ceiling of `n` divided by five. It returns
+`Zero` at `Zero`, `Suc Zero` at lengths one through four, and
+`Suc (base32_quanta m)` when `n` is five successors over `m`. In
+particular five octets give one quantum. Every quantum writes eight
+ASCII octets, including its padding.
+
+### 6.2 Encoding and strict decoding
+
+A symbol's position in this alphabet, starting at zero, is its
+five-bit value. The padding octet `=` (`0x3D`) is not in the alphabet.
+
+```text
+ABCDEFGHIJKLMNOPQRSTUVWXYZ234567
+```
+
+Take consecutive groups of five payload octets. Read each octet from
+`bit7` to `bit0`, and cut the combined bits into consecutive quintets,
+most significant bit first. For payload octets `a` through `e`, the
+wiring is:
+
+| Quintet | Bits, most significant to least significant |
+|---|---|
+| 1 | `a7 a6 a5 a4 a3` |
+| 2 | `a2 a1 a0 b7 b6` |
+| 3 | `b5 b4 b3 b2 b1` |
+| 4 | `b0 c7 c6 c5 c4` |
+| 5 | `c3 c2 c1 c0 d7` |
+| 6 | `d6 d5 d4 d3 d2` |
+| 7 | `d1 d0 e7 e6 e5` |
+| 8 | `e4 e3 e2 e1 e0` |
+
+Write one alphabet octet per quintet. In a short final group, use zero
+bits for the missing neighbours, write only the quintets reached by
+payload bits, then append `=` to complete the group. The admissible
+shapes are:
+
+| Payload octets in group | Alphabet octets | Padding | Required zero fill |
+|---|---|---|---|
+| 5 | 8 | None | None |
+| 1 | 2 | `======` | Low two bits of quintet 2 |
+| 2 | 4 | `====` | Low four bits of quintet 4 |
+| 3 | 5 | `===` | Low bit of quintet 5 |
+| 4 | 7 | `=` | Low three bits of quintet 7 |
+
+Empty input writes empty text. The encoder inserts no separators or
+line breaks.
+
+The decoder consumes the entire text in groups of eight. Within a group
+it classifies each octet as an alphabet value, padding, or bad. The
+first two positions must be values. After that, a first pad is legal
+only at position 3, 5, 6, or 8. After the first pad every remaining
+position must be pad and there must be no further text. The matching
+short-group fill check must pass. A group of eight values yields five
+octets and permits another group. Recover each payload octet in the
+same bit order as encoding, discarding only the specified zero fill.
+
+Return `Some` of the entire recovered payload, in order, including
+`Some` of the empty list for empty text. Return `None` for incomplete
+groups, bad symbols (including lowercase and whitespace), other pad
+placements, nonzero fill, or trailing text after padding. Refusal does
+not return a partial payload.
+
+Wrapping at 76 columns by default, `-w`, `-i`, newline stripping, and
+error reporting belong to the client. If the client accepts a final
+segment with missing padding or concatenated padded segments, it must
+supply the padding or split the segments before calling strict decode.
+Adding padding cannot fix nonzero fill bits.
+
+### 6.3 Completion laws
+
+`length` is from `Data.Collections.List` and `mul` from
+`Data.Numeric.Nat.Arithmetic`.
+
+```ken
+pub theorem base32_decode_encode (xs : List Octet)
+  : Equal (Option (List Octet)) (base32_decode (base32_encode xs)) (Some (List Octet) xs)
+
+pub theorem base32_encode_length (xs : List Octet)
+  : Equal Nat (length Octet (base32_encode xs))
+      (mul (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))) (base32_quanta (length Octet xs)))
+
+pub theorem base32_encode_decode (text : List Octet) (xs : List Octet)
+  (h : Equal (Option (List Octet)) (base32_decode text) (Some (List Octet) xs))
+  : Equal (List Octet) (base32_encode xs) text
+```
+
+These laws give payload recovery, the unwrapped length including
+padding, and canonical spelling of every accepted text. The last law
+concerns the entire text, not just a valid prefix. The package must
+check the laws without adding trusted facts, primitives, kernel rules,
+classes, or surface forms.
+
+### 6.4 Examples
+
+The empty payload and `f`, `fo`, `foo`, `foob`, `fooba`, `foobar`
+encode to empty text and `MY======`, `MZXQ====`, `MZXW6===`,
+`MZXW6YQ=`, `MZXW6YTB`, `MZXW6YTBOI======`, respectively. All seven
+spellings decode to their respective payloads.
+
+`MZXW6YR=` and `MZXW====` have legal padding shapes but nonzero fill.
+A decoder that masks off those bits returns `foob` and `fo`,
+respectively; strict decode returns `None` for both. `MZXW6Y==` is also
+refused: its first pad is at position 7, which no encoder output uses.
