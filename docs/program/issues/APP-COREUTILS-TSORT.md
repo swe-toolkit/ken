@@ -6,7 +6,7 @@ owner: ergo
 size: M
 tier: T2
 gate: architect
-depends_on: [CAT-VECTOR-FIN-DECEQ]
+depends_on: [CAT-VECTOR-FIN-DECEQ, RT-INTERP-DECEQ-LIST-CHECK-ALLOCATION]
 blocks: []
 github: null
 origin: "Operator 2026-12-11: verified coreutils. Ergo client of the landed Algorithm.Graphs.Dependency (L3b); needs no new package beyond the AC-0 ruling. Steward-framed, 2026-12-15."
