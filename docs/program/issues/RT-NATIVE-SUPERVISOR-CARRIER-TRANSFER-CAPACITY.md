@@ -203,6 +203,20 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
      `source_body_owner(effect_origin)` differs from the measured
      host_effect_seats writer (P8/P34/P26); an owner-typed field fits no
      role (report it, do not add a fourth role).
+   - **AC-B nested scopes** (Architect `evt_2vcj9cka2fdff`, on stop
+     `evt_7vmv0e8pdp288` at WIP `6ef14c10f`). `AmbientBodyAuthority::bind`
+     takes a required `SourceBodyOwner` and `release` always restores it;
+     each of the seven nested bind sites passes the root origin of the body
+     it enters, as the ruling lists, never one derived at the reader. The
+     eleven `body_raw_owner` readers do not change. Gates, in order: AC-B
+     on all three fixtures; AC-B(a) names the bind site per fixture;
+     M-seam (enclosing owner at the PX8-F site restores the
+     aggregates.rs:2371 refusal, then revert); M-release (physical-only
+     restore; a row that does not redden is reported as a GAP); M4' on
+     line_service and supervisor. Then P7. Stops: a site has no
+     planner-issued root origin; `check_body_raw_owner` disagrees at a
+     checked site; a reader refuses; a new first refusal outside aggregate
+     ownership.
 
 ## Acceptance
 
@@ -272,9 +286,10 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 9 (entry 9 at step-7 WIP 850568a04, Architect
-`evt_73mfbbk8x0p28`; answered by step 7b, `evt_3fdxx73seqpc6`; next Research
-trigger at 12). Count 8 (entries 7 and 8 at step-7 WIP 6dfd15765, Architect
+§1a count 10 (entry 10 at step-7b WIP 6ef14c10f, Architect
+`evt_2vcj9cka2fdff`, advancing; next Research trigger at 12). Count 9
+(entry 9 at step-7 WIP 850568a04, Architect `evt_73mfbbk8x0p28`; answered
+by step 7b, `evt_3fdxx73seqpc6`). Count 8 (entries 7 and 8 at step-7 WIP 6dfd15765, Architect
 `evt_3bk86vbbxn4vw`). Count 6 (entry 6 at 16ea01231; second Research
 trigger). Architect
 `evt_4e3v7jnm8b0zc`; Research advisory `evt_14fw0ezh612yt`; ruled
@@ -335,6 +350,9 @@ after the step-4 population measurement. Entry 1 is independent.
    host_effect_seats record belong to effect_source_owner (P8/P34/P26), and
    the physical body is a third owner (Sp(2)/Sp(25)/Sp(99)). Keyed on the
    continuation base's consumer, read as the effect's defining unit.
+10. nested non-physical ambient scopes lowered a foreign body under the
+    enclosing body's SourceBodyOwner — keyed on the physical-body flag
+    (only bind_body and EffectAuthority installed body_raw_owner)
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
@@ -342,6 +360,10 @@ code was emitted. Entry 9 is in that class. Its predicate
 (`evt_73mfbbk8x0p28`): owner identities with different roles share one type,
 so a reader can consult a fact by the wrong role and still compile. Step 7b
 closes it.
+Entry 10 is in entry 9's class: two SourceBodyOwner roles are live at
+once, the emitting root and the entered body. Step 7b typed the roles but
+left one binder switching emission authority without body provenance; the
+required-argument bind closes it (`evt_2vcj9cka2fdff`).
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
