@@ -1650,13 +1650,15 @@ impl RecursiveInvocationTemplateCollector<'_> {
                     self.visit(owner, child, context, false)?;
                 }
                 self.visit(owner, motive, context, false)?;
-                for child in methods {
-                    self.visit(owner, child, context, false)?;
-                }
                 for child in indices {
                     self.visit(owner, child, context, false)?;
                 }
+                // Number occurrences in erasure's lowering order: every match
+                // route lowers the scrutinee before its branches.
                 self.visit(owner, scrut, context, false)?;
+                for child in methods {
+                    self.visit(owner, child, context, false)?;
+                }
             }
             Term::Pi(domain, codomain) | Term::Sigma(domain, codomain) => {
                 self.visit(owner, domain, context, false)?;
