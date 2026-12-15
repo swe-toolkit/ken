@@ -16,7 +16,10 @@ proc main
     APartial
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout (answer (Suc (Suc Zero)))))
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stdout (answer (Suc (Suc Zero)))))
     (λwritten. host_pure APartial ExitCode ExitCode.Success)
 
 fn answer (n : Nat) : Bytes =
@@ -37,15 +40,25 @@ fn fin_nat (n : Nat) (i : Fin n) : Nat =
 
 fn nat_same (a : Nat) (b : Nat) : Bool =
   match a {
-    Zero ↦ match b { Zero ↦ True; Suc _ ↦ False };
-    Suc a1 ↦ match b { Zero ↦ False; Suc b1 ↦ nat_same a1 b1 }
+    Zero ↦
+      match b {
+        Zero ↦ True;
+        Suc _ ↦ False
+      };
+    Suc a1 ↦
+      match b {
+        Zero ↦ False;
+        Suc b1 ↦ nat_same a1 b1
+      }
   }
 
 fn fin_eq (n : Nat) (i : Fin n) (j : Fin n) : Bool = nat_same (fin_nat n i) (fin_nat n j)
 
-axiom scratch_sound : (n : Nat) → (x : Fin n) → (y : Fin n) → IsTrue (fin_eq n x y) → Equal (Fin n) x y
+axiom scratch_sound
+    : (n : Nat) → (x : Fin n) → (y : Fin n) → IsTrue (fin_eq n x y) → Equal (Fin n) x y
 
-axiom scratch_complete : (n : Nat) → (x : Fin n) → (y : Fin n) → Equal (Fin n) x y → IsTrue (fin_eq n x y)
+axiom scratch_complete
+    : (n : Nat) → (x : Fin n) → (y : Fin n) → Equal (Fin n) x y → IsTrue (fin_eq n x y)
 
 fn vertex_eq (n : Nat) : DecEq (Fin n) =
-  { eq = λx. λy. fin_eq n x y, sound = scratch_sound n, complete = scratch_complete n }
+  {eq = λx.λy.fin_eq n x y, sound = scratch_sound n, complete = scratch_complete n}

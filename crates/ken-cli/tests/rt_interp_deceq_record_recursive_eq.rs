@@ -8,7 +8,8 @@
 //! classifier's fallback used to normalize the open type in full, unfolding
 //! `nat_same`/`fin_nat` under their stuck matches without bound (Architect
 //! ruling evt_3f14pmyvps3mx). The fixture is the standalone reproduction R1
-//! (evt_1rkhgmc99qgft), verbatim.
+//! (evt_1rkhgmc99qgft) in canonical `ken fmt` layout; formatting changed only
+//! whitespace.
 
 #![cfg(target_os = "linux")]
 
@@ -115,7 +116,7 @@ fn observe() -> Observation {
     observation
 }
 
-/// SOURCE: spec 42 §5 (erased components have no runtime computation);
+/// SOURCE: spec 42 §2 and §3.2 (erased components have no runtime computation);
 /// RT-INTERP-DECEQ-LIST-CHECK-ALLOCATION AC-1; Architect ruling
 /// evt_3f14pmyvps3mx, pin 1.
 /// PROMISE CLASS: durable invariant. Any interpreter or erasure strategy that

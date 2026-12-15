@@ -1350,7 +1350,7 @@ mod tests {
         (env, ctx, *eq_type, sound)
     }
 
-    /// Durable invariant (16 §8.2, 42 §5; Architect ruling
+    /// Durable invariant (16 §8.2, 42 §2 and §3.2; Architect ruling
     /// evt_3f14pmyvps3mx, pin 5). MEASURED: kernel inference refuses R1's
     /// `sound` field type as an introduction form, so classification takes
     /// the fallback; on a stated stack the fallback classifies that type as
