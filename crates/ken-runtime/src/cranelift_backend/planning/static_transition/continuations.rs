@@ -1217,6 +1217,7 @@ pub(in crate::cranelift_backend) enum ContinuationWorkerCaptureSource {
     StaticArgumentRun {
         argument: u32,
         word: u32,
+        slot: u32,
     },
 }
 
@@ -7049,8 +7050,16 @@ pub(in crate::cranelift_backend) enum ClosureCaptureWord {
     /// A literal capture of the seat, at its source occurrence
     /// `child_origin(seat, 1 + j)`.
     Occurrence(StaticOriginId),
-    /// A static argument's run word, as the interning expansion issued it.
-    StaticArgumentRun(ContinuationSourceSlotAuthority),
+    /// Word `word` of static argument `argument`'s run, which replaces the
+    /// literal capture `slot`, with its issued source (Architect
+    /// evt_4arqpm925jchd, 1). The coordinate `(argument, word, slot)` is
+    /// the run word's identity: it has no source occurrence.
+    StaticArgumentRun {
+        argument: u32,
+        word: u32,
+        slot: u32,
+        source: ContinuationSourceSlotAuthority,
+    },
 }
 
 /// One word of a seat's constructed closure with its derivation: a literal
@@ -7204,7 +7213,7 @@ fn closure_argument_worker_provenance(
                     ordinal,
                     owner: capture.owner,
                     closure_origin: capture.closure_origin,
-                    source: ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word },
+                    source: ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot },
                     lifetime: capture.lifetime,
                     source_capture: None,
                     run_source: Some(run),

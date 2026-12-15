@@ -435,6 +435,7 @@ pub(in crate::cranelift_backend) use crate::{
 // only, which these four imports and two production bodies refute.)
 pub(in crate::cranelift_backend) use super::compiled::{CompiledModule, ResultDecoder};
 pub(in crate::cranelift_backend) use super::planning::ClosureArgumentSpecializationId;
+pub(in crate::cranelift_backend) use core::SplicedCaptureWord;
 #[cfg(any(test, feature = "r3-4b-observation"))]
 pub(in crate::cranelift_backend) use super::planning::{
     StaticContinuationFusionDescriptor, StaticContinuationFusionKey, StaticContinuationFusionPlan,
@@ -4361,6 +4362,11 @@ enum Lowered {
         /// descending into these captures — a carried capture must never become
         /// a way to reach the carrier through a callable that is itself refused.
         captures: Vec<LoweringOperand>,
+        /// What each capture is, aligned with `captures`: a literal capture,
+        /// or a coordinate in a static capture's run (Architect
+        /// evt_4arqpm925jchd, 2). A closure that was not spliced holds a
+        /// `Literal` word per capture.
+        words: Vec<SplicedCaptureWord>,
         params: Vec<String>,
         body: StaticOriginId,
         /// Planner-issued identity of the positional boundary environment this

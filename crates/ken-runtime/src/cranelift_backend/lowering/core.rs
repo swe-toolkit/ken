@@ -180,11 +180,32 @@ fn rt_seed_direct_words_take() -> Vec<RtSeedDirectWord> {
 /// captures. `has_static_slot` is whether any capture was replaced.
 pub(super) struct SplicedClosureCaptures {
     pub(super) operands: Vec<LoweringOperand>,
-    /// The source occurrence each operand stands at, beside it: a dynamic
-    /// capture's own occurrence, or, for every word of a static run, the
-    /// occurrence of the static capture the run replaces.
-    pub(super) origins: Vec<StaticOriginId>,
+    /// What each operand is, beside it (Architect evt_4arqpm925jchd, 2).
+    pub(super) words: Vec<SplicedCaptureWord>,
     pub(super) has_static_slot: bool,
+}
+
+/// One word of a lexical closure's capture run as the splice built it: a
+/// literal capture at its own occurrence, or word `word` of the `argument`th
+/// static capture's run, which replaces the literal capture at position
+/// `slot` (whose occurrence is `origin`). The run coordinate
+/// `(argument, word, slot)` is derived from the splice alone, independently
+/// of the planner's `ClosureCaptureWord`, which the boundary emitter compares
+/// it against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::cranelift_backend) enum SplicedCaptureWord {
+    Literal { origin: StaticOriginId },
+    Run { argument: u32, word: u32, slot: u32, origin: StaticOriginId },
+}
+
+impl SplicedCaptureWord {
+    /// The source occurrence the word stands at: its own, or the static
+    /// capture's its run replaces.
+    pub(in crate::cranelift_backend) fn origin(self) -> StaticOriginId {
+        match self {
+            SplicedCaptureWord::Literal { origin } | SplicedCaptureWord::Run { origin, .. } => origin,
+        }
+    }
 }
 
 struct ClaimedContinuationResult {
@@ -3728,6 +3749,7 @@ impl<'a> Lowering<'a> {
         }
         let Lowered::Closure {
             captures,
+            words: _,
             params,
             body,
             boundary_environment,
@@ -6932,6 +6954,7 @@ impl<'a> Lowering<'a> {
             }
             LoweringOperand::Specialized(Lowered::Closure {
                 captures,
+                words: _,
                 params,
                 body,
                 boundary_environment,
@@ -7219,6 +7242,7 @@ impl<'a> Lowering<'a> {
                 }
                 let Lowered::Closure {
                     captures,
+                    words: _,
                     params,
                     body,
                     boundary_environment,
@@ -11881,6 +11905,61 @@ impl<'a> Lowering<'a> {
     /// parameter count, the injectivity of resolved immediate slots, and both
     /// observatories. A fusion-local identity is therefore held to the exact
     /// same operand contract as an ordinary one; nothing is skipped for it.
+    /// The operand a continuation envelope's static argument run word names
+    /// (Architect evt_4arqpm925jchd, 5). The literal capture at `slot` of the
+    /// closure at `closure_origin` must be a `Var` the producer environment
+    /// binds to a static worker; the operand is word `word` of that binding's
+    /// run, and `argument` must be the slot's ordinal among the literal's
+    /// static captures. Every miss is a named planner invariant.
+    fn envelope_static_run_word(
+        &self,
+        closure_origin: StaticOriginId,
+        argument: u32,
+        word: u32,
+        slot: u32,
+        producer_env: &[LoweringEnvironmentBinding],
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let refuse = |why: &str| unsupported(LoweringCause::PlannerInvariant,
+            "ContinuationSpecialization",
+            format!("a continuation envelope's static argument run word {why}"),
+        );
+        let closure = self.retained_body_occurrence(closure_origin)?;
+        let RuntimeExpr::LexicalClosure { captures, .. } = closure.expr else {
+            return Err(refuse("names a closure occurrence that is not a lexical closure"));
+        };
+        let static_binding = |position: usize| -> Result<Option<&StaticWorkerBinding>, CraneliftBackendError> {
+            let capture = self.child_occurrence(closure_origin, 1 + position, &captures[position])?;
+            Ok(match capture.expr {
+                RuntimeExpr::Var(index) => match producer_env.get(*index as usize) {
+                    Some(LoweringEnvironmentBinding::StaticWorker(binding)) => Some(binding),
+                    _ => None,
+                },
+                _ => None,
+            })
+        };
+        let slot = slot as usize;
+        if slot >= captures.len() {
+            return Err(refuse("names a capture slot outside its closure"));
+        }
+        let Some(binding) = static_binding(slot)? else {
+            return Err(refuse("names a capture slot that is not a static worker binding in the producer environment"));
+        };
+        let mut ordinal = 0u32;
+        for position in 0..slot {
+            if static_binding(position)?.is_some() {
+                ordinal += 1;
+            }
+        }
+        if ordinal != argument {
+            return Err(refuse("names a static argument ordinal that disagrees with its slot"));
+        }
+        binding
+            .captures
+            .get(word as usize)
+            .cloned()
+            .ok_or_else(|| refuse("names a word outside its static worker binding's run"))
+    }
+
     fn assemble_continuation_call_operands(
         &mut self,
         identity: &ContinuationCallIdentity,
@@ -11964,6 +12043,7 @@ impl<'a> Lowering<'a> {
         let (selected_captures, selected_body, selected_arity, selected_environment, selected_worker) = match selected {
             LoweringOperand::Specialized(Lowered::Closure {
                 captures,
+                words: _,
                 params,
                 body,
                 boundary_environment,
@@ -12050,7 +12130,7 @@ impl<'a> Lowering<'a> {
                 // arm refuses before reading this position.
                 Some(environment.capture_words().iter().map(|word| match word {
                     crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => Some(*origin),
-                    crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                    crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun { .. } => None,
                 }).collect::<Vec<_>>())
             }
             None => None,
@@ -12139,6 +12219,7 @@ impl<'a> Lowering<'a> {
                             ),
                         ));
                     }
+                    let mut run_operand = None;
                     match source {
                         ContinuationWorkerCaptureSource::Lexical(origin) => {
                             if let Some(origins) = environment_origins.as_ref() {
@@ -12167,32 +12248,42 @@ impl<'a> Lowering<'a> {
                             }
                             checked_capture_suffix = None;
                         }
-                        // A closure-argument capturing worker's static
-                        // argument run word: native lowering emits no unit
-                        // a closure-argument specialization roots yet.
-                        ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => {
-                            return Err(unsupported(LoweringCause::Fragment,
-                                "ClosureArgument",
-                                "a continuation envelope names a closure-argument worker's static argument run word, which native lowering does not assemble",
-                            ));
+                        // A closure-argument capturing worker's static argument
+                        // run word (Architect evt_4arqpm925jchd, 5): word `word`
+                        // of the static worker binding the literal capture at
+                        // `slot` resolves to in the producer environment. It
+                        // has no source occurrence, so like a seed word it
+                        // leaves no checked capture suffix.
+                        ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot } => {
+                            run_operand = Some(self.envelope_static_run_word(
+                                *closure_origin,
+                                *argument,
+                                *word,
+                                *slot,
+                                producer_env,
+                            )?);
+                            checked_capture_suffix = None;
                         }
                     }
-                    let capture = selected_captures.get(*ordinal as usize).ok_or_else(|| {
-                        unsupported(LoweringCause::PlannerInvariant,
-                            "ContinuationSpecialization",
-                            format!(
-                                "the ordinary envelope names capture ordinal {ordinal}, outside \
-                                 the selected closure's {}-value capture run",
-                                selected_captures.len()
-                            ),
-                        )
-                    })?;
+                    let capture = match run_operand {
+                        Some(operand) => operand,
+                        None => selected_captures.get(*ordinal as usize).ok_or_else(|| {
+                            unsupported(LoweringCause::PlannerInvariant,
+                                "ContinuationSpecialization",
+                                format!(
+                                    "the ordinary envelope names capture ordinal {ordinal}, outside \
+                                     the selected closure's {}-value capture run",
+                                    selected_captures.len()
+                                ),
+                            )
+                        })?.clone(),
+                    };
                     // ⛔ The operand is taken WHOLE, at its own phase. A carried
                     // capture stays carried: this is the phase-bearing edge, and
                     // re-reading it as a specialized template here is what the
                     // representation exists to prevent.
                     ordinary.push(capture.clone());
-                    worker_captures.push((*ordinal, capture.clone()));
+                    worker_captures.push((*ordinal, capture));
                     next_capture_ordinal = next_capture_ordinal.wrapping_add(1);
                 }
             }
@@ -14348,27 +14439,44 @@ impl<'a> Lowering<'a> {
             None => false,
         };
         let mut operands = Vec::with_capacity(captures.len());
-        let mut origins = Vec::with_capacity(captures.len());
+        let mut words = Vec::with_capacity(captures.len());
         let mut static_runs = Vec::new();
-        let mut static_origins = Vec::new();
+        let mut static_words = Vec::new();
+        // The ordinal of the next static capture among this literal's static
+        // captures: the run coordinate's `argument`.
+        let mut static_arguments = 0u32;
         for (position, capture) in captures.iter().enumerate() {
             let capture = self.child_occurrence(static_origin, 1 + position, capture)?;
             if let RuntimeExpr::Var(index) = capture.expr {
                 if let Some(LoweringEnvironmentBinding::StaticWorker(worker)) = env.get(*index as usize)
                     .filter(|_| capturing_worker)
                 {
-                    static_runs.extend(worker.captures.iter().cloned());
-                    static_origins.extend(worker.captures.iter().map(|_| capture.static_origin));
+                    let slot = u32::try_from(position).map_err(|_| unsupported(LoweringCause::Capacity,
+                        "ClosureArgument", "a static capture position exceeds the coordinate space"))?;
+                    for (word, run_word) in worker.captures.iter().enumerate() {
+                        let word = u32::try_from(word).map_err(|_| unsupported(LoweringCause::Capacity,
+                            "ClosureArgument", "a static capture run exceeds the coordinate space"))?;
+                        static_runs.push(run_word.clone());
+                        static_words.push(SplicedCaptureWord::Run {
+                            argument: static_arguments,
+                            word,
+                            slot,
+                            origin: capture.static_origin,
+                        });
+                    }
+                    static_arguments = static_arguments.checked_add(1).ok_or_else(|| unsupported(
+                        LoweringCause::Capacity, "ClosureArgument",
+                        "a closure's static capture count exceeds the coordinate space"))?;
                     continue;
                 }
             }
             operands.push(self.lower_expr(builder, capture, env)?);
-            origins.push(capture.static_origin);
+            words.push(SplicedCaptureWord::Literal { origin: capture.static_origin });
         }
         let has_static_slot = operands.len() != captures.len();
         operands.extend(static_runs);
-        origins.extend(static_origins);
-        Ok(SplicedClosureCaptures { operands, origins, has_static_slot })
+        words.extend(static_words);
+        Ok(SplicedClosureCaptures { operands, words, has_static_slot })
     }
 
     /// The capturing worker a lexical closure built off the binder path names
@@ -14444,8 +14552,8 @@ impl<'a> Lowering<'a> {
         let body = self.child_occurrence(static_origin, 0, body)?;
         let SplicedClosureCaptures {
             operands: lowered_captures,
+            words: lowered_words,
             has_static_slot,
-            ..
         } = self.lower_spliced_closure_captures(builder, static_origin, captures, env)?;
 
         // Exhaustive classification, completed before anything is selected.
@@ -14489,6 +14597,8 @@ impl<'a> Lowering<'a> {
                         .into_iter()
                         .map(LoweringOperand::Specialized)
                         .collect(),
+                    // All literal on this branch: no static slot was spliced.
+                    words: lowered_words,
                     params: params.clone(),
                     body: body.static_origin,
                     boundary_environment,
@@ -17984,10 +18094,10 @@ impl<'a> Lowering<'a> {
                     captures,
                     &case_env,
                 )?;
-                for (capture, origin) in spliced.operands.into_iter().zip(spliced.origins) {
+                for (capture, word) in spliced.operands.into_iter().zip(spliced.words) {
                     let carried = self.carry_call_input(
                         builder,
-                        origin,
+                        word.origin(),
                         capture,
                         #[cfg(test)]
                         GeneratedUnitCallInputCaller::StaticMatchCaseCapture,
@@ -18705,8 +18815,12 @@ impl<'a> Lowering<'a> {
                             .map(LoweringOperand::Specialized)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                // A seed capture is a symbol, not a lexical child, so it has
+                // no occurrence of its own; its word names this closure's.
+                let words = vec![SplicedCaptureWord::Literal { origin: static_origin }; lowered_captures.len()];
                 Ok(LoweringOperand::Specialized(Lowered::Closure {
                     captures: lowered_captures,
+                    words,
                     params: params.clone(),
                     body: body.static_origin,
                     boundary_environment: None,
@@ -18738,6 +18852,7 @@ impl<'a> Lowering<'a> {
                     body.static_origin,
                     params,
                     spliced.operands,
+                    spliced.words,
                     worker,
                 )
             }
@@ -18795,6 +18910,7 @@ impl<'a> Lowering<'a> {
         body_origin: StaticOriginId,
         params: &[String],
         captures: Vec<LoweringOperand>,
+        words: Vec<SplicedCaptureWord>,
         worker: Option<ClosureArgumentSpecializationId>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         #[cfg(feature = "px8-ds-test-support")]
@@ -18845,6 +18961,7 @@ impl<'a> Lowering<'a> {
             self.boundary_closure_environment_record(static_origin)?;
         Ok(LoweringOperand::Specialized(Lowered::Closure {
             captures,
+            words,
             params: params.to_vec(),
             body: body_origin,
             boundary_environment,
@@ -19088,10 +19205,10 @@ impl<'a> Lowering<'a> {
                 // The call stays body-keyed: this emission's override table
                 // already maps a capturing worker's body to its worker.
                 let spliced = self.lower_spliced_closure_captures(builder, closure_origin, captures, env)?;
-                for (capture, origin) in spliced.operands.into_iter().zip(spliced.origins) {
+                for (capture, word) in spliced.operands.into_iter().zip(spliced.words) {
                     let carried = self.carry_call_input(
                         builder,
-                        origin,
+                        word.origin(),
                         capture,
                         #[cfg(test)]
                         GeneratedUnitCallInputCaller::SourceLexicalClosureCapture,
@@ -19145,6 +19262,7 @@ impl<'a> Lowering<'a> {
             }
             LoweringOperand::Specialized(Lowered::Closure {
                 captures,
+                words: _,
                 params,
                 body,
                 boundary_environment,
@@ -19295,6 +19413,7 @@ impl<'a> Lowering<'a> {
                 }
                 let Lowered::Closure {
                     captures,
+                    words: _,
                     params,
                     body,
                     boundary_environment,

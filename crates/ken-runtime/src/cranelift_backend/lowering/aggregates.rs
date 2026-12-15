@@ -698,6 +698,22 @@ pub(super) enum SynthesizedArgument {
         coordinate: ContinuationSourceCoordinate,
         value: LoweringOperand,
     },
+    /// The `ordinal`-th word of a boundary closure environment that is a
+    /// static capture's run word, with the run coordinate the emitter's splice
+    /// put there (Architect evt_4arqpm925jchd, 3).
+    ///
+    /// ⛔ Deliberately NOT [`Self::WorkerCaptureOperand`]. A run word has no
+    /// source occurrence, so the occurrence that variant's reconcile compares
+    /// does not exist for it; its identity is the coordinate
+    /// `(argument, word, slot)`, compared against the plan's own run.
+    WorkerRunWord {
+        seat: StaticOriginId,
+        ordinal: u32,
+        argument: u32,
+        word: u32,
+        slot: u32,
+        value: LoweringOperand,
+    },
 }
 
 /// The phase-bearing source that authorized a site-bound projection.
@@ -723,7 +739,9 @@ impl SynthesizedArgument {
             Self::Scalar(value) | Self::Nested(value) | Self::Dynamic(value) => Ok(value),
             Self::SiteOperand { value, .. }
             | Self::HostResponseReferent { value, .. } => Ok(value),
-            Self::WorkerCaptureOperand { .. } | Self::CheckedIhEntryInput { .. } => Err(unsupported(LoweringCause::PlannerInvariant,
+            Self::WorkerCaptureOperand { .. }
+            | Self::CheckedIhEntryInput { .. }
+            | Self::WorkerRunWord { .. } => Err(unsupported(LoweringCause::PlannerInvariant,
                 "CheckedIhCapturedEnvironment",
                 "a checked-IH capture operand reached an ordinary synthesized constructor; \
                  the checked-IH environment emitter must consume its provenance directly",
@@ -738,7 +756,9 @@ impl SynthesizedArgument {
             }
             Self::SiteOperand { value, .. }
             | Self::HostResponseReferent { value, .. } => lowered_value_kind(value),
-            Self::WorkerCaptureOperand { value, .. } | Self::CheckedIhEntryInput { value, .. } => match value {
+            Self::WorkerCaptureOperand { value, .. }
+            | Self::CheckedIhEntryInput { value, .. }
+            | Self::WorkerRunWord { value, .. } => match value {
                 LoweringOperand::Specialized(value) => lowered_value_kind(value),
                 LoweringOperand::Carried(_) => "carried boundary word",
                 LoweringOperand::Residual(_) => "private recursive residual",
@@ -950,6 +970,7 @@ impl<'a> Lowering<'a> {
             match value {
                 Lowered::Closure {
                     captures,
+                    words: _,
                     params,
                     body,
                     boundary_environment: Some(record),
@@ -1007,7 +1028,7 @@ impl<'a> Lowering<'a> {
                                     .iter()
                                     .map(|word| match word {
                                         crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => origin.observation_ordinal(),
-                                        crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => u32::MAX,
+                                        crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun { .. } => u32::MAX,
                                     })
                                     .collect(),
                                 capture_phases: captures
@@ -2210,6 +2231,7 @@ impl<'a> Lowering<'a> {
                 // buy three lines and spend the whole closure property.
                 Lowered::Closure {
                     captures,
+                    words,
                     params,
                     body,
                     boundary_environment: Some(record),
@@ -2228,7 +2250,7 @@ impl<'a> Lowering<'a> {
                             "a represented boundary closure changed after unit-result preflight",
                         ));
                     }
-                    self.emit_boundary_closure_environment(builder, &environment, captures)
+                    self.emit_boundary_closure_environment(builder, &environment, captures, words)
                 }
                 Lowered::Closure {
                     boundary_environment: None,
@@ -4064,7 +4086,7 @@ impl<'a> Lowering<'a> {
                                     .and_then(|environment| {
                                         match environment.capture_words().get(*declared_ordinal as usize)? {
                                             crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => Some(*origin),
-                                            crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                                            crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun { .. } => None,
                                         }
                                     })
                                     .ok_or_else(|| {
@@ -4086,6 +4108,64 @@ impl<'a> Lowering<'a> {
                                 }
                             };
                             *origin == planned
+                        }
+                    }
+                    // ⛔ THE RUN-WORD ARM (Architect evt_4arqpm925jchd, 3). Beside
+                    // the occurrence arm, which is unchanged. The same three
+                    // sources meet: the DECLARED model contributes the
+                    // position, the EMITTER's splice the run coordinate it put
+                    // there, and the PLAN's ruled run the coordinate that
+                    // belongs there. An occurrence word against a run word, or
+                    // the reverse, still falls to the disjoint-forms refusal.
+                    (
+                        SynthesizedAggregateNode::WorkerCaptureOperand(declared_ordinal),
+                        SynthesizedArgument::WorkerRunWord {
+                            seat: bound,
+                            ordinal,
+                            argument,
+                            word,
+                            slot,
+                            ..
+                        },
+                    ) => {
+                        if *bound != seat || ordinal != declared_ordinal {
+                            false
+                        } else {
+                            match path.root_kind() {
+                                SynthesizedAggregateRoot::BoundaryClosureEnvironment => {
+                                    let environment = self
+                                        .static_transition_plan
+                                        .boundary_closure_environment(owner, seat)?
+                                        .ok_or_else(|| {
+                                            unsupported(LoweringCause::PlannerInvariant,
+                                                "BoundaryClosureEnvironment",
+                                                "a boundary closure run word has no planned environment",
+                                            )
+                                        })?;
+                                    matches!(
+                                        environment.capture_words().get(*declared_ordinal as usize),
+                                        Some(crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun {
+                                            argument: planned_argument,
+                                            word: planned_word,
+                                            slot: planned_slot,
+                                            ..
+                                        }) if (planned_argument, planned_word, planned_slot)
+                                            == (argument, word, slot)
+                                    )
+                                }
+                                SynthesizedAggregateRoot::CheckedIhCapturedEnvironment
+                                | SynthesizedAggregateRoot::HostResultError
+                                | SynthesizedAggregateRoot::HostResultOk
+                                | SynthesizedAggregateRoot::UnitBoundaryEnvironment
+                                | SynthesizedAggregateRoot::RecursivePositionResidual
+                                | SynthesizedAggregateRoot::PrimitiveResult
+                                | SynthesizedAggregateRoot::KContextUnitAnswerRet => {
+                                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                                        "BoundaryClosureEnvironment",
+                                        "a static argument run word reached a root with no run-word law",
+                                    ));
+                                }
+                            }
                         }
                     }
                     (
@@ -4333,6 +4413,7 @@ impl<'a> Lowering<'a> {
             builder: &mut FunctionBuilder<'_>,
             environment: &BoundaryClosureEnvironment,
             captures: &[LoweringOperand],
+            words: &[SplicedCaptureWord],
         ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
             let owner = self.defining_emission_owner.ok_or_else(|| {
                 unsupported(LoweringCause::PlannerInvariant,
@@ -4364,6 +4445,7 @@ impl<'a> Lowering<'a> {
             })?;
             if declared.len() != captures.len()
                 || environment.capture_words().len() != captures.len()
+                || words.len() != captures.len()
             {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
                     "BoundaryClosureEnvironment",
@@ -4372,34 +4454,65 @@ impl<'a> Lowering<'a> {
             }
 
             let mut arguments = Vec::with_capacity(captures.len());
-            for (position, (word, value)) in environment
+            // The occurrence each argument transfers a specialized value at.
+            let mut transfer_origins = Vec::with_capacity(captures.len());
+            for (position, ((word, value), spliced)) in environment
                 .capture_words()
                 .iter()
                 .zip(captures.iter().cloned())
+                .zip(words.iter().copied())
                 .enumerate()
             {
-                // A closure-argument worker's run word: native lowering emits
-                // no unit a closure-argument specialization roots yet.
-                let origin = match word {
-                    crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => *origin,
-                    crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => {
-                        return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
-                            "a boundary closure environment holds a closure-argument worker's static argument run word, which native lowering does not assemble",
-                        ));
-                    }
-                };
                 let ordinal = u32::try_from(position).map_err(|_| {
                     unsupported(LoweringCause::Capacity,
                         "BoundaryClosureEnvironment",
                         "a boundary closure capture ordinal exceeds the positional identity space",
                     )
                 })?;
-                arguments.push(SynthesizedArgument::WorkerCaptureOperand {
-                    seat,
-                    ordinal,
-                    origin,
-                    value,
-                });
+                match word {
+                    crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => {
+                        transfer_origins.push(*origin);
+                        arguments.push(SynthesizedArgument::WorkerCaptureOperand {
+                            seat,
+                            ordinal,
+                            origin: *origin,
+                            value,
+                        });
+                    }
+                    // A static capture's run word (Architect evt_4arqpm925jchd,
+                    // 4): the splice must have put the same coordinate here.
+                    crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun {
+                        argument, word, slot, ..
+                    } => {
+                        let SplicedCaptureWord::Run {
+                            argument: spliced_argument,
+                            word: spliced_word,
+                            slot: spliced_slot,
+                            origin,
+                        } = spliced
+                        else {
+                            return Err(unsupported(LoweringCause::PlannerInvariant,
+                                "BoundaryClosureEnvironment",
+                                "a boundary closure run word disagrees with its splice",
+                            ));
+                        };
+                        if (spliced_argument, spliced_word, spliced_slot) != (*argument, *word, *slot) {
+                            return Err(unsupported(LoweringCause::PlannerInvariant,
+                                "BoundaryClosureEnvironment",
+                                "a boundary closure run word disagrees with its splice",
+                            ));
+                        }
+                        transfer_origins.push(origin);
+                        arguments.push(SynthesizedArgument::WorkerRunWord {
+                            seat,
+                            ordinal,
+                            argument: *argument,
+                            word: *word,
+                            slot: *slot,
+                            value,
+                        });
+                    }
+                }
             }
             let path = SynthesizedAggregatePath::root(
                 SynthesizedAggregateRoot::BoundaryClosureEnvironment,
@@ -4415,7 +4528,8 @@ impl<'a> Lowering<'a> {
 
             // The complete environment is screened before its parent exists.
             for argument in &arguments {
-                let SynthesizedArgument::WorkerCaptureOperand { value, .. } = argument else {
+                let (SynthesizedArgument::WorkerCaptureOperand { value, .. }
+                | SynthesizedArgument::WorkerRunWord { value, .. }) = argument else {
                     unreachable!("this emitter constructs only positional capture arguments")
                 };
                 let specialized = match value {
@@ -4444,7 +4558,8 @@ impl<'a> Lowering<'a> {
             // slot. Decode R at this K destination before parent allocation.
             let mut decoded = vec![None; arguments.len()];
             for (position, argument) in arguments.iter().enumerate() {
-                let SynthesizedArgument::WorkerCaptureOperand { value, .. } = argument else {
+                let (SynthesizedArgument::WorkerCaptureOperand { value, .. }
+                | SynthesizedArgument::WorkerRunWord { value, .. }) = argument else {
                     unreachable!("this emitter constructs only positional capture arguments")
                 };
                 if let LoweringOperand::Residual(residual) = value {
@@ -4461,8 +4576,9 @@ impl<'a> Lowering<'a> {
                 class,
                 arguments.len(),
             )?;
-            for (position, argument) in arguments.into_iter().enumerate() {
-                let SynthesizedArgument::WorkerCaptureOperand { origin, value, .. } = argument else {
+            for (position, (argument, origin)) in arguments.into_iter().zip(transfer_origins).enumerate() {
+                let (SynthesizedArgument::WorkerCaptureOperand { value, .. }
+                | SynthesizedArgument::WorkerRunWord { value, .. }) = argument else {
                     unreachable!("this emitter constructs only positional capture arguments")
                 };
                 let child = match value {

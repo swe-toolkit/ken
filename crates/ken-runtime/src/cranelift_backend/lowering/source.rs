@@ -791,6 +791,7 @@ fn mutate_checked_ih_generated_entry_capsule_binding(
             binding = LoweringEnvironmentBinding::Value(LoweringOperand::Specialized(
                 Lowered::Closure {
                     captures: Vec::new(),
+                    words: Vec::new(),
                     params: Vec::new(),
                     body: pending.application_origin,
                     boundary_environment: None,
@@ -5819,6 +5820,7 @@ eliminated_origin: static_origin,
         match callee {
             Lowered::Closure {
                 captures,
+                words: _,
                 params,
                 body,
                 boundary_environment,
@@ -6319,6 +6321,7 @@ recursive_position={:?} returned[{}] still_installed_top={:?}",
                 } else {
                     let Lowered::Closure {
                         captures,
+                        words: _,
                         params,
                         body,
                         boundary_environment,

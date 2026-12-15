@@ -2698,9 +2698,16 @@ impl<'a> Lowering<'a> {
             // Compile-time result identity, resolved before the call. The callee
             // returns only its positional environment word; no code tag crosses
             // in the frame and no runtime lookup selects the body.
+            // Keyed by the callee's own emission owner: a closure-argument
+            // capturing worker returns the environment its own emission
+            // built, with its static runs and its worker.
+            let boundary_callee = match target.frame_owner {
+                Some(PendingVisFrameOwner::Unit(callee)) => Some(callee),
+                _ => None,
+            };
             let boundary_closure = self
                 .static_transition_plan
-                .predeclared_boundary_closure_environment(target.origin)?;
+                .callee_boundary_closure_environment(boundary_callee, target.origin)?;
             let pending_region = self.pending_vis_record_protocol.as_ref()
                 .zip(target.frame_owner)
                 .map(|(protocol, frame)|
@@ -3194,9 +3201,32 @@ impl<'a> Lowering<'a> {
                             .map(LoweringOperand::Carried)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                // The words are the descriptor's: a run word keeps its
+                // coordinate, at the occurrence of the capture it replaces.
+                let words = environment
+                    .capture_words()
+                    .iter()
+                    .map(|word| match word {
+                        crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => {
+                            Ok(SplicedCaptureWord::Literal { origin: *origin })
+                        }
+                        crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun {
+                            argument, word, slot, ..
+                        } => Ok(SplicedCaptureWord::Run {
+                            argument: *argument,
+                            word: *word,
+                            slot: *slot,
+                            origin: self.static_transition_plan.child_static_origin(
+                                environment.seat(),
+                                1 + *slot as usize,
+                            )?,
+                        }),
+                    })
+                    .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
                 return Ok((
                     LoweringOperand::Specialized(Lowered::Closure {
                         captures,
+                        words,
                         params: environment.params().to_vec(),
                         body: environment.body_origin(),
                         boundary_environment: Some(environment.record()),

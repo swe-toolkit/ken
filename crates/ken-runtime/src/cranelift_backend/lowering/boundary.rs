@@ -1440,6 +1440,7 @@ mod tests {
     fn c1_closure(origin: StaticOriginId) -> Lowered {
         Lowered::Closure {
             captures: Vec::new(),
+            words: Vec::new(),
             params: Vec::new(),
             body: origin,
             boundary_environment: None,
