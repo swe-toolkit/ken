@@ -51,3 +51,14 @@ shape, with rows. No kernel or surface change.
 
 - The shape needs a kernel, surface or runtime representation change.
   Return to the Architect.
+
+## Symptom inventory
+
+§1a count 1 (Architect `evt_7p31j6cz1q90`; D0 measurement first, repair
+boundary `omega_erasure.rs` plus `compiler_driver.rs` :2840-2960).
+
+1. native erasure walk (`normalize_runtime_body` → `infer_node` →
+   `reascribe_motives`) exhausts the 256 MiB worker stack on the newly
+   admitted ParameterIrrelevantDependent body — keyed on term depth
+   under the per-node reascription fallback (finite vs unbounded
+   unmeasured).
