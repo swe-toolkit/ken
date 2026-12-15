@@ -274,7 +274,7 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    fn bracket_error(message: &str) -> CraneliftBackendError {
+    pub(super) fn bracket_error(message: &str) -> CraneliftBackendError {
         backend_module(LoweringCause::PlannerInvariant, message.to_string())
     }
 }

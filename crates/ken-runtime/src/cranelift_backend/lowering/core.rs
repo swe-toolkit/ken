@@ -2103,6 +2103,35 @@ impl AmbientBodyAuthority {
     }
 }
 
+/// A planner-declared inline entry into another source body's retained root
+/// (a settled bracket K, an inline drive K) inside the same emitted Function
+/// and record authority. Swaps only the source body owner; release restores it.
+///
+/// CAPACITY step 7b follow-up ruling: the K root stays in the same emitted
+/// Function and under the same record authority, so neither the emission
+/// owner nor the defining unit moves. Only the semantic body owner the
+/// source-iterated raw-owner records compare against changes, and it is the
+/// owner of the planner-named root being entered, never of a read occurrence.
+pub(super) struct SourceBodyEntry {
+    enclosing_body_raw_owner: Option<SourceBodyOwner>,
+}
+
+impl SourceBodyEntry {
+    pub(super) fn enter(
+        compiler: &mut Lowering<'_>,
+        body_root: StaticOriginId,
+    ) -> Result<Self, CraneliftBackendError> {
+        let owner = compiler.static_transition_plan.source_body_owner(body_root)?;
+        let scope = Self { enclosing_body_raw_owner: compiler.body_raw_owner };
+        compiler.body_raw_owner = Some(owner);
+        Ok(scope)
+    }
+
+    pub(super) fn release(self, compiler: &mut Lowering<'_>) {
+        compiler.body_raw_owner = self.enclosing_body_raw_owner;
+    }
+}
+
 /// A marked S's host effect borrows its base owner's records while code stays
 /// in the same emitted Function. Release restores exactly the prior authority.
 ///
@@ -3924,6 +3953,13 @@ impl<'a> Lowering<'a> {
         producer_env: &'b [LoweringEnvironmentBinding],
         eliminators: &[EliminatorFrame<'b>],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        #[cfg(feature = "px8-ds-test-support")]
+        crate::cranelift_backend::lowering::source_body_census::note_arrival(
+            "lower_computational_producer_expr",
+            occurrence.static_origin,
+            self.body_raw_owner,
+            self.static_transition_plan.source_body_owner(occurrence.static_origin).ok(),
+        );
         let mut step = self.lower_computational_producer_expr_once(
             builder,
             occurrence,
@@ -3968,7 +4004,13 @@ impl<'a> Lowering<'a> {
         eliminators: Vec<EliminatorFrame<'b>>,
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
         let k_body = self.retained_body_occurrence(body)?;
-        let answer = RoutedAnswer::direct(self.lower_expr(builder, k_body, env)?);
+        // CAPACITY step 7b follow-up: the settled bracket's K root is another
+        // source body, entered inline. Released before `?` so an error path
+        // restores the enclosing owner too.
+        let entry = SourceBodyEntry::enter(self, body)?;
+        let lowered = self.lower_expr(builder, k_body, env);
+        entry.release(self);
+        let answer = RoutedAnswer::direct(lowered?);
         Ok(ProducerTrampolineStep::Continue(Box::new(
             ProducerTrampolineWork::Value {
                 answer,
@@ -6686,7 +6728,12 @@ impl<'a> Lowering<'a> {
         {
             let k_body = self.retained_body_occurrence(body)?;
             let eliminators = eliminators.to_vec();
-            return self.lower_computational_producer_expr(builder, k_body, &k_env, &eliminators);
+            // CAPACITY step 7b follow-up: `body == route.worker_body_origin`
+            // was checked above, so the planner's route names this K root.
+            let entry = SourceBodyEntry::enter(self, body)?;
+            let lowered = self.lower_computational_producer_expr(builder, k_body, &k_env, &eliminators);
+            entry.release(self);
+            return lowered;
         }
         let k_inputs = k_env.into_iter().map(|binding| match binding {
             LoweringEnvironmentBinding::Value(value) => Ok(value),
@@ -7795,6 +7842,11 @@ impl<'a> Lowering<'a> {
                     };
                     let (body, env) =
                         self.settle_bracket_at_source(builder, &region, &lowered_args)?;
+                    // CAPACITY step 7b follow-up: the K root entered below must
+                    // be the one the planner's row names.
+                    if !region.row().is_some_and(|row| row.k_body_origin() == body) {
+                        return Err(Self::bracket_error("a settled bracket K is not its row's K body"));
+                    }
                     if let Some(value) = self.transfer_bracket_k(builder, &region, body, &env, producer_env)? {
                         let value = self.continue_joined_operand(builder, value, Some(eliminators))?;
                         return Ok(ProducerTrampolineStep::ordinary(value));
@@ -15083,10 +15135,16 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    #[cfg_attr(feature = "px8-ds-test-support", track_caller)]
     pub(super) fn retained_body_occurrence(
         &self,
         static_origin: StaticOriginId,
     ) -> Result<SourceOccurrence<'a>, CraneliftBackendError> {
+        #[cfg(feature = "px8-ds-test-support")]
+        crate::cranelift_backend::lowering::source_body_census::note_root(
+            static_origin,
+            std::panic::Location::caller(),
+        );
         // ⭐ `AC-4`'s behavioural half. This route and
         // `StaticTransitionPlan::source_occurrence` are counted separately, and
         // the claim is that they move **together**: a resolution performed
@@ -18362,11 +18420,18 @@ impl<'a> Lowering<'a> {
                     .collect::<Result<Vec<_>, _>>()?;
                 let (body, k_env) =
                     self.settle_bracket_at_source(builder, &region, &lowered_args)?;
+                // CAPACITY step 7b follow-up: as at the producer construct.
+                if !region.row().is_some_and(|row| row.k_body_origin() == body) {
+                    return Err(Self::bracket_error("a settled bracket K is not its row's K body"));
+                }
                 if let Some(value) = self.transfer_bracket_k(builder, &region, body, &k_env, env)? {
                     return Ok(value);
                 }
                 let k_body = self.retained_body_occurrence(body)?;
-                self.lower_expr(builder, k_body, &k_env)
+                let entry = SourceBodyEntry::enter(self, body)?;
+                let lowered = self.lower_expr(builder, k_body, &k_env);
+                entry.release(self);
+                lowered
             })())),
             BracketSettlementMode::InPlace => ConstructBracketEntry::Done(Box::new(Err(backend_module(
                 LoweringCause::PlannerInvariant,
@@ -18539,6 +18604,13 @@ impl<'a> Lowering<'a> {
         occurrence: SourceOccurrence<'_>,
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        #[cfg(feature = "px8-ds-test-support")]
+        crate::cranelift_backend::lowering::source_body_census::note_arrival(
+            "lower_expr",
+            occurrence.static_origin,
+            self.body_raw_owner,
+            self.static_transition_plan.source_body_owner(occurrence.static_origin).ok(),
+        );
         // Entry 17: a unit-answer Call in a K context's own result walk yields
         // the unit's direct-style answer; the K result seat needs an ITree
         // carrier, so this occurrence is wrapped as `ITree::Ret answer`.
