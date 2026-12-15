@@ -96,6 +96,14 @@ template refuses; plan-free routes do not consume templates.
     pass after the re-key;
   - (ii) with one IH call seed removed, the build refuses
     `checked_computational_ih_call_missing`.
+
+  Rows (i) and (ii) may be `ken-elaborator` unit rows on the checked
+  body (Steward, on `evt_11bfk50tn1j6r`): the twin is not expressible
+  in Ken source on the probed shapes. The handoff names those shapes.
+  Row (i) must still be red at `48c04e1b2` with the ids swapped, and
+  the (iii) mutation must still turn it red. QA runs the
+  two-`host_bind`-arm `finish` panic at the base: if the base does not
+  panic, that is a stop.
 - **AC-5.** Mutations: re-keying the lookup on traversal order turns
   the twin row red, and making `consume_recursive_invocation` (:2168)
   return the owner's first seed instead of the `(owner, node_id)`
