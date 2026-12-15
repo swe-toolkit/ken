@@ -481,7 +481,7 @@ expose `List UInt8`, not `List Octet` (see the
 [primitive registry](../10-kernel/18a-primitive-registry.md)). Their
 inverse facts do not relate individual bits across the two octet types.
 A client reading host `Bytes` relies on the unproved `UInt8`-to-`Octet`
-adapter in §1.1. The reverse adapter is likewise unproved client glue.
+adapter in §1.1. The reverse adapter `to_host` in §1.1 is likewise unproved.
 Frame adds no bridge export, trusted fact, or proof about host bytes.
 
 ### 2.4 Capped unframing
