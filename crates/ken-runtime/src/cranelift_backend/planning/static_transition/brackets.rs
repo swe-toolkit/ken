@@ -408,18 +408,19 @@ impl BracketSettlementControlView {
     }
 
     /// Regions whose return clause is contained in the exact body now lowered,
-    /// as instance `placement` sees them (item 3): placed at it, or inline.
-    /// Two regions placed at one placement for one body refuse.
+    /// as instance `placement` sees them (step-7 item 3, clause projection per
+    /// Architect evt_40nc8pd20mt4h item 2): placed at it, or inline.
     pub(in crate::cranelift_backend) fn clauses_inside_at(
         &self, body: StaticOriginId, placement: Option<ContinuationEmissionOwner>,
     ) -> Result<Vec<&BracketSettlement>, CraneliftBackendError> {
-        let candidates = self.candidates(self.clauses_inside.get(&body))?;
-        let selected = project_bracket_clauses(
-            &candidates.iter().map(|region| (*region, region.row.is_some(), region.k_placement))
-                .collect::<Vec<_>>(),
-            placement,
-        )?;
-        Ok(selected)
+        let candidates = self.candidates(self.clauses_inside.get(&body))?
+            .into_iter()
+            .map(|region| Ok((region,
+                region.clause_origin().ok_or_else(||
+                    planner_error("a region filed under clauses_inside has no return clause"))?,
+                region.row.is_some(), region.k_placement)))
+            .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+        project_bracket_clauses(&candidates, placement)
     }
 
     /// The settlement region instance `placement` lowers at `origin` (item 3).
@@ -484,18 +485,33 @@ pub(super) fn project_bracket_settlement<T: Copy>(
 }
 
 /// The per-instance `clauses_inside` projection: every region placed at
-/// `placement` or inline; two placed at one placement for one body refuse.
-pub(super) fn project_bracket_clauses<T: Copy>(
-    candidates: &[(T, bool, Option<ContinuationEmissionOwner>)],
+/// `placement` or inline. Distinct return clauses in one body are lawful;
+/// one return clause seen twice at one placement, or one return clause
+/// with both an inline and a placed region, refuses.
+pub(super) fn project_bracket_clauses<T: Copy, K: Copy + Ord>(
+    candidates: &[(T, K, bool, Option<ContinuationEmissionOwner>)],
     placement: Option<ContinuationEmissionOwner>,
 ) -> Result<Vec<T>, CraneliftBackendError> {
-    let selected = candidates.iter()
-        .filter(|(_, row_some, k_placement)| bracket_region_selected(*row_some, *k_placement, placement))
-        .collect::<Vec<_>>();
-    if selected.iter().filter(|(_, row_some, _)| *row_some).count() >= 2 {
-        return Err(planner_error("two bracket regions share one body and placement"));
+    let mut kinds: BTreeMap<K, (bool, bool)> = BTreeMap::new();
+    for &(_, clause, row_some, _) in candidates {
+        let entry = kinds.entry(clause).or_default();
+        if row_some { entry.1 = true } else { entry.0 = true }
     }
-    Ok(selected.into_iter().map(|candidate| candidate.0).collect())
+    if kinds.values().any(|&(inline, placed)| inline && placed) {
+        return Err(planner_error(
+            "an inline bracket region shares its return clause with a placed region"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut selected = Vec::new();
+    for &(region, clause, row_some, k_placement) in candidates {
+        if !bracket_region_selected(row_some, k_placement, placement) { continue; }
+        if !seen.insert(clause) {
+            return Err(planner_error(
+                "two bracket regions of one return clause are visible at one placement"));
+        }
+        selected.push(region);
+    }
+    Ok(selected)
 }
 
 #[derive(Clone, Debug)]
@@ -1303,15 +1319,35 @@ mod tests {
         let candidates = [("a", true, placement(2)), ("b", true, placement(2))];
         let error = project_bracket_settlement(&candidates, placement(2)).unwrap_err();
         assert!(error.to_string().contains("two bracket regions share origin and placement"), "{error}");
-        let clauses = project_bracket_clauses(&candidates, placement(2)).unwrap_err();
-        assert!(clauses.to_string().contains("share one body and placement"), "{clauses}");
     }
 
     #[test]
     fn bracket_clause_projection_keeps_placed_at_placement_and_inline() {
-        let candidates = [("p2", true, placement(2)), ("p3", true, placement(3)), ("inline", false, None)];
+        let candidates = [("p2", 10, true, placement(2)), ("p3", 10, true, placement(3)), ("inline", 11, false, None)];
         assert_eq!(project_bracket_clauses(&candidates, placement(2)).unwrap(), vec!["p2", "inline"]);
         assert_eq!(project_bracket_clauses(&candidates, placement(4)).unwrap(), vec!["inline"]);
+    }
+
+    #[test]
+    fn bracket_clause_projection_returns_distinct_clauses_placed_at_one_placement() {
+        let candidates = [("a", 10, true, placement(2)), ("b", 11, true, placement(2))];
+        assert_eq!(project_bracket_clauses(&candidates, placement(2)).unwrap(), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn bracket_clause_projection_refuses_one_clause_placed_twice_at_one_placement() {
+        let candidates = [("a", 10, true, placement(2)), ("b", 10, true, placement(2))];
+        let error = project_bracket_clauses(&candidates, placement(2)).unwrap_err();
+        assert!(error.to_string().contains("two bracket regions of one return clause"), "{error}");
+    }
+
+    #[test]
+    fn bracket_clause_projection_refuses_an_inline_and_placed_region_of_one_clause() {
+        let candidates = [("inline", 10, false, None), ("p2", 10, true, placement(2))];
+        for p in [placement(2), placement(3), None] {
+            let error = project_bracket_clauses(&candidates, p).unwrap_err();
+            assert!(error.to_string().contains("shares its return clause with a placed region"), "{error}");
+        }
     }
 
     fn template(settlement: u32) -> BracketStaticRegion {
