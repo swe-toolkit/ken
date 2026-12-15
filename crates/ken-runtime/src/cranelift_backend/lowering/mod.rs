@@ -8326,6 +8326,23 @@ fn record_native_function_entity_check(func: &Function, seam: &str) {
     .expect("append native function entity check log");
 }
 
+/// Test support: one line per outlined residual-decode request or decline
+/// (arm C, AC-2a), appended to `KEN_TEST_RESIDUAL_DECODE_HELPER_LOG`.
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub(in crate::cranelift_backend) fn record_residual_decode_helper(line: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+
+    let Some(path) = std::env::var_os("KEN_TEST_RESIDUAL_DECODE_HELPER_LOG") else {
+        return;
+    };
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .expect("open residual decode helper log");
+    writeln!(log, "{line}").expect("append residual decode helper log");
+}
+
 #[cfg(any(test, feature = "px8-ds-test-support"))]
 fn record_native_function_entity_size(func: &Function) {
     use std::io::Write;

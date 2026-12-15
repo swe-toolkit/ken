@@ -7160,7 +7160,30 @@ pub(in crate::cranelift_backend) struct TransferHelperState {
 struct TransferHelperCaller {
     function: UserFuncName,
     index: BTreeMap<(ContinuationEmissionOwner, PredeclaredFunctionId, StaticOriginId, String), usize>,
+    /// Residual-decode helpers, keyed on the static identity of one bound
+    /// decode: the defining emission owner, the bound context and the
+    /// residual's issued slot. No SSA value or word content enters the key.
+    decode_index: Vec<(ResidualDecodeHelperKey, usize)>,
     pending: Vec<PendingTransferHelper>,
+}
+
+/// The static key of one outlined residual decode (Architect
+/// evt_5rhk2hg7skec7, arm C).
+type ResidualDecodeHelperKey =
+    (ContinuationEmissionOwner, ContinuationContextId, super::residual::RecursiveCarrierSlotKey);
+
+/// What a helper's body emits.
+enum TransferHelperBody {
+    /// A run-time-selected transfer template, rebuilt on the leaf parameters.
+    Template(Lowered),
+    /// The bound residual decode of `call_declared_context`: the variant
+    /// assertion, the forwarded child's validation, and the worker and
+    /// context capture reads, written to the caller's stack slot in that
+    /// order.
+    ResidualDecode {
+        slot: super::residual::RecursiveCarrierSlotKey,
+        disposition: RecursiveResidualDisposition,
+    },
 }
 
 /// One helper requested by the caller being lowered. Its body is emitted
@@ -7173,7 +7196,14 @@ pub(in crate::cranelift_backend) struct PendingTransferHelper {
     pub(in crate::cranelift_backend) placeholder: u32,
     name: cranelift_codegen::ir::UserExternalNameRef,
     callee: FuncRef,
-    template: Lowered,
+    body: TransferHelperBody,
+}
+
+impl PendingTransferHelper {
+    /// True for a transfer-template helper, false for a residual decode.
+    pub(in crate::cranelift_backend) fn is_transfer_template(&self) -> bool {
+        matches!(self.body, TransferHelperBody::Template(_))
+    }
 }
 
 /// True iff the template holds a run-time selection anywhere.
@@ -7471,6 +7501,7 @@ impl<'a> Lowering<'a> {
             self.transfer_helpers.caller = Some(TransferHelperCaller {
                 function,
                 index: BTreeMap::new(),
+                decode_index: Vec::new(),
                 pending: Vec::new(),
             });
         }
@@ -7571,7 +7602,7 @@ impl<'a> Lowering<'a> {
                         placeholder,
                         name,
                         callee,
-                        template: value.clone(),
+                        body: TransferHelperBody::Template(value.clone()),
                     });
                     caller.index.insert(key, caller.pending.len() - 1);
                     callee
@@ -7666,9 +7697,17 @@ impl<'a> Lowering<'a> {
             self.function_local.native_int_arena = Some(native_int_arena);
             self.function_local.boundary_arena = Some(boundary_arena);
             self.function_local.services_pointer = Some(services);
+            let template = match &helper.body {
+                TransferHelperBody::Template(template) => template,
+                TransferHelperBody::ResidualDecode { slot, disposition } => {
+                    return self.emit_residual_decode_helper_tail(
+                        builder, out, parameters[2], *slot, disposition,
+                    );
+                }
+            };
             let mut leaves = parameters[2..].iter().copied();
             let mut tags = Vec::new();
-            let template = rebuild_transfer_template(&helper.template, &mut leaves, &mut tags)?;
+            let template = rebuild_transfer_template(template, &mut leaves, &mut tags)?;
             if leaves.next().is_some() {
                 return Err(backend_module(LoweringCause::PlannerInvariant,
                     "a transfer helper has more leaf parameters than its template".to_string()));
@@ -7684,5 +7723,178 @@ impl<'a> Lowering<'a> {
             let zero = builder.ins().iconst(types::I64, 0);
             builder.ins().return_(&[zero]);
             Ok(())
+        }
+
+        /// The residual-decode helper's body after the services prologue:
+        /// the unchanged decode over the residual parameter, every word stored
+        /// to the out slot in worker-then-context order, then status 0. Every
+        /// `require_i64` failure inside returns -1, as it does inline.
+        fn emit_residual_decode_helper_tail(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            out: cranelift_codegen::ir::Value,
+            word: cranelift_codegen::ir::Value,
+            slot: super::residual::RecursiveCarrierSlotKey,
+            disposition: &RecursiveResidualDisposition,
+        ) -> Result<(), CraneliftBackendError> {
+            let residual = super::residual::CarriedResidualWord::issue(word, slot);
+            self.transfer_helpers.emitting_helper = true;
+            let decoded = self.decode_recursive_residual(builder, residual, disposition);
+            self.transfer_helpers.emitting_helper = false;
+            let (_forwarded, worker, context) = decoded?;
+            for (index, operand) in worker.iter().chain(context.iter()).enumerate() {
+                let LoweringOperand::Carried(carried) = operand else {
+                    return Err(backend_module(LoweringCause::PlannerInvariant,
+                        "a residual decode produced a capture that is not a carried word".to_string()));
+                };
+                let offset = i32::try_from(index * 8).map_err(|_| backend_module(
+                    LoweringCause::Capacity,
+                    "a residual decode helper's capture run exceeds its slot".to_string(),
+                ))?;
+                builder.ins().store(MemFlags::trusted(), carried.word, out, offset);
+            }
+            let zero = builder.ins().iconst(types::I64, 0);
+            builder.ins().return_(&[zero]);
+            Ok(())
+        }
+
+        /// Arm C (Architect evt_5rhk2hg7skec7): the bound residual decode of
+        /// `call_declared_context`, emitted as one call to a per-(owner,
+        /// context, slot) helper. `None` keeps the decode inline; every such
+        /// decline is logged under test support, by the AGG gate that fired.
+        pub(super) fn emit_outlined_residual_decode(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            residual: super::residual::CarriedResidualWord,
+            disposition: &RecursiveResidualDisposition,
+            context: ContinuationContextId,
+        ) -> Result<Option<(Vec<LoweringOperand>, Vec<LoweringOperand>)>, CraneliftBackendError> {
+            let decline = |this: &Self, builder: &FunctionBuilder<'_>, gate: &str| {
+                #[cfg(any(test, feature = "px8-ds-test-support"))]
+                record_residual_decode_helper(format_args!(
+                    "decline gate={gate} function={} owner={:?} context={context:?} slot={:?}",
+                    builder.func.name, this.defining_emission_owner, residual.slot(),
+                ));
+                #[cfg(not(any(test, feature = "px8-ds-test-support")))]
+                let _ = (this, builder, gate);
+            };
+            if self.transfer_helpers.emitting_helper {
+                decline(self, builder, "emitting_helper");
+                return Ok(None);
+            }
+            let Some(caller) = self.transfer_helpers.caller.as_ref() else {
+                decline(self, builder, "caller");
+                return Ok(None);
+            };
+            if builder.func.name != caller.function {
+                decline(self, builder, "name");
+                return Ok(None);
+            }
+            let Some(services) = self.function_local.services_pointer else {
+                decline(self, builder, "services");
+                return Ok(None);
+            };
+            let (Some(owner), Some(unit)) = (self.defining_emission_owner, self.defining_unit) else {
+                decline(self, builder, "owner/unit");
+                return Ok(None);
+            };
+            let worker_count = disposition.worker_captures as usize;
+            let context_count = disposition.context_captures as usize;
+            let words = worker_count + context_count;
+            let bytes = u32::try_from(words.max(1) * 8).map_err(|_| backend_module(
+                LoweringCause::Capacity,
+                "a residual decode helper's capture run exceeds its slot".to_string(),
+            ))?;
+            let pointer = builder.func.dfg.value_type(services);
+            let key: ResidualDecodeHelperKey = (owner, context, residual.slot());
+            let state = &mut self.transfer_helpers;
+            let caller = state.caller.as_mut().expect("checked above");
+            let existing = caller
+                .decode_index
+                .iter()
+                .find(|(candidate, _)| *candidate == key)
+                .map(|(_, index)| *index);
+            #[cfg(any(test, feature = "px8-ds-test-support"))]
+            record_residual_decode_helper(format_args!(
+                "key function={} owner={owner:?} context={context:?} slot={:?} words={words} reuse={} residual={:?}",
+                builder.func.name, residual.slot(), existing.is_some(), residual.word(),
+            ));
+            let callee = match existing {
+                Some(index) => caller.pending[index].callee,
+                None => {
+                    let mut signature =
+                        cranelift_codegen::ir::Signature::new(builder.func.signature.call_conv);
+                    signature.params.push(AbiParam::new(pointer));
+                    signature.params.push(AbiParam::new(pointer));
+                    signature.params.push(AbiParam::new(types::I64));
+                    signature.returns.push(AbiParam::new(types::I64));
+                    let placeholder = state.next_placeholder;
+                    state.next_placeholder += 1;
+                    let name = builder.func.declare_imported_user_function(
+                        cranelift_codegen::ir::UserExternalName {
+                            namespace: TRANSFER_HELPER_PLACEHOLDER_NAMESPACE,
+                            index: placeholder,
+                        },
+                    );
+                    let sig_ref = builder.func.import_signature(signature.clone());
+                    let callee = builder.func.import_function(cranelift_codegen::ir::ExtFuncData {
+                        name: cranelift_codegen::ir::ExternalName::User(name),
+                        signature: sig_ref,
+                        colocated: true,
+                    });
+                    caller.pending.push(PendingTransferHelper {
+                        seat: disposition.parent,
+                        owner,
+                        unit,
+                        signature,
+                        placeholder,
+                        name,
+                        callee,
+                        body: TransferHelperBody::ResidualDecode {
+                            slot: residual.slot(),
+                            disposition: disposition.clone(),
+                        },
+                    });
+                    caller.decode_index.push((key, caller.pending.len() - 1));
+                    callee
+                }
+            };
+            let slot = builder.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                bytes,
+                3,
+            ));
+            let out = builder.ins().stack_addr(pointer, slot, 0);
+            let call = builder.ins().call(callee, &[services, out, residual.word()]);
+            let status = builder.inst_results(call)[0];
+            // The same guard shape the transfer helper's call site uses, so
+            // the finished-Result proof certifies it as a nonzero terminal.
+            let failed_status = builder.ins().icmp_imm(
+                cranelift_codegen::ir::condcodes::IntCC::NotEqual,
+                status,
+                0,
+            );
+            let done = builder.create_block();
+            let failed = builder.create_block();
+            builder.ins().brif(failed_status, failed, &[], done, &[]);
+            builder.switch_to_block(failed);
+            // The helper returns -1 exactly where the inline decode would
+            // have returned -1 from this function, so this function returns
+            // the status it got.
+            builder.ins().return_(&[status]);
+            self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
+            builder.switch_to_block(done);
+            let mut load = |index: usize| -> Result<LoweringOperand, CraneliftBackendError> {
+                let offset = i32::try_from(index * 8).map_err(|_| backend_module(
+                    LoweringCause::Capacity,
+                    "a residual decode helper's capture run exceeds its slot".to_string(),
+                ))?;
+                Ok(LoweringOperand::Carried(CarriedBoundaryWord {
+                    word: builder.ins().stack_load(types::I64, slot, offset),
+                }))
+            };
+            let worker = (0..worker_count).map(&mut load).collect::<Result<Vec<_>, _>>()?;
+            let context_words = (worker_count..words).map(&mut load).collect::<Result<Vec<_>, _>>()?;
+            Ok(Some((worker, context_words)))
         }
 }

@@ -11879,7 +11879,9 @@ fn define_transfer_helper_bodies<M: Module>(
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
         #[cfg(feature = "px8-ds-test-support")]
-        record_transfer_helper_definition(helper.seat, &func);
+        if helper.is_transfer_template() {
+            record_transfer_helper_definition(helper.seat, &func);
+        }
         let mut ctx = module.make_context();
         std::mem::swap(&mut ctx.func, &mut func);
         #[cfg(any(test, feature = "px8-ds-test-support"))]
