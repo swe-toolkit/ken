@@ -58,18 +58,63 @@ enum AdmittedCaptureField {
 
 /// Whether two admitted field identities name the same field. The two variants
 /// are separate index spaces, so an occurrence never collides with a run word.
-/// Within run words both the coordinate pair and the slot must be unique,
-/// because the coordinate law makes the slot a function of (argument, word).
+/// A run word is named by its coordinate pair (argument, word). Its slot is the
+/// source capture of the argument's binding (`slot: argument.position` in
+/// `closure_capture_slots`), shared by every word of the run, so it is not part
+/// of the identity; the argument/slot law is checked separately by
+/// [`validate_run_argument_slot_law`].
 fn admitted_fields_collide(a: &AdmittedCaptureField, b: &AdmittedCaptureField) -> bool {
     use AdmittedCaptureField::{Occurrence, StaticArgumentRun};
     match (a, b) {
         (Occurrence(x), Occurrence(y)) => x == y,
         (
-            StaticArgumentRun { argument: a1, word: w1, slot: s1 },
-            StaticArgumentRun { argument: a2, word: w2, slot: s2 },
-        ) => (a1, w1) == (a2, w2) || s1 == s2,
+            StaticArgumentRun { argument: a1, word: w1, .. },
+            StaticArgumentRun { argument: a2, word: w2, .. },
+        ) => (a1, w1) == (a2, w2),
         _ => false,
     }
+}
+
+/// The argument/slot law over one admitted capture list. Among run words the
+/// slot is a function of the argument (every word of one argument's run reads
+/// the same binding) and the argument is a function of the slot (two arguments
+/// never read one binding). A break in either direction means one field is read
+/// from two source captures or two fields from one, so the mapping is refused.
+fn validate_run_argument_slot_law(
+    capture_sources: &[(u32, AdmittedCaptureField)],
+) -> Result<(), CraneliftBackendError> {
+    let mut slot_of: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut argument_of: BTreeMap<u32, u32> = BTreeMap::new();
+    for (ordinal, source) in capture_sources {
+        let AdmittedCaptureField::StaticArgumentRun { argument, slot, .. } = *source else {
+            continue;
+        };
+        if let Some(previous) = slot_of.insert(argument, slot) {
+            if previous != slot {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    format!(
+                        "checked-IH captured environment: capture {ordinal} places static \
+                     argument {argument} at slot {slot}, but an earlier word of that argument \
+                     is at slot {previous}, so the argument/slot law is broken",
+                    ),
+                ));
+            }
+        }
+        if let Some(previous) = argument_of.insert(slot, argument) {
+            if previous != argument {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    format!(
+                        "checked-IH captured environment: capture {ordinal} places static \
+                     argument {argument} at slot {slot}, which static argument {previous} \
+                     already reads, so the argument/slot law is broken",
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// **`RT-CHECKED-IH-CAPTURED-ENV-SCHEMA` tier 1 -- admit one capture's field
@@ -242,7 +287,7 @@ fn validate_captured_environment_bijection(
         seen_ordinals.push(*ordinal);
         seen_sources.push(*source);
     }
-    Ok(())
+    validate_run_argument_slot_law(capture_sources)
 }
 
 /// **`RT-FNSPLIT-B2F` `AC-2` — what the compiled module ACTUALLY contains.**
@@ -12834,6 +12879,94 @@ mod captured_environment_bijection {
             "the admitted occurrence must be the plan's own, never derived from the ordinal"
         );
     }
+
+    fn run_word(argument: u32, word: u32, slot: u32) -> AdmittedCaptureField {
+        AdmittedCaptureField::StaticArgumentRun { argument, word, slot }
+    }
+
+    /// u-run. Durable invariant: a static argument's run is admitted as one
+    /// field per word, every word at the argument's one slot.
+    ///
+    /// MEASURED: the validator's verdict on argument 0, words 0, 1 and 2, all
+    /// at slot 2, which is the run the selected_pending row issues. CLAIMED: a
+    /// run word's identity is `(argument, word)`, and sharing the argument's
+    /// slot is lawful. THE GAP: this is the validator alone; that the plan
+    /// issues this shape is measured on the row, not here.
+    #[test]
+    fn a_static_argument_run_sharing_its_slot_is_admitted() {
+        let run = vec![(0, run_word(0, 0, 2)), (1, run_word(0, 1, 2)), (2, run_word(0, 2, 2))];
+        validate_captured_environment_bijection(&run, 3)
+            .expect("the words of one static argument's run share its slot lawfully");
+    }
+
+    /// u-coord. Durable invariant: two captures naming one run word are refused
+    /// as a non-injective mapping.
+    ///
+    /// MEASURED: the verdict on two captures with the same `(argument, word)`
+    /// at different slots. CLAIMED: the coordinate pair is the run word's
+    /// identity, so it may be claimed once. THE GAP: the slots also break the
+    /// argument/slot law; the row discriminates the identity check because
+    /// injectivity is checked first and its message is asserted.
+    #[test]
+    fn two_captures_naming_one_run_word_are_refused() {
+        let run = vec![(0, run_word(0, 1, 2)), (1, run_word(0, 1, 5))];
+        let refusal = validate_captured_environment_bijection(&run, 2)
+            .expect_err("one run word may not serve two captures");
+        assert!(
+            format!("{refusal:?}").contains("not injective"),
+            "the refusal must name the injectivity failure: {refusal:?}"
+        );
+    }
+
+    /// u-slot-shared. Durable invariant: two static arguments never read one
+    /// binding.
+    ///
+    /// MEASURED: the verdict on arguments 0 and 1, word 0 each, both at slot
+    /// 2. CLAIMED: the argument is a function of the slot. THE GAP: the
+    /// planner builds slots as `argument.position`; this row checks the
+    /// validator refuses a list that breaks that law, not that the planner
+    /// cannot produce one.
+    #[test]
+    fn two_static_arguments_at_one_slot_are_refused() {
+        let run = vec![(0, run_word(0, 0, 2)), (1, run_word(1, 0, 2))];
+        let refusal = validate_captured_environment_bijection(&run, 2)
+            .expect_err("two static arguments may not read one binding");
+        let text = format!("{refusal:?}");
+        assert!(
+            text.contains("argument/slot law") && text.contains("already reads"),
+            "the refusal must name the slot already read by another argument: {text}"
+        );
+    }
+
+    /// u-slot-split. Durable invariant: one static argument reads one binding.
+    ///
+    /// MEASURED: the verdict on argument 0, word 0 at slot 2 and word 1 at
+    /// slot 3. CLAIMED: the slot is a function of the argument. THE GAP: as for
+    /// the shared-slot row, this is the validator's law, not the planner's.
+    #[test]
+    fn one_static_argument_at_two_slots_is_refused() {
+        let run = vec![(0, run_word(0, 0, 2)), (1, run_word(0, 1, 3))];
+        let refusal = validate_captured_environment_bijection(&run, 2)
+            .expect_err("one static argument may not read two bindings");
+        let text = format!("{refusal:?}");
+        assert!(
+            text.contains("argument/slot law") && text.contains("an earlier word of that argument"),
+            "the refusal must name the argument's earlier slot: {text}"
+        );
+    }
+
+    /// u-mixed. Durable invariant: an occurrence and a run word are separate
+    /// index spaces.
+    ///
+    /// MEASURED: the verdict on occurrence 3 and a run word at slot 3.
+    /// CLAIMED: equal raw numbers in the two variants never collide. THE GAP:
+    /// none beyond the validator's scope.
+    #[test]
+    fn an_occurrence_and_a_run_word_with_equal_numbers_do_not_collide() {
+        let run = vec![(0, AdmittedCaptureField::Occurrence(origin(3))), (1, run_word(0, 0, 3))];
+        validate_captured_environment_bijection(&run, 2)
+            .expect("an occurrence and a run word are separate index spaces");
+    }
 }
 
 #[cfg(test)]
@@ -12903,6 +13036,37 @@ mod admitted_matches_role_sequence {
     fn a_short_admitted_run_is_refused_against_the_roles() {
         validate_admitted_matches_role_sequence(&roles(), &admitted()[..1])
             .expect_err("fewer admitted captures than the envelope issues");
+    }
+
+    /// u-perm. Durable invariant: the admitted run words are the planner's,
+    /// field for field, in order.
+    ///
+    /// MEASURED: the role-sequence verdict when the `word` fields of two run
+    /// captures are swapped between the admitted run and the envelope.
+    /// CLAIMED: the pairwise check compares the whole run-word field, so a
+    /// permutation that keeps the list a bijection is still refused. THE GAP:
+    /// at the production call site both sides come from one function and agree
+    /// by construction, so only this permuted input exercises the check.
+    #[test]
+    fn a_run_word_permutation_is_refused() {
+        let role = |ordinal: u32, word: u32| ContinuationOrdinaryEnvelopeRole::WorkerCapture {
+            ordinal,
+            owner: PredeclaredFunctionId::for_test(1),
+            closure_origin: origin(900),
+            source: ContinuationWorkerCaptureSource::StaticArgumentRun { argument: 0, word, slot: 2 },
+            lifetime: PlannedReferentLifetime::ActivationOwned,
+        };
+        let roles = vec![role(0, 0), role(1, 1)];
+        let run_word = |word: u32| AdmittedCaptureField::StaticArgumentRun { argument: 0, word, slot: 2 };
+        let permuted = vec![(0, run_word(1)), (1, run_word(0))];
+        validate_captured_environment_bijection(&permuted, 2)
+            .expect("the permuted run still satisfies the weaker bijection predicate");
+        let refusal = validate_admitted_matches_role_sequence(&roles, &permuted)
+            .expect_err("a run-word permutation is not the planner-issued association");
+        assert!(
+            format!("{refusal:?}").contains("not the planner-issued one"),
+            "the refusal must name the association: {refusal:?}"
+        );
     }
 
     #[test]
