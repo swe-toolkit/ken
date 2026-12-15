@@ -1,13 +1,13 @@
 ---
 id: RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT
-title: "Past the template ledger, supervisor and line_service refuse because a pending checked recursive-invocation marker is consumed by a different callee. Consume it at the call it belongs to, then pass close"
-status: ready
+title: "Past the template ledger, supervisor and line_service refuse because a pending checked recursive-invocation marker is consumed by a different callee. Consume it at the call it belongs to"
+status: merged
 owner: runtime
 size: M
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER]
-blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
+blocks: [RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES]
 github: null
 origin: "Architect ruling evt_75y0h9et0thff on RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER cb319bc1c (implementer evidence evt_t0hxsn35ad3s, thr_5nf05b1bv7cyb). Own hard-stop chain, starting at 0. Steward-framed, 2026-12-14."
 ---
@@ -16,8 +16,8 @@ origin: "Architect ruling evt_75y0h9et0thff on RT-NATIVE-SUPERSEDED-BODY-TEMPLAT
 
 ## Objective
 
-supervisor and line_service get past the transplant refusal and pass
-`close` with every planned context key consumed.
+supervisor and line_service get past the transplant refusal. Each
+then stops at the next wall, a missing native conversion primitive.
 
 ## Settled inputs (LEDGER candidate `cb319bc1c`)
 
@@ -42,31 +42,48 @@ For both instances, measure what sits between pending the template
 call earlier in the same body? Report the answer per instance. The two
 answers lead to different designs.
 
-## Acceptance
+## D1 (before AC-1; AC-0 ruling evt_76enpz9bcrwwg)
 
-- **AC-0 (Architect).** Rule the design on the measured D0.
-- **AC-1.** The transplant refusal is gone on both rows, by the ruled
-  design.
-- **AC-2 (carried verbatim from LEDGER, Architect evt_75y0h9et0thff
-  item 4).**
-  - **AC-2b:** with close moved back to the old seat in
-    `define_unit_bodies`, supervisor reports "9 planned templates
-    absent".
-  - **AC-2c:** with both record sites keyed on
-    `GraftedSpineFunctionScope::Predeclared(defining_unit)`, supervisor
-    fails with "recursive invocation occurrence marker was consumed
-    twice" at the second context.
-  - **AC-2d:** `D5CloseoutMutation::SuppressLedgerEntry` on one
-    context's call makes `close` report a planned key absent.
-  - **Plus:** supervisor reaches `close` and passes it with 9 context
-    keys `(ContinuationContext(2..10), 24)` consumed, and line_service
-    with 22.
+The ruled design keys the pending marker on the `DeclarationRef`
+occurrence of its own call. Instrumentation only: for each instance, log
+`reference` at marker entry and at every consume call reached while the
+marker is pending. The nested `list_append`/`mul` calls must show a
+different reference, and the marked `run_actions`/`serve_loop` call the
+same one. Stop if a nested call matches, or the marked call never does.
+
+## Acceptance (narrowed by Architect evt_7aswf07awsc3v on the D1 stop)
+
+- **AC-0 (Architect).** Ruled: `evt_76enpz9bcrwwg`, on D0 at
+  `1e8b60bd6`. Edits as stated there.
+- **D1.** Discharged by the instrumented run: 16 of 16 owners match,
+  0 of 38 nested calls do.
+- **AC-1.** The transplant refusal is gone on both rows. Each row's
+  first refusal is now the measured N0001 `PrimitiveCall: primitive
+  int_to_uint16_raw is not in the supported native set`.
+- **AC-2e.** Delete the `pending.reference != reference` early return:
+  both rows return to the exact N0003 "recursive invocation marker was
+  transplanted to another callee" refusal.
+- **AC-2f.** Record `reference: call_origin` instead of the callee
+  child: both rows refuse with "recursive invocation marker was not
+  consumed by its call".
+- **Measure before re-pinning.** Report whether the N0001 is raised
+  inside `define_unit_bodies` or after it, with the frame.
+- **Re-pin.** Move the transplant-text pins at
+  `cat_linux_abi_exit_supervisor.rs:397`,
+  `cat_linux_abi_exit_network_service.rs:452` and
+  `cat_rt_native_closure_argument_plan_ownership.rs:401` to the
+  measured N0001 text, renaming `checked_marker_transplant_refusal` to
+  say what it now pins.
 - **AC-3.** CI is green.
+
+LEDGER's AC-2b/2c/2d and the close pass move verbatim to
+`RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES`, or to whichever WP first
+reaches `close` after it.
 
 ## Stop conditions
 
-- Another wall sits between the transplant fix and `close` on
-  supervisor or line_service. Stop and report it. AC-2 is not dropped.
+- The first refusal after the fix is anything other than the measured
+  N0001 on either row.
 - A kernel, surface, catalog or example change is needed.
 - The fix weakens the transplant check for a marker that really does
   reach another callee.

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-NAT-RECURSION-LEAF-FAMILY-EMISSION
 title: "A Nat-recursive proc that performs a Clock or Entropy operation inside a let checks and runs, but native-build fails with N0003 PlannerInvariant (a planned source join neither emitted nor statically unselected). Before HOSTIO-COPRODUCT it was a typed E0079 refusal. Make the Clock and Entropy rows build with exec equal to run"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1
