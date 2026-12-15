@@ -1,0 +1,366 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readRange)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+import Data.Collections.Derived (map, reverse)
+
+import Protocol.Encoding.Crc32 (Crc32, crc32_final, crc32_init, crc32_update, crc32_value)
+
+import Protocol.Encoding.Varint (MkOctet, Octet)
+
+-- cksum -a crc32b FILE... prints `CRC SIZE FILE` for each operand, in order:
+-- the decimal CRC-32 of the file's bytes, its size in bytes, and its name.
+-- readRange reads the file one buffer at a time; each chunk is fed to
+-- crc32_update from the register the chunk before left, and crc32_final is
+-- applied once, after the last chunk.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match invocation False (Nil Bytes) argv {
+            Usage ↦ complain (t "usage: cksum -a crc32b FILE...") (ExitCode.Failure 2);
+            Run paths ↦ cksum_each cap False paths
+          }
+      }
+  }
+
+data Invocation = Usage | Run (List Bytes)
+
+-- An -a option, with its value attached or in the next argument.
+data Argument = Operand | Attached Bytes | Detached | Unsupported
+
+-- Options and operands may be interleaved; the operands are collected, newest
+-- first, in `files`. `chosen` records that -a crc32b was given. Any other
+-- option or algorithm ends the scan as Usage, and at least one operand is
+-- required.
+fn invocation (chosen : Bool) (files : List Bytes) (argv : List Bytes) : Invocation =
+  match argv {
+    Nil ↦
+      match chosen {
+        False ↦ Usage;
+        True ↦
+          match files {
+            Nil ↦ Usage;
+            Cons _ _ ↦ Run (reverse Bytes files)
+          }
+      };
+    Cons first rest ↦
+      match argument first {
+        Operand ↦ invocation chosen (Cons Bytes first files) rest;
+        Unsupported ↦ Usage;
+        Attached value ↦
+          match is_crc32b value {
+            False ↦ Usage;
+            True ↦ invocation True files rest
+          };
+        Detached ↦
+          match rest {
+            Nil ↦ Usage;
+            Cons value more ↦
+              match is_crc32b value {
+                False ↦ Usage;
+                True ↦ invocation True files more
+              }
+          }
+      }
+  }
+
+-- A dash followed by `a` is the algorithm option; any other argument that
+-- starts with a dash, a lone dash included, is unsupported.
+fn argument (raw : Bytes) : Argument =
+  match bytes_to_list raw {
+    Nil ↦ Operand;
+    Cons dash rest ↦
+      match eq_int (uint8_to_int dash) (45 : Int) {
+        False ↦ Operand;
+        True ↦
+          match rest {
+            Nil ↦ Unsupported;
+            Cons letter value ↦
+              match eq_int (uint8_to_int letter) (97 : Int) {
+                False ↦ Unsupported;
+                True ↦
+                  match value {
+                    Nil ↦ Detached;
+                    Cons _ _ ↦ Attached (list_to_bytes value)
+                  }
+              }
+          }
+      }
+  }
+
+fn is_crc32b (value : Bytes) : Bool = bytes_deceq_eq value (t "crc32b")
+
+-- Files are summed in order. A file that cannot be read is named on stderr,
+-- the later files are still summed, and the exit is 1.
+proc cksum_each
+      (cap : Cap APartial) (failed : Bool) (paths : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match paths {
+    Nil ↦
+      host_pure
+        APartial
+        ExitCode
+        (match failed {
+          False ↦ ExitCode.Success;
+          True ↦ ExitCode.Failure 1
+        });
+    Cons path rest ↦
+      host_bind
+        APartial
+        Outcome
+        ExitCode
+        (sum_file cap path)
+        (λoutcome.
+          match outcome {
+            Unreadable ↦
+              warn (bytes_concat (t "cannot read file: ") path) (cksum_each cap True rest);
+            Exceeded ↦
+              warn
+                (bytes_concat (t "file exceeds the requested range: ") path)
+                (cksum_each cap True rest);
+            Summed crc size ↦ report crc size path (cksum_each cap failed rest)
+          })
+  }
+
+-- Writes `crc size name` to stdout, then runs `next`; exits with 3 if the
+-- write fails.
+proc report
+      (crc : Crc32) (size : Int) (name : Bytes) (next : HostIO APartial ExitCode)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write
+        ConsoleStream.Stdout
+        (bytes_concat
+          (decimal (crc32_value crc))
+          (bytes_concat
+            (t " ")
+            (bytes_concat
+              (decimal size)
+              (bytes_concat (t " ") (bytes_concat name (t "\n"))))))))
+    (λwritten.
+      match written {
+        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Ok _ ↦ next
+      })
+
+-- The register carried between chunks, unfinished, and the octets seen.
+data Sum = MkSum Crc32 Int
+
+-- A summed file holds its finished CRC and its size.
+data Outcome = Summed Crc32 Int | Unreadable | Exceeded
+
+-- The client buffer's capacity in octets.
+const chunk_capacity : Int = 4096
+
+-- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
+const range_length : Int = 9007199254740992
+
+proc sum_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Outcome))
+    Outcome
+    (withResource APartial Unit Outcome cap path ResourceOpenMode.ResourceRead (sum_open))
+    (λopened.
+      host_pure
+        APartial
+        Outcome
+        (match opened {
+          Err _ ↦ Unreadable;
+          Ok bracket ↦ bracket_outcome bracket
+        }))
+
+proc sum_open
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError (ResourceBracketResult Unit Outcome))
+    (ResourceBodyResult Unit Outcome)
+    (withBuffer APartial Unit Outcome chunk_capacity (sum_read file))
+    (λbuffered.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk
+          Unit
+          Outcome
+          (match buffered {
+            Err _ ↦ Unreadable;
+            Ok bracket ↦ bracket_outcome bracket
+          })))
+
+proc sum_read
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result (ReadRangeError ResourceError) (ReadRangeEnd Sum))
+    (ResourceBodyResult Unit Outcome)
+    (readRange
+      APartial
+      ResourceError
+      Sum
+      file
+      buffer
+      (0 : Int)
+      range_length
+      (MkSum crc32_init (0 : Int))
+      (sum_chunk buffer))
+    (λended.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
+
+-- One readRange step: feed this chunk to the carried register.
+proc sum_chunk
+      (buffer : BufferHandle) (offset : Int) (seen : Sum) (span : BufferSpan)
+    : HostIO APartial (Result ResourceError Sum)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError Bytes)
+    (Result ResourceError Sum)
+    (freeze APartial buffer span)
+    (λfrozen.
+      host_pure
+        APartial
+        (Result ResourceError Sum)
+        (match frozen {
+          Err e ↦ Err ResourceError Sum e;
+          Ok octets ↦ Ok ResourceError Sum (fed seen octets)
+        }))
+
+fn fed (seen : Sum) (octets : Bytes) : Sum =
+  match seen {
+    MkSum register size ↦
+      MkSum
+        (crc32_update register (map UInt8 Octet octet_of (bytes_to_list octets)))
+        (add_int size (bytes_length octets))
+  }
+
+-- End of file is the only success, and the register is finished there, once.
+-- Complete or Short would mean the file has 2^53 octets or more; neither is
+-- reachable below that size, and both fail closed.
+fn ended_outcome (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd Sum)) : Outcome =
+  match ended {
+    Ok (ReadRangeEof _ (MkSum register size)) ↦ Summed (crc32_final register) size;
+    Ok (ReadRangeComplete _) ↦ Exceeded;
+    Ok (ReadRangeShort _ _) ↦ Exceeded;
+    Err (ReadRangeFailed _) ↦ Unreadable;
+    Err (ReadRangeStepFailed _) ↦ Unreadable
+  }
+
+fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
+  match bracket {
+    ResourceBracketOk outcome ↦ outcome;
+    ResourceBracketBodyError _ ↦ Unreadable;
+    ResourceBracketReleaseError _ ↦ Unreadable;
+    ResourceBracketBodyAndReleaseError _ _ ↦ Unreadable
+  }
+
+-- Writes one line to stderr, then runs `next`; exits with 3 if the write
+-- fails.
+proc warn
+      (message : Bytes) (next : HostIO APartial ExitCode)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      match written {
+        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Ok _ ↦ next
+      })
+
+-- Writes one line to stderr and exits with `code`, or with 3 if the write
+-- fails.
+proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
+
+fn t (text : String) : Bytes = bytes_encode text
+
+-- A byte as the CRC package's Octet: bit i of the byte, least significant
+-- first, is MkOctet position i.
+fn octet_of (byte : UInt8) : Octet =
+  let
+    c0 = uint8_to_int byte;
+    c1 = div_int c0 (2 : Int);
+    c2 = div_int c1 (2 : Int);
+    c3 = div_int c2 (2 : Int);
+    c4 = div_int c3 (2 : Int);
+    c5 = div_int c4 (2 : Int);
+    c6 = div_int c5 (2 : Int);
+    c7 = div_int c6 (2 : Int)
+  in
+    MkOctet (odd c0) (odd c1) (odd c2) (odd c3) (odd c4) (odd c5) (odd c6) (odd c7)
+
+fn odd (n : Int) : Bool = eq_int (mod_int n (2 : Int)) (1 : Int)
