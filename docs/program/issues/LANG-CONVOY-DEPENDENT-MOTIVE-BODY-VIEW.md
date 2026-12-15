@@ -51,3 +51,23 @@ shape, with rows. No kernel or surface change.
 
 - The shape needs a kernel, surface or runtime representation change.
   Return to the Architect.
+
+## Symptom inventory
+
+§1a count 2 (Architect `evt_45e12b30k0q3t`; next trigger 3). D0.4
+measured, non-advancing; repair R3a-R3c ruled at `evt_4sz59w7p2e9wn`
+(an inert immediate fills an erased constructor field's slot, atop
+`bab6a14af`). Count 1: Architect
+`evt_7p31j6cz1q90`, D0 measurement first, repair boundary `omega_erasure.rs`
+plus `compiler_driver.rs` :2840-2960. The datagram app's E0084
+`idle_events` marker is its own open boundary, not an acceptance row here.
+
+1. native erasure walk (`normalize_runtime_body` → `infer_node` →
+   `reascribe_motives`) exhausts the 256 MiB worker stack on the newly
+   admitted ParameterIrrelevantDependent body — keyed on term depth
+   under the per-node reascription fallback (finite vs unbounded
+   unmeasured).
+2. Ω-classified subterm reaches a computational lowering arm in
+   decide_member once normalization terminates (A1 E0079, bab6a14af) —
+   keyed on the subterm's position: a constructor field
+   (`IdAbsent` field 0, `lower_constructor_application`, D0.4)

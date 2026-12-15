@@ -175,6 +175,67 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
    - **Retain.** Every entry 1 to 5 fix and pin stays, with its regression
      tests unchanged. `BracketRegionKey`, the analysis pass and the
      line-225 sentinel do not change.
+8. **Step 7b: owner roles get their own types** (Architect
+   `evt_3fdxx73seqpc6`, after Research `evt_750k26vbexjg7`; Steward scope
+   `evt_6bddqmehk2thy`, amend in place). Start from WIP `850568a04`. Step 7's
+   per-instance view and items A, M-a, M-b and M-c (with AbortExit) do not
+   change.
+   - **Types.** `SourceBodyOwner`, `DefiningUnit` and `PhysicalOwner`, each
+     with one constructor (`source_body_owner(origin)`, the renamed
+     `body_raw_owner`; `DefiningUnit::stamp` in planning only;
+     `AmbientBodyAuthority::bind_body`). Planner tables are keyed by their
+     writer's role, and the `Lowering` fields and row accessors return their
+     role's type, as the ruling lists.
+   - **Item B.** `EffectAuthority::bind` takes a `DefiningUnit` and installs
+     `source_body_owner(effect_origin)`. The base-owner root derivation, the
+     debug cross-check and the M4 seam are deleted.
+   - **C1.** At the candidate SHA, a grep of `crates/ken-runtime` finds the
+     three constructors called only at their ruled sites, each reported by
+     file:line, and no call from lowering to `DefiningUnit::stamp`.
+   - **C2.** Passing `self.defining_unit` where effects.rs:579 reads
+     `self.body_raw_owner` fails `scripts/ken-cargo check -p ken-runtime`
+     with E0308 naming both types. Quote the error, then revert.
+   - **AC-B.** PX8-F 637, line_service 1442 and supervisor 1091 run with no
+     item-3 refusal, then continue to P7.
+   - **M4'.** Installing `source_body_owner` of the enclosing body root
+     brings the item-3 refusal back on all three fixtures.
+   - **Stops.** AC-B still refuses on any fixture;
+     `source_body_owner(effect_origin)` differs from the measured
+     host_effect_seats writer (P8/P34/P26); an owner-typed field fits no
+     role (report it, do not add a fourth role).
+   - **AC-B nested scopes** (Architect `evt_2vcj9cka2fdff`, on stop
+     `evt_7vmv0e8pdp288` at WIP `6ef14c10f`). `AmbientBodyAuthority::bind`
+     takes a required `SourceBodyOwner` and `release` always restores it;
+     each of the seven nested bind sites passes the root origin of the body
+     it enters, as the ruling lists, never one derived at the reader. The
+     eleven `body_raw_owner` readers do not change. Gates, in order: AC-B
+     on all three fixtures; AC-B(a) names the bind site per fixture;
+     M-seam (enclosing owner at the PX8-F site restores the
+     aggregates.rs:2371 refusal, then revert); M-release (physical-only
+     restore; a row that does not redden is reported as a GAP); M4' on
+     line_service and supervisor. Then P7. Stops: a site has no
+     planner-issued root origin; `check_body_raw_owner` disagrees at a
+     checked site; a reader refuses; a new first refusal outside aggregate
+     ownership.
+   - **AC-B inline root entries** (Architect `evt_4v72cbmwtwww2`, on stop
+     `evt_4tfrhn0yg53d` at WIP `4121e396d`). A body-only `SourceBodyEntry`
+     (enter swaps only `body_raw_owner`; release restores it) wraps every
+     inline entry into another body's retained root, starting with
+     `lower_bracket_lexical_k` (core.rs:3970), `lower_construct_bracket_entry`
+     (:18368) and `drive_response_at_source` (:6637, :6687). Each entry
+     must match a planner fact naming that body: the `k_body_origin()`
+     guard after `settle_bracket_at_source` (:7797, :18364); the existing
+     `worker_body_origin` check at :6687; at :6637, enter only if a fact
+     names the body. A test-only census records each occurrence whose
+     `source_body_owner` differs from the installed owner. Gates: AC-B on
+     all three fixtures; AC-B(b) zero census edges on all three (a further
+     retained-root entry with a naming fact is pre-authorized and counted);
+     M-K (drop the :3970 enter: P6 -> P4 at O1399 and the :2371 refusal);
+     M-decl (flip the guard: "a settled bracket K is not its row's K
+     body"); M-release (GAP allowed); M4'. Then P7. Stops: an edge reached
+     through `child_occurrence` with no root entry; an edge through a root
+     with no naming fact (including :6637); a reader refuses at zero
+     edges; a new first refusal.
 
 ## Acceptance
 
@@ -244,7 +305,14 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 6 (entry 6 at 16ea01231; second Research trigger). Architect
+§1a count 11 (entry 11 at step-7b WIP 4121e396d, Architect
+`evt_4v72cbmwtwww2`, advancing; at the next advancing stop the Architect
+holds and calls Research before ruling). Count 10 (entry 10 at step-7b WIP
+6ef14c10f, Architect `evt_2vcj9cka2fdff`). Count 9
+(entry 9 at step-7 WIP 850568a04, Architect `evt_73mfbbk8x0p28`; answered
+by step 7b, `evt_3fdxx73seqpc6`). Count 8 (entries 7 and 8 at step-7 WIP 6dfd15765, Architect
+`evt_3bk86vbbxn4vw`). Count 6 (entry 6 at 16ea01231; second Research
+trigger). Architect
 `evt_4e3v7jnm8b0zc`; Research advisory `evt_14fw0ezh612yt`; ruled
 `evt_316mna6t0xazs`, amend in place as Wall 3b, no recut; entry 4
 `evt_59f7a6rgymf7z`; entry 5 `evt_570vg9fnkbq4k`; entry 6
@@ -290,6 +358,39 @@ after the step-4 population measurement. Entry 1 is independent.
    k_placement; keyed on the raw settlement origin, membership in the raw-vs-
    instance class pending probe P6 (two instances of one source bracket, or two
    distinct source brackets).
+7. EffectAuthority::bind (core.rs:6906) got the inside-body raw-owner
+   authority set/restore: a fifth bind site outside the five ruled
+   candidates; keyed on which bind site installed the authority.
+8. Specialized validation seed source moved from row.producer_call_origin
+   (lowered in Sp(k)) to the owner's selected-caller construct origin; keyed
+   on which emitted call enters the dispatching Function.
+9. step-7 item B: `EffectAuthority::bind` (core.rs:6906, the Some arm
+   reached from bracket_emission.rs:131) derived the authority from
+   body_raw_owner(base_owner's continuation root). That resolves to the
+   base's specialization consumer (P6/P30/P25), while the effect and its
+   host_effect_seats record belong to effect_source_owner (P8/P34/P26), and
+   the physical body is a third owner (Sp(2)/Sp(25)/Sp(99)). Keyed on the
+   continuation base's consumer, read as the effect's defining unit.
+10. nested non-physical ambient scopes lowered a foreign body under the
+    enclosing body's SourceBodyOwner — keyed on the physical-body flag
+    (only bind_body and EffectAuthority installed body_raw_owner)
+11. The bracket lexical K root is entered inline (core.rs:3970, via
+    ProducerTrampolineWork::LexicalK) and installs no source-body owner.
+    Keyed on: inline entry into another body's retained root.
+
+Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
+a fact keyed where the source was written, at a site chosen by where the
+code was emitted. Entry 9 is in that class. Its predicate
+(`evt_73mfbbk8x0p28`): owner identities with different roles share one type,
+so a reader can consult a fact by the wrong role and still compile. Step 7b
+closes it.
+Entry 10 is in entry 9's class: two SourceBodyOwner roles are live at
+once, the emitting root and the entered body. Step 7b typed the roles but
+left one binder switching emission authority without body provenance; the
+required-argument bind closes it (`evt_2vcj9cka2fdff`).
+Entries 10 and 11 are one defect (`evt_4v72cbmwtwww2`): an inline entry
+into another source body's retained root does not install that body's
+owner. The census-measured `SourceBodyEntry` closes the class.
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
