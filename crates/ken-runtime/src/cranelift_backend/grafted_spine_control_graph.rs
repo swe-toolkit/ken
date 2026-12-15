@@ -8,7 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cranelift_codegen::flowgraph::ControlFlowGraph;
-use cranelift_codegen::ir::{ExternalName, Function, Inst, InstructionData, Opcode};
+use cranelift_codegen::ir::{
+    condcodes::IntCC, Block, ExternalName, Function, Inst, InstructionData, Opcode, ValueDef,
+};
 use cranelift_module::FuncId;
 
 use super::planning::{
@@ -19,6 +21,51 @@ use super::surface::{BackendFailure, CraneliftBackendError};
 
 fn graph_error(reason: impl Into<String>) -> CraneliftBackendError {
     CraneliftBackendError::Backend(BackendFailure::Module { reason: reason.into(), cause: crate::cranelift_backend::surface::LoweringCause::PlannerInvariant })
+}
+
+/// Whether a generated-unit `return` carries a status provably nonzero on
+/// entry to its block: a nonzero `iconst`, or the status-propagation form
+/// (the block's single predecessor is `brif (icmp_imm ne s, 0)` whose
+/// then-edge, and only that edge, enters the block, and the return returns
+/// `s`). Every other return is a success exit, fail-closed.
+fn return_status_is_abort(
+    func: &Function,
+    cfg: &ControlFlowGraph,
+    block: Block,
+    inst: Inst,
+) -> Result<bool, CraneliftBackendError> {
+    let [status] = func.dfg.inst_args(inst) else {
+        return Err(graph_error(
+            "a generated-unit return does not carry exactly one status word",
+        ));
+    };
+    let status = func.dfg.resolve_aliases(*status);
+    if let ValueDef::Result(def, _) = func.dfg.value_def(status) {
+        if let InstructionData::UnaryImm { opcode: Opcode::Iconst, imm } = func.dfg.insts[def] {
+            return Ok(imm.bits() != 0);
+        }
+    }
+    let mut preds = cfg.pred_iter(block);
+    let (Some(pred), None) = (preds.next(), preds.next()) else {
+        return Ok(false);
+    };
+    let InstructionData::Brif { arg, blocks: [then_call, else_call], .. } = func.dfg.insts[pred.inst]
+    else {
+        return Ok(false);
+    };
+    if then_call.block(&func.dfg.value_lists) != block
+        || else_call.block(&func.dfg.value_lists) == block
+    {
+        return Ok(false);
+    }
+    let ValueDef::Result(cmp, _) = func.dfg.value_def(func.dfg.resolve_aliases(arg)) else {
+        return Ok(false);
+    };
+    Ok(matches!(func.dfg.insts[cmp],
+        InstructionData::IntCompareImm {
+            opcode: Opcode::IcmpImm, cond: IntCC::NotEqual, arg: tested, imm,
+        } if imm.bits() == 0 && func.dfg.resolve_aliases(tested) == status
+    ))
 }
 
 fn graph_capacity_error(reason: impl Into<String>) -> CraneliftBackendError {
@@ -66,6 +113,10 @@ enum GraftedSpineNodeKind {
     CallerLocalCall,
     CallReturn { call: GraftedSpineLocalNodeId },
     FunctionExit,
+    /// A generated-unit return whose status word is provably nonzero: an
+    /// abort sink. It has no edge to `FunctionExit`, so it never sets
+    /// `can_exit` (CAPACITY step 7, Architect M-c ruling).
+    AbortExit,
     TerminalDispatch,
 }
 
@@ -588,6 +639,10 @@ impl GraftedSpineControlGraphBuilder {
                         });
                     }
                     terminal
+                } else if func.dfg.insts[inst].opcode() == Opcode::Return
+                    && return_status_is_abort(func, &cfg, block, inst)?
+                {
+                    allocate(GraftedSpineNodeKind::AbortExit, &mut nodes)?
                 } else {
                     allocate(GraftedSpineNodeKind::Body, &mut nodes)?
                 };
@@ -597,10 +652,13 @@ impl GraftedSpineControlGraphBuilder {
                 });
                 prior = local;
                 if func.dfg.insts[inst].opcode() == Opcode::Return {
-                    flow.insert(IntraFunctionEdge {
-                        from: prior,
-                        to: exit,
-                    });
+                    // An abort sink has no edge to the success exit.
+                    if nodes.get(&local) != Some(&GraftedSpineNodeKind::AbortExit) {
+                        flow.insert(IntraFunctionEdge {
+                            from: prior,
+                            to: exit,
+                        });
+                    }
                     ended_by_return = true;
                 }
             }
@@ -1508,5 +1566,127 @@ mod tests {
                 .collect::<Vec<_>>(),
             before_terminals
         );
+    }
+
+    // CAPACITY step 7, Architect M-c ruling, U1-U5. Promise class: durable
+    // invariant -- a generated-unit return whose status is provably nonzero
+    // (a nonzero iconst, or the single-predecessor `brif (icmp_imm ne s, 0)`
+    // then-edge returning `s`) is an abort sink with no success-exit edge;
+    // every other return keeps its exit edge.
+    // MEASURED: real Cranelift Functions built with FunctionBuilder and
+    // translated by `observe_emitted_function`. CLAIMED: the translated
+    // generated units classify their returns by the same helper. GAP: the
+    // population of returns in real owner Functions is measured separately.
+    mod abort_exit {
+        use super::*;
+        use cranelift_codegen::ir::{
+            types::I64, AbiParam, ExtFuncData, InstBuilder, Signature, UserExternalName,
+            UserFuncName,
+        };
+        use cranelift_codegen::isa::CallConv;
+        use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+
+        fn signature() -> Signature {
+            let mut signature = Signature::new(CallConv::SystemV);
+            signature.returns.push(AbiParam::new(I64));
+            signature
+        }
+
+        /// Translate one finished Function and report its AbortExit count and
+        /// how many return nodes carry an edge to the success exit.
+        fn translate(func: &Function) -> (usize, usize) {
+            let scope = scope(0);
+            let mut builder = GraftedSpineControlGraphBuilder::new([scope], []).unwrap();
+            builder
+                .observe_emitted_function(scope, func, Vec::new(), Vec::new(), |_| None)
+                .unwrap();
+            let graph = &builder.functions[&scope];
+            let aborts = graph
+                .nodes
+                .values()
+                .filter(|kind| **kind == GraftedSpineNodeKind::AbortExit)
+                .count();
+            let exits = graph.flow.iter().filter(|edge| edge.to == graph.exit).count();
+            (aborts, exits)
+        }
+
+        fn constant_return(value: i64) -> Function {
+            let mut func = Function::with_name_signature(UserFuncName::default(), signature());
+            let mut context = FunctionBuilderContext::new();
+            let mut builder = FunctionBuilder::new(&mut func, &mut context);
+            let block = builder.create_block();
+            builder.switch_to_block(block);
+            builder.seal_block(block);
+            let status = builder.ins().iconst(I64, value);
+            builder.ins().return_(&[status]);
+            builder.finalize();
+            func
+        }
+
+        /// `s = call callee(); brif (s != 0), then, else`. `f_on_nonzero`
+        /// puts F on the then-edge; `extra_f_pred` adds a second jump into F.
+        fn propagation(f_on_nonzero: bool, extra_f_pred: bool) -> Function {
+            let mut func = Function::with_name_signature(UserFuncName::default(), signature());
+            let name = func.declare_imported_user_function(UserExternalName::new(0, 1));
+            let sig = func.import_signature(signature());
+            let callee = func.import_function(ExtFuncData {
+                name: ExternalName::user(name),
+                signature: sig,
+                colocated: true,
+            });
+            let mut context = FunctionBuilderContext::new();
+            let mut builder = FunctionBuilder::new(&mut func, &mut context);
+            let entry = builder.create_block();
+            let fail = builder.create_block();
+            let keep = builder.create_block();
+            builder.switch_to_block(entry);
+            let call = builder.ins().call(callee, &[]);
+            let status = builder.inst_results(call)[0];
+            let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
+            if f_on_nonzero {
+                builder.ins().brif(failed, fail, &[], keep, &[]);
+            } else {
+                builder.ins().brif(failed, keep, &[], fail, &[]);
+            }
+            builder.switch_to_block(keep);
+            if extra_f_pred {
+                builder.ins().jump(fail, &[]);
+            } else {
+                let ok = builder.ins().iconst(I64, 0);
+                builder.ins().return_(&[ok]);
+            }
+            builder.switch_to_block(fail);
+            builder.ins().return_(&[status]);
+            builder.seal_all_blocks();
+            builder.finalize();
+            func
+        }
+
+        #[test]
+        fn u1_nonzero_constant_status_is_an_abort_sink() {
+            assert_eq!(translate(&constant_return(-1)), (1, 0));
+        }
+
+        #[test]
+        fn u2_zero_constant_status_keeps_its_exit_edge() {
+            assert_eq!(translate(&constant_return(0)), (0, 1));
+        }
+
+        #[test]
+        fn u3_guarded_status_propagation_is_an_abort_sink() {
+            // F aborts; K returns success.
+            assert_eq!(translate(&propagation(true, false)), (1, 1));
+        }
+
+        #[test]
+        fn u4_status_returned_on_the_zero_edge_is_a_success_exit() {
+            // F is reached only when s == 0; both returns are success exits.
+            assert_eq!(translate(&propagation(false, false)), (0, 2));
+        }
+
+        #[test]
+        fn u5_status_return_with_two_predecessors_is_a_success_exit() {
+            assert_eq!(translate(&propagation(true, true)), (0, 1));
+        }
     }
 }
