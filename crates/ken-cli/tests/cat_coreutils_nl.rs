@@ -36,12 +36,17 @@ struct Ran {
 }
 
 /// Runs nl in a fresh directory holding `files`, with `args` as its
-/// operands. `read_cap` caps every positioned read at that many octets;
-/// `full_stdout` sends stdout to `/dev/full`, so every write to it fails.
+/// operands. A name ending in `/` is created as an empty directory, which
+/// opens but fails its first read. `read_cap` caps every positioned read at
+/// that many octets; `full_stdout` sends stdout to `/dev/full`, so every
+/// write to it fails.
 fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_stdout: bool) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     for (name, bytes) in files {
-        std::fs::write(dir.path().join(name), bytes).unwrap();
+        match name.strip_suffix('/') {
+            Some(directory) => std::fs::create_dir(dir.path().join(directory)).unwrap(),
+            None => std::fs::write(dir.path().join(name), bytes).unwrap(),
+        }
     }
     let stdout = if full_stdout {
         File::options().write(true).open("/dev/full").unwrap()
@@ -147,6 +152,7 @@ const FILES: &[(&str, &[u8])] = &[
     ("empty", b""),
     ("blanks", BLANKS),
     ("q", b"q\n"),
+    ("unreadable/", b""),
 ];
 
 /// Runs each `(operands, GNU stdout)` case and asserts exit 0, that stdout,
@@ -274,7 +280,11 @@ fn records_that_span_reads_are_numbered_whole() {
 /// AC-2. Promise class: normative compatibility vector; the exit codes and
 /// messages are head's scheme. 2 for an invalid invocation; 1 for an
 /// unreadable file, named on stderr, with every other file still numbered
-/// and printed as GNU `nl` prints them; 3 when stdout fails.
+/// and printed as GNU `nl` prints them; 3 when stdout fails. Two inputs are
+/// unreadable in different ways: `missing` does not open, and `unreadable`
+/// is a directory, which opens and then fails its first read with EISDIR.
+/// THE GAP: a tool that took a failed read for the end of the file would
+/// exit 0 with an empty stderr on the `unreadable` rows.
 #[test]
 fn exit_codes_follow_the_head_scheme() {
     for args in [&[][..], &["-b", "a", "gap"][..], &["gap", "-v2"][..]] {
@@ -284,22 +294,28 @@ fn exit_codes_follow_the_head_scheme() {
         assert_eq!(usage.stderr, b"usage: nl FILE...\n", "{args:?}");
     }
 
-    for (args, expected) in [
-        (&["missing"][..], &b""[..]),
-        (
-            &["gap", "missing", "cd"][..],
-            &b"     1\ta\n       \n     2\tb\n     3\tc\n     4\td\n"[..],
-        ),
-    ] {
-        let missing = run(FILES, args, None, false);
-        assert_eq!(missing.code, 1, "{args:?}");
-        assert_eq!(
-            missing.stdout,
-            expected,
-            "{args:?}: {:?}",
-            String::from_utf8_lossy(&missing.stdout)
-        );
-        assert_eq!(missing.stderr, b"cannot read file: missing\n", "{args:?}");
+    for name in ["missing", "unreadable"] {
+        for (args, expected) in [
+            (&[name][..], &b""[..]),
+            (
+                &["gap", name, "cd"][..],
+                &b"     1\ta\n       \n     2\tb\n     3\tc\n     4\td\n"[..],
+            ),
+        ] {
+            let failed = run(FILES, args, None, false);
+            assert_eq!(failed.code, 1, "{args:?}");
+            assert_eq!(
+                failed.stdout,
+                expected,
+                "{args:?}: {:?}",
+                String::from_utf8_lossy(&failed.stdout)
+            );
+            assert_eq!(
+                failed.stderr,
+                format!("cannot read file: {name}\n").as_bytes(),
+                "{args:?}"
+            );
+        }
     }
 
     let full = run(FILES, &["gap", "cd"], None, true);
