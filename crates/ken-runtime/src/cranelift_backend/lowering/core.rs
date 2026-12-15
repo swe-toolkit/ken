@@ -17500,8 +17500,8 @@ impl<'a> Lowering<'a> {
                         Some(selection @ RecursiveUnitBodySelection::Exact(body))
                         | Some(selection @ RecursiveUnitBodySelection::ResidualExact { body, .. }) => {
                             selection.require_trivial_residual_continuation()?;
-                            if let Some(context) = self.static_transition_plan.carried_invocation_context(
-                                eliminator.static_origin, position as u32, body,
+                            if let Some(context) = self.static_transition_plan.carried_invocation_context_in(
+                                self.defining_emission_owner, eliminator.static_origin, position as u32, body,
                             )? {
                                 let identity = self.static_transition_plan
                                     .case_constructor_identity(eliminator.static_origin, index)?;

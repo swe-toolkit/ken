@@ -862,7 +862,8 @@ impl<'a> Lowering<'a> {
                 | Some(RecursiveUnitBodySelection::ResidualExact { body, .. }) => body,
                 _ => return Ok(None),
             };
-            let Some(context) = self.static_transition_plan.carried_invocation_context(
+            let Some(context) = self.static_transition_plan.carried_invocation_context_in(
+                self.defining_emission_owner,
                 coordinates.continuation_origin,
                 coordinates.recursive_position,
                 body,
@@ -1182,7 +1183,8 @@ impl<'a> Lowering<'a> {
                 coordinates
             });
             let context = match coordinates {
-                Some(coordinates) => self.static_transition_plan.carried_invocation_context(
+                Some(coordinates) => self.static_transition_plan.carried_invocation_context_in(
+                    self.defining_emission_owner,
                     coordinates.continuation_origin,
                     coordinates.recursive_position,
                     body_origin,
