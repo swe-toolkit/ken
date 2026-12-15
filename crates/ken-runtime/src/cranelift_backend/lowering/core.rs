@@ -11122,13 +11122,54 @@ impl<'a> Lowering<'a> {
     ///
     /// ⛔ **Root provenance is not consulted.** Both root arms are lawful here;
     /// what must hold is that the claim names *this* seat or *this* frame.
+    /// Census of the direct-emission resolver's arrivals (Architect
+    /// evt_4arzpwv9hrxsa), keyed (caller, claim, destination, defining-owner
+    /// kind). Test support only: under `px8-ds-test-support`, when
+    /// `KEN_SFRAME_CLAIM_CENSUS` names a file, one line per arrival is appended
+    /// to it, so a subprocess build is observable from its test.
+    #[cfg(feature = "px8-ds-test-support")]
+    pub(super) fn record_direct_emission_census(
+        &self,
+        caller: &str,
+        claim: ContinuationEnvironmentClaim,
+        destination: CheckedIhTransportInputDestination,
+    ) {
+        use std::io::Write as _;
+        let Some(path) = std::env::var_os("KEN_SFRAME_CLAIM_CENSUS") else {
+            return;
+        };
+        let claim = match claim {
+            ContinuationEnvironmentClaim::CurrentLexical { .. } => "CurrentLexical",
+            ContinuationEnvironmentClaim::ClosureArgumentLexical { .. } => "ClosureArgumentLexical",
+            ContinuationEnvironmentClaim::EntryFrame { frame, .. } => match frame {
+                ContinuationFrameIdentity::Predeclared(_) => "EntryFrame(Predeclared)",
+                ContinuationFrameIdentity::GeneratedContext { .. } => "EntryFrame(Generated)",
+                ContinuationFrameIdentity::ClosureArgument(_) => "EntryFrame(ClosureArgument)",
+            },
+        };
+        let destination = match destination {
+            CheckedIhTransportInputDestination::LexicalEnvironment(_) => "LexicalEnvironment",
+            CheckedIhTransportInputDestination::EntryFrame(_) => "EntryFrame",
+        };
+        let owner = match self.defining_emission_owner {
+            Some(ContinuationEmissionOwner::Predeclared(_)) => "Predeclared",
+            Some(ContinuationEmissionOwner::ClosureArgument(_)) => "ClosureArgument",
+            Some(ContinuationEmissionOwner::Specialization(_)) => "Generated",
+            Some(ContinuationEmissionOwner::Fusion(_)) => "Fusion",
+            None => "None",
+        };
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "census caller={caller} claim={claim} destination={destination} owner={owner}");
+        }
+    }
+
     pub(super) fn resolve_direct_emission_claim(
         &self,
         requested: &ContinuationSourceSlotAuthority,
         views: ContinuationAvailabilityViews,
         defining_owner: ContinuationEmissionOwner,
         seat: ContinuationDirectEmissionSeat,
-    ) -> Result<u32, CraneliftBackendError> {
+    ) -> Result<CheckedIhTransportInputDestination, CraneliftBackendError> {
         // ⛔ The complete requested slot is threaded in, not reassembled here.
         // The alias rule tests exact equality of the whole record, so a seam that
         // rebuilt it would be a second definition of "the same value".
@@ -11193,7 +11234,7 @@ impl<'a> Lowering<'a> {
                     requested,
                     nearest_alias_index,
                 )?;
-                Ok(nearest_alias_index)
+                Ok(CheckedIhTransportInputDestination::LexicalEnvironment(nearest_alias_index))
             }
             ContinuationEnvironmentClaim::CurrentLexical {
                 emission_owner,
@@ -11293,7 +11334,7 @@ impl<'a> Lowering<'a> {
                     requested,
                     nearest_alias_index,
                 )?;
-                Ok(nearest_alias_index)
+                Ok(CheckedIhTransportInputDestination::LexicalEnvironment(nearest_alias_index))
             }
             ContinuationEnvironmentClaim::EntryFrame {
                 frame,
@@ -11303,7 +11344,7 @@ impl<'a> Lowering<'a> {
                 // the emitting frame IS that frame -- a generated context
                 // emitting from its own operand run.
                 self.verify_entry_frame(coordinate, frame, declared_slot, defining_owner)?;
-                Ok(declared_slot)
+                Ok(CheckedIhTransportInputDestination::EntryFrame(declared_slot))
             }
         }
     }
@@ -12671,19 +12712,21 @@ impl<'a> Lowering<'a> {
             // through whenever both halves are individually well-formed, which
             // is exactly the shape that reads as safe.
             let destination = match &operand_environment {
-                ContinuationOperandEnvironment::DirectEmission => {
-                    CheckedIhTransportInputDestination::LexicalEnvironment(
-                        self.resolve_direct_emission_claim(
-                            &input.requested_source_slot(),
-                            input.availability,
-                            defining_owner,
-                            ContinuationDirectEmissionSeat {
-                                producer_result_origin: unit.producer_result_origin(),
-                                emission_origin: unit.producer_construct_origin(),
-                            },
-                        )?,
-                    )
-                }
+                ContinuationOperandEnvironment::DirectEmission => self.resolve_direct_emission_claim(
+                    &input.requested_source_slot(),
+                    input.availability,
+                    defining_owner,
+                    ContinuationDirectEmissionSeat {
+                        producer_result_origin: unit.producer_result_origin(),
+                        emission_origin: unit.producer_construct_origin(),
+                    },
+                )
+                .inspect(|_destination| {
+                    #[cfg(feature = "px8-ds-test-support")]
+                    if let Some(claim) = input.availability.direct_emission {
+                        self.record_direct_emission_census("assembly", claim, *_destination);
+                    }
+                })?,
                 ContinuationOperandEnvironment::CheckedIhTransport(transport) => self
                     .static_transition_plan.continuation_input_index(
                         transport, input.ordinal, input.coordinate,
@@ -12763,15 +12806,26 @@ impl<'a> Lowering<'a> {
                         "a continuation capture input"
                     })?.clone()
                 }
+                // Lawful only because the resolver already ran
+                // `verify_entry_frame`: the named frame is the defining
+                // owner's, and the slot is a declared member of its entry run.
                 (
                     ContinuationOperandEnvironment::DirectEmission,
-                    CheckedIhTransportInputDestination::EntryFrame(_),
-                ) => {
-                    return Err(unsupported(LoweringCause::PlannerInvariant,
-                        "ContinuationSpecialization",
-                        "the ordinary direct-emission resolver returned an entry-frame coordinate instead of an index into its lexical environment",
-                    ));
-                }
+                    CheckedIhTransportInputDestination::EntryFrame(slot),
+                ) => self
+                    .function_local
+                    .defining_abi_operands
+                    .get(slot as usize)
+                    .cloned()
+                    .ok_or_else(|| {
+                        unsupported(LoweringCause::PlannerInvariant,
+                            "ContinuationSpecialization",
+                            format!(
+                                "a direct-emission entry-frame claim names slot {slot} outside the defining unit's {} ABI operands",
+                                self.function_local.defining_abi_operands.len(),
+                            ),
+                        )
+                    })?,
                 (
                     ContinuationOperandEnvironment::CheckedIhTransport(_),
                     CheckedIhTransportInputDestination::LexicalEnvironment(index),
@@ -15381,7 +15435,7 @@ impl<'a> Lowering<'a> {
                 return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a creation-site Capture has no finalized emitter-frame claim"));
             };
             let claim = *claim;
-            let slot = self.resolve_direct_emission_claim(
+            let destination = self.resolve_direct_emission_claim(
                 &input.requested_source_slot(),
                 ContinuationAvailabilityViews {
                     direct_emission: Some(claim), context_capture: None,
@@ -15392,12 +15446,13 @@ impl<'a> Lowering<'a> {
                     emission_origin: parent,
                 },
             )?;
-            let value = match claim {
-                ContinuationEnvironmentClaim::CurrentLexical { .. }
-                | ContinuationEnvironmentClaim::ClosureArgumentLexical { .. } => env.get(slot as usize)
+            #[cfg(feature = "px8-ds-test-support")]
+            self.record_direct_emission_census("residual", claim, destination);
+            let value = match destination {
+                CheckedIhTransportInputDestination::LexicalEnvironment(slot) => env.get(slot as usize)
                     .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a creation-site lexical claim is outside the emitter environment"))?
                     .value_at("a creation-site residual Capture")?,
-                ContinuationEnvironmentClaim::EntryFrame { .. } => {
+                CheckedIhTransportInputDestination::EntryFrame(slot) => {
                     operands.push((RecursiveCarrierRole::ContinuationInput { ordinal: input.ordinal },
                         self.function_local.defining_abi_operands.get(slot as usize)
                             .cloned().ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a creation-site frame claim is outside its declared ABI run"))?));
