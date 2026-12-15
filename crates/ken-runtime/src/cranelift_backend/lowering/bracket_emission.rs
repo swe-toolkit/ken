@@ -85,7 +85,7 @@ impl Lowering<'_> {
         }
         if self
             .static_transition_plan
-            .response_disposition_at_operation_root(region.settlement())
+            .response_disposition_at_operation_root(region.settlement(), self.emitting_function_owner)?
             .is_some()
         {
             return Err(Self::bracket_error(

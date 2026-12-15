@@ -787,7 +787,7 @@ impl<'a> Lowering<'a> {
                     if arm == suc_arm {
                         let child = self.emit_carrier_field(builder, scrutinee, 0)?;
                         let expected = self.static_transition_plan
-                            .recursive_residual_binder_affected(constructor_identity, 0);
+                            .recursive_residual_binder_affected(constructor_identity, 0)?;
                         #[cfg(feature = "px8-ds-test-support")]
                         let before = recursive_residual_class_calls(builder.func, self.carrier_refs()?.class);
                         #[cfg(feature = "px8-ds-test-support")]
@@ -1380,7 +1380,7 @@ impl<'a> Lowering<'a> {
                 for position in 0..case.binders {
                     let child = self.emit_carrier_field(builder, scrutinee, position)?;
                     let expected = self.static_transition_plan
-                        .recursive_residual_binder_affected(constructor_identity, position);
+                        .recursive_residual_binder_affected(constructor_identity, position)?;
                     #[cfg(feature = "px8-ds-test-support")]
                     let before = recursive_residual_class_calls(builder.func, self.carrier_refs()?.class);
                     #[cfg(feature = "px8-ds-test-support")]

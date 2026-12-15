@@ -2011,6 +2011,7 @@ pub(super) struct AmbientBodyAuthority {
     enclosing_owner: Option<ContinuationEmissionOwner>,
     enclosing_unit: Option<PredeclaredFunctionId>,
     enclosing_physical: Option<ContinuationEmissionOwner>,
+    enclosing_body_raw_owner: Option<PredeclaredFunctionId>,
     physical_body: bool,
 }
 
@@ -2025,6 +2026,7 @@ impl AmbientBodyAuthority {
             enclosing_owner: compiler.defining_emission_owner,
             enclosing_unit: compiler.defining_unit,
             enclosing_physical: compiler.emitting_function_owner,
+            enclosing_body_raw_owner: compiler.body_raw_owner,
             physical_body: false,
         };
         compiler.defining_emission_owner = Some(owner);
@@ -2058,14 +2060,20 @@ impl AmbientBodyAuthority {
     /// placement. Nested ambient scopes change record authority, not its
     /// emitted Function. Only the four unit/context body-definition sites
     /// call this variant; the other bind sites preserve the physical owner.
+    ///
+    /// CAPACITY step 7, item 3: it also installs the body raw owner, the
+    /// semantic-plane authority source-iterated raw-owner records compare
+    /// against, computed once per body by the caller.
     pub(super) fn bind_body(
         compiler: &mut Lowering<'_>,
         owner: ContinuationEmissionOwner,
         unit: PredeclaredFunctionId,
+        body_raw_owner: PredeclaredFunctionId,
     ) -> Self {
         let mut scope = Self::bind(compiler, owner, unit);
         scope.physical_body = true;
         compiler.emitting_function_owner = Some(owner);
+        compiler.body_raw_owner = Some(body_raw_owner);
         scope
     }
 
@@ -2082,6 +2090,7 @@ impl AmbientBodyAuthority {
         compiler.defining_unit = self.enclosing_unit;
         if self.physical_body {
             compiler.emitting_function_owner = self.enclosing_physical;
+            compiler.body_raw_owner = self.enclosing_body_raw_owner;
         }
     }
 }
@@ -3225,6 +3234,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         defining_unit: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
+        body_raw_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
         aggregate_allocations: None,
@@ -8069,7 +8079,7 @@ impl<'a> Lowering<'a> {
                 ),
                 // `D7` -- the allocation lane is the second fact resolved
                 // at the producer and carried with the template.
-                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
                     static_origin,
                     PlannedAggregateShape::Constructor,
                 )?),
@@ -8461,7 +8471,7 @@ impl<'a> Lowering<'a> {
                 ),
                 // `D7` -- the allocation lane is the second fact resolved
                 // at the producer and carried with the template.
-                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
                     static_origin,
                     PlannedAggregateShape::Constructor,
                 )?),
@@ -8545,7 +8555,7 @@ impl<'a> Lowering<'a> {
                     self.static_transition_plan
                         .constructor_symbol_identity(static_origin)?,
                 ),
-                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
                     static_origin,
                     PlannedAggregateShape::Constructor,
                 )?),
@@ -9122,7 +9132,7 @@ impl<'a> Lowering<'a> {
             ),
             // `D7` -- the allocation lane is the second fact resolved
             // at the producer and carried with the template.
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
                 deferred.construct_origin,
                 PlannedAggregateShape::Constructor,
             )?),
@@ -15172,7 +15182,7 @@ impl<'a> Lowering<'a> {
                 self.static_transition_plan
                     .constructor_symbol_identity(static_origin)?,
             ),
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
                 static_origin,
                 PlannedAggregateShape::Constructor,
             )?),
@@ -15611,7 +15621,7 @@ impl<'a> Lowering<'a> {
                     && matches!(value, Lowered::Closure { .. } | Lowered::DeclarationClosure { .. })
                     && !value.contains_boundary_closure_environment()?
                     && self.function_local.static_response_owner.is_none()
-                    && self.static_transition_plan.specialized_response_at_vis(origin)
+                    && self.static_transition_plan.specialized_response_at_vis(origin, self.emitting_function_owner)?
                 {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "StaticResponseDeferred",
@@ -16377,7 +16387,7 @@ impl<'a> Lowering<'a> {
         // The same planner-issued field schema governs the construction,
         // composed gate and retarget. This selects the static body only after
         // the lexical Capture run's cardinality has matched its claims.
-        if self.static_transition_plan.recursive_residual_for_worker_body(body_origin) {
+        if self.static_transition_plan.recursive_residual_for_worker_body(body_origin)? {
             return Ok(true);
         }
         Ok(claims
@@ -18221,8 +18231,12 @@ impl<'a> Lowering<'a> {
             Ok(None) => return ConstructBracketEntry::Unmarked,
             Err(error) => return ConstructBracketEntry::Done(Box::new(Err(error))),
         };
-        if self.static_transition_plan
-            .response_disposition_at_operation_root(static_origin).is_some() {
+        let ordinary = match self.static_transition_plan
+            .response_disposition_at_operation_root(static_origin, self.emitting_function_owner) {
+            Ok(disposition) => disposition,
+            Err(error) => return ConstructBracketEntry::Done(Box::new(Err(error))),
+        };
+        if ordinary.is_some() {
             return ConstructBracketEntry::Done(Box::new(Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 "a marked S acquired an ordinary operation-root disposition".to_string(),
@@ -18341,7 +18355,7 @@ impl<'a> Lowering<'a> {
             })
             .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
         Ok(LoweringOperand::Specialized(Lowered::Record {
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
                 static_origin,
                 PlannedAggregateShape::Record,
             )?),
@@ -19578,7 +19592,7 @@ impl<'a> Lowering<'a> {
         use crate::cranelift_backend::planning::{ResponseDisposition, StaticResponseSite};
         match self
             .static_transition_plan
-            .response_disposition_at_operation_root(static_origin)
+            .response_disposition_at_operation_root(static_origin, self.emitting_function_owner)?
         {
             // A response root is compiler control only in a function
             // whose incoming callers are all retargeted to its owner.
@@ -19761,7 +19775,7 @@ impl<'a> Lowering<'a> {
             ),
             // `D7` -- the allocation lane is the second fact resolved
             // at the producer and carried with the template.
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
                 static_origin,
                 PlannedAggregateShape::Constructor,
             )?),

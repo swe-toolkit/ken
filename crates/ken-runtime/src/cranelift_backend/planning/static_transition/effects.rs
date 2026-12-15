@@ -1398,12 +1398,18 @@ impl<'src> StaticTransitionPlan<'src> {
     /// operation came first, so one effect's proof would authorize another's
     /// consumption. A seat with no record is a loud refusal, not a fallback —
     /// it means the emitter reached a seat planning never derived.
+    ///
+    /// CAPACITY step 7, item 3(a): the seat's `consumer_owner` (the raw
+    /// function containing the effect) is provenance; it is compared with the
+    /// body raw owner of the Function being lowered. `producer_owner` names the
+    /// operand's producer, which may lawfully be another function.
     pub(in crate::cranelift_backend) fn host_effect_seat(
         &self,
+        body_raw_owner: Option<PredeclaredFunctionId>,
         effect_origin: StaticOriginId,
         slot: EffectSeatSlot,
     ) -> Result<PlannedEffectSeat, CraneliftBackendError> {
-        self.host_effect_seats
+        let record = self.host_effect_seats
             .iter()
             .find(|record| record.effect_origin == effect_origin && record.slot == slot)
             .copied()
@@ -1411,7 +1417,10 @@ impl<'src> StaticTransitionPlan<'src> {
                 planner_error(format!(
                     "host effect occurrence {effect_origin:?} has no planned seat at {slot:?}"
                 ))
-            })
+            })?;
+        Self::check_raw_owner_record(
+            "host_effect_seats", (effect_origin, slot), Some(record.consumer_owner), body_raw_owner)?;
+        Ok(record)
     }
 
 

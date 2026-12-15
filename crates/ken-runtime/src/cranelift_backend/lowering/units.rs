@@ -6234,10 +6234,16 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
             .collect::<Result<BTreeMap<_, _>, CraneliftBackendError>>()?;
         let frame_scope = CheckedFrameFunctionScope::open(compiler)?;
         let token_scope = CheckedTokenFunctionScope::open(compiler)?;
+        // CAPACITY step 7, item 3: the body this Function lowers is the
+        // response row's effect region.
+        let body_raw_owner = compiler.static_transition_plan.body_raw_owner(emission.row.effect_origin())?;
+        compiler.static_transition_plan.check_body_raw_owner(
+            body_raw_owner, emission.owner.base_owner(), emission.row.effect_source_owner(), None)?;
         let ambient = AmbientBodyAuthority::bind_body(
             compiler,
             emission.owner.base_owner(),
             emission.row.effect_source_owner(),
+            body_raw_owner,
         );
         let mut func_ctx = FunctionBuilderContext::new();
         let mut finished_body = None;
@@ -7482,10 +7488,15 @@ pub(super) fn stage_continuation_bodies<M: Module>(
         // ambient fields. The owner is exactly the planner's identity for this
         // specialization; the unit is the owner of the source body it lowers,
         // which is the continuation's own consumer.
+        // CAPACITY step 7, item 3: a specialization lowers its worker body.
+        let body_raw_owner = compiler.static_transition_plan.body_raw_owner(unit.worker_body_origin)?;
+        compiler.static_transition_plan.check_body_raw_owner(
+            body_raw_owner, ContinuationEmissionOwner::Specialization(unit.id), unit.consumer_owner, None)?;
         let ambient = AmbientBodyAuthority::bind_body(
             compiler,
             ContinuationEmissionOwner::Specialization(unit.id),
             unit.consumer_owner,
+            body_raw_owner,
         );
         // `D8o` — the exact body key, supplied by the pass that knows it.
         #[cfg(test)]
@@ -8208,7 +8219,11 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             // owner, which is the distinction the two fields exist to keep.
             // ⛔ After `open_aggregate_events`, so the observation this binding
             // writes is labelled with the Function it belongs to.
-            let ambient = AmbientBodyAuthority::bind_body(compiler, emission_owner, context.raw_owner);
+            // CAPACITY step 7, item 3: the context lowers its worker body.
+            let body_raw_owner = compiler.static_transition_plan.body_raw_owner(context.worker_body_origin)?;
+            compiler.static_transition_plan.check_body_raw_owner(
+                body_raw_owner, emission_owner, context.raw_owner, Some(context.raw_owner))?;
+            let ambient = AmbientBodyAuthority::bind_body(compiler, emission_owner, context.raw_owner, body_raw_owner);
             // `D8o` — a generated CONTEXT body, whose owner is a Specialization
             // and whose kind is not.
             #[cfg(test)]
@@ -11941,7 +11956,9 @@ fn define_transfer_helper_bodies<M: Module>(
         let local = helpers.declare_in_func(module, &mut func, None);
         let caller_local = std::mem::replace(&mut compiler.function_local, local);
         compiler.open_aggregate_events(id)?;
-        let ambient = AmbientBodyAuthority::bind_body(compiler, helper.owner, helper.unit);
+        // CAPACITY step 7, item 3: a helper runs under its requesting body's
+        // authority, recorded when the helper was requested.
+        let ambient = AmbientBodyAuthority::bind_body(compiler, helper.owner, helper.unit, helper.body_raw_owner);
         let mut func_ctx = FunctionBuilderContext::new();
         let emitted = {
             let mut builder = FunctionBuilder::new(&mut func, &mut func_ctx);
@@ -12151,10 +12168,14 @@ fn define_unit_body<M: Module>(
     // `D8o` — bound for this body's lifetime and released on exit, so no later
     // Function inherits it. ⛔ The domain is unchanged: `D5a`'s rule that an
     // ordinary predeclared unit body emits as itself.
+    // CAPACITY step 7, item 3: an ordinary unit lowers its own body occurrence.
+    let body_raw_owner = compiler.static_transition_plan.body_raw_owner(unit.body_occurrence)?;
+    compiler.static_transition_plan.check_body_raw_owner(body_raw_owner, emission_owner, unit.function, None)?;
     let ambient = AmbientBodyAuthority::bind_body(
         compiler,
         emission_owner,
         unit.function,
+        body_raw_owner,
     );
     #[cfg(test)]
     crate::cranelift_backend::lowering::record_d8o_body_key(

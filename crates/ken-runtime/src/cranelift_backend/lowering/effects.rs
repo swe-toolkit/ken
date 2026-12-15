@@ -576,7 +576,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<SeatClaimOutcome, CraneliftBackendError> {
         let record = self
             .static_transition_plan
-            .host_effect_seat(effect_origin, slot)?;
+            .host_effect_seat(self.body_raw_owner, effect_origin, slot)?;
         let observed = operand.effect_seat_phase();
         #[cfg(test)]
         let observed = match effect_seat_visit_mutation() {
@@ -4356,7 +4356,7 @@ impl<'a> Lowering<'a> {
         } else { false };
         match self
             .static_transition_plan
-            .response_disposition_at_effect(static_origin)
+            .response_disposition_at_effect(static_origin, self.emitting_function_owner)?
         {
             // A shared handler Effect is compiler control only in a function
             // whose incoming callers are all retargeted to its response owner.

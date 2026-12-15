@@ -947,7 +947,7 @@ impl<'src> StaticTransitionPlan<'src> {
     /// Find the single emittable unit whose source emission contains `origin`.
     /// No match or an ambiguous match is not authority for selected pending
     /// join accounting; the caller keeps its fail-closed (J) refusal.
-    pub(in crate::cranelift_backend) fn unique_emission_containing(
+    pub(in crate::cranelift_backend::planning) fn unique_emission_containing(
         &self,
         origin: StaticOriginId,
     ) -> Result<Option<(PredeclaredFunctionId, StaticOriginId)>, CraneliftBackendError> {

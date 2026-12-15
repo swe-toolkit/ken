@@ -1070,18 +1070,35 @@ impl<'src> StaticTransitionPlan<'src> {
     /// `None` means the origin is not a planned ordinary `Match` occurrence --
     /// a `ComputationalMatch` has no record here. That is a refusal to answer,
     /// never a default to `Reachable`.
+    ///
+    /// CAPACITY step 7, item 3(a): the record's raw owner is provenance; it is
+    /// compared with the body raw owner of the Function being lowered.
     pub(in crate::cranelift_backend) fn case_emission_status(
         &self,
+        body_raw_owner: Option<PredeclaredFunctionId>,
         match_origin: StaticOriginId,
         ordinal: usize,
     ) -> Result<Option<CaseEmissionStatus>, CraneliftBackendError> {
+        let Some(record) = self.planned_case_emission(match_origin, ordinal)? else {
+            return Ok(None);
+        };
+        Self::check_raw_owner_record(
+            "case_emissions", (match_origin, ordinal), Some(record.owner), body_raw_owner)?;
+        Ok(Some(record.status))
+    }
+
+    /// The planner-internal raw read of one case-emission record.
+    pub(super) fn planned_case_emission(
+        &self,
+        match_origin: StaticOriginId,
+        ordinal: usize,
+    ) -> Result<Option<&PlannedCaseEmission>, CraneliftBackendError> {
         let ordinal =
             u32::try_from(ordinal).map_err(|_| planner_error("case-emission ordinal exhausted"))?;
         Ok(self
             .case_emissions
             .iter()
-            .find(|record| record.match_origin == match_origin && record.ordinal == ordinal)
-            .map(|record| record.status))
+            .find(|record| record.match_origin == match_origin && record.ordinal == ordinal))
     }
 
     /// Result-position source occurrences below one root in one function owner.
