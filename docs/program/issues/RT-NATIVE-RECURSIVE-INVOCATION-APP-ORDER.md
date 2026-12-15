@@ -62,9 +62,18 @@ template refuses; plan-free routes do not consume templates.
   `recursive_invocations` and `consume_recursive_invocation` (:2168)
   are keyed on `(owner, node_id)`. The existing callee, group, SCC,
   arity and duplicate checks stay.
-- **AC-2.** The computational-IH call family
-  (`compiler_driver.rs:2157-2166`) is re-keyed the same way, or the WP
-  thread records an Architect ruling that it is out of scope.
+- **AC-2.** The computational-IH call family is re-keyed by checked
+  node identity (Architect `evt_27kb0sk48st7a`, in scope: the generic
+  `Application` arm lowers `g (ih a) (ih b)` argument first, so the
+  ordinal key swaps same-slot seeds silently). `Variable` gains
+  `checked_node_id: Option<u32>`, stamped from the Ω-plan index by
+  `decode_body_var`. `CheckedComputationalIHCallSeed` carries it in
+  place of `occurrence_ordinal`. `computational_ih_calls` and
+  `consume_computational_ih_call` are keyed on `(owner, node_id)`
+  through all three consume sites (:4058, :4923, :5530). A missing id
+  or seed refuses `checked_computational_ih_call_missing`; a slot or
+  arity difference refuses `checked_computational_ih_call_mismatch`.
+  Slot seeds keep their match-position key.
 - **AC-3.** Withdrawn (`evt_5ztzqfkrfmt2m`). Do not add
   `checked_recursive_invocation_unconsumed`. The existing slot and
   call totality checks in
@@ -79,16 +88,29 @@ template refuses; plan-free routes do not consume templates.
   - a constructor applied to `(ping a) (pong b)` binds each template
     to its own call;
   - with one node's seed removed from the supplied map, the native
-    build refuses `checked_recursive_invocation_missing` at that node.
+    build refuses `checked_recursive_invocation_missing` at that node;
+  - (i) a same-slot IH twin behind the generic `Application` arm
+    (`g (ih a) (ih b)`, `g` a local function) asserts each
+    occurrence's bound `call_template_id` against the template seeded
+    at its node. It must fail at `48c04e1b2` with the ids swapped and
+    pass after the re-key;
+  - (ii) with one IH call seed removed, the build refuses
+    `checked_computational_ih_call_missing`.
 - **AC-5.** Mutations: re-keying the lookup on traversal order turns
   the twin row red, and making `consume_recursive_invocation` (:2168)
   return the owner's first seed instead of the `(owner, node_id)`
-  lookup turns the constructor row red. Both restore green. Every new test file
+  lookup turns the constructor row red, and (iii) a per-slot ordinal
+  IH lookup turns row (i) red. All restore green. Every new test file
   has its `scripts/ci-read-sets.tsv` row. CI is green.
 
 ## Stop conditions
 
 - The fix changes the kernel or the trusted base.
+- Row (i) passes at the base: report the arm that intercepts
+  `g (ih a) (ih b)`, with no IH re-key.
+- The Ω plan is absent when the collector or erasure body view is
+  built for an owner with a computational IH: report the call path.
+- A new first refusal on an existing native row.
 
 Checks: 7 fired: this recut follows the Architect's enumeration of
 every arm and both routes; the earlier order-swap frame closed one
