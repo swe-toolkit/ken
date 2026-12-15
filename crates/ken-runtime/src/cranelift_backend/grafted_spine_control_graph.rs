@@ -86,6 +86,59 @@ impl PendingGraftedSpineCall {
     }
 }
 
+/// One planner-derived validation row (CAPACITY step 7, Architect stop-A
+/// ruling). A specialized row is keyed by its response owner as well as its
+/// `(member, expected_source)`: two owners' rows may share one vis and one
+/// producer call, and keying on the pair alone collapses them into one
+/// member with two lawful terminals. A deferred row has no owner.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::cranelift_backend) enum GraftedSpineValidationRow {
+    Specialized {
+        owner: StaticResponseOwnerId,
+        member: StaticOriginId,
+        expected_source: StaticOriginId,
+    },
+    Deferred {
+        member: StaticOriginId,
+        expected_source: StaticOriginId,
+    },
+}
+
+// `query` is the only reader, and its callers are test-support observation.
+#[cfg_attr(not(any(test, feature = "px8-ds-test-support")), allow(dead_code))]
+impl GraftedSpineValidationRow {
+    fn member(self) -> StaticOriginId {
+        match self {
+            Self::Specialized { member, .. } | Self::Deferred { member, .. } => member,
+        }
+    }
+
+    fn expected_source(self) -> StaticOriginId {
+        match self {
+            Self::Specialized { expected_source, .. } | Self::Deferred { expected_source, .. } => {
+                expected_source
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
+    fn expected_source_mut(&mut self) -> &mut StaticOriginId {
+        match self {
+            Self::Specialized { expected_source, .. } | Self::Deferred { expected_source, .. } => {
+                expected_source
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
+    fn owner_ordinal(self) -> Option<u32> {
+        match self {
+            Self::Specialized { owner, .. } => Some(owner.ordinal()),
+            Self::Deferred { .. } => None,
+        }
+    }
+}
+
 /// One host terminal observed independently at the emitted dispatch call.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::cranelift_backend) struct PendingGraftedSpineTerminal {
@@ -148,6 +201,9 @@ struct GraftedSpineCall {
 struct GraftedSpineTerminal {
     member: StaticOriginId,
     body: StaticOriginId,
+    /// The emitted Function that observed this terminal. Validation selects
+    /// a specialized row's terminal by this field, never by its node.
+    scope: GraftedSpineFunctionScope,
     node: GraftedSpineNode,
     control_word: Option<u64>,
 }
@@ -220,6 +276,8 @@ pub(in crate::cranelift_backend) struct GraftedSpineQuery {
 pub enum GraftedSpineValidationMutation {
     Exact,
     SubstituteExpectedSource {
+        /// The response owner of a specialized row; `None` names a deferred row.
+        owner: Option<u32>,
         member: u32,
         original: u32,
         replacement: u32,
@@ -238,6 +296,8 @@ pub struct GraftedSpineObservedTerminal {
 #[cfg(any(test, feature = "px8-ds-test-support"))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraftedSpineValidationObservation {
+    /// The response owner of a specialized row; `None` for a deferred row.
+    pub owner: Option<u32>,
     pub member: u32,
     pub expected_source: u32,
     pub outcome: Result<(), String>,
@@ -294,8 +354,8 @@ pub fn with_grafted_spine_validation_mutation<T>(
 }
 
 fn prepare_validation_inputs(
-    validation_inputs: impl IntoIterator<Item = (StaticOriginId, StaticOriginId)>,
-) -> Vec<(StaticOriginId, StaticOriginId)> {
+    validation_inputs: impl IntoIterator<Item = GraftedSpineValidationRow>,
+) -> Vec<GraftedSpineValidationRow> {
     #[allow(unused_mut)]
     let mut inputs = validation_inputs
         .into_iter()
@@ -304,17 +364,20 @@ fn prepare_validation_inputs(
         .collect::<Vec<_>>();
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     if let Some(mutation) = GRAFTED_SPINE_VALIDATION_MUTATION.with(std::cell::Cell::get) {
-        for (member, expected_source) in &mut inputs {
+        for row in &mut inputs {
             match mutation {
                 GraftedSpineValidationMutation::Exact => {}
                 GraftedSpineValidationMutation::SubstituteExpectedSource {
+                    owner: selected_owner,
                     member: selected_member,
                     original,
                     replacement,
-                } if member.observation_ordinal() == selected_member
-                    && expected_source.observation_ordinal() == original =>
+                } if row.owner_ordinal() == selected_owner
+                    && row.member().observation_ordinal() == selected_member
+                    && row.expected_source().observation_ordinal() == original =>
                 {
-                    *expected_source = StaticOriginId::for_validation_observation(replacement);
+                    *row.expected_source_mut() =
+                        StaticOriginId::for_validation_observation(replacement);
                     GRAFTED_SPINE_VALIDATION_MUTATION_APPLICATIONS.with(|count| {
                         count.set(
                             count
@@ -336,14 +399,14 @@ fn prepare_validation_inputs(
 #[derive(Default)]
 pub(in crate::cranelift_backend) struct GraftedSpineControlGraphBuilder {
     expected: BTreeSet<GraftedSpineFunctionScope>,
-    validation_inputs: Vec<(StaticOriginId, StaticOriginId)>,
+    validation_inputs: Vec<GraftedSpineValidationRow>,
     functions: BTreeMap<GraftedSpineFunctionScope, GraftedSpineFunctionGraph>,
 }
 
 impl GraftedSpineControlGraphBuilder {
     pub(in crate::cranelift_backend) fn new(
         expected: impl IntoIterator<Item = GraftedSpineFunctionScope>,
-        validation_inputs: impl IntoIterator<Item = (StaticOriginId, StaticOriginId)>,
+        validation_inputs: impl IntoIterator<Item = GraftedSpineValidationRow>,
     ) -> Result<Self, CraneliftBackendError> {
         let mut closed = BTreeSet::new();
         for scope in expected {
@@ -516,6 +579,7 @@ impl GraftedSpineControlGraphBuilder {
                         terminals.push(GraftedSpineTerminal {
                             member: pending.member,
                             body: pending.body,
+                            scope,
                             node: GraftedSpineNode {
                                 scope,
                                 local: terminal,
@@ -577,7 +641,7 @@ impl GraftedSpineControlGraphBuilder {
     ) -> Result<
         (
             GraftedSpineControlGraph,
-            Vec<(StaticOriginId, StaticOriginId)>,
+            Vec<GraftedSpineValidationRow>,
         ),
         CraneliftBackendError,
     > {
@@ -622,7 +686,7 @@ impl GraftedSpineControlGraph {
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     pub(in crate::cranelift_backend) fn observe_actual_lowering_validation(
         &self,
-        validation_inputs: impl IntoIterator<Item = (StaticOriginId, StaticOriginId)>,
+        validation_inputs: impl IntoIterator<Item = GraftedSpineValidationRow>,
     ) {
         if GRAFTED_SPINE_VALIDATION_MUTATION
             .with(std::cell::Cell::get)
@@ -638,11 +702,12 @@ impl GraftedSpineControlGraph {
             .next()
             .into_iter()
             .map(
-                |(member, expected_source)| GraftedSpineValidationObservation {
-                    member: member.observation_ordinal(),
-                    expected_source: expected_source.observation_ordinal(),
+                |row| GraftedSpineValidationObservation {
+                    owner: row.owner_ordinal(),
+                    member: row.member().observation_ordinal(),
+                    expected_source: row.expected_source().observation_ordinal(),
                     outcome: self
-                        .query(member, expected_source)
+                        .query(row)
                         .map(|_| ())
                         .map_err(|error| error.to_string()),
                 },
@@ -880,11 +945,23 @@ impl GraftedSpineControlGraph {
     /// Neither `member` nor `expected_source` participates in graph
     /// construction. They can therefore alter this verdict and cannot alter
     /// topology or the independently observed terminal population.
+    /// Validate one planner row against the finished graph.
+    ///
+    /// A specialized row selects the terminals of its member observed in its
+    /// own response-owner Function and requires exactly one; a deferred row
+    /// selects its member's terminals in every non-response Function and
+    /// requires at least one. With `T` all terminals of the member in any
+    /// scope, every seed at the expected source must be unable to exit and
+    /// must reach exactly one terminal, a member of `T`; and every selected
+    /// terminal must be that singleton for at least one seed. Per-seed
+    /// strictness is kept while seeds at one shared source may split between
+    /// two owners' terminals.
     pub(in crate::cranelift_backend) fn query(
         &self,
-        member: StaticOriginId,
-        expected_source: StaticOriginId,
+        row: GraftedSpineValidationRow,
     ) -> Result<GraftedSpineQuery, CraneliftBackendError> {
+        let member = row.member();
+        let expected_source = row.expected_source();
         self.validate()?;
         let seeds = self
             .functions
@@ -904,20 +981,54 @@ impl GraftedSpineControlGraph {
                 "member {member:?} has no actual seed edge at expected source {expected_source:?}"
             )));
         }
-        let terminals = self
+        let member_terminals = self
             .functions
             .values()
             .flat_map(|function| function.terminals.iter())
             .filter(|terminal| terminal.member == member)
             .collect::<Vec<_>>();
-        let [terminal] = terminals.as_slice() else {
-            return Err(graph_error(format!(
-                "member {member:?} has {} independently observed terminals instead of one",
-                terminals.len()
-            )));
+        let selected = match row {
+            GraftedSpineValidationRow::Specialized { owner, .. } => {
+                let selected = member_terminals
+                    .iter()
+                    .copied()
+                    .filter(|terminal| terminal.scope == GraftedSpineFunctionScope::Response(owner))
+                    .collect::<Vec<_>>();
+                if selected.len() != 1 {
+                    return Err(graph_error(format!(
+                        "member {member:?} has {} independently observed terminals instead of one \
+                         in response owner {owner:?}",
+                        selected.len()
+                    )));
+                }
+                selected
+            }
+            GraftedSpineValidationRow::Deferred { .. } => {
+                let selected = member_terminals
+                    .iter()
+                    .copied()
+                    .filter(|terminal| {
+                        !matches!(terminal.scope, GraftedSpineFunctionScope::Response(_))
+                    })
+                    .collect::<Vec<_>>();
+                if selected.is_empty() {
+                    return Err(graph_error(format!(
+                        "deferred member {member:?} has no independently observed terminal \
+                         outside the response owners"
+                    )));
+                }
+                selected
+            }
         };
-        self.validate_terminal_control_words(terminal.node)?;
+        for terminal in &selected {
+            self.validate_terminal_control_words(terminal.node)?;
+        }
+        let member_nodes = member_terminals
+            .iter()
+            .map(|terminal| terminal.node)
+            .collect::<BTreeSet<_>>();
         let (state, summaries) = self.reachability()?;
+        let mut reached_singletons = BTreeSet::new();
         for seed in &seeds {
             let reached = &state[&seed.call];
             if reached.can_exit {
@@ -925,13 +1036,29 @@ impl GraftedSpineControlGraph {
                     "member {member:?} can leave a finite well-nested source path unconsumed"
                 )));
             }
-            if reached.terminals != BTreeSet::from([terminal.node]) {
+            let mut only = reached.terminals.iter();
+            match (only.next(), only.next()) {
+                (Some(node), None) if member_nodes.contains(node) => {
+                    reached_singletons.insert(*node);
+                }
+                _ => {
+                    return Err(graph_error(format!(
+                        "member {member:?} reaches terminals {:?} rather than exactly one of its \
+                         observed terminals {:?}",
+                        reached.terminals, member_nodes
+                    )));
+                }
+            }
+        }
+        for terminal in &selected {
+            if !reached_singletons.contains(&terminal.node) {
                 return Err(graph_error(format!(
-                    "member {member:?} reaches terminals {:?} rather than its unique observed terminal {:?}",
-                    reached.terminals, terminal.node
+                    "member {member:?} terminal {:?} is the singleton reach of no seed at {expected_source:?}",
+                    terminal.node
                 )));
             }
         }
+        let terminal = selected[0];
         Ok(GraftedSpineQuery {
             seeds,
             terminal: terminal.node,
@@ -989,9 +1116,31 @@ mod tests {
         }
     }
 
+    fn deferred(member: u32, expected_source: u32) -> GraftedSpineValidationRow {
+        GraftedSpineValidationRow::Deferred {
+            member: origin(member),
+            expected_source: origin(expected_source),
+        }
+    }
+
+    fn response(owner: u32) -> GraftedSpineFunctionScope {
+        GraftedSpineFunctionScope::Response(StaticResponseOwnerId::for_test(owner))
+    }
+
+    fn specialized(owner: u32, member: u32, expected_source: u32) -> GraftedSpineValidationRow {
+        GraftedSpineValidationRow::Specialized {
+            owner: StaticResponseOwnerId::for_test(owner),
+            member: origin(member),
+            expected_source: origin(expected_source),
+        }
+    }
+
     fn two_path_graph() -> GraftedSpineControlGraph {
+        two_path_graph_at(scope(1))
+    }
+
+    fn two_path_graph_at(callee: GraftedSpineFunctionScope) -> GraftedSpineControlGraph {
         let caller = scope(0);
-        let callee = scope(1);
         let mut caller_fn = function(
             caller,
             &[
@@ -1033,6 +1182,7 @@ mod tests {
         callee_fn.terminals.push(GraftedSpineTerminal {
             member: origin(1092),
             body: origin(1076),
+            scope: callee,
             node: node(callee, 4),
             control_word: None,
         });
@@ -1107,6 +1257,7 @@ mod tests {
         leaf_fn.terminals.push(GraftedSpineTerminal {
             member: origin(1092),
             body: origin(1076),
+            scope: leaf,
             node: node(leaf, 1),
             control_word: None,
         });
@@ -1118,7 +1269,7 @@ mod tests {
     #[test]
     fn branch_and_reconvergence_allows_two_realizable_paths_to_one_terminal() {
         let graph = two_path_graph();
-        let query = graph.query(origin(1092), origin(328)).unwrap();
+        let query = graph.query(deferred(1092, 328)).unwrap();
         assert_eq!(query.seeds.len(), 1);
         assert_eq!(query.terminal, node(scope(1), 4));
     }
@@ -1152,7 +1303,7 @@ mod tests {
             target: scope(1),
         });
         graph.functions.insert(caller, alternate);
-        let query = graph.query(origin(1092), origin(328)).unwrap();
+        let query = graph.query(deferred(1092, 328)).unwrap();
         assert_eq!(query.seeds.len(), 2);
         assert_eq!(query.terminal, node(scope(1), 4));
     }
@@ -1161,7 +1312,7 @@ mod tests {
     fn deleted_intermediate_call_return_rejects_at_terminal_reachability_layer() {
         let mut graph = nested_call_graph();
         graph.functions.get_mut(&scope(1)).unwrap().calls.clear();
-        let error = graph.query(origin(1092), origin(328)).unwrap_err();
+        let error = graph.query(deferred(1092, 328)).unwrap_err();
         assert!(
             error.to_string().contains("reaches terminals {}"),
             "{error}"
@@ -1173,7 +1324,7 @@ mod tests {
         let mut graph = two_path_graph();
         graph.functions.get_mut(&scope(0)).unwrap().calls[0].return_site =
             GraftedSpineLocalNodeId(3);
-        let error = graph.query(origin(1092), origin(328)).unwrap_err();
+        let error = graph.query(deferred(1092, 328)).unwrap_err();
         assert!(
             error.to_string().contains("site owned by a different call"),
             "{error}"
@@ -1184,7 +1335,7 @@ mod tests {
     fn unknown_typed_endpoint_fails_closed() {
         let mut graph = two_path_graph();
         graph.functions.get_mut(&scope(0)).unwrap().calls[0].target = scope(99);
-        let error = graph.query(origin(1092), origin(328)).unwrap_err();
+        let error = graph.query(deferred(1092, 328)).unwrap_err();
         assert!(
             error.to_string().contains("unknown typed endpoint"),
             "{error}"
@@ -1200,7 +1351,7 @@ mod tests {
             .unwrap()
             .nodes
             .insert(GraftedSpineLocalNodeId(4), GraftedSpineNodeKind::Body);
-        let error = graph.query(origin(1092), origin(328)).unwrap_err();
+        let error = graph.query(deferred(1092, 328)).unwrap_err();
         assert!(
             error.to_string().contains("moved to an entry or body"),
             "{error}"
@@ -1209,20 +1360,24 @@ mod tests {
 
     #[test]
     fn duplicate_terminal_rejects_at_member_affinity_layer() {
-        let mut graph = two_path_graph();
+        // A specialized row requires exactly one terminal in its own
+        // response owner.
+        let callee = response(1);
+        let mut graph = two_path_graph_at(callee);
         let duplicate = GraftedSpineTerminal {
             member: origin(1092),
             body: origin(1076),
-            node: node(scope(1), 4),
+            scope: callee,
+            node: node(callee, 4),
             control_word: None,
         };
         graph
             .functions
-            .get_mut(&scope(1))
+            .get_mut(&callee)
             .unwrap()
             .terminals
             .push(duplicate);
-        let error = graph.query(origin(1092), origin(328)).unwrap_err();
+        let error = graph.query(specialized(1, 1092, 328)).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -1239,26 +1394,98 @@ mod tests {
         function.terminals.push(GraftedSpineTerminal {
             member: origin(1093),
             body: origin(1076),
+            scope: scope(1),
             node: node(scope(1), 4),
             control_word: Some(12),
         });
         assert_eq!(
-            graph.query(origin(1092), origin(328)).unwrap().terminal,
+            graph.query(deferred(1092, 328)).unwrap().terminal,
             node(scope(1), 4)
         );
         assert_eq!(
-            graph.query(origin(1093), origin(328)).unwrap().terminal,
+            graph.query(deferred(1093, 328)).unwrap().terminal,
             node(scope(1), 4)
         );
 
         graph.functions.get_mut(&scope(1)).unwrap().terminals[1].control_word = Some(11);
-        let error = graph.query(origin(1092), origin(328)).unwrap_err();
+        let error = graph.query(deferred(1092, 328)).unwrap_err();
         assert!(
             error
                 .to_string()
                 .contains("repeats one existing Control-slot word"),
             "{error}"
         );
+    }
+
+    // CAPACITY step 7, Architect stop-A ruling. Promise class: durable
+    // invariant -- two response owners' rows sharing one member and one
+    // producer call validate separately, each against the terminal in its
+    // own owner Function; the seed law keeps per-seed strictness.
+    // MEASURED: a synthetic graph with one caller, two seeds at one source,
+    // and one response-owner callee per seed. CLAIMED: the production rows
+    // reach query keyed by owner (core.rs validation inputs). GAP: owner
+    // keying is pinned here; the collapsed-key failure on the real artifact
+    // is the selected_pending measurement.
+    #[test]
+    fn two_owners_sharing_member_and_source_validate_separately() {
+        let caller = scope(0);
+        let mut caller_fn = function(
+            caller,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::CallerLocalCall),
+                (2, GraftedSpineNodeKind::CallReturn { call: GraftedSpineLocalNodeId(1) }),
+                (3, GraftedSpineNodeKind::CallerLocalCall),
+                (4, GraftedSpineNodeKind::CallReturn { call: GraftedSpineLocalNodeId(3) }),
+                (5, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (0, 3), (2, 5), (4, 5)],
+            0,
+            5,
+        );
+        let mut functions = BTreeMap::new();
+        for (call, owner) in [(1, 2), (3, 3)] {
+            let callee = response(owner);
+            caller_fn.calls.push(GraftedSpineCall {
+                caller,
+                source: Some(origin(77)),
+                call: GraftedSpineLocalNodeId(call),
+                return_site: GraftedSpineLocalNodeId(call + 1),
+                target: callee,
+            });
+            let mut callee_fn = function(
+                callee,
+                &[
+                    (0, GraftedSpineNodeKind::FunctionEntry),
+                    (1, GraftedSpineNodeKind::TerminalDispatch),
+                    (2, GraftedSpineNodeKind::FunctionExit),
+                ],
+                &[(0, 1)],
+                0,
+                2,
+            );
+            callee_fn.terminals.push(GraftedSpineTerminal {
+                member: origin(793),
+                body: origin(81),
+                scope: callee,
+                node: node(callee, 1),
+                control_word: None,
+            });
+            functions.insert(callee, callee_fn);
+        }
+        functions.insert(caller, caller_fn);
+        let graph = GraftedSpineControlGraph { functions };
+        for owner in [2, 3] {
+            let query = graph.query(specialized(owner, 793, 77)).unwrap();
+            assert_eq!(query.terminal, node(response(owner), 1));
+            assert_eq!(query.seeds.len(), 2);
+        }
+        // The member alone, without its owner, names two terminals; no
+        // non-response terminal exists for a deferred reading.
+        let error = graph.query(deferred(793, 77)).unwrap_err();
+        assert!(error.to_string().contains("no independently observed terminal"), "{error}");
+        let error = graph.query(specialized(4, 793, 77)).unwrap_err();
+        assert!(error.to_string().contains("0 independently observed terminals instead of one"), "{error}");
     }
 
     #[test]
@@ -1270,7 +1497,7 @@ mod tests {
             .values()
             .flat_map(|function| function.terminals.clone())
             .collect::<Vec<_>>();
-        let error = graph.query(origin(1092), origin(329)).unwrap_err();
+        let error = graph.query(deferred(1092, 329)).unwrap_err();
         assert!(error.to_string().contains("no actual seed edge"), "{error}");
         assert_eq!(graph.typed_edges(), before_edges);
         assert_eq!(
