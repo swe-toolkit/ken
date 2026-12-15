@@ -20,11 +20,15 @@ pub const expand_start : ExpandState = MkExpandState Zero True
 pub data ExpandStep = MkExpandStep (List UInt8) ExpandState
 export MkExpandStep
 
+pub const expand_sp : UInt8 = (32 : UInt8)
 pub fn is_tab (b : UInt8) : Bool
 pub fn is_backspace (b : UInt8) : Bool
 
 pub fn expand_byte (initial : Bool) (tab_size : Nat) (s : ExpandState) (b : UInt8) : ExpandStep
 ```
+
+`expand_sp` is ASCII SP, `0x20`; every space that tab conversion emits is
+`expand_sp`.
 
 `is_tab` tests for HT (`09`), and `is_backspace` tests for BS (`08`). Both
 compare `uint8_to_int b` with the corresponding `Int` using `eq_int`.
@@ -122,17 +126,20 @@ propositions. `expand_stops` is a `pub fn` because the result carries an
 witness is still a Completion obligation. The catalog must supply a
 total checked term, not a postulate or a new trusted identity.
 
-The following helpers are private. `not_space` is a law-type predicate
-that tests for any byte other than SP. The projections give a step's two
-fields. `expand_join_steps` feeds both chunks in order, carrying the
-first state into the second call, then joins their emissions and keeps
-the final state.
+The following helpers are private. `is_expand_sp` requires equality to the
+named SP. `sp_or_not_tab` permits that same equality or a proof that the
+byte is not HT. The projections give a step's two fields.
+`expand_join_steps` feeds both chunks in order, carrying the first state
+into the second call, then joins their emissions and keeps the final state.
 
 ```ken
 fn converts (initial : Bool) (leading : Bool) : Bool =
   bool_or (bool_not initial) leading
 
-fn not_space (b : UInt8) : Bool = bool_not (eq_int (uint8_to_int b) (32 : Int))
+fn is_expand_sp (b : UInt8) : Omega = Equal UInt8 b expand_sp
+
+fn sp_or_not_tab (b : UInt8) : Omega =
+  ‖ Or (Equal UInt8 b expand_sp) (IsTrue (bool_not (is_tab b))) ‖
 
 fn emissions (step : ExpandStep) : List UInt8 =
   match step {
@@ -156,11 +163,15 @@ fn expand_join_steps (initial : Bool) (tab_size : Nat) (s : ExpandState)
 ```ken
 pub theorem expand_newline (initial : Bool) (tab_size : Nat) (s : ExpandState) (b : UInt8)
       (newline : IsTrue (is_newline b))
+      (not_backspace : IsTrue (bool_not (is_backspace b)))
+      (not_tab : IsTrue (bool_not (is_tab b)))
     : Equal ExpandStep (expand_byte initial tab_size s b)
         (MkExpandStep (Cons UInt8 b (Nil UInt8)) expand_start)
 
 pub theorem expand_backspace (initial : Bool) (tab_size : Nat) (c : Nat) (l : Bool) (b : UInt8)
       (backspace : IsTrue (is_backspace b))
+      (not_newline : IsTrue (bool_not (is_newline b)))
+      (not_tab : IsTrue (bool_not (is_tab b)))
     : Equal ExpandStep (expand_byte initial tab_size (MkExpandState c l) b)
         (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (sub c (Suc Zero)) False))
 
@@ -175,10 +186,10 @@ pub fn expand_stops (initial : Bool) (tab_size : Nat) (c : Nat) (l : Bool) (b : 
       (positive : IsTrue (lt_nat Zero tab_size))
       (tab : IsTrue (is_tab b))
       (converted : IsTrue (converts initial l))
-    : (spaces : Equal (List UInt8)
-        (filter UInt8 not_space
-          (emissions (expand_byte initial tab_size (MkExpandState c l) b)))
-        (Nil UInt8)) ×
+      (not_newline : IsTrue (bool_not (is_newline b)))
+      (not_backspace : IsTrue (bool_not (is_backspace b)))
+    : (spaces : list_all UInt8 is_expand_sp
+        (emissions (expand_byte initial tab_size (MkExpandState c l) b))) ×
       (at_least_one : IsTrue (lt_nat Zero
         (length UInt8 (emissions (expand_byte initial tab_size (MkExpandState c l) b))))) ×
       (at_most_n : IsTrue (leq_nat
@@ -190,7 +201,7 @@ pub fn expand_stops (initial : Bool) (tab_size : Nat) (c : Nat) (l : Bool) (b : 
           (add c (length UInt8 (emissions (expand_byte initial tab_size (MkExpandState c l) b)))) l)
 
 pub theorem expand_no_tab (tab_size : Nat) (s : ExpandState) (xs : List UInt8)
-    : Equal (List UInt8) (filter UInt8 is_tab (emissions (expand_step False tab_size s xs))) (Nil UInt8)
+    : list_all UInt8 sp_or_not_tab (emissions (expand_step False tab_size s xs))
 
 pub theorem expand_chunked (initial : Bool) (tab_size : Nat) (s : ExpandState)
       (a : List UInt8) (b : List UInt8)
@@ -209,11 +220,17 @@ pub theorem expand_chunked (initial : Bool) (tab_size : Nat) (s : ExpandState)
   less than `N`, so both cannot land on a multiple of positive `N` from
   the same column. Together the first four laws determine the byte step
   at positive spacing.
-- `expand_no_tab` permits clients in non-initial-only mode to rely on
-  the absence of HT in the output, including at zero spacing.
+- `expand_no_tab` gives clients in non-initial-only mode a per-byte
+  guarantee, including at zero spacing: each emission is `expand_sp` or
+  is not HT. This is formally weaker than the absence of HT: that
+  conclusion needs the unproved fact `is_tab expand_sp = False`.
 - `expand_chunked` compares the full step, from any starting state. The
   equality of returned states, not just emissions, lets a client apply
   the law again when further chunks arrive.
+
+The extra premises of `expand_newline`, `expand_backspace`, and
+`expand_stops` make branch disjointness explicit: LF, BS, and HT are
+three distinct bytes. They do not change which inputs take each branch.
 
 Erasure follows from the per-byte segments in `expand_step` and the byte
 laws. The first three laws leave every byte other than a converted HT in
@@ -226,9 +243,10 @@ and there is no separate `expand_erase` law.
 
 ## 4. Reuse and trust
 
-Use `list_append` and `filter` from `Data.Collections.Derived`, `length`
-from `Data.Collections.List`, `add` from `Data.Numeric.Nat.Arithmetic`,
-and `sub` and `lt_nat` from `Data.Numeric.Nat.Order`. Reuse `IsTrue`,
+Use `list_append` and `list_all` from `Data.Collections.Derived`, `Or`,
+`Inl`, and `Inr` from `Core.Logic.Or`, `length` from `Data.Collections.List`,
+`add` from `Data.Numeric.Nat.Arithmetic`, and `sub` and `lt_nat` from
+`Data.Numeric.Nat.Order`. Reuse `IsTrue`,
 `leq_nat`, `bool_or`, `bool_not`, and `bool_and` from
 `Core.Classes.LawfulClasses`. The catalog package depends on the §79
 `is_blank` provider as well as §77 `is_newline`. No change to a primitive,
