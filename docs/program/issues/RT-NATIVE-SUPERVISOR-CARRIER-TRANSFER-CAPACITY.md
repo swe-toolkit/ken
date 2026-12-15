@@ -208,9 +208,11 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 4 (Architect `evt_4e3v7jnm8b0zc`; Research advisory
+§1a count 5 (Architect `evt_4e3v7jnm8b0zc`; Research advisory
 `evt_14fw0ezh612yt`; ruled `evt_316mna6t0xazs`, amend in place as Wall 3b,
-no recut; entry 4 `evt_59f7a6rgymf7z`; next Research trigger at 6). §1b:
+no recut; entry 4 `evt_59f7a6rgymf7z`; entry 5 `evt_570vg9fnkbq4k`, Q4
+measurement pending; next Research trigger at 6, and the §1b predicate
+question is due at entry 6). §1b:
 entries 2 and 3 share the predicate "the ABI of a unit emitted under a
 closure-argument specialization is read from the raw owner's authority, not
 from its emission root"; Wall 3b is its answer. Entry 4 is the same
@@ -235,6 +237,13 @@ after the step-4 population measurement. Entry 1 is independent.
    emission owner, the query drops it) and function_local.declaration_calls
    at calls.rs:1879 (keyed on the reference origin; edges declared from the
    raw owner); keyed on raw source origin read as instance identity.
+5. after the instance resolver, a declaration call lowered in a context
+   body emitted as instance W: the planned static closure argument (from
+   `call_closure_argument_specialization(reference)`, derived from the
+   instance's declared edge, so its callee is a
+   ClosureArgumentSpecialization unit) does not match the lowered closure
+   binding at calls.rs:1744; keyed on pending Q4, which tells whether the
+   binding is a raw-identity closure or a capturing-worker closure.
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
