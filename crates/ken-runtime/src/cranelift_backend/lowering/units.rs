@@ -7488,8 +7488,9 @@ pub(super) fn stage_continuation_bodies<M: Module>(
         // ambient fields. The owner is exactly the planner's identity for this
         // specialization; the unit is the owner of the source body it lowers,
         // which is the continuation's own consumer.
-        // CAPACITY step 7, item 3: a specialization lowers its worker body.
-        let body_raw_owner = compiler.static_transition_plan.body_raw_owner(unit.worker_body_origin)?;
+        // CAPACITY step 7, item 3: a specialization lowers the selected case
+        // body of its continuation frame; its worker body is a declared callee.
+        let body_raw_owner = compiler.static_transition_plan.body_raw_owner(unit.continuation_origin)?;
         compiler.static_transition_plan.check_body_raw_owner(
             body_raw_owner, ContinuationEmissionOwner::Specialization(unit.id), unit.consumer_owner, None)?;
         let ambient = AmbientBodyAuthority::bind_body(
