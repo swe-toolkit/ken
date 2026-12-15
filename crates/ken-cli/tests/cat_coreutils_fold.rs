@@ -13,8 +13,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 // The per-run wall bound. A small run took about 9 s locally, nearly all of
-// it checking the program; the long-line rows took 45 to 53 s with four runs
-// in parallel. The bound leaves room for parallel test threads and slower CI
+// it checking the program; the long-line rows took 43 to 56 s with the
+// test's own threads in parallel. The bound leaves room for parallel test threads and slower CI
 // runners.
 const RUN: Duration = Duration::from_secs(300);
 
@@ -301,12 +301,34 @@ fn options_come_in_any_order() {
     }
 }
 
+/// AC-1. Promise class: normative compatibility vector; each expected output
+/// is `LC_ALL=C fold -b -w N` of `ab` LF `abcdefgh`, whose longest line is
+/// its unterminated last one, of 8 bytes. The tool folds at N or at one more
+/// than the longest line, whichever is smaller, so the rows cover both: N of
+/// 7 and 8 at or below the longest line, 100001 above it. A first read that
+/// missed the unterminated line would fold at 3 there. GNU refuses
+/// `99999999999999999999` as beyond its size type; the frame has the tool
+/// accept any positive decimal, and the output is the input, as at 100001.
+#[test]
+fn width_has_no_ceiling() {
+    let input: &[u8] = b"ab\nabcdefgh";
+    let rows: [(&str, &[u8]); 4] = [
+        ("7", b"ab\nabcdefg\nh"),
+        ("8", input),
+        ("100001", input),
+        ("99999999999999999999", input),
+    ];
+    for (width, expected) in rows {
+        let ran = run(&[("input", input)], &["-b", "-w", width, "input"]);
+        assert_prints(&ran, expected, &format!("-w {width}"));
+    }
+}
+
 /// AC-2. Promise class: normative compatibility vector; the exit codes and
 /// messages are head's scheme. 2 with the usage line for an invalid
 /// invocation, including a missing `-b`, a width that is zero or not decimal,
-/// and any unsupported option; 2 for a width above the ceiling; 1 for a
-/// missing file or one that opens but cannot be read, named; 3 when stdout
-/// fails.
+/// and any unsupported option; 1 for a missing file or one that opens but
+/// cannot be read, named; 3 when stdout fails.
 #[test]
 fn exit_codes_follow_the_head_scheme() {
     let files: &[(&str, &[u8])] = &[("a", b"abcdef\n"), ("b", b"x\n")];
@@ -335,15 +357,6 @@ fn exit_codes_follow_the_head_scheme() {
             "{args:?}"
         );
     }
-    for width in ["100001", "99999999999999999999"] {
-        let ran = run(files, &["-b", "-w", width, "a"]);
-        assert_eq!(ran.code, 2, "{width}");
-        assert!(ran.stdout.is_empty(), "{width}");
-        assert_eq!(ran.stderr, b"width exceeds 100000\n", "{width}");
-    }
-    let ceiling = run(files, &["-b", "-w", "100000", "a"]);
-    assert_prints(&ceiling, b"abcdef\n", "-w 100000");
-
     let with_dir: &[(&str, &[u8])] = &[("d/", b"")];
     for (files, name) in [(&[][..], "missing"), (with_dir, "d")] {
         let ran = run(files, &["-b", name]);

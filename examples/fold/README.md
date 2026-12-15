@@ -33,21 +33,29 @@ The output follows from the six laws of `Data.Text.Fold`:
 - `fold_maximal`: a longer line is cut at the last blank in its first `N`
   bytes with `-s`, or at `N`.
 
-The file is read with `System.IO.readRange` from offset 0, through a
-4096-octet buffer. Each chunk goes through `fold_step`, and its emissions are
-written to stdout before the next read. The `FoldState`, the pending bytes of
-the current output line, is the read's accumulator, so a line that crosses a
-read boundary is folded as one line. At end of file `fold_finish` of the last
-state is written once.
+The file is read twice with `System.IO.readRange` from offset 0, through a
+4096-octet buffer. The first read finds the length of the longest line. The
+second read folds at `N`, or at one more than that length when it is
+smaller. Every line then has at most that many bytes and at most `N`, so by
+`fold_fits` no line is broken at either width, and an empty line has no
+segments at either; the output is the same. The width is a unary `Nat`, one
+cell per byte, so this keeps a large `N` from being built.
+
+In the second read each chunk goes through `fold_step`, and its emissions
+are written to stdout before the next read. The `FoldState`, the pending
+bytes of the current output line, is the read's accumulator, so a line that
+crosses a read boundary is folded as one line. At end of file `fold_finish`
+of the last state is written once. A file that changes between the two reads
+may be folded at the first read's longest line instead of at `N`.
 
 - **0:** The output was written.
 - **1:** The file could not be opened or read. Stderr names it as given.
-- **2:** Invalid invocation, with the usage line, or an `N` above 100000.
+- **2:** Invalid invocation, with the usage line.
 - **3:** A console write failed.
 
 Options may come in any order and may repeat; the last `-w` wins, and `N`
 may be attached, as in `-w8`. `N` is one or more decimal digits with a value
-of at least 1. Exactly one `FILE` is required.
+of at least 1, of any size. Exactly one `FILE` is required.
 
 The entrypoint declares `program capabilities FS APartial`, so it can read
 with the supplied capability but cannot write files. It uses the interpreter
@@ -64,26 +72,20 @@ and makes no native parity claim.
 - GNU exits 1 when stdout fails, and 1 for a missing file or a directory,
   with its own messages. The tool exits 3 for a failed write and prints
   `cannot read file: FILE` for an unreadable one.
-- GNU refuses only widths beyond its size type, such as
-  `-w 99999999999999999999`, and accepts `-w 100001`. The tool refuses
-  every `N` above 100000; see the ceiling below.
+- GNU refuses widths beyond its size type, such as
+  `-w 99999999999999999999`, with exit 1. The tool accepts any positive
+  decimal; such a width prints every line whole.
 - Standard input, `-` as a name, `--`, several files, combined flags such as
   `-bs`, the obsolete `-N` spelling and the long options are not supported.
   Each is a usage error.
 
-**Ceiling on N (GAP).** The width is a unary `Nat`, one cell per byte of
-width, built before the first read. So `N` is capped at 100000, as head
-caps its count. The cap lifts when the runtime gives `Nat` a binary
-representation (RT-NAT-EVAL-BINARY for the interpreter); neither this tool
-nor the package changes then.
-
 **Throughput (GAP).** A 64 KiB file finishes, slowly. The file held 45
 lines of 1440 bytes, each 60 words of 24 bytes ending in SP, and then 691
-bytes with no LF. In the unoptimized build the tests use, `-b` took 1183 s
-and `-b -s` 1247 s, both with a peak RSS near 105 MB and both byte-equal to
-GNU, at a load near 2. The time was not attributed to a stage. In the
-package, each byte takes the `length` of the pending bytes and appends at
-their end, so the work per byte grows with the pending length, which is at
-most `N`. The fix belongs to the package or the runtime's speed, and this
-tool does not change when either improves. A file of 2^53 octets or more is
-refused as exceeding the requested range.
+bytes with no LF. In the unoptimized build the tests use, `-b` took 1253 s
+and `-b -s` 1374 s, run side by side at a load of 3 to 6, both with a peak
+RSS near 107 MB and both byte-equal to GNU. The time was not attributed to a
+stage. In the package, each byte takes the `length` of the pending bytes and
+appends at their end, so the work per byte grows with the pending length,
+which is at most `N`. The fix belongs to the package or the runtime's speed,
+and this tool does not change when either improves. A file of 2^53 octets
+or more is refused as exceeding the requested range.
