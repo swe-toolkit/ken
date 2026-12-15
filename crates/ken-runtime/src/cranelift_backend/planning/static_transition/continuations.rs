@@ -22,6 +22,7 @@ use super::abi::{
     AbiStorageOwner, AbiUnitDefinition,
 };
 use super::occurrences::{occurrence_authority, origin_of, StaticOriginId};
+use super::owner_roles::{DefiningUnit, SourceBodyOwner};
 use super::responses::StaticResponseOwnerId;
 use super::semantic_ir::{RuntimeExprShape, SemanticSourceKind};
 use super::units::{EmittableCallEdge, EmittableCallKind};
@@ -308,6 +309,11 @@ impl<'plan> ContinuationContextView<'plan> {
     }
     pub(in crate::cranelift_backend) fn raw_owner(&self) -> PredeclaredFunctionId {
         self.planned.raw_owner
+    }
+    /// Step 7b: the defining unit of the worker body this context lowers,
+    /// stamped by the planner from its raw owner.
+    pub(in crate::cranelift_backend) fn raw_defining_unit(&self) -> DefiningUnit {
+        DefiningUnit::stamp(self.planned.raw_owner)
     }
     /// `D3b` — this context's declared parameter count, so a consumer can check
     /// a capture slot against the run it actually names. ⛔ A read of existing
@@ -1711,6 +1717,11 @@ impl<'plan> ContinuationUnitView<'plan> {
     }
     pub(in crate::cranelift_backend) fn consumer_owner(&self) -> PredeclaredFunctionId {
         self.key.consumer_owner
+    }
+    /// Step 7b: the defining unit of this specialization's selected case
+    /// body, the continuation's consumer, stamped by the planner.
+    pub(in crate::cranelift_backend) fn consumer_defining_unit(&self) -> DefiningUnit {
+        DefiningUnit::stamp(self.key.consumer_owner)
     }
     pub(in crate::cranelift_backend) fn consuming_occurrence(
         &self,
@@ -7356,29 +7367,34 @@ impl StaticTransitionPlan<'_> {
         Ok(EffectiveInstance::CapturingWorker { capturing, function: self.closure_argument_function(capturing)? })
     }
 
-    /// The raw source function whose body contains `body_root`: the owner a
+    /// The raw source function whose body contains `origin`: the owner a
     /// source-iterated plan record names. Body provenance, never instance
-    /// identity (CAPACITY step 7, item 3).
-    pub(in crate::cranelift_backend) fn body_raw_owner(
-        &self, body_root: StaticOriginId,
-    ) -> Result<PredeclaredFunctionId, CraneliftBackendError> {
-        self.semantic.function_owner(body_root)?
+    /// identity (CAPACITY step 7, item 3). The sole constructor of
+    /// [`SourceBodyOwner`] (step 7b).
+    pub(in crate::cranelift_backend) fn source_body_owner(
+        &self, origin: StaticOriginId,
+    ) -> Result<SourceBodyOwner, CraneliftBackendError> {
+        self.semantic.function_owner(origin)?
+            .map(SourceBodyOwner::of_semantic_owner)
             .ok_or_else(|| planner_error("a lowered body has no function owner"))
     }
 
     /// CAPACITY step 7, item 3: the emission-plane cross-check of
-    /// [`Self::body_raw_owner`]. The two planes are independent: the semantic
+    /// [`Self::source_body_owner`]. The two planes are independent: the semantic
     /// owner of the body root, against a generated context's `raw_owner`, a
     /// capturing worker's or closure-argument unit's `original_owner`, and the
     /// unit function otherwise. Every source present must agree; a
     /// disagreement is the ruling's stop, never resolved by choosing a side.
     pub(in crate::cranelift_backend) fn check_body_raw_owner(
         &self,
-        authority: PredeclaredFunctionId,
+        authority: SourceBodyOwner,
         owner: ContinuationEmissionOwner,
-        function: PredeclaredFunctionId,
-        context_raw_owner: Option<PredeclaredFunctionId>,
+        unit: DefiningUnit,
+        context_raw_owner: Option<DefiningUnit>,
     ) -> Result<(), CraneliftBackendError> {
+        let authority = authority.function();
+        let function = unit.function();
+        let context_raw_owner = context_raw_owner.map(DefiningUnit::function);
         let mut sources = Vec::new();
         if let Some(raw) = context_raw_owner {
             sources.push(("context raw_owner", raw));
@@ -7419,9 +7435,9 @@ impl StaticTransitionPlan<'_> {
         table: &str,
         key: impl std::fmt::Debug,
         record_owner: Option<PredeclaredFunctionId>,
-        body_raw_owner: Option<PredeclaredFunctionId>,
+        body_raw_owner: Option<SourceBodyOwner>,
     ) -> Result<(), CraneliftBackendError> {
-        let Some(body) = body_raw_owner else {
+        let Some(body) = body_raw_owner.map(SourceBodyOwner::function) else {
             if cfg!(test) {
                 return Ok(());
             }
@@ -9740,11 +9756,12 @@ pub(in crate::cranelift_backend) mod tests {
     #[test]
     fn raw_owner_record_admits_the_lowered_body_owner_and_refuses_another() {
         let p = |n| super::super::units::PredeclaredFunctionId(n);
-        StaticTransitionPlan::check_raw_owner_record("table", 7, Some(p(40)), Some(p(40))).unwrap();
-        let error = StaticTransitionPlan::check_raw_owner_record("table", 7, Some(p(40)), Some(p(82)))
+        let body = |n| Some(super::super::owner_roles::SourceBodyOwner::for_test(p(n)));
+        StaticTransitionPlan::check_raw_owner_record("table", 7, Some(p(40)), body(40)).unwrap();
+        let error = StaticTransitionPlan::check_raw_owner_record("table", 7, Some(p(40)), body(82))
             .unwrap_err();
         assert!(error.to_string().contains("names raw owner Some(PredeclaredFunctionId(40))"), "{error}");
-        let error = StaticTransitionPlan::check_raw_owner_record("table", 7, None, Some(p(82)))
+        let error = StaticTransitionPlan::check_raw_owner_record("table", 7, None, body(82))
             .unwrap_err();
         assert!(error.to_string().contains("but the body being lowered is"), "{error}");
     }

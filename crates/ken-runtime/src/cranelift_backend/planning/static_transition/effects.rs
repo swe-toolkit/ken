@@ -1405,7 +1405,7 @@ impl<'src> StaticTransitionPlan<'src> {
     /// operand's producer, which may lawfully be another function.
     pub(in crate::cranelift_backend) fn host_effect_seat(
         &self,
-        body_raw_owner: Option<PredeclaredFunctionId>,
+        body_raw_owner: Option<super::owner_roles::SourceBodyOwner>,
         effect_origin: StaticOriginId,
         slot: EffectSeatSlot,
     ) -> Result<PlannedEffectSeat, CraneliftBackendError> {

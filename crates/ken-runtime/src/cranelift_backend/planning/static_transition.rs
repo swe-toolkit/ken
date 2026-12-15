@@ -58,6 +58,7 @@ mod joins_traps;
 #[cfg(feature = "px8-ds-test-support")]
 pub use joins_traps::with_forced_carrier_match_joins;
 mod occurrences;
+mod owner_roles;
 mod responses;
 mod resumptions;
 pub(in crate::cranelift_backend) use resumptions::{
@@ -200,6 +201,7 @@ pub use brackets::{
 pub(in crate::cranelift_backend) use units::{
     EmittableCallKind, PredeclaredFunctionId,
 };
+pub(in crate::cranelift_backend) use owner_roles::{DefiningUnit, PhysicalOwner, SourceBodyOwner};
 
 #[allow(unused_imports)]
 pub(in crate::cranelift_backend) use continuations::{

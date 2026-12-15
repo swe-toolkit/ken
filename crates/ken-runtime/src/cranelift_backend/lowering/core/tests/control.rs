@@ -69,7 +69,7 @@ fn producer_invocation_marker_preserves_argument_lowering_error() {
     // This is a lowering-seam test: the typed generated-unit scope keys
     // marker bookkeeping, and `defining_unit` stays the raw provenance.
     // Argument lowering refuses before any call to that unit can be emitted.
-    lowering.defining_unit = Some(PredeclaredFunctionId::for_test(0));
+    lowering.defining_unit = Some(crate::cranelift_backend::planning::DefiningUnit::for_test(PredeclaredFunctionId::for_test(0)));
     lowering.function_local.grafted_spine_scope = Some(
         GraftedSpineFunctionScope::Predeclared(PredeclaredFunctionId::for_test(0)),
     );

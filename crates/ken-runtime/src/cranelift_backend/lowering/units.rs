@@ -6030,10 +6030,10 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         function_local.grafted_spine_scope =
             Some(GraftedSpineFunctionScope::Response(emission.owner.id()));
         let declared_calls =
-            call_edges.declare_in_func(emission.row.operation_source_owner(), module, &mut func)?;
+            call_edges.declare_in_func(emission.row.operation_source_owner().function(), module, &mut func)?;
         function_local.unit_calls = declared_calls.static_bodies;
         call_edges.declare_retained_body_targets_in_func(
-            emission.row.operation_source_owner(),
+            emission.row.operation_source_owner().function(),
             module,
             &mut func,
             &mut function_local.unit_calls,
@@ -6041,7 +6041,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         function_local.declaration_calls = declared_calls.declarations;
         for successor in &emission.successors {
             let declared = call_edges.declare_in_func(
-                successor.row.operation_source_owner(),
+                successor.row.operation_source_owner().function(),
                 module,
                 &mut func,
             )?;
@@ -6057,7 +6057,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
                 }
             }
             call_edges.declare_retained_body_targets_in_func(
-                successor.row.operation_source_owner(),
+                successor.row.operation_source_owner().function(),
                 module,
                 &mut func,
                 &mut function_local.unit_calls,
@@ -6236,7 +6236,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         let token_scope = CheckedTokenFunctionScope::open(compiler)?;
         // CAPACITY step 7, item 3: the body this Function lowers is the
         // response row's effect region.
-        let body_raw_owner = compiler.static_transition_plan.body_raw_owner(emission.row.effect_origin())?;
+        let body_raw_owner = compiler.static_transition_plan.source_body_owner(emission.row.effect_origin())?;
         compiler.static_transition_plan.check_body_raw_owner(
             body_raw_owner, emission.owner.base_owner(), emission.row.effect_source_owner(), None)?;
         let ambient = AmbientBodyAuthority::bind_body(
@@ -7048,7 +7048,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
         /// continuation's own consumer. ⛔ Carried from the planner view rather
         /// than derived here; it is an existing planner fact reaching the site
         /// that needs it, not a new authority.
-        consumer_owner: PredeclaredFunctionId,
+        consumer_owner: DefiningUnit,
     }
     // `RT-WORKER-BIND` `D4` exposes its local declaration operation for a
     // separately emitted caller; a continuation function is exactly that, so
@@ -7111,7 +7111,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
                 header_parameters: unit.header().parameters,
                 header_captures: unit.header().captures,
                 frame_bytes,
-                consumer_owner: unit.consumer_owner(),
+                consumer_owner: unit.consumer_defining_unit(),
             })
         })
         .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
@@ -7490,7 +7490,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
         // which is the continuation's own consumer.
         // CAPACITY step 7, item 3: a specialization lowers the selected case
         // body of its continuation frame; its worker body is a declared callee.
-        let body_raw_owner = compiler.static_transition_plan.body_raw_owner(unit.continuation_origin)?;
+        let body_raw_owner = compiler.static_transition_plan.source_body_owner(unit.continuation_origin)?;
         compiler.static_transition_plan.check_body_raw_owner(
             body_raw_owner, ContinuationEmissionOwner::Specialization(unit.id), unit.consumer_owner, None)?;
         let ambient = AmbientBodyAuthority::bind_body(
@@ -7826,6 +7826,8 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         enclosing: ContinuationSpecializationId,
         worker_body_origin: StaticOriginId,
         raw_owner: PredeclaredFunctionId,
+        /// Step 7b: the planner-stamped defining unit of the worker body.
+        raw_defining_unit: DefiningUnit,
         /// `RT-SRCBODY-BIND-ORDER` `D2` — the RAW owner's definition arm, read
         /// from the raw owner's own descriptor rather than judged here.
         ///
@@ -7958,6 +7960,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
                 enclosing: context.enclosing_specialization(),
                 worker_body_origin: context.worker_body_origin(),
                 raw_owner,
+                raw_defining_unit: context.raw_defining_unit(),
                 raw_owner_definition,
                 raw_parameters: raw_header.parameters,
                 raw_captures: raw_header.captures,
@@ -8221,10 +8224,10 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             // ⛔ After `open_aggregate_events`, so the observation this binding
             // writes is labelled with the Function it belongs to.
             // CAPACITY step 7, item 3: the context lowers its worker body.
-            let body_raw_owner = compiler.static_transition_plan.body_raw_owner(context.worker_body_origin)?;
+            let body_raw_owner = compiler.static_transition_plan.source_body_owner(context.worker_body_origin)?;
             compiler.static_transition_plan.check_body_raw_owner(
-                body_raw_owner, emission_owner, context.raw_owner, Some(context.raw_owner))?;
-            let ambient = AmbientBodyAuthority::bind_body(compiler, emission_owner, context.raw_owner, body_raw_owner);
+                body_raw_owner, emission_owner, context.raw_defining_unit, Some(context.raw_defining_unit))?;
+            let ambient = AmbientBodyAuthority::bind_body(compiler, emission_owner, context.raw_defining_unit, body_raw_owner);
             // `D8o` — a generated CONTEXT body, whose owner is a Specialization
             // and whose kind is not.
             #[cfg(test)]
@@ -8637,7 +8640,9 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
     struct OwnedFusion {
         id: StaticContinuationFusionId,
         producer_owner: PredeclaredFunctionId,
-        consumer_owner: PredeclaredFunctionId,
+        /// Step 7b: the planner-stamped defining units of the region.
+        producer_unit: DefiningUnit,
+        consumer_unit: DefiningUnit,
         producer_body: StaticOriginId,
         /// `RT-LEXICAL-R3-FUSION-EMITTER` `D3` -- the CALL SITE the moved
         /// suffix's claimed IH invocation is authorized at. Deliberately kept
@@ -8692,7 +8697,8 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                 Ok(OwnedFusion {
                     id: fusion.id(),
                     producer_owner: claim.producer_owner(),
-                    consumer_owner: claim.consumer_owner(),
+                    producer_unit: claim.producer_defining_unit(),
+                    consumer_unit: claim.consumer_defining_unit(),
                     producer_body: claim.producer_body(),
                     consuming_call: claim.consuming_call(),
                     consuming_callee: claim.consuming_callee(),
@@ -9115,7 +9121,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
             // deliberately rather than restored.
             let lowered = {
                 let ambient =
-                    AmbientBodyAuthority::bind(compiler, causal_owner, fusion.producer_owner);
+                    AmbientBodyAuthority::bind(compiler, causal_owner, fusion.producer_unit);
                 // `RT-LEXICAL-R3-FUSION-EMITTER` `D1` — arm the interior switch
                 // for the extent of THIS region's body, and no longer.
                 //
@@ -9127,7 +9133,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                 // not be handed `None` when its caller held a key.
                 let enclosing_switch = compiler
                     .fused_consumer_authority
-                    .replace((fusion.continuation_origin, fusion.consumer_owner));
+                    .replace((fusion.continuation_origin, fusion.consumer_unit));
                 let lowered = fuse_producer_through_consumer_suffix(
                     compiler,
                     &mut builder,
@@ -11742,6 +11748,7 @@ pub(super) fn define_unit_bodies<M: Module>(
             let (offsets, frame_bytes) = unit.slot_offsets()?;
             Ok(OwnedUnitEmission {
                 function: unit.function(),
+                defining_unit: unit.defining_unit(),
                 body_occurrence: unit.body_occurrence(),
                 definition: unit.definition(),
                 header: compiler.static_transition_plan.unit_abi_header(unit)?,
@@ -11797,6 +11804,8 @@ pub(super) fn define_unit_bodies<M: Module>(
 
 struct OwnedUnitEmission {
     function: PredeclaredFunctionId,
+    /// Step 7b: the planner-stamped defining unit of this unit's own body.
+    defining_unit: DefiningUnit,
     /// The issued body occurrence this unit lowers, carried from the planner.
     body_occurrence: StaticOriginId,
     /// `RT-SRCBODY-BIND-ORDER` `D1` — carried because the ABI descriptor run
@@ -12170,12 +12179,12 @@ fn define_unit_body<M: Module>(
     // Function inherits it. ⛔ The domain is unchanged: `D5a`'s rule that an
     // ordinary predeclared unit body emits as itself.
     // CAPACITY step 7, item 3: an ordinary unit lowers its own body occurrence.
-    let body_raw_owner = compiler.static_transition_plan.body_raw_owner(unit.body_occurrence)?;
-    compiler.static_transition_plan.check_body_raw_owner(body_raw_owner, emission_owner, unit.function, None)?;
+    let body_raw_owner = compiler.static_transition_plan.source_body_owner(unit.body_occurrence)?;
+    compiler.static_transition_plan.check_body_raw_owner(body_raw_owner, emission_owner, unit.defining_unit, None)?;
     let ambient = AmbientBodyAuthority::bind_body(
         compiler,
         emission_owner,
-        unit.function,
+        unit.defining_unit,
         body_raw_owner,
     );
     #[cfg(test)]
