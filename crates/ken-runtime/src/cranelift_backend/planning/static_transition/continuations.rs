@@ -4957,6 +4957,84 @@ pub(super) fn current_lexical_availability(
     })
 }
 
+/// The capture run that static argument `index` of closure-argument
+/// specialization `specialization` occupies in that specialization's own
+/// entry, one member per run word, each named by the specialization's own
+/// entry coordinate. The one authority for a static formal's run words:
+/// `closure_argument_continuation_inputs` issues from it and
+/// `verify_closure_argument_entry_frame_membership` checks against it.
+pub(super) fn closure_argument_static_formal_run(
+    plan: &StaticTransitionPlan<'_>,
+    specialization: ClosureArgumentSpecializationId,
+    index: usize,
+) -> Result<Vec<ContinuationSourceSlotAuthority>, CraneliftBackendError> {
+    let record = plan.closure_argument_specialization(specialization)?;
+    let function = plan.closure_argument_function(specialization)?;
+    let descriptor = plan.abi.closure_argument_descriptors.get(specialization.0 as usize)
+        .filter(|descriptor| descriptor.function == function)
+        .ok_or_else(|| planner_error("closure argument specialization has no descriptor"))?;
+    let base = plan.abi.descriptors.get(record.original_owner.0 as usize)
+        .filter(|descriptor| descriptor.function == record.original_owner)
+        .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
+    let first = match record.scope {
+        super::closure_arguments::ClosureArgumentScope::Declaration => base.header.captures,
+        super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
+            u32::try_from(retained)
+                .map_err(|_| planner_capacity_error("closure argument capture count exhausted"))?
+        }
+    };
+    let (starts, end) = abi::closure_argument_capture_runs(record, first)?;
+    if end != descriptor.header.captures {
+        return Err(planner_error(
+            "a closure argument capture run ends past its specialization's entry captures",
+        ));
+    }
+    let slots = plan.abi.slots.get(descriptor.slots.start as usize..)
+        .ok_or_else(|| planner_error("closure argument entry run is outside the ABI plane"))?;
+    let argument = record.arguments.get(index)
+        .ok_or_else(|| planner_error("a static formal run names no static argument"))?;
+    if argument.worker.is_some() {
+        return Err(planner_error(
+            "a static argument with a specialized worker has no lexical capture run to carry",
+        ));
+    }
+    let defining = occurrence_authority(plan, argument.closure_origin)?;
+    let mut run = Vec::with_capacity(argument.captures as usize);
+    for ordinal in 0..argument.captures {
+        let capture = starts[index].checked_add(ordinal)
+            .ok_or_else(|| planner_capacity_error("closure argument capture run exhausted"))?;
+        if capture >= descriptor.header.captures {
+            return Err(planner_error(
+                "a closure argument capture run ends past its specialization's entry captures",
+            ));
+        }
+        let position = descriptor.header.parameters.checked_add(capture)
+            .ok_or_else(|| planner_capacity_error("closure argument entry position exhausted"))?;
+        let slot = slots.get(position as usize).copied()
+            .filter(|slot| slot.kind == AbiSlotKind::Capture && slot.ordinal == capture)
+            .ok_or_else(|| planner_error(
+                "a closure argument capture run position is not a capture slot of its specialization",
+            ))?;
+        let child = defining.children.iter()
+            .find(|child| child.position == ordinal + 1)
+            .ok_or_else(|| planner_error(
+                "a static argument's capture run word has no lexical capture source",
+            ))?;
+        run.push(ContinuationSourceSlotAuthority {
+            coordinate: ContinuationSourceCoordinate::EntryAbi {
+                source_owner: function,
+                source_abi_position: position,
+                source: ContinuationInputSource::LexicalCapture { source_origin: child.origin },
+            },
+            carrier: slot.carrier,
+            ownership: slot.ownership,
+            storage_owner: slot.storage_owner,
+            referent_affinity: lifetime_referent_affinity(child.lifetime),
+        });
+    }
+    Ok(run)
+}
+
 /// **`D3b` re-cut — build the two consumer-specific availability views.**
 ///
 /// ⛔ The `emitter` argument names the frame that will *emit* this call, and it
@@ -5011,29 +5089,6 @@ pub(super) fn closure_argument_continuation_inputs(
             push(input.clone());
             continue;
         }
-        let record = plan.closure_argument_specialization(specialization)?;
-        let function = plan.closure_argument_function(specialization)?;
-        let descriptor = plan.abi.closure_argument_descriptors.get(specialization.0 as usize)
-            .filter(|descriptor| descriptor.function == function)
-            .ok_or_else(|| planner_error("closure argument specialization has no descriptor"))?;
-        let base = plan.abi.descriptors.get(record.original_owner.0 as usize)
-            .filter(|descriptor| descriptor.function == record.original_owner)
-            .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
-        let first = match record.scope {
-            super::closure_arguments::ClosureArgumentScope::Declaration => base.header.captures,
-            super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
-                u32::try_from(retained)
-                    .map_err(|_| planner_capacity_error("closure argument capture count exhausted"))?
-            }
-        };
-        let (starts, end) = abi::closure_argument_capture_runs(record, first)?;
-        if end != descriptor.header.captures {
-            return Err(planner_error(
-                "a closure argument capture run ends past its specialization's entry captures",
-            ));
-        }
-        let slots = plan.abi.slots.get(descriptor.slots.start as usize..)
-            .ok_or_else(|| planner_error("closure argument entry run is outside the ABI plane"))?;
         // The record keys its arguments in its own coordinate; the one lookup
         // that owns that rule answers. The error is the cross-check that it
         // agrees with `closure_argument_entry_position` having found no word.
@@ -5042,72 +5097,57 @@ pub(super) fn closure_argument_continuation_inputs(
                 "a static formal continuation input names no unique static argument",
             ));
         };
-        let argument = &record.arguments[index];
-        if argument.worker.is_some() {
-            return Err(planner_error(
-                "a static argument with a specialized worker has no lexical capture run to carry",
-            ));
-        }
-        let defining = occurrence_authority(plan, argument.closure_origin)?;
+        let run = closure_argument_static_formal_run(plan, specialization, index)?;
         #[cfg(feature = "px8-ds-test-support")]
-        let mut projected = Vec::new();
-        for ordinal in 0..argument.captures {
-            let capture = starts[index].checked_add(ordinal)
-                .ok_or_else(|| planner_capacity_error("closure argument capture run exhausted"))?;
-            if capture >= descriptor.header.captures {
-                return Err(planner_error(
-                    "a closure argument capture run ends past its specialization's entry captures",
-                ));
-            }
-            let position = descriptor.header.parameters.checked_add(capture)
-                .ok_or_else(|| planner_capacity_error("closure argument entry position exhausted"))?;
-            let slot = slots.get(position as usize).copied()
-                .filter(|slot| slot.kind == AbiSlotKind::Capture && slot.ordinal == capture)
-                .ok_or_else(|| planner_error(
-                    "a closure argument capture run position is not a capture slot of its specialization",
-                ))?;
-            let child = defining.children.iter()
-                .find(|child| child.position == ordinal + 1)
-                .ok_or_else(|| planner_error(
-                    "a static argument's capture run word has no lexical capture source",
-                ))?;
-            #[cfg(feature = "px8-ds-test-support")]
-            projected.push(position);
-            push(ContinuationSourceSlotAuthority {
-                coordinate: ContinuationSourceCoordinate::EntryAbi {
-                    source_owner: function,
-                    source_abi_position: position,
-                    source: ContinuationInputSource::LexicalCapture { source_origin: child.origin },
+        {
+            let record = plan.closure_argument_specialization(specialization)?;
+            let function = plan.closure_argument_function(specialization)?;
+            let descriptor = plan.abi.closure_argument_descriptors.get(specialization.0 as usize)
+                .filter(|descriptor| descriptor.function == function)
+                .ok_or_else(|| planner_error("closure argument specialization has no descriptor"))?;
+            let base = plan.abi.descriptors.get(record.original_owner.0 as usize)
+                .filter(|descriptor| descriptor.function == record.original_owner)
+                .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
+            let first = match record.scope {
+                super::closure_arguments::ClosureArgumentScope::Declaration => base.header.captures,
+                super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
+                    u32::try_from(retained)
+                        .map_err(|_| planner_capacity_error("closure argument capture count exhausted"))?
+                }
+            };
+            let argument = &record.arguments[index];
+            let positions = run.iter()
+                .map(|member| match member.coordinate {
+                    ContinuationSourceCoordinate::EntryAbi { source_abi_position, .. } => Ok(source_abi_position),
+                    _ => Err(planner_error("a static formal run member is not an entry coordinate")),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            super::closure_arguments::record_static_formal_run(
+                super::closure_arguments::StaticFormalRunObservation {
+                    root: root.0,
+                    specialization: specialization.0,
+                    source_owner: record.original_owner.0,
+                    formal: source_abi_position,
+                    source_parameters: base.header.parameters,
+                    capturing_scope: matches!(
+                        record.scope,
+                        super::closure_arguments::ClosureArgumentScope::CapturingClosure { .. }
+                    ),
+                    argument_closure_origin: argument.closure_origin.0,
+                    entry_parameters: descriptor.header.parameters,
+                    entry_captures: descriptor.header.captures,
+                    argument_captures: argument.captures,
+                    first_run_ordinal: first,
+                    arguments: record.arguments.iter()
+                        .map(|argument| (argument.position, argument.captures))
+                        .collect(),
+                    positions,
                 },
-                carrier: slot.carrier,
-                ownership: slot.ownership,
-                storage_owner: slot.storage_owner,
-                referent_affinity: lifetime_referent_affinity(child.lifetime),
-            });
+            );
         }
-        #[cfg(feature = "px8-ds-test-support")]
-        super::closure_arguments::record_static_formal_run(
-            super::closure_arguments::StaticFormalRunObservation {
-                root: root.0,
-                specialization: specialization.0,
-                source_owner: record.original_owner.0,
-                formal: source_abi_position,
-                source_parameters: base.header.parameters,
-                capturing_scope: matches!(
-                    record.scope,
-                    super::closure_arguments::ClosureArgumentScope::CapturingClosure { .. }
-                ),
-                argument_closure_origin: argument.closure_origin.0,
-                entry_parameters: descriptor.header.parameters,
-                entry_captures: descriptor.header.captures,
-                argument_captures: argument.captures,
-                first_run_ordinal: first,
-                arguments: record.arguments.iter()
-                    .map(|argument| (argument.position, argument.captures))
-                    .collect(),
-                positions: projected,
-            },
-        );
+        for member in run {
+            push(member);
+        }
     }
     Ok(expanded)
 }
