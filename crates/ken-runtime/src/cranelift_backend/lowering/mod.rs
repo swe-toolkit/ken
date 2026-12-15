@@ -441,6 +441,73 @@ pub(in crate::cranelift_backend) use super::planning::{
     StaticContinuationFusionDescriptor, StaticContinuationFusionKey, StaticContinuationFusionPlan,
 };
 use super::planning::{DefiningUnit, PhysicalOwner, SourceBodyOwner};
+
+/// CAPACITY step 7b follow-up: the source-body arrival census (px8 test
+/// support only).
+///
+/// Every source occurrence that arrives at the head of `lower_expr` or
+/// `lower_computational_producer_expr` is compared with the installed
+/// `body_raw_owner`. Each distinct installed-to-source edge where the two
+/// differ is recorded once, with its first origin, the head it arrived at,
+/// and, when that origin was resolved as a retained root, the call site that
+/// resolved it. A mismatch whose first origin is not a resolved root arrived
+/// mid-body through child derivation.
+///
+/// With `KEN_SOURCE_BODY_CENSUS` set, each first arrival is appended to that
+/// file as one line; nothing is written otherwise.
+#[cfg(feature = "px8-ds-test-support")]
+pub(in crate::cranelift_backend) mod source_body_census {
+    use super::{SourceBodyOwner, StaticOriginId};
+    use std::cell::RefCell;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::panic::Location;
+
+    type Edge = (Option<SourceBodyOwner>, Option<SourceBodyOwner>);
+
+    thread_local! {
+        static ROOTS: RefCell<BTreeMap<StaticOriginId, &'static Location<'static>>> =
+            const { RefCell::new(BTreeMap::new()) };
+        static EDGES: RefCell<BTreeSet<Edge>> = const { RefCell::new(BTreeSet::new()) };
+    }
+
+    /// A retained root resolved at `site`.
+    pub(in crate::cranelift_backend) fn note_root(origin: StaticOriginId, site: &'static Location<'static>) {
+        ROOTS.with(|roots| {
+            roots.borrow_mut().entry(origin).or_insert(site);
+        });
+    }
+
+    /// One arrival at a lowering head.
+    pub(in crate::cranelift_backend) fn note_arrival(
+        head: &'static str,
+        origin: StaticOriginId,
+        installed: Option<SourceBodyOwner>,
+        source: Option<SourceBodyOwner>,
+    ) {
+        if installed == source {
+            return;
+        }
+        let first = EDGES.with(|edges| edges.borrow_mut().insert((installed, source)));
+        if !first {
+            return;
+        }
+        let Some(path) = std::env::var_os("KEN_SOURCE_BODY_CENSUS") else {
+            return;
+        };
+        let root = ROOTS.with(|roots| roots.borrow().get(&origin).copied());
+        let entry = match root {
+            Some(site) => format!("root {}:{}", site.file().rsplit('/').next().unwrap_or(""), site.line()),
+            None => "child".to_string(),
+        };
+        use std::io::Write;
+        if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(
+                log,
+                "EDGE installed={installed:?} source={source:?} first={origin:?} head={head} entry={entry}"
+            );
+        }
+    }
+}
 #[cfg(feature = "px8-ds-test-support")]
 use super::planning::{
     checked_ih_generated_entry_arrival_mutation,
