@@ -4325,6 +4325,10 @@ fn lower_body_term_with_plans(
         let runtime_arguments = &arguments[constructor.family_parameter_count..];
         let mut args = Vec::with_capacity(runtime_arguments.len());
         for (index, argument) in runtime_arguments.iter().enumerate() {
+            if matches!(**argument, CheckedCoreBodyTerm::ErasedOmegaSubterm) {
+                args.push(erased_constructor_field());
+                continue;
+            }
             let mut child_path = path.to_vec();
             child_path.extend([13, index as u64]);
             args.push(lower_body_term_with_plans(
@@ -8639,6 +8643,14 @@ fn constructor_application_spine<'a>(
     Some((constructor, args))
 }
 
+/// The runtime slot of a constructor field whose argument the Ω plan erased
+/// at this site. Data layouts are positional and keep every field (match
+/// methods bind it), so the slot is kept and filled with an inert immediate
+/// that no computation reads: an Ω-typed field binder has only Ω occurrences.
+fn erased_constructor_field() -> RuntimeExpr {
+    RuntimeExpr::Value(RuntimeValue::Bool(false))
+}
+
 fn lower_constructor_application(
     constructor: &checked_core::CheckedCoreConstructorView,
     args: &[&CheckedCoreBodyTerm],
@@ -8684,6 +8696,9 @@ fn lower_constructor_application(
     let runtime_args = args[constructor.family_parameter_count..]
         .iter()
         .map(|arg| {
+            if matches!(**arg, CheckedCoreBodyTerm::ErasedOmegaSubterm) {
+                return Ok(erased_constructor_field());
+            }
             lower_body_term_inner(
                 arg,
                 declarations,
