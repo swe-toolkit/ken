@@ -182,6 +182,7 @@ crates/ken-cli/tests/rt_native_nested_constructor_subpattern.rs	catalog/packages
 crates/ken-cli/tests/rt_native_nested_inductive_recursion_trap.rs	catalog/packages/	ken-cli::rt_native_nested_inductive_recursion_trap
 crates/ken-cli/tests/rt_native_nested_match_bound_value.rs	catalog/packages/	ken-cli::rt_native_nested_match_bound_value
 crates/ken-cli/tests/rt_native_nested_outcome_order.rs	catalog/packages/	ken-cli::rt_native_nested_outcome_order
+crates/ken-cli/tests/rt_native_nonblocking_bracket_terminal.rs	catalog/packages/	ken-cli::rt_native_nonblocking_bracket_terminal
 crates/ken-cli/tests/rt_native_nonroot_hostio_effect_answer.rs	catalog/packages/	ken-cli::rt_native_nonroot_hostio_effect_answer
 crates/ken-cli/tests/rt_native_nontail_ih.rs	catalog/packages/	ken-cli::rt_native_nontail_ih
 crates/ken-cli/tests/rt_native_pipe_early_close_settlement.rs	catalog/packages/	ken-cli::rt_native_pipe_early_close_settlement
