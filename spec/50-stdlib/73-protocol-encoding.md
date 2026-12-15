@@ -762,3 +762,105 @@ catalog acceptance.
 RecordLog changes no existing export or law and adds no trusted fact,
 primitive, kernel rule or surface form. Its catalog delivery must check
 both laws and preserve the exact trusted identity set across load.
+
+## 5. Base64 over octets
+
+`Protocol.Encoding.Base64` is the pure codec for the standard Base64
+alphabet (RFC 4648 §4). Both the payload and the encoded text are
+`List Octet`, using the `Octet` of §1.1. The text consists of ASCII code
+values, not `Char` or `String`. Splitting and joining bit groups uses the
+structural Boolean fields of `Octet`; it requires neither integer division
+nor a byte primitive.
+
+### 5.1 Public operations
+
+```ken
+pub fn base64_encode (bytes : List Octet) : List Octet
+pub fn base64_decode (text : List Octet) : Option (List Octet)
+pub fn base64_quanta (n : Nat) : Nat
+```
+
+`base64_quanta` is the ceiling of the payload length divided by three,
+computed structurally. It returns `Zero` on `Zero` and `Suc Zero` on
+both `Suc Zero` and `Suc (Suc Zero)`. On `Suc (Suc (Suc m))` it returns
+`Suc (base64_quanta m)`. Each quantum yields four output octets, including
+any padding.
+
+### 5.2 Encoding and strict decoding
+
+In the following alphabet, a symbol's zero-based position is its six-bit
+value. Each symbol denotes its ASCII octet. The padding octet `=` is
+`0x3D` and is not in the alphabet.
+
+```text
+ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/
+```
+
+`base64_encode` takes consecutive groups of three payload octets in list
+order. Read each octet from `bit7` to `bit0`. Split the resulting 24 bits,
+in order, into four groups of six, and write the corresponding alphabet
+octet for each group. A final short group follows the same bit order:
+
+- For one octet, form two sextets, appending four zero bits to the second,
+  then write `==` after the two alphabet octets.
+- For two octets, form three sextets, appending two zero bits to the third,
+  then write `=` after the three alphabet octets.
+
+There is no separator, line break, or terminator. Empty input gives empty
+text, with no padding.
+
+`base64_decode` consumes the entire text in groups of four octets. A
+group of four alphabet octets yields all three payload octets. Only the
+final group may contain padding, and only in either of these forms:
+
+- Two alphabet octets followed by `==`, with the low four bits of the
+  second sextet zero. Recover one payload octet.
+- Three alphabet octets followed by `=`, with the low two bits of the
+  third sextet zero. Recover two payload octets.
+
+In all cases, recover octets from the alphabet sextets in the same bit
+order as encoding, discarding only the required zero fill in a padded
+last group. For valid text return `Some` of the recovered list in order
+(including `Some` of the empty list for empty text). Return `None` for
+any other text: this includes incomplete groups, non-alphabet octets
+other than padding in the positions above, nonzero fill bits, and any
+text after a padded group. There is no partial payload in a refusal.
+
+Line wrapping, `-w`, `-i`, newline stripping, and error reporting belong
+to the client. If the client accepts concatenated padded groups, it
+splits the text after each padded group and decodes the segments separately.
+Missing padding in a final segment of length two or three modulo four is
+also a client concern: append the missing `=` octets before calling
+strict decode. Padding cannot fix nonzero fill bits. Whether a command
+prints partial output on invalid input is outside this package contract.
+
+### 5.3 Completion laws
+
+The three laws require checked proof bodies at zero trust. `length` is
+from `Data.Collections.List`; `mul` is from
+`Data.Numeric.Nat.Arithmetic`.
+
+- `base64_decode_encode` lets a client recover every original payload from
+  its encoded text.
+- `base64_encode_length` gives the unwrapped output length, including
+  padding, for a client that budgets or wraps the text.
+- `base64_encode_decode` lets a client rely on a successful strict decode
+  as acceptance of a canonical spelling. Re-encoding reproduces the
+  entire accepted text, not just an accepted prefix.
+
+```ken
+pub theorem base64_decode_encode (xs : List Octet)
+  : Equal (Option (List Octet)) (base64_decode (base64_encode xs)) (Some (List Octet) xs)
+
+pub theorem base64_encode_length (xs : List Octet)
+  : Equal Nat (length Octet (base64_encode xs))
+      (mul (Suc (Suc (Suc (Suc Zero)))) (base64_quanta (length Octet xs)))
+
+pub theorem base64_encode_decode (text : List Octet) (xs : List Octet)
+  (h : Equal (Option (List Octet)) (base64_decode text) (Some (List Octet) xs))
+  : Equal (List Octet) (base64_encode xs) text
+```
+
+These are the package's Completion laws; client normalization is not a
+premise of any law. Catalog delivery must preserve the exact trusted
+identity set and add no primitive, kernel rule, class, or surface form.
