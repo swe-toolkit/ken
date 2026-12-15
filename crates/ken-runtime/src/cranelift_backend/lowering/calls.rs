@@ -1398,8 +1398,19 @@ impl<'a> Lowering<'a> {
                         "RecursiveResidual",
                         "a bound generated context needs its carried recursive-position residual",
                     ))?;
-                    let (_forwarded, worker, context) =
-                        self.decode_recursive_residual(builder, base, &disposition)?;
+                    // Arm C (Architect evt_5rhk2hg7skec7): one call to the
+                    // per-(owner, context, slot) decode helper; inline only
+                    // where an AGG gate declines.
+                    let (worker, context) = match self.emit_outlined_residual_decode(
+                        builder, base, &disposition, context,
+                    )? {
+                        Some(decoded) => decoded,
+                        None => {
+                            let (_forwarded, worker, context) =
+                                self.decode_recursive_residual(builder, base, &disposition)?;
+                            (worker, context)
+                        }
+                    };
                     // Both complete runs have independent cardinalities. A wrapped
                     // value reads every Capture from the word, never from a frame.
                     if worker.len() != disposition.worker_captures as usize

@@ -43,6 +43,10 @@ impl CarriedResidualWord {
         self.slot
     }
 
+    pub(super) fn word(self) -> cranelift_codegen::ir::Value {
+        self.word
+    }
+
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
