@@ -950,6 +950,11 @@ impl StaticResponseOwnerId {
     pub(in crate::cranelift_backend) fn ordinal(self) -> u32 {
         self.0
     }
+
+    #[cfg(test)]
+    pub(in crate::cranelift_backend) fn for_test(ordinal: u32) -> Self {
+        Self(ordinal)
+    }
 }
 
 /// The forward-declaration and selected-caller contract for one response owner.

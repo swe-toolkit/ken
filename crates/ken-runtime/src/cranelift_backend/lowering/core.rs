@@ -3194,18 +3194,41 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     // Independent validation inputs are captured before graph construction.
     // They remain opaque to every emission operation and are consumed only by
     // the finished graph query, so AC-3 can vary one across whole compilations.
-    let grafted_spine_validation_inputs = static_transition_plan
-        .static_response_feasibility_ledger_all()?
-        .map_err(|infeasible| infeasible.refusal())?
-        .iter()
-        .map(|row| (row.vis_origin(), row.producer_call_origin()))
-        .chain(
-            static_transition_plan
-                .static_response_deferred()
-                .iter()
-                .map(|row| (row.vis_origin(), row.producer_call_origin())),
-        )
-        .collect::<BTreeSet<_>>();
+    //
+    // CAPACITY step 7, Architect stop-A ruling: a specialized row is keyed by
+    // its response owner. Two owners' rows can share one vis and one producer
+    // call; a `(vis, producer)` key collapses them into one member with two
+    // lawful terminals. Deferred rows have no owner.
+    let grafted_spine_validation_inputs = {
+        let ledger = static_transition_plan
+            .static_response_feasibility_ledger_all()?
+            .map_err(|infeasible| infeasible.refusal())?;
+        let owners = static_transition_plan
+            .static_response_owner_specializations()?
+            .map_err(|infeasible| infeasible.refusal())?;
+        let mut rows = BTreeSet::new();
+        for owner in owners.iter() {
+            let mut matching = ledger.iter().filter(|row| row.id() == owner.response());
+            let (Some(row), None) = (matching.next(), matching.next()) else {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    "a response owner does not name exactly one validated response row".to_string(),
+                ));
+            };
+            rows.insert(GraftedSpineValidationRow::Specialized {
+                owner: owner.id(),
+                member: row.vis_origin(),
+                expected_source: row.producer_call_origin(),
+            });
+        }
+        rows.extend(static_transition_plan.static_response_deferred().iter().map(|row| {
+            GraftedSpineValidationRow::Deferred {
+                member: row.vis_origin(),
+                expected_source: row.producer_call_origin(),
+            }
+        }));
+        rows
+    };
     let pending_vis_record_protocol = static_transition_plan.pending_vis_settlements.protocol.clone();
     let response_owner_settlements = static_transition_plan.pending_vis_settlements.owners.clone();
     let response_bracket_exits = static_transition_plan.pending_vis_settlements.bracket_exits.clone();

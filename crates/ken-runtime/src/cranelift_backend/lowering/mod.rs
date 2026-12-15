@@ -527,7 +527,7 @@ pub(in crate::cranelift_backend) use super::surface::{
 use super::grafted_spine_control_graph::{
     GraftedSpineControlGraph, GraftedSpineControlGraphBuilder,
     GraftedSpineFunctionScope, PendingGraftedSpineCall,
-    PendingGraftedSpineTerminal,
+    PendingGraftedSpineTerminal, GraftedSpineValidationRow,
 };
 
 // `#[cfg(test)]`-only: an unconditional `use` of this breaks the non-test

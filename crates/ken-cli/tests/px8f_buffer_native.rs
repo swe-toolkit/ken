@@ -984,6 +984,7 @@ fn grafted_spine_expected_source_changes_validation_not_actual_lowering_graph() 
             assert_ne!(selected.expected_source, replacement);
 
             let mutation = ken_runtime::GraftedSpineValidationMutation::SubstituteExpectedSource {
+                owner: selected.owner,
                 member: selected.member,
                 original: selected.expected_source,
                 replacement,
@@ -1023,10 +1024,12 @@ fn grafted_spine_expected_source_changes_validation_not_actual_lowering_graph() 
             assert_eq!(mutated.validations.len(), exact.validations.len());
             let mut changed = 0usize;
             for (before, after) in exact.validations.iter().zip(&mutated.validations) {
-                if before.member == selected.member
+                if before.owner == selected.owner
+                    && before.member == selected.member
                     && before.expected_source == selected.expected_source
                 {
                     changed += 1;
+                    assert_eq!(after.owner, before.owner);
                     assert_eq!(after.member, before.member);
                     assert_eq!(after.expected_source, replacement);
                     let error = after
