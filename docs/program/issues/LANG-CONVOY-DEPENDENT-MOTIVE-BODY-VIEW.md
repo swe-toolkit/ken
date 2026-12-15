@@ -54,11 +54,17 @@ shape, with rows. No kernel or surface change.
 
 ## Symptom inventory
 
-§1a count 1 (Architect `evt_7p31j6cz1q90`; D0 measurement first, repair
-boundary `omega_erasure.rs` plus `compiler_driver.rs` :2840-2960).
+§1a count 2 (Architect `evt_45e12b30k0q3t`; D0.4 attribution probe at
+`bab6a14af` before any repair; next trigger 3). Count 1: Architect
+`evt_7p31j6cz1q90`, D0 measurement first, repair boundary `omega_erasure.rs`
+plus `compiler_driver.rs` :2840-2960. The datagram app's E0084
+`idle_events` marker is its own open boundary, not an acceptance row here.
 
 1. native erasure walk (`normalize_runtime_body` → `infer_node` →
    `reascribe_motives`) exhausts the 256 MiB worker stack on the newly
    admitted ParameterIrrelevantDependent body — keyed on term depth
    under the per-node reascription fallback (finite vs unbounded
    unmeasured).
+2. Ω-classified subterm reaches a computational lowering arm in
+   decide_member once normalization terminates (A1 E0079, bab6a14af) —
+   keyed on the subterm's position (pending D0.4)
