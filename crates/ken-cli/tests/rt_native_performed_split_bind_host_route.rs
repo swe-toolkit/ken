@@ -86,7 +86,12 @@ fn roots() -> [std::path::PathBuf; 1] {
 fn assert_native_parity(name: &'static str, source: String, stdout: &'static [u8]) {
     std::thread::Builder::new()
         .name(format!("split-bind-host-route-{name}"))
-        // Matches the px10 parity workers' stated recursive baseline.
+        // Provisioned baseline (stated-stacks act 2), measured on this
+        // candidate's dev build in 16 KiB steps: all three rows overflow at
+        // 1568 KiB and pass at 1584 KiB (an independent probe: overflow at
+        // 1552, pass at 1600). 4096 KiB leaves 2512 KiB of headroom over the
+        // passing bound, about 2.6x, and equals the px10 parity workers'
+        // stated recursive baseline.
         .stack_size(4 * 1024 * 1024)
         .spawn(move || {
             let root = tempfile::tempdir().expect("isolated parity root");
