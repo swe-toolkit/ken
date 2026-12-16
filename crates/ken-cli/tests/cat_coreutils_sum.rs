@@ -34,13 +34,25 @@ struct Ran {
     code: i32,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+    /// Reads the `FailFor` preload refused.
+    refused: usize,
+}
+
+/// How the host's positioned reads behave for one run.
+#[derive(Clone, Copy)]
+enum Reads {
+    Whole,
+    /// Every read transfers at most this many octets.
+    Capped(usize),
+    /// Every read of the file with this name fails with EIO.
+    FailFor(&'static str),
 }
 
 /// Runs sum in a fresh directory holding `files`, with `args` as its
-/// arguments. A name ending in `/` is created as a directory. `read_cap` caps
-/// every positioned read at that many octets; `full_stdout` sends stdout to
-/// `/dev/full`, so every write to it fails.
-fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_stdout: bool) -> Ran {
+/// arguments. A name ending in `/` is created as a directory. `reads` shapes
+/// every positioned read; `full_stdout` sends stdout to `/dev/full`, so every
+/// write to it fails.
+fn run(files: &[(&str, &[u8])], args: &[&str], reads: Reads, full_stdout: bool) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     for (name, bytes) in files {
         if let Some(name) = name.strip_suffix('/') {
@@ -65,8 +77,14 @@ fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_std
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(File::create(dir.path().join("stderr")).unwrap());
-    if let Some(cap) = read_cap {
-        command.env("LD_PRELOAD", short_pread_preload(dir.path(), cap));
+    match reads {
+        Reads::Whole => {}
+        Reads::Capped(cap) => {
+            command.env("LD_PRELOAD", short_pread_preload(dir.path(), cap));
+        }
+        Reads::FailFor(name) => {
+            command.env("LD_PRELOAD", eio_pread_preload(dir.path(), name));
+        }
     }
     let started = Instant::now();
     let mut child = command.spawn().expect("spawn ken run");
@@ -90,6 +108,8 @@ fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_std
             std::fs::read(dir.path().join("stdout")).unwrap()
         },
         stderr: std::fs::read(dir.path().join("stderr")).unwrap(),
+        refused: std::fs::read(dir.path().join("refused.log"))
+            .map_or(0, |log| log.iter().filter(|&&b| b == b'\n').count()),
     }
 }
 
@@ -130,6 +150,69 @@ ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
         .status()
         .expect("compile the short-pread preload");
     assert!(status.success(), "short-pread preload compilation failed");
+    library
+}
+
+// A test-side read fault: every `pread`/`pread64` on a descriptor whose path
+// ends in `/name` fails with EIO and appends a line to `refused.log`, so a run
+// shows that the fault was injected. Other descriptors read normally.
+fn eio_pread_preload(dir: &Path, name: &str) -> PathBuf {
+    let source = dir.join("eio_pread.c");
+    let library = dir.join("libeio_pread.so");
+    std::fs::write(
+        &source,
+        r#"#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+static int refused(int fd) {
+  char link[64], path[4096];
+  snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+  ssize_t n = readlink(link, path, sizeof path - 1);
+  if (n < 0) return 0;
+  path[n] = 0;
+  const char *base = strrchr(path, '/');
+  if (!base || strcmp(base + 1, TARGET) != 0) return 0;
+  int log = open(LOG, O_WRONLY | O_CREAT | O_APPEND, 0600);
+  if (log >= 0) {
+    (void)!write(log, "eio\n", 4);
+    close(log);
+  }
+  errno = EIO;
+  return 1;
+}
+
+ssize_t pread(int fd, void *buf, size_t count, off_t offset) {
+  static ssize_t (*next)(int, void *, size_t, off_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "pread");
+  if (refused(fd)) return -1;
+  return next(fd, buf, count, offset);
+}
+
+ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
+  static ssize_t (*next)(int, void *, size_t, off64_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "pread64");
+  if (refused(fd)) return -1;
+  return next(fd, buf, count, offset);
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new("cc")
+        .arg(format!("-DTARGET=\"{name}\""))
+        .arg(format!("-DLOG=\"{}\"", dir.join("refused.log").display()))
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&library)
+        .arg(&source)
+        .arg("-ldl")
+        .status()
+        .expect("compile the EIO preload");
+    assert!(status.success(), "EIO preload compilation failed");
     library
 }
 
@@ -206,7 +289,7 @@ fn pattern(length: usize) -> Vec<u8> {
 }
 
 fn assert_sums(files: &[(&str, &[u8])], args: &[&str], cap: Option<usize>, expected: &str) {
-    let ran = run(files, args, cap, false);
+    let ran = run(files, args, cap.map_or(Reads::Whole, Reads::Capped), false);
     assert_eq!(
         ran.code,
         0,
@@ -335,7 +418,7 @@ fn options_choose_the_algorithm() {
         &["-rx", "a.txt"],
         &["--help", "a.txt"],
     ] {
-        let ran = run(&files, args, None, false);
+        let ran = run(&files, args, Reads::Whole, false);
         assert_eq!(ran.code, 2, "{args:?}");
         assert!(ran.stdout.is_empty(), "{args:?}");
         assert_eq!(ran.stderr, b"usage: sum [-r|-s] FILE...\n", "{args:?}");
@@ -350,7 +433,12 @@ fn options_choose_the_algorithm() {
 #[test]
 fn unreadable_files_are_named_and_the_rest_summed() {
     let files: [(&str, &[u8]); 3] = [("a.txt", b"abc\n"), ("e.txt", b""), ("dir/", b"")];
-    let ran = run(&files, &["a.txt", "missing", "dir", "e.txt"], None, false);
+    let ran = run(
+        &files,
+        &["a.txt", "missing", "dir", "e.txt"],
+        Reads::Whole,
+        false,
+    );
     assert_eq!(ran.code, 1);
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
@@ -361,6 +449,44 @@ fn unreadable_files_are_named_and_the_rest_summed() {
         "sum: missing: No such file or directory\nsum: dir: Is a directory\n"
     );
 
-    let full = run(&files, &["-s", "a.txt"], None, true);
+    let full = run(&files, &["-s", "a.txt"], Reads::Whole, true);
     assert_eq!(full.code, 3, "{:?}", String::from_utf8_lossy(&full.stderr));
+}
+
+/// AC-2, a read that fails after the file opened. Promise class: durable
+/// invariant; the message is this tool's, since GNU's wording for EIO was not
+/// observed. MEASURED: with every read of `bad.bin` failing with EIO, the run
+/// names it on stderr, still sums the file after it, and exits 1; the preload
+/// records that it refused at least one read; without the preload the same
+/// invocation sums all three files and exits 0. CLAIMED: a host read error
+/// ends only that file. THE GAP: one host error, EIO, on the file's first
+/// read.
+#[test]
+fn a_failed_read_is_named_and_the_rest_summed() {
+    let files: [(&str, &[u8]); 3] = [("a.txt", b"abc\n"), ("bad.bin", b"abc\n"), ("e.txt", b"")];
+    let args = ["a.txt", "bad.bin", "e.txt"];
+    let control = run(&files, &args, Reads::Whole, false);
+    assert_eq!(
+        control.code,
+        0,
+        "{:?}",
+        String::from_utf8_lossy(&control.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&control.stdout),
+        "08288     1 a.txt\n08288     1 bad.bin\n00000     0 e.txt\n"
+    );
+    assert_eq!(control.refused, 0);
+
+    let ran = run(&files, &args, Reads::FailFor("bad.bin"), false);
+    assert!(ran.refused > 0, "the preload must refuse a read of bad.bin");
+    assert_eq!(ran.code, 1);
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "08288     1 a.txt\n00000     0 e.txt\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stderr),
+        "sum: bad.bin: cannot read file\n"
+    );
 }
