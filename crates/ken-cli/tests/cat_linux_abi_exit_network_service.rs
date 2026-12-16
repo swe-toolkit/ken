@@ -410,10 +410,11 @@ fn invalid_arguments_do_not_start_the_listener() {
     }
 }
 
-/// Transition sentinel, retired by RT-NATIVE-STATIC-CLOSURE-VALUE-POSITION-BUILD,
-/// the WP that owns the value-position refusal, as on supervisor. MEASURED:
-/// exit 1 with the value-position refusal (a closure capturing a static
-/// closure argument) as the first error, and no artifact. CLAIMED: the CLI build passes
+/// Transition sentinel, retired by RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE,
+/// the WP that owns the bracket settlement's placement refusal, as on
+/// supervisor (CAPACITY's narrowed AC-1, Steward evt_6a4qwn2ta0epj).
+/// MEASURED: exit 1 with the placement refusal (brackets.rs:478) as the first
+/// error, and no artifact. CLAIMED: the CLI build passes
 /// closure-argument owner validation, pending-call admission, now issued once
 /// per closure-argument copy
 /// (RT-NATIVE-CLOSURE-ARGUMENT-PENDING-ADMISSION-OWNERSHIP), the C4 planning
@@ -427,13 +428,13 @@ fn invalid_arguments_do_not_start_the_listener() {
 /// calls such as the inlined `mul` no longer consume
 /// (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT, Architect evt_76enpz9bcrwwg), and
 /// the `int_to_uint16_raw` conversion, now native
-/// (RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES). THE GAP: the refusal fires
-/// inside define_unit_bodies, before the generated contexts and close, so this
-/// row witnesses neither the per-context checked calls, the close, AC-2b/c/d,
-/// native lowering of the closure-argument specializations, the CASL lexical
-/// shift, nor native parity.
+/// (RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES), and the value-position
+/// refusal, which no longer fires (RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY).
+/// THE GAP: the refusal fires at the bracket settlement, before close, so this
+/// row witnesses neither the close, AC-2b/c/d, the CASL lexical shift, nor
+/// native parity.
 #[test]
-fn line_service_native_build_stops_at_the_static_closure_value_capture() {
+fn line_service_native_build_stops_at_the_bracket_settlement() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let artifacts = root.path().join("artifacts");
     fs::create_dir(&artifacts).unwrap();
@@ -453,9 +454,10 @@ fn line_service_native_build_stops_at_the_static_closure_value_capture() {
     assert_eq!(
         first_error,
         concat!(
-            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
-            "unsupported runtime-IR lowering: ClosureArgument: ",
-            "a closure capturing a static closure argument is not admitted"
+            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
+            "Cranelift backend failure: native static transition planner invariant failed; ",
+            "please report this compiler bug: a marked bracket settlement is lowered ",
+            "outside its K call's emission placement"
         )
     );
     assert_eq!(fs::read_dir(artifacts).unwrap().count(), 0);
