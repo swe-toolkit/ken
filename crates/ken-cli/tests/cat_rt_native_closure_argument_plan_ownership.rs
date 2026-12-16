@@ -1143,3 +1143,71 @@ fn template_selected_under_a_capturing_sibling_covers_neither_its_scope_nor_a_si
         observed.template_only_overrides
     );
 }
+
+/// The CAPACITY step 7d planning-time agreement refusal, as rendered at
+/// object emission.
+const TEMPLATE_ONLY_CENSUS_DISAGREEMENT: &str = concat!(
+    "ObjectEmission/checked_process_object: Cranelift backend failure: native static ",
+    "transition planner invariant failed; please report this compiler bug: ",
+    "a template-only worker body has a consumer no generated context supersedes"
+);
+
+/// Build `source` on the CLI's 256 MiB elaboration stack and return the
+/// refusal's code and text. With `drop_capturing_workers`, the template-only
+/// decision ignores the capturing-worker class of its census on this thread.
+fn census_refusal(label: &str, source: &str, drop_capturing_workers: bool) -> (String, String) {
+    let roots = [repository().join("catalog/packages")];
+    let artifacts = tempfile::tempdir().unwrap();
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024 * 1024)
+            .spawn_scoped(scope, || {
+                let build = || {
+                    ken_cli::build_native_program_with_roots(
+                        source,
+                        ken_cli::SourceFormat::Ken,
+                        &roots,
+                        "native-program",
+                        artifacts.path(),
+                        profile(),
+                    )
+                };
+                let built = if drop_capturing_workers {
+                    ken_runtime::with_template_only_capturing_worker_consumers_ignored(build)
+                } else {
+                    build()
+                };
+                let error = match built {
+                    Ok(_) => panic!("{label}: the native build was expected to refuse"),
+                    Err(error) => error,
+                };
+                (error.code().as_str().to_owned(), error.to_string())
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    })
+}
+
+// Durable invariant (guard control, CAPACITY step 7d). MEASURED: the refusal
+// of the two-specialization bracket fixture when the template-only decision
+// ignores the capturing-worker class of the worker-body census, and the
+// refusal without that mutation. CLAIMED: a worker body that a capturing
+// closure worker runs has a consumer no generated context supersedes, so a
+// plan that treats it as template-only disagrees with its census and refuses
+// at planning time by name; the unmutated plan keeps the body executable and
+// never raises that refusal. THE GAP: the disagreeing classification is
+// supplied by test support; no unmutated plan disagrees with its census,
+// because the census decides the classification.
+#[test]
+fn template_only_worker_body_disagreeing_with_its_census_refuses_at_planning() {
+    let label = "two-specialization bracket";
+    let (code, refusal) = census_refusal(label, TWO_SPECIALIZATION_BRACKET, true);
+    assert_eq!(code, "N0003", "{label}: {refusal}");
+    assert_eq!(refusal, TEMPLATE_ONLY_CENSUS_DISAGREEMENT, "{label}");
+    let (_, unmutated) = census_refusal(label, TWO_SPECIALIZATION_BRACKET, false);
+    assert_ne!(
+        unmutated, TEMPLATE_ONLY_CENSUS_DISAGREEMENT,
+        "{label}: the census disagreement refusal fired without the mutation"
+    );
+}
