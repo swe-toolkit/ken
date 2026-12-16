@@ -3,6 +3,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};
 
+use crate::test_support::{wait_until_blocked, Blocked};
+
 #[test]
 fn spawn_plan_passes_exact_argv_and_env_and_reports_exit() {
     let mut plan = SpawnPlanV1::new(b"/bin/sh".to_vec()).unwrap();
@@ -196,6 +198,11 @@ impl Decoy {
 
 impl Drop for Decoy {
     fn drop(&mut self) {
+        // On a green path the decoy sleep is live (each user asserts it); let
+        // it leave its loader before the kill. A red test is already failing.
+        if !std::thread::panicking() {
+            wait_until_blocked(self.pid, Blocked::Sleep);
+        }
         let _ = pidfd_send_signal(self.fd.as_raw_fd(), libc::SIGKILL);
         let _ = self.shell.wait();
     }
@@ -207,6 +214,7 @@ impl Drop for Decoy {
 fn terminal_settle_kills_and_reaps_held_child_not_spoofed_decoy() {
     let decoy = Decoy::new();
     let mut child = shell_plan("exec sleep 4").spawn().unwrap();
+    wait_until_blocked(child.pid(), Blocked::Sleep);
     child.pid = decoy.pid;
     assert_eq!(child.settle_exit(true).unwrap(), ChildExitV1::Signaled(9));
     decoy.assert_running();
@@ -223,6 +231,7 @@ fn signal_uses_held_identity_not_spoofed_decoy_pid() {
         ChildIdentityV1::Held(fd) => fd.as_raw_fd(),
         ChildIdentityV1::ReapedAtSpawn => panic!("child must be held"),
     };
+    wait_until_blocked(child.pid(), Blocked::Sleep);
     child.pid = decoy.pid;
     child.send_signal(libc::SIGKILL).unwrap();
     let mut exited = libc::pollfd {
@@ -382,6 +391,7 @@ fn pidfd_mint_emfile_cleans_up_child_before_error() {
         .find(|line| line.starts_with("SigIgn:"))
         .unwrap();
     let bits = u64::from_str_radix(ignored.split_whitespace().nth(1).unwrap(), 16).unwrap();
+    wait_until_blocked(probe.pid(), Blocked::Sleep);
     assert_eq!(probe.settle_exit(true).unwrap(), ChildExitV1::Signaled(9));
     assert_ne!(
         bits & (1 << (libc::SIGTERM - 1)),
