@@ -3035,6 +3035,11 @@ fn prepare_native_program_from_elaborated(
                 id: env.prelude_env.ok_id,
             })
         })?;
+    let [completed, would_block] = env.prelude_env.px12_nonblocking_ids;
+    let nonblocking_id = normalization_env.constructor(completed).and_then(|(family, method)| {
+        (method == 0 && family.constructors.len() == 2 && family.constructors[1].id == would_block)
+            .then_some(family.id)
+    });
     // Read membership from the checked environment, not the barrier view.
     let type_level = native_body_type_level_folds(&env.env);
     // Recursive barriers give this normalization its own immutable environment.
@@ -3084,6 +3089,7 @@ fn prepare_native_program_from_elaborated(
                 &symbols,
                 env.prelude_env.resource_id,
                 ok_method,
+                nonblocking_id,
             )
             .map_err(NativeProgramBuildError::Driver)?,
         );
