@@ -317,7 +317,8 @@ impl BracketSettlementControlView {
             }
             let k_placement = row
                 .as_ref()
-                .map(|row| plan.k_emission_placement(row.k_identity()))
+                .map(|row| plan.k_emission_placement(row.k_identity())
+                    .and_then(|placed| bracket_lowering_placement(plan, placed)))
                 .transpose()?;
             let k_transfer_claims = match (&row, k_placement) {
                 (Some(row), Some(emitter @ ContinuationEmissionOwner::Predeclared(_)))
@@ -446,6 +447,22 @@ fn bracket_region_selected(
     placement: Option<ContinuationEmissionOwner>,
 ) -> bool {
     !row_some || k_placement == placement
+}
+
+/// The physical owner that lowers S for a K call placed at `placed`. A
+/// continuation specialization whose key names a capturing closure-argument
+/// worker W has no function of its own: its code is W's function, so S
+/// lowers under ClosureArgument(W). Every other placement is its own owner.
+fn bracket_lowering_placement(
+    plan: &StaticTransitionPlan<'_>,
+    placed: ContinuationEmissionOwner,
+) -> Result<ContinuationEmissionOwner, CraneliftBackendError> {
+    let ContinuationEmissionOwner::Specialization(cs) = placed else { return Ok(placed) };
+    let unit = plan.continuation_specializations.get(cs.0 as usize)
+        .filter(|unit| unit.id == cs)
+        .ok_or_else(|| planner_error("a bracket K placement names no specialization"))?;
+    Ok(unit.key.worker.capturing_worker
+        .map_or(placed, ContinuationEmissionOwner::ClosureArgument))
 }
 
 /// The per-instance settlement projection, a pure function of the regions at

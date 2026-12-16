@@ -7931,12 +7931,17 @@ impl<'a> Lowering<'a> {
                         std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
                         std::ops::ControlFlow::Continue(args) => args,
                     };
-                    let (body, env) =
+                    let (body, entry, env) =
                         self.settle_bracket_at_source(builder, &region, &lowered_args)?;
                     // CAPACITY step 7b follow-up: the K root entered below must
                     // be the one the planner's row names.
                     if !region.row().is_some_and(|row| row.k_body_origin() == body) {
                         return Err(Self::bracket_error("a settled bracket K is not its row's K body"));
+                    }
+                    if let ResponseKEntry::Worker { worker, boundary_environment } = entry {
+                        let value = self.enter_bracket_k_worker(builder, &region, worker, boundary_environment, body, env)?;
+                        let value = self.continue_joined_operand(builder, value, Some(eliminators))?;
+                        return Ok(ProducerTrampolineStep::ordinary(value));
                     }
                     if let Some(value) = self.transfer_bracket_k(builder, &region, body, &env, producer_env)? {
                         let value = self.continue_joined_operand(builder, value, Some(eliminators))?;
@@ -18617,11 +18622,14 @@ impl<'a> Lowering<'a> {
                         self.lower_expr(builder, arg, env)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let (body, k_env) =
+                let (body, entry, k_env) =
                     self.settle_bracket_at_source(builder, &region, &lowered_args)?;
                 // CAPACITY step 7b follow-up: as at the producer construct.
                 if !region.row().is_some_and(|row| row.k_body_origin() == body) {
                     return Err(Self::bracket_error("a settled bracket K is not its row's K body"));
+                }
+                if let ResponseKEntry::Worker { worker, boundary_environment } = entry {
+                    return self.enter_bracket_k_worker(builder, &region, worker, boundary_environment, body, k_env);
                 }
                 if let Some(value) = self.transfer_bracket_k(builder, &region, body, &k_env, env)? {
                     return Ok(value);
