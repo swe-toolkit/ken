@@ -1,0 +1,25 @@
+program capabilities FS AFull
+import Capability.Process.Exit (host_pure)
+data Tag (n : Nat) : Type where {
+  Hit : Nat → Equal Nat n n → Nat → Tag n;
+  Miss : Nat → Tag n
+}
+fn nargs (input : ProcessInput) : Nat = match input {
+  MkProcessInput arguments _environment _cwd |-> match arguments { Nil |-> Zero; Cons _ _ |-> Suc Zero } }
+fn g (b : Nat) : Nat = Suc b
+theorem same (n : Nat) : Equal Nat n n = Refl
+fn f (b : Nat) : Tag (g b) = match b {
+  Zero |-> Hit (g Zero) (Suc Zero) (same (g Zero)) Zero;
+  Suc k |-> Hit (g (Suc k)) (Suc Zero) (same (g (Suc k))) (Suc k) }
+fn val (n : Nat) (t : Tag n) : Nat = match t { Hit a _h c |-> a; Miss m |-> m }
+fn mul2 (n : Nat) : Nat = match n { Zero |-> Zero; Suc k |-> Suc (Suc (mul2 k)) }
+fn build (k : Nat) (acc : List (Tag (Suc Zero))) : List (Tag (Suc Zero)) = match k {
+  Zero |-> acc;
+  Suc j |-> build j (Cons (Tag (Suc Zero)) (f Zero) acc) }
+fn total (xs : List (Tag (Suc Zero))) : Nat = match xs { Nil |-> Zero; Cons t rest |-> match val (Suc Zero) t { Zero |-> total rest; Suc _ |-> Suc (total rest) } }
+fn modsix (n : Nat) : Nat = match n { Zero |-> Zero; Suc a |-> match a { Zero |-> Suc Zero; Suc b |-> match b { Zero |-> Suc (Suc Zero); Suc c |-> match c { Zero |-> Suc (Suc (Suc Zero)); Suc d |-> match d { Zero |-> Suc (Suc (Suc (Suc Zero))); Suc e |-> match e { Zero |-> Suc (Suc (Suc (Suc (Suc Zero)))); Suc r |-> modsix r } } } } } }
+fn code (n : Nat) : UInt8 = match n { Zero |-> (20 : UInt8); Suc k |-> match k { Zero |-> (21 : UInt8); Suc k2 |-> match k2 { Zero |-> (22 : UInt8); Suc k3 |-> match k3 { Zero |-> (23 : UInt8); Suc k4 |-> match k4 { Zero |-> (24 : UInt8); Suc _ |-> (25 : UInt8) } } } } }
+fn hundred (n : Nat) : Nat = mul2 (mul2 (mul2 (mul2 (mul2 (mul2 (mul2 (mul2 (mul2 (mul2 (Suc n))))))))))
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (code (modsix (total (build (hundred (nargs input)) (Nil (Tag (Suc Zero))))))))
