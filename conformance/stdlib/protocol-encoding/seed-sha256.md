@@ -3,7 +3,9 @@
 Format: [conformance case format](../../README.md).
 Spec: [protocol encoding §7][sha256].
 Frame: [SPEC-DATA-BINARY-SHA256 AC-2][frame].
-AC-1 contract: `252bea93c39563171fb2b46d1d207e179e31ed63` §73.7.
+Initial AC-1 source reviewed: `252bea93c39563171fb2b46d1d207e179e31ed63`
+§73.7; withdrawn after the stack-overflow CI failure. Reconcile it
+against the respin before final review.
 
 [frame]: ../../../docs/program/issues/SPEC-DATA-BINARY-SHA256.md
 [sha256]: ../../../spec/50-stdlib/73-protocol-encoding.md#7-sha-256-over-octets
@@ -813,14 +815,14 @@ padded lengths are 64 and 128 octets. The full two-block digest rows
 exercise block chaining, but no finite set proves general compression
 or the unproved Word32 and length-field contracts.
 
-The AC-1 package is routed but not yet on `origin/main`. This candidate
-must be rebased onto the then-current `origin/main` after that dependency
-lands. Only on that final base should the extracted fence be checked with
-`ken check` and the required law-specific mutations be run. No Ken check,
-seed execution, official conformance, CI, publication, or landing is
-claimed here.
+The initial AC-1 source tip cited above was withdrawn after the
+catalog-evidence-frontier stack-overflow failure. This seed is not yet
+validated against an AC-1 respin. After the new §73.7 and packages land,
+rebase this branch, refresh the contract source reference, and only then
+check the extracted fence and required mutations. No Ken check, seed
+execution, official conformance, CI, publication, or landing is claimed.
 
-Clean-room record: first-party AC-2 frame, exact approved §73.7, and
-first-principles expected-value checks recorded in the CV review. No
-implementation source, `local/refs`, Yon, or copyleft source was
-consulted for this seed.
+Clean-room record: first-party AC-2 frame, the initial §73.7 from the
+cited AC-1 source, and first-principles expected-value checks recorded
+in the CV review. No implementation source, `local/refs`, Yon, or
+copyleft source was consulted for this seed.
