@@ -56,7 +56,13 @@ counting and the error messages are client work.
 Treat anchors as perishable. If a settled input is false on the landed
 base, stop and report the mismatch; do not build around it.
 
-## Completion laws (Architect rules the final list at AC-0)
+## Completion laws (as framed; superseded at AC-0)
+
+The Architect's AC-0 ruling (`evt_6sneg6t80dzsr`) replaced this list
+with five laws: `name_split` over any nonempty slash run, `name_bare`,
+a new `name_root` (`dir_name (s ++ b)` is `/`), `trailing_slash_inert`
+and `suffix_strip`. Section 83 states the final list. The draft list
+follows.
 
 Write `/` for the slash byte and `++` for byte concatenation.
 
@@ -81,11 +87,17 @@ The all-slash and empty operands are pinned by the vectors, not a law.
 - **AC-1.** The section states both operations, `strip_suffix` and every
   law by public type. The CV and the Architect review it, with a
   Decision.
-- **AC-2.** A seed with every measured row above. Refused twins: a
-  `dir_name` built from `path_parent` and `path_render` returns `/usr`
-  for `//usr/lib`, and must fail law 1. A `strip_suffix` that also strips
-  a suffix equal to the whole name returns empty for `.txt` and `.txt`,
-  and must fail law 4.
+- **AC-2.** A seed with every measured row above, plus the AC-0 GNU
+  rows (`a//b`, `//usr//lib//`, `/a`, `//a`, `///a`, `a///b//c///`).
+  Four refused twins, law numbers as in section 83:
+  - a `dir_name` built from `path_parent` and `path_render` returns
+    `/usr` for `//usr/lib`, and must fail `name_split`;
+  - a `strip_suffix` that also strips a suffix equal to the whole name
+    returns empty for `.txt` and `.txt`, and must fail `suffix_strip`;
+  - a `dir_name` that removes only the last separator slash returns
+    `a/` for `a//b`, and must fail `name_split`;
+  - a `dir_name` that treats a root-attached name as bare returns `.`
+    for `/a`, and must fail `name_root`.
 
 ## Stop
 
