@@ -1,7 +1,7 @@
 ---
 id: LANG-PARSER-ALL-FORMS-HEAP-STACK
 title: "Records, match, let, if, lambda, types and patterns still recurse in the parser and abort at depths from 43 to 89 at the default test-thread stack. Put every recursive expression, type and pattern form on the heap stack and bound that LANG-PARSER-NESTED-EXPR-STACK-DEPTH introduced"
-status: ready
+status: active
 owner: language
 size: L
 tier: T1
@@ -35,22 +35,43 @@ bound.
   again, keeping their C0023 worker claim on a form that still recurses
   past the bound, or converting each with a stated disposition.
 
-## Order of work
+## AC-0 result and ruling
 
-1. **AC-0.** At the landed predecessor, re-measure each remaining form's
-   threshold, including types and patterns. Re-measure the depth at which
-   the returned tree's recursive drop aborts. If a walk after parsing
-   (drop, elaborator) aborts below the bound, stop to the Architect to
-   rule whether it is in scope.
-2. Implement on the shared stack and add the rows.
+AC-0 (`evt_5fvdth4b00v62`, on `bb0ba8fc9`) hit the frame's stop: tree drop,
+the resolver and the elaborator all abort far below 65536. The Architect
+narrowed the objective (`evt_7bt1nqxfsmb9m`):
+
+> Parsing a source, and dropping its tree, never abort on the default test
+> thread (2 MiB, `RUST_MIN_STACK` unset) for any form at nesting depth
+> ≤ 65536, and for any iterative non-nesting chain of length ≤ 65536.
+
+In scope: every recursive parser form in the AC-0 tables, plus temporal
+formulas and nested modules; `reassociate_default_expr`; dropping `Expr`,
+`Type` and `Pattern` trees, including the syntax-error path in the parser;
+and the drop of application, projection, operator and type-application
+chains. The double parse of `(y : T)` in `enter_arrow_expr` is in scope:
+classify it once, accepting exactly today's sources. The resolver and the
+elaborator are out of scope (`LANG-RESOLVE-ELAB-NESTING-DEPTH`); touch them
+only where the drop change forces a mechanical edit.
+
+**Drop preflight, before building.** Probe `impl Drop` on `Expr`, `Type`
+and `Pattern` (a heap worklist drain) and report the E0509 site count and
+files. If every site is in `parser.rs` or `ast.rs`, use it. Otherwise use a
+child-box newtype that owns the iterative drop, and say why. A nesting
+bound does not cap drop depth, so it is not a substitute.
 
 ## Acceptance
 
-- **AC-1.** Each remaining form at 4x its AC-0 threshold parses at the
-  default test-thread stack with `RUST_MIN_STACK` unset. A parity row at a
-  depth inside today's limit builds the same tree as the recursive parser.
-- **AC-2.** Restoring per-level recursion for each form reddens its AC-1
-  row. Name each row and assertion.
+- **AC-1.** One row per form in the AC-0 tables, at 65536 or at the form's
+  bound, covering parse plus drop on the default thread; one row per
+  chain kind at length 65536; one row for the error-path drop. Each row is
+  red at `bb0ba8fc9` with a named stack overflow. The 24-level nested
+  refinement completes, and the 14, 16 and 18-level timings are reported
+  before and after.
+- **AC-2.** Restoring per-level recursion for each form, and recursive drop,
+  reddens its AC-1 row. Name each row and assertion. The six moved
+  `lang_elab_native_stack_depth.rs` rows keep their C0023 claim on a form
+  that still recurses, or each gets a stated disposition.
 - **AC-3.** Every new test has its `scripts/ci-read-sets.tsv` row. CI is
   green.
 
