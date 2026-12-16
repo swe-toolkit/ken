@@ -6,7 +6,7 @@ owner: spec
 size: M
 tier: T1
 gate: architect
-depends_on: []
+depends_on: [LANG-CATALOG-SOURCE-DEPTH-STACK-OVERFLOW]
 blocks: []
 github: null
 origin: "Operator 2026-12-11: verified coreutils; 2026-12-06: favour breadth. Spec lane runway after SPEC-DATA-BINARY-BASE32 AC-2 and SPEC-FILESYSTEM-PATH-BASENAME-DIRNAME. Steward-framed, 2026-12-16."
