@@ -9,7 +9,8 @@ shared bit-by-bit octet comparison, with checked reflexivity and soundness
 for single octets and for octet lists compared with `list_eq`.
 `decode_within` reads the same spelling under a caller's cap and refuses a
 larger length without building it; three more checked laws tie it to
-`decode`.
+`decode`. `from_host` and `to_host` convert between host `UInt8` lists and
+octet lists, as unproved glue with no law.
 
 ## Contents
 
@@ -64,6 +65,17 @@ zero admits only a canonical zero.
 this is not a varint digit and not a host `UInt8` conversion. Byte-level
 consumers such as the CRC-32 and JSON number bridges share this one copy.
 
+`from_host` and `to_host` are the host-byte adapters. `from_host` turns each
+`UInt8` into the octet with its code, keeping length and order;
+`octet_of_code` does that for one `Int` code, saturating below 0 and above
+255, so `octet_of_code 256` is the octet with code 255. `to_host` reads each
+octet with `octet_value` and narrows it with `Data.Numeric.FixedWidth`'s
+checked `intToUInt8`, which succeeds on every octet code, so it returns
+`Some` of the list of the same length. They live here, beside `Octet`, so a
+byte client imports them without the HTTP service closure. They are client
+glue: no law states their round trip, and none would hold without a new
+trusted fact about host bytes.
+
 `octet_eq x y` is `True` exactly when all eight corresponding bits agree,
 bit 7 included. It compares the structural bits, not numeric values or a
 host representation. HTTP/1.1 framing and routing, RecordLog and JsonText
@@ -76,7 +88,9 @@ compares names, methods or checksums does not keep its own copy of either
 lemma.
 
 The public declarations lead the source: `Octet`, `VarintResult`,
-`octet_value`, `octet_eq`, `encode`, `decode`, then `decode_encode`,
+`octet_value`, the adapters `from_host`, `to_host` and `octet_of_code` with
+their private step `remainder`, then `octet_eq`, `encode`, `decode`, then
+`decode_encode`,
 `encode_decode`, `incomplete_prefix`, `octet_eq_self`, `octet_eq_sound`,
 `octets_eq_self` and `octets_eq_sound`, then `VarintBounded`,
 `decode_within` and its laws `decode_within_agrees`,
@@ -91,8 +105,9 @@ lemmas come last: the codec's, ending with the strict-prefix predicate
 lemmas behind the single-octet laws, and `cons_eq` behind
 `octets_eq_sound`. The package imports `Core.Logic.Transport`,
 `Core.Logic.Compare`'s `list_eq`, `Data.Collections.Derived`'s
-`list_append` and `Core.Classes.LawfulClasses`' `leq_nat`, `bool_eq`,
-`bool_and` and `and_cases`.
+`list_append`, `Data.Numeric.FixedWidth`'s `intToUInt8` and
+`Core.Classes.LawfulClasses`' `leq_nat`, `bool_eq`, `bool_and` and
+`and_cases`.
 
 ```ken
 import Core.Classes.LawfulClasses (and_cases, bool_and, bool_eq, leq_nat)
@@ -102,6 +117,8 @@ import Core.Logic.Compare (list_eq)
 import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Collections.Derived (list_append)
+
+import Data.Numeric.FixedWidth (intToUInt8)
 
 pub data Octet : Type where {
   MkOctet :
@@ -136,6 +153,52 @@ pub fn octet_value (octet : Octet) : Int =
           (push_bit
             b2
             (push_bit b3 (push_bit b4 (push_bit b5 (push_bit b6 (push_bit b7 (0 : Int))))))))
+  }
+
+pub fn from_host (bytes : List UInt8) : List Octet =
+  match bytes {
+    Nil ↦ Nil Octet;
+    Cons byte rest ↦ Cons Octet (octet_of_code (uint8_to_int byte)) (from_host rest)
+  }
+
+pub fn to_host (octets : List Octet) : Option (List UInt8) =
+  match octets {
+    Nil ↦ Some (List UInt8) (Nil UInt8);
+    Cons octet rest ↦
+      match intToUInt8 (octet_value octet) {
+        None ↦ None (List UInt8);
+        Some byte ↦
+          match to_host rest {
+            None ↦ None (List UInt8);
+            Some tail ↦ Some (List UInt8) (Cons UInt8 byte tail)
+          }
+      }
+  }
+
+pub fn octet_of_code (number : Int) : Octet =
+  let
+    b7 = leq_int (128 : Int) number;
+    r7 = remainder b7 number (128 : Int);
+    b6 = leq_int (64 : Int) r7;
+    r6 = remainder b6 r7 (64 : Int);
+    b5 = leq_int (32 : Int) r6;
+    r5 = remainder b5 r6 (32 : Int);
+    b4 = leq_int (16 : Int) r5;
+    r4 = remainder b4 r5 (16 : Int);
+    b3 = leq_int (8 : Int) r4;
+    r3 = remainder b3 r4 (8 : Int);
+    b2 = leq_int (4 : Int) r3;
+    r2 = remainder b2 r3 (4 : Int);
+    b1 = leq_int (2 : Int) r2;
+    r1 = remainder b1 r2 (2 : Int);
+    b0 = leq_int (1 : Int) r1
+  in
+    MkOctet b0 b1 b2 b3 b4 b5 b6 b7
+
+fn remainder (take : Bool) (number : Int) (weight : Int) : Int =
+  match take {
+    True ↦ sub_int number weight;
+    False ↦ number
   }
 
 pub fn octet_eq (x : Octet) (y : Octet) : Bool =
@@ -1472,10 +1535,10 @@ The structural octet keeps the digit and the continuation flag visible to
 pattern matching, so the decoder needs no division and canonicality is a
 structural fact. A bounded `Nat` digit or a finite index would carry a
 range premise and division facts the catalog does not prove, and the
-primitive `UInt8` has no bit the kernel can compute. The adapter between
-`Octet` and `UInt8`, and so `Bytes`, is deferred to the first byte-stream
-client as unproved glue; it carries no law here, and a law about it would
-need a new trusted fact.
+primitive `UInt8` has no bit the kernel can compute. The adapters between
+`Octet` and `UInt8`, and so `Bytes`, live here as unproved glue for
+byte-stream clients: `from_host` and `to_host` carry no law, and a law about
+them would need a new trusted fact.
 
 A fixed-width range such as a 64-bit limit, or a budget on input length,
 is client policy rather than a decoding rule of this package. The cap of
@@ -1512,6 +1575,9 @@ the interpreter.
   [Structural comparison](../../Core/Logic/Compare.ken.md)
   — `list_eq`, the list comparison the two list-level laws are stated
   with.
+- **Narrowing provider** —
+  [Fixed-width integers](../../Data/Numeric/FixedWidth.ken.md)
+  — `intToUInt8`, the checked narrowing behind `to_host`.
 - **Order and Boolean provider** —
   [Lawful classes](../../Core/Classes/LawfulClasses.ken.md)
   — `leq_nat`, the order test the capped laws compare the cap with, and
@@ -1522,7 +1588,8 @@ the interpreter.
 1. **Public API.** `Octet` with `MkOctet`, `VarintResult` with
    `VarintValue`, `VarintIncomplete` and `VarintMalformed`,
    `VarintBounded` with `VarintWithin` and `VarintOverCap`, the octet
-   reader `octet_value`, the octet comparison `octet_eq`, the three
+   reader `octet_value`, the host-byte adapters `from_host`, `to_host`
+   and `octet_of_code`, the octet comparison `octet_eq`, the three
    operations `encode`, `decode` and `decode_within`, and ten checked
    laws: `decode_encode`, `encode_decode`, `incomplete_prefix`,
    `octet_eq_self`, `octet_eq_sound`, `octets_eq_self`, `octets_eq_sound`,
@@ -1533,13 +1600,17 @@ the interpreter.
    structural recursion; the proofs use `cong`, `sym`, `trans`, `J` and
    `absurd` only, and `leq_nat` is the provider's order test.
    `octet_value` folds the eight bits with the prelude's `add_int` and
-   `mul_int`; no law mentions it. `octet_eq` is a conjunction of eight
-   `bool_eq` tests, and its laws use `and_cases`, `sym`, `J` and `absurd`.
+   `mul_int`; no law mentions it. `from_host` and `to_host` are structural
+   recursion over the list, with the prelude's `uint8_to_int` and
+   `FixedWidth`'s `intToUInt8`; `octet_of_code` compares and subtracts
+   with the prelude's `leq_int` and `sub_int`. No law mentions them.
+   `octet_eq` is a conjunction of eight `bool_eq` tests, and its laws use
+   `and_cases`, `sym`, `J` and `absurd`.
    The list-level laws are structural recursion on the left list over
    `list_eq`, using `cong`, `sym`, `J` and `absurd`.
 3. **Trusted-base delta.** Zero: all ten laws have checked proof bodies,
    and the package adds no `Axiom`, postulate, primitive or foreign
-   operation. Inherited trust from the prelude and the three providers
+   operation. Inherited trust from the prelude and the providers
    stays distinct from local trust.
 4. **Validation.** The
    [varint seed](../../../../conformance/stdlib/protocol-encoding/seed-varint.md)

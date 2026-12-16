@@ -26,7 +26,7 @@ const STATED_STACK_BYTES: usize = 8 * 1024 * 1024;
 const N: usize = 4096;
 
 const PROBE: &str = r#"
-import Application.Service.Connection (from_host, to_host)
+import Protocol.Encoding.Varint (from_host, to_host)
 
 fn round_trip (xs : List UInt8) : Option (List UInt8) = to_host (from_host xs)
 "#;

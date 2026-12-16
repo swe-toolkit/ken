@@ -72,13 +72,13 @@ import Capability.System.Resource
 import Capability.Time.Monotonic (monotonic_now)
 
 import Application.Service.Connection
-  (Wire, Frame, Ending, Hold, Close, Drained, MkDrained, step, from_host, to_host)
+  (Wire, Frame, Ending, Hold, Close, Drained, MkDrained, step)
 
 import Data.Collections.List (length)
 
 import Data.Numeric.FixedWidth (intToUInt16)
 
-import Protocol.Encoding.Varint (Octet)
+import Protocol.Encoding.Varint (Octet, from_host, to_host)
 
 pub proc serve
       (a : Auth)

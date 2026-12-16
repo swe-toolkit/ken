@@ -29,9 +29,7 @@ import Data.Numeric.Nat.Arithmetic (add)
 
 import Core.Classes.LawfulClasses (IsTrue, leq_nat)
 
-import Protocol.Encoding.Varint (Octet, MkOctet, octet_value)
-
-import Data.Numeric.FixedWidth (intToUInt8)
+import Protocol.Encoding.Varint (Octet, MkOctet)
 
 import Data.Numeric.Nat.Order (leq_nat_weaken_right)
 
@@ -216,52 +214,6 @@ pub fn progress (q : Type) (r : Type) (reader : List Octet → Frame q r) : Prop
     → Equal Bool
     (leq_nat (Suc (length Octet rest)) (length Octet input))
     True
-
-pub fn from_host (bytes : List UInt8) : Wire =
-  match bytes {
-    Nil ↦ Nil Octet;
-    Cons byte rest ↦ Cons Octet (octet_of_code (uint8_to_int byte)) (from_host rest)
-  }
-
-pub fn to_host (wire : Wire) : Option (List UInt8) =
-  match wire {
-    Nil ↦ Some (List UInt8) (Nil UInt8);
-    Cons octet rest ↦
-      match intToUInt8 (octet_value octet) {
-        None ↦ None (List UInt8);
-        Some byte ↦
-          match to_host rest {
-            None ↦ None (List UInt8);
-            Some tail ↦ Some (List UInt8) (Cons UInt8 byte tail)
-          }
-      }
-  }
-
-pub fn octet_of_code (number : Int) : Octet =
-  let
-    b7 = leq_int (128 : Int) number;
-    r7 = remainder b7 number (128 : Int);
-    b6 = leq_int (64 : Int) r7;
-    r6 = remainder b6 r7 (64 : Int);
-    b5 = leq_int (32 : Int) r6;
-    r5 = remainder b5 r6 (32 : Int);
-    b4 = leq_int (16 : Int) r5;
-    r4 = remainder b4 r5 (16 : Int);
-    b3 = leq_int (8 : Int) r4;
-    r3 = remainder b3 r4 (8 : Int);
-    b2 = leq_int (4 : Int) r3;
-    r2 = remainder b2 r3 (4 : Int);
-    b1 = leq_int (2 : Int) r2;
-    r1 = remainder b1 r2 (2 : Int);
-    b0 = leq_int (1 : Int) r1
-  in
-    MkOctet b0 b1 b2 b3 b4 b5 b6 b7
-
-fn remainder (take : Bool) (number : Int) (weight : Int) : Int =
-  match take {
-    True ↦ sub_int number weight;
-    False ↦ number
-  }
 
 -- Visible ASCII text (codes 32..126) as wire octets. Each character is
 -- compared against the visible codes and counted up from space, so the

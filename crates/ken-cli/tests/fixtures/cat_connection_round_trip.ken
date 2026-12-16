@@ -1,6 +1,6 @@
 program capabilities FS APartial
 
-import Application.Service.Connection (from_host, to_host)
+import Protocol.Encoding.Varint (from_host, to_host)
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program, host_pure)
 
