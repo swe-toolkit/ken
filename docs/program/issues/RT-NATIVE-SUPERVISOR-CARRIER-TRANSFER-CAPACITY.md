@@ -361,8 +361,15 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 16, unchanged by the non-advancing 7e D0 return (arm E2, E3
-not fired, Architect `evt_2jvpf0acxg0pw`; the route split out).
+§1a count 18. Count 18 (entry 18 at the PX8-F O1 build on candidate
+878944dbc, Architect `evt_2r24qe3a50n0k`, advancing; Research advisory
+`evt_675t9ggmtrqa5`; ruling `evt_42pp63ymp7m5x`: O1 stands, the
+seed-relative law goes to RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY;
+next Research trigger at 21). Count 17 (entry 17 at the PX8-F can_exit
+refusal, Architect `evt_4m1w2vgkvh4qh`, advancing; M-x measured before the
+entry-kind ruling `evt_crkg9y08a4g0`). Count 16 was unchanged by the
+non-advancing 7e D0 return (arm E2, E3 not fired, Architect
+`evt_2jvpf0acxg0pw`; the route split out).
 Count 16 (entry 16 at step-7d WIP 98dc46f44, Architect
 `evt_7wj1gq3jm7v0n`, advancing; both bracket boundaries are one entry; 7d
 kept as built; 7e worker route waits on a log-only D0, and the Steward
@@ -477,6 +484,12 @@ after the step-4 population measurement. Entry 1 is independent.
     template-only disposition, which the 7d census no longer grants:
     bracket_rows enters K as a worker; line_service and supervisor lower S
     inside W's function (P10/P81/P169), where no region is placed.
+17. Seed law requires no exit, but a value-returning P3 entry returns by
+    design; keyed on the owner's entry kind (tail versus transport), which
+    GraftedSpineCall does not record.
+18. Nested activation's terminal charged to the outer seed: keyed on
+    terminal-node membership in one global absorbing set, not on the seed's
+    member or activation.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
@@ -500,6 +513,16 @@ Provisionally a consumer that assumes "closure code = its own body's unit",
 a different kind from 7 to 12. P8 (the K variant and worker at :6960, plus
 a census of every `Lowered::Closure` consumer) decides it before the fix
 is ruled.
+Entries 17 and 18 and the O3 abort carry share one predicate (Architect
+`evt_2r24qe3a50n0k`): a per-seed verdict read off one member-blind,
+kind-blind reachability summary, while the property judged belongs to the
+seed's activation. O1 (the recorded entry kind) closes 17 here. The
+structural closure is RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY.
+
+GAP at close: PX8-F owner 1 (member 1634) refuses under the global
+absorbing summary, because the nested Response(0) L378 terminal is charged
+to its seed. No row asserts owner 1 and no build refuses on it (query()
+has one test-support caller). Its closure is the instrument node.
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
