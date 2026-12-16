@@ -594,7 +594,7 @@ pub(in crate::cranelift_backend) use super::surface::{
 };
 use super::grafted_spine_control_graph::{
     GraftedSpineControlGraph, GraftedSpineControlGraphBuilder,
-    GraftedSpineFunctionScope, PendingGraftedSpineCall,
+    GraftedSpineEntryKind, GraftedSpineFunctionScope, PendingGraftedSpineCall,
     PendingGraftedSpineTerminal, GraftedSpineValidationRow,
 };
 
@@ -1257,6 +1257,7 @@ impl ArtifactHelpers<'_> {
             grafted_spine_calls: Vec::new(),
             grafted_spine_terminals: Vec::new(),
             grafted_spine_call_source: None,
+            grafted_spine_call_kind: GraftedSpineEntryKind::Dispatch,
             seed_material: self.seed_material.declare_in_func(module, func),
             host_dispatch: self
                 .host_dispatch
@@ -1478,6 +1479,9 @@ struct FunctionLocalRefs {
     /// The ordinary source `RuntimeExpr::Call` whose direct unit call is being
     /// emitted. Nested calls install and restore their own source.
     grafted_spine_call_source: Option<StaticOriginId>,
+    /// How the call being emitted enters its target, installed with its
+    /// source (CAPACITY, Architect PX8-F exit ruling).
+    grafted_spine_call_kind: GraftedSpineEntryKind,
     /// **`RT-FNSPLIT-B2F` `D3`** — the artifact-static seed material, resolved
     /// into this generated function.
     ///
