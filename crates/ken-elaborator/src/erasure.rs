@@ -708,6 +708,15 @@ fn checked_bind_ret_case(view: &checked_core::CheckedCoreMatchView, ret: &Stable
     found
 }
 
+/// Which lowerer consults rule two. The classification is shared; the
+/// owner-recursion-under-a-data-split refusal is a host-lowerer limit
+/// (px10 V-MATCH2 / V-MATCH-MIXED), not part of the classification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RuleTwoRoute {
+    Body,
+    Host,
+}
+
 /// Read-only routing for a value bind's HostIO scrutinee. This does not
 /// allocate plan ordinals or borrow a mutable lowering collector.
 struct PerformedScrutinee<'a> {
@@ -717,6 +726,7 @@ struct PerformedScrutinee<'a> {
     spine: &'a CheckedHostSpineV1,
     owner: &'a StableSymbol,
     root: &'a StableSymbol,
+    route: RuleTwoRoute,
 }
 
 impl PerformedScrutinee<'_> {
@@ -787,17 +797,55 @@ impl PerformedScrutinee<'_> {
         decode_checked_host_operation(args[args.len() - 2], &entry, self.spine, self.root).ok()
     }
 
-    fn bracket_head(&self, mut term: &CheckedCoreBodyTerm) -> bool {
-        loop {
-            match term {
-                CheckedCoreBodyTerm::Let { body, .. } => term = body,
-                CheckedCoreBodyTerm::Match(view)
-                    if checked_bind_ret_case(view, &self.spine.ret).is_some() => term = &view.scrutinee,
-                _ => break,
-            }
+    /// True when a planned bracket node of this owner occurs anywhere in
+    /// `term`, as a Constructor or as a static Vis operation, including Let
+    /// values and every Match branch, not only at the head.
+    fn reaches_bracket_node(&self, term: &CheckedCoreBodyTerm) -> bool {
+        use checked_core::{CheckedCoreDictionaryFieldValue, CheckedCoreRecordSigmaFieldValue};
+        if self.static_vis_operation(term).is_some_and(|op| self.bracket_node(op.constructor)) {
+            return true;
         }
-        constructor_application_spine(term).is_some_and(|(ctor, _)| self.bracket_node(ctor))
-            || self.static_vis_operation(term).is_some_and(|op| self.bracket_node(op.constructor))
+        match term {
+            CheckedCoreBodyTerm::ConstructorReference(ctor) => self.bracket_node(ctor),
+            CheckedCoreBodyTerm::Lambda { body, .. } => self.reaches_bracket_node(body),
+            CheckedCoreBodyTerm::Application { function, argument } => {
+                self.reaches_bracket_node(function) || self.reaches_bracket_node(argument)
+            }
+            CheckedCoreBodyTerm::Let { value, body, .. } => {
+                self.reaches_bracket_node(value) || self.reaches_bracket_node(body)
+            }
+            CheckedCoreBodyTerm::Match(view) => {
+                self.reaches_bracket_node(&view.scrutinee)
+                    || view.branches.iter().any(|branch| self.reaches_bracket_node(&branch.method))
+            }
+            CheckedCoreBodyTerm::PrimitiveApplication(app) => {
+                app.arguments.iter().any(|argument| self.reaches_bracket_node(argument))
+            }
+            CheckedCoreBodyTerm::StructuralPair { first, second } => {
+                self.reaches_bracket_node(first) || self.reaches_bracket_node(second)
+            }
+            CheckedCoreBodyTerm::StructuralFirstProjection(inner)
+            | CheckedCoreBodyTerm::StructuralSecondProjection(inner) => self.reaches_bracket_node(inner),
+            CheckedCoreBodyTerm::RecordSigmaConstruction(view) => view.fields.iter().any(|field| match field {
+                CheckedCoreRecordSigmaFieldValue::Runtime { value, .. } => self.reaches_bracket_node(value),
+                CheckedCoreRecordSigmaFieldValue::Erased { .. } => false,
+            }),
+            CheckedCoreBodyTerm::RecordSigmaProjection(view) => self.reaches_bracket_node(&view.base),
+            CheckedCoreBodyTerm::DictionaryConstruction(view) => view.fields.iter().any(|field| match field {
+                CheckedCoreDictionaryFieldValue::Runtime { value, .. } => self.reaches_bracket_node(value),
+                CheckedCoreDictionaryFieldValue::Erased { .. } => false,
+            }),
+            CheckedCoreBodyTerm::Variable { .. }
+            | CheckedCoreBodyTerm::IntegerLiteral { .. }
+            | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
+            | CheckedCoreBodyTerm::RecursiveDeclarationCall(_)
+            | CheckedCoreBodyTerm::ImportedDeclarationCall(_)
+            | CheckedCoreBodyTerm::PrimitiveLiteral(_)
+            | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+            | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
+            | CheckedCoreBodyTerm::ErasedOmegaSubterm
+            | CheckedCoreBodyTerm::Unreachable => false,
+        }
     }
 
     fn pure_ret(&self, term: &CheckedCoreBodyTerm) -> bool {
@@ -861,9 +909,13 @@ impl PerformedScrutinee<'_> {
                 }
             }
             _ => {
-                // px10 V-MATCH2 / V-MATCH-MIXED: the owner group's own recursive
-                // invocation beneath a data split stays outside rule two.
-                if under_split && recursive_application_spine(term).is_some() {
+                // px10 V-MATCH2 / V-MATCH-MIXED: on the host route the owner
+                // group's own recursive invocation beneath a data split stays
+                // outside rule two. The body route lowers it (landed rows).
+                if self.route == RuleTwoRoute::Host
+                    && under_split
+                    && recursive_application_spine(term).is_some()
+                {
                     return Ok(false);
                 }
                 let call = self.performing_call(term)?;
@@ -875,8 +927,9 @@ impl PerformedScrutinee<'_> {
 }
 
 /// Rule two: a computational bind whose scrutinee is a direct-style host
-/// computation (D0 classifier) with a checked Ret case. Shared by the body
-/// route and the host route so both routes admit the same population.
+/// computation (D0 classifier) with a checked Ret case and no planned
+/// bracket node anywhere inside it. Both lowerers consult it; `route`
+/// carries only the host lowerer's owner-recursion-under-split refusal.
 #[allow(clippy::too_many_arguments)]
 fn performed_split_bind_ret(
     view: &checked_core::CheckedCoreMatchView,
@@ -887,6 +940,7 @@ fn performed_split_bind_ret(
     spine: &CheckedHostSpineV1,
     owner: &StableSymbol,
     root: &StableSymbol,
+    route: RuleTwoRoute,
 ) -> Result<Option<usize>, ErasureError> {
     if !computational || !view.computational_recursive_hypotheses {
         return Ok(None);
@@ -894,17 +948,18 @@ fn performed_split_bind_ret(
     let Some(ret) = checked_bind_ret_case(view, &spine.ret) else {
         return Ok(None);
     };
-    let route = PerformedScrutinee {
+    let scrutinee = PerformedScrutinee {
         declarations,
         semantic,
         plans,
         spine,
         owner,
         root,
+        route,
     };
     let mut performed = false;
-    Ok((!route.bracket_head(&view.scrutinee)
-        && route.direct(&view.scrutinee, false, &mut performed)?
+    Ok((!scrutinee.reaches_bracket_node(&view.scrutinee)
+        && scrutinee.direct(&view.scrutinee, false, &mut performed)?
         && performed)
         .then_some(ret))
 }
@@ -4598,6 +4653,7 @@ fn lower_body_term_with_plans(
                     spine,
                     &owner,
                     root,
+                    RuleTwoRoute::Body,
                 )?
                 .map(|ret| (spine, ret)),
                 _ => None,
@@ -5169,6 +5225,7 @@ fn lower_checked_host_computation(
                 spine,
                 &owner,
                 root,
+                RuleTwoRoute::Host,
             )? {
                 // Retire first, so the per-owner match ordinals are unchanged.
                 plans.retire_performed_bind_match(&owner, view)?;
