@@ -355,7 +355,12 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 15 (entry 15 at step-7c WIP d9fde0cf2, Architect
+§1a count 16 (entry 16 at step-7d WIP 98dc46f44, Architect
+`evt_7wj1gq3jm7v0n`, advancing; both bracket boundaries are one entry; 7d
+kept as built; 7e worker route waits on a log-only D0, and the Steward
+placed it in `evt_1381jqhdqyzt7`: E1 stays here as 7e, any other arm
+narrows AC-1 for the three rows and splits the route out; next Research
+trigger at 18). Count 15 (entry 15 at step-7c WIP d9fde0cf2, Architect
 `evt_6yracnpbet98c`, advancing; P10 returned arm (N) on all three rows;
 Research called, Architect ruling held; entries 13-15 share one predicate,
 so the recut is one disposition-versus-consumer agreement check). Count 14 (entry 14 at step-7b WIP d9fde0cf2, Architect
@@ -455,6 +460,15 @@ after the step-4 population measurement. Entry 1 is independent.
     generated-context call entry for a template-only body (`units.rs:7464`
     retarget runs only in the defining function), keyed on the
     generated-context entry's presence in the consuming emission.
+16. Bracket settlement planning assumes K's body, and the body containing
+    S, are lowered only at the K call's emission placement, through the
+    generated context. It places one region per row at
+    k_emission_placement (brackets.rs:314), builds K-transfer claims only
+    for a template-only K body (brackets.rs:330), and has no Worker entry
+    at the settlement (bracket_emission.rs:152). Keyed on the
+    template-only disposition, which the 7d census no longer grants:
+    bracket_rows enters K as a worker; line_service and supervisor lower S
+    inside W's function (P10/P81/P169), where no region is placed.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
