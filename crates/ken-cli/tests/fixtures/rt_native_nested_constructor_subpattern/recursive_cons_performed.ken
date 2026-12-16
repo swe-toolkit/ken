@@ -1,0 +1,42 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+data Reply = MkReply Bytes Bytes
+
+fn replies (words : List Bytes) : List Reply =
+  match words {
+    Nil ↦ Nil Reply;
+    Cons word rest ↦ Cons Reply (MkReply word (bytes_encode ";")) (replies rest)
+  }
+
+proc put (text : Bytes) (next : HostIO AFull Int) : HostIO AFull Int visits [Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    Int
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. next)
+
+-- A performing member that splits the head and recurs on the tail.
+proc send (items : List Reply) (code : Int) : HostIO AFull Int visits [Console] =
+  match items {
+    Nil ↦ host_pure AFull Int code;
+    Cons (MkReply text mark) rest ↦ put text (put mark (send rest (add_int code (1 : Int))))
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd ↦
+      host_bind
+        AFull
+        Int
+        ExitCode
+        (send (replies arguments) (10 : Int))
+        (λcode. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw code)))
+  }

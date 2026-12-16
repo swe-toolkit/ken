@@ -858,10 +858,20 @@ impl PerformedScrutinee<'_> {
         &self,
         view: &checked_core::CheckedCoreMatchView,
         branch: &'a checked_core::CheckedCoreMatchBranchView,
-    ) -> Result<&'a CheckedCoreBodyTerm, ErasureError> {
+    ) -> Result<Option<&'a CheckedCoreBodyTerm>, ErasureError> {
         let ctor = &branch.constructor;
-        let body = peel_match_branch_method(&branch.method, ctor.argument_count + ctor.recursive_positions.len(), self.root, &ctor.symbol)?;
-        peel_convoy_proof_method(body, view.convoy_erased_proof_binder, self.root, &ctor.symbol).map(|(body, _)| body)
+        let full = ctor.argument_count + ctor.recursive_positions.len();
+        let peeled = peel_match_branch_method(&branch.method, full, self.root, &ctor.symbol);
+        // Only a branch this peel refuses can be a nested split; every branch it
+        // accepts keeps its D0 reading.
+        if peeled.is_err()
+            && !view.convoy_erased_proof_binder
+            && checked_core::method_stops_at_nested_split(&branch.method, ctor)
+        {
+            return Ok(None);
+        }
+        let body = peeled?;
+        peel_convoy_proof_method(body, view.convoy_erased_proof_binder, self.root, &ctor.symbol).map(|(body, _)| Some(body))
     }
 
     /// D0 classification. `performed` is set only by a performing-member call
@@ -879,18 +889,16 @@ impl PerformedScrutinee<'_> {
                 let computational = match_uses_computational_recursive_hypothesis(view, self.root)?;
                 if computational {
                     let Some(ret) = checked_bind_ret_case(view, &self.spine.ret) else { return Ok(false) };
+                    let Some(arm) = self.branch_body(view, &view.branches[ret])? else { return Ok(false) };
                     Ok(self.direct(&view.scrutinee, under_split, performed)?
-                        && self.direct(
-                            self.branch_body(view, &view.branches[ret])?,
-                            under_split,
-                            performed,
-                        )?)
+                        && self.direct(arm, under_split, performed)?)
                 } else {
                     if view.branches.is_empty() {
                         return Ok(false);
                     }
                     for branch in &view.branches {
-                        let arm = self.branch_body(view, branch)?;
+                        // An arm that stops at a nested pattern is not a direct arm.
+                        let Some(arm) = self.branch_body(view, branch)? else { return Ok(false) };
                         // A static non-bracket Vis arm is a host computation;
                         // rule two lowers the whole split once and joins the
                         // following frame after it, so no arm copies it.
@@ -6968,8 +6976,9 @@ struct BranchBinderRemap {
     host_formal_base: usize,
     // Runtime slots, in method telescope order, of the constructor fields a
     // nested constructor sub-pattern left unbound; the methods of the match
-    // lowered next bind them after their own fields. Every enter_* clears it.
-    deferred_tail: Vec<usize>,
+    // lowered next bind them after their own fields. None marks an erased IH
+    // binder of a non-computational case. Every enter_* clears it.
+    deferred_tail: Vec<Option<usize>>,
 }
 
 // Source binders a match method binds for fields an enclosing runtime case
@@ -6977,8 +6986,9 @@ struct BranchBinderRemap {
 #[derive(Clone)]
 struct BranchBinderAlias {
     source_start: usize,
-    // Method telescope order: the outermost source binder first.
-    runtime_slots: Vec<usize>,
+    // Method telescope order: the outermost source binder first. None is an
+    // erased binder with no runtime slot.
+    runtime_slots: Vec<Option<usize>>,
 }
 
 #[derive(Clone)]
@@ -7006,7 +7016,7 @@ impl BranchBinderRemap {
         }
         for alias in &mut remap.aliases {
             alias.source_start += 1;
-            for slot in &mut alias.runtime_slots {
+            for slot in alias.runtime_slots.iter_mut().flatten() {
                 *slot += usize::from(!erased);
             }
         }
@@ -7052,7 +7062,7 @@ impl BranchBinderRemap {
         }
         for alias in &mut remap.aliases {
             alias.source_start += argument_count + recursive_count;
-            for slot in &mut alias.runtime_slots {
+            for slot in alias.runtime_slots.iter_mut().flatten() {
                 *slot += runtime_binders;
             }
         }
@@ -7072,7 +7082,7 @@ impl BranchBinderRemap {
         remap
     }
 
-    fn enter_alias(&self, runtime_slots: Vec<usize>) -> Self {
+    fn enter_alias(&self, runtime_slots: Vec<Option<usize>>) -> Self {
         let mut remap = self.clone();
         remap.deferred_tail.clear();
         let count = runtime_slots.len();
@@ -7099,7 +7109,7 @@ impl BranchBinderRemap {
         for alias in &self.aliases {
             let count = alias.runtime_slots.len();
             if (alias.source_start..alias.source_start + count).contains(&de_bruijn_index) {
-                return Some(alias.runtime_slots[count - 1 - (de_bruijn_index - alias.source_start)]);
+                return alias.runtime_slots[count - 1 - (de_bruijn_index - alias.source_start)];
             }
         }
         for group in &self.groups {
@@ -9189,7 +9199,11 @@ fn enter_match_branch_with_lifted_positions<'a>(
             if matches!(*nested.scrutinee, CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, .. })
                 && !nested.convoy_erased_proof_binder
     );
-    if peeled < binders && (peeled == 0 || !nested_split || recursive_count != 0 || convoy) {
+    // An IH-bearing case may stop short only at one of its own fields, and only
+    // when its IHs are erased: the shared classifier refuses any IH read below.
+    let ih_short_refused = recursive_count != 0
+        && (computational || !lifted.is_empty() || peeled > argument_count);
+    if peeled < binders && (peeled == 0 || !nested_split || ih_short_refused || convoy) {
         return Err(arity_mismatch());
     }
     if !inherited.is_empty() && (computational || convoy) {
@@ -9218,6 +9232,11 @@ fn enter_match_branch_with_lifted_positions<'a>(
         next_runtime += 1;
     }
     evidence_ordinals.extend(direct_ordinals);
+    // A short IH-bearing case binds none of its IH binders here; they are
+    // deferred erased below. Every other case keeps its ordinals unchanged.
+    if peeled < binders && recursive_count != 0 {
+        evidence_ordinals.clear();
+    }
     let remap = base.enter_match_fields(
         if peeled < binders { source_fields } else { suffix_start },
         runtime_constructor.argument_count,
@@ -9227,7 +9246,7 @@ fn enter_match_branch_with_lifted_positions<'a>(
     let runtime_binders = runtime_constructor.argument_count + next_runtime;
     let inherited = inherited
         .into_iter()
-        .map(|slot| slot + runtime_binders)
+        .map(|slot| slot.map(|slot| slot + runtime_binders))
         .collect::<Vec<_>>();
     let own_binders = argument_count + recursive_count;
     let aliased = peeled.saturating_sub(own_binders).min(inherited.len());
@@ -9237,8 +9256,11 @@ fn enter_match_branch_with_lifted_positions<'a>(
         remap.enter_alias(inherited[..aliased].to_vec())
     };
     if peeled < binders {
-        // recursive_count is 0 here, so field j of this case is runtime slot j.
+        // No IH of this case has a runtime slot here, so field j of this case is
+        // runtime slot j, and its IH binders are deferred erased.
         remap.deferred_tail = (source_fields..argument_count)
+            .map(Some)
+            .chain(std::iter::repeat_n(None, recursive_count))
             .chain(inherited[aliased..].iter().copied())
             .collect();
     }
@@ -9267,6 +9289,11 @@ fn match_classification_error(
         CheckedComputationalIHClassificationError::NestedLiftedIHUse { constructor } => {
             nested_lifted_ih_use(root_symbol, &constructor)
         }
+        CheckedComputationalIHClassificationError::NestedPatternIHUse { constructor } => expression_lowering_error(
+            root_symbol,
+            "nested_pattern_ih_use",
+            format!("branch for constructor {constructor} stops at a nested pattern in a match that uses an IH"),
+        ),
     }
 }
 
@@ -11879,7 +11906,7 @@ mod px7l_tests {
                 .unwrap();
         assert!(matches!(body, CheckedCoreBodyTerm::Match(_)));
         assert_eq!(peeled, 3);
-        assert_eq!(outer.deferred_tail, vec![3], "the fourth field is deferred");
+        assert_eq!(outer.deferred_tail, vec![Some(3)], "the fourth field is deferred");
         // Whole binds no field of its own, then the deferred fourth field.
         let whole_method = arch_nest_lambda(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None });
         let (_, peeled, inner) = enter_match_branch(
@@ -11908,7 +11935,7 @@ mod px7l_tests {
     }
 
     #[test]
-    fn arch_nest_short_methods_without_a_nested_split_keep_the_arity_refusal() {
+    fn arch_nest_short_methods_defer_only_at_a_nested_split_without_live_ihs() {
         let rec_family = StableSymbol::declaration("nest", &[], "Rec");
         let fit_family = StableSymbol::declaration("nest", &[], "Fit");
         let rec = constructor_view(&rec_family, "MkRec", 0, 4);
@@ -11926,17 +11953,13 @@ mod px7l_tests {
         }
         let mut recursive = rec.clone();
         recursive.recursive_positions = vec![3];
-        let error = enter_match_branch(
-            &three(arch_nest_match_on(0, &fit_family)),
-            &recursive,
-            &recursive,
-            false,
-            Vec::new(),
-            false,
-            None,
-            &root,
-        )
-        .err().expect("the short method refuses");
+        let split = three(arch_nest_match_on(0, &fit_family));
+        let (_, peeled, remap) = enter_match_branch(&split, &recursive, &recursive, false, Vec::new(), false, None, &root)
+            .ok().expect("a non-computational IH case defers its tail");
+        assert_eq!(peeled, 3);
+        assert_eq!(remap.deferred_tail, vec![Some(3), None], "field 3, then the erased IH");
+        let error = enter_match_branch(&split, &recursive, &recursive, true, Vec::new(), false, None, &root)
+            .err().expect("a computational IH case keeps the refusal");
         assert_eq!(lane(error), "match_branch_arity_mismatch");
         let convoy_error = enter_match_branch(
             &three(arch_nest_match_on(0, &fit_family)),
@@ -11950,6 +11973,196 @@ mod px7l_tests {
         )
         .err().expect("the short method refuses");
         assert_eq!(lane(convoy_error), "match_branch_arity_mismatch");
+    }
+
+    /// `match xs { Nil ↦ _; Cons (MkReply a b) rest ↦ leaf }` with a direct or
+    /// lifted IH for the tail. The leaf sees, innermost first: the IH, rest, b,
+    /// a, and the head the outer method bound.
+    fn nested_head_pattern_match(
+        lifted: bool,
+        leaf: CheckedCoreBodyTerm,
+    ) -> checked_core::CheckedCoreMatchView {
+        let mut cons = constructor_view(&family("List"), "Cons", 0, 2);
+        if lifted {
+            cons.lifted_ih_positions = vec![1];
+        } else {
+            cons.recursive_positions = vec![1];
+        }
+        let reply = family("Reply");
+        let four = |body| {
+            arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(body))))
+        };
+        match_view(
+            &family("List"),
+            9,
+            vec![
+                (constructor_view(&family("List"), "Nil", 0, 0), variable(0)),
+                (
+                    cons,
+                    arch_nest_lambda(CheckedCoreBodyTerm::Match(match_view(
+                        &reply,
+                        0,
+                        vec![(constructor_view(&reply, "MkReply", 0, 2), four(leaf))],
+                    ))),
+                ),
+            ],
+        )
+    }
+
+    fn variable(de_bruijn_index: usize) -> CheckedCoreBodyTerm {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, checked_node_id: None }
+    }
+
+    /// A match whose motive is computational, on one variable.
+    fn match_view(
+        family: &StableSymbol,
+        scrutinee: usize,
+        branches: Vec<(checked_core::CheckedCoreConstructorView, CheckedCoreBodyTerm)>,
+    ) -> checked_core::CheckedCoreMatchView {
+        let CheckedCoreBodyTerm::Match(mut view) = arch_nest_match_on(scrutinee, family) else {
+            unreachable!("the helper builds a match")
+        };
+        view.computational_recursive_hypotheses = true;
+        view.branches = branches
+            .into_iter()
+            .map(|(constructor, method)| checked_core::CheckedCoreMatchBranchView { constructor, method })
+            .collect();
+        view
+    }
+
+    fn classify(view: &checked_core::CheckedCoreMatchView) -> Result<bool, &'static str> {
+        match_uses_computational_recursive_hypothesis(view, &family("main")).map_err(lane)
+    }
+
+    // Durable invariant. MEASURED: a Cons method that splits its head classifies
+    // as not computational when its IH is unread, and erasure defers the tail
+    // field's runtime slot and an erased IH; the leaf's binders then name the
+    // right slots. CLAIMED: the census and erasure read one shape. GAP: ken-cli's
+    // recursive_cons rows observe the values that depend on these slots.
+    #[test]
+    fn nested_head_pattern_defers_the_tail_field_and_an_erased_ih() {
+        for lifted in [false, true] {
+            let view = nested_head_pattern_match(lifted, variable(1));
+            assert_eq!(classify(&view), Ok(false), "rest is read, the IH is not");
+            let cons = &view.branches[1];
+            let root = family("main");
+            let (body, peeled, outer) = enter_match_branch(
+                &cons.method, &cons.constructor, &cons.constructor, false, Vec::new(), false, None, &root,
+            )
+            .unwrap();
+            assert_eq!(peeled, 1);
+            assert_eq!(outer.deferred_tail, vec![Some(1), None], "rest, then the erased IH");
+            let CheckedCoreBodyTerm::Match(nested) = body else { panic!("the nested split") };
+            let reply = &nested.branches[0];
+            let (_, peeled, leaf) = enter_match_branch(
+                &reply.method, &reply.constructor, &reply.constructor, false, Vec::new(), false,
+                Some(&outer), &root,
+            )
+            .unwrap();
+            assert_eq!(peeled, 4);
+            assert!(leaf.deferred_tail.is_empty());
+            let slots = [0, 1, 2, 3, 4, 5].map(|index| leaf.runtime_index(index));
+            // MkReply's a and b take slots 0 and 1, above Cons's head and rest.
+            assert_eq!(slots, [None, Some(3), Some(1), Some(0), Some(2), Some(4)]);
+        }
+    }
+
+    // Transition sentinel: retire when erasure defers a live IH through a nested
+    // match. MEASURED: reading the IH, direct or lifted, in a nested leaf, one
+    // or two splits deep, is refused in its own lane; so is a short unread
+    // branch of a match another branch makes computational. GAP: the surface
+    // cannot write these, so they are built as views.
+    #[test]
+    fn nested_pattern_ih_use_is_refused_by_name() {
+        for lifted in [false, true] {
+            let read = nested_head_pattern_match(lifted, variable(0));
+            assert_eq!(classify(&read), Err("nested_pattern_ih_use"));
+        }
+
+        // Cons (MkReply a b) (Cons c rest): the leaf sees the outer IH, the inner
+        // IH, rest and c.
+        let second_split = |leaf| {
+            let list = family("List");
+            let mut cons = constructor_view(&list, "Cons", 0, 2);
+            cons.recursive_positions = vec![1];
+            let inner = match_view(
+                &list,
+                0,
+                vec![
+                    (constructor_view(&list, "Nil", 0, 0), arch_nest_lambda(variable(3))),
+                    (cons, (0..4).fold(leaf, |body, _| arch_nest_lambda(body))),
+                ],
+            );
+            let mut view = nested_head_pattern_match(false, variable(0));
+            let CheckedCoreBodyTerm::Lambda { body, .. } = &mut view.branches[1].method else {
+                unreachable!("the Cons method binds its head")
+            };
+            let CheckedCoreBodyTerm::Match(reply) = body.as_mut() else {
+                unreachable!("and then splits it")
+            };
+            reply.branches[0].method =
+                (0..3).fold(CheckedCoreBodyTerm::Match(inner), |body, _| arch_nest_lambda(body));
+            view
+        };
+        assert_eq!(classify(&second_split(variable(0))), Err("nested_pattern_ih_use"));
+        assert_eq!(classify(&second_split(variable(2))), Ok(false), "rest is not the IH");
+
+        let mut sibling = nested_head_pattern_match(false, variable(1));
+        let mut wrap = constructor_view(&family("List"), "Wrap", 0, 1);
+        wrap.recursive_positions = vec![0];
+        sibling.branches.push(checked_core::CheckedCoreMatchBranchView {
+            constructor: wrap,
+            method: arch_nest_lambda(arch_nest_lambda(variable(0))),
+        });
+        assert_eq!(classify(&sibling), Err("nested_pattern_ih_use"));
+        sibling.branches.remove(1);
+        assert_eq!(classify(&sibling), Ok(true), "a full method's IH read still counts");
+    }
+
+    // Durable invariant. MEASURED: a method may stop at a split of one of its
+    // own fields, never at one of its IH binders, and a deferred IH may not be
+    // the split's scrutinee. Erasure also refuses a short case that has lifted
+    // leaves. GAP: source always splits a field, so these are built as views.
+    #[test]
+    fn nested_split_on_an_ih_binder_is_refused() {
+        let root = family("main");
+        let list = family("List");
+        // Fork head left right, with IHs for left and right.
+        let mut fork = constructor_view(&list, "Fork", 0, 3);
+        fork.recursive_positions = vec![1, 2];
+        let split = |binders: usize| {
+            (0..binders).fold(arch_nest_match_on(0, &list), |body, _| arch_nest_lambda(body))
+        };
+        let on_list = |method| match_view(&list, 0, vec![(fork.clone(), method)]);
+        assert_eq!(classify(&on_list(split(3))), Ok(false), "right is a field");
+        assert_eq!(classify(&on_list(split(4))), Err("match_branch_arity_mismatch"));
+
+        let enter = |method: &CheckedCoreBodyTerm, lifted: &[checked_core::CheckedLiftedHostPosition]| {
+            enter_match_branch_with_lifted_positions(
+                method, &fork, &fork, lifted, false, Vec::new(), false, None, &root,
+            )
+            .map(|(_, peeled, _)| peeled)
+            .map_err(lane)
+        };
+        assert_eq!(enter(&split(3), &[]), Ok(3));
+        assert_eq!(enter(&split(4), &[]), Err("match_branch_arity_mismatch"));
+        let leaf = checked_core::CheckedLiftedHostPosition {
+            evidence_binder: 2,
+            source_position: 1,
+            host_match_ordinal: 0,
+        };
+        assert_eq!(enter(&split(3), &[leaf]), Err("match_branch_arity_mismatch"));
+
+        // The nested MkReply method binds a, b, left, right and the first
+        // deferred IH, then splits that IH.
+        let reply = family("Reply");
+        let nested = match_view(
+            &reply,
+            0,
+            vec![(constructor_view(&reply, "MkReply", 0, 2), split(5))],
+        );
+        let method = arch_nest_lambda(CheckedCoreBodyTerm::Match(nested));
+        assert_eq!(classify(&on_list(method)), Err("nested_pattern_ih_use"));
     }
 
     fn lane(error: ErasureError) -> &'static str {

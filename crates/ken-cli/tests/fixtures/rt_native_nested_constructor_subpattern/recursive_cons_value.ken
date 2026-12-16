@@ -1,0 +1,46 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+data Reply = MkReply Int Int
+
+fn replies (words : List Bytes) : List Reply =
+  match words {
+    Nil ↦ Nil Reply;
+    Cons word rest ↦
+      Cons Reply (MkReply (bytes_length word) (longer word)) (replies rest)
+  }
+
+fn longer (word : Bytes) : Int = add_int (bytes_length word) (1 : Int)
+
+-- Every binder carries its own weight, so a swapped slot changes the sum.
+fn weigh (items : List Reply) : Int =
+  match items {
+    Nil ↦ (1 : Int);
+    Cons (MkReply a b) rest ↦
+      add_int (mul_int (5 : Int) a) (add_int (mul_int (3 : Int) b) (mul_int (2 : Int) (weigh rest)))
+  }
+
+-- The tail is split three deep, and the last tail stays bound.
+fn chain (items : List Reply) : Int =
+  match items {
+    Cons first (Cons (MkReply a b) (Cons _ rest)) ↦
+      add_int (mul_int (7 : Int) (weigh rest)) (add_int a (mul_int (2 : Int) b));
+    Cons _ (Cons (MkReply a _) Nil) ↦ add_int (40 : Int) a;
+    Cons _ _ ↦ (30 : Int);
+    Nil ↦ (20 : Int)
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match input {
+    MkProcessInput arguments _environment _cwd ↦
+      host_pure
+        AFull
+        ExitCode
+        (ExitCode.Failure
+          (int_to_uint8_raw
+            (add_int (weigh (replies arguments)) (chain (replies arguments)))))
+  }

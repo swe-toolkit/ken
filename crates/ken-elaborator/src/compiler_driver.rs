@@ -2477,6 +2477,7 @@ fn checked_computational_ih_templates(
                 section: match error {
                     crate::checked_core::CheckedComputationalIHClassificationError::NestedLiftedIHUse { .. } => "nested_lifted_ih_use",
                     crate::checked_core::CheckedComputationalIHClassificationError::MissingBinder { .. } => "checked computational IH authoritative runtime match census",
+                    crate::checked_core::CheckedComputationalIHClassificationError::NestedPatternIHUse { .. } => "nested_pattern_ih_use",
                 },
                 symbol: owner.clone(),
             })?;

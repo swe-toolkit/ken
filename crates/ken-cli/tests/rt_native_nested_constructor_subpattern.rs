@@ -7,6 +7,15 @@ use std::process::Command;
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
 fn assert_value_parity(name: &str, inputs: &[(&str, i32)]) {
+    let inputs: Vec<_> = inputs
+        .iter()
+        .map(|&(input, exit)| (vec![input], exit, ""))
+        .collect();
+    assert_parity(name, &inputs);
+}
+
+/// Each input is the program's arguments, its exit code and its stdout.
+fn assert_parity(name: &str, inputs: &[(Vec<&str>, i32, &str)]) {
     let root = tempfile::tempdir().unwrap();
     let out = tempfile::tempdir_in(root.path()).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -26,25 +35,31 @@ fn assert_value_parity(name: &str, inputs: &[(&str, i32)]) {
     assert!(built.status.success(), "{name}: {built:?}");
     let artifact = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
     assert!(artifact.starts_with(out.path()) && artifact.is_file());
-    for &(input, expected) in inputs {
+    for (input, expected, stdout) in inputs {
         let run = Command::new(ken)
             .current_dir(root.path())
             .arg("run")
             .arg(&source)
-            .args(["--", input])
+            .arg("--")
+            .args(input)
             .output()
             .unwrap();
         let exec = Command::new(&artifact)
             .current_dir(root.path())
-            .arg(input)
+            .args(input)
             .output()
             .unwrap();
-        assert_eq!(run.status.code(), Some(expected), "{name} {input}: {run:?}");
-        assert!(run.stdout.is_empty() && run.stderr.is_empty(), "{run:?}");
+        assert_eq!(
+            run.status.code(),
+            Some(*expected),
+            "{name} {input:?}: {run:?}"
+        );
+        assert_eq!(run.stdout, stdout.as_bytes(), "{name} {input:?}: {run:?}");
+        assert!(run.stderr.is_empty(), "{run:?}");
         assert_eq!(
             (exec.status, &exec.stdout, &exec.stderr),
             (run.status, &run.stdout, &run.stderr),
-            "{name} {input}"
+            "{name} {input:?}"
         );
     }
 }
@@ -62,4 +77,41 @@ fn runtime_constructor_subpattern_binds_outer_field_and_some_payload() {
 #[test]
 fn nullary_split_preserves_tail_for_later_some_and_none_cases() {
     assert_value_parity("r18_nulloptail.ken", &[("abc", 8), ("ab", 5), ("abcd", 7)]);
+}
+
+/// Durable invariant. MEASURED: native and interpreter agree on a recursive
+/// function that splits its list's head in the pattern, and on one that splits
+/// the tail three deep. CLAIMED: the fields a recursive constructor's method
+/// defers reach the right runtime slots. THE GAP: every binder has its own
+/// weight in the result, but the inputs are a finite sample.
+#[test]
+fn recursive_constructor_subpatterns_bind_head_fields_and_tail() {
+    assert_parity(
+        "recursive_cons_value.ken",
+        &[
+            (vec![], 21, ""),
+            (vec!["a"], 43, ""),
+            (vec!["a", "bb"], 95, ""),
+            (vec!["ccc", "bb"], 111, ""),
+            (vec!["a", "bb", "ccc"], 180, ""),
+            (vec!["x", "yyyyyy", "z"], 192, ""),
+        ],
+    );
+}
+
+/// Durable invariant. MEASURED: a performing recursive member that splits its
+/// list's head writes the same bytes, in order, natively and interpreted.
+/// CLAIMED: the deferred tail drives the recursion and each head its effects.
+/// THE GAP: a bound computation whose nested arm performs is not run here; its
+/// preparation is pinned in ken-elaborator's lang_nested_pattern_ih_census.
+#[test]
+fn performing_member_with_a_nested_head_pattern_keeps_its_effects() {
+    assert_parity(
+        "recursive_cons_performed.ken",
+        &[
+            (vec![], 10, ""),
+            (vec!["a"], 11, "a;"),
+            (vec!["a", "bb", "ccc", "dd", "e"], 15, "a;bb;ccc;dd;e;"),
+        ],
+    );
 }

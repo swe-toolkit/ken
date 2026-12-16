@@ -729,6 +729,7 @@ crates/ken-elaborator/tests/lang_match_motive_late_level_solve.rs	catalog/packag
 crates/ken-elaborator/tests/lang_mod_catalog_completeness.rs	catalog/packages/	ken-elaborator::lang_mod_catalog_completeness
 crates/ken-elaborator/tests/lang_mod_catalog_realization.rs	catalog/packages/	ken-elaborator::lang_mod_catalog_realization
 crates/ken-elaborator/tests/lang_mod_or_canonical_home.rs	catalog/packages/	ken-elaborator::lang_mod_or_canonical_home
+crates/ken-elaborator/tests/lang_nested_pattern_ih_census.rs	catalog/packages/	ken-elaborator::lang_nested_pattern_ih_census
 crates/ken-elaborator/tests/lang_prelude_collections.rs	catalog/packages/	ken-elaborator::lang_prelude_collections
 crates/ken-elaborator/tests/lang_prelude_io_resource_law_homes.rs	catalog/packages/	ken-elaborator::lang_prelude_io_resource_law_homes
 crates/ken-elaborator/tests/lang_prelude_nonhome_families_home.rs	catalog/packages/	ken-elaborator::lang_prelude_nonhome_families_home

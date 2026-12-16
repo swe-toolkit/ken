@@ -1716,6 +1716,10 @@ pub(crate) enum CheckedComputationalIHClassificationError {
         binders: usize,
     },
     NestedLiftedIHUse { constructor: StableSymbol },
+    /// A method that stops short at a nested constructor sub-pattern reads one
+    /// of its constructor's IH binders, or sits in a match that is
+    /// computational. Native erasure realizes neither.
+    NestedPatternIHUse { constructor: StableSymbol },
 }
 
 /// Shared branch treatment for the checked-IH classifier and erasure.
@@ -1763,6 +1767,7 @@ pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
         return Ok(false);
     }
     let mut uses_computational_ih = false;
+    let mut short_branch = None;
     for branch in &view.branches {
         match lifted_ih_branch_treatment(&branch.method, &branch.constructor, 0) {
             LiftedIHBranchTreatment::Refuse => {
@@ -1778,15 +1783,36 @@ pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
         }
         let binders = branch.constructor.argument_count + recursive_count;
         let mut body = &branch.method;
-        for position in 0..binders {
+        let mut peeled = 0;
+        while peeled < binders {
             let CheckedCoreBodyTerm::Lambda { body: next, .. } = body else {
-                return Err(CheckedComputationalIHClassificationError::MissingBinder {
-                    constructor: branch.constructor.symbol.clone(),
-                    position,
-                    binders,
-                });
+                break;
             };
             body = next.as_ref();
+            peeled += 1;
+        }
+        if peeled < binders {
+            let telescope = (0..binders)
+                .map(|position| position >= branch.constructor.argument_count)
+                .collect::<Vec<_>>();
+            match nested_split_reads_tail(body, &branch.constructor, peeled, &telescope) {
+                None => {
+                    return Err(CheckedComputationalIHClassificationError::MissingBinder {
+                        constructor: branch.constructor.symbol.clone(),
+                        position: peeled,
+                        binders,
+                    });
+                }
+                Some(true) => {
+                    return Err(CheckedComputationalIHClassificationError::NestedPatternIHUse {
+                        constructor: branch.constructor.symbol.clone(),
+                    });
+                }
+                Some(false) => {
+                    short_branch.get_or_insert_with(|| branch.constructor.symbol.clone());
+                    continue;
+                }
+            }
         }
         for (ordinal, field) in branch.constructor.ih_positions().iter().enumerate() {
             let index = recursive_count - 1 - ordinal;
@@ -1797,9 +1823,95 @@ pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
             }
         }
     }
-    Ok(uses_computational_ih
+    let computational = uses_computational_ih
         || view.lifted_host_match_ordinal.is_some()
-        || view.branches.iter().enumerate().any(|(index, _)| !view.lifted_host_positions(index).is_empty()))
+        || view.branches.iter().enumerate().any(|(index, _)| !view.lifted_host_positions(index).is_empty());
+    if let (true, Some(constructor)) = (computational, short_branch) {
+        return Err(CheckedComputationalIHClassificationError::NestedPatternIHUse { constructor });
+    }
+    Ok(computational)
+}
+
+/// Whether `method` binds fewer than its constructor's telescope and stops at a
+/// nested constructor sub-pattern (the shape `nested_split_reads_tail` reads).
+pub(crate) fn method_stops_at_nested_split(
+    method: &CheckedCoreBodyTerm,
+    constructor: &CheckedCoreConstructorView,
+) -> bool {
+    let binders = constructor.argument_count + constructor.ih_binder_count();
+    let mut body = method;
+    let mut peeled = 0;
+    while peeled < binders {
+        let CheckedCoreBodyTerm::Lambda { body: next, .. } = body else {
+            break;
+        };
+        body = next.as_ref();
+        peeled += 1;
+    }
+    let telescope = vec![false; binders];
+    peeled < binders && nested_split_reads_tail(body, constructor, peeled, &telescope).is_some()
+}
+
+/// Whether a method that binds only `peeled` of its `telescope` stops at a
+/// nested constructor sub-pattern, and if so whether that chain reads a
+/// marked telescope entry. `None` means the shape is not that one.
+///
+/// The elaborator compiles a sub-pattern nested in a bound field as: bind a
+/// prefix of the telescope, then match binder 0 with a motive that abstracts
+/// the rest. Each method of that match binds its own constructor telescope and
+/// then the unbound rest, in telescope order, and may stop short again the
+/// same way. An IH-bearing method may stop only at one of its own fields; the
+/// split must not be convoyed. A leaf binds its whole extended telescope, and
+/// any lambdas inside it belong to enclosing deferrals, which the de Bruijn
+/// walk shifts past.
+pub(crate) fn nested_split_reads_tail(
+    body: &CheckedCoreBodyTerm,
+    constructor: &CheckedCoreConstructorView,
+    peeled: usize,
+    telescope: &[bool],
+) -> Option<bool> {
+    if peeled == 0
+        || (constructor.ih_binder_count() != 0 && peeled > constructor.argument_count)
+    {
+        return None;
+    }
+    let CheckedCoreBodyTerm::Match(nested) = body else {
+        return None;
+    };
+    if nested.convoy_erased_proof_binder
+        || !matches!(*nested.scrutinee, CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, .. })
+    {
+        return None;
+    }
+    if telescope[peeled - 1] {
+        return Some(true);
+    }
+    let tail = &telescope[peeled..];
+    let mut reads = false;
+    for branch in &nested.branches {
+        let own = branch.constructor.argument_count + branch.constructor.ih_binder_count();
+        let extended = std::iter::repeat(false)
+            .take(own)
+            .chain(tail.iter().copied())
+            .collect::<Vec<_>>();
+        let mut method = &branch.method;
+        let mut bound = 0;
+        while bound < extended.len() {
+            let CheckedCoreBodyTerm::Lambda { body: next, .. } = method else {
+                break;
+            };
+            method = next.as_ref();
+            bound += 1;
+        }
+        reads |= if bound == extended.len() {
+            extended.iter().rev().enumerate().any(|(index, marked)| {
+                *marked && runtime_body_references_outer_binder_range(method, index, index + 1, 0)
+            })
+        } else {
+            nested_split_reads_tail(method, &branch.constructor, bound, &extended)?
+        };
+    }
+    Some(reads)
 }
 
 /// One match occurrence in the exact child domain retained by checked Runtime
