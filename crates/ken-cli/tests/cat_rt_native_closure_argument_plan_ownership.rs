@@ -174,6 +174,19 @@ fn build_source_with(
     suppress_reissue: bool,
     meet_companion: Option<bool>,
 ) -> Observed {
+    build_source_observed(example, source, suppress_reissue, meet_companion, false)
+}
+
+/// As `build_source_with`; `drop_capturing_workers` runs the build with the
+/// template-only decision ignoring the capturing-worker class of its census,
+/// on the build's own thread.
+fn build_source_observed(
+    example: &str,
+    source: &str,
+    suppress_reissue: bool,
+    meet_companion: Option<bool>,
+    drop_capturing_workers: bool,
+) -> Observed {
     let roots = [repository().join("catalog/packages")];
     let artifacts = tempfile::tempdir().unwrap();
     std::thread::scope(|scope| {
@@ -188,14 +201,19 @@ fn build_source_with(
                         ken_runtime::with_static_formal_run_observations(|| {
                             ken_runtime::with_closure_argument_response_row_observations(|| {
                                 ken_runtime::with_closure_argument_owner_refusal_families(|| {
-                                    ken_cli::build_native_program_with_roots(
+                                    let build = || ken_cli::build_native_program_with_roots(
                                         source,
                                         ken_cli::SourceFormat::Ken,
                                         &roots,
                                         "native-program",
                                         artifacts.path(),
                                         profile(),
-                                    )
+                                    );
+                                    if drop_capturing_workers {
+                                        ken_runtime::with_template_only_capturing_worker_consumers_ignored(build)
+                                    } else {
+                                        build()
+                                    }
                                 })
                             })
                         })
@@ -1094,53 +1112,40 @@ const UNCOVERED_TEMPLATE_REFUSAL: &str = concat!(
     "compose with that yet"
 );
 
-// Durable invariant (the C4 coverage relation, Architect evt_1ex0p5wjccphz),
-// observed through its refusal; it changes only with that ruling. MEASURED:
-// the code and refusal of the SAME_SCOPE_SIBLING_TEMPLATE build, the families
-// and boundary environment reads refused, and the post-override recorder.
-// CLAIMED: a template-only body selected only under a capturing
-// specialization's own root covers that specialization alone. It does not
-// cover the declaration copy that encloses it (coverage runs from the
-// enclosing copy to its capturing closures, never back), nor a sibling
-// capturing specialization of the same copy, whose scope context is the same
-// but whose root is neither its own nor that copy's. Both are overrides of
-// the bracket body and its continuation here, so the planning-side validator
-// refuses them, before override setup and with no owner family refused. A
-// relation that admitted any root sharing the queried specialization's scope
-// context covers both and passes C4. Retention of the narrow rule's two
-// covering roots is observed elsewhere: the enclosing copy's root on
-// line_service (the m-root mutation reddens it) and a declaration copy's own
-// root on the two-specialization fixtures. THE GAP: the refusal names
-// neither the specialization nor the body, so this row cannot tell which
-// uncovered pair the validator met first: the declaration copy's or the
-// sibling's. A diagnostic probe measured the population: eight uncovered
-// pairs, both template bodies under each of the two declaration copies and
-// the two sibling copies, while each of the two bracketing specializations
-// covers both bodies under its own root.
+// Durable invariant (the C4 coverage relation, Architect evt_1ex0p5wjccphz,
+// retargeted under evt_7wj1gq3jm7v0n), observed through refusals; it changes
+// only with those rulings. MEASURED: the code, refusal and refused families of
+// the SAME_SCOPE_SIBLING_TEMPLATE build when the template-only decision
+// ignores the capturing-worker class of the worker-body census, and the
+// refusal of the unmutated build. CLAIMED: the sibling template body is run by
+// a capturing closure worker, so the census keeps it executable; a plan that
+// nonetheless treats it as template-only disagrees with that census and
+// refuses at planning time by name, with no owner family refused, before the
+// C4 coverage validator or override setup can run. Unmutated, the build
+// raises neither the C4 coverage refusal nor the agreement refusal. The C4
+// validator (closure_argument_worker_disposition_refusal) and the coverage
+// relation stay in place as backstops. THE GAP: C4 is unreachable while class
+// (iv) is never superseded.
 #[test]
 fn template_selected_under_a_capturing_sibling_covers_neither_its_scope_nor_a_sibling() {
     let label = "same-scope sibling template";
+    let mutated = build_source_observed(label, SAME_SCOPE_SIBLING_TEMPLATE, false, None, true);
+    assert_eq!(mutated.code, "N0003", "{label}: {}", mutated.refusal);
+    assert_eq!(mutated.refusal, TEMPLATE_ONLY_CENSUS_DISAGREEMENT, "{label}");
+    assert!(
+        mutated.families.is_empty(),
+        "{label}: a closure-argument owner family refused first: {:?}",
+        mutated.families
+    );
     let observed = build_source(label, SAME_SCOPE_SIBLING_TEMPLATE, false);
-    assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
-    assert_eq!(
+    assert_ne!(
         observed.refusal,
         format!("{CLOSURE_ARGUMENT_REFUSAL_PREFIX}{UNCOVERED_TEMPLATE_REFUSAL}"),
-        "{label}"
+        "{label}: the C4 coverage refusal fired, so the census classified the sibling body template-only"
     );
-    assert!(
-        observed.families.is_empty(),
-        "{label}: a closure-argument owner family refused first: {:?}",
-        observed.families
-    );
-    assert!(
-        observed.environment_refusals.is_empty(),
-        "{label}: a boundary environment read refused first: {:?}",
-        observed.environment_refusals
-    );
-    assert!(
-        observed.template_only_overrides.is_empty(),
-        "{label}: override setup ran, so the validator admitted an uncovered template: {:?}",
-        observed.template_only_overrides
+    assert_ne!(
+        observed.refusal, TEMPLATE_ONLY_CENSUS_DISAGREEMENT,
+        "{label}: the census disagreement refusal fired without the mutation"
     );
 }
 
