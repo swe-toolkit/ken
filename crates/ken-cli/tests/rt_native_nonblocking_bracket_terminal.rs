@@ -24,7 +24,13 @@ fn completed_bracket_reaches_unavailable_nonblocking_accept() {
     fs::write(&source, SOURCE).expect("reduced program");
     fs::write(&profile, PROFILE).expect("native resource profile");
     fs::create_dir(&artifacts).expect("artifact directory");
+    // native-build discovers catalog/packages from the source's ancestors.
+    // Stage the checkout's packages beside main.ken even when TMPDIR is outside it.
     let catalog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+    let local_packages = scratch.path().join("catalog/packages");
+    fs::create_dir_all(local_packages.parent().expect("local catalog directory"))
+        .expect("create local catalog directory");
+    std::os::unix::fs::symlink(catalog, local_packages).expect("link checkout catalog packages");
     let output = Command::new("timeout")
         .args([
             "--kill-after=5s",
@@ -35,7 +41,6 @@ fn completed_bracket_reaches_unavailable_nonblocking_accept() {
         .arg(source)
         .arg(&artifacts)
         .arg(profile)
-        .env("KEN_STDLIB_ROOT", catalog)
         .output()
         .expect("native-build command");
     let stderr = std::str::from_utf8(&output.stderr).expect("UTF-8 diagnostic");
