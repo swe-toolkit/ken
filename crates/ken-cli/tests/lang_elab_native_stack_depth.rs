@@ -290,9 +290,10 @@ fn shallower_nested_nat_format_control() {
 }
 
 /// MEASURED: N=400 checks, then fmt --check returns Ok or C0016 on an
-/// 8-MiB-main-thread child. CLAIMED: fmt's recursive parser now shares the
-/// 256-MiB CLI worker rather than aborting at the old main-thread cliff.
-/// THE GAP: this stays below the cliff; AC-2's larger source tests it.
+/// 8-MiB-main-thread child. CLAIMED: this source stays accepted by both.
+/// THE GAP: nested `(` no longer costs parser stack, so this row no longer
+/// shows that fmt runs on the worker; the N=600 and million-deep record rows
+/// do.
 #[test]
 fn deep_nested_nat_format_uses_cli_worker() {
     check_then_format_nested_nat(400);
@@ -314,25 +315,47 @@ fn deeper_nested_nat_still_checks() {
     );
 }
 
-// The million-deep fixture must be built linearly, not by cloning each prefix.
-// Its 6-MB source exceeds the measured production worker's parser stack.
+/// A record literal nested `depth` levels, built linearly rather than by
+/// cloning each prefix. The parser still recurses on the native stack once
+/// per record, so a deep enough one exhausts a worker; nested `(` no longer
+/// does. These rows are about the worker, so
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK, which moves records onto the parser's
+/// heap stack, has to move them again.
 #[cfg(unix)]
-fn million_nested_nat() -> (tempfile::TempDir, std::path::PathBuf) {
-    const DEPTH: usize = 1_000_000;
-    let dir = tempfile::tempdir().expect("deep parser fixture directory");
-    let path = dir.path().join("deep_nat.ken");
-    let mut source = String::with_capacity(6 * DEPTH + 32);
+fn nested_record_source(depth: usize) -> String {
+    let mut source = String::with_capacity(8 * depth + 32);
     source.push_str("const deep : Nat = ");
-    for _ in 0..DEPTH {
-        source.push_str("Suc (");
-    }
+    source.push_str(&"{ a = ".repeat(depth));
     source.push_str("Zero");
-    for _ in 0..DEPTH {
-        source.push(')');
-    }
+    source.push_str(&" }".repeat(depth));
     source.push_str("\n\n"); // The blank line terminates the REPL declaration.
-    std::fs::write(&path, source).expect("write deep parser fixture");
+    source
+}
+
+// This 8-MB source exceeds the measured production worker's parser stack.
+#[cfg(unix)]
+fn million_nested_record() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().expect("deep parser fixture directory");
+    let path = dir.path().join("deep_record.ken");
+    std::fs::write(&path, nested_record_source(1_000_000)).expect("write deep parser fixture");
     (dir, path)
+}
+
+/// Promise class: normative compatibility vector for an implementation limit.
+/// MEASURED: grouping nested 65,536 deep checks. CLAIMED: the parser's bound
+/// is inclusive, so it refuses nothing the recursive parser accepted on this
+/// worker (58,140 levels in release). THE GAP: the E0001 past the bound has
+/// its own row in ken-elaborator's `lang_parser_nested_expr_stack_depth`.
+#[test]
+fn grouping_at_the_parser_bound_still_checks() {
+    let dir = tempfile::tempdir().expect("grouping fixture directory");
+    let path = dir.path().join("deep_grouping.ken");
+    let depth = ken_elaborator::parser::MAX_EXPR_PAREN_DEPTH;
+    let (open, close) = ("(".repeat(depth), ")".repeat(depth));
+    std::fs::write(&path, format!("const deep : Nat = {open}Zero{close}\n"))
+        .expect("write grouping fixture");
+    let checked = invoke("check", &path, &[]);
+    assert_eq!(checked.status.code(), Some(0), "{checked:?}");
 }
 
 #[cfg(unix)]
@@ -360,14 +383,15 @@ fn assert_c0023(output: &Output, context: &str) {
     );
 }
 
-/// MEASURED: a million-deep source on check exits 1 with exactly one final
+/// MEASURED: a million-deep record on check exits 1 with exactly one final
 /// C0023 line and no stdout. CLAIMED: Unix parent reports parser overflow
 /// past the production 256-MiB stack instead of aborting. THE GAP: other
 /// parsing subcommands have their own rows; this says nothing about OOM.
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK moves this source again.
 #[cfg(unix)]
 #[test]
-fn million_nat_check_reports_worker_overflow() {
-    let (_dir, path) = million_nested_nat();
+fn million_record_check_reports_worker_overflow() {
+    let (_dir, path) = million_nested_record();
     let output = invoke("check", &path, &[]);
     assert_c0023(&output, "N=1M check");
     assert!(output.stdout.is_empty(), "check must not write stdout");
@@ -376,10 +400,11 @@ fn million_nat_check_reports_worker_overflow() {
 /// MEASURED: the same parse overflow under run is coded and has no stdout.
 /// CLAIMED: the process boundary encloses run before program execution.
 /// THE GAP: this case never reaches interpretation; the K=160 run control does.
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK moves this source again.
 #[cfg(unix)]
 #[test]
-fn million_nat_run_reports_worker_overflow() {
-    let (_dir, path) = million_nested_nat();
+fn million_record_run_reports_worker_overflow() {
+    let (_dir, path) = million_nested_record();
     let output = invoke("run", &path, &[]);
     assert_c0023(&output, "N=1M run");
     assert!(output.stdout.is_empty(), "run must not execute a program");
@@ -388,10 +413,11 @@ fn million_nat_run_reports_worker_overflow() {
 /// MEASURED: native-build reports one final C0023 rather than an abort.
 /// CLAIMED: the child encloses native-build's source parser and worker.
 /// THE GAP: successful artifact emission is pinned separately at K=160.
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK moves this source again.
 #[cfg(unix)]
 #[test]
-fn million_nat_native_build_reports_worker_overflow() {
-    let (_dir, path) = million_nested_nat();
+fn million_record_native_build_reports_worker_overflow() {
+    let (_dir, path) = million_nested_record();
     let output_dir = tempfile::tempdir().expect("native output directory");
     let artifact_dir = output_dir.path().join("artifact");
     let profile = output_dir.path().join("profile.json");
@@ -404,13 +430,14 @@ fn million_nat_native_build_reports_worker_overflow() {
     );
 }
 
-/// MEASURED: fmt --check on a million-deep source gives one final C0023.
+/// MEASURED: fmt --check on a million-deep record gives one final C0023.
 /// CLAIMED: the formatter's recursive parser runs inside the same child.
 /// THE GAP: the N=400 C0016 control separately checks the non-overflow path.
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK moves this source again.
 #[cfg(unix)]
 #[test]
-fn million_nat_fmt_reports_worker_overflow() {
-    let (_dir, path) = million_nested_nat();
+fn million_record_fmt_reports_worker_overflow() {
+    let (_dir, path) = million_nested_record();
     let output = invoke("fmt", Path::new("--check"), &[&path]);
     assert_c0023(&output, "N=1M fmt --check");
     assert!(
@@ -422,10 +449,11 @@ fn million_nat_fmt_reports_worker_overflow() {
 /// MEASURED: a million-deep declaration fed as REPL stdin yields one final
 /// C0023. CLAIMED: the REPL parses inside the child, even though the REPL may
 /// print its banner. THE GAP: the output check deliberately excludes stdout.
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK moves this source again.
 #[cfg(unix)]
 #[test]
-fn million_nat_repl_reports_worker_overflow() {
-    let (_dir, path) = million_nested_nat();
+fn million_record_repl_reports_worker_overflow() {
+    let (_dir, path) = million_nested_record();
     let stdin = std::fs::File::open(&path).expect("open REPL source");
     let output = ken_child_command()
         .arg("repl")
@@ -507,13 +535,17 @@ fn debug_four_mib_kernel_clone_overflows() {
     assert_c0023(&output, "4-MiB worker, r1 K=160");
 }
 
-/// MEASURED: check and fmt --check both C0023 on N=600 with an 8192-KiB
-/// debug worker. CLAIMED: both parser routes are contained by the child.
+/// MEASURED: check and fmt --check both C0023 on a record nested 600 deep
+/// with an 8192-KiB debug worker, whose parser handles 407 levels, not 408.
+/// CLAIMED: both parser routes are contained by the child.
 /// THE GAP: N=400 fmt C0016 ensures this is not a blanket refusal.
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK moves this source again.
 #[cfg(all(unix, debug_assertions))]
 #[test]
 fn debug_eight_mib_parser_overflows_for_check_and_fmt() {
-    let (_dir, path, _) = nested_nat_fixture(600);
+    let dir = tempfile::tempdir().expect("deep parser fixture directory");
+    let path = dir.path().join("deep_record.ken");
+    std::fs::write(&path, nested_record_source(600)).expect("write deep parser fixture");
     for (command, first, extra) in [
         ("check", path.as_path(), Vec::new()),
         ("fmt", Path::new("--check"), vec![path.as_path()]),
@@ -603,10 +635,11 @@ fn external_kill_propagates_signal() {
 /// into the old uncoded rc134 abort; it returns one final C0023, no stdout.
 /// CLAIMED: the child role is not inferred from mere marker presence.
 /// THE GAP: valid-but-foreign and parent-claimed markers need separate rows.
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK moves this source again.
 #[cfg(unix)]
 #[test]
 fn invalid_inherited_worker_marker_still_reports_overflow() {
-    let (_dir, path) = million_nested_nat();
+    let (_dir, path) = million_nested_record();
     let output = ken_child_command()
         .arg("check")
         .arg(&path)
@@ -624,10 +657,11 @@ fn invalid_inherited_worker_marker_still_reports_overflow() {
 /// without writing a fault byte to stdout. CLAIMED: the revised parser does
 /// not treat a legacy or foreign marker as child authority. THE GAP: a
 /// well-formed foreign seven-field marker needs an independent row.
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK moves this source again.
 #[cfg(unix)]
 #[test]
 fn foreign_parent_worker_marker_still_reports_overflow() {
-    let (_dir, path) = million_nested_nat();
+    let (_dir, path) = million_nested_record();
     let foreign_pid = if std::process::id() == 1 { 2 } else { 1 };
     let output = ken_child_command()
         .arg("check")
@@ -646,10 +680,11 @@ fn foreign_parent_worker_marker_still_reports_overflow() {
 /// starts a fresh supervised parent and ends in C0023 with empty stdout.
 /// CLAIMED: marker shape and pid alone do not grant child authority.
 /// THE GAP: P0 separately checks real held pipes after the parent dies.
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK moves this source again.
 #[cfg(unix)]
 #[test]
 fn well_formed_foreign_marker_without_pipes_reports_overflow() {
-    let (_dir, path) = million_nested_nat();
+    let (_dir, path) = million_nested_record();
     let foreign_pid = if std::process::id() == 1 { 2 } else { 1 };
     let output = ken_child_command()
         .arg("check")
@@ -668,10 +703,11 @@ fn well_formed_foreign_marker_without_pipes_reports_overflow() {
 /// wrong dev/ino fails before parsing with one C0022 and zero stdout bytes.
 /// CLAIMED: a parent-claimed broken channel is rejected rather than running
 /// unsupervised. THE GAP: no test can prove a deliberate full forgery absent.
+/// LANG-PARSER-ALL-FORMS-HEAP-STACK moves this source again.
 #[cfg(unix)]
 #[test]
 fn parent_claimed_wrong_pipe_identity_is_coded() {
-    let (_dir, path) = million_nested_nat();
+    let (_dir, path) = million_nested_record();
     let marker = format!("1:{}:0:0:2:0:0", std::process::id());
     let output = ken_child_command()
         .arg("check")

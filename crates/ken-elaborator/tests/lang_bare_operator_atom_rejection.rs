@@ -93,7 +93,7 @@ const PRESERVED: [(&str, &str); 11] = [
 ///
 /// The second line is the one that explains the first. `can_start_atom_expr`
 /// does not admit an operator token, so the argument loop BREAKS rather than
-/// taking `<+>` as an argument; `parse_mixed_infix_expr` then claims the token
+/// taking `<+>` as an argument; `continue_infix_expr` then claims the token
 /// as an INFIX OPERATOR and fails looking for its right operand.
 ///
 /// So there is no "operator in argument position" reading in this grammar to
@@ -199,7 +199,7 @@ fn ac_grouped_and_prefix_head_forms_are_preserved() {
     }
 }
 
-/// The infix path at `parse_mixed_infix_expr` is out of scope and must be
+/// The infix path at `continue_infix_expr` is out of scope and must be
 /// byte-unchanged in effect. An infix operator is not an operand, so it never
 /// routes through the narrowed atom arm; this pins that, because if it ever
 /// did, every infix expression in the corpus would reject.
@@ -209,9 +209,9 @@ fn ac_infix_path_untouched() {
     // `ExprAtomForm::OperatorName` admits exactly this set and
     // `StartExclusion::OperatorName` refuses it in argument position by
     // YIELDING -- which is correct only if every admitted token is a legal
-    // infix continuation. The structural argument is that `parse_mixed_infix_
-    // expr` decides continuation with the same `canonical_operator_name` call,
-    // so the sets cannot diverge; these rows are its empirical complement.
+    // infix continuation. The structural argument is that `continue_infix_expr`
+    // decides continuation with the same `canonical_operator_name` call, so the
+    // sets cannot diverge; these rows are its empirical complement.
     for src in [
         "const k : Nat = x <+> y",
         "const k : Nat = x \u{2264} y",

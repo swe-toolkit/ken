@@ -123,7 +123,7 @@ fn ac6_a_constructor_pattern_still_takes_several_arguments() {
 
 // ---------------------------------------------------------------------------
 // The expression position's two vetoes, previously inline breaks in
-// `parse_app_expr`'s loop.
+// `continue_app_expr`.
 //
 // Both discriminate through plain parse success, and I checked that by
 // neutering each rather than assuming it -- the as-pattern case above taught
