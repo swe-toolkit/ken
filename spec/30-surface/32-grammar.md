@@ -564,6 +564,16 @@ the existing expression-position Π; it is not an `application_atom`, so an
 application argument must be grouped, e.g. `f ((x : a) × b)`. No other
 expression form changes parse, and §2's type-position production is unchanged.
 
+### Parser implementation limit
+
+The parser imposes a limit of 65536 nesting levels on forms whose opening
+`(` enters a nested expression. At the opening `(` of level 65537, it
+returns the structured parse diagnostic `E0001` with the message
+`expression nesting exceeds 65536 levels` and a span covering that `(`.
+This is an implementation limit, not a grammar restriction. It does not
+specify a limit for other forms or guarantee that later processing can
+handle the same depth.
+
 ## 4. Patterns
 
 ```
