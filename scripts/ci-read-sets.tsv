@@ -186,6 +186,7 @@ crates/ken-cli/tests/rt_native_nonroot_hostio_effect_answer.rs	catalog/packages/
 crates/ken-cli/tests/rt_native_nontail_ih.rs	catalog/packages/	ken-cli::rt_native_nontail_ih
 crates/ken-cli/tests/rt_native_pipe_early_close_settlement.rs	catalog/packages/	ken-cli::rt_native_pipe_early_close_settlement
 crates/ken-cli/tests/rt_native_polymorphic_type_argument.rs	catalog/packages/	ken-cli::rt_native_polymorphic_type_argument
+crates/ken-cli/tests/rt_native_recursive_invocation_node_identity.rs	catalog/packages/	ken-cli::rt_native_recursive_invocation_node_identity
 crates/ken-cli/tests/rt_native_recursive_invocation_template_binding.rs	catalog/packages/	ken-cli::rt_native_recursive_invocation_template_binding
 crates/ken-cli/tests/rt_native_recursive_marker_two_arm.rs	catalog/packages/	ken-cli::rt_native_recursive_marker_two_arm
 crates/ken-cli/tests/rt_native_result_join_phase.rs	catalog/	ken-cli::rt_native_result_join_phase

@@ -1489,7 +1489,9 @@ struct RecursiveInvocationTemplateCollector<'a> {
     symbol_table: &'a StableSymbolTable,
     recursion: &'a BTreeMap<StableSymbol, RecursionMetadata>,
     next_template_id: u64,
-    next_ordinal: BTreeMap<StableSymbol, u64>,
+    /// The visited body's nodes, by address, in the checked preorder that the
+    /// canonical decoder stamps on each recursive `const` reference.
+    node_ids: std::collections::HashMap<*const Term, u32>,
     templates: Vec<crate::erasure::CheckedRecursiveInvocationSeed>,
 }
 
@@ -1596,12 +1598,17 @@ impl RecursiveInvocationTemplateCollector<'_> {
                             &result,
                             self.symbol_table,
                         )?;
-                        let occurrence_ordinal =
-                            self.next_ordinal.entry(owner.clone()).or_default();
+                        let checked_node_id = *self
+                            .node_ids
+                            .get(&(head as *const Term))
+                            .ok_or_else(|| CompilerDriverError::MissingClosureMetadata {
+                                section: "checked recursive invocation preorder node",
+                                symbol: owner.clone(),
+                            })?;
                         let seed = crate::erasure::CheckedRecursiveInvocationSeed {
                             call_template_id: self.next_template_id,
                             owner: owner.clone(),
-                            occurrence_ordinal: *occurrence_ordinal,
+                            checked_node_id,
                             callee: callee.clone(),
                             level_instantiation: level_args
                                 .iter()
@@ -1628,9 +1635,6 @@ impl RecursiveInvocationTemplateCollector<'_> {
                             .next_template_id
                             .checked_add(1)
                             .expect("compiler-private recursive call template identity exhausted");
-                        *occurrence_ordinal = occurrence_ordinal
-                            .checked_add(1)
-                            .expect("compiler-private recursive occurrence ordinal exhausted");
                         self.templates.push(seed);
                     }
                 }
@@ -1653,8 +1657,6 @@ impl RecursiveInvocationTemplateCollector<'_> {
                 for child in indices {
                     self.visit(owner, child, context, false)?;
                 }
-                // Number occurrences in erasure's lowering order: every match
-                // route lowers the scrutinee before its branches.
                 self.visit(owner, scrut, context, false)?;
                 for child in methods {
                     self.visit(owner, child, context, false)?;
@@ -1732,6 +1734,19 @@ impl RecursiveInvocationTemplateCollector<'_> {
     }
 }
 
+/// Number every node of a checked body in the preorder the Ω erasure plan and
+/// the canonical body decoder share (`Term::children` order), keyed by address.
+fn checked_body_preorder_node_ids(body: &Term) -> Option<std::collections::HashMap<*const Term, u32>> {
+    let mut ids = std::collections::HashMap::new();
+    let mut pending = vec![body];
+    while let Some(node) = pending.pop() {
+        let id = u32::try_from(ids.len()).ok()?;
+        ids.insert(node as *const Term, id);
+        pending.extend(node.children().into_iter().rev());
+    }
+    Some(ids)
+}
+
 fn checked_recursive_invocation_templates(
     env: &GlobalEnv,
     symbols: &BTreeMap<GlobalId, StableSymbol>,
@@ -1745,13 +1760,95 @@ fn checked_recursive_invocation_templates(
         symbol_table,
         recursion,
         next_template_id: 0,
-        next_ordinal: BTreeMap::new(),
+        node_ids: std::collections::HashMap::new(),
         templates: Vec::new(),
     };
     for (owner, body) in bodies {
+        collector.node_ids = checked_body_preorder_node_ids(body).ok_or_else(|| {
+            CompilerDriverError::MissingClosureMetadata {
+                section: "checked recursive invocation body preorder",
+                symbol: owner.clone(),
+            }
+        })?;
         collector.visit(owner, body, &mut Context::new(), false)?;
     }
-    Ok(collector.templates)
+    Ok(audit_checked_template_seeds(collector.templates, |seed| {
+        CheckedTemplateNodeV1 {
+            family: CheckedTemplateFamilyV1::RecursiveInvocation,
+            owner: seed.owner.to_string(),
+            checked_node_id: seed.checked_node_id,
+            call_template_id: seed.call_template_id,
+            callee: Some(seed.callee.to_string()),
+        }
+    }))
+}
+
+/// The checked call-template family a [`CheckedTemplateNodeV1`] belongs to.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckedTemplateFamilyV1 {
+    RecursiveInvocation,
+    ComputationalIHCall,
+}
+
+/// One call template as the collector stamped it on a checked node: the
+/// owning declaration, the node's id in that body's checked preorder, and
+/// the template id erasure must bind to the occurrence at that node.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedTemplateNodeV1 {
+    pub family: CheckedTemplateFamilyV1,
+    pub owner: String,
+    pub checked_node_id: u32,
+    pub call_template_id: u64,
+    /// The callee of a recursive invocation; `None` for an IH call.
+    pub callee: Option<String>,
+}
+
+type CheckedTemplateWithhold = Box<dyn Fn(&CheckedTemplateNodeV1) -> bool>;
+
+thread_local! {
+    static CHECKED_TEMPLATE_AUDIT: std::cell::RefCell<
+        Option<(CheckedTemplateWithhold, Vec<CheckedTemplateNodeV1>)>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `body` on this thread while recording every checked call template
+/// the collectors stamp, and withholding from erasure each one `withhold`
+/// selects. It can only remove seeds, so a withheld seed reaches erasure's
+/// fail-closed miss arm; it cannot add or alter a template.
+#[doc(hidden)]
+pub fn audit_checked_template_nodes_v1<R>(
+    withhold: impl Fn(&CheckedTemplateNodeV1) -> bool + 'static,
+    body: impl FnOnce() -> R,
+) -> (R, Vec<CheckedTemplateNodeV1>) {
+    CHECKED_TEMPLATE_AUDIT.with(|cell| *cell.borrow_mut() = Some((Box::new(withhold), Vec::new())));
+    let result = body();
+    let (_, seen) = CHECKED_TEMPLATE_AUDIT
+        .with(|cell| cell.borrow_mut().take())
+        .expect("the template audit stays installed for its body");
+    (result, seen)
+}
+
+fn audit_checked_template_seeds<S>(
+    seeds: Vec<S>,
+    node: impl Fn(&S) -> CheckedTemplateNodeV1,
+) -> Vec<S> {
+    CHECKED_TEMPLATE_AUDIT.with(|cell| {
+        let mut audit = cell.borrow_mut();
+        let Some((withhold, seen)) = audit.as_mut() else {
+            return seeds;
+        };
+        seeds
+            .into_iter()
+            .filter(|seed| {
+                let node = node(seed);
+                let keep = !withhold(&node);
+                seen.push(node);
+                keep
+            })
+            .collect()
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -1775,7 +1872,6 @@ struct ComputationalIHTemplateCollector<'a> {
     runtime_match_census:
         BTreeMap<StableSymbol, Vec<crate::checked_core::CheckedRuntimeMatchOccurrence>>,
     next_runtime_match_index: BTreeMap<StableSymbol, usize>,
-    next_call_ordinal: BTreeMap<u64, u64>,
     slots: Vec<crate::erasure::CheckedComputationalIHSlotSeed>,
     calls: Vec<crate::erasure::CheckedComputationalIHCallSeed>,
 }
@@ -2027,17 +2123,28 @@ impl ComputationalIHTemplateCollector<'_> {
                             symbol: owner.clone(),
                         });
                     }
-                    let occurrence_ordinal = self
-                        .next_call_ordinal
-                        .get(&binding.slot_template_id)
-                        .copied()
-                        .unwrap_or(0);
+                    // The decoded application spine's head carries this
+                    // variable's checked preorder id; erasure binds by it.
+                    let mut runtime_head = runtime_term;
+                    while let CheckedCoreBodyTerm::Application { function, .. } = runtime_head {
+                        runtime_head = function;
+                    }
+                    let CheckedCoreBodyTerm::Variable {
+                        checked_node_id: Some(checked_node_id),
+                        ..
+                    } = runtime_head
+                    else {
+                        return Err(CompilerDriverError::MissingClosureMetadata {
+                            section: "checked computational IH call node identity",
+                            symbol: owner.clone(),
+                        });
+                    };
                     self.calls
                         .push(crate::erasure::CheckedComputationalIHCallSeed {
                             call_template_id: self.next_call_template_id,
                             owner: owner.clone(),
                             slot_template_id: binding.slot_template_id,
-                            occurrence_ordinal,
+                            checked_node_id: *checked_node_id,
                             arity: arguments.len(),
                             local_telescope: self
                                 .checked_telescope(context, b"computational-ih-call-telescope")?,
@@ -2051,12 +2158,6 @@ impl ComputationalIHTemplateCollector<'_> {
                         .next_call_template_id
                         .checked_add(1)
                         .expect("compiler-private computational IH call identity exhausted");
-                    self.next_call_ordinal.insert(
-                        binding.slot_template_id,
-                        occurrence_ordinal
-                            .checked_add(1)
-                            .expect("compiler-private computational IH occurrence exhausted"),
-                    );
                 }
             }
         }
@@ -2295,7 +2396,6 @@ fn checked_computational_ih_templates(
         next_call_template_id: 0,
         runtime_match_census: BTreeMap::new(),
         next_runtime_match_index: BTreeMap::new(),
-        next_call_ordinal: BTreeMap::new(),
         slots: Vec::new(),
         calls: Vec::new(),
     };
@@ -2343,7 +2443,14 @@ fn checked_computational_ih_templates(
             });
         }
     }
-    Ok((collector.slots, collector.calls))
+    let calls = audit_checked_template_seeds(collector.calls, |seed| CheckedTemplateNodeV1 {
+        family: CheckedTemplateFamilyV1::ComputationalIHCall,
+        owner: seed.owner.to_string(),
+        checked_node_id: seed.checked_node_id,
+        call_template_id: seed.call_template_id,
+        callee: None,
+    });
+    Ok((collector.slots, calls))
 }
 
 /// Immutable plan-bearing Runtime program for one selected checked Ken target.
@@ -7255,9 +7362,15 @@ mod tests {
         let CheckedCoreBodyTerm::Application { function, argument } = body else {
             panic!("expected nth (f a) Zero xs: {body:?}");
         };
-        assert_eq!(
-            **argument,
-            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }
+        assert!(
+            matches!(
+                **argument,
+                CheckedCoreBodyTerm::Variable {
+                    de_bruijn_index: 0,
+                    ..
+                }
+            ),
+            "{argument:?}"
         );
         let CheckedCoreBodyTerm::Application { function, .. } = &**function else {
             panic!("expected nth (f a) Zero: {function:?}");
@@ -8366,7 +8479,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             parameters: Vec::new(),
             motive: Vec::new(),
             indices: Vec::new(),
-            scrutinee: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }),
+            scrutinee: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None }),
             branches: vec![CheckedCoreMatchBranchView {
                 constructor: constructor_view,
                 method: CheckedCoreBodyTerm::Lambda {
@@ -8397,7 +8510,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 value: num_bigint::BigInt::from(0),
             }),
         });
-        let genuine = px8ta_match_fixture(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 });
+        let genuine = px8ta_match_fixture(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None });
         let runtime_body = CheckedCoreBodyTerm::Let {
             value_type: Vec::new(),
             erased_value: false,
@@ -8539,7 +8652,11 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                         body: Box::new(CheckedCoreBodyTerm::Lambda {
                             parameter_type: tree_type_bytes,
                             erased_parameter: false,
-                            body: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }),
+                            // The IH head, with a stand-in decoder node id.
+                            body: Box::new(CheckedCoreBodyTerm::Variable {
+                                de_bruijn_index: 0,
+                                checked_node_id: Some(0),
+                            }),
                         }),
                     },
                 },
@@ -8554,7 +8671,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 .expect("the erased whole eliminator has canonical checked bytes"),
             erased_value: false,
             value: Box::new(CheckedCoreBodyTerm::Match(genuine_runtime_match)),
-            body: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }),
+            body: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None }),
         };
         let census = crate::checked_core::checked_runtime_match_census(&runtime_body)
             .expect("the genuine Runtime match is well formed");
@@ -8574,8 +8691,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             next_call_template_id: 0,
             runtime_match_census: BTreeMap::from([(owner.clone(), census)]),
             next_runtime_match_index: BTreeMap::new(),
-            next_call_ordinal: BTreeMap::new(),
-            slots: Vec::new(),
+                slots: Vec::new(),
             calls: Vec::new(),
         };
         collector
@@ -8755,7 +8871,12 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             function: Box::new(function),
             argument: Box::new(argument),
         };
-        let var = |de_bruijn_index| CheckedCoreBodyTerm::Variable { de_bruijn_index };
+        // Stand-in decoder ids: distinct per variable, so the seed must carry
+        // the IH head's own id.
+        let var = |de_bruijn_index: usize| CheckedCoreBodyTerm::Variable {
+            de_bruijn_index,
+            checked_node_id: Some(100 + de_bruijn_index as u32),
+        };
         let instantiate = |ctor| {
             apply(
                 CheckedCoreBodyTerm::ConstructorReference(ctor),
@@ -8833,8 +8954,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             next_call_template_id: 0,
             runtime_match_census: BTreeMap::from([(owner.clone(), census)]),
             next_runtime_match_index: BTreeMap::new(),
-            next_call_ordinal: BTreeMap::new(),
-            slots: Vec::new(),
+                slots: Vec::new(),
             calls: Vec::new(),
         };
         collector
@@ -8862,8 +8982,8 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             panic!("expected one call under VCons")
         };
         assert_eq!(
-            (call.slot_template_id, call.occurrence_ordinal, call.arity),
-            (slot.slot_template_id, 0, 0)
+            (call.slot_template_id, call.checked_node_id, call.arity),
+            (slot.slot_template_id, 100, 0)
         );
         // The slot type is scoped before the IH binder; the result type
         // is scoped under it. Both encode Vec Nat at the same outer index.
@@ -8913,7 +9033,10 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                     term: erased_ih,
                 }),
             }),
-            argument: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }),
+            argument: Box::new(CheckedCoreBodyTerm::Variable {
+                de_bruijn_index: 0,
+                checked_node_id: Some(5),
+            }),
         };
         let env = GlobalEnv::new();
         let mut context = Context::new();
@@ -8931,8 +9054,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             next_call_template_id: 0,
             runtime_match_census: BTreeMap::new(),
             next_runtime_match_index: BTreeMap::new(),
-            next_call_ordinal: BTreeMap::new(),
-            slots: Vec::new(),
+                slots: Vec::new(),
             calls: Vec::new(),
         };
 
@@ -8945,7 +9067,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             "the erased family parameter must not mint an IH call template"
         );
         assert_eq!(collector.calls[0].slot_template_id, 7);
-        assert_eq!(collector.calls[0].occurrence_ordinal, 0);
+        assert_eq!(collector.calls[0].checked_node_id, 5);
         assert_eq!(collector.calls[0].arity, 0);
     }
 

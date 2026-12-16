@@ -400,7 +400,7 @@ fn variable_application(
         term = function;
     }
     match term {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index } if !args.is_empty() => {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } if !args.is_empty() => {
             args.reverse();
             Some((*de_bruijn_index, args))
         }
@@ -1563,7 +1563,9 @@ pub(crate) struct CheckedJoinAnswerSymbols {
 pub(crate) struct CheckedRecursiveInvocationSeed {
     pub call_template_id: u64,
     pub owner: StableSymbol,
-    pub occurrence_ordinal: u64,
+    /// The recursive `const` head's id in the owner's checked body preorder;
+    /// erasure finds this seed by the same id on the decoded call view.
+    pub checked_node_id: u32,
     pub callee: StableSymbol,
     pub level_instantiation: Vec<Vec<u8>>,
     pub recursion_group: StableSymbol,
@@ -1643,7 +1645,9 @@ pub(crate) struct CheckedComputationalIHCallSeed {
     pub call_template_id: u64,
     pub owner: StableSymbol,
     pub slot_template_id: u64,
-    pub occurrence_ordinal: u64,
+    /// The IH variable head's id in the owner's checked body preorder;
+    /// erasure finds this seed by the same id on the decoded variable.
+    pub checked_node_id: u32,
     pub arity: usize,
     pub local_telescope: Vec<ken_runtime::CheckedAnswerInterfaceV1>,
     pub result_interface: ken_runtime::CheckedAnswerInterfaceV1,
@@ -1693,15 +1697,13 @@ struct NativeLoweringPlanCollector {
     /// `pending_brackets`, so a reroute gate that reads it decides the same
     /// way in both erasure passes and at any point in a pass.
     bracket_acquire_of: BTreeMap<(StableSymbol, u32), (StableSymbol, u32)>,
-    recursive_invocations: BTreeMap<(StableSymbol, u64), CheckedRecursiveInvocationSeed>,
+    recursive_invocations: BTreeMap<(StableSymbol, u32), CheckedRecursiveInvocationSeed>,
     consumed_recursive_invocations: BTreeSet<u64>,
-    next_recursive_ordinal: BTreeMap<StableSymbol, u64>,
     pending_recursive_calls: Vec<(CheckedRecursiveInvocationSeed, Vec<u64>, Option<u64>)>,
     computational_ih_slots:
         BTreeMap<(StableSymbol, u64, usize, usize), CheckedComputationalIHSlotSeed>,
-    computational_ih_calls: BTreeMap<(u64, u64), CheckedComputationalIHCallSeed>,
+    computational_ih_calls: BTreeMap<(StableSymbol, u32), CheckedComputationalIHCallSeed>,
     next_computational_match_ordinal: BTreeMap<StableSymbol, u64>,
-    next_computational_ih_call_ordinal: BTreeMap<u64, u64>,
     consumed_computational_ih_slots: BTreeSet<u64>,
     consumed_computational_ih_calls: BTreeSet<u64>,
     pending_computational_ih_slots: Vec<(CheckedComputationalIHSlotSeed, Vec<u64>, u64)>,
@@ -1862,7 +1864,7 @@ impl NativeLoweringPlanCollector {
     ) -> Self {
         let recursive_invocations = recursive_invocations
             .into_iter()
-            .map(|seed| ((seed.owner.clone(), seed.occurrence_ordinal), seed))
+            .map(|seed| ((seed.owner.clone(), seed.checked_node_id), seed))
             .collect();
         let computational_ih_slots = computational_ih_slots
             .into_iter()
@@ -1880,7 +1882,7 @@ impl NativeLoweringPlanCollector {
             .collect();
         let computational_ih_calls = computational_ih_calls
             .into_iter()
-            .map(|seed| ((seed.slot_template_id, seed.occurrence_ordinal), seed))
+            .map(|seed| ((seed.owner.clone(), seed.checked_node_id), seed))
             .collect();
         Self {
             performed_members: None,
@@ -1894,12 +1896,10 @@ impl NativeLoweringPlanCollector {
             bracket_acquire_of: BTreeMap::new(),
             recursive_invocations,
             consumed_recursive_invocations: BTreeSet::new(),
-            next_recursive_ordinal: BTreeMap::new(),
             pending_recursive_calls: Vec::new(),
             computational_ih_slots,
             computational_ih_calls,
             next_computational_match_ordinal: BTreeMap::new(),
-            next_computational_ih_call_ordinal: BTreeMap::new(),
             consumed_computational_ih_slots: BTreeSet::new(),
             consumed_computational_ih_calls: BTreeSet::new(),
             pending_computational_ih_slots: Vec::new(),
@@ -2173,27 +2173,23 @@ impl NativeLoweringPlanCollector {
         occurrence_path: &[u64],
         parent_frame: Option<u64>,
     ) -> Result<RecursiveInvocationOccurrence, ErasureError> {
-        let ordinal = self
-            .next_recursive_ordinal
-            .entry(owner.clone())
-            .or_default();
-        let key = (owner.clone(), *ordinal);
-        *ordinal = ordinal
-            .checked_add(1)
-            .expect("compiler-private recursive occurrence ordinal exhausted");
+        // Bind by the call's checked node, never by lowering order: erasure's
+        // arms and routes visit application operands in different orders.
+        let missing = |node: Option<u32>| {
+            expression_lowering_error(
+                owner,
+                "checked_recursive_invocation_missing",
+                format!(
+                    "complete recursive application at checked node {node:?} of {owner:?} has no checked template"
+                ),
+            )
+        };
+        let node_id = view.checked_node_id.ok_or_else(|| missing(None))?;
         let seed = self
             .recursive_invocations
-            .get(&key)
+            .get(&(owner.clone(), node_id))
             .cloned()
-            .ok_or_else(|| {
-                expression_lowering_error(
-                    owner,
-                    "checked_recursive_invocation_missing",
-                    format!(
-                        "complete recursive application occurrence {key:?} has no checked template"
-                    ),
-                )
-            })?;
+            .ok_or_else(|| missing(Some(node_id)))?;
         if seed.callee != view.symbol
             || seed.recursion_group != view.group_symbol
             || seed.scc_index != view.scc_index as u64
@@ -2279,7 +2275,7 @@ impl NativeLoweringPlanCollector {
             }
         }
         self.computational_ih_calls
-            .retain(|(slot_template_id, _), _| !retired.contains(slot_template_id));
+            .retain(|_, seed| !retired.contains(&seed.slot_template_id));
         Ok(())
     }
 
@@ -2370,41 +2366,39 @@ impl NativeLoweringPlanCollector {
     /// the separate, closed authority for the operands the emitter appends; see
     /// [`ComputationalIHConsumptionRoute`] for why the delta travels as a route
     /// rather than as a number.
+    #[allow(clippy::too_many_arguments)]
     fn consume_computational_ih_call(
         &mut self,
         owner: &StableSymbol,
         slot_template_id: u64,
+        checked_node_id: Option<u32>,
         arity: usize,
         route: ComputationalIHConsumptionRoute,
         occurrence_path: &[u64],
         parent_frame: Option<u64>,
     ) -> Result<u64, ErasureError> {
-        let ordinal = self
-            .next_computational_ih_call_ordinal
-            .entry(slot_template_id)
-            .or_default();
-        let key = (slot_template_id, *ordinal);
-        *ordinal = ordinal
-            .checked_add(1)
-            .expect("compiler-private computational IH call ordinal exhausted");
+        // Bind by the IH head's checked node, never by lowering order: the
+        // generic application arm lowers operands before the function.
+        let missing = |node: Option<u32>| {
+            expression_lowering_error(
+                owner,
+                "checked_computational_ih_call_missing",
+                format!(
+                    "complete computational IH application at checked node {node:?} of {owner:?} has no checked template"
+                ),
+            )
+        };
+        let node_id = checked_node_id.ok_or_else(|| missing(None))?;
         let seed = self
             .computational_ih_calls
-            .get(&key)
+            .get(&(owner.clone(), node_id))
             .cloned()
-            .ok_or_else(|| {
-                expression_lowering_error(
-                    owner,
-                    "checked_computational_ih_call_missing",
-                    format!(
-                        "complete computational IH application {key:?} has no checked template"
-                    ),
-                )
-            })?;
-        if seed.owner != *owner || seed.arity != arity {
+            .ok_or_else(|| missing(Some(node_id)))?;
+        if seed.slot_template_id != slot_template_id || seed.arity != arity {
             return Err(expression_lowering_error(
                 owner,
                 "checked_computational_ih_call_mismatch",
-                "computational IH call owner/arity binding is stale",
+                "computational IH call slot/arity binding is stale",
             ));
         }
         if !self
@@ -2760,14 +2754,14 @@ impl OrientedSubcontinuationPlanCollector {
 
     fn finish(
         mut self,
-        _recursive_invocations: BTreeMap<(StableSymbol, u64), CheckedRecursiveInvocationSeed>,
+        _recursive_invocations: BTreeMap<(StableSymbol, u32), CheckedRecursiveInvocationSeed>,
         consumed_recursive_invocations: BTreeSet<u64>,
         pending_recursive_calls: Vec<(CheckedRecursiveInvocationSeed, Vec<u64>, Option<u64>)>,
         computational_ih_slot_seeds: BTreeMap<
             (StableSymbol, u64, usize, usize),
             CheckedComputationalIHSlotSeed,
         >,
-        computational_ih_call_seeds: BTreeMap<(u64, u64), CheckedComputationalIHCallSeed>,
+        computational_ih_call_seeds: BTreeMap<(StableSymbol, u32), CheckedComputationalIHCallSeed>,
         consumed_computational_ih_slots: BTreeSet<u64>,
         consumed_computational_ih_calls: BTreeSet<u64>,
         pending_computational_ih_slots: Vec<(CheckedComputationalIHSlotSeed, Vec<u64>, u64)>,
@@ -4052,19 +4046,20 @@ fn lower_body_term_with_plans(
         .last()
         .expect("expression lowering stack always has an owner")
         .clone();
-    if let Some((slot_template_id, arguments)) =
+    if let Some((slot_template_id, ih_node_id, arguments)) =
         computational_ih_application_spine(term, branch_remap)
     {
         let call_template_id = native_plans.consume_computational_ih_call(
             &owner,
             slot_template_id,
+            ih_node_id,
             arguments.len(),
             ComputationalIHConsumptionRoute::OrdinaryApplication,
             path,
             parent_oriented_frame,
         )?;
         let de_bruijn_index = match term_application_head(term) {
-            CheckedCoreBodyTerm::Variable { de_bruijn_index } => *de_bruijn_index,
+            CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => *de_bruijn_index,
             _ => unreachable!("computational IH spine has a variable head"),
         };
         let binder_morphism = checked_computational_ih_binder_morphism(
@@ -4882,8 +4877,8 @@ fn left_nested_bind_ret_branch(
             let (constructor, args) = constructor_application_spine(body)?;
             if constructor.symbol != spine.vis
                 || args.len() < 2
-                || !matches!(args[args.len() - 2], CheckedCoreBodyTerm::Variable { de_bruijn_index: 2 })
-                || !matches!(args[args.len() - 1], CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 })
+                || !matches!(args[args.len() - 2], CheckedCoreBodyTerm::Variable { de_bruijn_index: 2, .. })
+                || !matches!(args[args.len() - 1], CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, .. })
             {
                 return None;
             }
@@ -4914,7 +4909,7 @@ fn lower_checked_host_computation(
     if matches!(term, CheckedCoreBodyTerm::Unreachable) {
         return Ok(lower_unreachable(&owner));
     }
-    if let Some((slot_template_id, arguments)) =
+    if let Some((slot_template_id, ih_node_id, arguments)) =
         computational_ih_application_spine(term, branch_remap)
     {
         let plans = native_plans.as_deref_mut().ok_or_else(|| {
@@ -4927,13 +4922,14 @@ fn lower_checked_host_computation(
         let call_template_id = plans.consume_computational_ih_call(
             &owner,
             slot_template_id,
+            ih_node_id,
             arguments.len(),
             ComputationalIHConsumptionRoute::CheckedHostComputationTail,
             path,
             parent_oriented_frame,
         )?;
         let de_bruijn_index = match term_application_head(term) {
-            CheckedCoreBodyTerm::Variable { de_bruijn_index } => *de_bruijn_index,
+            CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => *de_bruijn_index,
             _ => unreachable!("computational IH spine has a variable head"),
         };
         let binder_morphism = checked_computational_ih_binder_morphism(
@@ -5515,7 +5511,7 @@ fn lower_checked_host_computation(
                     native_plans.as_deref_mut(),
                     parent_oriented_frame,
                 )?
-            } else if let Some((slot_template_id, arguments)) =
+            } else if let Some((slot_template_id, ih_node_id, arguments)) =
                 computational_ih_application_spine(continuation, branch_remap)
             {
                 let plans = native_plans.as_deref_mut().ok_or_else(|| {
@@ -5534,13 +5530,14 @@ fn lower_checked_host_computation(
                 let call_template_id = plans.consume_computational_ih_call(
                     &owner,
                     slot_template_id,
+                    ih_node_id,
                     arguments.len(),
                     ComputationalIHConsumptionRoute::CheckedHostVisContinuation,
                     &continuation_path,
                     parent_oriented_frame,
                 )?;
                 let de_bruijn_index = match term_application_head(continuation) {
-                    CheckedCoreBodyTerm::Variable { de_bruijn_index } => *de_bruijn_index,
+                    CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => *de_bruijn_index,
                     _ => unreachable!("computational IH spine has a variable head"),
                 };
                 let binder_morphism = checked_computational_ih_binder_morphism(
@@ -7193,7 +7190,7 @@ fn lower_body_term_inner(
         );
     }
     match term {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index } => {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => {
             if *de_bruijn_index >= context_depth {
                 return Err(expression_lowering_error(
                     root_symbol,
@@ -7867,6 +7864,7 @@ mod recursive_erased_omega_argument_tests {
     fn recursive_runtime_arguments_use_callee_binders_and_keep_original_indices() {
         let symbol = StableSymbol::declaration("fixture", &[], "recursive");
         let view = checked_core::CheckedCoreRecursiveCallView {
+            checked_node_id: None,
             symbol: symbol.clone(),
             level_args: Vec::new(),
             group_symbol: symbol.clone(),
@@ -7888,16 +7886,16 @@ mod recursive_erased_omega_argument_tests {
                     body: Box::new(CheckedCoreBodyTerm::Lambda {
                         parameter_type: Vec::new(),
                         erased_parameter: false,
-                        body: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }),
+                        body: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None }),
                     }),
                 }),
             },
         };
         let declarations = BTreeMap::from([(symbol.clone(), declared)]);
         let operands = [
-            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 },
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None },
             CheckedCoreBodyTerm::ErasedOmegaSubterm,
-            CheckedCoreBodyTerm::Variable { de_bruijn_index: 1 },
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 1, checked_node_id: None },
         ];
         let refs = || operands.iter().collect::<Vec<_>>();
         let runtime = recursive_runtime_arguments(&view, refs(), &declarations, &symbol)
@@ -7923,7 +7921,7 @@ mod recursive_erased_omega_argument_tests {
             CheckedCoreBodyTerm::ErasedOmegaSubterm
         ));
 
-        let executable = CheckedCoreBodyTerm::Variable { de_bruijn_index: 1 };
+        let executable = CheckedCoreBodyTerm::Variable { de_bruijn_index: 1, checked_node_id: None };
         let invalid = recursive_runtime_arguments(
             &view,
             vec![&operands[0], &executable, &operands[2]],
@@ -7960,22 +7958,28 @@ fn recursive_application_spine(
     Some((view, arguments))
 }
 
+/// The slot, the IH head's checked node id, and the operands of a complete
+/// computational IH application.
 fn computational_ih_application_spine<'a>(
     term: &'a CheckedCoreBodyTerm,
     branch_remap: Option<&BranchBinderRemap>,
-) -> Option<(u64, Vec<&'a CheckedCoreBodyTerm>)> {
+) -> Option<(u64, Option<u32>, Vec<&'a CheckedCoreBodyTerm>)> {
     let mut arguments = Vec::new();
     let mut current = term;
     while let CheckedCoreBodyTerm::Application { function, argument } = current {
         arguments.push(argument.as_ref());
         current = function.as_ref();
     }
-    let CheckedCoreBodyTerm::Variable { de_bruijn_index } = current else {
+    let CheckedCoreBodyTerm::Variable {
+        de_bruijn_index,
+        checked_node_id,
+    } = current
+    else {
         return None;
     };
     let slot_template_id = branch_remap?.computational_ih_slot(*de_bruijn_index)?;
     arguments.reverse();
-    Some((slot_template_id, arguments))
+    Some((slot_template_id, *checked_node_id, arguments))
 }
 
 /// Derive both ends of the checked-IH binder map independently of the emitted
@@ -9010,7 +9014,7 @@ fn enter_match_branch_with_lifted_positions<'a>(
     let nested_split = matches!(
         body,
         CheckedCoreBodyTerm::Match(nested)
-            if matches!(*nested.scrutinee, CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 })
+            if matches!(*nested.scrutinee, CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, .. })
                 && !nested.convoy_erased_proof_binder
     );
     if peeled < binders && (peeled == 0 || !nested_split || recursive_count != 0 || convoy) {
@@ -9205,7 +9209,7 @@ fn checked_subterm_any(
 
 fn has_free_variable_at_or_above(term: &CheckedCoreBodyTerm, bound: usize) -> bool {
     match term {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index } => *de_bruijn_index >= bound,
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => *de_bruijn_index >= bound,
         CheckedCoreBodyTerm::IntegerLiteral { .. } => false,
         CheckedCoreBodyTerm::DirectDeclarationCall { .. } => false,
         CheckedCoreBodyTerm::RecursiveDeclarationCall(_) => false,
@@ -10376,7 +10380,7 @@ mod px7l_tests {
             call_template_id: 11,
             owner,
             slot_template_id: 7,
-            occurrence_ordinal: 0,
+            checked_node_id: 0,
             arity: 0,
             local_telescope: Vec::new(),
             result_interface: test_answer_interface(),
@@ -10425,6 +10429,15 @@ mod px7l_tests {
     /// what is under test, and driving a whole match view through the slot
     /// consumer would add moving parts to a one-variable measurement.
     fn ih_call_plans(owner: &StableSymbol, source_arguments: usize) -> NativeLoweringPlanCollector {
+        ih_call_plans_with(owner, vec![(11, 0, source_arguments)])
+    }
+
+    /// [`ih_call_plans`] with one slot-`7` call seed per
+    /// `(call_template_id, checked_node_id, arity)`.
+    fn ih_call_plans_with(
+        owner: &StableSymbol,
+        calls: Vec<(u64, u32, usize)>,
+    ) -> NativeLoweringPlanCollector {
         let constructor = StableSymbol::constructor(
             &StableSymbol::declaration("d7-1b-arity", &[], "Tree"),
             "Step",
@@ -10441,22 +10454,26 @@ mod px7l_tests {
             local_telescope: Vec::new(),
             ih_interface: test_answer_interface(),
         };
-        let call = CheckedComputationalIHCallSeed {
-            call_template_id: 11,
-            owner: owner.clone(),
-            slot_template_id: 7,
-            occurrence_ordinal: 0,
-            // The SOURCE application's argument count, which is what binds this
-            // occurrence to its seed and which `1b` deliberately leaves alone.
-            arity: source_arguments,
-            local_telescope: Vec::new(),
-            result_interface: test_answer_interface(),
-        };
+        let calls = calls
+            .into_iter()
+            .map(|(call_template_id, checked_node_id, arity)| CheckedComputationalIHCallSeed {
+                call_template_id,
+                owner: owner.clone(),
+                slot_template_id: 7,
+                checked_node_id,
+                // The SOURCE application's argument count, which is what binds
+                // this occurrence to its seed and which `1b` deliberately leaves
+                // alone.
+                arity,
+                local_telescope: Vec::new(),
+                result_interface: test_answer_interface(),
+            })
+            .collect();
         let mut collector = NativeLoweringPlanCollector::new(
             Some(test_answer_symbols()),
             Vec::new(),
             vec![slot.clone()],
-            vec![call],
+            calls,
         );
         collector
             .oriented
@@ -10485,10 +10502,11 @@ mod px7l_tests {
     /// de Bruijn `0`, applied to `source_arguments` ordinary operands.
     fn ih_application(source_arguments: usize) -> CheckedCoreBodyTerm {
         (0..source_arguments).fold(
-            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 },
+            // The IH head carries the checked node id its call seed names.
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: Some(0) },
             |function, _| CheckedCoreBodyTerm::Application {
                 function: Box::new(function),
-                argument: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 1 }),
+                argument: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 1, checked_node_id: None }),
             },
         )
     }
@@ -10523,8 +10541,8 @@ mod px7l_tests {
             constructor_view(&spine.fs_family, "ReadFile", 1, 2),
             vec![
                 erased(),
-                CheckedCoreBodyTerm::Variable { de_bruijn_index: 1 },
-                CheckedCoreBodyTerm::Variable { de_bruijn_index: 2 },
+                CheckedCoreBodyTerm::Variable { de_bruijn_index: 1, checked_node_id: None },
+                CheckedCoreBodyTerm::Variable { de_bruijn_index: 2, checked_node_id: None },
             ],
         );
         apply_constructor(
@@ -10610,6 +10628,125 @@ mod px7l_tests {
         .expect("the ordinary application lowers through the real marker consumer");
         let (_, plan) = plans.finish();
         (lowered, plan)
+    }
+
+    // -- APP-ORDER AC-2: an IH call binds the template stamped at its node ---
+    //
+    // A same-slot IH twin cannot be written in Ken source: structural
+    // recursion elaborates to recursive declaration calls, and the built-in
+    // host-bind eliminator has one IH occurrence per slot. So these rows
+    // build the checked body directly, with the decoder's node ids on the IH
+    // heads.
+
+    /// `g (ih a) (ih b)` under [`ih_remap`]: `g` is the ordinary binder at
+    /// de Bruijn `1`, so the generic application arm lowers it, operands
+    /// right to left. `ih a` sits at checked node `5` and `ih b` at `9`.
+    fn ih_twin() -> CheckedCoreBodyTerm {
+        let var = |de_bruijn_index, checked_node_id| CheckedCoreBodyTerm::Variable {
+            de_bruijn_index,
+            checked_node_id,
+        };
+        let apply = |function, argument| CheckedCoreBodyTerm::Application {
+            function: Box::new(function),
+            argument: Box::new(argument),
+        };
+        apply(
+            apply(var(1, Some(1)), apply(var(0, Some(5)), var(2, Some(6)))),
+            apply(var(0, Some(9)), var(1, Some(10))),
+        )
+    }
+
+    fn lower_ih_twin(
+        plans: &mut NativeLoweringPlanCollector,
+    ) -> Result<RuntimeExpr, ErasureError> {
+        let owner = StableSymbol::declaration("d7-1b-arity", &[], "main");
+        let mut stack = vec![owner.clone()];
+        lower_body_term_with_plans(
+            &ih_twin(),
+            &BTreeMap::new(),
+            &checked_core::CheckedCoreSemanticInputs::default(),
+            &mut stack,
+            &owner,
+            3,
+            Some(&ih_remap()),
+            &[0],
+            plans,
+            Some(0),
+        )
+    }
+
+    /// Each IH marker in `expr`, in Runtime operand order (function before
+    /// operands), as `(call_template_id, the runtime index of its argument)`.
+    fn ih_markers(expr: &RuntimeExpr, out: &mut Vec<(u64, u32)>) {
+        match expr {
+            RuntimeExpr::CheckedComputationalIHInvocation {
+                call_template_id,
+                body,
+                ..
+            } => {
+                let RuntimeExpr::Call { args, .. } = body.as_ref() else {
+                    panic!("an IH marker wraps its call, got {body:?}")
+                };
+                let [RuntimeExpr::Var(argument)] = args.as_slice() else {
+                    panic!("each twin IH call has one variable operand, got {args:?}")
+                };
+                out.push((*call_template_id, *argument));
+            }
+            RuntimeExpr::Call { callee, args } => {
+                ih_markers(callee, out);
+                for arg in args {
+                    ih_markers(arg, out);
+                }
+            }
+            // The ordinary function `g`.
+            RuntimeExpr::Var(_) => {}
+            other => panic!("unexpected generic application shape {other:?}"),
+        }
+    }
+
+    // Durable invariant. MEASURED: both IH calls share slot `7` and arity
+    // `1`, so a swap passes the slot and arity checks; the generic arm
+    // consumes `ih b` first, yet `ih a` (node `5`, first Runtime operand)
+    // carries template `11` and `ih b` (node `9`, second) carries `12`.
+    // CLAIMED: an IH call binds by its head's checked node on every route.
+    // THE GAP: the checked body is hand-built, so the decoder's stamping of
+    // those ids is pinned by the native rows, not here.
+    #[test]
+    fn ih_twin_binds_each_occurrence_to_its_node_template() {
+        let mut plans = ih_call_plans_with(
+            &StableSymbol::declaration("d7-1b-arity", &[], "main"),
+            vec![(11, 5, 1), (12, 9, 1)],
+        );
+        let lowered = lower_ih_twin(&mut plans).expect("the IH twin binds both calls");
+        let mut markers = Vec::new();
+        ih_markers(&lowered, &mut markers);
+        // Runtime operand order is source order: `ih a` first, `ih b` second.
+        let ids = markers.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        assert_eq!(ids, vec![11, 12], "{lowered:?}");
+        assert_ne!(markers[0].1, markers[1].1, "the two calls are distinct occurrences");
+        plans
+            .validate_total_computational_ih_seed_consumption()
+            .expect("each node's seed is consumed exactly once");
+    }
+
+    // Durable invariant. MEASURED: with node `9`'s seed absent, the twin
+    // refuses `checked_computational_ih_call_missing` naming node `9`, rather
+    // than binding `ih b` to node `5`'s seed. CLAIMED: an IH consume arm has
+    // no fallback to another occurrence. THE GAP: only the ordinary
+    // application route is driven here.
+    #[test]
+    fn ih_twin_missing_node_seed_refuses() {
+        let mut plans = ih_call_plans_with(
+            &StableSymbol::declaration("d7-1b-arity", &[], "main"),
+            vec![(11, 5, 1)],
+        );
+        match lower_ih_twin(&mut plans) {
+            Err(ErasureError::ExpressionLowering { lane, reason, .. }) => {
+                assert_eq!(lane, "checked_computational_ih_call_missing");
+                assert!(reason.contains("Some(9)"), "{reason}");
+            }
+            other => panic!("expected the missing IH template refusal, got {other:?}"),
+        }
     }
 
     /// The one template a route produced.
@@ -11030,14 +11167,14 @@ mod px7l_tests {
             constructor_view(&family, "MkBox", 1, 1),
             vec![
                 CheckedCoreBodyTerm::ErasedConstructorArgument { term: vec![0] },
-                CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 },
+                CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: Some(0) },
             ],
         );
         let seed = CheckedComputationalIHCallSeed {
             call_template_id: 11,
             owner: owner.clone(),
             slot_template_id: 7,
-            occurrence_ordinal: 0,
+            checked_node_id: 0,
             arity: 0,
             local_telescope: Vec::new(),
             result_interface: test_answer_interface(),
@@ -11094,7 +11231,7 @@ mod px7l_tests {
             parameters: Vec::new(),
             motive: vec![motive],
             indices: Vec::new(),
-            scrutinee: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }),
+            scrutinee: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None }),
             branches: Vec::new(),
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
@@ -11420,8 +11557,8 @@ mod px7l_tests {
             read,
             vec![
                 erased(),
-                CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 },
-                CheckedCoreBodyTerm::Variable { de_bruijn_index: 1 },
+                CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None },
+                CheckedCoreBodyTerm::Variable { de_bruijn_index: 1, checked_node_id: None },
             ],
         );
         let coproduct = family("Coproduct");
@@ -11444,8 +11581,8 @@ mod px7l_tests {
             read,
             vec![
                 erased(),
-                CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 },
-                CheckedCoreBodyTerm::Variable { de_bruijn_index: 1 },
+                CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None },
+                CheckedCoreBodyTerm::Variable { de_bruijn_index: 1, checked_node_id: None },
             ],
         );
         let coproduct = family("Coproduct");
@@ -11478,7 +11615,7 @@ mod px7l_tests {
         };
         let method = |de_bruijn_index| {
             arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(
-                CheckedCoreBodyTerm::Variable { de_bruijn_index },
+                CheckedCoreBodyTerm::Variable { de_bruijn_index, checked_node_id: None },
             )))
         };
         let field = method(1);
@@ -11488,7 +11625,7 @@ mod px7l_tests {
         assert_eq!(peeled, 3);
         assert!(matches!(
             body,
-            CheckedCoreBodyTerm::Variable { de_bruijn_index: 1 }
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 1, .. }
         ));
 
         let ih = method(0);
@@ -11512,9 +11649,7 @@ mod px7l_tests {
             lifted_ih_positions: vec![0],
             ..constructor_view(&family, "LiftNode", 0, 1)
         };
-        let uses_ih = arch_nest_lambda(arch_nest_lambda(CheckedCoreBodyTerm::Variable {
-            de_bruijn_index: 0,
-        }));
+        let uses_ih = arch_nest_lambda(arch_nest_lambda(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None }));
         let refused = enter_match_branch(
             &uses_ih, &pure_lifted, &pure_lifted, false, Vec::new(), false, None, &root,
         );
@@ -11528,7 +11663,7 @@ mod px7l_tests {
         };
         // Two fields, then the direct and lifted IHs.
         let mixed_use = arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(
-            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 },
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None },
         ))));
         let mixed_result = enter_match_branch(
             &mixed_use, &mixed, &mixed, false, Vec::new(), false, None, &root,
@@ -11546,6 +11681,7 @@ mod px7l_tests {
             indices: Vec::new(),
             scrutinee: Box::new(CheckedCoreBodyTerm::Variable {
                 de_bruijn_index: index,
+                checked_node_id: None,
             }),
             branches: Vec::new(),
             computational_recursive_hypotheses: false,
@@ -11573,7 +11709,7 @@ mod px7l_tests {
         assert_eq!(peeled, 3);
         assert_eq!(outer.deferred_tail, vec![3], "the fourth field is deferred");
         // Whole binds no field of its own, then the deferred fourth field.
-        let whole_method = arch_nest_lambda(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 });
+        let whole_method = arch_nest_lambda(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None });
         let (_, peeled, inner) = enter_match_branch(
             &whole_method,
             &whole,
@@ -11607,7 +11743,7 @@ mod px7l_tests {
         let root = rec_family.clone();
         let three = |body| arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(body)));
         let malformed = [
-            three(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }),
+            three(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None }),
             three(arch_nest_match_on(1, &fit_family)),
             arch_nest_match_on(0, &fit_family),
         ];
@@ -11748,7 +11884,7 @@ mod px7l_tests {
     fn runtime_selected_dispatch_is_load_bearing_and_static_decode_stays_exact() {
         let spine = spine();
         let root = family("main");
-        let dynamic = CheckedCoreBodyTerm::Variable { de_bruijn_index: 2 };
+        let dynamic = CheckedCoreBodyTerm::Variable { de_bruijn_index: 2, checked_node_id: None };
         assert!(matches!(
             select_checked_host_operation(&dynamic, &HostOperationEntry::HostIo, &spine, &root, true).unwrap(),
             CheckedHostOperationSelection::RuntimeSelected
@@ -11779,7 +11915,7 @@ mod px7l_tests {
     }
 
     fn neutral(index: usize) -> CheckedCoreBodyTerm {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index: index }
+        CheckedCoreBodyTerm::Variable { de_bruijn_index: index, checked_node_id: None }
     }
 
     // Durable invariant (36 §2.4, 42 §3): a neutral operation under the
@@ -11994,7 +12130,7 @@ mod px7l_tests {
         let root = family("main");
         let mut stack = vec![root.clone()];
         let erased_error = lower_body_term_inner(
-            &CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 },
+            &CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None },
             &BTreeMap::new(),
             &checked_core::CheckedCoreSemanticInputs::default(),
             &mut stack,
@@ -12125,7 +12261,7 @@ mod px7l_tests {
         assert_eq!(
             lane(
                 decode_checked_host_operation(
-                    &CheckedCoreBodyTerm::Variable { de_bruijn_index: 7 },
+                    &CheckedCoreBodyTerm::Variable { de_bruijn_index: 7, checked_node_id: None },
                     &HostOperationEntry::HostIo,
                     &malformed,
                     &root,

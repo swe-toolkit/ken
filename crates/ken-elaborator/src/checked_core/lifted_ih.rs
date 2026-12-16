@@ -92,7 +92,7 @@ impl Projection<'_> {
         let match_ordinal = self.next_match_ordinal;
         self.next_match_ordinal += 1;
         let evidence = match view.scrutinee.as_ref() {
-            CheckedCoreBodyTerm::Variable { de_bruijn_index } => self.evidence(*de_bruijn_index).cloned(),
+            CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => self.evidence(*de_bruijn_index).cloned(),
             _ => None,
         };
         let support_host = if let Some(evidence) = evidence.as_ref() {
@@ -107,7 +107,10 @@ impl Projection<'_> {
             {
                 return Err(evidence.refusal());
             }
-            view.scrutinee = Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: index });
+            view.scrutinee = Box::new(CheckedCoreBodyTerm::Variable {
+                de_bruijn_index: index,
+                checked_node_id: None,
+            });
             Some((host, data))
         } else {
             self.visit(&mut view.scrutinee)?;
@@ -255,7 +258,7 @@ impl Projection<'_> {
 
     fn visit(&mut self, term: &mut CheckedCoreBodyTerm) -> ResultA<()> {
         match term {
-            CheckedCoreBodyTerm::Variable { de_bruijn_index } => {
+            CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => {
                 if let Some(evidence) = self.evidence(*de_bruijn_index) {
                     return Err(evidence.refusal());
                 }
