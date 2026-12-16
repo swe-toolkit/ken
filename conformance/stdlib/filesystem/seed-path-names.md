@@ -3,7 +3,9 @@
 These are structured expected values for the raw-byte operations in
 [§83](../../../spec/50-stdlib/83-path-names.md). Evaluate each row as a
 closed `base_name` or `dir_name` result. All input and output literals are
-exact `Bytes`; the command's final output newline is not part of a result.
+exact `Bytes`; `\xHH` denotes one byte. The command's final output newline
+is not part of a result. P01–P24 and S01–S05 are measured vectors; P25
+and S06–S08 are derived from §83.1, not new GNU measurements.
 
 ## stdlib/filesystem/path-name-vectors
 
@@ -40,11 +42,14 @@ exact `Bytes`; the command's final output newline is not part of a result.
 | P22 | `b"x/.."` | `b".."` | `b"x"` |
 | P23 | `b"a//b"` | `b"b"` | `b"a"` |
 | P24 | `b"a///b//c///"` | `b"c"` | `b"a///b"` |
+| P25 | `b"\xFF/a\xFE"` | `b"a\xFE"` | `b"\xFF"` |
 
 The six additional AC-0 measured operands are all present: `a//b` is P23,
 `//usr//lib//` is P18, `/a` is P08, `//a` is P10, `///a` is P11, and
 `a///b//c///` is P24. The original frame rows and all §83.4 path examples
-are retained in P01–P24.
+are retained in P01–P24. P25 is an additional derived case: the input
+is not valid UTF-8, but both operations must preserve its exact component
+and parent bytes rather than reject or replace them.
 
 ## stdlib/filesystem/path-name-suffix-vectors
 
@@ -63,6 +68,15 @@ are retained in P01–P24.
 | S03 | `b"/x/y.c/"` | `b".c"` | `b"y.c"` | `b"y"` |
 | S04 | `b"x.c"` | `b""` | `b"x.c"` | `b"x.c"` |
 | S05 | `b"/"` | `b"/"` | `b"/"` | `b"/"` |
+| S06 | `b"x.c"` | `b".txt"` | `b"x.c"` | `b"x.c"` |
+| S07 | `b"x\xFE"` | `b"\xFE"` | `b"x\xFE"` | `b"x"` |
+| S08 | `b"x\xFE"` | `b"\xFF"` | `b"x\xFE"` | `b"x\xFE"` |
+
+S06 covers an absent nonempty suffix; S01 is its matching control. S07
+and S08 keep the name fixed and vary one suffix byte, distinguishing a
+byte-exact match from a byte-different absent suffix. These derived rows
+exercise the raw-byte and absent-suffix clauses without adding a GNU
+measurement.
 
 ## stdlib/filesystem/path-name-path-parent-twin
 
@@ -119,8 +133,9 @@ are retained in P01–P24.
 The expected values rest on the first-party frame
 (`docs/program/issues/SPEC-FILESYSTEM-PATH-BASENAME-DIRNAME.md`), its
 amendment (`evt_144npnmd6wna9`), the AC-0 ruling (`evt_6sneg6t80dzsr`),
-§83, and the byte rules stated there. The GNU 9.7 outputs are inherited
-black-box observations recorded by those artifacts; this seed adds no
-new GNU measurement and does not claim source contact. No Ken or seed
-execution, official conformance run, CI, publication, or landing is
-claimed.
+§83, and the byte rules stated there. P25 and S06–S08 are derived from
+§83.1's raw-byte, exact-suffix, and absent-suffix behavior. The GNU 9.7
+outputs are inherited black-box observations recorded by those artifacts;
+this seed adds no new GNU measurement and does not claim source contact.
+No Ken or seed execution, official conformance run, CI, publication, or
+landing is claimed.
