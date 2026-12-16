@@ -53,6 +53,8 @@ import Core.Logic.Compare
 
 import Data.Text.StringBijection (string_to_list_char_injective)
 
+import Data.Vector.Vector (Fin, FZero, FSuc)
+
 export charToInt, leqChar, intToChar, isScalar, inRangeBool
 
 pub fn IsTrue (b : Bool) : Prop = Equal Bool b True
@@ -2342,7 +2344,84 @@ instance DecEq (List a) where DecEq a {
 ```
 
 
-### 4.7 Opaque primitive equality and order
+### 4.7 Structural `DecEq` for `Fin`
+
+`Fin n` is the type of positions below `n`, owned by `Data.Vector.Vector`.
+Its canonical `DecEq` instance homes here with the class, as the `Pair` and
+`List` liftings do. The only new import is `Fin` with its two constructors,
+and Vector's import closure declares no axiom; Vector imports nothing from
+this package. `fin_eq` compares two positions at the same bound
+structurally: both `FZero` are equal, an `FZero` and an `FSuc` are not, and
+two `FSuc` compare their predecessors one bound down. `sound` splits the
+first position and hands each case to a lemma that splits the second:
+`fin_eq_sound_zero` closes by `Refl` or `absurd`, and `fin_eq_sound_succ`
+rebuilds the equation with `cong` through `FSuc` from the recursive `sound`
+on the predecessors, passed in as its hypothesis. Each lemma matches once
+on a position whose bound is a successor. `complete` transports the
+reflexivity lemma `fin_eq_refl` along the given equation with `J`. The
+instance comes last because it cites the operation and both proofs.
+
+```ken
+fn fin_eq (n : Nat) (x : Fin n) (y : Fin n) : Bool =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ True;
+        FSuc _ j ↦ False
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ False;
+        FSuc _ j ↦ fin_eq m i j
+      }
+  }
+
+theorem fin_eq_sound_zero
+      (m : Nat) (y : Fin (Suc m))
+    : IsTrue (fin_eq (Suc m) (FZero m) y) → Equal (Fin (Suc m)) (FZero m) y =
+  match y {
+    FZero _ ↦ λp. Refl;
+    FSuc _ j ↦ λp. absurd p
+  }
+
+theorem fin_eq_sound_succ
+      (m : Nat)
+      (i : Fin m)
+      (ih : (j : Fin m) → IsTrue (fin_eq m i j) → Equal (Fin m) i j)
+      (y : Fin (Suc m))
+    : IsTrue (fin_eq (Suc m) (FSuc m i) y) → Equal (Fin (Suc m)) (FSuc m i) y =
+  match y {
+    FZero _ ↦ λp. absurd p;
+    FSuc _ j ↦ λp. cong (Fin m) (Fin (Suc m)) i j (FSuc m) (ih j p)
+  }
+
+proof sound for fin_eq
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : IsTrue (fin_eq n x y) → Equal (Fin n) x y =
+  match x {
+    FZero m ↦ fin_eq_sound_zero m y;
+    FSuc m i ↦ fin_eq_sound_succ m i ((proof sound for fin_eq) m i) y
+  }
+
+theorem fin_eq_refl (n : Nat) (x : Fin n) : IsTrue (fin_eq n x x) =
+  match x {
+    FZero m ↦ Proved;
+    FSuc m i ↦ fin_eq_refl m i
+  }
+
+proof complete for fin_eq
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : Equal (Fin n) x y → IsTrue (fin_eq n x y) =
+  λe. J (λz _. IsTrue (fin_eq n x z)) (fin_eq_refl n x) e
+
+instance DecEq (Fin n) {
+  eq = fin_eq n;
+  sound = proof sound for fin_eq n;
+  complete = proof complete for fin_eq n
+}
+```
+
+### 4.8 Opaque primitive equality and order
 
 The opaque primitive carriers obtain lawful equality and order by transport
 through their structural or injected views. `UInt8` order applies the
@@ -2911,7 +2990,8 @@ Ken-native; no external reference implementation informed its source.
    `leq_nat::antisym`, `bool_or::eq_true_of_or`, `instance Ord Nat`,
    `instance DecEq Int`, `instance Ord Int`, `instance Ord Bool`,
    `instance DecEq Bool`,
-   `instance Ord Char`, `instance DecEq Char`, `charToInt`, `leqChar`,
+   `instance Ord Char`, `instance DecEq Char`, `instance DecEq (Fin n)`,
+   `charToInt`, `leqChar`,
    `intToChar`, `isScalar`, `inRangeBool`, `uint8_to_int_injective`,
    `uint8_deceq_eq`, `uint8_deceq_sound`, `uint8_deceq_complete`,
    `bytes_to_list_injective`, `bytes_deceq_eq`, `bytes_deceq_eq::sound`,
@@ -2955,7 +3035,13 @@ Ken-native; no external reference implementation informed its source.
    dictionary fields to projected carriers and lift subset equality with
    a checked proof pair. The
    `UInt8`, `Bytes`, and `String` instances transport through their existing
-   injective views and structural dictionaries.
+   injective views and structural dictionaries. `DecEq (Fin n)` is declared
+   here, with the class, rather than in `Data.Vector.Vector`, which owns
+   `Fin`: the class-owner arm of the orphan check admits it, and this
+   package's only import for it is `Data.Vector.Vector (Fin, FZero, FSuc)`.
+   Vector's import closure declares no axiom, postulate or opaque form, so
+   this package's own trust is unchanged; Vector imports nothing from here,
+   so a Vector client's trust is unchanged too.
 5. **`trusted_base()` delta.** `Ord Int`: four named catalog axioms
    (`ord_int_refl`, `ord_int_antisym`, `ord_int_trans`, `ord_int_total`).
    Each instance field cites its named `Decl::Transparent` theorem; each
@@ -2981,6 +3067,9 @@ Ken-native; no external reference implementation informed its source.
    `Ord UInt8`/`Ord Bytes`: **zero-NEW-delta** — every law field is a
    checked term over the `Ord Int` and `Ord (List a)` fields and the existing
    `uint8_to_int_injective`/`bytes_to_list_injective` lemmas.
+   `DecEq (Fin n)`: **zero** — its operation and both law fields are
+   structural recursion over `Fin` with `Refl`, `Proved`, `absurd`, `cong`
+   and `J`, and no postulate.
 6. **Proof families.** `Bool` instances: full case-split on every
    quantified variable (`x`, `y`, and for `trans`, `z`), 4–8 branches per
    law field depending on arity, each closing with `Proved` (collapsed-`Top`
@@ -2996,6 +3085,10 @@ Ken-native; no external reference implementation informed its source.
    of their existing structural views; the `UInt8` order laws project from
    `Ord Int`, and the `Bytes` and `String` order laws from the canonical
    structural `Ord (List UInt8)` and `Ord (List Char)` dictionaries.
+   `DecEq (Fin n)`: a case split on the first position, then one match on
+   the second inside `fin_eq_sound_zero` or `fin_eq_sound_succ`; the
+   successor case takes the recursive `sound` on the predecessors as a
+   hypothesis. `complete` is `J` over the reflexivity lemma `fin_eq_refl`.
 7. **Consumers.** `Data/Numeric/Nat/Order.ken.md` imports and re-exports the
    canonical `Ord`/`leq_nat` surface and carries this same dictionary.
    `Core.Logic.EmptyDec`, `Data.Binary.BytesKeys`, and `Data.Text.StringKeys`
