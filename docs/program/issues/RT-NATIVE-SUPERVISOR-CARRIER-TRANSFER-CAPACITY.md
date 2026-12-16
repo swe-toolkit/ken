@@ -321,7 +321,11 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 12 (entry 12 at step-7b WIP d54aa593a, Architect
+§1a count 14 (entry 14 at step-7b WIP d9fde0cf2, Architect
+`evt_3h01gwsr6aakp`, advancing; P9 log-only runs; the 15th advancing
+stop holds for Research before a ruling). Count 13 (entry 13 at WIP
+100db66e8, Architect `evt_1ddb6p5b09kyx`; fixed by the response_k_entry
+ruling `evt_182n74qc05pzk`). Count 12 (entry 12 at step-7b WIP d54aa593a, Architect
 `evt_1ykm8e396bb93`, advancing under the `evt_3b2xv38rzjz1w` item 4
 pre-commit; ruling held for Research; P7 log-only measurement runs; next
 Research trigger at 15). Count 11 (entry 11 at step-7b WIP 4121e396d,
@@ -406,6 +410,10 @@ after the step-4 population measurement. Entry 1 is independent.
     lowers with worker: Some(..) (core.rs:19228 returns the splice's
     worker). Keyed on worker presence, that is, whether the K's capture run
     was spliced.
+14. response K Worker entry realized through capturing_worker_calls, the
+    table of EXECUTABLE non-Declaration capturing workers only; K's worker
+    absent on all three rows — keyed on the worker's executability (worker
+    body disposition), unmeasured.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
