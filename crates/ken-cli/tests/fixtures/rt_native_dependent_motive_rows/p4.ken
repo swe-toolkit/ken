@@ -1,0 +1,19 @@
+program capabilities FS AFull
+import Capability.Process.Exit (host_pure)
+data Wrap (n : Nat) : Type where { W : Nat → Wrap n }
+data Tag (n : Nat) : Type where {
+  Hit : Nat → Wrap n → Nat → Tag n;
+  Miss : Nat → Tag n
+}
+fn nargs (input : ProcessInput) : Nat = match input {
+  MkProcessInput arguments _environment _cwd |-> match arguments { Nil |-> Zero; Cons _ _ |-> Suc Zero } }
+fn g (b : Nat) : Nat = Suc b
+theorem same (n : Nat) : Equal Nat n n = Refl
+fn f (b : Nat) : Tag (g b) = match b {
+  Zero |-> Hit (g Zero) (Suc (Suc Zero)) (W (g Zero) Zero) (Suc Zero);
+  Suc k |-> Miss (g (Suc k)) (Suc (Suc (Suc Zero))) }
+fn peek (n : Nat) (t : Tag n) : Nat = match t { Hit a _h c |-> match c { Zero |-> a; Suc _ |-> Suc (Suc (Suc (Suc (Suc a)))) }; Miss m |-> m }
+fn code (n : Nat) : UInt8 = match n { Zero |-> (20 : UInt8); Suc k |-> match k { Zero |-> (21 : UInt8); Suc k2 |-> match k2 { Zero |-> (22 : UInt8); Suc k3 |-> match k3 { Zero |-> (23 : UInt8); Suc k4 |-> match k4 { Zero |-> (24 : UInt8); Suc k5 |-> match k5 { Zero |-> (25 : UInt8); Suc k6 |-> match k6 { Zero |-> (26 : UInt8); Suc k7 |-> match k7 { Zero |-> (27 : UInt8); Suc _ |-> (28 : UInt8) } } } } } } } }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (code (peek (g (nargs input)) (f (nargs input)))))
