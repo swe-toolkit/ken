@@ -1008,3 +1008,205 @@ spellings decode to their respective payloads.
 A decoder that masks off those bits returns `foob` and `fo`,
 respectively; strict decode returns `None` for both. `MZXW6Y==` is also
 refused: its first pad is at position 7, which no encoder output uses.
+
+## 7. SHA-256 over octets
+
+`Protocol.Encoding.Sha256` computes the FIPS 180-4 SHA-256 digest of a
+byte-aligned message. The input is a `List Octet` using the structural
+`Octet` of §1.1. The output is the 32 digest octets in order, not a
+hexadecimal spelling. Hex rendering, filename syntax, stdin selection,
+`--check`, and diagnostics belong to the `sha256sum` client. Host bytes
+can use the `from_host` adapter in §1.1.
+
+### 7.1 Word32
+
+`Protocol.Encoding.Word32` is a separate package. It exports `Word32`
+and its constructor `MkWord32` with 32 `Bool` arguments, `bit0` through
+`bit31`, least significant first as in `MkOctet`. AND, XOR and NOT act
+field by field. A rotation by `k` takes output bit `i` from input bit
+`(i + k) mod 32`. A right shift by `k` takes it from bit `i + k` if that
+index is below 32, and from `False` otherwise. The package exports the
+fixed amounts used below as separate functions, not a variable-count
+shift. These operations are fixed field expressions, not recursion on
+the bits or conversion through an opaque number.
+
+Addition carries from bit 0 toward bit 31 and discards the final carry.
+Its intended value is the sum modulo 2^32. The big-endian conversions
+regroup bits into four octets ordered from most to least significant;
+within each octet, `bit0` remains the least significant bit. The four
+returned octets are a nested product in that order.
+
+```ken
+pub data Word32 : Type where {
+  MkWord32 :
+    (bit0 : Bool)
+    → (bit1 : Bool)
+    → (bit2 : Bool)
+    → (bit3 : Bool)
+    → (bit4 : Bool)
+    → (bit5 : Bool)
+    → (bit6 : Bool)
+    → (bit7 : Bool)
+    → (bit8 : Bool)
+    → (bit9 : Bool)
+    → (bit10 : Bool)
+    → (bit11 : Bool)
+    → (bit12 : Bool)
+    → (bit13 : Bool)
+    → (bit14 : Bool)
+    → (bit15 : Bool)
+    → (bit16 : Bool)
+    → (bit17 : Bool)
+    → (bit18 : Bool)
+    → (bit19 : Bool)
+    → (bit20 : Bool)
+    → (bit21 : Bool)
+    → (bit22 : Bool)
+    → (bit23 : Bool)
+    → (bit24 : Bool)
+    → (bit25 : Bool)
+    → (bit26 : Bool)
+    → (bit27 : Bool)
+    → (bit28 : Bool)
+    → (bit29 : Bool)
+    → (bit30 : Bool)
+    → (bit31 : Bool)
+    → Word32
+}
+
+export MkWord32
+
+pub fn word32_and (left : Word32) (right : Word32) : Word32
+pub fn word32_xor (left : Word32) (right : Word32) : Word32
+pub fn word32_not (left : Word32) : Word32
+pub fn word32_add (left : Word32) (right : Word32) : Word32
+
+pub fn word32_rotr_2 (left : Word32) : Word32
+pub fn word32_rotr_6 (left : Word32) : Word32
+pub fn word32_rotr_7 (left : Word32) : Word32
+pub fn word32_rotr_11 (left : Word32) : Word32
+pub fn word32_rotr_13 (left : Word32) : Word32
+pub fn word32_rotr_17 (left : Word32) : Word32
+pub fn word32_rotr_18 (left : Word32) : Word32
+pub fn word32_rotr_19 (left : Word32) : Word32
+pub fn word32_rotr_22 (left : Word32) : Word32
+pub fn word32_rotr_25 (left : Word32) : Word32
+pub fn word32_shr_3 (left : Word32) : Word32
+pub fn word32_shr_10 (left : Word32) : Word32
+
+pub fn word32_of_octets_be
+      (first : Octet) (second : Octet) (third : Octet) (fourth : Octet)
+    : Word32
+pub fn word32_octets_be (value : Word32)
+    : (high : Octet) × (upper : Octet) × (lower : Octet) × Octet
+```
+
+### 7.2 Digest and padding
+
+```ken
+pub fn sha256 (xs : List Octet) : List Octet
+pub fn sha256_pad (xs : List Octet) : List Octet
+pub fn sha256_pad_zeros (xs : List Octet) : Nat
+pub fn sha256_length_field (xs : List Octet) : List Octet
+pub fn sha256_zero_octets (n : Nat) : List Octet
+```
+
+For `n` input octets, `sha256_pad` appends an octet `0x80`, then exactly
+`sha256_pad_zeros xs` zero octets, then `sha256_length_field xs`. The
+zero count is the unique number in `[0, 64)` that makes the total
+length `n + 9 + sha256_pad_zeros xs` divisible by 64. This is the least
+multiple of 64 at or above `n + 9`. The public helper
+`sha256_zero_octets n` is exactly `n` copies of `0x00`.
+
+The length field is eight octets in big-endian order, encoding the low
+64 bits of `8 * n`. FIPS 180-4 requires the original bit length to be
+less than 2^64 (here `n < 2^61`). The package is total: above that
+standard domain it still uses the low 64 bits and applies the same
+block computation, without claiming a FIPS digest for those inputs.
+
+Process each 64-octet padded block in order. The first sixteen schedule
+words `W[0]` to `W[15]` are consecutive big-endian words from the block.
+Extend the schedule through `W[63]` by
+`W[t] = s1(W[t-2]) + W[t-7] + s0(W[t-15]) + W[t-16]`. The four bit
+functions are:
+
+| Function | XOR of the following three words |
+|---|---|
+| `s0(x)` | `ROTR 7 x`, `ROTR 18 x`, `SHR 3 x` |
+| `s1(x)` | `ROTR 17 x`, `ROTR 19 x`, `SHR 10 x` |
+| `S0(x)` | `ROTR 2 x`, `ROTR 13 x`, `ROTR 22 x` |
+| `S1(x)` | `ROTR 6 x`, `ROTR 11 x`, `ROTR 25 x` |
+
+Use the first 32 fractional bits of the square roots of the first
+eight primes, in increasing prime order, as the initial state words.
+For round `t`, `K[t]` is the first 32 fractional bits of the cube root
+of prime number `t + 1` in that same order, starting with 2.
+
+Start a block's working words `a` to `h` at the incoming state.
+Here `Ch(x,y,z) = (x AND y) XOR ((NOT x) AND z)` and
+`Maj(x,y,z) = (x AND y) XOR (x AND z) XOR (y AND z)`.
+Each round, for `t` from 0 through 63, computes
+`T1 = h + S1(e) + Ch(e,f,g) + K[t] + W[t]` and
+`T2 = S0(a) + Maj(a,b,c)`. The next working words are
+`(T1 + T2, a, b, c, d + T1, e, f, g)`, using the old round's words.
+All additions here are modulo 2^32. Add the eight final working words
+to the eight incoming state words respectively. After the last block,
+write the state words in order, each most significant octet first.
+
+### 7.3 Completion laws
+
+Use `IsTrue` from `Core.Classes.LawfulClasses`,
+`length` from `Data.Collections.List`, `list_append` from
+`Data.Collections.Derived`, `add` and `mul` from
+`Data.Numeric.Nat.Arithmetic`, and `lt_nat` from
+`Data.Numeric.Nat.Order`. `And` is the proposition-sorted conjunction
+from `Core.Logic.Conjunction`. The numerals below are structural `Nat`
+expressions, and the existential hides its quotient witness.
+
+```ken
+pub theorem sha256_length (xs : List Octet)
+  : Equal Nat (length Octet (sha256 xs)) (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))))))))))))))))))))))))))))
+
+pub theorem sha256_pad_shape (xs : List Octet)
+  : And
+    (Equal (List Octet) (sha256_pad xs)
+       (list_append Octet xs (Cons Octet (MkOctet False False False False False False False True)
+         (list_append Octet (sha256_zero_octets (sha256_pad_zeros xs)) (sha256_length_field xs)))))
+    (Equal Nat (length Octet (sha256_length_field xs)) (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
+
+pub theorem sha256_pad_zeros_bound (xs : List Octet)
+  : IsTrue (lt_nat (sha256_pad_zeros xs) (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+pub theorem sha256_pad_aligned (xs : List Octet)
+  : ‖ (q : Nat) × Equal Nat (add (add (length Octet xs) (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))) (sha256_pad_zeros xs)) (mul (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) q) ‖
+```
+
+`sha256_length` fixes the 32-octet output size for clients. The padding
+shape law fixes the complete layout and eight-octet field width. The
+bound and alignment laws together fix the least block count without
+requiring Nat division. These laws do **not** prove the numeric value
+of the length field, modular addition's numeric semantics, or
+compression correctness. Those are algorithm requirements of §7.1 and
+§7.2, not additional checked laws. None of the six finite observations
+below proves those general properties. This package and Word32 add no
+primitive, kernel rule, class or trusted fact.
+
+### 7.4 Digest observations
+
+The table writes the result octets as lowercase hexadecimal, as
+measured with GNU coreutils 9.7. The FIPS examples include `abc` and the
+56-octet `abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq`.
+
+| Input octets | Digest |
+|---|---|
+| Empty | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `abc` | `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad` |
+| The 56-octet FIPS example above | `248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1` |
+| 55 copies of `a` | `9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318` |
+| 56 copies of `a` | `b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a` |
+| 64 copies of `a` | `ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb` |
+
+For 55 input octets, the padded message is one block and needs no
+zero octets. For 56, it is two blocks and uses 63 zero octets. A padder
+that budgets `n + 1` rather than `n + 9` before rounding up still
+chooses one block at 55 but incorrectly chooses one at 56.
