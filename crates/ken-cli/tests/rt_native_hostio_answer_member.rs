@@ -121,6 +121,8 @@ parity! {
     v0_wrap3: 0, b"action\n";
     multileaf0: 84, b"";
     t2_carry: 7, b"";
+    p1_partial_member1: 54, b"gg";
+    p2_partial_member2: 67, b"lglg";
 }
 
 #[test]

@@ -645,7 +645,10 @@ fn lower_emitted_member_call(
         child_path.extend([11, index as u64]);
         let arity = required.get(&index).copied();
         let (argument, certified) = match spine {
-            Some(spine) if matches!(argument, CheckedCoreBodyTerm::Lambda { .. }) => {
+            Some(spine)
+                if matches!(argument, CheckedCoreBodyTerm::Lambda { .. })
+                    || (arity.is_some() && recursive_application_spine(argument).is_some()) =>
+            {
                 lower_host_member_argument(
                     argument, arity, declarations, semantic, stack, root, context_depth,
                     spine, branch_remap, &child_path, Some(&mut *native_plans), parent_oriented_frame,
@@ -2294,6 +2297,19 @@ impl NativeLoweringPlanCollector {
             ));
         }
         Ok(())
+    }
+
+    /// How many eta binders the checked recursive application at `view` is
+    /// short of saturation, erased binders included.
+    fn recursive_invocation_eta_arity(
+        &self,
+        owner: &StableSymbol,
+        view: &checked_core::CheckedCoreRecursiveCallView,
+    ) -> Option<usize> {
+        let node_id = view.checked_node_id?;
+        self.recursive_invocations
+            .get(&(owner.clone(), node_id))
+            .map(|seed| seed.eta_erased_parameters.len())
     }
 
     fn consume_recursive_invocation(
@@ -4122,7 +4138,18 @@ fn lower_host_member_argument(
                         body: Box::new(body),
                     }, required_arity == Some(1)))
                 } else {
-                    Ok((body, false))
+                    // A partial recursive application lowers to one closure per
+                    // eta binder of its seed, around the saturated call. That is
+                    // the certified shape when the binders are the formal's arity.
+                    let saturates = match (required_arity, recursive_application_spine(term)) {
+                        (Some(arity), Some((view, _))) => {
+                            let owner = stack.last()
+                                .expect("expression lowering stack always has an owner");
+                            native_plans.recursive_invocation_eta_arity(owner, view) == Some(arity)
+                        }
+                        _ => false,
+                    };
+                    Ok((body, saturates))
                 }
             }
             Err(ErasureError::ExpressionLowering { lane, .. })
@@ -12187,6 +12214,86 @@ mod px7l_tests {
             ErasureError::ExpressionLowering { lane, .. } => lane,
             other => panic!("expected expression-lowering error, got {other:?}"),
         }
+    }
+
+    /// Lower `go a` as the host argument of a formal of `required_arity`, where
+    /// `go`'s checked seed lacks the binders `eta`, each erased or not.
+    fn partial_member_is_certified(eta: &[bool], required_arity: Option<usize>) -> bool {
+        let root = family("go");
+        let view = checked_core::CheckedCoreRecursiveCallView {
+            checked_node_id: Some(7),
+            symbol: root.clone(),
+            level_args: Vec::new(),
+            group_symbol: root.clone(),
+            group_members: vec![root.clone()],
+            admission: checked_core::RecursionAdmission::AcceptedStructural,
+            scc_index: 0,
+            lowerability: checked_core::LowerabilityStatus::Supported,
+        };
+        let interface = ken_runtime::CheckedAnswerInterfaceV1::new(
+            ken_runtime::CHECKED_ANSWER_INTERFACE_V1_HEADER.to_vec(),
+        )
+        .expect("a canonical header");
+        let seed = CheckedRecursiveInvocationSeed {
+            call_template_id: 0,
+            owner: root.clone(),
+            checked_node_id: 7,
+            callee: root.clone(),
+            level_instantiation: Vec::new(),
+            recursion_group: root.clone(),
+            scc_index: 0,
+            admission: 0,
+            arity: 1 + eta.len(),
+            eta_erased_parameters: eta.to_vec(),
+            local_telescope: Vec::new(),
+            result_interface: interface,
+        };
+        let term = CheckedCoreBodyTerm::Application {
+            function: Box::new(CheckedCoreBodyTerm::RecursiveDeclarationCall(view)),
+            argument: Box::new(variable(0)),
+        };
+        let body = (0..=eta.len()).fold(variable(0), |body, _| arch_nest_lambda(body));
+        let declaration = checked_core::CheckedCoreDeclarationBodyView {
+            symbol: root.clone(),
+            level_params: Vec::new(),
+            checked_type: Vec::new(),
+            body,
+        };
+        let mut plans = NativeLoweringPlanCollector::new(None, vec![seed], vec![], vec![]);
+        let (_, certified) = lower_host_member_argument(
+            &term,
+            required_arity,
+            &BTreeMap::from([(root.clone(), declaration)]),
+            &checked_core::CheckedCoreSemanticInputs::default(),
+            &mut vec![root.clone()],
+            &root,
+            1,
+            &spine(),
+            None,
+            &[],
+            Some(&mut plans),
+            None,
+        )
+        .expect("a recursive application lowers whatever it is certified as");
+        assert_eq!(plans.consumed_recursive_invocations.len(), 1, "lowered once");
+        certified
+    }
+
+    // Durable invariant. MEASURED: a partial recursive application is a
+    // certified host argument exactly when it lacks the formal's arity.
+    // CLAIMED: an argument the callee would call with another number of
+    // operands is never certified. GAP: typing forces the counts to agree, so
+    // source cannot reach the unequal rows; they guard the comparison.
+    #[test]
+    fn partial_member_argument_is_certified_only_at_the_formal_arity() {
+        assert!(partial_member_is_certified(&[false], Some(1)));
+        assert!(partial_member_is_certified(&[false, false], Some(2)));
+        assert!(partial_member_is_certified(&[true, false], Some(2)), "erased binders count");
+        assert!(!partial_member_is_certified(&[], Some(1)), "a saturated call is no closure");
+        assert!(!partial_member_is_certified(&[false, false], Some(1)), "one operand too few");
+        assert!(!partial_member_is_certified(&[true, false], Some(1)), "erased binders count");
+        assert!(!partial_member_is_certified(&[false], Some(2)), "one operand too many");
+        assert!(!partial_member_is_certified(&[false], None), "no formal asked for a closure");
     }
 
     // Durable invariant: the fallback has dynamic scope, including on Err.
