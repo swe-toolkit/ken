@@ -279,16 +279,16 @@ const DEPTH_CHILD: &str = "KEN_PARSER_NESTED_EXPR_DEPTH_CHILD";
 /// Re-run `row` in a child and run `check` there, on a test thread with the
 /// standard library's default stack of 2 MiB. The child drops RUST_MIN_STACK
 /// so that no caller can change that size: it is the size these rows are
-/// about. Two test threads, because with one the harness runs the test on the
-/// larger main thread. An overflow aborts the child, and the assertion reports
-/// it by name.
+/// about. The harness runs a test body on a spawned thread, never on the main
+/// thread, and sets no stack size of its own. An overflow aborts the child,
+/// and the assertion reports it by name.
 fn on_the_default_test_stack(row: &str, check: impl FnOnce()) {
     if std::env::var_os(DEPTH_CHILD).is_some() {
         check();
         return;
     }
     let output = Command::new(std::env::current_exe().expect("test executable path"))
-        .args([row, "--exact", "--test-threads=2"])
+        .args([row, "--exact"])
         .env(DEPTH_CHILD, "1")
         .env_remove("RUST_MIN_STACK")
         .output()
