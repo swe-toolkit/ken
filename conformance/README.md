@@ -107,6 +107,9 @@ claim with no conformance case is a claim no one can rely on
 - `surface/seed-surface.md` — elaboration invariants (well-typed output,
   ambiguity-is-an-error); the `data`/`match`/refinement cases are homed in
   `data-match/` (below).
+- `surface/seed-parser-nesting-limit.md` — parser-stage acceptance at level
+  65536 and the E0001 message/span at level 65537; red until the parser nesting
+  limit lands, with no later-processing guarantee.
 - `surface/operators/seed-reserved-infix-names.md` — the exact six reserved
   notation identities admitted as ordinary symbolic global names: isolated
   four-context rows plus a simultaneous distinct-body fixture pin both omission
