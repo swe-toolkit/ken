@@ -7,6 +7,7 @@ use super::{
     planner_capacity_error, planner_error,
 };
 use super::abi::AbiCaptureProvenance;
+use super::continuations::EffectiveInstance;
 use super::continuations::BodyEmissionDisposition;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2225,10 +2226,10 @@ impl StaticTransitionPlan<'_> {
     /// capturing-closure worker of its own specialization.
     pub(in crate::cranelift_backend) fn constructs_capturing_worker(
         &self,
-        function: PredeclaredFunctionId,
+        instance: EffectiveInstance,
         closure_origin: StaticOriginId,
     ) -> Result<bool, CraneliftBackendError> {
-        Ok(self.capturing_worker_of(function, closure_origin)?.is_some())
+        Ok(self.capturing_worker_of(instance, closure_origin)?.is_some())
     }
 
     /// The capturing-closure worker the emission `function` constructs at
@@ -2238,10 +2239,10 @@ impl StaticTransitionPlan<'_> {
     /// an override entry of its own.
     pub(in crate::cranelift_backend) fn capturing_worker_of(
         &self,
-        function: PredeclaredFunctionId,
+        instance: EffectiveInstance,
         closure_origin: StaticOriginId,
     ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
-        Ok(self.closure_argument_scope_of(function)?.and_then(|context| {
+        Ok(self.closure_argument_scope_of(instance.function())?.and_then(|context| {
             self.closure_arguments.workers.get(&(context, closure_origin)).copied()
         }))
     }

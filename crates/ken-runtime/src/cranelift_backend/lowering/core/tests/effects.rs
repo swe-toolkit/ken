@@ -102,6 +102,7 @@ fn run_checked_bounded_nat_fixture(
         continuation_candidates: None,
         checked_call_ledger: None,
         defining_unit: None,
+        body_instance: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
         body_raw_owner: None,
