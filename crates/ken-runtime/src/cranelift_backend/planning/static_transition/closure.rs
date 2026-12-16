@@ -292,6 +292,29 @@ pub(in crate::cranelift_backend) enum PlannedResultFieldKindForTest {
     Absent,
 }
 
+/// CAPACITY step 7d: the named planning-time agreement refusal.
+pub(in crate::cranelift_backend) const TEMPLATE_ONLY_WORKER_BODY_CENSUS_DISAGREEMENT: &str =
+    "a template-only worker body has a consumer no generated context supersedes";
+
+/// CAPACITY step 7d: one consumer of a candidate worker body that no
+/// generated context supersedes, by route class.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::cranelift_backend) enum UnsupersededWorkerBodyConsumer {
+    /// (i) A selecting specialization whose static worker call has no
+    /// generated context for this body.
+    SelectingStaticWorkerCall { specialization: ContinuationSpecializationId },
+    /// (ii) A selecting specialization whose carried invocation binds no
+    /// generated context.
+    CarriedInvocation { specialization: ContinuationSpecializationId },
+    /// (iii) A `Declaration` call edge into the body.
+    DeclarationEdge { caller: PredeclaredFunctionId, call_site: StaticOriginId },
+    /// (iv) A capturing closure worker whose code is the body.
+    CapturingWorker {
+        worker: super::closure_arguments::ClosureArgumentSpecializationId,
+        function: PredeclaredFunctionId,
+    },
+}
+
 impl CaseProducerFact {
     fn open(origin: StaticOriginId) -> Self {
         Self {
@@ -1597,6 +1620,123 @@ impl<'src> StaticTransitionPlan<'src> {
             .collect()
     }
 
+    /// **CAPACITY step 7d — the all-consumer census of one candidate worker
+    /// body: every consumer no generated context supersedes.**
+    ///
+    /// Architect ruling (step 7d recut). The census reads the consumers
+    /// themselves and never the body's disposition, so it can be checked
+    /// against the disposition it decides. Four route classes:
+    ///
+    /// | class | superseded when |
+    /// |---|---|
+    /// | (i) a selecting specialization's static worker call | a generated context exists for `(S, B)`, read per emission root |
+    /// | (ii) a selecting specialization's carried invocation | [`Self::carried_invocation_context_for_unit`] binds one |
+    /// | (iii) a `Declaration` call edge into `B` | never: no context stands in for a direct call |
+    /// | (iv) a capturing closure worker whose code is `B` | never: no planner method binds a generated context for the emissions that construct or enter it |
+    ///
+    /// A `StaticBody` edge into `B` is not its own class: its realizations
+    /// are (i), (ii) and, when the edge enters a capturing worker, (iv).
+    /// Measured (D0): the response K a constructing emission enters through
+    /// `W` is such a realization, and neither (i) nor (ii) supersedes it.
+    pub(in crate::cranelift_backend) fn unsuperseded_worker_body_consumers(
+        &self,
+        body: StaticOriginId,
+        contexts: &[ContinuationContextView<'_>],
+        units: &[ContinuationUnitView<'_>],
+        edges: &[super::units::EmittableCallEdge],
+    ) -> Result<Vec<UnsupersededWorkerBodyConsumer>, CraneliftBackendError> {
+        let selecting = units
+            .iter()
+            .filter(|unit| unit.worker_body_origin() == body)
+            .collect::<Vec<_>>();
+        if selecting.is_empty() {
+            // A context whose body no specialization selects is a planner
+            // contradiction, not a licence to suppress.
+            return Err(planner_error(
+                "a generated context names a worker body that no specialization selects",
+            ));
+        }
+        let mut consumers = Vec::new();
+        // (i) A body is superseded only if every copy that selects it is:
+        // read per record identity, each selecting unit against the units that
+        // share its emission root, so no per-S copy answers for another.
+        for reading in &selecting {
+            for unit in &selecting {
+                if !self.shares_emission_root(reading.emission_owner(), unit.emission_owner())? {
+                    continue;
+                }
+                let retargeted = contexts.iter().any(|context| {
+                    context.enclosing_specialization() == unit.id()
+                        && context.worker_body_origin() == body
+                });
+                let consumer = UnsupersededWorkerBodyConsumer::SelectingStaticWorkerCall {
+                    specialization: unit.id(),
+                };
+                if !retargeted && !consumers.contains(&consumer) {
+                    consumers.push(consumer);
+                }
+            }
+        }
+        // (ii) Every selecting specialization must also bind a generated
+        // context for the CARRIED invocation, through the same planner method
+        // the emission seam calls.
+        for unit in &selecting {
+            if self.carried_invocation_context_for_unit(unit, body)?.is_none() {
+                consumers.push(UnsupersededWorkerBodyConsumer::CarriedInvocation {
+                    specialization: unit.id(),
+                });
+            }
+        }
+        // (iii) A `Declaration` edge is an ordinary direct call.
+        for edge in edges {
+            if edge.callee_origin() == body && edge.kind() == EmittableCallKind::Declaration {
+                consumers.push(UnsupersededWorkerBodyConsumer::DeclarationEdge {
+                    caller: edge.caller(),
+                    call_site: edge.call_site_origin(),
+                });
+            }
+        }
+        // (iv) Every capturing closure worker whose code is this body. Its
+        // constructing and entering emissions call `W`'s own function, and
+        // nothing retargets that call to a generated context.
+        for &worker in self.closure_arguments.workers.values() {
+            let declaration = self.closure_argument_specialization(worker)?.declaration_origin;
+            if self.semantic.child_origin(declaration, 0)? != body {
+                continue;
+            }
+            let consumer = UnsupersededWorkerBodyConsumer::CapturingWorker {
+                worker,
+                function: self.closure_argument_function(worker)?,
+            };
+            if !consumers.contains(&consumer) {
+                consumers.push(consumer);
+            }
+        }
+        Ok(consumers)
+    }
+
+    /// **CAPACITY step 7d — the planning-time agreement check.** A body the
+    /// plan treats as template-only must have no unsuperseded census
+    /// consumer. The emission-time refusal in `response_k_entry` stays as
+    /// the backstop.
+    pub(in crate::cranelift_backend) fn validate_template_only_worker_body_census(
+        &self,
+    ) -> Result<(), CraneliftBackendError> {
+        let template_only = self.template_only_worker_bodies()?;
+        if template_only.is_empty() {
+            return Ok(());
+        }
+        let contexts = self.continuation_contexts()?;
+        let units = self.continuation_units()?;
+        let edges = self.emittable_call_edges()?;
+        for body in template_only {
+            if !self.unsuperseded_worker_body_consumers(body, &contexts, &units, &edges)?.is_empty() {
+                return Err(planner_error(TEMPLATE_ONLY_WORKER_BODY_CENSUS_DISAGREEMENT));
+            }
+        }
+        Ok(())
+    }
+
     /// **`RT-DECL-CLOSURE-PORT` `D5a` checkpoint 1 — the raw worker bodies that
     /// are TEMPLATE-ONLY.**
     ///
@@ -1673,6 +1813,14 @@ impl<'src> StaticTransitionPlan<'src> {
     /// specialization without a context, leaves an unsuperseded route and keeps
     /// `B` in branch one with its permanent raw closure refusal governing that
     /// route.
+    ///
+    /// ## CAPACITY step 7d — the census decides
+    ///
+    /// The consumer reading is [`Self::unsuperseded_worker_body_consumers`],
+    /// which adds the capturing closure workers whose code is `B` to the routes
+    /// above. A body is template-only exactly when that census is empty;
+    /// [`Self::validate_template_only_worker_body_census`] checks the plan's
+    /// set against it.
     pub(in crate::cranelift_backend) fn template_only_worker_bodies(
         &self,
     ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
@@ -1693,58 +1841,21 @@ impl<'src> StaticTransitionPlan<'src> {
             .map(|context| context.worker_body_origin())
             .collect::<BTreeSet<_>>();
         for body in candidates {
-            let selecting = units
-                .iter()
-                .filter(|unit| unit.worker_body_origin() == body)
-                .collect::<Vec<_>>();
-            if selecting.is_empty() {
-                // A context whose body no specialization selects is a planner
-                // contradiction, not a licence to suppress.
-                return Err(planner_error(
-                    "a generated context names a worker body that no specialization selects",
-                ));
-            }
-            // A body is superseded only if every copy that selects it is: read
-            // per record identity, each selecting unit against the units that
-            // share its emission root, so no per-S copy answers for another.
-            let mut every_specialization_retargeted = true;
-            for reading in &selecting {
-                for unit in &selecting {
-                    if !self.shares_emission_root(reading.emission_owner(), unit.emission_owner())? {
-                        continue;
-                    }
-                    every_specialization_retargeted &= contexts.iter().any(|context| {
-                        context.enclosing_specialization() == unit.id()
-                            && context.worker_body_origin() == body
-                    });
-                }
-            }
-            if !every_specialization_retargeted {
-                // The mixed caller population the ruling names: at least one
-                // specialization still calls the raw worker.
-                continue;
-            }
-            // Every selecting specialization must also bind a generated context
-            // for the CARRIED invocation, through the same planner method the
-            // emission seam calls. This is what supersedes the `StaticBody`
-            // edge's second realization -- the one that, before step 1 existed,
-            // was measured to keep this body executable.
-            let mut carried_bound = true;
-            for unit in &selecting {
-                if self.carried_invocation_context_for_unit(unit, body)?.is_none() {
-                    carried_bound = false;
-                }
-            }
-            if !carried_bound {
-                continue;
-            }
-            // A `Declaration` edge is an ordinary direct call and no context
-            // stands in for it, so one surviving here keeps the body in branch
-            // one. A `StaticBody` edge is superseded by the two retargets
-            // above.
-            if edges.iter().any(|edge| {
-                edge.callee_origin() == body && edge.kind() == EmittableCallKind::Declaration
-            }) {
+            let consumers = self.unsuperseded_worker_body_consumers(body, &contexts, &units, &edges)?;
+            // A body is template-only exactly when every census consumer is
+            // superseded. Test support may drop the capturing-worker class
+            // from this decision only, never from the census, so the
+            // planning-time agreement check measures the disagreement.
+            #[cfg(feature = "px8-ds-test-support")]
+            let consumers = if super::closure_arguments::template_only_capturing_worker_consumers_ignored() {
+                consumers
+                    .into_iter()
+                    .filter(|consumer| !matches!(consumer, UnsupersededWorkerBodyConsumer::CapturingWorker { .. }))
+                    .collect::<Vec<_>>()
+            } else {
+                consumers
+            };
+            if !consumers.is_empty() {
                 continue;
             }
             // ⛔ `D8b` withdrew a third clause here — retain a body some
@@ -2178,6 +2289,8 @@ impl<'src> StaticTransitionPlan<'src> {
         // under continuation mutations instead of masking it with a derivative
         // transport error.
         validate_continuation_specialization_plan(self)?;
+        // CAPACITY step 7d: the template-only set agrees with its census.
+        self.validate_template_only_worker_body_census()?;
         validate_aggregate_ownership_plan(self, &self.aggregate_ownership)?;
         validate_checked_ih_environment_transports(self, &self.checked_ih_environment_transports)?;
         validate_checked_ih_continuation_inheritances(

@@ -93,6 +93,8 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static SUPPRESS_CONTINUATION_REISSUE: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+    static IGNORE_TEMPLATE_ONLY_CAPTURING_WORKERS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
     static AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION: std::cell::Cell<Option<bool>> =
         const { std::cell::Cell::new(None) };
     static AGGREGATE_OWNERSHIP_MEET_REFUSALS:
@@ -176,6 +178,29 @@ pub fn with_closure_argument_owner_refusal_families<T>(
     let result = operation();
     let families = OWNER_REFUSALS.with(|slot| slot.borrow_mut().take().expect("owner refusal window"));
     (result, families)
+}
+
+/// CAPACITY step 7d mutation: inside `operation`, the template-only decision
+/// ignores the capturing-worker class of its census. The census itself, and
+/// the planning-time agreement check that reads it, are unchanged.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_template_only_capturing_worker_consumers_ignored<T>(operation: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            IGNORE_TEMPLATE_ONLY_CAPTURING_WORKERS.with(|flag| flag.set(false));
+        }
+    }
+    IGNORE_TEMPLATE_ONLY_CAPTURING_WORKERS.with(|flag| {
+        assert!(!flag.replace(true), "template-only census mutations cannot nest");
+    });
+    let _restore = Restore;
+    operation()
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn template_only_capturing_worker_consumers_ignored() -> bool {
+    IGNORE_TEMPLATE_ONLY_CAPTURING_WORKERS.with(std::cell::Cell::get)
 }
 
 /// Revert control: inside `operation`, the continuation fixed point issues a
