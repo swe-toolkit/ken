@@ -321,7 +321,10 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 14 (entry 14 at step-7b WIP d9fde0cf2, Architect
+§1a count 15 (entry 15 at step-7c WIP d9fde0cf2, Architect
+`evt_6yracnpbet98c`, advancing; P10 returned arm (N) on all three rows;
+Research called, Architect ruling held; entries 13-15 share one predicate,
+so the recut is one disposition-versus-consumer agreement check). Count 14 (entry 14 at step-7b WIP d9fde0cf2, Architect
 `evt_3h01gwsr6aakp`, advancing; P9 log-only runs; the 15th advancing
 stop holds for Research before a ruling). Count 13 (entry 13 at WIP
 100db66e8, Architect `evt_1ddb6p5b09kyx`; fixed by the response_k_entry
@@ -414,6 +417,10 @@ after the step-4 population measurement. Entry 1 is independent.
     table of EXECUTABLE non-Declaration capturing workers only; K's worker
     absent on all three rows — keyed on the worker's executability (worker
     body disposition), unmeasured.
+15. response-K consumer in a CA/specialization emission has no
+    generated-context call entry for a template-only body (`units.rs:7464`
+    retarget runs only in the defining function), keyed on the
+    generated-context entry's presence in the consuming emission.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
