@@ -62,11 +62,15 @@ rules the refusal lawful and names the repair that does.
 
 ## Hard-stop inventory
 
-§1a count 1 (Architect evt_74qnjf2dxtm4a).
+§1a count 2 (Architect evt_74qnjf2dxtm4a; r1 withdrawal evt_7fb9y76fd5ws6,
+Architect evt_w18yhvddt1sn).
 
 1. rule two consulted only on the body route; the host route falls
    through to the data-route ComputationalMatch. Keyed on which lowering
    route reaches the bind, a property invisible in source.
+2. rule-two admission mismatched to its lowerer: a refusal one lowerer
+   needs was applied to both, and a bracket check read only the
+   scrutinee head. Keyed on lowering route and head position.
 
 Checks: 4 fired: the sentinel, the refusal site and both source shapes
 were read at 672308ee6. 6 fired: the V-MATCH population is pinned at
