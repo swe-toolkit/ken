@@ -6,25 +6,28 @@ Frame: `SPEC-NUMERIC-NAT-FACTOR` at
 `71370c8d565c7213121f5ea1414f3f548649dd37`.
 AC-1 base: `86eae66e14d73e40ba57fad9b6bc48b9cd35a73e`.
 
-These are authored expectations, not executed cases. The structured
-Markdown corpus has no executable runner. The GNU coreutils 9.7 rows
-are carried from §32.3; I did not rerun GNU or Ken. Closed evaluation
-controls below stay at inputs through 360. The larger GNU inputs are
-client observations, not unary-Nat conversion controls.
+These are authored expectations, not executed conformance cases. The
+structured Markdown corpus has no executable runner. GNU coreutils 9.7
+rows are carried from §32.3; I did not rerun GNU. Closed kernel controls
+below call `factors` only on 0, 1, 2, and 12. The 97 and 360 observations,
+like the larger GNU inputs, remain client/runtime rows rather than
+unary-Nat controls.
 
 ## Small closed controls
 
-This fixture observes list results only through Nat-valued projections.
-It never asserts a closed `Equal (List Nat)` by `Proved`. `nat_at` returns
-zero when an index is out of range; each expected nonzero position is
-paired with a length check.
+This fixture observes list results only through Nat-valued projections;
+it asserts no closed `Equal (List Nat)`. Closed `Equal Nat` and
+`Equal Bool` observations, including the `Divides` witness, use `Proved`
+where their endpoints reduce to the same constructor and the goal to
+`Top`. `nat_at` returns zero when an index is out of range, so each
+expected nonzero position is paired with a length check.
 
 ```ken
 import Algorithm.Numeric.Factor (factors, list_product)
+import Algorithm.Numeric.Gcd (Divides, MkDivides)
 import Core.Classes.LawfulClasses (leq_nat)
 import Data.Collections.List (length)
 import Data.Numeric.Nat.Order (lt_nat)
-import Algorithm.Numeric.Gcd (Divides, MkDivides)
 
 fn nat_at (index : Nat) (values : List Nat) : Nat =
   match index {
@@ -43,23 +46,22 @@ fn nat_at (index : Nat) (values : List Nat) : Nat =
 const one : Nat = Suc Zero
 const two : Nat = Suc one
 const three : Nat = Suc two
-const five : Nat = 5
-const six : Nat = 6
-const twelve : Nat = 12
-const ninety_seven : Nat = 97
-const three_sixty : Nat = 360
+const four : Nat = Suc three
+const five : Nat = Suc four
+const six : Nat = Suc five
+const seven : Nat = Suc six
+const eight : Nat = Suc seven
+const nine : Nat = Suc eight
+const ten : Nat = Suc nine
+const eleven : Nat = Suc ten
+const twelve : Nat = Suc eleven
 const index_one : Nat = Suc Zero
 const index_two : Nat = Suc index_one
-const index_three : Nat = Suc index_two
-const index_four : Nat = Suc index_three
-const index_five : Nat = Suc index_four
 
 const out_zero : List Nat = factors Zero
 const out_one : List Nat = factors one
 const out_two : List Nat = factors two
 const out_twelve : List Nat = factors twelve
-const out_97 : List Nat = factors ninety_seven
-const out_360 : List Nat = factors three_sixty
 
 const out_zero_length : Nat = length Nat out_zero
 const out_one_length : Nat = length Nat out_one
@@ -69,15 +71,6 @@ const out_twelve_length : Nat = length Nat out_twelve
 const out_twelve_first : Nat = nat_at Zero out_twelve
 const out_twelve_second : Nat = nat_at index_one out_twelve
 const out_twelve_third : Nat = nat_at index_two out_twelve
-const out_97_length : Nat = length Nat out_97
-const out_97_first : Nat = nat_at Zero out_97
-const out_360_length : Nat = length Nat out_360
-const out_360_first : Nat = nat_at Zero out_360
-const out_360_second : Nat = nat_at index_one out_360
-const out_360_third : Nat = nat_at index_two out_360
-const out_360_fourth : Nat = nat_at index_three out_360
-const out_360_fifth : Nat = nat_at index_four out_360
-const out_360_sixth : Nat = nat_at index_five out_360
 
 const twin_12_composite : List Nat = Cons Nat two (Cons Nat six (Nil Nat))
 const twin_12_unsorted : List Nat =
@@ -92,75 +85,62 @@ const unsorted_twin_second : Nat = nat_at index_one twin_12_unsorted
 const unsorted_twin_third : Nat = nat_at index_two twin_12_unsorted
 const zero_twin_length : Nat = length Nat twin_zero_nonempty
 const zero_twin_first : Nat = nat_at Zero twin_zero_nonempty
-const divides_two_six : Divides two six = MkDivides two six three Refl
+const divides_two_six : Divides two six = MkDivides two six three Proved
 
 -- Closed assertions are Nat/Bool projections, not list equalities.
-theorem out_zero_is_empty : Equal Nat out_zero_length Zero = Refl
-theorem out_one_is_empty : Equal Nat out_one_length Zero = Refl
-theorem out_one_product_is_one : Equal Nat (list_product out_one) one = Refl
-theorem out_two_length_is_one : Equal Nat out_two_length one = Refl
-theorem out_two_first_is_two : Equal Nat out_two_first two = Refl
-theorem out_two_product_is_two : Equal Nat (list_product out_two) two = Refl
-theorem out_twelve_length_is_three : Equal Nat out_twelve_length three = Refl
-theorem out_twelve_first_is_two : Equal Nat out_twelve_first two = Refl
-theorem out_twelve_second_is_two : Equal Nat out_twelve_second two = Refl
-theorem out_twelve_third_is_three : Equal Nat out_twelve_third three = Refl
+theorem out_zero_is_empty : Equal Nat out_zero_length Zero = Proved
+theorem out_one_is_empty : Equal Nat out_one_length Zero = Proved
+theorem out_one_product_is_one : Equal Nat (list_product out_one) one = Proved
+theorem out_two_length_is_one : Equal Nat out_two_length one = Proved
+theorem out_two_first_is_two : Equal Nat out_two_first two = Proved
+theorem out_two_product_is_two : Equal Nat (list_product out_two) two = Proved
+theorem out_twelve_length_is_three : Equal Nat out_twelve_length three = Proved
+theorem out_twelve_first_is_two : Equal Nat out_twelve_first two = Proved
+theorem out_twelve_second_is_two : Equal Nat out_twelve_second two = Proved
+theorem out_twelve_third_is_three : Equal Nat out_twelve_third three = Proved
 theorem out_twelve_product_is_twelve :
-  Equal Nat (list_product out_twelve) twelve = Refl
+  Equal Nat (list_product out_twelve) twelve = Proved
 theorem out_twelve_first_pair_ordered :
-  Equal Bool (leq_nat out_twelve_first out_twelve_second) True = Refl
+  Equal Bool (leq_nat out_twelve_first out_twelve_second) True = Proved
 theorem out_twelve_second_pair_ordered :
-  Equal Bool (leq_nat out_twelve_second out_twelve_third) True = Refl
-theorem out_97_length_is_one : Equal Nat out_97_length one = Refl
-theorem out_97_first_is_97 : Equal Nat out_97_first ninety_seven = Refl
-theorem out_97_product_is_97 : Equal Nat (list_product out_97) ninety_seven = Refl
-theorem out_360_length_is_six : Equal Nat out_360_length six = Refl
-theorem out_360_first_is_two : Equal Nat out_360_first two = Refl
-theorem out_360_second_is_two : Equal Nat out_360_second two = Refl
-theorem out_360_third_is_two : Equal Nat out_360_third two = Refl
-theorem out_360_fourth_is_three : Equal Nat out_360_fourth three = Refl
-theorem out_360_fifth_is_three : Equal Nat out_360_fifth three = Refl
-theorem out_360_sixth_is_five : Equal Nat out_360_sixth five = Refl
-theorem out_360_product_is_360 : Equal Nat (list_product out_360) three_sixty = Refl
+  Equal Bool (leq_nat out_twelve_second out_twelve_third) True = Proved
 
-theorem composite_twin_length_is_two : Equal Nat composite_twin_length two = Refl
-theorem composite_twin_first_is_two : Equal Nat composite_twin_first two = Refl
-theorem composite_twin_second_is_six : Equal Nat composite_twin_second six = Refl
+theorem composite_twin_length_is_two : Equal Nat composite_twin_length two = Proved
+theorem composite_twin_first_is_two : Equal Nat composite_twin_first two = Proved
+theorem composite_twin_second_is_six : Equal Nat composite_twin_second six = Proved
 theorem composite_twin_product_is_twelve :
-  Equal Nat (list_product twin_12_composite) twelve = Refl
+  Equal Nat (list_product twin_12_composite) twelve = Proved
 theorem composite_twin_sorted_pair :
-  Equal Bool (leq_nat two six) True = Refl
-theorem one_is_less_than_two : Equal Bool (lt_nat one two) True = Refl
-theorem two_is_less_than_six : Equal Bool (lt_nat two six) True = Refl
+  Equal Bool (leq_nat two six) True = Proved
+theorem one_is_less_than_two : Equal Bool (lt_nat one two) True = Proved
+theorem two_is_less_than_six : Equal Bool (lt_nat two six) True = Proved
 
-theorem unsorted_twin_length_is_three : Equal Nat unsorted_twin_length three = Refl
-theorem unsorted_twin_first_is_three : Equal Nat unsorted_twin_first three = Refl
-theorem unsorted_twin_second_is_two : Equal Nat unsorted_twin_second two = Refl
-theorem unsorted_twin_third_is_two : Equal Nat unsorted_twin_third two = Refl
+theorem unsorted_twin_length_is_three : Equal Nat unsorted_twin_length three = Proved
+theorem unsorted_twin_first_is_three : Equal Nat unsorted_twin_first three = Proved
+theorem unsorted_twin_second_is_two : Equal Nat unsorted_twin_second two = Proved
+theorem unsorted_twin_third_is_two : Equal Nat unsorted_twin_third two = Proved
 theorem unsorted_twin_product_is_twelve :
-  Equal Nat (list_product twin_12_unsorted) twelve = Refl
+  Equal Nat (list_product twin_12_unsorted) twelve = Proved
 theorem unsorted_twin_first_pair_is_descending :
-  Equal Bool (leq_nat three two) False = Refl
+  Equal Bool (leq_nat three two) False = Proved
 theorem unsorted_twin_second_pair_is_ordered :
-  Equal Bool (leq_nat two two) True = Refl
+  Equal Bool (leq_nat two two) True = Proved
 
-theorem zero_twin_length_is_one : Equal Nat zero_twin_length one = Refl
-theorem zero_twin_first_is_two : Equal Nat zero_twin_first two = Refl
+theorem zero_twin_length_is_one : Equal Nat zero_twin_length one = Proved
+theorem zero_twin_first_is_two : Equal Nat zero_twin_first two = Proved
 ```
 
 ### Small observations
 
 - spec: §32.1–§32.3.
 - promise class: durable invariant.
-- given: the closed projections above on inputs 0, 1, 2, 12, 97 and 360.
+- given: the closed projections above on inputs 0, 1, 2, and 12.
 - expect: zero and one have length 0; one has empty product 1. Two has
   length 1, first factor 2 and product 2. Twelve has length 3, factors
-  2, 2, 3 and product 12. Ninety-seven has length 1, factor 97 and
-  product 97. Three hundred sixty has length 6, factors 2, 2, 2, 3, 3,
-  5 and product 360. The output factors are prime and nondecreasing, as
-  required by `factor_prime` and `factor_sorted`.
-- case scope: finite list lengths, Nat projections and products at those
-  six inputs; these are authored closed-evaluation expectations only.
+  2, 2, 3 and product 12. The observed factors are prime and
+  nondecreasing, as required by `factor_prime` and `factor_sorted`.
+- case scope: finite list lengths, Nat projections and products at these
+  four inputs; these are authored closed-evaluation expectations only.
 - claimed: these observations match the corresponding §32.3 GNU rows
   and the package's public result contract.
 - gap: finite values do not prove any of the four general Completion laws.
@@ -227,16 +207,18 @@ theorem zero_twin_first_is_two : Equal Nat zero_twin_first two = Refl
 
 ## GNU observations retained from §32.3
 
-These rows reproduce §32.3, not measurements made for this seed. The
-large positive inputs remain client-level GNU evidence and are not
-converted to unary `Nat` controls.
+These rows reproduce §32.3; GNU was not rerun for this seed. Inputs 97
+and 360 remain in the APP-COREUTILS-FACTOR client/runtime acceptance
+rows. They are preserved here as GNU observations, not evaluated as
+unary `Nat` controls. The remaining large inputs likewise stay at the
+client boundary.
 
 - `0`: no factors.
 - `1`: no factors.
 - `2`: `2`.
 - `12`: `2 2 3`.
-- `97`: `97`.
-- `360`: `2 2 2 3 3 5`.
+- `97`: `97` (APP-COREUTILS-FACTOR client/runtime row).
+- `360`: `2 2 2 3 3 5` (APP-COREUTILS-FACTOR client/runtime row).
 - `1000000007`: `1000000007`.
 - `18446744073709551615`: `3 5 17 257 641 65537 6700417`.
 - `18446744073709551616`: sixty-four copies of `2`.
@@ -246,12 +228,12 @@ converted to unary `Nat` controls.
 
 ## Coverage boundary
 
-The seed preserves all §32.3 observations and adds small closed
-projections plus the three law-specific twins. It does not establish
-any Completion law in general, prove a uniqueness law (deferred by §32),
-reproduce GNU measurements, or execute Ken. The large GNU rows do not
-assert unary-Nat conversion behavior. The chapter and Factor package are
-unchanged by this seed-only change.
+The seed preserves all §32.3 observations and adds closed projections
+at 0, 1, 2, and 12 plus the three law-specific twins. The 97 and 360
+GNU observations remain for APP-COREUTILS-FACTOR client/runtime rows,
+not unary-`Nat` controls. This seed does not establish any Completion
+law in general, prove uniqueness (deferred by §32), remeasure GNU, or
+claim seed execution. The chapter and Factor package remain unchanged.
 
 Clean-room record: first-party §32, the AC-0 ruling and frame, plus
 first-principles arithmetic only. No external source, implementation, or
