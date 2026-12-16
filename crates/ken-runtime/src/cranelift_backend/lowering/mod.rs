@@ -8745,12 +8745,18 @@ impl<'a> Lowering<'a> {
             ));
         };
         let LoweringOperand::Specialized(Lowered::Closure {
-            captures, params, body, worker: None, ..
+            captures, params, body, worker, ..
         }) = &lowered[1] else {
             return Err(backend_module(LoweringCause::PlannerInvariant,
                 "a pending-Vis K is not its planned lexical closure".to_string(),
             ));
         };
+        // CAPACITY step 7b (Architect evt_182n74qc05pzk): no worker route.
+        if worker.is_some() {
+            return Err(backend_module(LoweringCause::PlannerInvariant,
+                "a pending-Vis K names a capturing worker; the pending-Vis frame has no worker capsule layout".to_string(),
+            ));
+        }
         if *body != row.k_body_origin() || params.len() != 1
             || captures.len() != row.captures().len()
         {

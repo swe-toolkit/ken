@@ -12,7 +12,7 @@ use super::core::ContinuationDirectEmissionSeat;
 use super::{
     BracketSettlement, BracketSettlementMode, Lowering, LoweringEnvironmentBinding, LoweringOperand,
 };
-use crate::cranelift_backend::surface::{backend_module, CraneliftBackendError, LoweringCause};
+use crate::cranelift_backend::surface::{backend_module, unsupported, CraneliftBackendError, LoweringCause};
 use crate::RuntimeExpr;
 
 impl Lowering<'_> {
@@ -138,12 +138,21 @@ impl Lowering<'_> {
             Some((row.base_owner(), row.effect_source_owner())),
         );
         let unclaimed = self.bracket_effect_claim.take().is_some();
-        let settled = settled?;
+        let (body, entry, k_env) = settled?;
         if unclaimed {
             return Err(Self::bracket_error(
                 "an InPlace S effect claim was not consumed by its effect",
             ));
         }
+        // CAPACITY step 7b (Architect evt_182n74qc05pzk): no worker route is
+        // ruled for a bracket settlement.
+        if matches!(entry, super::core::ResponseKEntry::Worker { .. }) {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "StaticResponseDeferred",
+                "a worker-entered response K reached a bracket settlement planned for its body layout",
+            ));
+        }
+        let settled = (body, k_env);
         self.bracket_ledger
             .consume_outcome_merge(region.id(), region.outcome_merge())?;
         self.bracket_ledger

@@ -3693,6 +3693,20 @@ thread_local! {
     static COMPOSED_BORROWED_OPTION_SUFFIXES: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// How a handler-owned response's K is entered (CAPACITY step 7b,
+/// Architect evt_182n74qc05pzk). `Body` is today's route: K's body with its
+/// exact source captures. `Worker` names the capturing worker K's code is;
+/// its captures are that worker's ABI and are entered only through the
+/// worker's declared target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ResponseKEntry {
+    Body,
+    Worker {
+        worker: ClosureArgumentSpecializationId,
+        boundary_environment: Option<AggregateOccurrenceId>,
+    },
+}
+
 impl<'a> Lowering<'a> {
     /// Seal a settlement placement read against the physical Function owner.
     /// Passing a transient record authority here is a named planner error,
@@ -6659,7 +6673,7 @@ impl<'a> Lowering<'a> {
         producer_eliminators: Option<&[EliminatorFrame<'_>]>,
         row: &crate::cranelift_backend::planning::DeferredResponseRow,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let (body, k_env) = self.perform_response_at_source(
+        let (body, entry, k_env) = self.perform_response_at_source(
             builder,
             vis_origin,
             lowered_args,
@@ -6684,6 +6698,27 @@ impl<'a> Lowering<'a> {
                     "StaticResponseDeferred",
                     "a handler-owned Deferred response has no planned resumption",
                 ));
+            }
+            if let ResponseKEntry::Worker { worker, boundary_environment } = entry {
+                // K's code is its capturing worker: enter it through the
+                // worker's declared target with K's parameter, then its
+                // captures, exactly as the specialized-closure call arm does.
+                let k_inputs = k_env.into_iter().map(|binding| match binding {
+                    LoweringEnvironmentBinding::Value(value) => Ok(value),
+                    LoweringEnvironmentBinding::StaticWorker(_) => Err(unsupported(
+                        LoweringCause::PlannerInvariant, "StaticResponseDeferred",
+                        "a checked response K environment contains a non-value binding",
+                    )),
+                }).collect::<Result<Vec<_>, _>>()?;
+                let returned = self.invoke_specialized_closure(
+                    builder, boundary_environment, Some(worker), body, &k_inputs,
+                )?;
+                return match producer_eliminators {
+                    Some(eliminators) => self.lower_computational_match_value_composed(
+                        builder, RoutedAnswer::direct(returned), eliminators,
+                    ),
+                    None => Ok(returned),
+                };
             }
             let k_body = self.retained_body_occurrence(body)?;
             return match producer_eliminators {
@@ -6735,6 +6770,12 @@ impl<'a> Lowering<'a> {
         if record.execution
             == crate::cranelift_backend::planning::PlannedResumptionExecution::AtHandler
         {
+            if matches!(entry, ResponseKEntry::Worker { .. }) {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "StaticResponseDeferred",
+                    "a worker-entered response K reached an at-handler route; K's own responses lower under the live stack",
+                ));
+            }
             let k_body = self.retained_body_occurrence(body)?;
             let eliminators = eliminators.to_vec();
             // CAPACITY step 7b follow-up: `body == route.worker_body_origin`
@@ -6743,6 +6784,12 @@ impl<'a> Lowering<'a> {
             let lowered = self.lower_computational_producer_expr(builder, k_body, &k_env, &eliminators);
             entry.release(self);
             return lowered;
+        }
+        if matches!(entry, ResponseKEntry::Worker { .. }) {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "StaticResponseDeferred",
+                "a worker-entered response K reached a context transfer planned for its body layout",
+            ));
         }
         let k_inputs = k_env.into_iter().map(|binding| match binding {
             LoweringEnvironmentBinding::Value(value) => Ok(value),
@@ -6772,7 +6819,7 @@ impl<'a> Lowering<'a> {
         effect_origin: StaticOriginId,
         planned_operation: ken_host::HostOpV1,
         effect_authority: Option<(ContinuationEmissionOwner, DefiningUnit)>,
-    ) -> Result<(StaticOriginId, Vec<LoweringEnvironmentBinding>), CraneliftBackendError> {
+    ) -> Result<(StaticOriginId, ResponseKEntry, Vec<LoweringEnvironmentBinding>), CraneliftBackendError> {
         let [operation, k] = lowered_args else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "StaticResponseDeferred",
@@ -6961,7 +7008,8 @@ impl<'a> Lowering<'a> {
             captures,
             params,
             body,
-            worker: None,
+            boundary_environment,
+            worker,
             ..
         }) = k
         else {
@@ -6972,7 +7020,6 @@ impl<'a> Lowering<'a> {
         };
         if params != source_params
             || params.len() != 1
-            || captures.len() != source_captures.len()
             || *body != expected_k_body
         {
             return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -6980,6 +7027,17 @@ impl<'a> Lowering<'a> {
                 "a handler-owned response K disagrees with its exact source closure",
             ));
         }
+        // CAPACITY step 7b (Architect evt_182n74qc05pzk): a K naming a
+        // capturing worker carries that worker's ABI, never the body's source
+        // captures, so the capture count is checked per entry kind.
+        let entry = self.response_k_entry(
+            k_origin,
+            *body,
+            *worker,
+            *boundary_environment,
+            captures.len(),
+            source_captures.len(),
+        )?;
 
         let effect = self.retained_body_occurrence(effect_origin)?;
         let RuntimeExpr::Effect {
@@ -7046,7 +7104,59 @@ impl<'a> Lowering<'a> {
                 .cloned()
                 .map(LoweringEnvironmentBinding::Value),
         );
-        Ok((*body, k_env))
+        Ok((*body, entry, k_env))
+    }
+
+    /// How a handler-owned response's K is entered (CAPACITY step 7b,
+    /// Architect evt_182n74qc05pzk). A K without a worker is entered as its
+    /// body with its exact source captures. A K naming a capturing worker is
+    /// entered only through that worker's declared target, and only when the
+    /// installed body instance builds that worker at K.
+    pub(super) fn response_k_entry(
+        &self,
+        k_origin: StaticOriginId,
+        body: StaticOriginId,
+        worker: Option<ClosureArgumentSpecializationId>,
+        boundary_environment: Option<AggregateOccurrenceId>,
+        captures: usize,
+        source_captures: usize,
+    ) -> Result<ResponseKEntry, CraneliftBackendError> {
+        let Some(worker) = worker else {
+            if captures != source_captures {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "StaticResponseDeferred",
+                    "a handler-owned response K disagrees with its exact source closure",
+                ));
+            }
+            return Ok(ResponseKEntry::Body);
+        };
+        let built = match self.body_instance {
+            Some(instance) => self
+                .static_transition_plan
+                .capturing_worker_of(instance, k_origin)?,
+            None => None,
+        };
+        if built != Some(worker) {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "StaticResponseDeferred",
+                "a handler-owned response K names a worker its instance does not build at K",
+            ));
+        }
+        let target = self
+            .function_local
+            .capturing_worker_calls
+            .get(&worker)
+            .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
+                "StaticResponseDeferred",
+                "a handler-owned response K's worker has no declared target in this function",
+            ))?;
+        if target.origin != body {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "StaticResponseDeferred",
+                "a handler-owned response K's worker executes another body",
+            ));
+        }
+        Ok(ResponseKEntry::Worker { worker, boundary_environment })
     }
 
     fn lower_computational_producer_call(
