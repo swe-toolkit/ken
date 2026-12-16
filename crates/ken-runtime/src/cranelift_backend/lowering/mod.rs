@@ -440,7 +440,7 @@ pub(in crate::cranelift_backend) use core::SplicedCaptureWord;
 pub(in crate::cranelift_backend) use super::planning::{
     StaticContinuationFusionDescriptor, StaticContinuationFusionKey, StaticContinuationFusionPlan,
 };
-use super::planning::{DefiningUnit, PhysicalOwner, SourceBodyOwner};
+use super::planning::{DefiningUnit, EffectiveInstance, PhysicalOwner, SourceBodyOwner};
 
 /// CAPACITY step 7b follow-up: the source-body arrival census (px8 test
 /// support only).
@@ -3840,6 +3840,14 @@ struct Lowering<'a> {
     /// The exact unit currently being defined, so `D3`'s owner check compares
     /// against a fact supplied independently of the token.
     defining_unit: Option<DefiningUnit>,
+    /// CAPACITY step 7b: the emitted instance of the body being defined, the
+    /// fourth owner role. Installed only by [`core::AmbientBodyAuthority`]
+    /// from the planner's `effective_instance(owner, unit)`, beside
+    /// `defining_unit`, and restored with it. A generated context lowers a raw
+    /// body (`defining_unit` stays the raw unit) as the instance its header
+    /// names, so the capturing-worker readers key on this, never on the raw
+    /// unit.
+    body_instance: Option<EffectiveInstance>,
     process_object: bool,
     process_symbols: crate::NativeProcessSymbols,
     binder_ih_fields: crate::CheckedBinderIhFields,

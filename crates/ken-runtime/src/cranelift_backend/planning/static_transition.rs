@@ -36,6 +36,7 @@ pub use closure_arguments::{
 };
 mod construction;
 mod continuations;
+pub(in crate::cranelift_backend) use continuations::EffectiveInstance;
 mod per_emitter_availability;
 pub(in crate::cranelift_backend) use per_emitter_availability::{
     CaptureRun, MaterializationKind, PerEmitterCaptureClaim, TransportCarriedClaim,

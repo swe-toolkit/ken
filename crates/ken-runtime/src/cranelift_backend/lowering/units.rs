@@ -4568,7 +4568,7 @@ fn emit_pending_vis_owner_loop(
             row.base_owner(),
             row.effect_source_owner(),
             effect_body_raw_owner,
-        );
+        )?;
         let effect = lower_static_response_effect(
             compiler,
             builder,
@@ -4746,7 +4746,7 @@ fn emit_pending_vis_owner_loop(
                         .static_transition_plan
                         .source_body_owner(arm.arm.route.effect_origin)?;
                     let nested = AmbientBodyAuthority::bind(
-                        compiler, initial.base_owner(), arm.arm.source_owner, effect_body_raw_owner);
+                        compiler, initial.base_owner(), arm.arm.source_owner, effect_body_raw_owner)?;
                     let effect = compiler.lower_expr(builder, SourceOccurrence {
                         expr: &arm.effect, static_origin: arm.arm.route.effect_origin,
                     }, &effect_environment);
@@ -6263,7 +6263,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
             emission.owner.base_owner(),
             emission.row.effect_source_owner(),
             body_raw_owner,
-        );
+        )?;
         let mut func_ctx = FunctionBuilderContext::new();
         let mut finished_body = None;
         let mut pending_finished = None;
@@ -7517,7 +7517,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
             ContinuationEmissionOwner::Specialization(unit.id),
             unit.consumer_owner,
             body_raw_owner,
-        );
+        )?;
         // `D8o` — the exact body key, supplied by the pass that knows it.
         #[cfg(test)]
         crate::cranelift_backend::lowering::record_d8o_body_key(
@@ -8246,7 +8246,16 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             let body_raw_owner = compiler.static_transition_plan.source_body_owner(context.worker_body_origin)?;
             compiler.static_transition_plan.check_body_raw_owner(
                 body_raw_owner, emission_owner, context.raw_defining_unit, Some(context.raw_defining_unit))?;
-            let ambient = AmbientBodyAuthority::bind_body(compiler, emission_owner, context.raw_defining_unit, body_raw_owner);
+            let ambient = AmbientBodyAuthority::bind_body(compiler, emission_owner, context.raw_defining_unit, body_raw_owner)?;
+            // CAPACITY step 7b: the header's instance (from the enclosing
+            // specialization and the raw owner) and the bound body instance
+            // (from the emission owner and the defining unit) are derived
+            // independently; they must name one instance.
+            if compiler.body_instance != Some(effective) {
+                ambient.release(compiler);
+                return Err(super::backend(super::BackendFailure::PlannerInvariant(
+                    "CAPACITY 7b: body instance disagrees with its header instance".to_string())));
+            }
             // `D8o` — a generated CONTEXT body, whose owner is a Specialization
             // and whose kind is not.
             #[cfg(test)]
@@ -9156,7 +9165,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                     causal_owner,
                     fusion.producer_unit,
                     producer_body_raw_owner,
-                );
+                )?;
                 // `RT-LEXICAL-R3-FUSION-EMITTER` `D1` — arm the interior switch
                 // for the extent of THIS region's body, and no longer.
                 //
@@ -12003,7 +12012,7 @@ fn define_transfer_helper_bodies<M: Module>(
         compiler.open_aggregate_events(id)?;
         // CAPACITY step 7, item 3: a helper runs under its requesting body's
         // authority, recorded when the helper was requested.
-        let ambient = AmbientBodyAuthority::bind_body(compiler, helper.owner, helper.unit, helper.body_raw_owner);
+        let ambient = AmbientBodyAuthority::bind_body(compiler, helper.owner, helper.unit, helper.body_raw_owner)?;
         let mut func_ctx = FunctionBuilderContext::new();
         let emitted = {
             let mut builder = FunctionBuilder::new(&mut func, &mut func_ctx);
@@ -12170,10 +12179,10 @@ fn define_unit_body<M: Module>(
     // The edges of the same instance `unit_abi_header` takes this unit's ABI
     // from, so header and edges cannot drift (Architect evt_5bkh2a1n6yjxp).
     // Raw for every unit lowered as itself.
-    let instance = compiler
+    let effective = compiler
         .static_transition_plan
-        .effective_instance(emission_owner, unit.function)?
-        .function();
+        .effective_instance(emission_owner, unit.function)?;
+    let instance = effective.function();
     let declared_calls = call_edges.declare_in_func(instance, module, &mut func)?;
     // `D3` — this ordinary Function declares its OWN `FuncRef` for every causal
     // token it owns, keyed by the four-field identity. Minted here, into this
@@ -12221,7 +12230,15 @@ fn define_unit_body<M: Module>(
         emission_owner,
         unit.defining_unit,
         body_raw_owner,
-    );
+    )?;
+    // CAPACITY step 7b: the header instance (from the unit's own emission
+    // owner and function) against the bound body instance (from the owner and
+    // the planner-stamped defining unit).
+    if compiler.body_instance != Some(effective) {
+        ambient.release(compiler);
+        return Err(super::backend(super::BackendFailure::PlannerInvariant(
+            "CAPACITY 7b: body instance disagrees with its header instance".to_string())));
+    }
     #[cfg(test)]
     crate::cranelift_backend::lowering::record_d8o_body_key(
         compiler.defining_function_id,

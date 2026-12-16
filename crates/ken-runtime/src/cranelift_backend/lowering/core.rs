@@ -2010,6 +2010,7 @@ pub(super) struct CheckedFrameBranchScope {
 pub(super) struct AmbientBodyAuthority {
     enclosing_owner: Option<ContinuationEmissionOwner>,
     enclosing_unit: Option<DefiningUnit>,
+    enclosing_instance: Option<EffectiveInstance>,
     enclosing_physical: Option<PhysicalOwner>,
     enclosing_body_raw_owner: Option<SourceBodyOwner>,
     physical_body: bool,
@@ -2028,16 +2029,22 @@ impl AmbientBodyAuthority {
         owner: ContinuationEmissionOwner,
         unit: DefiningUnit,
         body_raw_owner: SourceBodyOwner,
-    ) -> Self {
+    ) -> Result<Self, CraneliftBackendError> {
+        // CAPACITY step 7b: the emitted instance, computed before anything is
+        // installed so a refusal leaves the enclosing scope untouched. Its only
+        // construction: the planner's instance of `unit` under `owner`.
+        let instance = compiler.static_transition_plan.effective_instance(owner, unit.function())?;
         let scope = Self {
             enclosing_owner: compiler.defining_emission_owner,
             enclosing_unit: compiler.defining_unit,
+            enclosing_instance: compiler.body_instance,
             enclosing_physical: compiler.emitting_function_owner,
             enclosing_body_raw_owner: compiler.body_raw_owner,
             physical_body: false,
         };
         compiler.defining_emission_owner = Some(owner);
         compiler.defining_unit = Some(unit);
+        compiler.body_instance = Some(instance);
         compiler.body_raw_owner = Some(body_raw_owner);
         // `D8o` — the observation, taken AFTER installation and read back out of
         // the LIVE fields, under the Function currently being defined.
@@ -2061,7 +2068,7 @@ impl AmbientBodyAuthority {
             scope.enclosing_owner,
             scope.enclosing_unit.map(DefiningUnit::function),
         );
-        scope
+        Ok(scope)
     }
 
     /// A new Function body is the only boundary that installs physical
@@ -2077,12 +2084,12 @@ impl AmbientBodyAuthority {
         owner: ContinuationEmissionOwner,
         unit: DefiningUnit,
         body_raw_owner: SourceBodyOwner,
-    ) -> Self {
-        let mut scope = Self::bind(compiler, owner, unit, body_raw_owner);
+    ) -> Result<Self, CraneliftBackendError> {
+        let mut scope = Self::bind(compiler, owner, unit, body_raw_owner)?;
         scope.physical_body = true;
         // Step 7b: the sole `PhysicalOwner` construction site.
         compiler.emitting_function_owner = Some(PhysicalOwner::placed(owner));
-        scope
+        Ok(scope)
     }
 
     /// Release it, restoring the enclosing scope's facts.
@@ -2096,6 +2103,7 @@ impl AmbientBodyAuthority {
         }
         compiler.defining_emission_owner = self.enclosing_owner;
         compiler.defining_unit = self.enclosing_unit;
+        compiler.body_instance = self.enclosing_instance;
         compiler.body_raw_owner = self.enclosing_body_raw_owner;
         if self.physical_body {
             compiler.emitting_function_owner = self.enclosing_physical;
@@ -3329,6 +3337,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         continuation_candidates: None,
         checked_call_ledger: None,
         defining_unit: None,
+        body_instance: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
         body_raw_owner: None,
@@ -6138,7 +6147,7 @@ impl<'a> Lowering<'a> {
                             self.static_transition_plan.source_body_owner(eliminator.static_origin)?;
                         self.static_transition_plan
                             .check_body_raw_owner(body_raw_owner, owner, consumer_owner, None)?;
-                        Some(AmbientBodyAuthority::bind(self, owner, consumer_owner, body_raw_owner))
+                        Some(AmbientBodyAuthority::bind(self, owner, consumer_owner, body_raw_owner)?)
                     }
                     None => None,
                 };
@@ -9828,7 +9837,7 @@ impl<'a> Lowering<'a> {
             Some(operands.consumer_owner),
         )?;
         let ambient =
-            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner);
+            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner)?;
         #[cfg(test)]
         let post_field_direct_call_scope = D2fPostFieldDirectCallScope::enter();
         let lowered = super::units::lower_continuation_selected_case_body(
@@ -13238,7 +13247,7 @@ impl<'a> Lowering<'a> {
             Some(operands.consumer_owner),
         )?;
         let ambient =
-            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner);
+            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner)?;
         let lowered = super::units::lower_continuation_selected_case_body(
             self,
             builder,
@@ -13392,7 +13401,7 @@ impl<'a> Lowering<'a> {
             Some(operands.consumer_owner),
         )?;
         let ambient =
-            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner);
+            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner)?;
         let lowered = super::units::lower_continuation_selected_case_body(
             self,
             builder,
@@ -14670,8 +14679,8 @@ impl<'a> Lowering<'a> {
         captures: &[RuntimeExpr],
         env: &[LoweringEnvironmentBinding],
     ) -> Result<SplicedClosureCaptures, CraneliftBackendError> {
-        let capturing_worker = match self.defining_unit {
-            Some(unit) => self.static_transition_plan.constructs_capturing_worker(unit.function(), static_origin)?,
+        let capturing_worker = match self.body_instance {
+            Some(instance) => self.static_transition_plan.constructs_capturing_worker(instance, static_origin)?,
             None => false,
         };
         let mut operands = Vec::with_capacity(captures.len());
@@ -14727,8 +14736,8 @@ impl<'a> Lowering<'a> {
         closure_origin: StaticOriginId,
         spliced: &SplicedClosureCaptures,
     ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
-        let worker = match self.defining_unit {
-            Some(unit) => self.static_transition_plan.capturing_worker_of(unit.function(), closure_origin)?,
+        let worker = match self.body_instance {
+            Some(instance) => self.static_transition_plan.capturing_worker_of(instance, closure_origin)?,
             None => None,
         };
         if worker.is_some() != spliced.has_static_slot {
