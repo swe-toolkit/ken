@@ -129,12 +129,29 @@ enum GraftedSpineNodeKind {
 pub(in crate::cranelift_backend) struct PendingGraftedSpineCall {
     inst: Inst,
     source: Option<StaticOriginId>,
+    kind: GraftedSpineEntryKind,
 }
 
 impl PendingGraftedSpineCall {
-    pub(in crate::cranelift_backend) fn new(inst: Inst, source: Option<StaticOriginId>) -> Self {
-        Self { inst, source }
+    pub(in crate::cranelift_backend) fn new(
+        inst: Inst,
+        source: Option<StaticOriginId>,
+        kind: GraftedSpineEntryKind,
+    ) -> Self {
+        Self { inst, source, kind }
     }
+}
+
+/// How an attributed call enters its target. Recorded by the emitting seat,
+/// never inferred from the graph (CAPACITY, Architect PX8-F exit ruling).
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::cranelift_backend) enum GraftedSpineEntryKind {
+    /// The caller consumes no value from the callee. A seed must not leave a
+    /// finite well-nested path unconsumed.
+    Dispatch,
+    /// The caller consumes the callee's success return as a value (the
+    /// checked-IH transport). That return is the delivery.
+    ValueReturning,
 }
 
 /// One planner-derived validation row (CAPACITY step 7, Architect stop-A
@@ -243,6 +260,7 @@ struct IntraFunctionEdge {
 struct GraftedSpineCall {
     caller: GraftedSpineFunctionScope,
     source: Option<StaticOriginId>,
+    kind: GraftedSpineEntryKind,
     call: GraftedSpineLocalNodeId,
     return_site: GraftedSpineLocalNodeId,
     target: GraftedSpineFunctionScope,
@@ -303,6 +321,7 @@ pub(in crate::cranelift_backend) enum GraftedSpineTypedEdge {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::cranelift_backend) struct GraftedSpineSeedEdge {
     pub(in crate::cranelift_backend) source: StaticOriginId,
+    pub(in crate::cranelift_backend) kind: GraftedSpineEntryKind,
     pub(in crate::cranelift_backend) call: GraftedSpineNode,
     pub(in crate::cranelift_backend) target: GraftedSpineFunctionScope,
 }
@@ -618,6 +637,7 @@ impl GraftedSpineControlGraphBuilder {
                     calls.push(GraftedSpineCall {
                         caller: scope,
                         source: pending.source,
+                        kind: pending.kind,
                         call,
                         return_site,
                         target,
@@ -1021,6 +1041,21 @@ impl GraftedSpineControlGraph {
         let member = row.member();
         let expected_source = row.expected_source();
         self.validate()?;
+        // CAPACITY (Architect PX8-F ruling): an owner entered by a call with
+        // no source cannot be validated at all, so that blind case refuses on
+        // its own text before seed selection.
+        if let GraftedSpineValidationRow::Specialized { owner, .. } = row {
+            let unattributed = self.functions.values().any(|function| {
+                function.calls.iter().any(|call| {
+                    call.target == GraftedSpineFunctionScope::Response(owner) && call.source.is_none()
+                })
+            });
+            if unattributed {
+                return Err(graph_error(format!(
+                    "response owner {owner:?} is entered by a call with no grafted-spine source"
+                )));
+            }
+        }
         let seeds = self
             .functions
             .values()
@@ -1028,6 +1063,7 @@ impl GraftedSpineControlGraph {
                 function.calls.iter().filter_map(|call| {
                     (call.source == Some(expected_source)).then_some(GraftedSpineSeedEdge {
                         source: expected_source,
+                        kind: call.kind,
                         call: function.node(call.call),
                         target: call.target,
                     })
@@ -1088,12 +1124,25 @@ impl GraftedSpineControlGraph {
         let (state, summaries) = self.reachability()?;
         let mut reached_singletons = BTreeSet::new();
         for seed in &seeds {
-            let reached = &state[&seed.call];
-            if reached.can_exit {
-                return Err(graph_error(format!(
-                    "member {member:?} can leave a finite well-nested source path unconsumed"
-                )));
-            }
+            let reached = match seed.kind {
+                GraftedSpineEntryKind::Dispatch => {
+                    let reached = &state[&seed.call];
+                    if reached.can_exit {
+                        return Err(graph_error(format!(
+                            "member {member:?} can leave a finite well-nested source path unconsumed"
+                        )));
+                    }
+                    reached
+                }
+                // The caller consumes the callee's success return as the
+                // delivered value: judge the callee entry, and do not
+                // attribute the caller's continuation after the return site
+                // to this seed.
+                GraftedSpineEntryKind::ValueReturning => {
+                    let callee = &self.functions[&seed.target];
+                    &state[&callee.node(callee.entry)]
+                }
+            };
             let mut only = reached.terminals.iter();
             match (only.next(), only.next()) {
                 (Some(node), None) if member_nodes.contains(node) => {
@@ -1219,6 +1268,7 @@ mod tests {
         caller_fn.calls.push(GraftedSpineCall {
             caller,
             source: Some(origin(328)),
+            kind: GraftedSpineEntryKind::Dispatch,
             call: GraftedSpineLocalNodeId(1),
             return_site: GraftedSpineLocalNodeId(2),
             target: callee,
@@ -1273,6 +1323,7 @@ mod tests {
         caller_fn.calls.push(GraftedSpineCall {
             caller,
             source: Some(origin(328)),
+            kind: GraftedSpineEntryKind::Dispatch,
             call: GraftedSpineLocalNodeId(1),
             return_site: GraftedSpineLocalNodeId(2),
             target: middle,
@@ -1297,6 +1348,7 @@ mod tests {
         middle_fn.calls.push(GraftedSpineCall {
             caller: middle,
             source: None,
+            kind: GraftedSpineEntryKind::Dispatch,
             call: GraftedSpineLocalNodeId(1),
             return_site: GraftedSpineLocalNodeId(2),
             target: leaf,
@@ -1356,6 +1408,7 @@ mod tests {
         alternate.calls.push(GraftedSpineCall {
             caller,
             source: Some(origin(328)),
+            kind: GraftedSpineEntryKind::Dispatch,
             call: GraftedSpineLocalNodeId(1),
             return_site: GraftedSpineLocalNodeId(2),
             target: scope(1),
@@ -1507,6 +1560,7 @@ mod tests {
             caller_fn.calls.push(GraftedSpineCall {
                 caller,
                 source: Some(origin(77)),
+                kind: GraftedSpineEntryKind::Dispatch,
                 call: GraftedSpineLocalNodeId(call),
                 return_site: GraftedSpineLocalNodeId(call + 1),
                 target: callee,
@@ -1544,6 +1598,112 @@ mod tests {
         assert!(error.to_string().contains("no independently observed terminal"), "{error}");
         let error = graph.query(specialized(4, 793, 77)).unwrap_err();
         assert!(error.to_string().contains("0 independently observed terminals instead of one"), "{error}");
+    }
+
+    /// A caller whose one call into `response(1)` has `kind`, and a callee
+    /// that both reaches its one member terminal and can return successfully.
+    fn exiting_callee_graph(kind: GraftedSpineEntryKind) -> GraftedSpineControlGraph {
+        let caller = scope(0);
+        let callee = response(1);
+        let mut caller_fn = function(
+            caller,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::CallerLocalCall),
+                (2, GraftedSpineNodeKind::CallReturn { call: GraftedSpineLocalNodeId(1) }),
+                (3, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (2, 3)],
+            0,
+            3,
+        );
+        caller_fn.calls.push(GraftedSpineCall {
+            caller,
+            source: Some(origin(328)),
+            kind,
+            call: GraftedSpineLocalNodeId(1),
+            return_site: GraftedSpineLocalNodeId(2),
+            target: callee,
+        });
+        let mut callee_fn = function(
+            callee,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::Body),
+                (2, GraftedSpineNodeKind::TerminalDispatch),
+                (3, GraftedSpineNodeKind::Body),
+                (4, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (1, 2), (1, 3), (3, 4)],
+            0,
+            4,
+        );
+        callee_fn.terminals.push(GraftedSpineTerminal {
+            member: origin(1092),
+            body: origin(1076),
+            scope: callee,
+            node: node(callee, 2),
+            control_word: None,
+        });
+        GraftedSpineControlGraph {
+            functions: BTreeMap::from([(caller, caller_fn), (callee, callee_fn)]),
+        }
+    }
+
+    // Durable invariant (Architect PX8-F exit ruling, O1). MEASURED: the
+    // verdict of one specialized row on two synthetic graphs that differ only
+    // in the recorded entry kind of the seed call; the callee can return
+    // successfully and reaches its one member terminal. CLAIMED: a
+    // value-returning seed is judged at the callee entry, so the callee's
+    // success return is its delivery and the caller's continuation after the
+    // return is not charged to it; a dispatch seed keeps the no-exit law. THE
+    // GAP: synthetic graph; which seat records which kind is measured by the
+    // PX8-F row and its P3 mutation.
+    #[test]
+    fn value_returning_seed_is_judged_at_the_callee_entry() {
+        let row = specialized(1, 1092, 328);
+        let query = exiting_callee_graph(GraftedSpineEntryKind::ValueReturning)
+            .query(row)
+            .unwrap();
+        assert_eq!(query.terminal, node(response(1), 2));
+        assert_eq!(query.seeds.len(), 1);
+        let error = exiting_callee_graph(GraftedSpineEntryKind::Dispatch)
+            .query(row)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("can leave a finite well-nested source path unconsumed"),
+            "{error}"
+        );
+    }
+
+    // Durable invariant (Architect PX8-F ruling, step 3). MEASURED: the
+    // verdict of a specialized row on one synthetic graph whose only entry into
+    // its response owner is tagged, then untagged. CLAIMED: an owner entered by
+    // a call with no source refuses on its own text before seed selection,
+    // where a lost attribution would otherwise read as "no actual seed edge";
+    // the refusal names the row's own owner only. THE GAP: synthetic graph; the
+    // lowering-side attribution is measured by the PX8-F row and its mutations.
+    #[test]
+    fn owner_entered_by_an_unattributed_call_refuses_before_seed_selection() {
+        let mut graph = two_path_graph_at(response(1));
+        graph.query(specialized(1, 1092, 328)).unwrap();
+        for function in graph.functions.values_mut() {
+            for call in &mut function.calls {
+                call.source = None;
+            }
+        }
+        let error = graph.query(specialized(1, 1092, 328)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("is entered by a call with no grafted-spine source"),
+            "{error}"
+        );
+        let error = graph.query(specialized(2, 1092, 328)).unwrap_err();
+        assert!(!error.to_string().contains("no grafted-spine source"), "{error}");
+        assert!(error.to_string().contains("no actual seed edge"), "{error}");
     }
 
     #[test]

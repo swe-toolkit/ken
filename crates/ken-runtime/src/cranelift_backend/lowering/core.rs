@@ -10129,27 +10129,39 @@ impl<'a> Lowering<'a> {
                     "the authorized transport's source endpoint is not the causal continuation target selected at this crossing",
                 ));
             }
+            // CAPACITY (Architect PX8-F rulings): attributed to the construct
+            // its source call identity names, like every response-owner entry,
+            // and recorded as value-returning: this seat consumes the callee's
+            // success return as the crossing's result.
+            let source = transport.source_call_identity().producer_construct_origin();
             return self
-                .call_checked_ih_environment_transport(builder, &transport, fields, producer_env)
+                .with_grafted_spine_call_attribution(source, GraftedSpineEntryKind::ValueReturning, |this| {
+                    this.call_checked_ih_environment_transport(
+                        builder,
+                        &transport,
+                        fields,
+                        producer_env,
+                    )
+                })
                 .map(Some);
         }
         // `D1`/`D2` — settlement is NOT here. It sits inside
         // `claim_and_call_resolved_continuation`, which both direct consumption
         // seats funnel through. See the note there.
-        // CAPACITY step 7 (Architect A ruling): the selected token call is
-        // the call that enters a response owner's dispatching Function, so it
-        // carries the construct occurrence this lowering holds. The
-        // detached-result seat has no construct occurrence and stays untagged.
-        let claimed = self.with_grafted_spine_call_source(producer_construct_origin, |this| {
-            this.claim_and_call_resolved_continuation(
-                builder,
-                &identity,
-                fields,
-                recursive_position,
-                producer_env,
-                eliminators,
-            )
-        })?;
+        // CAPACITY (Architect PX8-F ruling): every call that enters a
+        // response owner is attributed to the construct its call identity
+        // names, keyed on the identity and never on the emitting seat. The
+        // tag is installed once per path: by `claim_and_call_resolved_continuation`
+        // for this seat and the detached-result seat, and around the
+        // checked-IH transport call above.
+        let claimed = self.claim_and_call_resolved_continuation(
+            builder,
+            &identity,
+            fields,
+            recursive_position,
+            producer_env,
+            eliminators,
+        )?;
         Ok(Some(ClaimedContinuationResult {
             identity,
             recursive_position: position,
@@ -11992,6 +12004,28 @@ impl<'a> Lowering<'a> {
     /// mutation-driven early one, is what the wrapper buys over a per-return
     /// call.
     fn claim_and_call_resolved_continuation(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        identity: &ContinuationCallIdentity,
+        fields: &[LoweringOperand],
+        recursive_position: usize,
+        producer_env: &[LoweringEnvironmentBinding],
+        eliminators: &[EliminatorFrame<'_>],
+    ) -> Result<RoutedAnswer, CraneliftBackendError> {
+        // CAPACITY (Architect, PX8-F ruling): every call that enters a response
+        // owner is attributed to the construct its identity names. Keyed on the
+        // identity, never on which seat emitted it.
+        let source = identity.producer_construct_origin();
+        self.with_grafted_spine_call_source(source, |this| {
+            this.claim_and_call_resolved_continuation_untagged(
+                builder, identity, fields, recursive_position, producer_env, eliminators,
+            )
+        })
+    }
+
+    /// The body of `claim_and_call_resolved_continuation`, which installs the
+    /// grafted-spine call source around it.
+    fn claim_and_call_resolved_continuation_untagged(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         identity: &ContinuationCallIdentity,

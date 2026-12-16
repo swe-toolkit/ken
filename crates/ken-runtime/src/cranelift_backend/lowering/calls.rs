@@ -2352,9 +2352,20 @@ impl<'a> Lowering<'a> {
             source: StaticOriginId,
             operation: impl FnOnce(&mut Self) -> Result<T, CraneliftBackendError>,
         ) -> Result<T, CraneliftBackendError> {
-            let prior = self.function_local.grafted_spine_call_source.replace(source);
+            self.with_grafted_spine_call_attribution(source, GraftedSpineEntryKind::Dispatch, operation)
+        }
+
+        pub(super) fn with_grafted_spine_call_attribution<T>(
+            &mut self,
+            source: StaticOriginId,
+            kind: GraftedSpineEntryKind,
+            operation: impl FnOnce(&mut Self) -> Result<T, CraneliftBackendError>,
+        ) -> Result<T, CraneliftBackendError> {
+            let prior_source = self.function_local.grafted_spine_call_source.replace(source);
+            let prior_kind = std::mem::replace(&mut self.function_local.grafted_spine_call_kind, kind);
             let result = operation(self);
-            self.function_local.grafted_spine_call_source = prior;
+            self.function_local.grafted_spine_call_source = prior_source;
+            self.function_local.grafted_spine_call_kind = prior_kind;
             result
         }
 
@@ -2970,6 +2981,7 @@ impl<'a> Lowering<'a> {
                 PendingGraftedSpineCall::new(
                     call,
                     self.function_local.grafted_spine_call_source,
+                    self.function_local.grafted_spine_call_kind,
                 ),
             );
             let [unit_status] = builder.inst_results(call) else {
