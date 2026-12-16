@@ -399,6 +399,13 @@ after the step-4 population measurement. Entry 1 is independent.
     defining unit (P40/P37). The StaticWorker binding, the ABI header and
     the call edges of the same body were built from the effective instance
     (CA13/CA102). Keyed on instance identity.
+13. The handler-owned response consumer (core.rs:6960,
+    StaticResponseDeferred) accepts K only as
+    Specialized(Lowered::Closure { worker: None, .. }); once the
+    instance-keyed splice runs, a K that captures a static closure argument
+    lowers with worker: Some(..) (core.rs:19228 returns the splice's
+    worker). Keyed on worker presence, that is, whether the K's capture run
+    was spliced.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
@@ -417,6 +424,11 @@ Entry 12 shares the predicate of entries 7 to 11 (`evt_2xsb513qyqftt`): 7b
 typed three roles but left the emitted instance uncarried, so an
 instance-role reader falls back to the raw defining unit. Carrying the
 instance and typing its queries closes it.
+Entry 13 (`evt_1ddb6p5b09kyx`): its predicate question is due at entry 15.
+Provisionally a consumer that assumes "closure code = its own body's unit",
+a different kind from 7 to 12. P8 (the K variant and worker at :6960, plus
+a census of every `Lowered::Closure` consumer) decides it before the fix
+is ruled.
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
