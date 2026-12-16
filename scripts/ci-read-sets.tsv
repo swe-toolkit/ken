@@ -880,6 +880,8 @@ crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborat
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::px9_file_error_to_system
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::px9_revoked_unification
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::px9_system_error_classification
+crates/ken-elaborator/tests/lang_instance_head_index_sort.rs	catalog/packages/	ken-elaborator::lang_instance_head_index_sort
+crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::lang_instance_head_index_sort
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::structural_deceq_acceptance
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::sub1_bytes_structural_view
 crates/ken-elaborator/tests/support/catalog_private/cat_bool_pub_export.rs	catalog/packages/	ken-elaborator

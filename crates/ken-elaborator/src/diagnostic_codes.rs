@@ -79,6 +79,7 @@ ken_diagnostic::define_error_codes! {
     Self::MatrixResultDiscovered { .. } => ("E0045", "elab.matrix_result_discovered"),
     Self::ReachabilityError { .. } => ("E0046", "elab.reachability_error"),
     Self::OrphanInstance { .. } => ("E0047", "elab.orphan_instance"),
+    Self::InstanceHeadSortMismatch { .. } => ("E0091", "elab.instance_head_sort_mismatch"),
     Self::OverlappingInstances { .. } => ("E0048", "elab.overlapping_instances"),
     Self::UnadmittedInstance { .. } => ("E0049", "elab.unadmitted_instance"),
     Self::AmbiguousInstance { .. } => ("E0050", "elab.ambiguous_instance"),
