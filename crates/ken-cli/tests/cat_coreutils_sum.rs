@@ -182,6 +182,14 @@ fn bsd_restarted_per_chunk(bytes: &[u8], chunk: usize) -> u32 {
     bytes.chunks(chunk).fold(0, |_, part| bsd_from(0, part))
 }
 
+/// The value a client prints if it restarts the System V total at zero for
+/// every `chunk` octets.
+fn sysv_restarted_per_chunk(bytes: &[u8], chunk: usize) -> u32 {
+    bytes
+        .chunks(chunk)
+        .fold(0, |_, part| sysv_finish(sysv_total(0, part)))
+}
+
 /// `seq 1 20000`: the decimal integers from 1 to 20000, one per line.
 fn seq_file() -> Vec<u8> {
     (1..=20000)
@@ -219,11 +227,12 @@ fn assert_sums(files: &[(&str, &[u8])], args: &[&str], cap: Option<usize>, expec
 /// MEASURED: stdout bytes and exit code for each small file alone and for
 /// all four in one invocation, under each algorithm; the 108894-octet file is
 /// longer than one read of the tool, and the oracle shows that restarting the
-/// BSD state per read would print a different line for it. CLAIMED: the
-/// output is GNU's, byte for byte. THE GAP: the boundaries fall where the
-/// host's reads end; the next test moves them. Finishing the System V total
-/// after every read instead of once is not separated by any row: below a
-/// total of 2^32, which takes 16843010 octets, it prints the same line.
+/// BSD state or the System V total per read would print a different line for
+/// it. CLAIMED: the output is GNU's, byte for byte. THE GAP: the boundaries
+/// fall where the host's reads end; the next test moves them. Finishing the
+/// System V total after every read instead of once is not separated by any
+/// row: below a total of 2^32, which takes 16843010 octets, it prints the
+/// same line.
 #[test]
 fn named_inputs_print_gnu_sum_lines() {
     let q = vec![b'q'; 1025];
@@ -233,6 +242,11 @@ fn named_inputs_print_gnu_sum_lines() {
         bsd_from(0, &seq),
         bsd_restarted_per_chunk(&seq, TOOL_CHUNK),
         "the fixture must separate a carried state from a restarted one"
+    );
+    assert_ne!(
+        sysv_finish(sysv_total(0, &seq)),
+        sysv_restarted_per_chunk(&seq, TOOL_CHUNK),
+        "the fixture must separate a carried total from a restarted one"
     );
     let named: [(&str, &[u8], &str, &str); 4] = [
         ("a.txt", b"abc\n", "08288     1 a.txt\n", "304 1 a.txt\n"),
@@ -266,8 +280,8 @@ fn named_inputs_print_gnu_sum_lines() {
 /// AC-1, the short-read row. Promise class: durable invariant. The line
 /// equals the oracle's line for the whole file when every read returns at
 /// most 61 octets. MEASURED: stdout bytes under both algorithms against the
-/// whole-file oracle, with each fixture shown to separate it from a BSD
-/// restart per read. CLAIMED: the state is carried across reads, so the read
+/// whole-file oracle, with each fixture shown to separate it from a BSD or
+/// System V restart per read. CLAIMED: the state is carried across reads, so the read
 /// size never changes the result. THE GAP: one read size other than the
 /// tool's own.
 #[test]
@@ -277,6 +291,10 @@ fn the_state_carries_across_short_reads() {
     for bytes in [&q, &long] {
         assert!(bytes.len() > SHORT);
         assert_ne!(bsd_from(0, bytes), bsd_restarted_per_chunk(bytes, SHORT));
+        assert_ne!(
+            sysv_finish(sysv_total(0, bytes)),
+            sysv_restarted_per_chunk(bytes, SHORT)
+        );
     }
     let files: [(&str, &[u8]); 2] = [("q.bin", &q), ("long", &long)];
     assert_sums(
