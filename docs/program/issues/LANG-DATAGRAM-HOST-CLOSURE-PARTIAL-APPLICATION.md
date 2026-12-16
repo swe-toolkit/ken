@@ -1,7 +1,7 @@
 ---
 id: LANG-DATAGRAM-HOST-CLOSURE-PARTIAL-APPLICATION
 title: "Past the List.Cons census, datagram_probe native-build refuses host_answer_member_not_performed at idle_server: idle_events requires a host-lowered closure at formal parameter 5, and the argument is the partial application idle_server more server, not a lambda. Lower the lawful shape or name the source repair"
-status: ready
+status: active
 owner: language
 size: M
 tier: T1
@@ -64,15 +64,34 @@ Use at most two bounded runs with log-only markers, restored byte for
 byte. AC-0 may run read-only on the exact CENSUS AC-1 tip before that WP
 lands.
 
+## AC-0 result and ruling
+
+AC-0 (`evt_39sta8ac6k4nf`, on `bc37ee039`) found three source sites of this
+shape in `datagram_probe`, not one: `idle_server` :879 (arity 2),
+`active_stream` :653 (arity 2) and `await_exchange` :1504 (arity 1). Each
+is a recursive member short by exactly the required arity. The other three
+exit programs have none. The Architect ruled a lowering repair
+(`evt_7kegeefr70tzs`): certify a partial application whose head is a
+recursive declaration call and whose eta seed count equals the formal's
+required arity. No edit to `datagram_probe.ken`. A partial application of
+a direct declaration call, and every other non-Lambda form, stays refused.
+
 ## AC-1
 
-- **Gets past idle_server.** `datagram_probe` native-build gets past
-  `idle_server` within the 360 s watchdog, and the next boundary is
-  reported.
-- **The refusal still bites.** If the repair is in lowering, a mutation
-  that drops the new arm reproduces the refusal at `idle_server`. A
-  partial application that does not supply the required arity is still
-  refused, and a test proves it.
+- **Gets past all three sites.** `datagram_probe` native-build gets past
+  `idle_server`, `active_stream` and `await_exchange` within the 360 s
+  watchdog, and the next boundary is reported. The source predicts
+  `idle_events [host_computation_argument]` at `server_datagrams` formal 5
+  (:546). Report it; do not fix it here.
+- **The refusal still bites.** Reverting the new non-Lambda certificate to
+  `Ok((body, false))` brings back `host_answer_member_not_performed` at
+  `idle_server`.
+- **The comparison is guarded.** A unit test in `erasure.rs` calls
+  `lower_host_member_argument` on a partial recursive application whose
+  eta count differs from the required arity and asserts it is not
+  certified, in two rows: eta count 0 with arity 1, and eta count 2 with
+  arity 1. Ken source cannot reach this case; the test's promise-class
+  comment says so.
 - **Controls unchanged.** The other three exit programs keep their current
   first native refusal, and every completing native row keeps
   byte-identical output. Every new test file has its
