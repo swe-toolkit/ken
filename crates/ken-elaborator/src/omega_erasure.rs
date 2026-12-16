@@ -189,6 +189,118 @@ fn reascribe_motives(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Ter
     })
 }
 
+// Contract only β-redexes in an already-checked type.
+fn beta_reduce(t: &Term) -> Term {
+    match t {
+        Term::Type(_)
+        | Term::Omega(_)
+        | Term::Var(_)
+        | Term::Const { .. }
+        | Term::IntLit(_)
+        | Term::IndFormer { .. }
+        | Term::Constructor { .. } => t.clone(),
+        Term::Lam(domain, body) | Term::Pi(domain, body) | Term::Sigma(domain, body) => {
+            let domain2 = beta_reduce(domain);
+            let body2 = beta_reduce(body);
+            match t {
+                Term::Lam(..) => Term::lam(domain2, body2),
+                Term::Pi(..) => Term::pi(domain2, body2),
+                _ => Term::sigma(domain2, body2),
+            }
+        }
+        Term::Let { ty, val, body } => {
+            let ty2 = beta_reduce(ty);
+            let val2 = beta_reduce(val);
+            let body2 = beta_reduce(body);
+            Term::Let {
+                ty: Box::new(ty2),
+                val: Box::new(val2),
+                body: Box::new(body2),
+            }
+        }
+        Term::App(function, argument) => {
+            let function = beta_reduce(function);
+            let argument = beta_reduce(argument);
+            match function {
+                Term::Lam(_, body) => beta_reduce(&subst0(&body, &argument)),
+                function => Term::app(function, argument),
+            }
+        }
+        Term::Pair(first, second) => Term::pair(beta_reduce(first), beta_reduce(second)),
+        Term::Proj1(pair) => Term::proj1(beta_reduce(pair)),
+        Term::Proj2(pair) => Term::proj2(beta_reduce(pair)),
+        Term::Ascript(term, ty) => {
+            Term::Ascript(Box::new(beta_reduce(term)), Box::new(beta_reduce(ty)))
+        }
+        Term::Eq(ty, lhs, rhs) => Term::Eq(
+            Box::new(beta_reduce(ty)),
+            Box::new(beta_reduce(lhs)),
+            Box::new(beta_reduce(rhs)),
+        ),
+        Term::Refl(term) => Term::Refl(Box::new(beta_reduce(term))),
+        Term::Cast(ty, lhs, equality, term) => Term::Cast(
+            Box::new(beta_reduce(ty)),
+            Box::new(beta_reduce(lhs)),
+            Box::new(beta_reduce(equality)),
+            Box::new(beta_reduce(term)),
+        ),
+        Term::J(motive, method, equality) => {
+            let motive2 = beta_reduce(motive);
+            Term::J(
+                Box::new(motive2),
+                Box::new(beta_reduce(method)),
+                Box::new(beta_reduce(equality)),
+            )
+        }
+        Term::Quot(ty, relation, equivalence) => Term::Quot(
+            Box::new(beta_reduce(ty)),
+            Box::new(beta_reduce(relation)),
+            Box::new(beta_reduce(equivalence)),
+        ),
+        Term::QuotClass(term) => Term::QuotClass(Box::new(beta_reduce(term))),
+        Term::QuotElim {
+            motive,
+            method,
+            respect,
+            scrut,
+        } => {
+            let motive2 = beta_reduce(motive);
+            Term::QuotElim {
+                motive: Box::new(motive2),
+                method: Box::new(beta_reduce(method)),
+                respect: Box::new(beta_reduce(respect)),
+                scrut: Box::new(beta_reduce(scrut)),
+            }
+        }
+        Term::Trunc(term) => Term::Trunc(Box::new(beta_reduce(term))),
+        Term::TruncProj(term) => Term::TruncProj(Box::new(beta_reduce(term))),
+        Term::Absurd(motive, proof) => Term::Absurd(
+            Box::new(beta_reduce(motive)),
+            Box::new(beta_reduce(proof)),
+        ),
+        Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        } => {
+            let motive2 = beta_reduce(motive);
+            Term::Elim {
+                fam: *fam,
+                level_args: level_args.clone(),
+                params: params.iter().map(beta_reduce).collect(),
+                motive: Box::new(motive2),
+                methods: methods.iter().map(beta_reduce).collect(),
+                indices: indices.iter().map(beta_reduce).collect(),
+                scrut: Box::new(beta_reduce(scrut)),
+            }
+        }
+    }
+}
+
 /// Preorder indices include every term in the canonical checked body, including
 /// type terms and descendants of a maximal erased subterm.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -408,11 +520,15 @@ pub fn is_omega_classified(env: &GlobalEnv, ctx: &Context, ty: &Term) -> Result<
         Err(KernelError::Msg(reason)) if reason.contains("cannot infer an introduction form") => {
             // Eliminator method types are constructed by the kernel as Π
             // telescopes whose codomain can contain an unapplied motive λ.
-            // Kernel checking reduces that codomain at use, whereas raw
-            // inference of the unreduced telescope cannot synthesize λ.
-            // Normalize only this already-checked type, then ask the kernel
-            // for its sort; this preserves its Ω/Type classification.
-            infer_node(env, ctx, &ken_kernel::normalize(env, ctx, ty))?
+            // Rung 1 contracts β-redexes only (no δ/ι/ζ), so the kernel infers
+            // the sort of a term near its checked size. Rung 2, taken on any
+            // rung-1 error, is the previous full normalization. A β-reduct
+            // has a convertible sort, so both rungs give the same Ω/Type
+            // classification; the kernel still decides the sort in both.
+            match infer_node(env, ctx, &beta_reduce(ty)) {
+                Ok(sort) => sort,
+                Err(_) => infer_node(env, ctx, &ken_kernel::normalize(env, ctx, ty))?,
+            }
         }
         Err(error) => return Err(error),
     };
