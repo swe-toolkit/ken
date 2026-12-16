@@ -5237,7 +5237,8 @@ fn validate_supported_match_motive(
             MotiveShape::ConstantType
             | MotiveShape::Convoyed
             | MotiveShape::IndexDependent
-            | MotiveShape::IndexConvoyed,
+            | MotiveShape::IndexConvoyed
+            | MotiveShape::ParameterIrrelevantDependent,
         ) => Ok(true),
         Some(MotiveShape::Dependent) => Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
             symbol: owner.clone(),
@@ -5280,6 +5281,10 @@ enum MotiveShape {
     /// Its branch methods take that proof as an erased binder after the
     /// constructor telescope, like `Convoyed`.
     IndexConvoyed,
+    /// A rigid family spine whose binder-dependent parameters reach only
+    /// Ω-sorted constructor fields (`parameter_irrelevant_dependent_motive_body`).
+    /// Representation is binder-independent, as for `IndexDependent`.
+    ParameterIrrelevantDependent,
     Dependent,
     ProofOnly,
 }
@@ -5378,6 +5383,114 @@ fn index_only_dependent_motive_body(
         }
     }
     Ok(true)
+}
+
+/// A rigid family spine `F p̄ ī` in which some parameter mentions a motive
+/// binder, and every constructor field whose checked type mentions such a
+/// parameter is Ω-sorted. Indices and Ω fields are erased, so the runtime
+/// representation does not depend on the binder. Unreadable data refuses.
+fn parameter_irrelevant_dependent_motive_body(
+    semantic: &CheckedCoreSemanticInputs,
+    body: &[u8],
+    binders: usize,
+) -> Result<bool, String> {
+    let mut cursor = CanonicalCursor::new(body);
+    let mut args = Vec::new();
+    let Some((family, _)) = family_spine_head(&mut cursor, &mut args)? else {
+        return Ok(false);
+    };
+    if cursor.remaining() != 0 {
+        return Ok(false);
+    }
+    let Some(data) = semantic.data_metadata.get(&family) else {
+        return Ok(false);
+    };
+    if args.len() != data.parameter_count + data.index_count {
+        return Ok(false);
+    }
+    let mut dependent_parameters = Vec::new();
+    for (position, parameter) in args[..data.parameter_count].iter().enumerate() {
+        if mentions_motive_binder(parameter, binders)? {
+            dependent_parameters.push(position);
+        }
+    }
+    if dependent_parameters.is_empty() {
+        return Ok(false);
+    }
+    // The declared constructor population, from the family's delivered
+    // declaration bytes: `data.constructors` may be partial or empty.
+    let Some((declared_parameters, constructors)) =
+        delivered_family_constructor_signatures(semantic, &family)?
+    else {
+        return Ok(false);
+    };
+    if declared_parameters != data.parameter_count {
+        return Ok(false);
+    }
+    for (fields, mut ty) in constructors {
+        for depth in 0..data.parameter_count + fields {
+            let mut pi = CanonicalCursor::new(&ty);
+            if pi.read_tag()? != "pi" {
+                return Ok(false);
+            }
+            let domain = capture_canonical_term(&mut pi)?;
+            let codomain = capture_canonical_term(&mut pi)?;
+            if pi.remaining() != 0 {
+                return Ok(false);
+            }
+            if depth >= data.parameter_count {
+                for &position in &dependent_parameters {
+                    if canonical_term_contains_free_var(&domain, depth - 1 - position)?
+                        && delivered_sort_kind(semantic, &domain)? != Some(SortKind::Omega)
+                    {
+                        return Ok(false);
+                    }
+                }
+            }
+            ty = codomain;
+        }
+    }
+    Ok(true)
+}
+
+/// Every declared constructor of `family`, read from its delivered
+/// declaration bytes, with the declared parameter count. Each entry is the
+/// constructor's field count and its checked type (parameter Pis first).
+/// `None` when the family declaration is not delivered.
+fn delivered_family_constructor_signatures(
+    semantic: &CheckedCoreSemanticInputs,
+    family: &StableSymbol,
+) -> Result<Option<(usize, Vec<(usize, Vec<u8>)>)>, String> {
+    let Some(bytes) = semantic.declarations.get(family) else {
+        return Ok(None);
+    };
+    let mut cursor = CanonicalCursor::new(bytes);
+    cursor.expect_tag("inductive")?;
+    if decode_stable_symbol(&mut cursor)? != *family {
+        return Err(format!("family {family} has mismatched declaration bytes"));
+    }
+    decode_level_params(&mut cursor)?;
+    let parameters = capture_canonical_terms(&mut cursor)?.len();
+    skip_terms(&mut cursor)?; // indices
+    skip_level(&mut cursor)?;
+    skip_term(&mut cursor)?; // former type
+    cursor.expect_tag("constructors")?;
+    let mut constructors = Vec::new();
+    for _ in 0..cursor.read_len()? {
+        cursor.expect_tag("constructor")?;
+        decode_stable_symbol(&mut cursor)?;
+        let fields = capture_canonical_terms(&mut cursor)?.len();
+        skip_terms(&mut cursor)?; // target indices
+        constructors.push((fields, capture_canonical_term(&mut cursor)?));
+        cursor.expect_tag("recursive_positions")?;
+        for _ in 0..cursor.read_len()? {
+            cursor.read_u64()?;
+        }
+    }
+    if cursor.remaining() != 0 {
+        return Err("inductive declaration has trailing bytes".into());
+    }
+    Ok(Some((parameters, constructors)))
 }
 
 fn mentions_motive_binder(body: &[u8], binders: usize) -> Result<bool, String> {
@@ -5496,6 +5609,8 @@ fn inspect_non_dependent_motive(
                 MotiveShape::IndexDependent
             } else if index_convoy_telescope(semantic, &body, binders)? {
                 MotiveShape::IndexConvoyed
+            } else if parameter_irrelevant_dependent_motive_body(semantic, &body, binders)? {
+                MotiveShape::ParameterIrrelevantDependent
             } else {
                 MotiveShape::Dependent
             })
