@@ -394,6 +394,13 @@ fn mint_pidfd(pid: libc::pid_t) -> io::Result<OwnedFd> {
     {
         LAST_MINT_PID.with(|last| last.set(Some(pid)));
         if let Some(error) = injected_pidfd_error(PidfdStep::Mint) {
+            // An injected mint failure models a mint that fails late. Let the
+            // child leave its loader so the cleanup kill lands in its own
+            // program (CI-TEST-KILL-AFTER-LOADER). ESRCH takes the no-kill
+            // ReapedAtSpawn arm, and its child need not sleep, so skip it.
+            if error != libc::ESRCH {
+                crate::test_support::wait_until_blocked(pid, crate::test_support::Blocked::Sleep);
+            }
             return Err(io::Error::from_raw_os_error(error));
         }
     }
