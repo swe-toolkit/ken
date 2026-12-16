@@ -253,6 +253,40 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
      N0001 or success (advancing to 13); a nested `bind` instance
      disagreeing with a reader; another instance-role reader in the census.
 
+9. **Step 7d: disposition from all consumers** (Architect
+   `evt_3dq05q9v1gc97`, on the 15th stop and Research `evt_1f89aq2j9a6gj`;
+   a recut in place, not a new node). Start from WIP `d9fde0cf2`. A body's
+   disposition is decided from every consumer first; any consumer outside
+   the defining function keeps it executable.
+   - **D0 first, no code.** For bracket_rows, line_service and supervisor,
+     measure each K body's disposition under the census below, then the
+     first refusal or pass. If falling back to executable hits the
+     permanent raw-closure refusal, stop and report it to the Steward.
+   - **Census.** Replace the consumer reading inside
+     `template_only_worker_bodies` (closure.rs:1676) with one census built
+     only from planning facts that read no disposition: (i) static worker
+     calls from selecting specializations; (ii) carried invocations;
+     (iii) `Declaration` edges; (iv) capturing workers whose body is that
+     body, with every emission that enters them (response and bracket
+     rows whose K names the worker, and emissions that construct it).
+   - **Rule.** A body is template-only only if every census entry is
+     superseded by a generated context bound through the planner method
+     the emission seam calls; otherwise it stays executable.
+   - **Agreement check.** At planning, refuse with a named diagnostic any
+     template-only body with a census consumer that has no context. The
+     core.rs:7151 emission refusal stays as a backstop. The pin must
+     redden on the planning check.
+   - **Keep.** The 7b `response_k_entry` shape; the 7c contexts, the
+     units.rs:7464 retarget and the carried-invocation binding; the D8b
+     withdrawal; the AC-0 capacity guard and its seams.
+   - **Not authorized.** Keying the disposition on the emitted unit rather
+     than the body occurrence. The Architect considers it only if D0 shows
+     defining the worker passes no raw closure child across a unit
+     boundary.
+   - **Stops.** D0 falls back into the raw-closure refusal on any row; the
+     census needs a disposition read; a new first refusal after the
+     agreement check (the 16th stop; Research re-triggers at the 18th).
+
 ## Acceptance
 
 - **AC-1.** u2:99 builds under the limit, and its instructions at the
@@ -321,7 +355,10 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 14 (entry 14 at step-7b WIP d9fde0cf2, Architect
+§1a count 15 (entry 15 at step-7c WIP d9fde0cf2, Architect
+`evt_6yracnpbet98c`, advancing; P10 returned arm (N) on all three rows;
+Research called, Architect ruling held; entries 13-15 share one predicate,
+so the recut is one disposition-versus-consumer agreement check). Count 14 (entry 14 at step-7b WIP d9fde0cf2, Architect
 `evt_3h01gwsr6aakp`, advancing; P9 log-only runs; the 15th advancing
 stop holds for Research before a ruling). Count 13 (entry 13 at WIP
 100db66e8, Architect `evt_1ddb6p5b09kyx`; fixed by the response_k_entry
@@ -414,6 +451,10 @@ after the step-4 population measurement. Entry 1 is independent.
     table of EXECUTABLE non-Declaration capturing workers only; K's worker
     absent on all three rows — keyed on the worker's executability (worker
     body disposition), unmeasured.
+15. response-K consumer in a CA/specialization emission has no
+    generated-context call entry for a template-only body (`units.rs:7464`
+    retarget runs only in the defining function), keyed on the
+    generated-context entry's presence in the consuming emission.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
