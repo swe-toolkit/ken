@@ -25,9 +25,18 @@ pub(crate) enum Blocked {
     ReadStdin,
 }
 
-/// Bound on reaching the named state. The target is a fresh `sleep` or a
-/// worker reaching its first stdin read; both take milliseconds.
-const WAIT_BOUND: Duration = Duration::from_secs(5);
+impl Blocked {
+    /// How long to wait for this state before failing. A sleep target blocks
+    /// within milliseconds of exec. A stdin reader is an own-program worker
+    /// that does real startup work first: 1.30-1.49 s unloaded. Its bound
+    /// matches abi_s5's existing CI wait for the same predicate.
+    fn bound(self) -> Duration {
+        match self {
+            Blocked::Sleep => Duration::from_secs(5),
+            Blocked::ReadStdin => Duration::from_secs(120),
+        }
+    }
+}
 
 fn line_matches(state: Blocked, line: &str) -> bool {
     let mut fields = line.split_whitespace();
@@ -80,7 +89,7 @@ fn observe(pid: libc::pid_t, state: Blocked) -> (bool, String) {
 /// pin: a caller that skips the wait reaches it while the target is still in
 /// the loader, and it fires.
 pub(crate) fn wait_until_blocked(pid: libc::pid_t, state: Blocked) {
-    let deadline = Instant::now() + WAIT_BOUND;
+    let deadline = Instant::now() + state.bound();
     while !observe(pid, state).0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -92,7 +101,8 @@ pub(crate) fn assert_blocked(pid: libc::pid_t, state: Blocked) {
     let (holds, last) = observe(pid, state);
     assert!(
         holds,
-        "pid {pid} not blocked in {state:?} within {WAIT_BOUND:?}; last /proc syscall line: {last:?}"
+        "pid {pid} not blocked in {state:?} within {:?}; last /proc syscall line: {last:?}",
+        state.bound()
     );
 }
 
