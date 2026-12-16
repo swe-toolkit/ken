@@ -2632,8 +2632,9 @@ cuts, joins, and accepted leaves.
 
 The package adds no axioms or primitives. It uses structural cases,
 recursion, and existing equality transport; the length proof computes
-with the same `length` and `mul` definitions used by Base64. Bit wiring
-and admissible shapes come from the settled §73.6 design; worked
-observations were checked against GNU coreutils 9.7 binary output only.
+with `length` from `Data.Collections.List` and `mul` from
+`Data.Numeric.Nat.Arithmetic`. Bit wiring and admissible shapes come
+from the settled §73.6 design; worked observations were checked against
+GNU coreutils 9.7 binary output only.
 
 [spec]: ../../../../spec/50-stdlib/73-protocol-encoding.md#6-base32-over-octets
