@@ -172,6 +172,7 @@ crates/ken-cli/tests/rt_native_dynamic_match_nonscalar_arms.rs	catalog/packages/
 crates/ken-cli/tests/rt_native_erased_omega_call_argument.rs	catalog/packages/	ken-cli::rt_native_erased_omega_call_argument
 crates/ken-cli/tests/rt_native_exitcode_failure_out_of_range.rs	catalog/packages/	ken-cli::rt_native_exitcode_failure_out_of_range
 crates/ken-cli/tests/rt_native_exitcode_nonterminal_unit_result.rs	catalog/packages/	ken-cli::rt_native_exitcode_nonterminal_unit_result
+crates/ken-cli/tests/rt_native_fixed_width_conversion_primitives.rs	catalog/packages/	ken-cli::rt_native_fixed_width_conversion_primitives
 crates/ken-cli/tests/rt_native_fold_opaque_type.rs	catalog/packages/	ken-cli::rt_native_fold_opaque_type
 crates/ken-cli/tests/rt_native_function_capacity.rs	catalog/packages/	ken-cli::rt_native_function_capacity
 crates/ken-cli/tests/rt_native_generated_context_bytes_to_list.rs	catalog/packages/	ken-cli::rt_native_generated_context_bytes_to_list
