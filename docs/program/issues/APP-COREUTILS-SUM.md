@@ -60,7 +60,10 @@ with 1024 for BSD and 512 for System V. All are from `Data.Binary.Sum`.
   not be opened or read (named on standard error, later files still
   summed), 2 for usage, 3 for a failed write.
 - **AC-3.** Mutations, each red on a named row and green on restore:
-  - apply `sysv_finish` after every chunk instead of once;
+  - restart the System V running total at 0 for each chunk, red on a row
+    whose input spans more than one read chunk (amended, Steward
+    `evt_251fmkjesp3p6`: applying `sysv_finish` after every chunk is
+    observationally equivalent below 2^32 total octets, `evt_12cy32c22tn92`);
   - restart the BSD state at 0 for each chunk;
   - count 1024-byte blocks under System V.
 - **AC-4.** Every new test file has its `scripts/ci-read-sets.tsv` row.

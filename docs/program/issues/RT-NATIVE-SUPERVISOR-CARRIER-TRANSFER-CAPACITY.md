@@ -236,6 +236,22 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
      through `child_occurrence` with no root entry; an edge through a root
      with no naming fact (including :6637); a reader refuses at zero
      edges; a new first refusal.
+   - **AC-B instance role** (Architect `evt_2xsb513qyqftt`, on the P7 log
+     `evt_hh7w76etsxj3` at WIP `d54aa593a`; a scope note, not a new node).
+     `Lowering` carries `body_instance: Option<EffectiveInstance>`, installed
+     only by `bind`/`bind_body` from `effective_instance(owner, unit)` and
+     restored on release; the header and edge sites refuse when their
+     instance disagrees with it. `constructs_capturing_worker` and
+     `capturing_worker_of` take an `EffectiveInstance`, and the two splice
+     readers (core.rs:14673, :14730) pass `body_instance`. A census
+     classifies the 13 other `defining_unit` readers in lowering as raw-role
+     or instance-role. Gates: AC-B' (line_service and supervisor past N0003
+     at `value_at`; worker CA12/CA101 found); M-inst (raw key on the two
+     readers brings N0003 back on both rows); plan-ownership parity; the
+     pin at cat_rt_native_closure_argument_plan_ownership.rs:329. Stops:
+     the lookup still returns `None`; a first refusal other than the pinned
+     N0001 or success (advancing to 13); a nested `bind` instance
+     disagreeing with a reader; another instance-role reader in the census.
 
 ## Acceptance
 
@@ -379,10 +395,10 @@ after the step-4 population measurement. Entry 1 is independent.
 11. The bracket lexical K root is entered inline (core.rs:3970, via
     ProducerTrampolineWork::LexicalK) and installs no source-body owner.
     Keyed on: inline entry into another body's retained root.
-12. After the 7b owner-role fixes, line_service and supervisor reach N0003
-    at LoweringEnvironmentBinding::value_at: a StaticWorkerBinding Var in
-    value position, where the pin expects the N0001 closure-capture
-    refusal. Keyed on: binder (pending the P7 log).
+12. The static-capture splice looks up the capturing worker by the raw
+    defining unit (P40/P37). The StaticWorker binding, the ABI header and
+    the call edges of the same body were built from the effective instance
+    (CA13/CA102). Keyed on instance identity.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
@@ -397,6 +413,10 @@ required-argument bind closes it (`evt_2vcj9cka2fdff`).
 Entries 10 and 11 are one defect (`evt_4v72cbmwtwww2`): an inline entry
 into another source body's retained root does not install that body's
 owner. The census-measured `SourceBodyEntry` closes the class.
+Entry 12 shares the predicate of entries 7 to 11 (`evt_2xsb513qyqftt`): 7b
+typed three roles but left the emitted instance uncarried, so an
+instance-role reader falls back to the raw defining unit. Carrying the
+instance and typing its queries closes it.
 
 Predecessor EMISSION-ROOT closed at 1; its line 1 is this WP's wall.
 VALUE-POSITION-BUILD closed at 3.
