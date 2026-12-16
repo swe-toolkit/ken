@@ -2543,3 +2543,113 @@ Section 31 raises Gcd's public attached laws from one to two. Its data
 family, exported constructor and four public functions are unchanged, and
 RationalInterval remains at sixty-nine public theorems and nine public
 functions. No operation or law type from §§1–30 changes.
+
+## 32. Prime factorisation of Nat
+
+`Algorithm.Numeric.Factor` factors one natural number. For `n >= 2`,
+`factors n` is the nondecreasing list of its prime factors, with each
+prime repeated according to its multiplicity. Zero and one both give
+`Nil Nat`. There is no signed-input case or fixed-width limit in this
+pure interface.
+
+### 32.1 Public surface
+
+`Prime` lives in Factor. It uses the existing §30 `Divides` and
+`MkDivides` from `Algorithm.Numeric.Gcd`, with no change to Gcd. A
+`Prime p` witness carries the lower bound `2 <= p` and decides which
+equality holds for any divisor supplied as a `Divides d p` witness. It
+is not a Boolean primality test; the `Or` is from `Core.Logic.Or`.
+
+```ken
+pub data Prime (p : Nat) : Type where {
+  MkPrime :
+    Equal Bool (leq_nat (Suc (Suc Zero)) p) True
+    → ((d : Nat) → Divides d p → Or (Equal Nat d (Suc Zero)) (Equal Nat d p))
+    → Prime p
+}
+
+export MkPrime
+
+pub fn factors (n : Nat) : List Nat
+
+pub fn list_product (xs : List Nat) : Nat =
+  match xs {
+    Nil ↦ Suc Zero;
+    Cons x rest ↦ mul x (list_product rest)
+  }
+```
+
+A trial starts with divisor 2 and a remaining value equal to `n`. For a
+remaining value greater than one, an exact division emits the divisor
+and replaces the remaining value with the quotient, retrying the same
+divisor. A failed trial advances the divisor by one. This retains repeat
+factors and does not skip any smaller divisor of the remaining value.
+
+The package uses private structural fuel. At remaining value `r` and
+candidate divisor `d`, the bound relates `add r (sub r d)` to the
+remaining fuel by `leq_nat`. Exact division by `d >= 2` decreases `r`
+and cannot increase `sub r d`. A failed trial advances only when
+`d < r`, since `r` divides itself; advancing strictly decreases
+`sub r d`. The start budget `Suc (add n n)` is sufficient. Neither the
+fuel nor the private exact-quotient search is part of the public type.
+
+### 32.2 Completion laws
+
+`leq_nat` is from `Core.Classes.LawfulClasses`; `mul` is from
+`Data.Numeric.Nat.Arithmetic`. Use `list_elem` and `is_sorted` from
+`Data.Collections.Derived`.
+
+```ken
+pub theorem factor_product
+      (n : Nat) (positive : Equal Bool (leq_nat (Suc Zero) n) True)
+    : Equal Nat (list_product (factors n)) n
+
+pub fn factor_prime (n : Nat) (p : Nat) (member : list_elem Nat p (factors n)) : Prime p
+
+pub theorem factor_sorted (n : Nat) : is_sorted Nat leq_nat (factors n)
+
+pub theorem factor_zero : Equal (List Nat) (factors Zero) (Nil Nat)
+```
+
+- `factor_product` lets a client recover any positive input by
+  multiplying the output factors, including the empty product for one.
+- `factor_prime` lets a client use any reported factor as a prime, not
+  merely as an integer greater than one. It is a function because
+  `Prime p` lives in `Type`.
+- `factor_sorted` gives the client nondecreasing output, so repeated
+  primes occur together without a client-side sort.
+- `factor_zero` pins the empty output for zero independently of the
+  product law, whose positive-input premise excludes zero. One needs no
+  separate law: a nonempty list of primes has product at least two.
+
+The package must check all four laws without new trusted facts. A
+checked uniqueness law is deferred: the usual argument needs Euclid's
+lemma and supporting Gcd laws outside the public contract. This section
+adds no such laws to Gcd.
+
+### 32.3 Observations and client boundary
+
+GNU coreutils 9.7 `factor` reports the following factors. The table
+omits the input label and colon that the command prints.
+
+| Input | Factors |
+|---|---|
+| `0` | None |
+| `1` | None |
+| `2` | `2` |
+| `12` | `2 2 3` |
+| `97` | `97` |
+| `360` | `2 2 2 3 3 5` |
+
+For 12, `[2, 6]` preserves product and order but fails primality, since
+2 is a divisor of 6 other than 1 or 6. `[3, 2, 2]` preserves product
+and primality but fails order. For zero, `[2]` would satisfy the other
+three laws but is refused by `factor_zero`.
+
+GNU also reports `1000000007` as its own factor. For `18446744073709551615`
+it reports `3 5 17 257 641 65537 6700417`; for `18446744073709551616`
+it reports sixty-four copies of `2`. These are client-level observations,
+not kernel conversion benchmarks. Argument and stdin parsing, line
+formatting, `--exponents`, and diagnostics are client work. In GNU's C
+locale, `-5` and `abc` are refused as not valid positive integers with
+exit status 1; the pure `Nat` interface has no such inputs.
