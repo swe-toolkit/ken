@@ -712,6 +712,7 @@ crates/ken-elaborator/tests/lang_attached_proof_checked_selection.rs	catalog/pac
 crates/ken-elaborator/tests/lang_delete_legacy_i0_enablers.rs	catalog/packages/	ken-elaborator::lang_delete_legacy_i0_enablers
 crates/ken-elaborator/tests/lang_delete_rooted_driver_entries.rs	catalog/packages/	ken-elaborator::lang_delete_rooted_driver_entries
 crates/ken-elaborator/tests/lang_expression_sigma.rs	catalog/packages/	ken-elaborator::lang_expression_sigma
+crates/ken-elaborator/tests/lang_ih_collapsed_sigma_spine.rs	catalog/packages/	ken-elaborator::lang_ih_collapsed_sigma_spine
 crates/ken-elaborator/tests/lang_language_layer_closure.rs	catalog/packages/	ken-elaborator::lang_language_layer_closure
 crates/ken-elaborator/tests/lang_let_hostio_action.rs	catalog/packages/	ken-elaborator::lang_let_hostio_action
 crates/ken-elaborator/tests/lang_match_guards.rs	catalog/packages/	ken-elaborator::lang_match_guards
