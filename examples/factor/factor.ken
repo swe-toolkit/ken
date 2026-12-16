@@ -1,0 +1,208 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Data.Numeric.Nat.Arithmetic (add, mul)
+
+import Algorithm.Numeric.Factor (factors)
+
+-- factor NUMBER... prints `N: P1 P2 ...` for each operand, in order: the
+-- operand's value in decimal, a colon, and each prime factor from `factors`
+-- after a space, in the order `factors` returns them. An operand that is not
+-- a string of decimal digits is named on stderr, the later operands are still
+-- factored, and the exit is 1.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  match input {
+    MkProcessInput argv _ _ ↦
+      match argv {
+        Nil ↦ usage;
+        Cons _ _ ↦
+          match has_option argv {
+            True ↦ usage;
+            False ↦ factor_each False argv
+          }
+      }
+  }
+
+proc usage : HostIO APartial ExitCode visits [Console] =
+  complain (t "usage: factor NUMBER...") (ExitCode.Failure 2)
+
+-- An argument of two or more octets that starts with a dash is an option, and
+-- the tool accepts none. A lone dash is an operand.
+fn has_option (argv : List Bytes) : Bool =
+  match argv {
+    Nil ↦ False;
+    Cons first rest ↦
+      match is_option (bytes_to_list first) {
+        True ↦ True;
+        False ↦ has_option rest
+      }
+  }
+
+fn is_option (raw : List UInt8) : Bool =
+  match raw {
+    Nil ↦ False;
+    Cons dash rest ↦
+      match eq_int (uint8_to_int dash) (45 : Int) {
+        False ↦ False;
+        True ↦
+          match rest {
+            Nil ↦ False;
+            Cons _ _ ↦ True
+          }
+      }
+  }
+
+-- Operands are factored in order. An invalid one is named on stderr, the later
+-- ones are still factored, and the exit is 1.
+proc factor_each
+      (failed : Bool) (operands : List Bytes)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  match operands {
+    Nil ↦
+      host_pure
+        APartial
+        ExitCode
+        (match failed {
+          False ↦ ExitCode.Success;
+          True ↦ ExitCode.Failure 1
+        });
+    Cons operand rest ↦
+      match number (bytes_to_list operand) {
+        None ↦
+          warn
+            (bytes_concat
+              (t "factor: '")
+              (bytes_concat operand (t "' is not a valid positive integer")))
+            (factor_each True rest);
+        Some n ↦ report (line n) (factor_each failed rest)
+      }
+  }
+
+-- The operand's value, when it is one or more decimal digits.
+fn number (raw : List UInt8) : Option Nat =
+  match raw {
+    Nil ↦ None Nat;
+    Cons _ _ ↦ digits Zero raw
+  }
+
+fn digits (acc : Nat) (raw : List UInt8) : Option Nat =
+  match raw {
+    Nil ↦ Some Nat acc;
+    Cons octet rest ↦
+      match digit (sub_int (uint8_to_int octet) (48 : Int)) {
+        None ↦ None Nat;
+        Some d ↦ digits (add (mul ten acc) d) rest
+      }
+  }
+
+-- The digit whose value is `v`, when `v` is 0 to 9.
+fn digit (v : Int) : Option Nat =
+  match leq_int (0 : Int) v {
+    False ↦ None Nat;
+    True ↦
+      match leq_int v (9 : Int) {
+        False ↦ None Nat;
+        True ↦ Some Nat (nat_of v (0 : Int) ten Zero)
+      }
+  }
+
+-- Counts up from Zero until `value` reaches `v`, at most ten steps.
+fn nat_of (v : Int) (value : Int) (fuel : Nat) (acc : Nat) : Nat =
+  match fuel {
+    Zero ↦ acc;
+    Suc rest ↦
+      match eq_int v value {
+        True ↦ acc;
+        False ↦ nat_of v (add_int value (1 : Int)) rest (Suc acc)
+      }
+  }
+
+const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
+
+-- The line for `n`: its value, a colon, and a space before each factor.
+fn line (n : Nat) : Bytes =
+  bytes_concat (decimal n) (bytes_concat (t ":") (bytes_concat (spaced (factors n)) (t "\n")))
+
+fn spaced (ps : List Nat) : Bytes =
+  match ps {
+    Nil ↦ t "";
+    Cons p rest ↦ bytes_concat (t " ") (bytes_concat (decimal p) (spaced rest))
+  }
+
+fn decimal (n : Nat) : Bytes =
+  bytes_encode (list_char_to_string (render_decimal (int_of (0 : Int) n)))
+
+-- The value of `n` as an Int, counted one Suc at a time.
+fn int_of (acc : Int) (n : Nat) : Int =
+  match n {
+    Zero ↦ acc;
+    Suc m ↦ int_of (add_int acc (1 : Int)) m
+  }
+
+-- Writes one line to stdout, then runs `next`; exits with 3 if the write
+-- fails.
+proc report
+      (text : Bytes) (next : HostIO APartial ExitCode)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λwritten.
+      match written {
+        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Ok _ ↦ next
+      })
+
+-- Writes one line to stderr, then runs `next`; exits with 3 if the write
+-- fails.
+proc warn
+      (message : Bytes) (next : HostIO APartial ExitCode)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      match written {
+        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Ok _ ↦ next
+      })
+
+-- Writes one line to stderr and exits with `code`, or with 3 if the write
+-- fails.
+proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+fn t (text : String) : Bytes = bytes_encode text
