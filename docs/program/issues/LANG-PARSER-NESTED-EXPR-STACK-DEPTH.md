@@ -1,7 +1,7 @@
 ---
 id: LANG-PARSER-NESTED-EXPR-STACK-DEPTH
-title: "The expression parser aborts with a native stack overflow at 49 nested parentheses or a 48-deep Cons literal. Make nested expressions parse at the default test-thread stack, or refuse past a stated bound with a structured error"
-status: ready
+title: "The expression parser aborts with a native stack overflow at 49 nested parentheses or a 48-deep Cons literal. Move parenthesis-opened nesting onto a heap stack so it parses at the default test-thread stack, with a structured E0001 past 65536 levels"
+status: active
 owner: language
 size: M
 tier: T1
@@ -12,13 +12,17 @@ github: null
 origin: "Split from LANG-CATALOG-SOURCE-DEPTH-STACK-OVERFLOW AC-0 (Architect disposition evt_5nqtehh0a2r9s item c: the parser site is its own frame, from the Architect's held parser-depth carry). L1b language, operator 2026-11-22 and 2026-11-27. Steward-framed 2026-12-16."
 ---
 
-# Nested expressions parse, never abort
+# Parenthesis-opened nesting parses on a heap stack
 
 ## Objective
 
-A source expression nested well past ordinary depth parses at the default
-test-thread stack. It returns a parse tree or a structured parse error. It
-never aborts the process.
+Every expression form that re-enters the expression parser through an
+opening `(` is parsed on a heap stack. Nested well past ordinary depth, it
+parses at the default test-thread stack, and past 65536 levels it is
+refused with a structured E0001. Records, match, let, if, lambda, types
+and patterns stay recursive here and are carried to
+`LANG-PARSER-ALL-FORMS-HEAP-STACK`. This WP does not claim that the parser
+never aborts.
 
 ## Settled inputs (Architect `evt_5nqtehh0a2r9s` item c)
 
@@ -38,23 +42,29 @@ never aborts the process.
 - **Precedent.** `LANG-ELAB-NATIVE-STACK-DEPTH` closed the class for
   elaborator term walkers. It did not reach the parser.
 
-## Order of work
+## Ruled shape (Architect `evt_66dcdzgfvj8y0`)
 
-1. Choose the repair shape at the named descent: an explicit stack, a
-   shallower descent (for example precedence climbing), or a structured
-   depth bound. If the choice changes the grammar or the accepted language,
-   stop to the Architect before coding.
-2. Implement it and add the AC rows.
+Shape A: the cross-level re-entry `parse_atom_expr_base` -> `parse_expr`
+moves onto a heap stack for the seven parenthesis-opened forms the ruling
+lists. The dependent-binder lookahead keeps its tree. The bound is 65536
+levels, E0001, with a message naming the bound. The six landed
+worker-overflow rows change source from nested `Suc` to nested record, as
+the ruling sets out.
 
 ## Acceptance
 
-- **AC-1.** With `RUST_MIN_STACK` unset at the default test-thread stack,
-  both 196 nested parentheses and a Cons literal nested 192 deep (4x each
-  threshold) parse to the same tree as the recursive parser builds at a
-  depth it handles. Depth past any stated bound returns a structured parse
-  error with a code, not an abort.
-- **AC-2.** A mutation that restores the per-level recursion reddens the
-  AC-1 row. Name the row and its assertion.
+The rows are those in the ruling. In summary:
+
+- **Parity.** Each of the seven forms at depth 40 builds the same tree as
+  the recursive parser.
+- **AC-1.** Each of the seven forms at 4x its measured threshold (200 or
+  more; 220 for grouping around a user operator) parses at the default
+  test-thread stack with `RUST_MIN_STACK` unset.
+- **AC-2.** Restoring the per-level `parse_expr` recursion at the
+  parenthesis site reddens the AC-1 rows. Name the row and assertion.
+- **Bound.** 65537-deep grouping gives the E0001 on the test thread; 65536
+  is accepted through `ken check` on the worker. Report the deepest
+  grouping whose tree drops at the 2 MiB debug test stack.
 - **AC-3.** Every new test has its `scripts/ci-read-sets.tsv` row. CI is
   green.
 
