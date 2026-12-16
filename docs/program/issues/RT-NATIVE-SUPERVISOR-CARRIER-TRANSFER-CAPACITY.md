@@ -7,7 +7,7 @@ size: L
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES]
-blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
+blocks: [RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE]
 github: null
 origin: "Architect classification evt_7xbcfwymjcykg of the CARRIED-CONTEXT-EMISSION-ROOT stop at WIP 326548177 (runtime-leader evt_4cz4zpted5jyx), thr_2j3a5vsbth6sy. Steward-framed 2026-12-15. Supersedes EMISSION-ROOT, whose Wall 1 and VALUE-POSITION-BUILD Changes 1-5 ride on this branch."
 ---
@@ -290,9 +290,15 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
 ## Acceptance
 
 - **AC-1.** u2:99 builds under the limit, and its instructions at the
-  dominant origin are bounded independently of template node count.
-  supervisor and line_service pass `close` and run natively, with output
-  equal to the interpreter's. r19 still runs natively.
+  dominant origin are bounded independently of template node count. r19
+  still runs natively. **Narrowed 2026-12-16** (7e D0 arm E2, Architect
+  `evt_2jvpf0acxg0pw`; Steward `evt_1381jqhdqyzt7`): bracket_rows,
+  line_service and supervisor reach their present first boundary, the
+  bracket settlement (brackets.rs:478, bracket_emission.rs:152), as named
+  residuals. `close`, native runs and parity for these rows move to
+  `RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE`, together with the carried
+  close pass and native parity. This WP closes on steps 7b-7d plus item B
+  (the C4 row's two-arm retarget, WIP `0b3c5e8c0`).
 - **AC-1b (Wall 3).** selected_pending and line_service move past
   core.rs:14825.
 - **AC-1c (Wall 3b).** selected_pending, line_service and supervisor pass
@@ -355,7 +361,9 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 16 (entry 16 at step-7d WIP 98dc46f44, Architect
+§1a count 16, unchanged by the non-advancing 7e D0 return (arm E2, E3
+not fired, Architect `evt_2jvpf0acxg0pw`; the route split out).
+Count 16 (entry 16 at step-7d WIP 98dc46f44, Architect
 `evt_7wj1gq3jm7v0n`, advancing; both bracket boundaries are one entry; 7d
 kept as built; 7e worker route waits on a log-only D0, and the Steward
 placed it in `evt_1381jqhdqyzt7`: E1 stays here as 7e, any other arm
