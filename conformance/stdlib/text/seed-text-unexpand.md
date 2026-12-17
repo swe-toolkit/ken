@@ -34,19 +34,19 @@ strings use exact escapes. No CLI parsing or I/O is in scope.
 | default | `b"        x\n"` | `b"\tx\n"` |
 | default | `b"         x\n"` | `b"\t x\n"` |
 | default | `b"       "` | `b"       "` |
-| `-t 4` | `b"abc.d"` | `b"abc.d"` |
-| `-t 4` | `b"abc..x"` | `b"abc\t x"` |
-| `-t 4` | `b"abc.\tx"` | `b"abc\t\tx"` |
-| `-t 1` | `b"a.b"` | `b"a.b"` |
-| `-t 1` | `b"..x"` | `b"\t\tx"` |
+| `-t 4` | `b"abc d"` | `b"abc d"` |
+| `-t 4` | `b"abc  x"` | `b"abc\t x"` |
+| `-t 4` | `b"abc \tx"` | `b"abc\t\tx"` |
+| `-t 1` | `b"a b"` | `b"a b"` |
+| `-t 1` | `b"  x"` | `b"\t\tx"` |
 | default | `b"  \tx\n"` | `b"\tx\n"` |
 | `-t 4` | `b"       \tx\n"` | `b"\t\tx\n"` |
 | `-a` | `b"a\rb      c"` | `b"a\rb\t c"` |
 | `-a` | `b"    a       b\n"` | `b"    a\t    b\n"` |
 | `-t 4` | `b"ab\x08   x"` | `b"ab\x08\tx"` |
 | `-t 4` | `b"abcd\x08     x"` | `b"abcd\x08\t\tx"` |
-| `-t 4` | `b"abc."` | `b"abc "` |
-| `-t 4` | `b"abc.\n"` | `b"abc \n"` |
+| `-t 4` | `b"abc "` | `b"abc "` |
+| `-t 4` | `b"abc \n"` | `b"abc \n"` |
 
 ## stdlib/text/unexpand-round-trip
 
