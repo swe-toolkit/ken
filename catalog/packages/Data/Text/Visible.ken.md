@@ -8,9 +8,32 @@ return held back to see whether a line feed follows it.
 
 ## Contents
 
+- [Motivation](#motivation)
 - [Definition](#definition)
+- [Using it](#using-it)
 - [Laws & proofs](#laws--proofs)
+- [Design notes](#design-notes)
+- [References](#references)
 - [Trust & derivation](#trust--derivation)
+
+## Motivation
+
+The coreutils `cat` tool with `-v`, `-T` or `-E` shows bytes that a terminal
+would otherwise hide or act on. In the C locale it works on raw bytes and
+decodes nothing, so this package works on `List UInt8` and reaches `Bytes`
+through the structural view `bytes_to_list`. Option parsing, file handling
+and the other `cat` flags belong to the client.
+
+A tool reads its input in bounded chunks, and one flag combination looks
+ahead. Under `-E` without `-v`, a carriage return directly before a line feed
+is shown as `^M`, so the renderer cannot decide a carriage return at the end
+of a chunk until it sees the next byte. `visible_step` carries that one bit
+between chunks, `visible_finish` releases it at the end of the stream, and
+`visible_chunked` proves that two steps give the emissions and the final
+state of one step over the concatenation.
+
+The contract is spec §85,
+[Visible bytes](../../../../spec/50-stdlib/85-visible-bytes.md).
 
 ## Definition
 
@@ -20,10 +43,12 @@ and 0x7f becomes `^?`. A byte of 0x80 or above becomes `M-` followed by the
 same low-range analysis of the byte 0x80 lower. That analysis is written once,
 as `caret_seven`, so `caret_byte` does not call itself.
 
-`visible_byte m b` applies the mode to one byte. A tab is shown in caret form
-when the tab switch is on, a line feed gains a `$` before it when the end
-switch is on, and any other byte is shown in caret form when the caret switch
-is on. Each byte test compares Int codes through `visible_code`.
+`MkVisibleMode v t e` sets the caret switch `v` (`-v`), the tab switch `t`
+(`-T`) and the end switch `e` (`-E`). `visible_byte m b` applies the mode to
+one byte. A tab is shown in caret form only when the tab switch is on, and a
+line feed gains a `$` before it only when the end switch is on; the caret
+switch does not touch either. Any other byte is shown in caret form when the
+caret switch is on. Each byte test compares Int codes through `visible_code`.
 
 `visible_step` feeds a chunk from a state and returns the emitted bytes with
 the next state. When the caret switch is off and the end switch is on, a
@@ -32,12 +57,9 @@ shown as `^M` before the line feed's own rendering; followed by any other
 byte, it is emitted raw and that byte is processed from the cleared state.
 `visible_finish` emits a still-held carriage return raw.
 
-The `^`, `M` and `$` marks are each written once, as a private constant, and
-named at every site. Each occurrence of a `UInt8` literal elaborates to its
-own opaque constant, so two occurrences of the same literal are not equal to
-the kernel; the laws compare the renderer's marks with the forms' marks, and
-only a shared definition makes them agree. A raw carriage return is written
-`int_to_uint8_raw visible_cr_code` for the same reason.
+The `^`, `M` and `$` marks are private constants named at every site, and a
+raw carriage return is `int_to_uint8_raw visible_cr_code`; the design notes
+give the reason.
 
 ```ken
 import Core.Classes.LawfulClasses (IsTrue, Ord_instance_Int, bool_and, bool_not, bool_or)
@@ -264,6 +286,30 @@ fn visible_join_steps
       }
   }
 ```
+
+## Using it
+
+In the six modes that never hold a carriage return, a client may render each
+byte on its own and concatenate the results. `visible_pointwise` states this,
+and its mode premise computes away for a concrete mode such as `cat -v`.
+
+```ken example
+const visible_example_cat_v : VisibleMode = MkVisibleMode True False False
+
+theorem visible_example_byte_at_a_time
+      (xs : List UInt8)
+    : Equal
+        (List UInt8)
+        (visible_list visible_example_cat_v xs)
+        (concat_map UInt8 UInt8 (visible_byte visible_example_cat_v) xs) =
+  visible_pointwise visible_example_cat_v xs Proved
+```
+
+The same example for `cat -E` is refused, because that mode's premise is
+false: the seed's CR-stream case shows a carriage return held at a chunk
+boundary and released as `^M` once the next chunk starts with a line feed. A
+client in that mode carries the `VisibleState` from one `visible_step` to the
+next and calls `visible_finish` once, at the end of the stream.
 
 ## Laws & proofs
 
@@ -1158,6 +1204,57 @@ pub theorem visible_unpaired
         (list_append UInt8 (visible_byte m x) (visible_list m rest)) =
   visible_unpaired_case m x rest cr_mode unpaired (visible_code x visible_cr_code) Refl
 ```
+
+## Design notes
+
+**Classify by Int code.** The kernel treats a `UInt8` value as opaque: it
+computes `leq_int` on two `Int` literals, and nothing else about a byte. Every
+byte test therefore compares `uint8_to_int b` with an `Int` code, either by a
+range test or through `visible_code`. A successful `visible_code` test gives
+an `Int` equality by `int_eq_sound`, and rewriting with it lets the literal
+range tests compute. Two distinct codes are separated by a `Bool` case on
+`eq_int`, whose `True` side gives an `Int` equality that the kernel computes
+to `Bottom`.
+
+**Shared marks.** Each occurrence of a `UInt8` literal elaborates to its own
+opaque constant, so two occurrences of `(94 : UInt8)` are not equal to the
+kernel. The laws compare what the renderer emits with the forms in their
+statements, so `^`, `M` and `$` are written once each as a private constant.
+For the same reason a raw carriage return is `int_to_uint8_raw
+visible_cr_code`, a term that is the same wherever it is written.
+
+**A non-recursive caret.** `caret_byte` splits once on the high test. Its
+high branch applies the shared low-range analysis, `caret_seven`, to the
+byte 0x80 lower, instead of calling `caret_byte` again: recursion on an
+opaque byte is not structural. `caret_high` takes the range fact that the
+lowered byte fails the high test as its `low` premise, because the
+conversion layer does not let Ken prove it.
+
+**Classifier results as arguments.** A dependent `match` on a byte test
+refines only the occurrences written as that test. `caret_split`,
+`caret_seven_case`, `visible_byte_case`, `visible_feed_held` and
+`visible_feed_clear` take test results as `Bool` arguments, so each proof
+rewrites one argument with `cong` and lets the definition compute. The
+per-byte cases dispatch to the forms the laws name, `visible_tab_form`,
+`visible_newline_form` and `visible_other_form`; a nested `match` with the
+same branches is a different term and does not convert to the form.
+
+**One bit of state.** The state records whether a carriage return is held.
+Only the mode with `-E` on and `-v` off creates one, but a supplied held
+state is honoured in every mode, so `visible_step` is total over its inputs
+and `visible_chunked` holds from either state.
+
+**The printable bound is tested.** With `-v` on, every output byte is
+printable ASCII, a line feed, or a tab when `-T` is off. Proving that would
+need the codes of the mark literals and of the computed control suffix,
+which the kernel does not compute. The test file evaluates the bound over
+all 256 bytes in all eight modes instead.
+
+## References
+
+- GNU coreutils, `cat` invocation —
+  <https://www.gnu.org/software/coreutils/manual/html_node/cat-invocation.html>
+  — the `-v`, `-T`, `-E` flags and the `^` and `M-` notation.
 
 ## Trust & derivation
 
