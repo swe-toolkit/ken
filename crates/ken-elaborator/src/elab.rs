@@ -208,11 +208,9 @@ impl MetaCtx {
             Term::Pi(a, b) => Term::pi(self.zonk_term_with(a, default), self.zonk_term_with(b, default)),
             Term::Lam(a, body) => Term::lam(self.zonk_term_with(a, default), self.zonk_term_with(body, default)),
             Term::App(f, a) => Term::app(self.zonk_term_with(f, default), self.zonk_term_with(a, default)),
-            Term::Let { ty, val, body } => Term::Let {
-                ty: Box::new(self.zonk_term_with(ty, default)),
-                val: Box::new(self.zonk_term_with(val, default)),
-                body: Box::new(self.zonk_term_with(body, default)),
-            },
+            Term::Let { .. } => {
+                let_group::rebuild(t, |term, _| self.zonk_term_with(term, default))
+            }
             Term::Const { id, level_args } => {
                 Term::const_(*id, level_args.iter().map(|l| self.zonk_level_with(l, default)).collect())
             }
@@ -4949,7 +4947,7 @@ fn install_embedded_method_sentinels(
         local: usize,
     ) -> Term {
         let env: &GlobalEnv = &*cx.env;
-        let recur = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
+        let at = |term: &Term, local: usize, next_elim: &mut usize, seen: &mut [bool]| {
             go(
                 cx,
                 ctx,
@@ -4964,20 +4962,11 @@ fn install_embedded_method_sentinels(
                 local,
             )
         };
+        let recur = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
+            at(term, local, next_elim, seen)
+        };
         let under = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
-            go(
-                cx,
-                ctx,
-                term,
-                plan,
-                repairs,
-                slot_base,
-                plan_slots,
-                next_elim,
-                seen,
-                repair_error,
-                local + 1,
-            )
+            at(term, local + 1, next_elim, seen)
         };
         match term {
             Term::Elim {
@@ -5066,11 +5055,9 @@ fn install_embedded_method_sentinels(
             Term::Pi(a, b) => Term::pi(recur(a, next_elim, seen), under(b, next_elim, seen)),
             Term::Lam(a, b) => Term::lam(recur(a, next_elim, seen), under(b, next_elim, seen)),
             Term::Sigma(a, b) => Term::sigma(recur(a, next_elim, seen), under(b, next_elim, seen)),
-            Term::Let { ty, val, body } => Term::Let {
-                ty: Box::new(recur(ty, next_elim, seen)),
-                val: Box::new(recur(val, next_elim, seen)),
-                body: Box::new(under(body, next_elim, seen)),
-            },
+            Term::Let { .. } => let_group::rebuild(term, |term, binders| {
+                at(term, local + binders, next_elim, seen)
+            }),
             Term::App(f, a) => Term::app(recur(f, next_elim, seen), recur(a, next_elim, seen)),
             Term::Pair(a, b) => Term::pair(recur(a, next_elim, seen), recur(b, next_elim, seen)),
             Term::Proj1(p) => Term::proj1(recur(p, next_elim, seen)),
@@ -5220,17 +5207,7 @@ fn refresh_embedded_elim_evidence(
             body_ctx.push(a.clone());
             Ok(Term::sigma(a, go(b, &body_ctx)?))
         }
-        Term::Let { ty, val, body } => {
-            let ty = go(ty, ctx)?;
-            let val = go(val, ctx)?;
-            let mut body_ctx = ctx.clone();
-            body_ctx.push(ty.clone());
-            Ok(Term::Let {
-                ty: Box::new(ty),
-                val: Box::new(val),
-                body: Box::new(go(body, &body_ctx)?),
-            })
-        }
+        Term::Let { .. } => refresh_let_group(env, ctx, term, span),
         Term::Pair(a, b) => Ok(Term::pair(go(a, ctx)?, go(b, ctx)?)),
         Term::Proj1(p) => Ok(Term::proj1(go(p, ctx)?)),
         Term::Proj2(p) => Ok(Term::proj2(go(p, ctx)?)),
@@ -5311,6 +5288,25 @@ fn refresh_embedded_elim_evidence(
     }
 }
 
+/// [`refresh_embedded_elim_evidence`] for a `let` and every `let` that is
+/// directly its body, in one native frame.
+#[inline(never)]
+fn refresh_let_group(
+    env: &GlobalEnv, ctx: &Context, mut term: &Term, span: &Span,
+) -> Result<Term, ElabError> {
+    let mut ctx = ctx.clone();
+    let mut bindings = Vec::new();
+    while let Term::Let { ty, val, body } = term {
+        let ty = refresh_embedded_elim_evidence(env, &ctx, ty, span)?;
+        let val = refresh_embedded_elim_evidence(env, &ctx, val, span)?;
+        ctx.push(ty.clone());
+        bindings.push((ty, val));
+        term = body;
+    }
+    let body = refresh_embedded_elim_evidence(env, &ctx, term, span)?;
+    Ok(let_group::bind_all(bindings, body))
+}
+
 /// Replace each completed embedded eliminator at its outermost occurrence.
 /// A captured eliminator's children are its own frame, not further siblings.
 #[inline(never)]
@@ -5331,7 +5327,7 @@ fn install_embedded_index_equation_companions(
         seen: &mut [bool],
         local: usize,
     ) -> Term {
-        let recur = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
+        let at = |term: &Term, local: usize, next_elim: &mut usize, seen: &mut [bool]| {
             go(
                 term,
                 plan,
@@ -5343,17 +5339,11 @@ fn install_embedded_index_equation_companions(
                 local,
             )
         };
+        let recur = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
+            at(term, local, next_elim, seen)
+        };
         let under = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
-            go(
-                term,
-                plan,
-                slot_base,
-                frame_depth,
-                plan_slots,
-                next_elim,
-                seen,
-                local + 1,
-            )
+            at(term, local + 1, next_elim, seen)
         };
         match term {
             Term::App(_, _) => {
@@ -5442,11 +5432,9 @@ fn install_embedded_index_equation_companions(
             Term::Pi(a, b) => Term::pi(recur(a, next_elim, seen), under(b, next_elim, seen)),
             Term::Lam(a, b) => Term::lam(recur(a, next_elim, seen), under(b, next_elim, seen)),
             Term::Sigma(a, b) => Term::sigma(recur(a, next_elim, seen), under(b, next_elim, seen)),
-            Term::Let { ty, val, body } => Term::Let {
-                ty: Box::new(recur(ty, next_elim, seen)),
-                val: Box::new(recur(val, next_elim, seen)),
-                body: Box::new(under(body, next_elim, seen)),
-            },
+            Term::Let { .. } => let_group::rebuild(term, |term, binders| {
+                at(term, local + binders, next_elim, seen)
+            }),
             Term::Pair(a, b) => Term::pair(recur(a, next_elim, seen), recur(b, next_elim, seen)),
             Term::Proj1(p) => Term::proj1(recur(p, next_elim, seen)),
             Term::Proj2(p) => Term::proj2(recur(p, next_elim, seen)),
@@ -12777,11 +12765,7 @@ fn finalize_refined_body(
         Term::Pi(a, b) => Term::pi(go(a, depth), go(b, depth + 1)),
         Term::Lam(a, t) => Term::lam(go(a, depth), go(t, depth + 1)),
         Term::Sigma(a, b) => Term::sigma(go(a, depth), go(b, depth + 1)),
-        Term::Let { ty, val, body } => Term::Let {
-            ty: Box::new(go(ty, depth)),
-            val: Box::new(go(val, depth)),
-            body: Box::new(go(body, depth + 1)),
-        },
+        Term::Let { .. } => let_group::rebuild(term, |term, binders| go(term, depth + binders)),
         Term::App(f, a) => Term::app(go(f, depth), go(a, depth)),
         Term::Pair(a, b) => Term::pair(go(a, depth), go(b, depth)),
         Term::Proj1(p) => Term::proj1(go(p, depth)),

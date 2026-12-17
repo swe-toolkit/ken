@@ -12,8 +12,8 @@ use ken_kernel::{Decl, GlobalId, Term};
 const BINDINGS: usize = 208;
 /// The standard library's default for a spawned thread, stated so that the
 /// rows do not depend on the machine. With substitution in either kernel `Let`
-/// rule, or with a native frame set per binding in the elaborator, this group
-/// overflows it.
+/// rule, or with a native frame set per binding in an elaborator pass, this
+/// group overflows it.
 const STACK_BYTES: usize = 2 * 1024 * 1024;
 const CHILD: &str = "KEN_LET_GROUP_DEPTH_CHILD";
 
@@ -45,9 +45,8 @@ fn on_the_stated_stack(row: &str, check: fn()) {
     );
 }
 
-/// Load a module holding `source` through the module loader and return the
-/// environment and the admitted body of `deep`.
-fn load(source: &str) -> (Term, GlobalId) {
+/// Load a module holding `source` through the module loader.
+fn load_module(source: &str) -> (ElabEnv, Vec<GlobalId>) {
     let scratch = tempfile::tempdir().expect("scratch package root");
     let root: PathBuf = scratch.path().join("packages");
     std::fs::create_dir_all(&root).expect("package root");
@@ -56,6 +55,13 @@ fn load(source: &str) -> (Term, GlobalId) {
     let ids = env
         .elaborate_module_from_roots(&[root], "Deep")
         .expect("the module loads");
+    (env, ids)
+}
+
+/// Load a module holding `source` and return the admitted body of `deep`, its
+/// second declaration, and the identity of the first.
+fn load(source: &str) -> (Term, GlobalId) {
+    let (env, ids) = load_module(source);
     let transparent = |wanted: usize| {
         env.env
             .declarations()
@@ -72,10 +78,14 @@ fn load(source: &str) -> (Term, GlobalId) {
 
 /// `v0 = g x x; v1 = g v0 x; ..`
 fn bindings() -> String {
+    bindings_over("x")
+}
+
+fn bindings_over(x: &str) -> String {
     (0..BINDINGS)
         .map(|i| match i {
-            0 => "    v0 = g x x".to_owned(),
-            _ => format!("    v{i} = g v{} x", i - 1),
+            0 => format!("    v0 = g {x} {x}"),
+            _ => format!("    v{i} = g v{} {x}", i - 1),
         })
         .collect::<Vec<_>>()
         .join(";\n")
@@ -143,6 +153,54 @@ fn an_inferred_let_group_loads_on_the_stated_stack() {
             Term::app(Term::const_(g, vec![]), Term::var(0))
         );
     });
+}
+
+/// A recursive call at a refined parameter is admitted through a private
+/// worker, whose body the elaborator builds by rewriting the whole core.
+///
+/// Promise class: durable, bounded resource invariant.
+/// MEASURED: a 208-binding group in such a function loads on a 2 MiB thread,
+/// and the module gains a recursive worker, which only that rewrite builds.
+/// CLAIMED: the rewrite does not spend a native frame set per binding.
+/// THE GAP: the group follows the recursive call. A call inside the group
+/// carries its argument's obligation, whose type is closed over every earlier
+/// binding; the kernel recurses over that telescope and overflows sooner.
+#[test]
+fn a_refined_recursion_rewrites_a_let_group_on_the_stated_stack() {
+    on_the_stated_stack(
+        "a_refined_recursion_rewrites_a_let_group_on_the_stated_stack",
+        || {
+            let (env, ids) = load_module(&format!(
+                "fn g (a : Nat) (b : Nat) : Nat = a\n\
+                 def AnyNat = {{ x : Nat | Top }}\n\
+                 fn deep (n : AnyNat) : Nat = match n {{\n  \
+                   Zero |-> Zero ;\n  \
+                   Suc m |-> let r = deep m in\n    let\n{}\n    in\n      v{}\n}}\n",
+                bindings_over("r"),
+                BINDINGS - 1,
+            ));
+            let deep = *ids.last().expect("the module's declarations");
+            assert!(!env.env.is_recursive_transparent(deep), "deep is a wrapper");
+            let Some(Decl::Transparent { body, .. }) = env.env.lookup(deep) else {
+                panic!("deep is admitted with its body")
+            };
+            let worker = applied_head(body);
+            assert!(!ids.contains(&worker), "the worker is private");
+            assert!(env.env.is_recursive_transparent(worker));
+        },
+    );
+}
+
+/// The constant that a chain of lambdas applies.
+fn applied_head(mut term: &Term) -> GlobalId {
+    loop {
+        term = match term {
+            Term::Lam(_, body) => body,
+            Term::App(function, _) => function,
+            Term::Const { id, .. } => return *id,
+            other => panic!("not an applied constant: {other:?}"),
+        };
+    }
 }
 
 /// Each `Axiom` elaborated declares one postulate, so the count of new
