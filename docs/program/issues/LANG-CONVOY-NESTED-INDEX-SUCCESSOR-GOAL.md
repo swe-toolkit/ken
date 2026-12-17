@@ -143,3 +143,18 @@ Internal. None is accepted wrongly.
   source needs the substitution arm, but that is not shown to hold in
   general. The arm is kept because spec 34 section 3.2.1 requires goal
   refinement wherever it is well typed.
+
+## Plans that changed while staying green
+
+Both populations are matches in `lang_convoy_embedded_sentinel_under_binder`,
+whose 7 tests pass. In each, the goal's telescope has nothing to substitute.
+
+- **Seven matches move from the ordinary plan to the cast goal.** They have
+  no context convoy. At the base the builder returned `Ok(None)` for them;
+  the Architect's AC-0 ruling sends this case to the cast and rules out
+  `Ok(None)`. Their generated term changes.
+- **Eight matches still decline this route, as at the base.** Their context
+  convoy carries the scrutinee, so it cannot be emptied.
+
+No other match that keeps its index was found in the other existing binaries
+run, the 281 filtered `--lib` rows or the 578 corpus files.
