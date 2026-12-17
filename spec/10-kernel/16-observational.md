@@ -517,11 +517,24 @@ For instance, `raw (IntLit 300)` stays stuck, never turning into byte 44.
 **Literal operation rules.** `register_literal_operation(env, id, kind)`
 checks a monomorphic primitive `Op` against the signature of the chosen row
 using the registered carriers, and records the `GlobalId` and operation
-kind. It refuses duplicate registrations. Where a row returns `Bool`, its
-result is the corresponding existing `True` or `False` constructor of the
-checked `Bool` result type. WHNF selects the row by the registered identity,
-not by the operation's symbol or by recognizing a same-typed declaration.
-This rekeys the existing `leq_int` rule along with the new rules.
+kind. It refuses duplicate registrations. WHNF selects the row by the
+registered identity, not by the operation's symbol or by recognizing a
+same-typed declaration.
+
+Where a row returns `Bool`, the registration also takes the constructor
+identities `true_id` and `false_id`, and checks that they are the two distinct
+nullary constructors of the unparameterized, unindexed two-constructor
+inductive that is the row's result type. The environment records at most one
+truth constructor per such inductive, keyed by the inductive's identity. A
+Bool-returning literal-operation registration, and a decidable-equality
+certificate registration whose result type is that inductive (its
+`bool_true`), each record the truth constructor if none is recorded. If one
+is recorded, each registration is refused unless its `true_id` (respectively
+`bool_true`) is that constructor. Registration order therefore does not
+matter. The reduct is `true_id` or `false_id` as the table states; it is never
+selected by constructor position or constructor name. This rekeying also
+covers the existing `leq_int` rule. Removing a declaration removes any
+recorded truth constructor whose inductive or constructor it was.
 
 The table is for fully applied operations (no level arguments). In the Int
 rows the operand WHNFs must be `IntLit m` and `IntLit n`; in the UInt8 rows

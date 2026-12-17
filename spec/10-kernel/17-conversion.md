@@ -147,7 +147,7 @@ function whnf(env, ctx, t):
         if f is Lam(x, A, body): t := subst(body, u); continue
         if App(f, u) is fully applied at a registered literal operation id:
           if the operand WHNFs in ctx satisfy the rule in 16 §2.2:
-            t := the reduct from that rule; continue
+            t := the reduct from that rule; continue  // Bool results by registered true_id/false_id (16 §2.2)
         if f is Const(c), c the installed literal char view:
           s := whnf(env, ctx, u)
           if s is Const(l), l a checked String literal:

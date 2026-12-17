@@ -565,6 +565,30 @@ operands and Eq at UInt8. These finite vectors are not the build child's
 - why: only the checked GlobalId selects a literal rule; a matching symbol
   and type do not grant kernel computation.
 
+### conversion/literal-op-bool-by-identity (soundness)
+- spec: `16 §2.2`
+- given: Use a fresh environment for each case, with a fixture Int literal
+  carrier, `Bool'` declaring `F'` first and `T'` second, and the same
+  `eq_int' : Int → Int → Bool'` signature throughout. The certificate, when
+  installed, is for the fixture carrier and `eq_int'`, with `bool_true = T'`.
+  In each ordered pair below the first constructor is `true_id` and the
+  second is `false_id`.
+  1. Register the op as `(T', F')` with no certificate; query
+     `whnf(eq_int' (IntLit 3) (IntLit 3))` and
+     `whnf(eq_int' (IntLit 3) (IntLit 4))`.
+  2. Declare the certificate first, then register the op as `(T', F')`.
+  3. Declare the certificate first, then register the op as `(F', T')`.
+  4. Register the op as `(F', T')` first, then declare the certificate.
+  5. Register the op as `(T', F')` first, then declare the certificate.
+- expect: In 1, registration succeeds and the queries return `T'` and `F'`,
+  respectively. Both registrations succeed in 2 and 5. In 3, the certificate
+  is accepted and the op registration is refused. In 4, the op registration
+  is accepted and the certificate registration is refused.
+- why: constructor position does not select Bool results; whichever
+  registration comes first fixes the truth identity for that inductive. The
+  mismatch cases have no earlier registration of the refused kind, so a
+  duplicate-registration guard cannot account for either refusal.
+
 ### conversion/int-add-literal-and-open-neutral (soundness)
 - spec: `16 §2.2`, `18a §5.2.1(1)`
 - given: With `x : Int`, let `N = 170141183460469231731687303715884105728`
@@ -632,7 +656,8 @@ operands and Eq at UInt8. These finite vectors are not the build child's
 ### conversion/uint8-to-int-literal-and-guards (soundness)
 - spec: `16 §2.2`, `18a §5.7`
 - given: With `x : UInt8`, query `whnf(uint8_to_int (raw(255)))`,
-  `whnf(uint8_to_int x)`, and `whnf(uint8_to_int (raw(256)))`.
+  `whnf(uint8_to_int x)`, `whnf(uint8_to_int (raw(256)))`, and
+  `whnf(uint8_to_int (raw(-1)))`.
 - expect: the first is `IntLit 255`; the other applications remain
   unchanged and neutral.
 - why: widening computes only for a recognized in-range byte; variables and
@@ -672,10 +697,11 @@ operands and Eq at UInt8. These finite vectors are not the build child's
 
 ### conversion/uint8-raw-literal-guard (soundness)
 - spec: `16 §2.2`, `18a §5.7`
-- given: Query `whnf(raw(47))` and `whnf(raw(256))`, where `raw(n)` is
-  `int_to_uint8_raw (IntLit n)`.
-- expect: both remain the same applications; `raw(47)` is recognized as a
-  byte by the other cases, while `raw(256)` is not and never becomes `raw(44)`.
+- given: Query `whnf(raw(47))`, `whnf(raw(256))` and `whnf(raw(-1))`, where
+  `raw(n)` is `int_to_uint8_raw (IntLit n)`.
+- expect: all three remain the same applications; `raw(47)` is recognized
+  as a byte by the other cases, while `raw(256)` and `raw(-1)` are not and
+  never become `raw(44)` or `raw(255)`.
 - why: `raw` has no rewrite rule. The literal recognizer accepts only values
   in `[0, 255]`.
 

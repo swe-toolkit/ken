@@ -115,6 +115,10 @@ toward zero; its remainder is `m−n·trunc(m/n)`. Division and remainder
 at zero, checked byte overflow, and unrecognized operands stay neutral.
 At the registered UInt8 carrier, `Eq` reduces on two recognized bytes
 to `Top` or `Bottom`; ordinary conversion still compares the terms.
+Bool results are selected by registered constructor identities. Every
+literal operation and every decidable-equality certificate whose result is
+the same Bool inductive must name the same truth constructor, in either
+registration order.
 
 This grows audited computation but adds no primitive, postulate, or
 certificate to `trusted_base()`. Layer 1 is unchanged. Neither this
