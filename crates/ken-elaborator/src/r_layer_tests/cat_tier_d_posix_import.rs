@@ -218,8 +218,10 @@ fn assert_lawful_bool_and_eliminations_are_public() {
 ///
 /// MEASURED: the real roots loader queries every Posix declaration and
 /// constructor, and the successful surface equals the Architect-curated
-/// fifteen-name contract. One strict client imports the whole surface and uses
-/// the transparent carrier and public operations without reminting an identity;
+/// contract, which includes the slash test and slash byte that
+/// `Capability.Filesystem.Path.Name` reuses. One strict client imports the
+/// whole surface and uses the transparent carrier and public operations
+/// without reminting an identity;
 /// a second strict client resolves both public bool_and elimination proofs.
 /// CLAIMED: both WP legs publish coherent, usable surfaces. THE GAP: declaration
 /// queries do not establish dependency necessity or the private boundary, which
@@ -243,6 +245,8 @@ fn filesystem_path_posix_loader_visible_inventory_is_exact_and_usable() {
         "path_parse_valid",
         "path_render",
         "path_valid",
+        "path_byte_is_slash",
+        "path_slash_byte",
     ]);
     assert_eq!(
         catalog_publication::published_module_surfaces(&*POSIX_SOURCE, POSIX, "posix"),
