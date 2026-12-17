@@ -15,10 +15,10 @@ SHARD_COUNTS = (1097, 1098, 1098, 1098, 1098, 1099, 214, 225, 217, 225, 217, 226
 PATH = Path(f"docs/program/evidence/ci-workspace-run-{RUN}/duration-basis.jsonl")
 DERIVER = "scripts/ci_workspace_duration_basis.py"
 # To reproduce the snapshot, run the deriver at this commit.
-DERIVER_COMMIT = "41fb6125b8017781e3d173fb1ba8626615008609"
-DERIVER_SHA256 = "dbf4e35c1689bc6eff01b2b7d30c5df4b3607e1181a89d06a4af1e0885a108aa"
+DERIVER_COMMIT = "33cd0e7f2efb370a3bac0944e42b7cb9cd34a96c"
+DERIVER_SHA256 = "e1e7fecd36518e0340e92ea851d27dec8892e9725fa026093ac21f9bc2f489b9"
 RULE = "passed terminal records only; exclude all fallback estimates"
-RECORDS_SHA256 = "306108d9da2958d9c480501295f75ef86429e2f8c315ee00de3f8ec00f4bb649"
+RECORDS_SHA256 = "b459d64f9151c676a73d619531a506267dca67f36390098ad24deb50601ad473"
 RAW_SHA256 = (
     "752d73a91a453f508cd4df745134a402e3cdbbb9c973240313c7f37c9d33bfb0",
     "4f07264448a8ff1023d0f1cd48f79061276d22401df1ed108739835efbaa470d",
