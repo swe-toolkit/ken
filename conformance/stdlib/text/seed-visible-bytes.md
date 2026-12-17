@@ -117,5 +117,5 @@ supplied state even though that mode cannot create a held CR.
 | Twin | Honest control | Refused result and assertion |
 | --- | --- | --- |
 | T01: preserve HT after `M-` | `caret_byte 0x89` and its `-v` rendering give `b"M-^I"` | `b"M-\t"` disagrees with L4's `M-` followed by the L2 form `^I`. That tab is allowed by L13 with `-T` off, so L13 alone is not this discriminator. |
-| T02: subtract `0x40` for low controls | `caret_byte 0x01` and R10 give `b"^A"` | `b"^\xc1"` disagrees with L2 and violates L13 in R10. |
+| T02: add `0x41` instead of `0x40` for low controls | `caret_byte 0x01` and R10 give `b"^A"` | The in-range `0x42` gives `b"^B"`, which disagrees with L2. Both outputs satisfy L13; the exact spelling distinguishes them. |
 | T03: skip CR lookahead when `-v` is off and `-E` on | C06 gives `b"^M$\n"` | `b"\r$\n"` disagrees with L9; the standalone CR of C03 still renders raw. |
