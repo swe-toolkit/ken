@@ -11,13 +11,11 @@
 
 The trusted-base ledger (`18 §5`) enumerates primitive declarations and their
 operation symbols. Registered `PrimReduction::Op` semantics run in
-`ken-interp`. Two separately implemented `Op` reductions also run in kernel
-WHNF: registered `leq_int` on two operands weak-head reducing to `IntLit`
-(`16 §2.2`), using the kernel's own arbitrary-precision `BigInt <=`, and the
-registered `string_to_list_char` view on a checked `String` literal (`17 §1`).
-The kernel does not execute the interpreter's reducer; all other `Op`
-semantics remain opaque to conversion and are interpreter-tested value
-semantics rather than proof-producing reductions.
+`ken-interp`. The kernel WHNF contract has separate rules for the registered
+Int and UInt8 literal operations (`16 §2.2`) and for the registered
+`string_to_list_char` view on a checked `String` literal (`17 §1`). The
+kernel does not execute the interpreter's reducer. Operations outside
+these rules remain opaque to conversion.
 This registry makes that surface auditable: what is native, why it *earns*
 native status, what class laws opacity forecloses, and the single external net
 (the differential oracle) that checks runtime values. Unless a paragraph
@@ -240,12 +238,12 @@ unaffected — none of it the comparison arm needs.
 Registrars: `ken-elaborator/src/{numbers,bytes,prelude}.rs` (assembled in
 `ElabEnv::new`); runtime reductions in `ken-interp/src/eval.rs::prim_reduce`.
 Kernel admission: `declare_primitive` (`check.rs`), tag
-`PrimReduction = OpaqueType | Op { symbol }` (`env.rs`). Registered `leq_int`
-on two WHNF `IntLit` operands (`16 §2.2`) and registered
-`string_to_list_char` on a checked `String` literal (`17 §1`) also reduce in
-kernel WHNF; no other registry row gains kernel computation from its `Op`
-tag. The F1 and Decimal/Char tranche statements below about no kernel edits
-describe those earlier delivery scopes, not the later kernel rules.
+`PrimReduction = OpaqueType | Op { symbol }` (`env.rs`, omitting the
+checked-literal tag here). The `Op` tag alone grants no kernel computation.
+The literal-number rules use a separate checked `GlobalId` registry
+(`16 §2.2`), not interpreter symbol lookup. The checked String view retains
+its own gate (`17 §1`). The F1 and Decimal/Char tranche statements below
+about no kernel edits describe those earlier delivery scopes.
 
 ### 5.1 Opaque primitive types
 
@@ -263,11 +261,11 @@ over `Ord k` (`37 §3.3`, `../50-stdlib/52-map.md`) — derived, out of
 
 | symbol | signature | current-state | reduction / partiality | oracle-ref | burden | provability | verdict |
 |---|---|---|---|---|---|---|---|
-| `add_int` | `Int → Int → Int` | BUILT (F1-broken) | bignum add, **total** (AC: real bignum, no i128) | schoolbook-bignum ref, operands **across 2¹²⁷** (indep., not the interp path) | floor — opaque `Int`, no lower op; underivable | `Num Int` `+`-comm/assoc **postulate-only**; on inductive `Nat` **zero-delta** — trade: bignum speed ↔ provable `+` laws | **NATIVE** iff bignum |
-| `sub_int` | `Int → Int → Int` | BUILT (F1-broken) | bignum sub, total | as `add_int` | floor | `Num Int` postulate-only; `Nat` zero-delta | **NATIVE** iff bignum |
-| `mul_int` | `Int → Int → Int` | BUILT (F1-broken) | bignum mul, total | indep. bignum, across-2¹²⁷ (`2¹⁰⁰ × 2¹⁰⁰`) | repeated-`add` is **O(value) = exponential in bit-length** — a real cliff | `Num Int` mul-assoc/comm/distrib postulate-only; `Nat` zero-delta | **NATIVE** iff bignum |
+| `add_int` | `Int → Int → Int` | Registered | bignum add, **total** (AC: real bignum, no i128); kernel on two WHNF `IntLit`s (`16 §2.2`) | schoolbook-bignum ref, operands **across 2¹²⁷** (indep., not the interp path) | floor — opaque `Int`, no lower op; underivable | `Num Int` `+`-comm/assoc **postulate-only**; on inductive `Nat` **zero-delta** — trade: bignum speed ↔ provable `+` laws | **NATIVE** iff bignum |
+| `sub_int` | `Int → Int → Int` | Registered | bignum sub, total; kernel on two WHNF `IntLit`s (`16 §2.2`) | as `add_int` | floor | `Num Int` postulate-only; `Nat` zero-delta | **NATIVE** iff bignum |
+| `mul_int` | `Int → Int → Int` | Registered | bignum mul, total; kernel on two WHNF `IntLit`s (`16 §2.2`) | indep. bignum, across-2¹²⁷ (`2¹⁰⁰ × 2¹⁰⁰`) | repeated-`add` is **O(value) = exponential in bit-length** — a real cliff | `Num Int` mul-assoc/comm/distrib postulate-only; `Nat` zero-delta | **NATIVE** iff bignum |
 | `neg_int` | `Int → Int` | GAP | `neg x ≡ sub_int 0 x` | N/A (derived) | **derivable, no cliff** — one-liner over `sub_int` (must type-check vs `35`) | — (derived → zero-delta) | **DEMOTE→derived** |
-| `div_int` `mod_int` | `Int → Int → Int` | GAP | **face (b) runtime obligation** (a *justified* (c)-exception — divisors overwhelmingly static-nonzero, `Option`/divide viral; reuses the sealed `22 §2.4` overflow machinery): `div x 0` ⇒ unsatisfiable `NonZeroDivisor y` obligation ⇒ degrade-to-panic/`Unknown`, **never a value** (`div x 0 → 0` is the F1/F4 shape, blocked). **Negative-`mod` PINNED truncated** (`(-7) mod 3 ≡ -1`, machine `%`). `divExact : Int → {y//y≠0} → Int` derives on top | **the div-mod identity `a = (a div b)·b + (a mod b)` IS the oracle** (non-circular law); boundary = zero divisor + negative-dividend (trunc≠floor) | repeated-`sub` = O(quotient) = exp-in-bit-length cliff; opaque `Int` | `Integral Int` div-mod-identity postulate-only; `Nat` zero-delta | **NATIVE** face-(b) iff degrade-not-wrap |
+| `div_int` `mod_int` | `Int → Int → Int` | Registered | **face (b) runtime obligation** (`NonZeroDivisor`, `22 §2.4`); runtime zero divisor faults, never returns a value. On two WHNF `IntLit`s with nonzero divisor, kernel division truncates toward zero and remainder is `a−b·trunc(a/b)`; at zero divisor, both stay neutral (`16 §2.2`). `divExact : Int → {y//y≠0} → Int` derives on top | div-mod identity, quotient rounded toward zero, and `(-7) mod 3 = -1`; zero tests neutrality separately from the runtime fault | repeated-`sub` = O(quotient) = exp-in-bit-length cliff; opaque `Int` | `Integral Int` div-mod-identity postulate-only for abstract inputs; `Nat` zero-delta | **NATIVE** face-(b) iff degrade-not-wrap |
 
 > **`neg_intN` (fixed-width) does NOT demote** — `neg(MIN_intN)` overflows the
 > asymmetric two's-complement range → **face (b) obligation class** (`NoOvfNeg`
@@ -428,8 +426,9 @@ Decimal/Char tranche delivered the `leq_int` interpreter `prim_reduce` arm
 (`ken-interp/eval.rs`) in the tier-b tested-not-trusted ring, without changing
 the kernel or adding a `declare_primitive`/`declare_postulate`. An incorrect
 runtime result alone is a wrong value, not a kernel proof. Separately, the
-later registered `leq_int` kernel-WHNF arm (`16 §2.2`) compares two WHNF
-`IntLit` operands using the kernel's own `BigInt <=`. This kernel computation
+later `leq_int` kernel-WHNF arm (`16 §2.2`) compares two WHNF `IntLit`
+operands using the kernel's own `BigInt <=`. It uses the checked `GlobalId`
+registration of that literal-operation contract. This kernel computation
 *does* enter definitional equality and is trusted code for proof soundness;
 it is not the interpreter reducer. Neither path adds a new declaration to
 `trusted_base()` because `leq_int` was already registered.
@@ -451,6 +450,8 @@ non-circularity discipline that nets `eq_int` (§5.2.1). This arm is what makes
 | `wrapping_add/sub/mul_*` `+%` | `T → T → T` | BUILT | **modular `mod 2ᴺ`, total** (no obligation — sanctioned by `35 §3.2` for hashing/crypto) | modular-boundary operands vs indep. `mod 2ᴺ` ref | explicit modular semantics, opaque type | modular-ring **(ℤ/2ᴺ) laws postulate-only**; zero-delta only on inductive `Fin 2ᴺ` | **NATIVE** (modular) |
 | `checked_add/…` | `T → T → Option T` | GAP | **total-into-`Option`** — `None` on overflow | N/A (derived) | **DERIVABLE** (F-new, both-sides-confirmed): `checked_add_intN a b = Int.toIntN (add_int (IntN.toInt a) (IntN.toInt b))` — the narrowing `Int.toIntN`'s `None` **IS** the overflow semantics; one `add` + two conversions, constant-factor, no cliff | — (derived → zero-delta) | **DEMOTE→derived** (F1 + the complete conversion floor §5.7) |
 | `saturating_add/…` | `T → T → T` | GAP | total by clamp | N/A (derived) | **DERIVABLE** (F-new): widen → clamp-compare (`leq_int` vs `T_MIN`/`T_MAX`) → narrow, over bignum `Int` + conversions; constant-factor | — (derived) | **DEMOTE→derived** (F1 + conversions) |
+| `add_uint8` | `UInt8 → UInt8 → UInt8` | Registered byte case of the obligation class above | kernel on two recognized bytes only: canonical sum if at most 255, otherwise neutral, never wrapping (`16 §2.2`); `NoOvfAddUInt8` remains opaque | `200 + 100` stays neutral; in-range result agrees with checked evaluation | same checked primitive | closed guarded computation only | **NATIVE** (obligation) |
+| `wrapping_add_uint8` | `UInt8 → UInt8 → UInt8` | Registered byte case of the modular class above | kernel on two recognized bytes only: canonical residue modulo 256 (`16 §2.2`) | same `200`, `100` pair yields byte 44, unlike checked add | same modular primitive | no new modular-ring law for abstract inputs | **NATIVE** (modular) |
 | `add`/`sub`/`mul` (legacy i64) | — | **LEGACY** (F3) | wrapping, no obligation, unregistered | N/A | zero-benefit latent hazard | N/A | **RETIRE** |
 
 > Registration skew (reconcile): only bare `add_*` per width is registered
@@ -462,8 +463,8 @@ non-circularity discipline that nets `eq_int` (§5.2.1). This arm is what makes
 
 | symbol | signature | current-state | reduction / partiality | oracle-ref | burden | provability | verdict |
 |---|---|---|---|---|---|---|---|
-| `eq_int` | `Int → Int → Bool` | BUILT | bignum `=`, total (AC: bignum, not i128-truncated) | indep. bignum-compare, across-2¹²⁷ | opaque `Int` → no case-split → `DecEq` underivable | `DecEq Int` postulate-only; `Nat` zero-delta | **NATIVE** |
-| `leq_int` | `Int → Int → Bool` | **BUILT** (reduce arm delivered by the `Decimal`/`Char` demote, §5.2.2 — derived-def prerequisite; registered `numbers.rs:233`) | bignum `≤`, total | boundary/sign-edge pair flips (indep. oracle, never `num-bigint` `Ord` both-sides) | opaque `Int` → `Ord` underivable | `Ord Int` postulate-only (audited-delta) | **NATIVE** |
+| `eq_int` | `Int → Int → Bool` | Registered | bignum `=`, total (AC: bignum, not i128-truncated); kernel on two WHNF `IntLit`s (`16 §2.2`) | indep. bignum-compare, across-2¹²⁷ | opaque `Int` → no case-split → `DecEq` underivable | `DecEq Int` postulate-only; `Nat` zero-delta | **NATIVE** |
+| `leq_int` | `Int → Int → Bool` | Registered (interpreter arm from `Decimal`/`Char`, §5.2.2) | bignum `≤`, total; kernel on two WHNF `IntLit`s, keyed by checked `GlobalId` (`16 §2.2`) | boundary/sign-edge pair flips (indep. oracle, never `num-bigint` `Ord` both-sides) | opaque `Int` → `Ord` underivable | `Ord Int` postulate-only (audited-delta) | **NATIVE** |
 | `not_bool` `and_bool` `or_bool` | `Bool[→Bool]→Bool` | BUILT | the `Bool` **eliminator** (`and a b = match a {True⇒b; False⇒False}`, short-circuit inherent — the non-scrutinee arm isn't forced) | N/A (derived) | **`Bool` inductive → the ops ARE the eliminator**; strict-prim vs `match` observationally identical (`Bool` pure), constant-factor, no cliff; a native op must not shadow the eliminator (subsume-don't-proliferate) | derived → zero-delta `Bool`-algebra laws | **DEMOTE→derived** (R1, ruled) |
 | `eq_float` `eq_float32` | `FloatT → FloatT → Bool` | BUILT | IEEE `==`, total | IEEE `==` incl. NaN (`NaN ≠ NaN`), ±0 | opaque `Float` | **not a proof equality** (`35 §2.4`) — carries no `DecEq`/`Eq` law | **NATIVE** (honest IEEE, non-proof) |
 
@@ -608,6 +609,8 @@ spellings.
 | symbol | signature | face | current-state | oracle boundary | verdict |
 |---|---|---|---|---|---|
 | `IntN.toInt` / `*_to_int` (all N, widening) | `IntN → Int` | total | **BUILT** — native exact widening | `Int.toIntN ∘ IntN.toInt = Some` on `T_MAX` (defining round-trip law) | **NATIVE** (floor) |
+| `uint8_to_int` | `UInt8 → Int` | total | **BUILT**; kernel yields `IntLit n` only for a recognized byte of payload `n` (`16 §2.2`) | a neutral or out-of-range raw operand gives no kernel reduct | **NATIVE** (widening floor) |
+| `int_to_uint8_raw` | `Int → UInt8` | unchecked | **BUILT**; no kernel rewrite arm. The checked registration identifies its in-range literal application as the canonical byte form (`16 §2.2`) | `raw 255` is recognized; `raw 256` and `raw (-1)` are not values of this literal recognizer and are not wrapped | **NATIVE** (raw floor, not safe narrowing) |
 | `Int.toIntN` / `intToIntN` (all N, intended safe public narrowing) | `Int → Option IntN` | **Option** | **BUILT** — derived range check over native `int_to_*_raw`; raw spelling remains source-nameable (gap) | just-above-`MAX` ⇒ `None`, **never silent `Some`** | **DERIVED over NATIVE raw floor** |
 | `Int.toFloat` | `Int → Float` | total, **documented-lossy** | GAP | rounding-sensitive value = **defined IEEE r-t-n-e**; opaque `Int`, direct contract | **NATIVE** |
 | `Decimal.toFloat` | `Decimal → Float` | total, **documented-lossy** | GAP | **burden (re-run post-Decimal-DEMOTE):** naive `coeff.toFloat *. 10^exp` over derived `Decimal` **double-rounds** (two roundings compound → wrong last bit); **correctly-rounded decimal→binary is a real algorithm cliff** (David-Gay / Ryū-shaped, not a one-liner) → earns **NATIVE** | **NATIVE** (correct-rounding cliff) |

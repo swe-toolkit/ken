@@ -67,14 +67,15 @@ exercises**, exactly the way `DecEq Bool` already works via `eq_at_inductive`.
   (like constructor discrimination), not an assumption. It grows audited kernel
   *code* (the `IntLit` variant threaded through subst / whnf / conv / hash /
   typecheck / serialize) and, as a bonus, **retires the current
-  fresh-opaque-`Decl::Primitive`-per-occurrence literal hack + `num_values`
-  side-table** (reflect-don't-extend win).
+  fresh-opaque-`Decl::Primitive`-per-occurrence encoding for `Int`**; the
+  kernel does not read `num_values`.
 - The **universal** laws (Layer 1) stay trusted; **concrete** equality no longer
   is.
 
 ### Layer 2 extension — literal Int ordering (KERNEL-LEQ-INT-LITERAL-REDUCTION)
 
-The operator approved one additional kernel WHNF computation on 2026-10-01:
+The operator first approved one additional kernel WHNF computation on
+2026-10-01, before the Int/UInt8 extension below:
 
 ```
 leq_int (IntLit m) (IntLit n)  ⇝  True   if m <= n
@@ -84,9 +85,9 @@ leq_int (IntLit m) (IntLit n)  ⇝  True   if m <= n
 This is the registered `leq_int : Int → Int → Bool` operation only, using the
 same arbitrary-precision `BigInt <=` comparison as the interpreter. Both
 operands weak-head normalize before the literal guard; if either is not a
-literal, the call remains neutral. The other Int operations, including
-`eq_int`, do not gain kernel Op reduction. This extends the audited kernel
-computation, not the trusted certificate or postulate inventory. It supports
+literal, the call remains neutral. That tranche changed only `leq_int`.
+It extended audited kernel computation, not the trusted certificate or
+postulate inventory, and supported
 closed literal comparison goals and a kernel-local Bool elimination over their
 results. The guide's `const five : PosInt = 5` closes because `PosInt` uses
 `Equal Bool (leq_int 0 n) True` directly. By contrast, the current `isScalar`
@@ -95,6 +96,31 @@ definition stays stuck: `inRangeBool` composes its comparisons with unreduced
 work must replace that composition with transparent Bool elimination before
 closed scalar obligations can reduce. No elaborator-side assertion of their
 truth is licensed. See spec `16 §2.2` for the rule.
+
+### Layer 2 extension — literal Int and UInt8 computation
+
+The operator extended Layer 2 on 2026-12-17 to the guarded literal rules
+in `16 §2.2` (Architect `evt_7sspwfcgexbc7`). `IntLit` remains the Int
+representation. Each UInt8 literal is an application of the registered
+`int_to_uint8_raw` to an `IntLit` in `[0,255]`. This uses existing syntax
+and evaluation; it replaces every opaque UInt8 literal emitter but does
+not change other widths. The kernel neither consults the elaborator's
+payload table nor wraps an out-of-range raw application.
+
+The checked literal-operation registry selects reductions by `GlobalId`,
+including the existing `leq_int` rule. It computes the listed Int
+arithmetic and comparisons, byte widening, checked byte addition and
+wrapping byte addition from their operand WHNFs. Int division truncates
+toward zero; its remainder is `m−n·trunc(m/n)`. Division and remainder
+at zero, checked byte overflow, and unrecognized operands stay neutral.
+At the registered UInt8 carrier, `Eq` reduces on two recognized bytes
+to `Top` or `Bottom`; ordinary conversion still compares the terms.
+
+This grows audited computation but adds no primitive, postulate, or
+certificate to `trusted_base()`. Layer 1 is unchanged. Neither this
+extension nor K1 local unfolding decides range or order premises on
+abstract bytes or discharges `NoOvfAddUInt8`. Bitwise operations are
+outside this extension.
 
 ## Consequences
 

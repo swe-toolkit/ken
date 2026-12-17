@@ -478,34 +478,90 @@ The propext reduct lies at `Omega_l`, below the equality's
 
 ---
 
-**Primitive type.** `A` reduces to a primitive type (e.g. `Int`, `Float`,
-`String`). A primitive type with a registered decidable-equality certificate
-may compare **checked literal values** by the ADR 0013 gate:
+**Primitive type.** At the registered `Int` carrier, the existing ADR 0013
+Layer 2 gate compares two WHNF `IntLit` payloads. At the registered `UInt8`
+carrier, compare two byte values as recognized below. In either case `Eq`
+reduces to `Top` for equal payloads and `Bottom` for different payloads,
+at the equality's proposition level. If either endpoint fails the literal
+recognizer, `Eq` stays neutral, even for two occurrences of the same
+neutral endpoint. Other primitive carriers gain no equality rule here.
+This is reduction of the **proposition** `Eq`, not an extra rule of
+structural conversion or a new decidable-equality certificate.
 
-```
-Eq Int (literal m) (literal n)  ⇝  Top    when m = n
-Eq Int (literal m) (literal n)  ⇝  Bottom when m ≠ n
-```
+**Literal form and registration (ADR 0013 Layer 2).** `Int` literals are
+`IntLit n` for arbitrary-precision `n`, at the existing registered carrier.
+The canonical core form of a `UInt8` literal is `raw (IntLit n)` for
+`0 ≤ n ≤ 255`, where `raw` is the registered `int_to_uint8_raw` constant
+with no level arguments. There is no new term variant. All `UInt8` literal
+emitters use this form; there is no mixed model of canonical and freshly
+minted opaque byte literals. Opaque `PrimReduction::Literal` constants do not
+expose numeric payloads to the kernel, and the kernel does not consult the
+elaborator's `num_values` table. The other fixed widths, `Float`, `Float32`
+and `Decimal` retain their existing literal representation.
 
-This is a `PrimReduction::Literal` value comparison, not execution of an
-operation registered as `PrimReduction::Op`. Separately, ADR 0013 Layer 2
-adds registered `leq_int` to kernel weak-head `Op` computation, alongside
-the existing registered `string_to_list_char` view on a checked `String`
-literal (`17 §1`):
+`register_uint8_literal_carrier(env, uint8_id, widen_id, narrow_id)` installs
+one checked triple of declaration identities. It requires an already
+registered `Int` literal carrier, an unparameterized primitive `OpaqueType`
+`uint8_id : Type 0`, and monomorphic primitive `Op` declarations `widen_id`
+and `narrow_id` with exact types `UInt8 → Int` and `Int → UInt8`, using those
+carrier identities. It refuses duplicate registration. In what follows,
+`raw` means `narrow_id`, and `uint8_to_int` means `widen_id`.
 
-```
-leq_int (IntLit m) (IntLit n)  ⇝  True   when m <= n
-                              ⇝  False  when m > n
-```
+To recognize a byte operand, first take its WHNF in the current context.
+It must be `App(Const(narrow_id, []), x)` with `whnf(x) = IntLit n` in the
+same context and `0 ≤ n ≤ 255`. Recognition returns `n` without giving
+`raw` a rewrite rule of its own. The in-range application is the byte value;
+with a neutral or out-of-range argument it is not a recognized byte value.
+For instance, `raw (IntLit 300)` stays stuck, never turning into byte 44.
 
-The comparison uses the same arbitrary-precision `BigInt` ordering as the
-interpreter. Both operands must weak-head reduce to literals; if either is
-neutral, the application stays neutral. An `Op` application such as
-`eq_int 5 5` still stays neutral under conversion even with literal
-arguments, as do all other Int operations. An unregistered primitive type,
-or a registered type with either operand non-literal, likewise leaves `Eq`
-neutral. All registered `Op` reductions other than `leq_int` and the
-checked-literal `string_to_list_char` view (`17 §1`) remain K3-deferred.
+**Literal operation rules.** `register_literal_operation(env, id, kind)`
+checks a monomorphic primitive `Op` against the signature of the chosen row
+using the registered carriers, and records the `GlobalId` and operation
+kind. It refuses duplicate registrations. Where a row returns `Bool`, its
+result is the corresponding existing `True` or `False` constructor of the
+checked `Bool` result type. WHNF selects the row by the registered identity,
+not by the operation's symbol or by recognizing a same-typed declaration.
+This rekeys the existing `leq_int` rule along with the new rules.
+
+The table is for fully applied operations (no level arguments). In the Int
+rows the operand WHNFs must be `IntLit m` and `IntLit n`; in the UInt8 rows
+`v` and `w` must be recognized byte operands with payloads `a` and `b`.
+`q = trunc(m/n)` denotes the exact integer quotient rounded toward zero,
+only defined here for `n ≠ 0`. All arithmetic in the table is exact.
+
+| Registered operation | Signature | Reduct and extra guard |
+|---|---|---|
+| `add_int` | `Int → Int → Int` | `IntLit(m+n)` |
+| `sub_int` | `Int → Int → Int` | `IntLit(m−n)` |
+| `mul_int` | `Int → Int → Int` | `IntLit(m·n)` |
+| `eq_int` | `Int → Int → Bool` | `True` if `m = n`, otherwise `False` |
+| `leq_int` | `Int → Int → Bool` | `True` if `m ≤ n`, otherwise `False` |
+| `div_int` | `Int → Int → Int` | `IntLit q` if `n ≠ 0` |
+| `mod_int` | `Int → Int → Int` | `IntLit(m−n·q)` if `n ≠ 0` |
+| `uint8_to_int v` | `UInt8 → Int` | `IntLit a` |
+| `add_uint8 v w` | `UInt8 → UInt8 → UInt8` | `raw (IntLit(a+b))` if `a+b ≤ 255` |
+| `wrapping_add_uint8 v w` | `UInt8 → UInt8 → UInt8` | `raw (IntLit((a+b) mod 256))` |
+
+If any operand fails recognition, or an extra guard fails, the application
+stays neutral. In particular, neither Int division nor remainder at zero
+produces a value; `mod_int (-7) 3` reduces to `IntLit(-1)`, not `IntLit 2`.
+Checked byte addition does not wrap on overflow. Only the registered
+wrapping addition takes the nonnegative residue modulo 256.
+
+These rules use operand WHNF in the ambient context. A local definition can
+supply a literal through the existing δ-local rule (`17 §3.2`); a genuinely
+neutral variable does not. No rule decides range or order on an abstract
+operand, discharges `NoOvfAddUInt8`, or introduces a bitwise operation.
+For a recognized byte, narrowing after widening computes back to the same
+canonical value, consistent with the existing `uint8_int_retract`. This is
+not a new section law or a proof of the retraction on arbitrary terms. The
+literal `eq_int` rule agrees with the existing Layer 1 certificates on
+literal inputs; it supplies no universal certificate. No primitive or
+postulate is added, and `trusted_base()` gains no entry.
+
+The existing checked-literal `string_to_list_char` rule (`17 §1`) is
+unaffected. The `Op` tag alone authorizes runtime dispatch, not a kernel
+rewrite; an operation outside these rules gains no kernel computation.
 
 ---
 
