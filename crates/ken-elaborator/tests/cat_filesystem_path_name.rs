@@ -418,63 +418,113 @@ fn select_case<'s>(seed: &'s str, heading: &str) -> Result<&'s str, Selection> {
     Ok(&rest[..end])
 }
 
-/// The byte strings written as Ken `b"..."` literals in `text`, in order.
-fn byte_literals(text: &str) -> Vec<Vec<u8>> {
-    let mut literals = Vec::new();
-    let mut rest = text;
-    while let Some(open) = rest.find("b\"") {
-        let mut bytes = Vec::new();
-        let mut chars = rest[open + 2..].char_indices();
-        let close = loop {
-            let (at, c) = chars.next().expect("byte literal closes");
-            match c {
-                '"' => break at,
-                '\\' => match chars.next().expect("escape continues").1 {
-                    'x' => {
-                        let high = chars.next().expect("hex digit").1;
-                        let low = chars.next().expect("hex digit").1;
-                        let code = format!("{high}{low}");
-                        bytes.push(u8::from_str_radix(&code, 16).expect("hex escape"));
-                    }
-                    'r' => bytes.push(b'\r'),
-                    't' => bytes.push(b'\t'),
-                    'n' => bytes.push(b'\n'),
-                    other => bytes.push(u8::try_from(other).expect("ASCII escape")),
-                },
-                other => bytes.push(u8::try_from(other).expect("ASCII byte")),
-            }
-        };
-        literals.push(bytes);
-        rest = &rest[open + 2 + close + 1..];
-    }
-    literals
+/// The cells of one GFM table row. One optional outer pipe is dropped at
+/// each end; an escaped pipe is refused rather than split.
+fn row_cells(line: &str) -> Vec<&str> {
+    let line = line.trim();
+    assert!(
+        !line.contains("\\|"),
+        "seed table row escapes no pipe: {line:?}"
+    );
+    let line = line.strip_prefix('|').unwrap_or(line);
+    let line = line.strip_suffix('|').unwrap_or(line);
+    line.split('|').map(str::trim).collect()
 }
 
-/// One seed table row: its ID and the byte string in each later cell.
-fn table_rows(heading: &str) -> Vec<(String, Vec<Vec<u8>>)> {
+/// Whether `cells` form a GFM delimiter row: dashes, each optionally
+/// colon-aligned.
+fn is_delimiter(cells: &[&str]) -> bool {
+    cells.iter().all(|cell| {
+        let inner = cell.strip_prefix(':').unwrap_or(cell);
+        let inner = inner.strip_suffix(':').unwrap_or(inner);
+        !inner.is_empty() && inner.chars().all(|c| c == '-')
+    })
+}
+
+/// The bytes of a cell written as exactly one code span holding exactly one
+/// Ken byte literal. Any other text in the cell, a second literal, or an
+/// unknown escape is refused.
+fn cell_bytes(id: &str, cell: &str) -> Vec<u8> {
+    let refuse = || -> ! { panic!("{id}: cell {cell:?} is not one byte literal") };
+    let Some(body) = cell
+        .strip_prefix("`b\"")
+        .and_then(|rest| rest.strip_suffix("\"`"))
+    else {
+        refuse()
+    };
+    let mut bytes = Vec::new();
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' | '`' => refuse(),
+            '\\' => match chars.next() {
+                Some('x') => {
+                    let mut digit = || chars.next().and_then(|d| d.to_digit(16));
+                    let (Some(high), Some(low)) = (digit(), digit()) else {
+                        refuse()
+                    };
+                    bytes.push(u8::try_from(high * 16 + low).expect("two hex digits"));
+                }
+                Some('n') => bytes.push(b'\n'),
+                Some('r') => bytes.push(b'\r'),
+                Some('t') => bytes.push(b'\t'),
+                Some('\\') => bytes.push(b'\\'),
+                Some('"') => bytes.push(b'"'),
+                _ => refuse(),
+            },
+            c if c.is_ascii() && !c.is_ascii_control() => bytes.push(c as u8),
+            _ => refuse(),
+        }
+    }
+    bytes
+}
+
+/// The rows of the one GFM table in the seed case `heading`: each row's ID
+/// and the bytes of its `arity - 1` value cells. The case must hold exactly
+/// one table, with an `arity`-column header and delimiter row; every
+/// nonblank line from there to the table's end is a data row and must parse,
+/// and no line outside the table carries a pipe. Nothing is skipped.
+fn table_rows(heading: &str, prefix: char, arity: usize) -> Vec<(String, Vec<Vec<u8>>)> {
     let case = select_case(SEED, heading)
         .unwrap_or_else(|why| panic!("seed case {heading} selects: {why:?}"));
+    let lines: Vec<&str> = case.lines().collect();
+    let header = lines
+        .iter()
+        .position(|line| line.contains('|'))
+        .unwrap_or_else(|| panic!("{heading}: the case holds a table"));
+    assert_eq!(
+        row_cells(lines[header]).len(),
+        arity,
+        "{heading}: header has {arity} columns"
+    );
+    let delimiter = row_cells(lines.get(header + 1).copied().unwrap_or(""));
+    assert!(
+        delimiter.len() == arity && is_delimiter(&delimiter),
+        "{heading}: delimiter row follows the header"
+    );
+    let end = (header + 2..lines.len())
+        .find(|&at| lines[at].trim().is_empty())
+        .unwrap_or(lines.len());
+    for line in lines[..header].iter().chain(&lines[end..]) {
+        assert!(
+            !line.contains('|'),
+            "{heading}: one table and no stray row: {line:?}"
+        );
+    }
     let mut rows = Vec::new();
-    for line in case.lines() {
-        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-        if cells.len() < 3 {
-            continue;
-        }
-        let id = cells[1];
-        let numbered = id.len() > 1
-            && id[1..].chars().all(|c| c.is_ascii_digit())
-            && id.chars().next().is_some_and(|c| c.is_ascii_uppercase());
-        if !numbered {
-            continue;
-        }
-        let values = cells[2..cells.len() - 1]
-            .iter()
-            .map(|cell| {
-                let literals = byte_literals(cell);
-                assert_eq!(literals.len(), 1, "{id}: one byte literal per cell");
-                literals.into_iter().next().expect("one literal")
-            })
-            .collect();
+    for line in &lines[header + 2..end] {
+        let cells = row_cells(line);
+        assert_eq!(
+            cells.len(),
+            arity,
+            "{heading}: row {line:?} has {arity} cells"
+        );
+        let id = cells[0];
+        let numbered = id
+            .strip_prefix(prefix)
+            .is_some_and(|n| n.len() >= 2 && n.chars().all(|c| c.is_ascii_digit()));
+        assert!(numbered, "{heading}: row ID {id:?} is {prefix} and digits");
+        let values = cells[1..].iter().map(|cell| cell_bytes(id, cell)).collect();
         rows.push((id.to_owned(), values));
     }
     rows
@@ -618,8 +668,11 @@ fn laws_check_at_stated_types() {
 /// Promise class: normative compatibility vector: each expected byte string
 /// is the seed's result for its operand.
 /// MEASURED: the seed's path table holds rows P01 to P25 and its suffix
-/// table S01 to S08, each ID once; added rows are evaluated too. A row whose
-/// cells are not one byte literal each is refused. For each path row, `base_name` and `dir_name` of the operand,
+/// table S01 to S08, each ID once; added rows are evaluated too. Each case
+/// is read as one GFM table, with or without outer pipes, and every data row
+/// must parse: a malformed ID, a wrong cell count, a stray row outside the
+/// table, or a cell other than one code span holding one byte literal is
+/// refused, so no row is skipped. For each path row, `base_name` and `dir_name` of the operand,
 /// elaborated after the package and evaluated by the interpreter, equal the
 /// table's bytes; for each suffix row, `base_name` of the operand and
 /// `strip_suffix` of the suffix on that result do.
@@ -633,8 +686,8 @@ fn laws_check_at_stated_types() {
 /// added or reordered row is not.
 #[test]
 fn seed_rows_evaluate() {
-    let paths = table_rows(PATH_HEADING);
-    let suffixes = table_rows(SUFFIX_HEADING);
+    let paths = table_rows(PATH_HEADING, 'P', 4);
+    let suffixes = table_rows(SUFFIX_HEADING, 'S', 5);
     assert_holds_rows(&paths, 'P', 25, "path");
     assert_holds_rows(&suffixes, 'S', 8, "suffix");
     let mut source = String::from(

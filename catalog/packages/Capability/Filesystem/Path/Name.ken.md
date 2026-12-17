@@ -1969,7 +1969,7 @@ structural `Bytes` view.
    | Reader task | Section |
    |---|---|
    | Read the three operations | [The three operations](#the-three-operations) |
-| Read how the slash test and scans work | [The slash test and the scans](#the-slash-test-and-the-scans) |
+   | Read how the slash test and scans work | [The slash test and the scans](#the-slash-test-and-the-scans) |
    | Read the two name operations | [The last component and the parent](#the-last-component-and-the-parent) |
    | Remove a suffix | [Removing a suffix](#removing-a-suffix) |
    | Read a law's proof | [Laws & proofs](#laws--proofs) |
