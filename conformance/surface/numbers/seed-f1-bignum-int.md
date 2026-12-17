@@ -32,11 +32,13 @@ not two homes for one property:
   cannot reach. F1 delivers the "iff bignum" half of the ratified `18a §5.2`
   boundary.
 
-At the pre-Layer-2 F1 baseline, primitive `Eq` stayed neutral and the kernel
-did not call `ken-interp`. The i128 wrap was a **wrong value in the tested-
-not-trusted interpreter ring** (`18a §4`), not a false kernel proof. The
-later kernel literal rules (`16 §2.2`, ADR 0013 Layer 2) are separate from
-this F1 runtime oracle and do not execute the interpreter reducer.
+The kernel does not reflect the F1 interpreter's `eq_int` result into a
+proof. Even when the `eq_int` Op stayed neutral in conversion, direct
+`Eq Int` on registered literal endpoints could reduce to `Top` or `Bottom`
+by comparing the literals, not by running the Op. The i128 wrap was a
+**wrong value in the tested-not-trusted interpreter ring** (`18a §4`), not
+a false kernel proof. The later kernel literal Op rules (`16 §2.2`, ADR
+0013 Layer 2) do not execute the interpreter reducer.
 
 ## Reading disciplines (what these cases pin, and how they flip)
 
@@ -355,10 +357,10 @@ Structural / trace assertions on the canonical encoding — never a value.
   one value produce identical canonical bytes; zero keeps exactly one zero
   limb; `sign` is preserved and `+n`/`−n` stay distinct. No case admits a
   raw-limb (unstripped) or sign-dropping encoding.
-- **F1 is interpreter-local.** No case asserts a kernel reduction of these
-  ops. The kernel-neutral description belongs to the pre-Layer-2 baseline,
-  not the later literal contract (`16 §2.2`). This seed only tests the
-  interpreter and durable-value behavior.
+- **F1 is interpreter-local.** The kernel does not reflect the interpreter's
+  `eq_int` result; direct `Eq Int` on registered literal endpoints is a
+  separate kernel comparison (`16 §2.2`). No F1 case asserts kernel
+  reduction; this seed tests interpreter and durable-value behavior.
 
 ## Relationship to `seed-numbers.md` (single-home discipline)
 
