@@ -1,10 +1,13 @@
 //! APP-COREUTILS-BASENAME-DIRNAME: `examples/basename/basename.ken` and
 //! `examples/dirname/dirname.ken` on a real host, through `ken run`.
 //!
-//! Every expected output is a constant recorded from GNU coreutils 9.7
-//! `basename` and `dirname` with `LC_ALL=C` on the same argv, not computed
-//! from the Ken package the tools call. The operands are those of the three
-//! tables in spec §83 §4.
+//! Every expected stdout, and every stderr line for an argv GNU also
+//! rejects, is a constant recorded from GNU coreutils 9.7 `basename` and
+//! `dirname` with `LC_ALL=C` on the same argv, not computed from the Ken
+//! package the tools call. The exit codes follow the tac scheme, and the
+//! stderr lines for long options, which GNU accepts, are the tools' own;
+//! `invalid_invocations_exit_2_and_name_the_problem` separates the two. The
+//! operands are those of the three tables in spec §83 §4.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
@@ -267,15 +270,20 @@ fn dirname_option_rows_match_gnu() {
 }
 
 /// AC-2, invalid invocations. Promise class: normative compatibility
-/// vector for stderr, which is GNU's first line on the same argv; the exit
-/// code is the tac scheme's 2, where GNU exits 1 (a documented
-/// divergence). `--help` and the long spellings are refused, where GNU
-/// accepts them. MEASURED: exit code, stdout and stderr per row. CLAIMED:
-/// an invalid invocation prints nothing to stdout, names the problem on
-/// stderr and exits 2.
+/// vector, in two populations. `gnu_rejects` holds argv that GNU 9.7 also
+/// rejects; each stderr constant is GNU's first error line on the same argv,
+/// and the exit is the tac scheme's 2 where GNU exits 1 (a documented
+/// divergence). `ken_refuses` holds argv that GNU accepts: `basename --help`
+/// prints usage on stdout and exits 0, and `dirname --zero a` prints `.` NUL
+/// and exits 0. The tools refuse them, a documented divergence, and each
+/// stderr constant is the tool's own line, not a GNU vector. It takes the
+/// form of GNU's line for a long option GNU does not know, such as
+/// `basename: unrecognized option '--foo'`. MEASURED: exit code, stdout and
+/// stderr per row. CLAIMED: an invalid invocation prints nothing to stdout,
+/// names the problem on stderr and exits 2.
 #[test]
 fn invalid_invocations_exit_2_and_name_the_problem() {
-    let rows: [(Tool, &[&str], &[u8]); 11] = [
+    let gnu_rejects: [(Tool, &[&str], &[u8]); 9] = [
         (Tool::Basename, &[], b"basename: missing operand\n"),
         (Tool::Basename, &["-a"], b"basename: missing operand\n"),
         (
@@ -298,11 +306,6 @@ fn invalid_invocations_exit_2_and_name_the_problem() {
             &["-s"],
             b"basename: option requires an argument -- 's'\n",
         ),
-        (
-            Tool::Basename,
-            &["--help"],
-            b"basename: unrecognized option '--help'\n",
-        ),
         (Tool::Dirname, &[], b"dirname: missing operand\n"),
         (Tool::Dirname, &["-z"], b"dirname: missing operand\n"),
         (
@@ -310,13 +313,20 @@ fn invalid_invocations_exit_2_and_name_the_problem() {
             &["-a", "a"],
             b"dirname: invalid option -- 'a'\n",
         ),
+    ];
+    let ken_refuses: [(Tool, &[&str], &[u8]); 2] = [
+        (
+            Tool::Basename,
+            &["--help"],
+            b"basename: unrecognized option '--help'\n",
+        ),
         (
             Tool::Dirname,
             &["--zero", "a"],
             b"dirname: unrecognized option '--zero'\n",
         ),
     ];
-    for (tool, args, message) in rows {
+    for (tool, args, message) in gnu_rejects.into_iter().chain(ken_refuses) {
         let ran = run(tool, args, false);
         assert_eq!(ran.code, 2, "{tool:?} {args:?}");
         assert!(ran.stdout.is_empty(), "{tool:?} {args:?}");

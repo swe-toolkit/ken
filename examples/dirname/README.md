@@ -35,8 +35,12 @@ empty argument are operands.
 
 - **0:** Every result was printed.
 - **2:** Invalid invocation: no operand, or an unknown option. Stderr names
-  the problem, as GNU's first line does, for example
-  `dirname: missing operand`.
+  the problem. For an invocation GNU also rejects, the line is GNU's first
+  error line, for example `dirname: missing operand`. A long option is
+  refused with this tool's own line,
+  `dirname: unrecognized option '--zero'`, in the form GNU uses for a long
+  option it does not know; GNU accepts `--zero` and the other long
+  spellings below.
 - **3:** A console write failed.
 
 The entrypoint declares `program capabilities FS APartial`, as the other

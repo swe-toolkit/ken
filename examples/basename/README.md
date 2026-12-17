@@ -44,8 +44,12 @@ accepted. A lone dash and an empty argument are operands.
 
 - **0:** Every result was printed.
 - **2:** Invalid invocation: no operand, an extra operand, an unknown
-  option, or `-s` with no suffix. Stderr names the problem, as GNU's first
-  line does, for example `basename: extra operand 'z'`.
+  option, or `-s` with no suffix. Stderr names the problem. For an
+  invocation GNU also rejects, the line is GNU's first error line, for
+  example `basename: extra operand 'z'`. A long option is refused with this
+  tool's own line, `basename: unrecognized option '--help'`, in the form
+  GNU uses for a long option it does not know; GNU accepts `--help` and the
+  long spellings below.
 - **3:** A console write failed.
 
 The entrypoint declares `program capabilities FS APartial`, as the other
