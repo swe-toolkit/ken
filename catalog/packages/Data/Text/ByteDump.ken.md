@@ -56,13 +56,13 @@ import Core.Logic.Conjunction (And)
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.Derived (list_append, list_concat, map, reverse)
+import Data.Collections.Derived (list_append, list_concat, map, reverse, reverse_length)
 
 import Data.Collections.List (length)
 
 import Data.Numeric.Nat.Arithmetic (add, mul)
 
-import Data.Numeric.Nat.Order (lt_nat)
+import Data.Numeric.Nat.Order (leq_nat_add_right_bound, leq_nat_weaken_right, lt_nat)
 
 pub data DumpRow = MkDumpRow Nat (List UInt8)
 
@@ -641,49 +641,6 @@ bytes, and a flushed row has between one and sixteen. `dump_fill_offsets`
 shows each row is emitted at the offset in hand.
 
 ```ken
-theorem dump_length_reverse
-      (xs : List UInt8)
-    : Equal Nat (length UInt8 (reverse UInt8 xs)) (length UInt8 xs) =
-  match xs {
-    Nil ↦ Proved;
-    Cons byte rest ↦
-      trans
-        Nat
-        (length UInt8 (list_append UInt8 (reverse UInt8 rest) (Cons UInt8 byte (Nil UInt8))))
-        (add (length UInt8 (reverse UInt8 rest)) (Suc Zero))
-        (Suc (length UInt8 rest))
-        ((proof length for list_append)
-          UInt8
-          (reverse UInt8 rest)
-          (Cons UInt8 byte (Nil UInt8)))
-        (cong
-          Nat
-          Nat
-          (length UInt8 (reverse UInt8 rest))
-          (length UInt8 rest)
-          Suc
-          (dump_length_reverse rest))
-  }
-
-theorem dump_leq_add (k : Nat) (n : Nat) : Equal Bool (leq_nat n (add k n)) True =
-  match n {
-    Zero ↦ Proved;
-    Suc m ↦ dump_leq_add k m
-  }
-
-theorem dump_leq_suc
-      (a : Nat)
-    : (b : Nat) → Equal Bool (leq_nat a b) True → Equal Bool (leq_nat a (Suc b)) True =
-  match a {
-    Zero ↦ λb. λh. Proved;
-    Suc a2 ↦
-      λb.
-        match b {
-          Zero ↦ λh. absurd h;
-          Suc b2 ↦ λh. dump_leq_suc a2 b2 h
-        }
-  }
-
 theorem dump_fill_concat
       (xs : List UInt8)
     : (offset : Nat)
@@ -824,7 +781,7 @@ theorem dump_last_bounds
 theorem dump_fill_last_bound
       (left : Nat) (n : Nat) (fits : Equal Nat (add left (Suc n)) dump_last_slot)
     : Equal Bool (leq_nat (Suc n) dump_width) True =
-  dump_leq_suc
+  leq_nat_weaken_right
     (Suc n)
     dump_last_slot
     (trans
@@ -837,7 +794,7 @@ theorem dump_fill_last_bound
         (leq_nat (Suc n) (add left (Suc n)))
         (leq_nat (Suc n) dump_last_slot)
         (cong Nat Bool (add left (Suc n)) dump_last_slot (λm. leq_nat (Suc n) m) fits))
-      (dump_leq_add left (Suc n)))
+      (leq_nat_add_right_bound left (Suc n)))
 
 theorem dump_fill_widths
       (xs : List UInt8)
@@ -858,7 +815,7 @@ theorem dump_fill_widths
                   dump_last_bounds
                     (reverse UInt8 (Cons UInt8 byte rest))
                     (length UInt8 rest)
-                    (dump_length_reverse (Cons UInt8 byte rest))
+                    (reverse_length UInt8 (Cons UInt8 byte rest))
                     (dump_fill_last_bound left (length UInt8 rest) fits)
             };
     Cons byte rest ↦
@@ -876,7 +833,7 @@ theorem dump_fill_widths
                       (length UInt8 (reverse UInt8 (Cons UInt8 byte row)))
                       (Suc (length UInt8 row))
                       dump_width
-                      (dump_length_reverse (Cons UInt8 byte row))
+                      (reverse_length UInt8 (Cons UInt8 byte row))
                       (cong
                         Nat
                         Nat
@@ -2135,11 +2092,13 @@ matching on the computed test.
    `uint8_deceq_complete` from `Core.Classes.LawfulClasses`; `list_eq` from
    `Core.Logic.Compare`; `And` from `Core.Logic.Conjunction`; `cong`, `sym`
    and `trans` from `Core.Logic.Transport`; `list_append` with its `assoc`
-   and `length` proofs, `list_concat`, `map` and `reverse` from
-   `Data.Collections.Derived`; `length` from `Data.Collections.List`; `add`
-   and `mul` with the `zero_l` and `suc_l` proofs of `add` and the `zero_l`
-   and `comm` proofs of `mul` from `Data.Numeric.Nat.Arithmetic`; and
-   `lt_nat` from `Data.Numeric.Nat.Order`.
+   and `length` proofs, `list_concat`, `map`, `reverse` and
+   `reverse_length` from `Data.Collections.Derived`; `length` from
+   `Data.Collections.List`; `add` and `mul` with the `zero_l` and `suc_l`
+   proofs of `add` and the `zero_l` and `comm` proofs of `mul` from
+   `Data.Numeric.Nat.Arithmetic`; and
+   `lt_nat`, `leq_nat_add_right_bound` and `leq_nat_weaken_right` from
+   `Data.Numeric.Nat.Order`.
 5. **`trusted_base()` delta.** **Zero.** The entry declares no postulate,
    `Axiom`, foreign declaration or primitive, and loading it leaves the
    `trusted_base()` identity set unchanged.

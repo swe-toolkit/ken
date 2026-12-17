@@ -1653,7 +1653,7 @@ theorem append_length_snoc
         (append_length_snoc a t y)
   }
 
-theorem reverse_length
+pub theorem reverse_length
       (a : Type) (xs : List a)
     : Equal Nat (length a (reverse a xs)) (length a xs) =
   match xs {
@@ -6037,7 +6037,8 @@ reference implementation.
    `sort::sorted`, `sort::perm`, `sort::length`, `sort::member`,
    `sort::stable_class`, `sort::comparator_cong`, `sort::take_append`,
    `sort::map`, and `sort::sorted_fixed`. The public
-   `list_sorted_head_bounded` carries its transitivity premise. All other
+   `list_sorted_head_bounded` carries its transitivity premise, and the
+   public `reverse_length` gives the length of a reversed list. All other
    definitions in this package are package-local;
    `cat_derived_pub_export.rs` is the authoritative inventory, and
    publishing another name is a separate change to both.
