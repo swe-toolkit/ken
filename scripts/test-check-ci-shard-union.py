@@ -645,5 +645,73 @@ class Fixtures(unittest.TestCase):
         )
 
 
+
+def timing(test_id, seconds, result="PASS"):
+    return {"test_id": test_id, "seconds": seconds, "result": result}
+
+
+class BasisRefreshTrigger(unittest.TestCase):
+    """The refresh trigger lists long passing tests that the basis lacks."""
+
+    LONG = "fixture::bin long_test"
+    BASIS = {"fixture::bin measured_test": {"run:1": 500.0}}
+
+    def due(self, *records, basis=None):
+        return _checker.basis_refresh_due(list(records), self.BASIS if basis is None else basis)
+
+    def test_long_pass_without_a_basis_row_is_due(self):
+        self.assertEqual(self.due(timing(self.LONG, 400.0)), [self.LONG])
+
+    def test_long_pass_with_a_basis_row_is_not_due(self):
+        self.assertEqual(self.due(timing("fixture::bin measured_test", 400.0)), [])
+
+    def test_pass_at_or_under_the_threshold_is_not_due(self):
+        self.assertEqual(self.due(timing(self.LONG, 299.0)), [])
+        self.assertEqual(self.due(timing(self.LONG, 300.0)), [])
+        self.assertEqual(self.due(timing(self.LONG, 300.5)), [self.LONG])
+
+    def test_long_failure_is_not_due(self):
+        self.assertEqual(self.due(timing(self.LONG, 400.0, "FAIL")), [])
+
+    def test_due_identities_are_sorted_and_distinct_across_shards(self):
+        other = "fixture::alpha long_test"
+        self.assertEqual(
+            self.due(timing(self.LONG, 400.0), timing(other, 301.0), timing("fixture::bin short", 1.0)),
+            [other, self.LONG],
+        )
+
+    def run_with_long_record(self, seconds):
+        with Fixtures.fixture(Fixtures()) as temporary:
+            path = Path(temporary) / "realized-shards" / "realized-shard-1" / "workspace-timings.json"
+            value = json.loads(path.read_text())
+            identity = value["records"][0]["test_id"]
+            value["records"][0]["seconds"] = seconds
+            path.write_text(json.dumps(value))
+            summary = Path(temporary) / "summary.md"
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT)], cwd=temporary, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                env={**os.environ, "GITHUB_RUN_ID": "123", "CI_FORMATTER_CORPUS_RELEVANT": "true",
+                     "GITHUB_STEP_SUMMARY": str(summary)},
+            )
+            recorded = summary.read_text() if summary.exists() else ""
+        return identity, result, recorded
+
+    def test_checker_warns_records_and_still_passes(self):
+        identity, result, recorded = self.run_with_long_record(400.0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        line = f"duration basis refresh due: {identity}"
+        warnings = [row for row in result.stdout.splitlines() if row.startswith("::warning::")]
+        self.assertEqual(warnings, [f"::warning::{line}"])
+        self.assertEqual(recorded, line + "\n")
+
+    def test_checker_is_silent_when_nothing_is_due(self):
+        _, result, recorded = self.run_with_long_record(1.0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("::warning::", result.stdout)
+        self.assertIn("CI_DURATION_BASIS_REFRESH_DUE count=0", result.stdout)
+        self.assertEqual(recorded, "")
+
+
 if __name__ == "__main__":
     unittest.main()
