@@ -146,7 +146,7 @@ fn select(source: &str, selection: Selection, add_missing_import: bool) -> Strin
             module: imported,
             kind: ImportKind::Selective(items),
             span,
-        } = declaration
+        } = &declaration
         else {
             continue;
         };
@@ -158,14 +158,14 @@ fn select(source: &str, selection: Selection, add_missing_import: bool) -> Strin
             continue;
         }
         let items = items
-            .into_iter()
+            .iter()
             .map(|item| {
                 if item.name == name && item.rename.is_none() {
                     marker.to_string()
                 } else {
-                    match item.rename {
+                    match &item.rename {
                         Some(rename) => format!("{} as {rename}", item.name),
-                        None => item.name,
+                        None => item.name.clone(),
                     }
                 }
             })

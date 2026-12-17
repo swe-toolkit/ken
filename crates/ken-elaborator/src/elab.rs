@@ -20359,7 +20359,7 @@ fn reassociate_rtype(
         // so no operator spine can occur there today and a leaf would be correct
         // on every input the grammar can currently produce. But this function
         // justifies each arm as reaching or not, its sibling
-        // `reassociate_default_type` was given a descending arm in the same
+        // `reassociate_default_expr` was given a descending arm in the same
         // change, and the unreachability argument is the part that rots when
         // the base's shape widens. Three lines cost less than the argument.
         RType::RProj(base, field, span) => RType::RProj(

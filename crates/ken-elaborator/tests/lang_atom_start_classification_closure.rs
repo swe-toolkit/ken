@@ -199,7 +199,7 @@ fn the_effect_row_veto_governs_the_expression_position_too() {
 // Invariant 1 is also the likelier of the two to break (a comma-bearing or
 // bracketed pattern form is far more plausible than legalising `{}`), so the
 // weaker instrument guards the more exposed invariant. The compensating
-// warning is a note on `parse_pattern`, where the author who breaks it is
+// warning is a note on `enter_pattern`, where the author who breaks it is
 // actually reading.
 // ---------------------------------------------------------------------------
 
@@ -222,7 +222,7 @@ fn invariant_1_no_depth_zero_comma_precedes_the_first_arrow_in_an_arm_block() {
     // the trace is short: legalise multi-pattern arms, and
     //
     //   the scan hits `Comma` at depth 0        -> returns FALSE
-    //   the `{` is taken as a record literal    -> parse_record_expr errors
+    //   the `{` is taken as a record literal    -> enter_record_expr errors
     //   parses(..) is still FALSE               -> assert!(!parses(..)) PASSES
     //
     // The pin is SUPPRESSED BY EXACTLY THE DEFECT IT EXISTS TO DETECT: the
@@ -231,7 +231,7 @@ fn invariant_1_no_depth_zero_comma_precedes_the_first_arrow_in_an_arm_block() {
     // REPAIRS the scan, at which point the source starts parsing and this
     // reds. That is real value -- it lands the next author in this file -- but
     // it is a trailing indicator, and the warning that reaches the author who
-    // BREAKS it is the note on `parse_pattern`.
+    // BREAKS it is the note on `enter_pattern`.
     assert!(
         !parses("fn f (v : T) : Bool = match v { a, b ↦ x }"),
         "a depth-0 comma in an arm block must stay illegal -- if it becomes \
@@ -244,10 +244,10 @@ fn invariant_1_no_depth_zero_comma_precedes_the_first_arrow_in_an_arm_block() {
 fn invariant_2_an_empty_brace_is_not_a_legal_record_literal() {
     // A GENUINE DETECTOR, unlike invariant 1's tripwire -- and MEASURED, not
     // reasoned. The Architect derived this and language-qa declined to test it
-    // ("would require changing `parse_record_expr`, out of scope for a QA
+    // ("would require changing `enter_record_expr`, out of scope for a QA
     // probe"), so it was the last claim here standing on argument alone.
     //
-    // Run: `parse_record_expr` mutated to accept `{}` as an empty record
+    // Run: `enter_record_expr` mutated to accept `{}` as an empty record
     // literal. Result -- this test's PIN ROW reds, "an empty record literal
     // must stay illegal", and the other NINE cases stay green. One test, its
     // pin, nothing else. That is the detector firing at the moment of
@@ -255,11 +255,11 @@ fn invariant_2_an_empty_brace_is_not_a_legal_record_literal() {
     //
     // The mechanism is as derived: `{}` becoming legal makes it the FIRST atom
     // of this const's body, so the argument loop's exclusion never gates it,
-    // `parse_record_expr` accepts, and `parses(..)` flips TRUE.
+    // `enter_record_expr` accepts, and `parses(..)` flips TRUE.
     //
     // `RBrace if offset == 1 => return true` classifies `{}` as an arm block,
     // and that is safe ONLY because `{}` is not a record literal:
-    // `parse_record_expr` calls `expect_ident()` straight after `{`.
+    // `enter_record_expr` calls `expect_ident()` straight after `{`.
     assert!(
         !parses("const k : R = {}"),
         "an empty record literal must stay illegal -- if it becomes legal, \
@@ -301,7 +301,7 @@ fn ac0_a_bare_truncation_is_an_argument_in_both_positions() {
     assert!(
         parses("fn f (x : G ‖Bool‖) : Bool = y"),
         "AC-0: and as a TYPE argument -- `TruncBar` is position-polymorphic, \
-         with arms in both parse_atom_type and parse_atom_expr_base"
+         with arms in both enter_type_atom and parse_atom_expr_base"
     );
 }
 

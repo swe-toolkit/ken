@@ -114,7 +114,7 @@ fn seed_case(name: &str) -> String {
         let found = parse_decls(source)
             .expect("§14 seed program parses")
             .into_iter()
-            .any(|decl| matches!(decl, SourceDecl::TheoremDecl { name: actual, .. } if actual == name));
+            .any(|decl| matches!(&decl, SourceDecl::TheoremDecl { name: actual, .. } if actual == name));
         if found {
             assert!(
                 selected.replace(source).is_none(),

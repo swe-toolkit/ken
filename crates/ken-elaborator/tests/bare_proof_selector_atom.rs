@@ -9,7 +9,7 @@ use ken_elaborator::{
 };
 
 fn selector_bytes(source: &str) -> Vec<u8> {
-    match parse_expr(source).unwrap_or_else(|error| panic!("{source:?} should parse: {error}")) {
+    match &parse_expr(source).unwrap_or_else(|error| panic!("{source:?} should parse: {error}")) {
         Expr::EAttachedProofRef {
             subject,
             proof_name,
@@ -52,14 +52,14 @@ fn bare_grouped_and_canonical_selectors_have_identical_ast_and_elaboration() {
 #[test]
 fn application_wraps_outside_the_single_path_selector_subject() {
     let parsed = parse_expr("proof p for Mod.s a b").expect("applied bare selector should parse");
-    match parsed {
+    match &parsed {
         Expr::EApp(outer_fun, outer_arg, _) => {
-            assert!(matches!(*outer_arg, Expr::EVar(ref name, _) if name == "b"));
-            match *outer_fun {
+            assert!(matches!(**outer_arg, Expr::EVar(ref name, _) if name == "b"));
+            match &**outer_fun {
                 Expr::EApp(inner_fun, inner_arg, _) => {
-                    assert!(matches!(*inner_arg, Expr::EVar(ref name, _) if name == "a"));
+                    assert!(matches!(**inner_arg, Expr::EVar(ref name, _) if name == "a"));
                     assert!(matches!(
-                        *inner_fun,
+                        **inner_fun,
                         Expr::EAttachedProofRef {
                             ref subject,
                             ref proof_name,

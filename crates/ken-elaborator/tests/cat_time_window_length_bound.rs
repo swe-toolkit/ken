@@ -43,7 +43,7 @@ fn states(program: &str, theorem: &str) -> bool {
     parse_decls(program)
         .expect("seed Ken parses")
         .into_iter()
-        .any(|decl| matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem))
+        .any(|decl| matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem))
 }
 
 // The one source fence stating `theorem`. Two fences stating it would leave
@@ -211,7 +211,7 @@ fn expect_false_theorem_rejected(env: &mut ElabEnv, negative: &str, theorem: &st
                 .expect("negative is valid Ken")
                 .into_iter()
                 .any(|decl| {
-                    matches!(decl, SourceDecl::TheoremDecl { name, span: stated, .. }
+                    matches!(&decl, SourceDecl::TheoremDecl { name, span: stated, .. }
                         if name == theorem
                             && span.start >= stated.start
                             && span.end <= stated.end

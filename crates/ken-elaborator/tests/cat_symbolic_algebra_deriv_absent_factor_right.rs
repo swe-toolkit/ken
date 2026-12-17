@@ -120,7 +120,7 @@ fn seed_case<'a>(seed: &'a str, name: &str) -> &'a str {
     {
         let source = &seed[fence.body_range];
         for decl in parse_decls(source).expect("§26 seed client parses") {
-            if matches!(decl, SourceDecl::TheoremDecl { name: actual, .. } if actual == name) {
+            if matches!(&decl, SourceDecl::TheoremDecl { name: actual, .. } if actual == name) {
                 assert!(selected.replace(source).is_none(), "unique seed row {name}");
             }
         }

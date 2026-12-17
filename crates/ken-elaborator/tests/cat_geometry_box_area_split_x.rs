@@ -84,7 +84,7 @@ fn seed_case<'a>(seed: &'a str, theorem: &str) -> &'a str {
     {
         let source = &seed[fence.body_range];
         for decl in parse_decls(source).expect("§24 seed source parses") {
-            if matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem) {
+            if matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem) {
                 assert!(selected.replace(source).is_none(), "duplicate {theorem}");
             }
         }

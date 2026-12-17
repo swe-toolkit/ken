@@ -45,7 +45,7 @@ fn omit_redundant_is_true(source: &str) -> String {
             module,
             kind: ImportKind::Selective(items),
             span,
-        } = declaration
+        } = &declaration
         {
             if module != "Core.Classes.LawfulClasses" {
                 continue;
@@ -56,9 +56,9 @@ fn omit_redundant_is_true(source: &str) -> String {
                 if item.name == "IsTrue" && item.rename.is_none() {
                     removed = true;
                 } else {
-                    keep.push(match item.rename {
+                    keep.push(match &item.rename {
                         Some(alias) => format!("{} as {alias}", item.name),
-                        None => item.name,
+                        None => item.name.clone(),
                     });
                 }
             }

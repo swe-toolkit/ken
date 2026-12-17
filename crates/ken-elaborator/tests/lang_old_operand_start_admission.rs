@@ -71,15 +71,15 @@ fn bare_head_only_operands_reject_locally_and_grouped_forms_parse() {
 
 #[test]
 fn existing_old_atom_and_projection_shapes_are_preserved() {
-    match parse_expr("old (f x)").expect("grouped application operand must parse") {
-        Expr::EOld(argument, _) => assert!(matches!(*argument, Expr::EApp(_, _, _))),
+    match &parse_expr("old (f x)").expect("grouped application operand must parse") {
+        Expr::EOld(argument, _) => assert!(matches!(**argument, Expr::EApp(_, _, _))),
         other => panic!("expected old of one grouped application atom, got {other:?}"),
     }
 
-    match parse_expr("(old x).field").expect("projection from grouped old must parse") {
+    match &parse_expr("(old x).field").expect("projection from grouped old must parse") {
         Expr::EProj(subject, field, _) => {
             assert_eq!(field, "field");
-            assert!(matches!(*subject, Expr::EOld(_, _)));
+            assert!(matches!(**subject, Expr::EOld(_, _)));
         }
         other => panic!("expected projection from old, got {other:?}"),
     }
@@ -91,8 +91,8 @@ fn existing_old_atom_and_projection_shapes_are_preserved() {
         );
     }
 
-    match parse_expr("keep old x").expect("old must remain an application argument") {
-        Expr::EApp(_, argument, _) => assert!(matches!(*argument, Expr::EOld(_, _))),
+    match &parse_expr("keep old x").expect("old must remain an application argument") {
+        Expr::EApp(_, argument, _) => assert!(matches!(**argument, Expr::EOld(_, _))),
         other => panic!("ExprAtomForm::Old must remain an argument form, got {other:?}"),
     }
 }

@@ -29,7 +29,7 @@ fn resolved_shape(source: &str) -> String {
 /// `Let` shape.
 fn assert_group_len(source: &str, expected: usize) {
     let parsed = parse_expr(source).expect("boundary fixture parses");
-    let Expr::ELet(bindings, _, _) = parsed else {
+    let Expr::ELet(bindings, _, _) = &parsed else {
         panic!("expected a let expression, got {parsed:?}");
     };
     assert_eq!(bindings.len(), expected);
@@ -51,7 +51,7 @@ fn ac1_binding_separators_are_context_local() {
 
     let arm_body = parse_expr("match Zero { Zero ↦ let x = Zero; y = x in y; Suc n ↦ n; }")
         .expect("a grouped let in an arm must not consume arm separators");
-    let Expr::EMatch { arms, .. } = arm_body else {
+    let Expr::EMatch { arms, .. } = &arm_body else {
         panic!("expected match fixture");
     };
     assert_eq!(arms.len(), 2);

@@ -167,8 +167,8 @@ fn excluded_trace_accepts_and_included_head_refuses_at_its_miss_lemma() {
     let e1_span = parse_decls(&refused)
         .expect("closed [1,5) client parses")
         .into_iter()
-        .find_map(|decl| match decl {
-            SourceDecl::TheoremDecl { name, span, .. } if name == "e1_misses" => Some(span),
+        .find_map(|decl| match &decl {
+            SourceDecl::TheoremDecl { name, span, .. } if name == "e1_misses" => Some(span.clone()),
             _ => None,
         })
         .expect("e1 miss lemma exists");

@@ -203,12 +203,12 @@ fn completeness_cases(source: &str) -> Vec<CompletenessCase> {
             body,
             span: theorem_span,
             ..
-        } = decl
+        } = &decl
         else {
             continue;
         };
         let mut args = Vec::new();
-        let mut head = &body;
+        let mut head = body;
         while let Expr::EApp(function, argument, _) = head {
             args.push(argument.as_ref());
             head = function;
@@ -239,7 +239,7 @@ fn completeness_cases(source: &str) -> Vec<CompletenessCase> {
             &source[body.span().start..final_span.start],
         );
         cases.push(CompletenessCase {
-            theorem_span,
+            theorem_span: theorem_span.clone(),
             upper_true,
             upper_false: format!("{bound} False"),
             event_at_lo: format!("Equal Nat ({event_time}) ({})", snippet(lo)),

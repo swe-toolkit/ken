@@ -100,7 +100,7 @@ fn seed_case(theorem_name: &str) -> &'static str {
             .expect("§13 seed source fence parses")
             .into_iter()
             .any(
-                |decl| matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
+                |decl| matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
             );
         if found {
             assert!(
@@ -136,7 +136,7 @@ fn closed_theorem_shape(source: &str, theorem_name: &str) -> (String, String) {
     let found = parse_decls(source)
         .expect("§13 theorem parses")
         .into_iter()
-        .filter_map(|decl| match decl {
+        .filter_map(|decl| match &decl {
             SourceDecl::TheoremDecl {
                 name,
                 params,

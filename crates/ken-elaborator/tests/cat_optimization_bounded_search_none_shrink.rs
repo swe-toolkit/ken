@@ -71,7 +71,7 @@ fn seed_case(theorem: &str) -> &'static str {
     {
         let source = &SEED[fence.body_range];
         for decl in parse_decls(source).expect("seed source parses") {
-            if matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem) {
+            if matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem) {
                 assert!(
                     selected.replace(source).is_none(),
                     "{theorem} must identify one seed theorem"

@@ -155,7 +155,7 @@ fn prefix(seed: &str) -> &str {
 
 fn refused_twin(seed: &str) -> &str {
     let mut twins = seed_clients(seed).flat_map(|(source, decls)| {
-        decls.into_iter().filter_map(move |decl| match decl {
+        decls.into_iter().filter_map(move |decl| match &decl {
             SourceDecl::TheoremDecl { name, span, .. } if name == TWIN => {
                 Some(&source[span.start..span.end])
             }
@@ -242,7 +242,7 @@ fn open_probe(prefix: &str, row: &str, probe: &str, rhs: Option<&str>, proof: &s
             theorem,
             body,
             ..
-        } = decl
+        } = &decl
         {
             if name != row {
                 continue;

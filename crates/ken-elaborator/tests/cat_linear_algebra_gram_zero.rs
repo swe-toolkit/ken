@@ -109,7 +109,7 @@ fn seed_case<'a>(seed: &'a str, theorem: &str) -> &'a str {
     {
         let source = &seed[fence.body_range];
         for decl in parse_decls(source).expect("§27 seed source parses") {
-            if matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem) {
+            if matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem) {
                 assert!(selected.replace(source).is_none(), "duplicate {theorem}");
             }
         }
@@ -211,8 +211,8 @@ fn authored_gram_zero_checks_and_the_arbitrary_product_twin_refuses() {
     let claim = parse_decls(refused)
         .expect("refused seed parses")
         .into_iter()
-        .find_map(|decl| match decl {
-            SourceDecl::TheoremDecl { name, span, .. } if name == TWIN => Some(span),
+        .find_map(|decl| match &decl {
+            SourceDecl::TheoremDecl { name, span, .. } if name == TWIN => Some(span.clone()),
             _ => None,
         })
         .expect("refused twin declaration span");
@@ -245,10 +245,10 @@ fn authored_open_gram_zero_does_not_close_by_computation() {
     let (claim, body) = parse_decls(accepted)
         .expect("accepted seed parses")
         .into_iter()
-        .find_map(|decl| match decl {
+        .find_map(|decl| match &decl {
             SourceDecl::TheoremDecl {
                 name, span, body, ..
-            } if name == OPEN_ROW => Some((span, body.span().clone())),
+            } if name == OPEN_ROW => Some((span.clone(), body.span().clone())),
             _ => None,
         })
         .expect("open theorem declaration and body spans");

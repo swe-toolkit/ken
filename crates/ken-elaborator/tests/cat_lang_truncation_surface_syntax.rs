@@ -592,13 +592,16 @@ fn d1_annotation_trunc_as_let_annotation_elaborates() {
 #[test]
 fn d1_annotation_trunc_as_ascription_elaborates() {
     let mut env = mk_env();
-    env.elaborate_expr("trunc_intro_ascription_probe", "(trunc_intro True : ‖Bool‖)")
-        .expect("the diagnostic's ascription remedy `(trunc_intro a : ‖A‖)` must parse and elaborate");
+    env.elaborate_expr(
+        "trunc_intro_ascription_probe",
+        "(trunc_intro True : ‖Bool‖)",
+    )
+    .expect("the diagnostic's ascription remedy `(trunc_intro a : ‖A‖)` must parse and elaborate");
 }
 
 // ----- traversal-closure coverage (QA respin) -----
 // The Type/RType traversals that descend on a WILDCARD fallback treated a bare
-// `‖A‖` as a leaf: reassociate_default_type, reassociate_rtype,
+// `‖A‖` as a leaf: reassociate_default_expr, reassociate_rtype,
 // instantiate_instance_rtype (all now have the recursive arm), plus the
 // leaf-name `rtype_head_name` (returned an empty head, inconsistent with the
 // `head_type_name` arm). `--no-run` cannot see wildcard leaves.
@@ -634,13 +637,9 @@ fn d1_truncation_headed_constrained_instance_resolves_by_a_consistent_head() {
     // The constrained instance's constraint head is `TruncProp ‖a‖` — `a` occurs
     // UNDER the truncation. `‖a‖` is not a bare type variable, so the constraint
     // needs an explicit binder.
-    env.elaborate_decl(
-        "instance Boxed (TBox a) where (dtp : TruncProp ‖a‖) { boxed = True }",
-    )
-    .expect("the constrained instance with a truncation-headed constraint must register");
-    let use_site = env.elaborate_decl(
-        "const boxedUse : Bool where Boxed (TBox Bool) = d.boxed",
-    );
+    env.elaborate_decl("instance Boxed (TBox a) where (dtp : TruncProp ‖a‖) { boxed = True }")
+        .expect("the constrained instance with a truncation-headed constraint must register");
+    let use_site = env.elaborate_decl("const boxedUse : Bool where Boxed (TBox Bool) = d.boxed");
     // Resolving `Boxed (TBox Bool)` substitutes `a := Bool` into the constraint
     // head `TruncProp ‖a‖` -> `TruncProp ‖Bool‖`, which is registered. With the
     // truncation left as a substitution leaf, `‖a‖` stays unbound and no such
@@ -674,7 +673,7 @@ fn d1_truncation_headed_constrained_instance_resolves_by_a_consistent_head() {
 /// reaching from defensive, because it is unambiguous and its (dropped)
 /// grouping is unobservable either way.
 ///
-/// The parallel parser-side `reassociate_default_type` `TTrunc` arm is instead
+/// The parallel parser-side `reassociate_default_expr` `TTrunc` arm is instead
 /// DEFENSIVE: it is reached only by the standalone-expression parser at DEFAULT
 /// fixity, where no conflict can arise and the collapse never errors; see the
 /// note on that arm.
@@ -731,8 +730,8 @@ use ken_elaborator::{Decl, Expr};
 /// The body of a single-declaration source.
 fn body_of(src: &str) -> Expr {
     let decls = parse_decls(src).unwrap_or_else(|e| panic!("{src:?} must parse: {e:?}"));
-    match decls.into_iter().next().expect("exactly one declaration") {
-        Decl::ViewDecl { body, .. } => body,
+    match &decls[..] {
+        [Decl::ViewDecl { body, .. }] => body.clone(),
         other => panic!("expected a const/view declaration, got {other:?}"),
     }
 }

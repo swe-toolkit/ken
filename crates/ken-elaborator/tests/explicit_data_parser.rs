@@ -39,7 +39,7 @@ fn explicit_family_vec_preserves_constructor_signature_shape() {
         family,
         ctors,
         ..
-    } = decl
+    } = &decl
     else {
         panic!("expected explicit family declaration");
     };
@@ -107,7 +107,7 @@ fn proof_carrying_constructor_signature_parses_as_telescope() {
         "#,
     );
 
-    let Decl::ExplicitDataDecl { ctors, .. } = decl else {
+    let Decl::ExplicitDataDecl { ctors, .. } = &decl else {
         panic!("expected explicit family declaration");
     };
     let ExplicitDataCtor::Signature {
@@ -143,7 +143,7 @@ fn implicit_constructor_binder_is_preserved() {
         "#,
     );
 
-    let Decl::ExplicitDataDecl { ctors, .. } = decl else {
+    let Decl::ExplicitDataDecl { ctors, .. } = &decl else {
         panic!("expected explicit family declaration");
     };
     let ExplicitDataCtor::Signature { signature, .. } = &ctors[0] else {
@@ -169,7 +169,7 @@ fn explicit_where_block_accepts_simple_default_result_constructors() {
         "#,
     );
 
-    let Decl::ExplicitDataDecl { ctors, .. } = decl else {
+    let Decl::ExplicitDataDecl { ctors, .. } = &decl else {
         panic!("expected explicit family declaration");
     };
     assert_eq!(ctors.len(), 2);
@@ -189,7 +189,7 @@ fn explicit_where_block_accepts_simple_default_result_constructors() {
 #[test]
 fn legacy_data_accepts_named_constructor_field_sugar() {
     let decl = single_decl("data Point = MkPoint { x : Int, y : Int }");
-    let Decl::DataDecl { ctors, .. } = decl else {
+    let Decl::DataDecl { ctors, .. } = &decl else {
         panic!("expected legacy data declaration");
     };
     assert_eq!(ctors.len(), 1);
@@ -210,7 +210,7 @@ fn explicit_where_simple_constructor_accepts_named_field_sugar() {
         }
         "#,
     );
-    let Decl::ExplicitDataDecl { ctors, .. } = decl else {
+    let Decl::ExplicitDataDecl { ctors, .. } = &decl else {
         panic!("expected explicit family declaration");
     };
     match &ctors[0] {
@@ -254,12 +254,12 @@ fn legacy_data_form_stays_simple_and_rejects_explicit_signatures() {
         type_params,
         ctors,
         ..
-    } = legacy
+    } = &legacy
     else {
         panic!("expected legacy data declaration");
     };
     assert_eq!(name, "Box");
-    assert_eq!(type_params, vec!["A"]);
+    assert_eq!(type_params, &["A"]);
     assert_eq!(ctors.len(), 1);
     assert_eq!(ctors[0].name, "Mk");
     assert_eq!(ctors[0].args.len(), 1);
@@ -290,7 +290,7 @@ fn explicit_family_accepts_empty_constructor_block() {
     // kernel already admits zero-constructor inductives (that's how
     // `Empty` bootstrapped in DS-1); this is a pure parser/surface gap.
     let decl = single_decl("data Empty : Type where {}");
-    let Decl::ExplicitDataDecl { name, ctors, .. } = decl else {
+    let Decl::ExplicitDataDecl { name, ctors, .. } = &decl else {
         panic!("expected ExplicitDataDecl, got {decl:?}");
     };
     assert_eq!(name, "Empty");
@@ -307,7 +307,7 @@ fn constructor_result_indices_use_expression_surface() {
         "#,
     );
 
-    let Decl::ExplicitDataDecl { ctors, .. } = decl else {
+    let Decl::ExplicitDataDecl { ctors, .. } = &decl else {
         panic!("expected explicit family declaration");
     };
     let ExplicitDataCtor::Signature { signature, .. } = &ctors[0] else {

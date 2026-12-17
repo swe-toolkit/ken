@@ -57,7 +57,7 @@ fn seed_case(theorem_name: &str) -> &'static str {
             .expect("§25 seed source parses")
             .into_iter()
             .any(
-                |decl| matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
+                |decl| matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
             )
         {
             assert!(
@@ -106,7 +106,7 @@ fn theorem(source: &str, name: &str) -> SourceDecl {
 
 // Rewrite only the parsed closing expression and reparse for the new spans.
 fn with_closing_term(source: &str, name: &str, replacement: &str) -> (String, SourceDecl) {
-    let SourceDecl::TheoremDecl { body, .. } = theorem(source, name) else {
+    let SourceDecl::TheoremDecl { body, .. } = &theorem(source, name) else {
         unreachable!("theorem selector")
     };
     let span = body.span();
@@ -122,7 +122,7 @@ fn with_reorder_rhs(source: &str, replacement: &str) -> (String, SourceDecl) {
         params,
         theorem: statement,
         ..
-    } = theorem(source, REORDERS)
+    } = &theorem(source, REORDERS)
     else {
         unreachable!("theorem selector")
     };
@@ -181,7 +181,7 @@ fn open_seed_claims_do_not_close_by_computation() {
                 span: claim,
                 body,
                 ..
-            } = claim
+            } = &claim
             else {
                 unreachable!("theorem selector")
             };
@@ -253,7 +253,7 @@ fn descending_trace_sorts_to_ascending_not_itself() {
     }
 
     let (control, claim) = with_reorder_rhs(accepted, "unsorted");
-    let SourceDecl::TheoremDecl { body, .. } = claim else {
+    let SourceDecl::TheoremDecl { body, .. } = &claim else {
         unreachable!("theorem selector")
     };
     let (mut env, _) = loaded();

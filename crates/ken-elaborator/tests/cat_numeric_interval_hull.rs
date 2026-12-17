@@ -220,7 +220,7 @@ fn expect_false_theorem_rejected(env: &mut ElabEnv, negative: &str, label: &str)
                 .expect("negative is valid Ken")
                 .into_iter()
                 .any(|decl| {
-                    matches!(decl, SourceDecl::TheoremDecl { span: theorem, .. }
+                    matches!(&decl, SourceDecl::TheoremDecl { span: theorem, .. }
                         if span.start >= theorem.start && span.end <= theorem.end && span.start < span.end)
                 });
             assert!(

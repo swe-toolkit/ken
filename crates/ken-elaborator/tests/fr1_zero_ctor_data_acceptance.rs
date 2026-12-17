@@ -48,7 +48,7 @@ fn legacy_zero_ctor_data_elaborates_and_eliminates() {
 fn both_spellings_parse_to_zero_constructor_decls() {
     let mut decls = parse_decls("data Void : Type where { }").expect("explicit form must parse");
     assert_eq!(decls.len(), 1);
-    match decls.remove(0) {
+    match &decls.remove(0) {
         Decl::ExplicitDataDecl { name, ctors, .. } => {
             assert_eq!(name, "Void");
             assert!(ctors.is_empty());
@@ -58,7 +58,7 @@ fn both_spellings_parse_to_zero_constructor_decls() {
 
     let mut decls = parse_decls("data Nope =").expect("legacy form must parse");
     assert_eq!(decls.len(), 1);
-    match decls.remove(0) {
+    match &decls.remove(0) {
         Decl::DataDecl { name, ctors, .. } => {
             assert_eq!(name, "Nope");
             assert!(ctors.is_empty());
