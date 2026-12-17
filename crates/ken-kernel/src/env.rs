@@ -1,8 +1,8 @@
 //! The local context Γ and the global environment Σ (`11 §3`, §4).
 //!
-//! - A [`Context`] is an ordered telescope of term-variable types (de Bruijn:
-//!   the most-recently pushed variable is index `0`). There are no
-//!   interval/cofibration entries (ADR 0005).
+//! - A [`Context`] is an ordered telescope of term variables, each with a type
+//!   and optionally a definition (de Bruijn: the most-recently pushed variable
+//!   is index `0`). There are no interval/cofibration entries (ADR 0005).
 //! - A [`GlobalEnv`] records top-level declarations and their checked
 //!   transparent bodies (`11 §4`, `17 §4`). Recursive definitions admitted
 //!   by SCT may reference themselves or other members of their group.
@@ -16,48 +16,107 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{KernelError, KernelResult};
+use crate::subst::weaken;
 use crate::term::{GlobalId, Level, LevelVar, Term};
 
-/// The local context Γ — a telescope of term-variable types (`11 §3`).
+/// One entry of Γ: an assumption `x : A`, or a checked local definition
+/// `x : A := v` (`11 §3`). `ty` and `value` are scoped in the preceding
+/// entries; neither can mention `x`.
+#[derive(Clone)]
+struct ContextEntry {
+    ty: Term,
+    value: Option<Term>,
+}
+
+/// The local context Γ — a telescope of term variables (`11 §3`), each an
+/// assumption or a local definition.
 ///
-/// `types[len-1]` is the type of de Bruijn variable `0`; `types[0]` is the
-/// type of variable `len-1`. Pushing `x : A` appends `A`.
+/// The newest entry is de Bruijn variable `0`. A type and its definition are
+/// one entry, so no truncation or pop can leave a definition attached to
+/// another variable. Outside the kernel every constructor and extension
+/// yields assumptions; only [`crate::check`]'s `Let` rules add a definition,
+/// after checking its value.
 #[derive(Clone, Default)]
 pub struct Context {
-    pub types: Vec<Term>,
+    entries: Vec<ContextEntry>,
 }
 
 impl Context {
     pub fn new() -> Self {
-        Self { types: Vec::new() }
+        Self::default()
+    }
+
+    /// A context of assumptions, oldest first: each type is scoped in those
+    /// before it.
+    pub fn from_types(types: impl IntoIterator<Item = Term>) -> Self {
+        let mut ctx = Self::new();
+        for ty in types {
+            ctx.push(ty);
+        }
+        ctx
+    }
+
+    /// Every variable's declared type, oldest first.
+    pub fn types(&self) -> impl ExactSizeIterator<Item = &Term> + DoubleEndedIterator + Clone {
+        self.entries.iter().map(|entry| &entry.ty)
+    }
+
+    /// Declared type of the variable at `level`, counted from the oldest
+    /// entry. [`Context::lookup`] counts from the newest.
+    pub fn type_at_level(&self, level: usize) -> Option<&Term> {
+        self.entries.get(level).map(|entry| &entry.ty)
+    }
+
+    /// Make the existing variable at `level` an assumption of type `ty`.
+    pub fn assume_at_level(&mut self, level: usize, ty: Term) {
+        self.entries[level] = ContextEntry { ty, value: None };
     }
 
     /// Number of bindings (the de Bruijn depth).
     pub fn len(&self) -> usize {
-        self.types.len()
+        self.entries.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.types.is_empty()
+        self.entries.is_empty()
     }
 
-    /// Extend with `x : ty` (ty is in the current context).
+    /// Extend with the assumption `x : ty` (ty is in the current context).
     pub fn push(&mut self, ty: Term) {
-        self.types.push(ty);
+        self.entries.push(ContextEntry { ty, value: None });
+    }
+
+    /// Extend with the local definition `x : ty := value`, both in the current
+    /// context. The caller has classified `ty` and checked `value` at it.
+    pub(crate) fn push_definition(&mut self, ty: Term, value: Term) {
+        self.entries.push(ContextEntry { ty, value: Some(value) });
     }
 
     pub fn pop(&mut self) -> Option<Term> {
-        self.types.pop()
+        self.entries.pop().map(|entry| entry.ty)
+    }
+
+    /// Drop every entry newer than the oldest `len`.
+    pub fn truncate(&mut self, len: usize) {
+        self.entries.truncate(len);
+    }
+
+    fn entry(&self, i: usize) -> Option<&ContextEntry> {
+        let level = self.entries.len().checked_sub(i.checked_add(1)?)?;
+        self.entries.get(level)
     }
 
     /// Type of de Bruijn variable `i`, or `None` if out of range (raw-wf fail).
+    /// Scoped in the entries before `i`.
     pub fn lookup(&self, i: usize) -> Option<&Term> {
-        let n = self.types.len();
-        if i < n {
-            Some(&self.types[n - 1 - i])
-        } else {
-            None
-        }
+        self.entry(i).map(|entry| &entry.ty)
+    }
+
+    /// The value of de Bruijn variable `i` weakened to this context, or `None`
+    /// when it is an assumption (`17 §3.2`, δ-local).
+    pub(crate) fn unfold_definition(&self, i: usize) -> Option<Term> {
+        let value = self.entry(i)?.value.as_ref()?;
+        Some(weaken(value, (i + 1) as i64))
     }
 
     /// Extend with a telescope whose entries are stored relative to the
@@ -65,7 +124,7 @@ impl Context {
     /// current context). The current context must match the telescope's base.
     pub fn extend_tel(&mut self, tel: &[Term]) {
         for t in tel {
-            self.types.push(t.clone());
+            self.push(t.clone());
         }
     }
 }

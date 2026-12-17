@@ -1445,7 +1445,7 @@ fn j_nonrefl(
     // evidence: WHNF of that Eq type would reduce the source endpoint here, in
     // the guard and again in the Cast.
     let eq_ty = crate::check::infer(env, ctx, eq).ok()?;
-    let formation = match crate::check::eq_formation_head(env, &eq_ty) {
+    let formation = match crate::check::eq_formation_head(env, ctx, &eq_ty) {
         Term::Eq(carrier, x, y) => match whnf(env, ctx, &carrier) {
             Term::Type(level) => Some((Term::Type(level), *x, *y)),
             _ => None,

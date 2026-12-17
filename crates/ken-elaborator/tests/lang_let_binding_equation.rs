@@ -39,7 +39,7 @@ fn let_conversion_deferral_rejects_wrong_body_at_final_kernel_check() {
 }
 
 /// A logical conjunction is an Ω-classified Sigma, not a value subset.
-/// Its proof can cross a let only through the kernel's checked substitution;
+/// Its proof can cross a let only through the kernel's checked let rules;
 /// it must not be rebuilt by refinement introduction or carrier forgetting.
 #[test]
 fn logical_conjunction_under_let_is_not_a_subset_coercion() {
@@ -51,7 +51,7 @@ fn logical_conjunction_under_let_is_not_a_subset_coercion() {
         "theorem and_let (n : Int) (h : Q n) : And (Q n) (Q n) = \
          let r = n in and_intro (Q r) (Q r) h h",
     )
-    .expect("a logical conjunction checks after the let RHS substitutes");
+    .expect("a logical conjunction checks under the let");
     let before = env.env.next_global_id();
     let failure = env.elaborate_decl(
         "theorem and_bad (n : Int) (m : Int) (h : Q n) : And (Q n) (Q m) = \

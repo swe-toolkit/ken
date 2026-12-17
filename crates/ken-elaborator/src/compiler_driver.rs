@@ -1583,8 +1583,7 @@ impl RecursiveInvocationTemplateCollector<'_> {
                             });
                         }
                         let local_telescope = call_context
-                            .types
-                            .iter()
+                            .types()
                             .map(|entry| {
                                 checked_answer_interface_from_term(
                                     b"recursive-local-telescope",
@@ -1917,8 +1916,7 @@ impl ComputationalIHTemplateCollector<'_> {
         label: &[u8],
     ) -> Result<Vec<ken_runtime::CheckedAnswerInterfaceV1>, CompilerDriverError> {
         context
-            .types
-            .iter()
+            .types()
             .map(|entry| checked_answer_interface_from_term(label, entry, self.symbol_table))
             .collect()
     }

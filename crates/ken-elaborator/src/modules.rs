@@ -3801,26 +3801,28 @@ fn rewrite_rexpr_inner_rlam(
     })?)
 }
 
+/// Rewrite a `let` and every `let` that is directly its body, outermost
+/// first, with one heap entry per binding: a long group must not cost native
+/// stack here that the checker behind this pass no longer spends.
 #[inline(never)]
 fn rewrite_rexpr_inner_rlet(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
     e: RExpr,
-    kernel_head: Option<&'static str>,
+    _kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RLet(x, ty, rhs, body, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rlet dispatch")
-    };
-    let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RLet(
-            x,
-            ty.map(|t| rewrite_rtype(scope, exports, t)).transpose()?,
-            Box::new(rewrite_rexpr(scope, exports, *rhs)?),
-            Box::new(rewrite_rexpr(scope, exports, *body)?),
-            s,
-        ))
-    })?)
+    let mut bindings = Vec::new();
+    let mut body = e;
+    while let RExpr::RLet(x, ty, rhs, inner, s) = body {
+        let ty = ty.map(|t| rewrite_rtype(scope, exports, t)).transpose()?;
+        let rhs = Box::new(rewrite_rexpr(scope, exports, *rhs)?);
+        bindings.push((x, ty, rhs, s));
+        body = *inner;
+    }
+    let body = rewrite_rexpr(scope, exports, body)?;
+    Ok(bindings.into_iter().rev().fold(body, |body, (x, ty, rhs, s)| {
+        RExpr::RLet(x, ty, rhs, Box::new(body), s)
+    }))
 }
 
 #[inline(never)]

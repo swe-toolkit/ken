@@ -71,9 +71,7 @@ fn conjunction_is_checked_owned_convertible_and_zero_trust() {
         b.clone(),
     );
     let catalog = Term::app(Term::app(Term::const_(conjunction, vec![]), a), b);
-    let context = Context {
-        types: vec![Term::omega(Level::zero()), Term::omega(Level::zero())],
-    };
+    let context = Context::from_types([Term::omega(Level::zero()), Term::omega(Level::zero())]);
     assert!(convert_type(&env.env, &context, &catalog, &prelude));
     assert!(convert_type(&env.env, &context, &prelude, &catalog));
     match env.elaborate_file(
