@@ -1,7 +1,7 @@
 ---
 id: CI-DURATION-BASIS-REFRESH
 title: "The CI shard planner balances on a 12-02 timing basis that lacks today's longest tests, so it stacks them on one shard and that shard hits the 45-minute Test cap. Plan from a current measured basis"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T2
@@ -89,6 +89,13 @@ Per Architect AC-0 `evt_y7ex527q715e`:
   the four named tests, report the old row to new row ratio.
 - **AC-3.** CONVOY `dc6893fe8` then re-runs on the publisher. A shard
   at or above 38 min on that run is a stop for this WP, not a retry.
+
+## As built
+
+Landed as `b9e276154` (PR #6178). The planner basis is now
+`docs/program/evidence/ci-workspace-run-50114545035/duration-basis.jsonl`.
+AC-2 passed on run 50142583893, with a longest Test step of 35.23 min on
+shard 12. AC-3 is the publisher's CONVOY re-run (`thr_2dqh2npwq3q0z`).
 
 ## Stop conditions
 
