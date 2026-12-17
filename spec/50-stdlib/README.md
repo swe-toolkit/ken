@@ -1041,6 +1041,9 @@ selector is specified in §1.4, not §2.
 - [Folding lines at a byte width](79-byte-folding.md) — `Data.Text.Fold`
   specifies byte-mode folding with optional breaks at blanks and bounded
   pending state across chunks.
+- [Visible rendering of bytes](85-visible-bytes.md) — `Data.Text.Visible`
+  specifies caret and high-byte forms, tab and end markers, and the CR
+  held across chunks and files for `cat -E` without `-v`.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
