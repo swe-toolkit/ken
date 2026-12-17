@@ -76,6 +76,10 @@ stop and report the mismatch; do not build around it.
 - Must not move: interpreter and runtime evaluation (the canonical shape
   is already an identity there, eval.rs:2596, runtime primitive.rs:98);
   open-term behaviour; `trusted_base()`.
+- Spec child also corrects the stale claims about which operations
+  compute in kernel WHNF (14, 18, 35, 42, conformance minimality, plus a
+  mechanism sweep); the handoff lists every extra path. Steward ruling
+  `evt_7pqhn7v4cwgj`.
 
 ## Acceptance (build child)
 
