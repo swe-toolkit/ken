@@ -26,9 +26,9 @@ prerequisite (a bignum `≤` mirroring the landed `eq_int` arm) —
 **`trusted_base`-neutral** (`leq_int` was already registered; wiring its
 outer-ring reduction added no kernel primitive) and **netted by an independent
 differential oracle** (**AC-L**, the F1 AC2 discipline extended to comparison).
-Separately, kernel WHNF now computes registered `leq_int` on two WHNF
-`IntLit`s and the checked-literal `string_to_list_char` view (`17 §1`);
-all other registered Ops remain runtime-only/K3-deferred. **`<` / `min` /
+Separately, the kernel-WHNF rules cover the registered Int and UInt8 literal
+operations (`16 §2.2`) and the checked-literal `string_to_list_char` view
+(`17 §1`); other Ops remain runtime-only/K3-deferred. **`<` / `min` /
 `|ea−eb|` are DERIVED** from `leq_int` at the derived-op level —
 **no `lt_int` primitive** (canonical `a < b := ¬ (leq b a)`, Steward's
 locked minimal form — pure `leq`, no `eq`; `min`/`|ea−eb|` via `leq`+`sub`).

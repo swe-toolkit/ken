@@ -28,13 +28,13 @@ The interpreter dispatches saturated `PrimReduction::Op` applications in
 `apply` on runtime values: `leq_int` uses `prim_reduce`, while the structural
 `string_to_list_char` view calls `build_list_char` with the installed
 `List Char` constructor identities. Kernel conversion executes neither
-interpreter path. Two separately implemented registered Ops do reduce in
-kernel WHNF: `leq_int` on two WHNF `IntLit` operands (`../10-kernel/16 §2.2`)
-and `string_to_list_char` on a checked `String` literal (`../10-kernel/17 §1`).
+interpreter path. The separately implemented kernel-WHNF rules cover the
+registered Int and UInt8 literal operations (`../10-kernel/16 §2.2`) and
+`string_to_list_char` on a checked `String` literal (`../10-kernel/17 §1`).
 Their kernel rules are trusted code, while the distinct interpreter runtime
-paths remain independently tested. Every other registered Op stays neutral in
-kernel conversion and requires a separate K3 decision to promote; its
-interpreter value alone cannot justify `Refl`.
+paths remain independently tested. An operation outside those rules does not
+reduce in kernel conversion and requires a separate K3 decision to promote;
+its interpreter value alone cannot justify `Refl`.
 
 The reduction set realized (`17 §1`, the normative source — verify each against
 the *landed* kernel, not a paraphrase):
@@ -45,14 +45,15 @@ the *landed* kernel, not a paraphrase):
 | **Σ-β** | `(a,b).1 → a`, `(a,b).2 → b` | `13 §2` |
 | **ι** | `elim_D M m̄ ī (cₖ ā) → mₖ ā [IH…]` (structural) | `14 §3`, `14 §7.3` |
 | **δ** | `c → t` for `(c : A := t) ∈ Σ` | `11 §4` |
-| **prim** | `op v̄ → v` (audited interpreter operation semantics; distinct from the two kernel-WHNF prim rules) | `14 §5`, `18a`, `17 §1` |
+| **prim** | `op v̄ → v` (audited interpreter operation semantics; distinct from the kernel-WHNF prim rules) | `14 §5`, `18a`, `17 §1` |
 | **obs** | `cast A A refl a → a`; `cast`/`Eq`-by-type; quotient/trunc elim | `16 §2.2`, `16 §3.2`, `16 §5`, `16 §6` |
 
 A term with **no applicable head reduction** is **neutral** (a variable, an
 opaque constant, or an `elim`/`cast`/quotient-elim on a neutral target —
-`17 §1`). In kernel conversion, a registered `Op` application is neutral
-unless it is one of the two specified prim redexes (`17 §1`); in the
-interpreter, saturated runtime-value arguments reach `apply`, which selects
+`17 §1`). In kernel conversion, a registered `Op` application rewrites only
+under the specified prim rules (`17 §1`); the canonical raw byte application
+is a value, not a rewrite (`16 §2.2`). In the interpreter, saturated
+runtime-value arguments reach `apply`, which selects
 `prim_reduce` or a specialized structural-view path as applicable. For
 **closed, ground** programs in the computed fragment (§3.6), evaluation
 does not get stuck on a neutral. For a formed quotient, `Eq (A/R) [a] [b]`
@@ -326,7 +327,7 @@ the shared conversion rules**, the interpreter's full value and the kernel's
 WHNF-plus-congruence coincide (same constructor normal form). A value produced
 through another `PrimReduction::Op` is excluded from this claim: it is
 specified by the runtime primitive registry and remains opaque to conversion.
-The two shared kernel-WHNF Op reductions (`§1`) instead require agreement
+The shared kernel-WHNF Op reductions (`§1`) instead require agreement
 between the independently implemented kernel and interpreter paths. On
 **functions**
 the interpreter stops at a closure while the kernel applies **η** (`17 §2`) and

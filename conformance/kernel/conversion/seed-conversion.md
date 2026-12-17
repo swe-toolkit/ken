@@ -495,8 +495,8 @@ unrelated registered operations must not change their verdicts.
   `L = IntLit(170141183460469231731687303715884105727)` (`2^127 - 1`) and
   `H = IntLit(170141183460469231731687303715884105728)` (`2^127`). Query
   kernel `whnf` and `convert(Bool, leq_int L H, True)`; reverse the operands
-  and query `convert(Bool, leq_int H L, True)` and
-  `convert(Bool, leq_int H L, False)`. In an open context `x : Int`, query
+  and query `whnf(leq_int H L)` and conversions of `leq_int H L` to `True`
+  and `False`. In an open context `x : Int`, query
   `whnf(leq_int x 0)` and `convert(Bool, leq_int x 0, True)`.
 - expect: `whnf(leq_int L H) = True` and the corresponding conversion is
   **true**; `whnf(leq_int H L) = False`, conversion to `True` is **false**,
@@ -540,6 +540,181 @@ unrelated registered operations must not change their verdicts.
   the subset type; runtime value agreement alone cannot satisfy this case.
 
 ---
+
+## Int/UInt8 literal computation (KERNEL-UINT8-INT-LITERAL-COMPUTATION)
+
+These cases query kernel WHNF, not runtime `prim_reduce` or `apply`. `raw(n)`
+abbreviates `int_to_uint8_raw (IntLit n)`. The fixture has the registered
+`Int` carrier and `IntLit` form, all checked
+literal-operation identities, the registered `UInt8` carrier, `raw`,
+`uint8_to_int`, and Bool constructors. These cases have the **durable invariant**
+promise class: unrelated registrations preserve their results. The `leq_int`
+accept and neutral case is the row above. Int-only rows use open Int operands;
+division and modulo also test zero-divisor guards. `raw(256)` applies to UInt8
+operands and Eq at UInt8. These finite vectors are not the build child's
+256-by-256 differential.
+
+### conversion/literal-op-dispatch-by-identity (soundness)
+- spec: `16 §2.2`
+- given: Let `otherAdd` be a distinct GlobalId with symbol `add_int`, type
+  `Int → Int → Int`, and no literal-operation registration. Query
+  `whnf(add_int (IntLit 2) (IntLit 3))` and
+  `whnf(otherAdd (IntLit 2) (IntLit 3))`.
+- expect: the registered operation reduces to `IntLit 5`; the unregistered
+  same-spelling operation remains unchanged and neutral.
+- why: only the checked GlobalId selects a literal rule; a matching symbol
+  and type do not grant kernel computation.
+
+### conversion/literal-op-bool-by-identity (soundness)
+- spec: `16 §2.2`
+- given: Use a fresh environment for each case, with a fixture Int literal
+  carrier, `Bool'` declaring `F'` first and `T'` second, and the same
+  `eq_int' : Int → Int → Bool'` signature throughout. Unless specified
+  otherwise, the fixture certificate is for `eq_int'` and the fixture Int
+  carrier, with `bool_true = T'`. In each ordered pair below the first
+  constructor is `true_id` and the second is `false_id`.
+  1. Register the op as `(T', F')` with no certificate; query
+     `whnf(eq_int' (IntLit 3) (IntLit 3))` and
+     `whnf(eq_int' (IntLit 3) (IntLit 4))`.
+  2. Declare the certificate first, then register the op as `(T', F')`.
+  3. Declare the certificate first, then register the op as `(F', T')`.
+  4. Register the op as `(F', T')` first, then declare the certificate.
+  5. Register the op as `(T', F')` first, then declare the certificate.
+  6. Try to declare the certificate with `bool_true = F'` and the ill-shaped
+     equality operation `bad' : Int → Bool'`. Then register `eq_int'` as
+     `(T', F')` and query `whnf(eq_int' (IntLit 3) (IntLit 3))`.
+  7. Try to register the op as `(F', F')`. Then declare the certificate
+     with `bool_true = T'`.
+- expect: In 1, registration succeeds and the queries return `T'` and `F'`,
+  respectively. Both registrations succeed in 2 and 5. In 3, the certificate
+  is accepted and the op registration is refused. In 4, the op registration
+  is accepted and the certificate registration is refused. In 6, the
+  certificate is refused, the op registration succeeds, and the query
+  returns `T'`. In 7, the op registration is refused because the identities
+  are not distinct, and the certificate is accepted.
+- why: constructor position does not select Bool results; the first
+  successful registration fixes the truth identity for that inductive. The
+  mismatch cases have no earlier registration of the refused kind, so a
+  duplicate-registration guard cannot account for either refusal. In 6 and
+  7, recording `F'` before validation would wrongly block the next
+  registration. Neither case has an earlier successful registration, so
+  no duplicate guard or real mismatch can account for that failure.
+
+### conversion/int-add-literal-and-open-neutral (soundness)
+- spec: `16 §2.2`, `18a §5.2.1(1)`
+- given: With `x : Int`, let `N = 170141183460469231731687303715884105728`
+  (`2^127`). Query `whnf(add_int (IntLit N) (IntLit 1))` and
+  `whnf(add_int x (IntLit 1))`.
+- expect: the first is
+  `IntLit 170141183460469231731687303715884105729`; the second remains
+  unchanged and neutral.
+- why: the result crosses the signed `i128` boundary; an open operand does
+  not satisfy the literal guard.
+
+### conversion/int-sub-literal-and-open-neutral (soundness)
+- spec: `16 §2.2`, `18a §5.2.1(1)`
+- given: With `x : Int`, let `N = -170141183460469231731687303715884105728`
+  (`-2^127`). Query `whnf(sub_int (IntLit N) (IntLit 1))` and
+  `whnf(sub_int x (IntLit 1))`.
+- expect: the first is
+  `IntLit -170141183460469231731687303715884105729`; the second remains
+  unchanged and neutral.
+- why: subtraction is exact below the signed `i128` boundary; an open operand
+  does not satisfy the literal guard.
+
+### conversion/int-mul-literal-and-open-neutral (soundness)
+- spec: `16 §2.2`, `18a §5.2.1(1)`
+- given: With `x : Int`, let `M = 18446744073709551616` (`2^64`). Query
+  `whnf(mul_int (IntLit M) (IntLit M))` and
+  `whnf(mul_int x (IntLit 1))`.
+- expect: the first is
+  `IntLit 340282366920938463463374607431768211456`; the second remains
+  unchanged and neutral.
+- why: the closed product is `2^128`; an open operand does not satisfy the
+  literal guard.
+
+### conversion/int-eq-literal-and-open-neutral (soundness)
+- spec: `16 §2.2`, `18a §5.2.1(1)`
+- given: With `x : Int` and `H = 340282366920938463463374607431768211456`
+  (`2^128`), query `whnf(eq_int (IntLit 0) (IntLit 0))`,
+  `whnf(eq_int (IntLit 0) (IntLit H))`, and
+  `whnf(eq_int x (IntLit 0))`.
+- expect: the first two results are `True` and `False`, respectively; the
+  open application remains unchanged and neutral.
+- why: zero and `2^128` are distinct mathematical integers despite sharing a
+  128-bit residue; the open operand is not a literal.
+
+### conversion/int-div-literal-and-guards (soundness)
+- spec: `16 §2.2`, `18a §5.2`
+- given: With `x : Int`, query `whnf(div_int (IntLit -7) (IntLit 3))`,
+  `whnf(div_int x (IntLit 3))`, and
+  `whnf(div_int (IntLit 7) (IntLit 0))`.
+- expect: the first is `IntLit -2`; both other applications remain
+  unchanged and neutral.
+- why: division truncates toward zero; an open operand or zero divisor
+  leaves no reduct.
+
+### conversion/int-mod-literal-and-guards (soundness)
+- spec: `16 §2.2`, `18a §5.2`
+- given: With `x : Int`, query `whnf(mod_int (IntLit -7) (IntLit 3))`,
+  `whnf(mod_int x (IntLit 3))`, and
+  `whnf(mod_int (IntLit 7) (IntLit 0))`.
+- expect: the first is `IntLit -1`; both other applications remain
+  unchanged and neutral.
+- why: `m - n * trunc(m/n)` gives `-1`; an open operand or zero divisor
+  leaves no reduct.
+
+### conversion/uint8-to-int-literal-and-guards (soundness)
+- spec: `16 §2.2`, `18a §5.7`
+- given: With `x : UInt8`, query `whnf(uint8_to_int (raw(255)))`,
+  `whnf(uint8_to_int x)`, `whnf(uint8_to_int (raw(256)))`, and
+  `whnf(uint8_to_int (raw(-1)))`.
+- expect: the first is `IntLit 255`; the other applications remain
+  unchanged and neutral.
+- why: widening computes only for a recognized in-range byte; variables and
+  out-of-range raw values are not recognized.
+
+### conversion/uint8-checked-add-literal-and-guards (soundness)
+- spec: `16 §2.2`, `18a §5.3`
+- given: With `x : UInt8`, query `whnf(add_uint8 (raw(200)) (raw(55)))`,
+  `whnf(add_uint8 (raw(200)) (raw(100)))`, `whnf(add_uint8 x (raw(1)))`,
+  and `whnf(add_uint8 (raw(256)) (raw(0)))`.
+- expect: the first is `raw(255)`; the other three applications remain
+  unchanged and neutral.
+- why: the inclusive in-range sum computes; overflow, a variable, and an
+  unrecognized byte do not.
+
+### conversion/uint8-wrapping-add-literal-and-guards (soundness)
+- spec: `16 §2.2`, `18a §5.3`
+- given: With `x : UInt8`, query
+  `whnf(wrapping_add_uint8 (raw(200)) (raw(100)))`,
+  `whnf(wrapping_add_uint8 x (raw(1)))`, and
+  `whnf(wrapping_add_uint8 (raw(256)) (raw(0)))`.
+- expect: the first is `raw(44)`; the other two applications remain
+  unchanged and neutral.
+- why: only the explicitly wrapping operation takes the residue modulo 256;
+  its operands must still be recognized bytes.
+
+### conversion/uint8-eq-literal-and-neutral (soundness)
+- spec: `16 §2.2`
+- given: With `x : UInt8`, query `whnf(Eq UInt8 (raw(47)) (raw(47)))`,
+  `whnf(Eq UInt8 (raw(47)) (raw(48)))`, `whnf(Eq UInt8 x x)`, and
+  `whnf(Eq UInt8 (raw(256)) (raw(256)))`.
+- expect: the first two reduce to `Top` and `Bottom`, respectively; each
+  other Eq proposition remains unchanged and neutral.
+- why: recognized equal and distinct bytes decide the proposition;
+  unrecognized endpoints stay neutral. The neutral checks observe WHNF and do
+  not expect `refl` rejection.
+
+### conversion/uint8-raw-literal-guard (soundness)
+- spec: `16 §2.2`, `18a §5.7`
+- given: Query `whnf(raw(47))`, `whnf(raw(256))` and `whnf(raw(-1))`, where
+  `raw(n)` is `int_to_uint8_raw (IntLit n)`.
+- expect: all three remain the same applications; `raw(47)` is recognized
+  as a byte by the other cases, while `raw(256)` and `raw(-1)` are not and
+  never become `raw(44)` or `raw(255)`.
+- why: `raw` has no rewrite rule. The literal recognizer accepts only values
+  in `[0, 255]`.
 
 ## Acceptance criterion: decidable level equality (level-discipline, plan §6.1)
 

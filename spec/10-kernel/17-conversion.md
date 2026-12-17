@@ -36,7 +36,7 @@ the following reductions and the η rules (§2):
 | **ζ** | `let x := u : A in t → t[u/x]` (non-recursive) | `11 §1` |
 | **ι** | `elim_D M m̄ … (cₖ ā) → mₖ …` (structural) | `14 §3` |
 | **δ** | `c → t` for `(c : A := t) ∈ Σ` (transparent) | `11 §4` |
-| **prim** | registered `leq_int (IntLit m) (IntLit n)` → `True` if `m <= n`, else `False`; registered `string_to_list_char s` → a `Cons Char` list of checked `Pair(IntLit c, tt)` scalar elements, ending in `Nil Char`, for a checked `String` literal `s` (`18a §5.9.1`) | `16 §2.2`, ADR 0013; KERNEL-LITERAL-CHAR-VIEW |
+| **prim** | registered Int and UInt8 literal operation rules, with the operand and result guards of `16 §2.2`; registered `string_to_list_char s` → a `Cons Char` list of checked `Pair(IntLit c, tt)` scalar elements, ending in `Nil Char`, for a checked `String` literal `s` (`18a §5.9.1`) | `16 §2.2`, ADR 0013; KERNEL-LITERAL-CHAR-VIEW |
 | **obs** | `Eq`-by-type; `cast A A refl a → a` + `cast`-by-type; quotient elim | `16` |
 
 The prim-row `Pair(IntLit c, tt)` view is the **K-a/W5 normative target**
@@ -49,19 +49,15 @@ checked-literal admission when K-a lands.
 - δ (constant unfolding) is **controlled**: the conversion algorithm unfolds a
   definition only when needed to make progress (§3), never eagerly. Opaque
   constants (`11 §4`) never δ-reduce.
-- A `PrimReduction::Op` registration is **not**, by itself, a rule in the
-  landed conversion relation. Even `add_int 2 3` remains a neutral application;
-  its runtime value is computed by `ken-interp`. Exactly two registered
-  operations reduce in kernel WHNF, each by kernel code rather than the
-  interpreter's `prim_reduce` (the **prim** row): `leq_int` when both operands
-  weak-head reduce to `IntLit` (`16 §2.2`), and `string_to_list_char` when its
-  argument weak-head reduces to a checked `String` literal. Every other
-  registered operation is K3-deferred, so an equation with its result does
-  not close by `Refl`.
-- Checked literals themselves are values (`PrimReduction::Literal`). The
-  registered decidable-equality gate may compare two literal values (`16 §2.2`,
-  ADR 0013); that distinct value comparison does not by itself authorize an
-  enclosing `Op` reduction outside the **prim** row.
+- A `PrimReduction::Op` declaration alone does not authorize a kernel rule.
+  The **prim** row lists the exceptions to runtime-only evaluation. The
+  kernel uses its own rules, not the interpreter's `prim_reduce`. Numeric
+  computation requires checked operation identity and literal operands;
+  the String view keeps its checked-literal admission guard.
+- `PrimReduction::Literal` does not expose a numeric payload to the kernel.
+  The `IntLit` and canonical `UInt8` forms expose payloads by syntax
+  (`16 §2.2`). The **obs** rule at these carriers reduces the proposition
+  `Eq` on those values; it does not authorize any further `Op` reduction.
 - A term with no applicable reduction at its head is **neutral** (a variable,
   an opaque constant, any primitive `Op` application that is not a **prim**
   redex, or an `elim`/`cast`/quotient-elim on a neutral target). Conversion
@@ -149,17 +145,15 @@ function whnf(env, ctx, t):
       App(f, u):
         f := whnf(env, ctx, f)
         if f is Lam(x, A, body): t := subst(body, u); continue
-        if f is App(Const(c), m), c the registered leq_int
-           (Int → Int → Bool, Bool a closed two-constructor enum):
-          m' := whnf(env, ctx, m); n' := whnf(env, ctx, u)
-          if m' is IntLit(i) and n' is IntLit(j):
-            t := (i <= j ? Ctor(Bool.0) : Ctor(Bool.1)); continue
+        if App(f, u) is fully applied at a registered literal operation id:
+          if the operand WHNFs in ctx satisfy the rule in 16 §2.2:
+            t := the reduct from that rule; continue  // Bool results by registered true_id/false_id (16 §2.2)
         if f is Const(c), c the installed literal char view:
           s := whnf(env, ctx, u)
           if s is Const(l), l a checked String literal:
             t := Cons Char (Pair(IntLit c, tt)) for each scalar c,
                  ending in Nil Char; continue  // each pair checked at Char on admission (18a §5.9.1)
-        return App(f, u)                 // neutral application
+        return App(f, u)                 // unreduced; e.g. a raw byte value
 
       // Σ-β  (13 §2)
       Proj(p, i):
@@ -210,7 +204,11 @@ Notes.
   the `Eq`-by-type table (`16 §2.2`) and the `cast`-by-type table (`16 §3.2`,
   including the `cast A A refl a ⇝ a` regularity rule), and returns a neutral
   when the governing type is neutral. K2c **consumes** these rules; it does not
-  re-derive them (frame: "the obs conversions are K2's").
+  re-derive them (frame: "the obs conversions are K2's"). At the registered
+  `UInt8` carrier, `Eq` reduces to `Top` or `Bottom` according to the two
+  recognized byte payloads (`16 §2.2`); otherwise it stays neutral. In
+  particular, an out-of-range `raw` application is not an equality endpoint
+  that this reduction can decide. The existing Int literal gate is unchanged.
 - **`QuotElim` respect.** Admission checks `r` against the Type-target
   respect schema (`16 §5.1`); at an Ω target it checks only scoping. The
   reducer carries `r` unchanged through a neutral scrutinee and never
@@ -223,14 +221,14 @@ Notes.
 - **Termination.** Termination is not a term-size argument: β/Σ-β and `let`
   substitution can duplicate their argument, and the checked-literal
   `string_to_list_char` view replaces a literal by a list with one `Cons` per
-  scalar. The core reductions — β/Σ-β, `let` substitution, ι, η, the two
-  **prim** rules, and obs (including quotient and truncation elimination, and
-  `J` via `cast`) — are strongly normalizing on well-typed terms (§5,
-  obligation 1); stripping an ascription only erases it. The two prim rules
-  are first-order rewrite rules on literals whose right-hand sides contain no
-  `Op` application, so neither can fire on its own output. ι follows the
-  finite structural measures of `14 §9` (including Π-bound and nested lifted
-  recursive content); and obs descends on the type (`16 §3.3`). `Let` is
+  scalar. The core reductions — β/Σ-β, `let` substitution, ι, η, **prim**,
+  and obs (including quotient and truncation elimination, and `J` via
+  `cast`) — are strongly normalizing on well-typed terms (§5, obligation 1);
+  stripping an ascription only erases it. Prim reducts contain no new
+  reducible `Op` application: the `raw` head in a canonical `UInt8` result
+  itself has no rewrite. ι follows the finite structural measures of `14 §9`
+  (including Π-bound and nested lifted recursive content), and obs descends
+  on the type (`16 §3.3`). `Let` is
   non-recursive (a `let` binds a value, no self-reference): `let x := u : A
   in t` reduces to `t[u/x]`, the reduct of the β-redex `(λ (x:A). t) u`. A
   local definition can reference only earlier entries; its unfolding exposes
@@ -315,6 +313,13 @@ The step-(6) recursive call is schematic for the controlled retry of §3.5, not
 an unconditional permission to unfold again. Its observable contract includes
 halting with false at the distinct recursive-identity boundary; the spec does
 not prescribe how an implementation recognizes that boundary.
+
+No new structural comparison rule is needed for `UInt8`. Identical
+canonical `raw (IntLit n)` terms are convertible; comparison with a term
+that computes to such a value uses the ordinary WHNF and congruence paths.
+Different byte payloads are inconvertible. `refl` at `Eq UInt8` checks by
+conversion of endpoints, whereas reduction of that proposition to `Top`
+or `Bottom` is the separate literal **obs** rule (§3.2).
 
 The Ω test at (1) uses the membership check of `16 §8.2`: it fires **only** when
 `A` is a *proposition* — `Γ ⊢ A : Ω_l` — never when `A` *is* the universe `Ω_l`.
@@ -746,11 +751,11 @@ semi-decision procedure. The argument has three obligations that meet at the
    structural measures for direct, Π-bound, and nested lifted recursive
    content (`14 §9.2`, `§9.4`, `§9.5`), and the `Eq`/`cast` mutual recursion
    descends on the *type* being traversed, which is a finite tree
-   (`16 §3.3`). The two **prim** rules are first-order rewrite rules on
-   literals whose right-hand sides contain no `Op` application — `leq_int`
-   rewrites to a constructor, and the checked-literal `string_to_list_char`
-   view expands to a finite constructor list fixed by its literal — so the
-   prim rule set terminates on its own, and adding a terminating first-order
+   (`16 §3.3`). The **prim** rules rewrite on literal inputs to values:
+   `IntLit`, `Bool` constructors, canonical bytes with a non-rewriting
+   `raw` head, or a finite constructor list fixed by a checked string
+   literal. Their reducts contain no new prim redex. The prim rule set
+   terminates on its own, and adding a terminating first-order
    algebraic rule set to a strongly normalizing typed calculus preserves
    strong normalization (Breazu-Tannen & Gallier 1989; Jouannaud & Okada
    1991). None of these can diverge.

@@ -325,9 +325,8 @@ carrier: it is the subset-Σ over opaque `Int` (`18a §5.9.1`). Its derived
 codepoints, then lift equality by Σ-η and Ω proof irrelevance. This is
 **zero-NEW-delta**, not an independently axiom-free `Char` instance, and
 not type-level transport along `Char ≡ Int`. A K1 primitive is
-**opaque to δ**
-(`int_leq x x` does not reduce under conversion, even at literal arguments;
-the corresponding `Op` evaluates only at runtime) and has **no induction
+**opaque to δ**. The registered `leq_int` rule computes on literal operands
+(`16 §2.2`), not on abstract `x` in `leq_int x x`. The carrier has **no induction
 principle**, so its total-order laws are **not kernel-provable**; the only
 inhabitant of a law field is a **`postulate`** → an
 `Opaque` entry → a **non-empty `trusted_base_delta`**. The **operation** half is
@@ -343,8 +342,9 @@ instance must **declare which**:
   [[tested-not-trusted-posture-needs-reachability-precondition]]). Lawful and
   *usable by the prover*, but **not zero-delta** — the assumption is
   **visible**, never hidden.
-- **Deferred:** omit the instance until `Int` gains reduction rules + an
-  induction principle that make the laws provable (then it becomes zero-delta).
+- **Deferred:** omit the instance until `Int` gains an induction principle
+  and the reduction rules needed to prove the abstract laws (then it becomes
+  zero-delta).
 
 `Int` is therefore **illustrative-only** in this catalog — a primitive carrier
 whose lawful instance carries an audited delta — **not** a zero-delta exemplar.

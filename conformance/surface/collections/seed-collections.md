@@ -73,13 +73,12 @@ not the frame):**
 - **The String length Ops evaluate only at runtime.** `byte_length` and
   `char_length` are registered as `PrimReduction::Op` with live interpreter
   value behavior but stay neutral in kernel WHNF even on literal operands.
-  Registered `leq_int` on two WHNF `IntLit`s and checked-literal
-  `string_to_list_char` are the two kernel-WHNF Op exceptions (`17 §1`);
-  neither promotes either length operation. Therefore the byte/char **value
-  discriminator is LIVE** through the interpreter, while any claim that those
-  length equations close definitionally or by `Refl` remains
-  **DEFERRED/RED-UNTIL-K3** pending separate kernel rules. Other Ops stay
-  runtime-only/K3-deferred; runtime evaluation does not imply conversion.
+  The kernel-WHNF rules cover the registered Int and UInt8 literal operations
+  (`16 §2.2`) and checked-literal `string_to_list_char` (`17 §1`), not either
+  length operation. Therefore the byte/char **value discriminator is LIVE**
+  through the interpreter, while any claim that those length equations close
+  definitionally or by `Refl` remains **DEFERRED/RED-UNTIL-K3** pending its own
+  rules. Runtime evaluation does not imply conversion.
 - **NFC normalization is currently STUBBED** (landed runtime inspection:
   strings are encoded as-is). The spec pins NFC-aware equality as **normative**
   (`37 §2.1`), but the canonically-equivalent-string behavior **depends on real

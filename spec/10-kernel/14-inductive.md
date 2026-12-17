@@ -553,24 +553,20 @@ definition, derived as specified in `18a §5.6` and §5.9
 (`../30-surface/35-numbers.md §2`).
 
 - A primitive type is an **opaque type constant**; it has no kernel-level
-  constructors or eliminator. Its inhabitants are **literals** (introduced by
-  the elaborator as opaque primitive values) and the results of primitive
-  operations.
+  constructors or eliminator. Its inhabitants include **literals** and the
+  results of primitive operations.
 - A primitive operation carries a registered `PrimReduction::Op` symbol (`41`).
   Registration is an **interpreter dispatch descriptor**, not by itself a
-  kernel-conversion rule: `ken-interp` computes `add 2 3` to `5` at runtime,
-  while the kernel leaves that application neutral even on literal operands.
-  Thus `add 2 3 ≡ 5` does not hold definitionally. The separately specified
-  kernel-WHNF rules are `leq_int` on two WHNF `IntLit` operands (`16 §2.2`)
-  and `string_to_list_char` on a checked `String` literal (`17 §1`).
-- `PrimReduction::Literal` is a different case. A checked surface literal is
-  already a value, not an operation application; registered literal equality
-  may compare two such values (`16 §2.2`, ADR 0013). That comparison alone
-  does not authorize any other `Op` application to reduce.
+  kernel-conversion rule. Kernel WHNF has separate rules for the registered
+  Int and UInt8 literal operations (`16 §2.2`) and `string_to_list_char` on
+  a checked `String` literal (`17 §1`).
+- Opaque `PrimReduction::Literal` constants do not expose numeric payloads
+  to the kernel. The recognized Int and UInt8 forms, including the canonical
+  raw byte application (not a rewrite), are specified in `16 §2.2`.
 - Primitive declarations and operation symbols are small, audited, and listed
   by `trusted_base()` (`18 §5`). Correct runtime `Op` results remain a semantic
   correctness obligation on the interpreter's `prim_reduce`; its wrong result
-  alone is a wrong runtime value, not a false kernel proof. The two separately
+  alone is a wrong runtime value, not a false kernel proof. The separately
   implemented kernel-WHNF rules are trusted code; promoting other registered
   operations into kernel conversion remains **K3-deferred**.
 - Equational properties of other primitive operations, even on concrete
@@ -602,14 +598,14 @@ A conforming kernel MUST:
 5. Treat **primitive** types/operations as opaque constants with registered,
    audited operation descriptors (§5), never as inductives. K1 defines only the
    interface; the runtime value model (`../40-runtime/41-values.md`) and
-   interpreter elaborate runtime operation semantics. Only the two specified
-   kernel-WHNF `Op` rules compute in conversion (`16 §2.2`, `17 §1`);
+   interpreter elaborate runtime operation semantics. Only the separately
+   specified kernel-WHNF `Op` rules compute in conversion (`16 §2.2`, `17 §1`);
    promotion of any other registered operation remains K3-deferred.
 
 Conformance: `../../conformance/kernel/inductive/` — positivity acceptance and
 rejection, `elim_Nat`/`elim_Vec` ι-computation, large elimination (`elim_Bool`
 into `Type`), checked literal values, and primitive-`Op` opacity under
-conversion (`add_int 2 3` does not convert to `5`). Runtime primitive values are
+conversion outside the specified rules. Runtime primitive values are
 covered by the surface/runtime corpora, not this kernel-conversion corpus.
 
 ## 7. Algorithmic ι-reduction for conversion

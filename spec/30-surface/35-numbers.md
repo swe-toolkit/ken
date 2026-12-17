@@ -13,9 +13,9 @@
 > **conversions** (§5); and the **prelude laws as propositions**, not kernel
 > rules (§6). **L1 adds no kernel rule** — numeric types are `14 §5`
 > primitives with audited runtime operations, and their non-definitional laws
-> are prelude propositions. The later registered `leq_int` kernel-WHNF rule
-> computes on two `IntLit` operands (`../10-kernel/16 §2.2`); registration
-> alone still does not reduce the other numeric operations.
+> are prelude propositions. The later kernel-WHNF rules for registered
+> Int and UInt8 literal operations are specified in `../10-kernel/16 §2.2`;
+> an `Op` declaration alone does not grant a kernel rule.
 >
 > **Staging boundary — flag, do not reopen.** L1 ships the *built-in* default
 > table (a fixed, form-keyed elaborator rule). The *polymorphic-over-user-types*
@@ -378,32 +378,30 @@ operands agree.
 
 ## 6. Kernel view and prelude laws
 
-### 6.1 Registered runtime operations and the literal-order exception
+### 6.1 Registered runtime operations and literal computation
 
 The primitive numeric types (`Int`, the eight fixed widths, `Float` and
 `Float32`) are opaque type constants (`14 §5`) with registered, audited
 `PrimReduction::Op` symbols. `Decimal` is a checked transparent
 definition whose arithmetic operations are checked definitions
-(`../10-kernel/18a §5.6.1`), not primitive Op symbols. The
-interpreter evaluates `2 + 3` to `5` at runtime, but kernel
-conversion does not execute that interpreter reducer: `2 + 3 ≡ 5 : Int`
-is not definitional and does not close by `Refl` even on literal
-operands. Separately, registered `leq_int` on two WHNF `IntLit`
-operands reduces in the kernel by its own `BigInt <=` rule
-(`../10-kernel/16 §2.2`); other numeric Ops remain conversion-opaque.
+(`../10-kernel/18a §5.6.1`), not primitive Op symbols. Kernel conversion
+never executes the interpreter reducer. The registered Int and UInt8
+literal operations have separate kernel rules (`../10-kernel/16 §2.2`),
+so `add_int 2 3` converts to `5` by the guarded Int addition rule. Other
+numeric operations remain conversion-opaque.
 
 The primitive declarations and symbols are **small, audited, and listed by
 `trusted_base()`** (`18 §5`). A wrong interpreter `prim_reduce` result is a
 runtime semantic-correctness bug, not by itself a false kernel proof. The
-separate kernel `leq_int` computation is trusted proof-soundness code but
-adds no declaration to `trusted_base()`. **L1 added no kernel rule**; further
-numeric Op promotion beyond `leq_int` remains a K3 decision.
+separate kernel literal computation is trusted proof-soundness code but
+adds no declaration to `trusted_base()`. **L1 added no kernel rule**; any
+further numeric Op promotion is a separate K3 decision.
 
 ### 6.2 Non-definitional laws are prelude propositions
 
-Numeric equations over non-computing `Op` results — concrete equations such
-as `2 + 3 == 5` and quantified laws such as commutativity
-`a + b == b + a`, associativity, distributivity, and the ring/field axioms —
+Numeric equations over non-computing `Op` results — including quantified
+laws such as commutativity `a + b == b + a`, associativity, distributivity,
+and the ring/field axioms —
 are **propositions in the prelude** (`14 §5`, `50-stdlib/`), not kernel
 reductions. They are discharged one of two ways, kept small and visible (TCB
 discipline):
@@ -417,8 +415,8 @@ The boundary is the point: other registered numeric `Op` semantics are
 tested runtime operations; their laws are prelude propositions. A direct
 proof over a neutral primitive output needs a visible postulate/`Axiom`
 unless it is proved through an independent model; `Refl` is not a runtime
-evaluator. The specified `leq_int` literal rule (§6.1) is a separate kernel
-reduction, not a blanket promotion of laws. L1 did not move a law into the
+evaluator. The specified literal rules (§6.1) are kernel reductions, not a
+blanket promotion of laws. L1 did not move a law into the
 kernel. Conformance nets interpreter results against the reference model
 (§7), while a conversion discriminator rejects `Refl` for neutral Op results.
 
