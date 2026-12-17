@@ -2,8 +2,7 @@
 //! per-byte and stream rendering of `Data.Text.Visible`.
 //!
 //! This file holds the trust pin and the clients of the laws the package
-//! proves so far: `caret_printable`, `caret_control`, `visible_pointwise`,
-//! `visible_empty` and `visible_chunked`.
+//! proves so far: every §85 Completion law except `visible_crlf`.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -15,7 +14,7 @@ const MODULE: &str = "Data.Text.Visible";
 const PACKAGE: &str = include_str!("../../../catalog/packages/Data/Text/Visible.ken.md");
 
 /// The public operations and proved laws of §85 the package owns.
-const PUBLIC_DEFINITIONS: [&str; 12] = [
+const PUBLIC_DEFINITIONS: [&str; 18] = [
     "caret_byte",
     "visible_byte",
     "visible_start",
@@ -25,7 +24,13 @@ const PUBLIC_DEFINITIONS: [&str; 12] = [
     "visible_bytes",
     "caret_printable",
     "caret_control",
+    "caret_delete",
+    "caret_high",
+    "visible_tab",
+    "visible_newline",
+    "visible_other",
     "visible_pointwise",
+    "visible_unpaired",
     "visible_empty",
     "visible_chunked",
 ];
@@ -44,6 +49,41 @@ theorem client_printable (b : UInt8) (fits : IsTrue (visible_ascii_printable b))
 theorem client_control (b : UInt8) (low : IsTrue (caret_is_control b))
     : Equal (List UInt8) (caret_byte b) (caret_control_form b) =
   caret_control b low
+
+theorem client_delete (b : UInt8) (del : IsTrue (visible_code b caret_del_code))
+    : Equal (List UInt8) (caret_byte b) caret_delete_form =
+  caret_delete b del
+
+theorem client_high
+      (b : UInt8)
+      (high : IsTrue (caret_is_high b))
+      (low : IsTrue (bool_not (caret_is_high (caret_low b))))
+    : Equal (List UInt8) (caret_byte b)
+        (list_append UInt8 caret_meta_prefix (caret_byte (caret_low b))) =
+  caret_high b high low
+
+theorem client_tab (m : VisibleMode) (b : UInt8) (ht : IsTrue (visible_code b visible_ht_code))
+    : Equal (List UInt8) (visible_byte m b) (visible_tab_form (visible_is_t m) b) =
+  visible_tab m b ht
+
+theorem client_newline (m : VisibleMode) (b : UInt8) (lf : IsTrue (visible_code b visible_lf_code))
+    : Equal (List UInt8) (visible_byte m b) (visible_newline_form (visible_is_e m) b) =
+  visible_newline m b lf
+
+theorem client_other
+      (m : VisibleMode) (b : UInt8)
+      (not_ht : IsTrue (bool_not (visible_code b visible_ht_code)))
+      (not_lf : IsTrue (bool_not (visible_code b visible_lf_code)))
+    : Equal (List UInt8) (visible_byte m b) (visible_other_form (visible_is_v m) b) =
+  visible_other m b not_ht not_lf
+
+theorem client_unpaired
+      (m : VisibleMode) (x : UInt8) (rest : List UInt8)
+      (cr_mode : IsTrue (visible_cr_mode m))
+      (unpaired : IsTrue (bool_not (bool_and (visible_code x visible_cr_code) (visible_starts_lf rest))))
+    : Equal (List UInt8) (visible_list m (Cons UInt8 x rest))
+        (list_append UInt8 (visible_byte m x) (visible_list m rest)) =
+  visible_unpaired m x rest cr_mode unpaired
 
 theorem client_pointwise
       (m : VisibleMode) (xs : List UInt8)
@@ -163,7 +203,7 @@ fn exact_trust_and_owned_public_api() {
 }
 
 /// Source: §85.3 and the frame's AC-1. Promise class: durable invariant.
-/// MEASURED: five clients whose types restate the §85.3 statements of the
+/// MEASURED: eleven clients whose types restate the §85.3 statements of the
 /// proved laws over the package's vocabulary elaborate after the package
 /// source in one Strict unit, and each body cites the owned law Const.
 /// CLAIMED: each proved law is kernel-checked at its stated type and binder
@@ -178,7 +218,13 @@ fn laws_check_at_stated_types() {
     for (client, law) in [
         ("client_printable", "caret_printable"),
         ("client_control", "caret_control"),
+        ("client_delete", "caret_delete"),
+        ("client_high", "caret_high"),
+        ("client_tab", "visible_tab"),
+        ("client_newline", "visible_newline"),
+        ("client_other", "visible_other"),
         ("client_pointwise", "visible_pointwise"),
+        ("client_unpaired", "visible_unpaired"),
         ("client_empty", "visible_empty"),
         ("client_chunked", "visible_chunked"),
     ] {

@@ -151,23 +151,11 @@ fn visible_byte_case
       (v : Bool) (t : Bool) (e : Bool) (b : UInt8) (tab : Bool) (newline : Bool)
     : List UInt8 =
   match tab {
-    True ↦
-      match t {
-        True ↦ caret_byte b;
-        False ↦ Cons UInt8 b (Nil UInt8)
-      };
+    True ↦ visible_tab_form t b;
     False ↦
       match newline {
-        True ↦
-          match e {
-            True ↦ Cons UInt8 (36 : UInt8) (Cons UInt8 b (Nil UInt8));
-            False ↦ Cons UInt8 b (Nil UInt8)
-          };
-        False ↦
-          match v {
-            True ↦ caret_byte b;
-            False ↦ Cons UInt8 b (Nil UInt8)
-          }
+        True ↦ visible_newline_form e b;
+        False ↦ visible_other_form v b
       }
   }
 
@@ -276,6 +264,13 @@ a mode which never holds a carriage return renders each byte independently.
 `visible_empty` renders the empty input as nothing, and `visible_chunked`
 shows that feeding two chunks in turn gives the result of feeding their
 concatenation.
+
+`caret_delete` spells DEL, and `caret_high` spells a high byte as `M-` and
+the low byte's caret form, given the explicit premise that the low byte
+fails the high test; the conversion layer does not let Ken prove that
+range fact. `visible_tab`, `visible_newline` and `visible_other` fix the
+per-byte cases under their code premises, and `visible_unpaired` shows that
+a head byte which does not open a CR LF pair is rendered on its own.
 
 ```ken
 fn caret_at_least_32 (b : UInt8) : Bool = leq_int (32 : Int) (uint8_to_int b)
@@ -560,10 +555,498 @@ pub theorem visible_chunked
         (visible_step m s (list_append UInt8 a b))
         (visible_join_steps m s a b) =
   visible_step_append m b a s
+
+theorem visible_not_true (a : Bool) : Equal Bool (bool_not a) True → Equal Bool a False =
+  match a {
+    True ↦ λh. absurd h;
+    False ↦ λh. Proved
+  }
+
+theorem visible_and_true
+      (a : Bool) (c : Bool)
+    : Equal Bool a True → Equal Bool c True → Equal Bool (bool_and a c) True =
+  match a {
+    True ↦ λha. λhc. hc;
+    False ↦ λha. λhc. absurd ha
+  }
+
+theorem visible_and_false
+      (a : Bool) (c : Bool) (hc : Equal Bool c False)
+    : Equal Bool (bool_and a c) False =
+  match a {
+    True ↦ hc;
+    False ↦ Proved
+  }
+
+theorem visible_code_value
+      (b : UInt8) (k : Int) (hit : IsTrue (visible_code b k))
+    : Equal Int (uint8_to_int b) k =
+  int_eq_sound (uint8_to_int b) k hit
+
+theorem visible_code_miss
+      (b : UInt8)
+      (k : Int)
+      (j : Int)
+      (hit : IsTrue (visible_code b k))
+      (differ : Equal Bool (eq_int k j) False)
+    : Equal Bool (visible_code b j) False =
+  trans
+    Bool
+    (visible_code b j)
+    (eq_int k j)
+    False
+    (cong Int Bool (uint8_to_int b) k (λn. eq_int n j) (visible_code_value b k hit))
+    differ
+
+theorem visible_lf_not_ht : Equal Bool (eq_int visible_lf_code visible_ht_code) False =
+  visible_exclude
+    (eq_int visible_lf_code visible_ht_code)
+    (λsame. absurd (int_eq_sound visible_lf_code visible_ht_code same))
+
+theorem visible_cr_not_ht : Equal Bool (eq_int visible_cr_code visible_ht_code) False =
+  visible_exclude
+    (eq_int visible_cr_code visible_ht_code)
+    (λsame. absurd (int_eq_sound visible_cr_code visible_ht_code same))
+
+theorem visible_cr_not_lf : Equal Bool (eq_int visible_cr_code visible_lf_code) False =
+  visible_exclude
+    (eq_int visible_cr_code visible_lf_code)
+    (λsame. absurd (int_eq_sound visible_cr_code visible_lf_code same))
+
+pub theorem caret_delete
+      (b : UInt8) (del : IsTrue (visible_code b caret_del_code))
+    : Equal (List UInt8) (caret_byte b) caret_delete_form =
+  trans
+    (List UInt8)
+    (caret_byte b)
+    (caret_seven b)
+    caret_delete_form
+    (caret_low_half
+      b
+      (cong
+        Int
+        Bool
+        (uint8_to_int b)
+        caret_del_code
+        (λn. leq_int (128 : Int) n)
+        (visible_code_value b caret_del_code del)))
+    (cong
+      Int
+      (List UInt8)
+      (uint8_to_int b)
+      caret_del_code
+      (λn.
+        caret_seven_case
+          b
+          (leq_int n (31 : Int))
+          (bool_and (leq_int (32 : Int) n) (leq_int n (126 : Int))))
+      (visible_code_value b caret_del_code del))
+
+pub theorem caret_high
+      (b : UInt8)
+      (high : IsTrue (caret_is_high b))
+      (low : IsTrue (bool_not (caret_is_high (caret_low b))))
+    : Equal
+        (List UInt8)
+        (caret_byte b)
+        (list_append UInt8 caret_meta_prefix (caret_byte (caret_low b))) =
+  trans
+    (List UInt8)
+    (caret_byte b)
+    (list_append UInt8 caret_meta_prefix (caret_seven (caret_low b)))
+    (list_append UInt8 caret_meta_prefix (caret_byte (caret_low b)))
+    (cong Bool (List UInt8) (caret_is_high b) True (λh. caret_split b h) high)
+    (sym
+      (List UInt8)
+      (list_append UInt8 caret_meta_prefix (caret_byte (caret_low b)))
+      (list_append UInt8 caret_meta_prefix (caret_seven (caret_low b)))
+      (cong
+        (List UInt8)
+        (List UInt8)
+        (caret_byte (caret_low b))
+        (caret_seven (caret_low b))
+        (λw. list_append UInt8 caret_meta_prefix w)
+        (caret_low_half (caret_low b) (visible_not_true (caret_is_high (caret_low b)) low))))
+
+pub theorem visible_tab
+      (m : VisibleMode) (b : UInt8) (ht : IsTrue (visible_code b visible_ht_code))
+    : Equal (List UInt8) (visible_byte m b) (visible_tab_form (visible_is_t m) b) =
+  match m {
+    MkVisibleMode v t e ↦
+      cong
+        Bool
+        (List UInt8)
+        (visible_code b visible_ht_code)
+        True
+        (λtab. visible_byte_case v t e b tab (visible_code b visible_lf_code))
+        ht
+  }
+
+pub theorem visible_newline
+      (m : VisibleMode) (b : UInt8) (lf : IsTrue (visible_code b visible_lf_code))
+    : Equal (List UInt8) (visible_byte m b) (visible_newline_form (visible_is_e m) b) =
+  match m {
+    MkVisibleMode v t e ↦
+      trans
+        (List UInt8)
+        (visible_byte_case
+          v
+          t
+          e
+          b
+          (visible_code b visible_ht_code)
+          (visible_code b visible_lf_code))
+        (visible_byte_case v t e b False (visible_code b visible_lf_code))
+        (visible_newline_form e b)
+        (cong
+          Bool
+          (List UInt8)
+          (visible_code b visible_ht_code)
+          False
+          (λtab. visible_byte_case v t e b tab (visible_code b visible_lf_code))
+          (visible_code_miss b visible_lf_code visible_ht_code lf visible_lf_not_ht))
+        (cong
+          Bool
+          (List UInt8)
+          (visible_code b visible_lf_code)
+          True
+          (λnewline. visible_byte_case v t e b False newline)
+          lf)
+  }
+
+pub theorem visible_other
+      (m : VisibleMode)
+      (b : UInt8)
+      (not_ht : IsTrue (bool_not (visible_code b visible_ht_code)))
+      (not_lf : IsTrue (bool_not (visible_code b visible_lf_code)))
+    : Equal (List UInt8) (visible_byte m b) (visible_other_form (visible_is_v m) b) =
+  match m {
+    MkVisibleMode v t e ↦
+      trans
+        (List UInt8)
+        (visible_byte_case
+          v
+          t
+          e
+          b
+          (visible_code b visible_ht_code)
+          (visible_code b visible_lf_code))
+        (visible_byte_case v t e b False (visible_code b visible_lf_code))
+        (visible_other_form v b)
+        (cong
+          Bool
+          (List UInt8)
+          (visible_code b visible_ht_code)
+          False
+          (λtab. visible_byte_case v t e b tab (visible_code b visible_lf_code))
+          (visible_not_true (visible_code b visible_ht_code) not_ht))
+        (cong
+          Bool
+          (List UInt8)
+          (visible_code b visible_lf_code)
+          False
+          (λnewline. visible_byte_case v t e b False newline)
+          (visible_not_true (visible_code b visible_lf_code) not_lf))
+  }
+
+theorem visible_cr_mode_v
+      (m : VisibleMode)
+    : IsTrue (visible_cr_mode m) → Equal Bool (visible_is_v m) False =
+  match m {
+    MkVisibleMode v t e ↦
+      match v {
+        True ↦ λh. absurd h;
+        False ↦ λh. Proved
+      }
+  }
+
+theorem visible_cr_mode_e
+      (m : VisibleMode)
+    : IsTrue (visible_cr_mode m) → Equal Bool (visible_is_e m) True =
+  match m {
+    MkVisibleMode v t e ↦
+      match v {
+        True ↦ λh. absurd h;
+        False ↦
+          match e {
+            True ↦ λh. Proved;
+            False ↦ λh. absurd h
+          }
+      }
+  }
+
+theorem visible_close_prefix
+      (emitted : List UInt8) (later : VisibleStep)
+    : Equal
+        (List UInt8)
+        (visible_close (visible_prefix emitted later))
+        (list_append UInt8 emitted (visible_close later)) =
+  match later {
+    MkVisibleStep more state ↦
+      (proof assoc for list_append) UInt8 emitted more (visible_finish state)
+  }
+
+theorem visible_glue_prefix
+      (m : VisibleMode) (emitted : List UInt8) (first : VisibleStep) (rest : List UInt8)
+    : Equal VisibleStep
+        (visible_glue m (visible_prefix emitted first) rest)
+        (visible_prefix emitted (visible_glue m first rest)) =
+  match first {
+    MkVisibleStep more state ↦
+      sym
+        VisibleStep
+        (visible_prefix emitted (visible_prefix more (visible_step m state rest)))
+        (visible_prefix (list_append UInt8 emitted more) (visible_step m state rest))
+        (visible_prefix_prefix emitted more (visible_step m state rest))
+  }
+
+theorem visible_cr_raw
+      (x : UInt8) (cr : IsTrue (visible_code x visible_cr_code))
+    : Equal UInt8 x (int_to_uint8_raw visible_cr_code) =
+  trans
+    UInt8
+    x
+    (int_to_uint8_raw (uint8_to_int x))
+    (int_to_uint8_raw visible_cr_code)
+    (sym UInt8 (int_to_uint8_raw (uint8_to_int x)) x (uint8_int_retract x))
+    (cong
+      Int
+      UInt8
+      (uint8_to_int x)
+      visible_cr_code
+      (λn. int_to_uint8_raw n)
+      (visible_code_value x visible_cr_code cr))
+
+theorem visible_cr_release
+      (m : VisibleMode)
+      (x : UInt8)
+      (cr_mode : IsTrue (visible_cr_mode m))
+      (cr : IsTrue (visible_code x visible_cr_code))
+    : Equal
+        (List UInt8)
+        (visible_byte m x)
+        (Cons UInt8 (int_to_uint8_raw visible_cr_code) (Nil UInt8)) =
+  trans
+    (List UInt8)
+    (visible_byte m x)
+    (visible_other_form (visible_is_v m) x)
+    (Cons UInt8 (int_to_uint8_raw visible_cr_code) (Nil UInt8))
+    (visible_other
+      m
+      x
+      (cong
+        Bool
+        Bool
+        (visible_code x visible_ht_code)
+        False
+        (λc. bool_not c)
+        (visible_code_miss x visible_cr_code visible_ht_code cr visible_cr_not_ht))
+      (cong
+        Bool
+        Bool
+        (visible_code x visible_lf_code)
+        False
+        (λc. bool_not c)
+        (visible_code_miss x visible_cr_code visible_lf_code cr visible_cr_not_lf)))
+    (trans
+      (List UInt8)
+      (visible_other_form (visible_is_v m) x)
+      (Cons UInt8 x (Nil UInt8))
+      (Cons UInt8 (int_to_uint8_raw visible_cr_code) (Nil UInt8))
+      (cong
+        Bool
+        (List UInt8)
+        (visible_is_v m)
+        False
+        (λv. visible_other_form v x)
+        (visible_cr_mode_v m cr_mode))
+      (cong
+        UInt8
+        (List UInt8)
+        x
+        (int_to_uint8_raw visible_cr_code)
+        (λy. Cons UInt8 y (Nil UInt8))
+        (visible_cr_raw x cr)))
+
+theorem visible_held_rest
+      (m : VisibleMode) (rest : List UInt8)
+    : Equal Bool (visible_starts_lf rest) False
+      → Equal
+        (List UInt8)
+        (visible_close (visible_step m (MkVisibleState True) rest))
+        (list_append
+          UInt8
+          (Cons UInt8 (int_to_uint8_raw visible_cr_code) (Nil UInt8))
+          (visible_list m rest)) =
+  match rest {
+    Nil ↦ λnot_lf. Refl;
+    Cons y more ↦
+      λnot_lf.
+        let
+          released = Cons UInt8 (int_to_uint8_raw visible_cr_code) (Nil UInt8);
+          fresh =
+            visible_feed_clear
+              m
+              y
+              (bool_and (visible_cr_mode m) (visible_code y visible_cr_code))
+        in
+          trans
+            (List UInt8)
+            (visible_close
+              (visible_glue m (visible_feed_held m y (visible_code y visible_lf_code)) more))
+            (visible_close (visible_glue m (visible_prefix released fresh) more))
+            (list_append UInt8 released (visible_close (visible_glue m fresh more)))
+            (cong
+              Bool
+              (List UInt8)
+              (visible_code y visible_lf_code)
+              False
+              (λnewline. visible_close (visible_glue m (visible_feed_held m y newline) more))
+              not_lf)
+            (trans
+              (List UInt8)
+              (visible_close (visible_glue m (visible_prefix released fresh) more))
+              (visible_close (visible_prefix released (visible_glue m fresh more)))
+              (list_append UInt8 released (visible_close (visible_glue m fresh more)))
+              (cong
+                VisibleStep
+                (List UInt8)
+                (visible_glue m (visible_prefix released fresh) more)
+                (visible_prefix released (visible_glue m fresh more))
+                visible_close
+                (visible_glue_prefix m released fresh more))
+              (visible_close_prefix released (visible_glue m fresh more)))
+  }
+
+theorem visible_unpaired_lf
+      (a : Bool) (s : Bool)
+    : Equal Bool a True → Equal Bool (bool_not (bool_and a s)) True → Equal Bool s False =
+  match a {
+    True ↦ λha. λu. visible_not_true s u;
+    False ↦ λha. λu. absurd ha
+  }
+
+theorem visible_unpaired_case
+      (m : VisibleMode)
+      (x : UInt8)
+      (rest : List UInt8)
+      (cr_mode : IsTrue (visible_cr_mode m))
+      (unpaired : IsTrue
+        (bool_not (bool_and (visible_code x visible_cr_code) (visible_starts_lf rest))))
+      (hit : Bool)
+    : Equal Bool (visible_code x visible_cr_code) hit
+      → Equal
+        (List UInt8)
+        (visible_list m (Cons UInt8 x rest))
+        (list_append UInt8 (visible_byte m x) (visible_list m rest)) =
+  match hit {
+    True ↦
+      λcr.
+        let
+          released = Cons UInt8 (int_to_uint8_raw visible_cr_code) (Nil UInt8);
+          held = visible_step m (MkVisibleState True) rest
+        in
+          trans
+            (List UInt8)
+            (visible_close
+              (visible_glue
+                m
+                (visible_feed_clear
+                  m
+                  x
+                  (bool_and (visible_cr_mode m) (visible_code x visible_cr_code)))
+                rest))
+            (visible_close (visible_prefix (Nil UInt8) held))
+            (list_append UInt8 (visible_byte m x) (visible_list m rest))
+            (cong
+              Bool
+              (List UInt8)
+              (bool_and (visible_cr_mode m) (visible_code x visible_cr_code))
+              True
+              (λhold. visible_close (visible_glue m (visible_feed_clear m x hold) rest))
+              (visible_and_true
+                (visible_cr_mode m)
+                (visible_code x visible_cr_code)
+                cr_mode
+                cr))
+            (trans
+              (List UInt8)
+              (visible_close (visible_prefix (Nil UInt8) held))
+              (visible_close held)
+              (list_append UInt8 (visible_byte m x) (visible_list m rest))
+              (cong
+                VisibleStep
+                (List UInt8)
+                (visible_prefix (Nil UInt8) held)
+                held
+                visible_close
+                (visible_prefix_nil held))
+              (trans
+                (List UInt8)
+                (visible_close held)
+                (list_append UInt8 released (visible_list m rest))
+                (list_append UInt8 (visible_byte m x) (visible_list m rest))
+                (visible_held_rest
+                  m
+                  rest
+                  (visible_unpaired_lf
+                    (visible_code x visible_cr_code)
+                    (visible_starts_lf rest)
+                    cr
+                    unpaired))
+                (sym
+                  (List UInt8)
+                  (list_append UInt8 (visible_byte m x) (visible_list m rest))
+                  (list_append UInt8 released (visible_list m rest))
+                  (cong
+                    (List UInt8)
+                    (List UInt8)
+                    (visible_byte m x)
+                    released
+                    (λw. list_append UInt8 w (visible_list m rest))
+                    (visible_cr_release m x cr_mode cr)))));
+    False ↦
+      λmiss.
+        trans
+          (List UInt8)
+          (visible_close
+            (visible_glue
+              m
+              (visible_feed_clear
+                m
+                x
+                (bool_and (visible_cr_mode m) (visible_code x visible_cr_code)))
+              rest))
+          (visible_close (visible_glue m (visible_feed_clear m x False) rest))
+          (list_append UInt8 (visible_byte m x) (visible_list m rest))
+          (cong
+            Bool
+            (List UInt8)
+            (bool_and (visible_cr_mode m) (visible_code x visible_cr_code))
+            False
+            (λhold. visible_close (visible_glue m (visible_feed_clear m x hold) rest))
+            (visible_and_false (visible_cr_mode m) (visible_code x visible_cr_code) miss))
+          (visible_close_prefix (visible_byte m x) (visible_step m visible_start rest))
+  }
+
+pub theorem visible_unpaired
+      (m : VisibleMode)
+      (x : UInt8)
+      (rest : List UInt8)
+      (cr_mode : IsTrue (visible_cr_mode m))
+      (unpaired : IsTrue
+        (bool_not (bool_and (visible_code x visible_cr_code) (visible_starts_lf rest))))
+    : Equal
+        (List UInt8)
+        (visible_list m (Cons UInt8 x rest))
+        (list_append UInt8 (visible_byte m x) (visible_list m rest)) =
+  visible_unpaired_case m x rest cr_mode unpaired (visible_code x visible_cr_code) Refl
 ```
 
 ## Trust & derivation
 
-The package declares no primitive, postulate or opaque constant. Its proofs
-use the four `Ord Int` assumptions through the imported `Ord Int` instance,
-and no other trusted declaration.
+The package declares no postulate and adds nothing to the trusted base. Its
+proofs use three trusted declarations that are already there: the `Ord Int`
+axiom `ord_int_trans`, reached as the `trans` field of the imported
+`Ord Int` instance; `int_eq_sound`, from the `Int` equality certificate; and
+the conversion fact `uint8_int_retract`.
