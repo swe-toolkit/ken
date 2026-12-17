@@ -2,10 +2,12 @@
 //! per-byte and stream rendering of `Data.Text.Visible`.
 //!
 //! This file holds the trust pin, the clients of the twelve §85 Completion
-//! laws, the conformance seed's rendering and CR-stream rows read from the
-//! seed, the seed's caret and step observations, the 256-byte sweep in all
-//! eight modes, and the mutation controls. Each mutant is derived from the
-//! shipped package source through the parser's declaration spans.
+//! laws, an outside client of the pointwise corollary that imports Derived's
+//! `concat_map_append`, the conformance seed's rendering and CR-stream rows
+//! read from the seed, the seed's caret and step observations, the 256-byte
+//! sweep in all eight modes, and the mutation controls. Each mutant is
+//! derived from the shipped package source through the parser's declaration
+//! spans.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -286,6 +288,76 @@ fn laws_check_at_stated_types() {
     ] {
         cites(&env, client, env.globals[law], law);
     }
+}
+
+/// The pointwise corollary over an appended input, stated outside both
+/// packages. It imports `concat_map_append` from Derived.
+const POINTWISE_APPEND_CLIENT: &str = r#"
+import Data.Text.Visible (VisibleMode, MkVisibleMode, visible_byte, visible_list, visible_pointwise)
+import Data.Collections.Derived (concat_map, concat_map_append, list_append)
+import Core.Logic.Transport (cong, sym, trans)
+
+const client_cat_v : VisibleMode = MkVisibleMode True False False
+
+theorem client_pointwise_append (xs : List UInt8) (ys : List UInt8)
+    : Equal (List UInt8)
+        (visible_list client_cat_v (list_append UInt8 xs ys))
+        (list_append UInt8 (visible_list client_cat_v xs) (visible_list client_cat_v ys)) =
+  let
+    whole = list_append UInt8 xs ys;
+    mapped_whole = concat_map UInt8 UInt8 (visible_byte client_cat_v) whole;
+    mapped_xs = concat_map UInt8 UInt8 (visible_byte client_cat_v) xs;
+    mapped_ys = concat_map UInt8 UInt8 (visible_byte client_cat_v) ys;
+    shown_xs = visible_list client_cat_v xs;
+    shown_ys = visible_list client_cat_v ys
+  in
+    trans (List UInt8)
+      (visible_list client_cat_v whole)
+      mapped_whole
+      (list_append UInt8 shown_xs shown_ys)
+      (visible_pointwise client_cat_v whole Proved)
+      (trans (List UInt8)
+        mapped_whole
+        (list_append UInt8 mapped_xs mapped_ys)
+        (list_append UInt8 shown_xs shown_ys)
+        (concat_map_append UInt8 UInt8 (visible_byte client_cat_v) xs ys)
+        (trans (List UInt8)
+          (list_append UInt8 mapped_xs mapped_ys)
+          (list_append UInt8 shown_xs mapped_ys)
+          (list_append UInt8 shown_xs shown_ys)
+          (cong (List UInt8) (List UInt8) mapped_xs shown_xs
+            (λw. list_append UInt8 w mapped_ys)
+            (sym (List UInt8) shown_xs mapped_xs (visible_pointwise client_cat_v xs Proved)))
+          (cong (List UInt8) (List UInt8) mapped_ys shown_ys
+            (λw. list_append UInt8 shown_xs w)
+            (sym (List UInt8) shown_ys mapped_ys (visible_pointwise client_cat_v ys Proved)))))
+"#;
+
+/// Source: the frame's deliverable (Derived's `concat_map_append` made public
+/// for `visible_pointwise`'s corollary, with a row that imports it from
+/// outside Derived). Promise class: durable invariant.
+/// MEASURED: after the real roots-loaded packages, a unit outside both
+/// imports `concat_map_append` from Derived and proves that `cat -v` output
+/// of an appended input is the appended outputs; the client body cites
+/// Derived's law Const and Visible's `visible_pointwise` Const.
+/// CLAIMED: the law is importable outside Derived and composes with
+/// `visible_pointwise` without a local copy.
+/// THE GAP: one pointwise mode is shown; the general hypothesis names
+/// package-local predicates a client cannot spell.
+#[test]
+fn pointwise_append_corollary_imports_concat_map_append() {
+    let mut env = loaded();
+    env.elaborate_file(POINTWISE_APPEND_CLIENT)
+        .expect("the outside corollary client elaborates");
+    let law = env.globals["Data.Collections.Derived.concat_map_append"];
+    cites(&env, "client_pointwise_append", law, "concat_map_append");
+    let pointwise = owned(&env, "visible_pointwise");
+    cites(
+        &env,
+        "client_pointwise_append",
+        pointwise,
+        "visible_pointwise",
+    );
 }
 
 // ---------------------------------------------------------------------

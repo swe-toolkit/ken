@@ -1755,7 +1755,7 @@ pub fn concat_map (a : Type) (b : Type) (f : a → List b) (xs : List a) : List 
     Cons h t ↦ list_append b (f h) (concat_map a b f t)
   }
 
-theorem concat_map_append
+pub theorem concat_map_append
       (a : Type) (b : Type) (f : a → List b) (xs : List a) (ys : List a)
     : Equal
         (List b)
@@ -6037,9 +6037,10 @@ reference implementation.
    `sort::sorted`, `sort::perm`, `sort::length`, `sort::member`,
    `sort::stable_class`, `sort::comparator_cong`, `sort::take_append`,
    `sort::map`, and `sort::sorted_fixed`. The public
-   `list_sorted_head_bounded` carries its transitivity premise, and the
-   public `reverse_length` gives the length of a reversed list. All other
-   definitions in this package are package-local;
+   `list_sorted_head_bounded` carries its transitivity premise, the
+   public `reverse_length` gives the length of a reversed list, and the
+   public `concat_map_append` distributes `concat_map` over `list_append`.
+   All other definitions in this package are package-local;
    `cat_derived_pub_export.rs` is the authoritative inventory, and
    publishing another name is a separate change to both.
 3. **Source map.**
