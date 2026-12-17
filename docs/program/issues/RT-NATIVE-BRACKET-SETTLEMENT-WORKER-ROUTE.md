@@ -1,25 +1,28 @@
 ---
 id: RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE
-title: "Under the 7d census bracket_rows and one_specialization enter K as a worker, and the bracket settlement has no Worker entry. Route a worker-entered K through the settlement so that one S has exactly one K entry, and reach close"
+title: "Under the 7d census bracket_rows and one_specialization enter K as a worker, and the bracket settlement has no Worker entry. Transfer K through the row's own context so that one S has exactly one K entry, and move the rows to the checked-IH frontier"
 status: ready
 owner: runtime
 size: L
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY]
-blocks: [RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY]
+blocks: [RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE, RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY]
 github: null
-origin: "CAPACITY 7e D0 returned arm E2 (Architect evt_2jvpf0acxg0pw on runtime-leader evt_3qjemqd1sqkb9). Under the Steward's pre-decision evt_1381jqhdqyzt7 the bracket worker route splits out of CAPACITY, which closes on 7b-7d with AC-1 narrowed for the three rows. Steward-framed 2026-12-16. Narrowed 2026-12-17 to the single-K-entry rule for bracket_rows and one_specialization; line_service and supervisor move to RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (Architect evt_1rak68dtttdkf)."
+origin: "CAPACITY 7e D0 returned arm E2 (Architect evt_2jvpf0acxg0pw on runtime-leader evt_3qjemqd1sqkb9). Under the Steward's pre-decision evt_1381jqhdqyzt7 the bracket worker route splits out of CAPACITY, which closes on 7b-7d with AC-1 narrowed for the three rows. Steward-framed 2026-12-16. Narrowed 2026-12-17 to the single-K-entry rule for bracket_rows and one_specialization; line_service and supervisor move to RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (Architect evt_1rak68dtttdkf). Edit ruled 2026-12-17 (direction T, Architect evt_730zj5tw27tme); close moves to RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE."
 ---
 
 # Route a worker-entered K through the bracket settlement
 
 ## Objective
 
-bracket_rows and one_specialization pass the bracket settlement and reach
-`close`, with exactly one K entry for each S. line_service and supervisor
-are out of scope: they keep their current brackets.rs:478 pins, and their
-close pass and native parity move to
+bracket_rows and one_specialization pass the bracket settlement with
+exactly one K entry for each S, transferred through the row's own context.
+They then refuse at the next frontier, the checked-IH capture invariant
+(aggregates.rs:5448); reaching `close` moves to
+RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE. line_service and
+supervisor are out of scope: they keep their current brackets.rs:478 pins,
+and their close pass and native parity move to
 RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY.
 
 ## Settled inputs (measured at `98dc46f44`, Architect `evt_2jvpf0acxg0pw`)
@@ -72,25 +75,53 @@ RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY.
   (funcid54), not CS(2)'s function (funcid60), which has no emitted caller.
   No eliminator handed to `continue_joined_operand` carries the edge, and
   W's body 986 is also entered four times through CC(2) under the fold-64
-  eliminator. This is neither pre-ruled branch X nor Y; the Architect
-  rules the edit on this return.
+  eliminator. This is neither pre-ruled branch X nor Y.
+- **The ruling (Architect `evt_730zj5tw27tme`, direction T).** Y is
+  withdrawn. The four CC(2) calls fold K's result after B returns; they
+  are not a second entry. All three regions are Deferred roots with a
+  ClosureArgument K placement, and each row already names the CS's own
+  context as K's identity (CC1, CC2 under CA0; CC3 under CA1). Only two
+  Predeclared-only guards keep them off `transfer_bracket_k` and
+  `verify_recorded_k_transfer_discharges`. The ruled diff is the 3-file
+  diff (+43/-14) in that event, probe-verified at `ca9f06468`:
+  - calls.rs:1521 admits a ClosureArgument placement for a K transfer;
+  - core.rs:7969 and :18591 try `transfer_bracket_k` before the Worker
+    entry;
+  - brackets.rs:323 selects a ClosureArgument K's context by the row's
+    identity; the Predeclared arm keeps uniqueness by body and the
+    template-only check.
+
+  The probe measured all three regions transferring, one recorded
+  discharge per emission instance, and B's raw-worker entry unreached.
 
 ## Order of work
 
 1. D0, M1 and M2 are done (log-only).
-2. Implement the edit the Architect rules on the M2 return, and no other
+2. Apply the ruled diff from `evt_730zj5tw27tme` exactly, and no other
    production change.
 
 ## Acceptance
 
-- **AC-1.** bracket_rows and one_specialization pass bracket_emission.rs:152
-  and the core.rs:14157 detached seat and reach `close`. A log-only
-  receipt shows one K entry per S on each row. line_service and supervisor
-  keep their current brackets.rs:478 pins, green and unchanged.
-- **AC-2.** The mutation that drops the Worker entry reproduces the
-  bracket_emission.rs:152 refusal on bracket_rows. The mutation that
-  restores a second K entry for one S reddens bracket_rows and
-  one_specialization.
+- **AC-1.** The shared frontier assertion (test.rs:458 and :1108) is
+  re-pinned to the checked-IH string: "a checked-IH capture child carries
+  no source occurrence, so there is nothing to reconcile the emitter's
+  operand against". Four rows assert it:
+  bracket_rows_are_issued_once_per_closure_argument_specialization,
+  one_specialization_bracket_moves_past_worker_disposition,
+  response_rows_are_issued_once_per_closure_argument_specialization and
+  aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root.
+  The other six rows in the file stay green, including line_service and
+  supervisor at brackets.rs:478. A log-only receipt shows one recorded
+  discharge per emission instance.
+- **AC-2.** Each mutation reddens the four rows:
+  - Worker-before-transfer restored at core.rs:7969 and :18591 gives "a
+    worker-entered response K reached a bracket settlement planned for its
+    body layout".
+  - The ClosureArgument arm dropped at calls.rs:1521 gives "a bracket K
+    transfer has no predeclared S placement".
+
+  QA confirms that no other `transfer_bracket_k` consumer changes route;
+  the ring runs that consumer check.
 - **AC-3.** The C4 durable row from CAPACITY item B stays green on both
   arms. Every new test file has its `scripts/ci-read-sets.tsv` row, and
   CI is green.
@@ -99,8 +130,9 @@ RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY.
 
 - D0 shows that a worker-entered K cannot reach the resume without a new
   continuation kind: stop to the Architect.
-- A new first refusal after the bracket settlement on bracket_rows or
-  one_specialization: a hard stop, counted on this WP's own §1a.
+- A first refusal on any of the four rows other than the checked-IH
+  string: a hard stop, counted on this WP's own §1a. The checked-IH
+  frontier itself is the follow-on's, not a stop here.
 - The ruled edit moves line_service's or supervisor's first refusal off
   brackets.rs:478: report it; that row is the follow-on's.
 - Any change to 7d's census, agreement check, pin or the core.rs backstop:
