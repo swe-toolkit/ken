@@ -54,20 +54,34 @@ classify it once, accepting exactly today's sources. The resolver and the
 elaborator are out of scope (`LANG-RESOLVE-ELAB-NESTING-DEPTH`); touch them
 only where the drop change forces a mechanical edit.
 
-**Drop preflight, before building.** Probe `impl Drop` on `Expr`, `Type`
-and `Pattern` (a heap worklist drain) and report the E0509 site count and
-files. If every site is in `parser.rs` or `ast.rs`, use it. Otherwise use a
-child-box newtype that owns the iterative drop, and say why. A nesting
-bound does not cap drop depth, so it is not a substitute.
+**Drop mechanism (preflight `evt_ds4b998b3hah`, ruled `evt_7hrxns78c0bwc`).**
+`impl Drop` with one explicit worklist on `Expr`, `Type`, `Pattern`,
+`TemporalExpr` and `Decl`. Each body drains `Box` children by
+`std::mem::replace` against a non-allocating leaf of the same type and
+`Vec` children by `drain(..)`, pushing both onto the stack; no child drops
+while it still holds children. The child-box newtype is rejected: it never
+runs for `Vec`-held children. E0509 sites (7 production, all in
+`parser.rs`; 20 in tests) move out by `replace`/`take` or borrow, never by
+adding `Clone` or `.clone()` in production; `parser.rs` stays linear. A
+nesting bound does not cap drop depth, so it is not a substitute.
+
+**Match guards.** Leave `brace_starts_match_arms` unchanged: it decides
+between the record and match-arm readings. Its quadratic lookahead is a
+named residual in the handoff, framed separately; it is not a stack defect.
 
 ## Acceptance
 
 - **AC-1.** One row per form in the AC-0 tables, at 65536 or at the form's
   bound, covering parse plus drop on the default thread; one row per
   chain kind at length 65536; one row for the error-path drop. Each row is
-  red at `bb0ba8fc9` with a named stack overflow. The 24-level nested
-  refinement completes, and the 14, 16 and 18-level timings are reported
-  before and after.
+  red at `bb0ba8fc9` with a named stack overflow. Temporal prefix chains
+  and nested modules have rows. The nested match-guard row runs at 16384
+  (baseline aborts at parse 176, drop 10889); one debug run at 65536 is
+  recorded in the handoff with its result and wall time. The 24-level
+  nested refinement completes, and the 14, 16 and 18-level timings are
+  reported before and after. The handoff includes
+  `env -u RUST_MIN_STACK scripts/ken-cargo test -p ken-elaborator --no-run`,
+  green: one compile-only check, approved by the language leader.
 - **AC-2.** Restoring per-level recursion for each form, and recursive drop,
   reddens its AC-1 row. Name each row and assertion. The six moved
   `lang_elab_native_stack_depth.rs` rows keep their C0023 claim on a form
