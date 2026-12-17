@@ -56,7 +56,7 @@ strings use exact escapes. No CLI parsing or I/O is in scope.
   classifier premises.
 - given: compare `expand_list False N` of each unexpanded output with
   `expand_list False N` of its input. Use the default-mode row
-  `b"........x\n"` at width eight and the BS discriminator
+  `b"        x\n"` at width eight and the BS discriminator
   `b"abcd\x08     x"` at width four (`all = True` for unexpand).
 - expect: both sides of the default comparison are
   `b"        x\n"`. Both sides of the BS comparison are
@@ -74,12 +74,12 @@ strings use exact escapes. No CLI parsing or I/O is in scope.
 
 - spec: §81.2 L3 and §81.4, `drop_held_at_split`.
 - promise: durable state-carry invariant at the named chunk boundary.
-- given: at width four with `all = True`, feed `b"abc."`, then feed
+- given: at width four with `all = True`, feed `b"abc "`, then feed
   `b"d"` with the first step's returned state. Finish only after the
   second step. At the boundary the first step has emitted `b"abc"` and
   carries one held SP.
-- expect: whole input `b"abc.d"` and the carried split both produce
-  `b"abc.d"`.
+- expect: whole input `b"abc d"` and the carried split both produce
+  `b"abc d"`.
 - refused twin: preserve the first emissions but zero only the held
   count before the second feed, retaining the §80 state and `p`. It
   produces `b"abcd"`, unequal to the same expected bytes. The comparison
@@ -92,16 +92,16 @@ strings use exact escapes. No CLI parsing or I/O is in scope.
 - spec: §81.3 L5 and §81.4, `convert_single_before_nonblank` and
   `never_convert_held_single`.
 - promise: normative compatibility vectors with one-axis refused twins.
-- given: at `-t 4`, evaluate `b"abc.d"` and `b"abc..x"`. In the latter,
+- given: at `-t 4`, evaluate `b"abc d"` and `b"abc  x"`. In the latter,
   after `abc`, the reachable state is column three, `l = False`, `h = 0`,
   `p = False`; `-t 4` sets `all = True`.
-- expect: `b"abc.d"` stays unchanged. `b"abc..x"` becomes
+- expect: `b"abc d"` stays unchanged. `b"abc  x"` becomes
   `b"abc\t x"`. The first SP's §80 call is exactly the L5 `first`
   premise, returning column four and preserving leading `False`; the
   second SP is still eligible because `all = True`.
 - refused twins: converting the single SP before `d` produces
-  `b"abc\td"`, not `b"abc.d"`. Never converting the held single in the
-  `abc..x` row produces `b"abc..x"`, not `b"abc\t x"`. Each twin must
+  `b"abc\td"`, not `b"abc d"`. Never converting the held single in the
+  `abc..x` row produces `b"abc  x"`, not `b"abc\t x"`. Each twin must
   disagree with the same fixed positive output, not fail to check or run.
 - why: the first pair refuses conversion of every single blank before a
   nonblank; the second pins L5's held-single prefix when the incoming
@@ -129,14 +129,14 @@ strings use exact escapes. No CLI parsing or I/O is in scope.
   `omit_held_single_ht`, `flush_held_single_as_sp`, and
   `ht_does_not_absorb`.
 - promise: normative compatibility vectors with named refused twins.
-- given: at `-t 1`, evaluate `b"..x"`; at default width eight,
-  evaluate `b"........x\n"` and `b"..Tx\n"`.
-- expect: `b"..x"` becomes `b"\t\tx"`; eight leading blanks before
+- given: at `-t 1`, evaluate `b"  x"`; at default width eight,
+  evaluate `b"        x\n"` and `b"  \tx\n"`.
+- expect: `b"  x"` becomes `b"\t\tx"`; eight leading blanks before
   `x` become `b"\tx\n"`; two blanks before an input HT become
   `b"\tx\n"`.
-- refused twins: holding through the width-one stop yields `b"..x"`;
+- refused twins: holding through the width-one stop yields `b"  x"`;
   identity on the eight-blank row yields `b"        x\n"`; omitting
-  the held-single HT on `b"..x"` yields `b"\tx"`; flushing that held
+  the held-single HT on `b"  x"` yields `b"\tx"`; flushing that held
   SP as SP yields `b" \tx"`; failing to absorb pending blanks before
   the HT yields `b"  \tx\n"`. Each output differs from its row's positive
   bytes.
@@ -150,7 +150,7 @@ strings use exact escapes. No CLI parsing or I/O is in scope.
 - spec: §81.2 and §81.4 L4/L6.
 - promise: durable package-totality invariant; the CLI's rejection of
   `-t 0` is a separate client boundary.
-- given: call `unexpand_list True Zero` on `b"..x"`.
+- given: call `unexpand_list True Zero` on `b"  x"`.
 - expect: `b"\t\tx"`, the same package behavior as effective spacing
   one. This does not authorize the client to accept `-t 0`.
 - why: the state bound and held-single rule remain total at zero spacing;
@@ -179,26 +179,26 @@ const row_01 : List UInt8 = unexpand_list False width_eight (bytes_to_list b"   
 const row_02 : List UInt8 = unexpand_list False width_eight (bytes_to_list b"        x\n")
 const row_03 : List UInt8 = unexpand_list False width_eight (bytes_to_list b"         x\n")
 const row_04 : List UInt8 = unexpand_list False width_eight (bytes_to_list b"       ")
-const row_05 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc.d")
-const row_06 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc..x")
-const row_07 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc.\tx")
-const row_08 : List UInt8 = unexpand_list True width_one (bytes_to_list b"a.b")
-const row_09 : List UInt8 = unexpand_list True width_one (bytes_to_list b"..x")
+const row_05 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc d")
+const row_06 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc  x")
+const row_07 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc \tx")
+const row_08 : List UInt8 = unexpand_list True width_one (bytes_to_list b"a b")
+const row_09 : List UInt8 = unexpand_list True width_one (bytes_to_list b"  x")
 const row_10 : List UInt8 = unexpand_list False width_eight (bytes_to_list b"  \tx\n")
 const row_11 : List UInt8 = unexpand_list True width_four (bytes_to_list b"       \tx\n")
 const row_12 : List UInt8 = unexpand_list True width_eight (bytes_to_list b"a\rb      c")
 const row_13 : List UInt8 = unexpand_list True width_eight (bytes_to_list b"    a       b\n")
 const row_14 : List UInt8 = unexpand_list True width_four (bytes_to_list b"ab\x08   x")
 const row_15 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abcd\x08     x")
-const row_16 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc.")
-const row_17 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc.\n")
-const zero_width_row : List UInt8 = unexpand_list True Zero (bytes_to_list b"..x")
+const row_16 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc ")
+const row_17 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc \n")
+const zero_width_row : List UInt8 = unexpand_list True Zero (bytes_to_list b"  x")
 
 const rt_default_output : List UInt8 =
   expand_list False width_eight
-    (unexpand_list False width_eight (bytes_to_list b"........x\n"))
+    (unexpand_list False width_eight (bytes_to_list b"        x\n"))
 const rt_default_input : List UInt8 =
-  expand_list False width_eight (bytes_to_list b"........x\n")
+  expand_list False width_eight (bytes_to_list b"        x\n")
 const rt_bs_output : List UInt8 =
   expand_list False width_four
     (unexpand_list True width_four (bytes_to_list b"abcd\x08     x"))
@@ -211,7 +211,7 @@ fn held_count (step : UnexpandStep) : Nat =
   }
 
 const split_prefix : UnexpandStep =
-  unexpand_step True width_four unexpand_start (bytes_to_list b"abc.")
+  unexpand_step True width_four unexpand_start (bytes_to_list b"abc ")
 
 const held_after_split_prefix : Nat = held_count split_prefix
 
@@ -221,7 +221,7 @@ fn drop_held (state : UnexpandState) : UnexpandState =
   }
 
 fn split_output (carry : UnexpandState → UnexpandState) : List UInt8 =
-  match unexpand_step True width_four unexpand_start (bytes_to_list b"abc.") {
+  match unexpand_step True width_four unexpand_start (bytes_to_list b"abc ") {
     MkUnexpandStep first_bytes state ↦
       match unexpand_step True width_four (carry state) (bytes_to_list b"d") {
         MkUnexpandStep second_bytes final_state ↦
@@ -232,7 +232,7 @@ fn split_output (carry : UnexpandState → UnexpandState) : List UInt8 =
   }
 
 const whole_chunk_row : List UInt8 =
-  unexpand_list True width_four (bytes_to_list b"abc.d")
+  unexpand_list True width_four (bytes_to_list b"abc d")
 const carried_chunk_row : List UInt8 = split_output (λstate. state)
 const dropped_held_chunk_twin : List UInt8 = split_output drop_held
 
@@ -253,8 +253,8 @@ const after_a_cr_expected : ExpandState = MkExpandState width_two False
 | `row_02` | `b"\tx\n"` |
 | `row_03` | `b"\t x\n"` |
 | `row_04` | `b"       "` |
-| `row_05` | `b"abc.d"` |
-| `row_08` | `b"a.b"` |
+| `row_05` | `b"abc d"` |
+| `row_08` | `b"a b"` |
 | `row_06` | `b"abc\t x"` |
 | `row_07` | `b"abc\t\tx"` |
 | `row_09` | `b"\t\tx"` |
@@ -270,8 +270,8 @@ const after_a_cr_expected : ExpandState = MkExpandState width_two False
 | `rt_default_output`, `rt_default_input` | both `b"        x\n"` |
 | `rt_bs_output`, `rt_bs_input` | both `b"abcd\x08     x"` |
 | `held_after_split_prefix` | `width_one` |
-| `whole_chunk_row`, `carried_chunk_row` | both `b"abc.d"` |
-| `dropped_held_chunk_twin` | `b"abcd"`, unequal to `b"abc.d"` |
+| `whole_chunk_row`, `carried_chunk_row` | both `b"abc d"` |
+| `dropped_held_chunk_twin` | `b"abcd"`, unequal to `b"abc d"` |
 | `after_a_cr`, `after_a_cr_expected` | both `MkExpandState width_two False` |
 
 The exact vectors and their stopped columns are fixed by §81.4. No
