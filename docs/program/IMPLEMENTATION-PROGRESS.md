@@ -24,7 +24,7 @@ the committed file matches the generator's output.
 
 ## Last generated
 
-2026-12-17 08:59:21Z — from 1675 issue file(s) in `docs/program/issues/`.
+2026-12-17 09:37:11Z — from 1675 issue file(s) in `docs/program/issues/`.
 
 ## Work-item status
 
@@ -116,7 +116,7 @@ the committed file matches the generator's output.
 | `CAT-DATA-TEXT-TAIL-FIELDS` | The coreutils `tail -n` and `cut -d -f` clients need the last n records of a chunked stream and delimiter field selection, and spec §77.2.2-2.4 contracts them but Data.Text.Lines does not implement them. Add the operations and the five checked laws, so chunked tail provably equals whole-input tail within its record bound | merged | foundation | M | architect | — |
 | `CAT-DATA-TEXT-TRANSLATE` | The coreutils tr client needs byte translation, deletion and chunked squeezing, which SPEC-DATA-TEXT-TRANSLATE contracts but no catalog package implements. Add the operations and prove their Completion laws, so chunked squeeze provably equals whole-input squeeze | active | foundation | M | architect | — |
 | `CAT-DATA-TEXT-UNEXPAND` | The coreutils unexpand client needs the fixed-stop blank-to-tab conversion that SPEC-DATA-TEXT-UNEXPAND contracts, and no catalog package implements it. Add Data.Text.Unexpand and prove its eight Completion laws | ready | foundation | L | architect | — |
-| `CAT-DATA-TEXT-VISIBLE-BYTES` | The coreutils cat client needs the cat -v/-T/-E rendering that SPEC-DATA-TEXT-VISIBLE-BYTES contracts, and no catalog package implements it. Add Data.Text.Visible and prove its thirteen Completion laws | ready | foundation | M | architect | — |
+| `CAT-DATA-TEXT-VISIBLE-BYTES` | The coreutils cat client needs the cat -v/-T/-E rendering that SPEC-DATA-TEXT-VISIBLE-BYTES contracts, and no catalog package implements it. Add Data.Text.Visible and prove its twelve Completion laws | ready | foundation | M | architect | — |
 | `CAT-DECODER-MANY-REJECTED-SUCCEEDS` | Publish decoder_many_rejected_succeeds in Capability.Parsing.Decoder: when the step rejects at the current cursor, decoder_many decodes Nil there without consuming, so BYTES D3 can prove spaces_decoder succeeds on printed input through the sealed many fuel | merged | foundation | S | architect | — |
 | `CAT-DECODER-RECURSIVE-FUEL-SEED` | decoder_recursive must not report fuel exhaustion on legal input: a layer that consumes one unit per recursion reaches fuel zero at end of input, so standard right-recursive repetition over public combinators fails on every input while the package claims exhaustion is impossible | merged | foundation | S | architect | — |
 | `CAT-DECODER-RECURSIVE-SUCCEEDS` | Publish a success-only recursion principle for decoder_recursive in Capability.Parsing.Decoder, proved by strong induction on the private fuel recursor, so a recursive client parser can prove that its decoder succeeds on printed input -- the enabler BYTES D3's printer round trip needs | merged | foundation | S | architect | — |
