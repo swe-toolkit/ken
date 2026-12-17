@@ -71,7 +71,8 @@ cubical.** Concretely:
 5. **Dropped:** the interval, cofibrations, partial elements, `transp`/`hcomp`/
    `comp`, `Glue`/`unglue`, **computational univalence**, and **higher**
    inductive types. (`PathP`, the interval grammar, the de Morgan/face machinery
-   — all gone.)
+   — all gone.) Local contexts contain term variables, each optionally carrying
+   a definition; still no interval or cofibration entries (`18 §1`).
 6. **Foundation, not surface:** this lives in the kernel (`Eq`, `cast`, Ω,
    quotients are kernel primitives), but it is **smaller** than the cubical
    kernel it replaces — net reduction of the TCB.

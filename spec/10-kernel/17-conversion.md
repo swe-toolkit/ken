@@ -135,9 +135,9 @@ definition `c : A := t` is δ-unfoldable; an opaque constant / postulate is not.
 
 ### 3.2 `whnf` — lazy weak-head normalization
 
-`whnf` applies the §1 reductions at the head until none applies (the head is a
-canonical former or a neutral). It never descends under a binder and never
-forces an argument it does not need.
+`whnf` applies the §1 reductions and local-definition unfolding (`18 §1`,
+δ-local) at the head until none applies (the head is a canonical former or
+neutral). It never descends under a binder or forces an unneeded argument.
 
 ```
 function whnf(env, ctx, t):
@@ -184,8 +184,14 @@ function whnf(env, ctx, t):
       // J — derived; reduces via cast  (15 §4, 16 §4)
       J(M, d, e):        return whnfJ(env, ctx, J(M, d, e))   // J-β to d on refl; non-refl via cast
 
-      // let  (11 §1) — definitional unfolding of a local binding
+      // ζ — reduction of an explicit let term (§1)
       Let(x, ty, rhs, body): t := subst(body, rhs); continue
+
+      // δ-local — only when the variable is reached at the head (18 §1)
+      Var(i):
+        if ctx.lookupDefinition(i) yields v weakened to this use site:
+          t := v; continue
+        else: return Var(i)             // assumption: neutral head
 
       // δ — unfold a transparent global constant at the head (lazy; see §3.5)
       Const(c):
@@ -212,8 +218,8 @@ Notes.
 - **`deltaWanted`** governs the *laziness* of δ at the head. In a bare `whnf`
   call it is `true` (a transparent head unfolds). In conversion, `whnf` is first
   run with δ **deferred** so heads can be compared before unfolding; δ fires
-  only on the `conv` retry path of §3.5. This split is the whole point of "lazy
-  δ" and is detailed in §3.5.
+  only on the `conv` retry path of §3.5. This split governs global constants,
+  not the unfolding of a defined variable reached at the head.
 - **Termination.** Termination is not a term-size argument: β/Σ-β and `let`
   substitution can duplicate their argument, and the checked-literal
   `string_to_list_char` view replaces a literal by a list with one `Cons` per
@@ -226,8 +232,10 @@ Notes.
   finite structural measures of `14 §9` (including Π-bound and nested lifted
   recursive content); and obs descends on the type (`16 §3.3`). `Let` is
   non-recursive (a `let` binds a value, no self-reference): `let x := u : A
-  in t` reduces to `t[u/x]`, the reduct of the β-redex `(λ (x:A). t) u`. The
-  `Const` branch (δ) is the one reduction outside that strongly normalizing
+  in t` reduces to `t[u/x]`, the reduct of the β-redex `(λ (x:A). t) u`. A
+  local definition can reference only earlier entries; its unfolding exposes
+  the corresponding part of capture-avoiding `let` substitution (`18 §2`).
+  The `Const` branch (δ) is the one reduction outside that strongly normalizing
   core. SCT (§4) bounds recursive re-entry within one admitted group's call
   graph; the finite §3.5 boundary separately stops cyclic cross-identity
   symbolic retry — see §5.

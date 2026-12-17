@@ -90,14 +90,18 @@ A **context** `Γ` is an ordered telescope of entries:
 
 ```
 Γ ::= ·                       -- empty
-    | Γ, x : A                -- term variable of type A
+    | Γ, x : A                -- term-variable assumption
+    | Γ, x : A := v           -- term variable with a checked local definition
 ```
 
-- Entries bind to the right: later entries' types may mention earlier variables.
-- A term-variable entry `x : A` requires `Γ ⊢ A : Type ℓ` (or `A : Ω`) for some
-  `ℓ` (well-formedness, `18`).
-- There are **no interval or cofibration entries** — the context is term
-  variables only (ADR 0005; observational equality needs no dimension context).
+- Both forms are term-variable entries of the single telescope in §2; the
+  `x : A` there names the binding, regardless of whether it has a definition.
+  Both bind to the right: later entries' types and values may refer to earlier
+  variables. Each entry counts as one binder for de Bruijn indexing.
+- Both forms require `Γ ⊢ A : Type ℓ` or `Γ ⊢ A : Ω_ℓ`; a definition also
+  requires `Γ ⊢ v ⇐ A` (`18 §1`). The entry binds `x` in neither `A` nor `v`.
+- There are **no interval or cofibration entries** (ADR 0005; observational
+  equality needs no dimension context).
 
 Context well-formedness `⊢ Γ ctx` and the judgments over Γ are in `18`.
 

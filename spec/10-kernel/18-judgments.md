@@ -44,9 +44,24 @@ The kernel decides four judgments, all relative to a global environment `Σ` (`1
 Γ ⊢ a ≡ b : A        a and b are definitionally equal at A   (17)
 ```
 
-Context well-formedness threads through the binder rules: `⊢ · ctx`, and `⊢ (Γ,
-x : A) ctx` when `⊢ Γ ctx` and `Γ ⊢ A type`. There are no interval/cofibration
-entries (ADR 0005); the context is term variables only.
+Context well-formedness threads through the binder rules (`11 §3`). The empty
+context `⊢ · ctx` is well-formed. A fresh term variable extends a well-formed
+`Γ` as `Γ, x : A` when `A` classifies in `Γ` at `Type ℓ` or `Ω_ℓ`. The
+extension `Γ, x : A := v` additionally requires `Γ ⊢ v ⇐ A`. The type and
+value of the definition are scoped in `Γ`, before `x` is bound; neither can
+refer to `x`. There are still no interval or cofibration entries (ADR 0005).
+
+```
+  (x : A := v) ∈ Γ                (x : A := v) ∈ Γ
+  ───────────────── (Var-Def)     ───────────────── (δ-local)
+  Γ ⊢ x : A                       Γ ⊢ x ≡ v : A
+```
+
+Here `Γ` is well-formed, and both `A` and `v` in the conclusions are weakened
+to the use site. Variable inference returns the declared type, just as for an
+assumption. The definition is available to conversion: `whnf` unfolds it
+when the variable is reached at the head (`17 §3.2`), not by eagerly replacing
+its occurrences in the body. An assumption has no such unfolding.
 
 ## 2. The rules, collected
 
@@ -64,27 +79,63 @@ chapters and are the typing relation's clauses:
 | Local `let` | here (§2); binder `11 §1`, ζ `17 §1` |
 | Primitives | `14 §5` |
 
-**Core `let` (non-recursive).** The annotation `A` must classify as an
-ordinary type or a proposition; the RHS checks at `A`. Both modes then type
-the capture-avoiding substitution of the RHS for the bound variable in the
-body, in the **original** `Γ` (not under an added variable assumption):
+**Core `let` (non-recursive; K1 local-definition contract).** Classify the
+annotation `A` and check the RHS `v` at `A` in `Γ`. Both modes then type the
+body under the checked local definition, without substituting into it. This
+is the K1 build target, not a description of the pre-K1 kernel:
 
 ```
-Γ ⊢ A : Type ℓ or Γ ⊢ A : Ω_ℓ   Γ ⊢ val ⇐ A   Γ ⊢ body[val/0] ⇒ B
-───────────────────────────────────────────────────────────────────  (Let-Inf)
-Γ ⊢ let x := val : A in body ⇒ B
+Γ ⊢ A : Type ℓ or Γ ⊢ A : Ω_ℓ   Γ ⊢ v ⇐ A   Γ, x : A := v ⊢ b ⇒ B
+─────────────────────────────────────────────────────────────────  (Let-Inf)
+Γ ⊢ let x := v : A in b ⇒ B[v/0]
 
-Γ ⊢ A : Type ℓ or Γ ⊢ A : Ω_ℓ   Γ ⊢ val ⇐ A   Γ ⊢ body[val/0] ⇐ C
-───────────────────────────────────────────────────────────────────  (Let-Check)
-Γ ⊢ let x := val : A in body ⇐ C
+Γ ⊢ A : Type ℓ or Γ ⊢ A : Ω_ℓ   Γ ⊢ v ⇐ A   Γ, x : A := v ⊢ b ⇐ ↑C
+─────────────────────────────────────────────────────────────────  (Let-Check)
+Γ ⊢ let x := v : A in b ⇐ C
 ```
 
-The result type of `Let-Inf` is exactly the substituted body's inferred type
-`B`; `let` adds no universe level. `Let-Check` checks that body directly at
-`C`, so a checking-only introduction form need not be inferable. These rules
-specify the landed kernel's `infer` and `check` arms
-(`crates/ken-kernel/src/check.rs:307–311,473–482`); they do not alter the ζ
-reduction in `17 §1`.
+`Let-Inf` transports the inferred type out of the extended context by raw,
+capture-avoiding substitution at index 0 (`11 §5`), as Π-elimination
+substitutes its checked argument into the dependent codomain. If `B` does
+not mention that binder, the transport just strengthens it back to `Γ`
+(lowering indices for outer variables). `B[v/0]` is a result type, not a term
+to re-infer, and the kernel must not infer `b[v/0]` instead. `let` adds no
+universe level.
+`Let-Check` weakens the expected type `C` from `Γ` by one binder (`↑C`), then
+checks the body directly, including checking-only introductions. These
+rules do not change the ζ reduction of an explicit `let` in `17 §1`.
+
+**Soundness and ζ-admissibility.** The algorithmic premises justify the
+corresponding declarative judgments: `Γ ⊢ v ⇐ A` entails `Γ ⊢ v : A`;
+`Γ, x : A := v ⊢ b ⇒ B` entails `Γ, x : A := v ⊢ b : B`; and
+`Γ, x : A := v ⊢ b ⇐ ↑C` entails `Γ, x : A := v ⊢ b : ↑C`. The declarative
+substitution principle for a checked local definition is one-way:
+
+```
+Γ ⊢ v : A     Γ, x : A := v ⊢ b : B
+────────────────────────────────────  (ζ-admissibility)
+Γ ⊢ b[v/x] : B[v/x]
+```
+
+Thus a checked body under the local definition yields a declarative typing
+of the ζ reduct. This is not a claim about rechecking the substituted syntax
+in either algorithmic mode (status in §6).
+
+**Change in algorithmic acceptance.** K1 accepts neither a superset nor a
+subset of the core lets accepted by the pre-K1 substitution checker:
+
+- With `A = Nat → Nat`, `v = λ (y : Nat). y` and `b = x Zero`, K1 checks the
+  body at `Nat`: the head `x` infers its declared function type. The old
+  checker instead needs to infer a type for the bare lambda at the head of
+  the substituted application, which it cannot do.
+- Let `F : Nat → Type 0` eliminate its input, returning `Nat` at `Zero` and
+  `Bool` at successors. Thus `F Zero` computes to `Nat`, but `F n` remains
+  stuck on a fresh `n`.
+  With `A = (n : Nat) × F n`, `C = (n : Nat) × Nat`, `v = (Zero, Zero)` and
+  `b = x`, the old checker accepts: the pair checks at both `A` and `C` since
+  its first component is `Zero`. K1 instead checks `x` at `C` using its
+  declared type `A`. Comparing the two Σ codomains at a fresh neutral `n`
+  does not make `F n` convertible to `Nat`, so K1 rejects.
 
 Alongside core `let`, the conversion **switch** also lives here (`17`):
 
@@ -159,9 +210,11 @@ function infer(env, ctx, t):                       // Γ ⊢ t ⇒ A
     Proj2(p):         P := whnf(infer(p)); require P = Sigma(A,B)
                       return B[Proj1(p) / 0]
     Ascript(t', A):   inferUniv(A); check(t', A); return A
-    Let(x, A, val, body):                       // 11 §1; check.rs:307–311
+    Let(x, A, val, body):                       // Let-Inf (§2)
                       classify(A); check(val, A)
-                      return infer(body[val/0]) // original ctx; may fail
+                      ctx' := ctx, x : A := val
+                      B := infer₍ctx'₎(body)
+                      return B[val/0]          // transport only the result type
     IndFormer/Constructor/Eq/Cast/Quot/Trunc:
                       // formation/intro/elim typing of the cited chapter:
                       // 14 (D, applied cₖ), 15/16 §2 (Eq formation),
@@ -180,8 +233,9 @@ function infer(env, ctx, t):                       // Γ ⊢ t ⇒ A
 
 `infer` returns the **unique** type up to conversion (Ken has no subtyping, so
 there is no choice to make). Every `require` that fails returns a `KernelError`
-(§4) naming the offending subterm. A `Let` infers only when its substituted
-body infers; a checking-only body still has the separate checking route.
+(§4) naming the offending subterm. A `Let` infers only when its body infers
+under the local definition; a checking-only body has the separate checking
+route.
 
 ### 3.2 `check` — the type-driven heads and the mode switch
 
@@ -191,9 +245,10 @@ and sends remaining heads to the **mode switch**.
 
 ```
 function check(env, ctx, t, A):                    // Γ ⊢ t ⇐ A
-  if t = Let(x, L, val, body):                    // 11 §1; check.rs:473–482
+  if t = Let(x, L, val, body):                    // Let-Check (§2)
       classify(L); check(val, L)
-      check(body[val/0], A)                       // original ctx, not infer
+      ctx' := ctx, x : L := val
+      check₍ctx'₎(body, weaken(A, 1))             // check, not infer
       return Ok
   W := whnf(A)
   case (t, W) of
@@ -216,9 +271,9 @@ function check(env, ctx, t, A):                    // Γ ⊢ t ⇐ A
 ```
 
 The `_otherwise` arm is the **generic infer-then-convert mode switch** — the
-algorithmic form of (Conv) (§2). The `Let` arm instead directly checks its
-substituted body against the expected type; conversion may occur within that
-recursive check. For the generic switch, `convType` (`convert_type`)
+algorithmic form of (Conv) (§2). The `Let` arm instead checks its body under
+the local definition at the weakened expected type; conversion may occur
+within that recursive check. For the generic switch, `convType` (`convert_type`)
 compares the expected and inferred types for definitional equality (`17 §3.3`).
 Because conversion is **total and decidable**
 (`17 §5`, via the SCT admission gate `17 §4` plus the finite δ-retry boundary
@@ -320,12 +375,12 @@ entry may return.
 | `declare_inductive` | `build(id)` yields a well-formed host `InductiveSpec` self-referencing `id`; callers cannot mark a spec as terminal support | the host signatures, universes, **strict positivity** (`14 §8`), **W-style boundary** (`14 §8.4`), and **nested-positive boundary** (`14 §8.5`) check. If the host has `p` checked positive carriers, exactly `2p` first-order `All^Type` / `All^Omega` families then pass ordinary indexed-inductive checks (`14 §1`/`§3.2`). Kernel provenance classifies them as terminal support: each stored `InductiveDecl` carries its constructor records, its generic `Term::Elim { fam, … }` form checks ordinarily, and it triggers neither support generation nor general enclosing-former registration. Success atomically appends the host and fixed support set as `Decl::Inductive` entries; no eliminator declaration or `GlobalId` is created. Nested method types and ι use those same family applications (`14 §7.8`). Any failure rolls the entire transaction back, so `Σ` is unchanged. The admission subset is landed; only the independently marked nested completeness residuals remain gated on `KERNEL-NESTED-IND` | `PositivityViolation`, `IllFormedDecl`, `ConstructorUniverseViolation`, `LevelArityMismatch` |
 | `declare_postulate` | `name` is a non-positional audit label; `ty` raw-well-formed over `·` | `· ⊢ ty type`; `id` admitted **opaque** with `name`; **recorded in the trusted base** (appears as a named entry in `trusted_base()`). A postulate of an empty type is admitted but **visible** as an assumption | `TypeMismatch`, `UniverseInconsistency`, `IllFormedDecl` (level closure, `12 §4`; `Σ` unchanged) |
 | `declare_primitive` | `ty` raw-well-formed; `reduction` the registered operation descriptor | `· ⊢ ty type`; `id` admitted opaque + descriptor **registered in the trusted-base ledger**. `Literal` records a value class; `Op` names interpreter dispatch (§5). Kernel WHNF additionally reduces registered `leq_int` on two WHNF `IntLit` operands (`16 §2.2`) and the registered `string_to_list_char` view on a checked `String` literal (`17 §1`); other Ops remain opaque to conversion | `TypeMismatch`, `UniverseInconsistency`, `IllFormedDecl` (level closure, `12 §4`; `Σ` unchanged) |
-| `infer` | `ctx` well-formed; `t` raw-well-formed | returns the **unique** `A` with `ctx ⊢ t ⇒ A` (§3.1); for `Let`, classifies its annotation, checks its RHS, and infers the substituted body | `VarOutOfScope`, `NotAFunction`, `NotASigma`, `LevelArityMismatch`, `TypeMismatch`; a non-inferable head (including a substituted `Let` body) ⇒ error |
-| `check` | `ctx` well-formed; `t` raw-well-formed; **`ty` a well-formed type** | `ctx ⊢ t ⇐ ty` (§3.2); `Let` checks its substituted body at `ty` directly; unmatched heads use the infer-then-convert mode switch | `TypeMismatch` (including wrong `Let` RHS or result), plus errors from recursive checks or `infer` |
+| `infer` | `ctx` well-formed; `t` raw-well-formed | returns the **unique** `A` with `ctx ⊢ t ⇒ A` (§3.1); for `Let`, classifies its annotation, checks its RHS, infers the body under the local definition, and transports the result type out of the binder | `VarOutOfScope`, `NotAFunction`, `NotASigma`, `LevelArityMismatch`, `TypeMismatch`; a non-inferable head (including a `Let` body under its local definition) ⇒ error |
+| `check` | `ctx` well-formed; `t` raw-well-formed; **`ty` a well-formed type** | `ctx ⊢ t ⇐ ty` (§3.2); `Let` checks its body under the local definition at the weakened `ty`; unmatched heads use the infer-then-convert mode switch | `TypeMismatch` (including wrong `Let` RHS or result), plus errors from recursive checks or `infer` |
 | `convert` | `a`, `b` both check at `ty` | `true` ⇔ `ctx ⊢ a ≡ b : ty` (`17`); **total + decidable**. Threads `ty` for η + the Ω-PI shortcut (`16 §8.2`) | none — returns `bool`; the caller manufactures the error |
 | `convert_type` | `a`, `b` are types | `true` ⇔ `ctx ⊢ a ≡ b type` (`17 §3.3`; types take no η). **This is the entry the (Conv) mode switch calls** | none — `bool` |
 | `level_eq` | — | `true` ⇔ `a ≡ b` as levels (`12 §1`/`§6.1` semilattice normal form; `17 §3.6`). Total | none — `bool` |
-| `whnf` | `t` raw-well-formed | **weak-head normal form**: head is not a redex. **Infallible** — an ι arity mismatch leaves the eliminator stuck/neutral, which is sound (`14 §7.6`). δ enabled at the head | none — total |
+| `whnf` | `t` raw-well-formed | **weak-head normal form**: head is not a redex. **Infallible** — an ι arity mismatch leaves the eliminator stuck/neutral, which is sound (`14 §7.6`). Defined local variables unfold at the head; global δ is enabled at the head (`17 §3.2`) | none — total |
 | `normalize` | `t` well-typed | **full normal form** (NbE): whnf then normalize under binders. Total on well-typed terms | none — total |
 | `raw_well_formed` | — | `Ok` ⇒ `t`'s de Bruijn indices are in scope under `ctx` and it uses no reserved former — the **elaborator precondition** before `infer`/`check` | `VarOutOfScope`, `IllFormedDecl` |
 | `GlobalEnv::trusted_base` | — | enumerates **exactly** the postulates + primitives (as `GlobalId`s), excluding the prelude (`Top`/`Bottom`/`tt`) and excluding definitions/inductives (re-checked, not trusted); every postulate id resolves to its audit label — §5 | none — total |
@@ -553,6 +608,7 @@ The kernel's soundness commitments (`README.md §5`) and their current status:
 |---|---|
 | No `Type:Type` / universe consistency | **By construction** (`12`); tested. |
 | Subject reduction | **Argued** from the rules; extended to the K2c-s2 reducts (cast-at-inductive-index, J-at-dependent-motive, Type-target quotient elim — `16 §8.4`), W-style ι (`14 §9.4`), and nested lifted ι (`14 §9.5`); to be mechanized. |
+| Local definitions (K1): ζ-admissibility | **Argued** by the substitution lemma for definitions, standard for pure type systems with definitions (Severi–Poll); to be mechanized. |
 | Confluence / unique normal forms | **Argued** (standard for this calculus). |
 | Strong normalization of the core | **Argued** (β/Σ-β/`let`/ι/η/obs; the two **prim** rules join by algebraic conservation, `17 §5`). W-style and nested lifted ι terminate by **finiteness and structural descent** (`14 §9.4`/`§9.5`), not by stuckness; the hard metatheorem overall. |
 | δ-termination → decidable checking | **By the SCT admission gate plus the finite δ-retry boundary** (`17 §3.5`, §4–§5): size change bounds recursive re-entry within one admitted group; distinct recursive identities do not gain cyclic symbolic equality. Tested. |
@@ -572,9 +628,10 @@ yet mechanized.
 
 **Level discipline (this chapter).** §18 introduces **no** level-computing rule
 of its own: the formation universes are computed by the cited rules (`12`/`13`
-predicative `max`, `15`/`16 §2` `Eq : Ω_ℓ`), and the only rule local to §18 —
-(Conv) and its algorithmic mode switch — operates **at** a universe without
-arithmetic on levels: it asks `convert_type` (and, for the universe heads,
+predicative `max`, `15`/`16 §2` `Eq : Ω_ℓ`). Local definitions and the `let`
+rules classify at existing universes without computing a new level. (Conv)
+and its algorithmic mode switch operate **at** a universe without arithmetic
+on levels: they ask `convert_type` (and, for the universe heads,
 `level_eq` = `convLevel`, `17 §3.6`) whether two types are definitionally equal.
 Non-cumulativity (`12 §3`, OQ-2) means (Conv) compares levels by **equality, not
 subsumption** — `Type 0 ⇐ Type 2` is rejected (no implicit lift). Universe
