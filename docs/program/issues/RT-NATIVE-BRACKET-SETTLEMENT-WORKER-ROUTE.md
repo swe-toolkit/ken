@@ -1,25 +1,26 @@
 ---
 id: RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE
-title: "Bracket settlement planning lowers K only at the K call's emission placement and has no Worker entry, but under the 7d census bracket_rows enters K as a worker and line_service and supervisor lower S inside W's function, with resume outside the settlement's function. Route a worker-entered K through the settlement, one region per lowering placement, and reach close"
+title: "Under the 7d census bracket_rows and one_specialization enter K as a worker, and the bracket settlement has no Worker entry. Route a worker-entered K through the settlement so that one S has exactly one K entry, and reach close"
 status: ready
 owner: runtime
 size: L
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY]
-blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
+blocks: [RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY]
 github: null
-origin: "CAPACITY 7e D0 returned arm E2 (Architect evt_2jvpf0acxg0pw on runtime-leader evt_3qjemqd1sqkb9). Under the Steward's pre-decision evt_1381jqhdqyzt7 the bracket worker route splits out of CAPACITY, which closes on 7b-7d with AC-1 narrowed for the three rows. Steward-framed 2026-12-16."
+origin: "CAPACITY 7e D0 returned arm E2 (Architect evt_2jvpf0acxg0pw on runtime-leader evt_3qjemqd1sqkb9). Under the Steward's pre-decision evt_1381jqhdqyzt7 the bracket worker route splits out of CAPACITY, which closes on 7b-7d with AC-1 narrowed for the three rows. Steward-framed 2026-12-16. Narrowed 2026-12-17 to the single-K-entry rule for bracket_rows and one_specialization; line_service and supervisor move to RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (Architect evt_1rak68dtttdkf)."
 ---
 
 # Route a worker-entered K through the bracket settlement
 
 ## Objective
 
-bracket_rows, line_service and supervisor pass the bracket settlement and
-reach `close`. line_service and supervisor then run natively with output
-equal to the interpreter's. This carries CAPACITY's close pass (supervisor
-9 keys, line_service 22) and native parity.
+bracket_rows and one_specialization pass the bracket settlement and reach
+`close`, with exactly one K entry for each S. line_service and supervisor
+are out of scope: they keep their current brackets.rs:478 pins, and their
+close pass and native parity move to
+RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY.
 
 ## Settled inputs (measured at `98dc46f44`, Architect `evt_2jvpf0acxg0pw`)
 
@@ -57,25 +58,39 @@ equal to the interpreter's. This carries CAPACITY's close pass (supervisor
 - **Research rule** (`evt_1f89aq2j9a6gj`): a continuation entered from
   outside its defining function is a function.
 
+## Settled inputs (M1 and M2, WIP `ca9f06468`, change A reverted, B kept)
+
+- **The design rule** (Architect `evt_1rak68dtttdkf`): one S has exactly
+  one K entry. Where a placed CS's projected edge names S's construct
+  origin and the same W, that edge is the planner's checked K entry, and
+  B's Worker arm must not make a second one.
+- **The wall.** bracket_rows settles at CA(0)/F8 with entry `Worker(CA(2))`;
+  the refusing edge is 1000/1092/CS(2) at the core.rs:14157 detached seat
+  (one_specialization: CA(1), CS(1), 972/1064). It persists with A
+  reverted, so it is B's own wall.
+- **M2 (`evt_35pad5gy5fhkq`).** B's Worker arm calls the raw CA(2) worker
+  (funcid54), not CS(2)'s function (funcid60), which has no emitted caller.
+  No eliminator handed to `continue_joined_operand` carries the edge, and
+  W's body 986 is also entered four times through CC(2) under the fold-64
+  eliminator. This is neither pre-ruled branch X nor Y; the Architect
+  rules the edit on this return.
+
 ## Order of work
 
-1. **D0 (log-only, one run of the three rows at the CAPACITY landing).**
-   For each of the 21 regions, log the chain from the settlement's merge
-   to the resume across each function return it crosses, and what a
-   worker-entered K would have to return through. The Architect rules the
-   route on the return; no production edit before the ruling.
-2. Implement the ruled route, one region instance per placement M2 lists.
-3. The close pass and native parity carried from CAPACITY.
+1. D0, M1 and M2 are done (log-only).
+2. Implement the edit the Architect rules on the M2 return, and no other
+   production change.
 
 ## Acceptance
 
-- **AC-1.** bracket_rows, line_service and supervisor pass brackets.rs:478
-  and bracket_emission.rs:152 and reach `close`. line_service and
-  supervisor run natively, with output equal to the interpreter's.
+- **AC-1.** bracket_rows and one_specialization pass bracket_emission.rs:152
+  and the core.rs:14157 detached seat and reach `close`. A log-only
+  receipt shows one K entry per S on each row. line_service and supervisor
+  keep their current brackets.rs:478 pins, green and unchanged.
 - **AC-2.** The mutation that drops the Worker entry reproduces the
-  bracket_emission.rs:152 refusal on bracket_rows. The mutation that places
-  one region at `k_emission_placement` only reproduces the brackets.rs:478
-  refusal on line_service.
+  bracket_emission.rs:152 refusal on bracket_rows. The mutation that
+  restores a second K entry for one S reddens bracket_rows and
+  one_specialization.
 - **AC-3.** The C4 durable row from CAPACITY item B stays green on both
   arms. Every new test file has its `scripts/ci-read-sets.tsv` row, and
   CI is green.
@@ -84,11 +99,14 @@ equal to the interpreter's. This carries CAPACITY's close pass (supervisor
 
 - D0 shows that a worker-entered K cannot reach the resume without a new
   continuation kind: stop to the Architect.
-- A new first refusal after the bracket settlement: a hard stop, counted
-  on this WP's own §1a.
+- A new first refusal after the bracket settlement on bracket_rows or
+  one_specialization: a hard stop, counted on this WP's own §1a.
+- The ruled edit moves line_service's or supervisor's first refusal off
+  brackets.rs:478: report it; that row is the follow-on's.
 - Any change to 7d's census, agreement check, pin or the core.rs backstop:
   stop to the Architect.
 
 ## Hard-stop inventory
 
-§1a count 0.
+§1a count 1 (`evt_1cqc39z1rkpb6`). Inventory entries are on
+`thr_4vzj1t7dy9ws1`.
