@@ -10,6 +10,7 @@ import sys
 
 import ci_workspace_timings
 import ci_group_selection as scoped
+from ci_workspace_duration_basis import read_workspace_durations
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
 from ci_shard_lanes import SHARD_LANES_BY_MODE, binary_lane, has_catalog_module_rows, test_lane
 
@@ -111,6 +112,46 @@ REQUIRED_RT_PARITY_ARMS = {
 
 class ShardCheckError(RuntimeError):
     pass
+
+
+# The planner weights each test by its row in the pinned duration basis and
+# falls back to an estimate for a test with no row. A long test with no row
+# can be stacked onto one shard with other long tests. This threshold names
+# the tests whose absence is worth a refresh (CI-DURATION-BASIS-REFRESH).
+REFRESH_THRESHOLD_SECONDS = 300
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def basis_refresh_due(records, basis) -> list[str]:
+    """Return the realized identities that call for a basis refresh.
+
+    `records` are realized terminal timing records; `basis` holds the
+    identities that have a row in the pinned duration basis. An identity is
+    due when it passed in more than REFRESH_THRESHOLD_SECONDS and has no row.
+    """
+    return sorted({
+        record["test_id"]
+        for record in records
+        if record["result"] == "PASS"
+        and record["seconds"] > REFRESH_THRESHOLD_SECONDS
+        and record["test_id"] not in basis
+    })
+
+
+def report_basis_refresh_due(due: list[str]) -> None:
+    """Warn on the run page and record the list in the job summary; never fail."""
+    print(f"CI_DURATION_BASIS_REFRESH_DUE count={len(due)}")
+    if not due:
+        return
+    line = "duration basis refresh due: " + ", ".join(due)
+    print(f"::warning::{line}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        try:
+            with open(summary, "a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        except OSError:
+            pass
 
 
 def read_listing(path: Path) -> tuple[set[tuple[str, str]], set[tuple[str, str]], set[tuple[str, str]], dict[tuple[str, str], str]]:
@@ -374,6 +415,10 @@ def main() -> int:
         run_ids = {artifact["run_id"] for artifact in timing_artifacts}
         if len(run_ids) != 1:
             raise ShardCheckError("workspace timing artifacts belong to different runs")
+        refresh_due = basis_refresh_due(
+            [record for artifact in timing_artifacts for record in artifact["records"]],
+            read_workspace_durations(REPO_ROOT),
+        )
         # AC-NO-FALSE-GREEN: every decomposed rt_parity control arm must be present
         # in the authority inventory. rt_parity_native is excluded from the shard
         # partition (own job) but still discovered, so this catches a silently
@@ -408,6 +453,7 @@ def main() -> int:
             if rt_parity_count is not None else ""
         )
     )
+    report_basis_refresh_due(refresh_due)
     return 0
 
 
