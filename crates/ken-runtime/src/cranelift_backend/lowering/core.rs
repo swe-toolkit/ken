@@ -15947,8 +15947,10 @@ impl<'a> Lowering<'a> {
                 if position == 1
                     && matches!(value, Lowered::Closure { .. } | Lowered::DeclarationClosure { .. })
                     && !value.contains_boundary_closure_environment()?
-                    && self.function_local.static_response_owner.is_none()
                     && self.static_transition_plan.specialized_response_at_vis(origin)
+                    && !self
+                        .body_response_row()?
+                        .is_some_and(|row| row.vis_origin() == origin)
                 {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "StaticResponseDeferred",
@@ -19927,16 +19929,20 @@ impl<'a> Lowering<'a> {
         // No catch-all: adding a ResponseDisposition variant reddens the
         // build here.
         use crate::cranelift_backend::planning::{ResponseDisposition, StaticResponseSite};
-        match self
+        let disposition = self
             .static_transition_plan
-            .response_disposition_at_operation_root(static_origin)
-        {
+            .response_disposition_at_operation_root(static_origin);
+        // CAPACITY item 5 (R1 ruling): keyed on this body's row being at this
+        // root, not on owner presence.
+        let body_row_here = matches!(disposition, Some(ResponseDisposition::Specialized))
+            && self
+                .body_response_row()?
+                .is_some_and(|row| row.operation_root_origin() == static_origin);
+        match disposition {
             // A response root is compiler control only in a function
             // whose incoming callers are all retargeted to its owner.
             // A row at this root alone does not license the placeholder.
-            Some(ResponseDisposition::Specialized)
-                if self.function_local.static_response_owner.is_none() =>
-            {
+            Some(ResponseDisposition::Specialized) if !body_row_here => {
                 let scope = self.function_local.grafted_spine_scope.ok_or_else(|| {
                     backend_module(LoweringCause::PlannerInvariant, "a response operation root is lowered outside a defined function scope".to_string())
                 })?;
@@ -19964,8 +19970,8 @@ impl<'a> Lowering<'a> {
             // Deferred (R3): the residual falls through to the ordinary
             // Construct arm below -- main's pre-WP lowering, the exact path
             // that compiled and ran at 4a088d8aa, no placeholder/owner. A
-            // Specialized root INSIDE its owner and a non-response Construct
-            // also lower normally.
+            // Specialized root in the body whose row is keyed here and a
+            // non-response Construct also lower normally.
             Some(ResponseDisposition::Specialized)
             | Some(ResponseDisposition::Deferred)
             | None => {}
