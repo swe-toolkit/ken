@@ -79,6 +79,12 @@ each bound value is checked once. This unblocks SHA256 AC-1, whose
    comments at elab.rs:2182 and `lang_let_binding_equation.rs:42`. If the
    elaborator context comes to carry definitions, report it: spec 39's
    RLet arm (about line 826) then needs a spec follow-up.
+   **Module rewrite (Steward ruling `evt_a9ww4gs6xjc`).** The `RLet`
+   body arm of `modules.rs::rewrite_rexpr_inner_rlet` iterates, in
+   rewrite order; other arms stay recursive. The handoff lists every
+   pass from parse to kernel that recurses on a nested `RLet` body and
+   whether it iterates or is measured bounded above 208, and names the
+   frame where the next limit aborts.
 
 ## Acceptance
 
@@ -90,6 +96,8 @@ each bound value is checked once. This unblocks SHA256 AC-1, whose
   defined-variable peel in `eq_formation_head`/`j_endpoints` reddens a row
   where J eliminates a let-bound `p : Eq A a b := (refl : Eq A a b)`. Name
   each row and assertion.
+- **AC-2b.** Restoring the recursion in `rewrite_rexpr`'s `RLet` arm
+  reddens AC-1. Name the row and assertion.
 - **AC-3.** Every repository read a new test performs has its
   `scripts/ci-read-sets.tsv` row. CI is green.
 
