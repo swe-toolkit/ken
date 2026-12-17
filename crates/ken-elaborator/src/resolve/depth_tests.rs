@@ -121,8 +121,12 @@ rows! {
     // `f x x .. x`: one application per argument, nested in its function.
     application_chain_nests => resolves_expr(nest("", "x", " x"));
     tuple_component_nests => resolves_expr(nest("(x, ", "x", ")"));
-    // A user operator keeps its operands in one spine until reassociation.
-    user_operator_operand_nests => resolves_expr(nest("x <+> (", "x", ")"));
+    // A declaration body keeps a user operator's operands in one spine until
+    // reassociation; `parse_expr` would reassociate them into applications.
+    user_operator_operand_nests => resolves_decls(format!(
+        "const d : Nat = {}",
+        nest("x <+> (", "x", ")")
+    ));
     // Parameter types.
     type_application_nests => param_type("List (", "Nat", ")");
     // `List Nat Nat .. Nat`: one type application per argument.
