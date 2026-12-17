@@ -1311,12 +1311,16 @@ mod tests {
     /// outside the bound.
     const CLASSIFIER_STACK: usize = 1 << 20;
 
-    /// The `eq` field type of R1's `DecEq (Fin n)` record literal and a
-    /// `sound` field type, under the context `n : Nat`. Projection erasure
-    /// classifies the class's `sound` field type with the record's bare `eq`
-    /// λ substituted for the field; β-reduction makes that type inferable.
-    /// The returned `sound` type substitutes `(eq, n).1` instead, a
-    /// convertible checked term whose projection β leaves in place.
+    /// The `eq` field type of R1's `DecEq (Fin n)` record literal and the
+    /// `sound` field type of a variant record, under the context `n : Nat`.
+    /// Projection erasure classifies a field type with the record's earlier
+    /// fields substituted; for R1 that puts the bare `eq` λ at an
+    /// application head, which β-reduction makes inferable. The variant
+    /// record's first field is the pair `(eq, n)` at `(f : eq_type) × Nat`,
+    /// and its `sound` field type reads `eq` as that field's `.1`, so the
+    /// substituted type holds `(eq, n).1`, which β leaves in place. The
+    /// kernel checks the pair at its field type and the variant record,
+    /// with R1's own `sound` value, at its Σ type.
     fn record_field_types() -> (ElabEnv, Context, Term, Term) {
         let source =
             include_str!("../../ken-cli/tests/fixtures/rt_interp_deceq_record_recursive_eq.ken");
@@ -1335,8 +1339,11 @@ mod tests {
         let Term::Lam(index, record) = body else {
             panic!("vertex_eq takes the vertex count");
         };
-        let Term::Pair(eq, _) = record.as_ref() else {
+        let Term::Pair(eq, fields) = record.as_ref() else {
             panic!("the record literal starts with its eq field");
+        };
+        let Term::Pair(sound_value, _) = fields.as_ref() else {
+            panic!("the sound field follows eq");
         };
         let Term::Pi(_, dictionary) = ty else {
             panic!("vertex_eq has a Π type");
@@ -1349,23 +1356,34 @@ mod tests {
         let Term::Sigma(sound_type, _) = *rest else {
             panic!("the sound field follows eq");
         };
-        let projected = Term::proj1(Term::pair(eq.as_ref().clone(), Term::Var(0)));
-        let sound = subst0(&sound_type, &projected);
+        let first_type = Term::sigma((*eq_type).clone(), index.as_ref().clone());
+        let first = Term::pair(eq.as_ref().clone(), Term::Var(0));
+        ken_kernel::check(&env.env, &ctx, &first, &first_type)
+            .expect("the pair checks at its field type");
+        let sound_of_first = subst0(
+            &ken_kernel::subst::shift(&sound_type, 1, 1),
+            &Term::proj1(Term::Var(0)),
+        );
+        let variant = Term::pair(first.clone(), sound_value.as_ref().clone());
+        let variant_type = Term::sigma(first_type, sound_of_first.clone());
+        ken_kernel::check(&env.env, &ctx, &variant, &variant_type)
+            .expect("the variant record checks");
+        let sound = subst0(&sound_of_first, &first);
         (env, ctx, *eq_type, sound)
     }
 
     /// Durable invariant (16 §8.2, 42 §2 and §3.2; Architect ruling
-    /// evt_3f14pmyvps3mx, pin 5). MEASURED: kernel inference refuses the
-    /// `sound` field type as an introduction form, and so does rung 1 after
+    /// evt_3f14pmyvps3mx, pin 5). MEASURED: the kernel checks the variant
+    /// record whose `sound` field type this is; kernel inference refuses
+    /// that type as an introduction form, and so does rung 1 after
     /// β-reduction, so classification takes the folding rung; on a stated
     /// stack that rung classifies the type as Ω and the `eq` field type as
     /// not Ω. CLAIMED: the folding rung's reduct stops at stuck recursive
     /// constants (`nat_same`, `fin_nat`) instead of unfolding them under
     /// their matches. With the rung reverted to `ken_kernel::normalize`, the
     /// classifier thread overflows this stack. THE GAP: this test builds the
-    /// `(eq, n).1` substitution; no surface program found on this base
-    /// reaches the folding rung, because R1's own field type is inferable
-    /// after β. A
+    /// variant record in core; no surface program found on this base reaches
+    /// the folding rung, because R1's own field type is inferable after β. A
     /// recursive constant whose unfolding is canonical and holds a stuck
     /// self-call is not reached here either.
     #[test]
