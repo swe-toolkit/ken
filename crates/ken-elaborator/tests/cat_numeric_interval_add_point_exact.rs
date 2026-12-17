@@ -88,7 +88,7 @@ fn seed_cases() -> SeedCases {
     {
         let source = &SEED[fence.body_range];
         for decl in parse_decls(source).expect("§24 Ken source parses") {
-            if let SourceDecl::TheoremDecl { name, .. } = decl {
+            if let SourceDecl::TheoremDecl { name, .. } = &decl {
                 if name == ACCEPTED_WITNESS || REFUSED.contains(&name.as_str()) {
                     assert!(
                         cases.insert(name.clone(), source).is_none(),

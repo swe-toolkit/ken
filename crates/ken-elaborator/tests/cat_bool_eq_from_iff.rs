@@ -136,7 +136,7 @@ fn seed_case(theorem: &str) -> &'static str {
         if parse_decls(source)
             .expect("§9 seed source parses")
             .into_iter()
-            .any(|decl| matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem))
+            .any(|decl| matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem))
         {
             assert!(selected.replace(source).is_none(), "duplicate {theorem}");
         }
@@ -176,14 +176,14 @@ fn open_claim(source: &str) -> SourceDecl {
 fn open_seed_uses_the_law_and_refuses_refl_and_proved() {
     accepted_prefix();
     let accepted = seed_case(OPEN);
-    let SourceDecl::TheoremDecl { params, body, .. } = open_claim(accepted) else {
+    let SourceDecl::TheoremDecl { params, body, .. } = &open_claim(accepted) else {
         unreachable!("theorem selector")
     };
     assert!(!params.is_empty(), "accepted witness is open");
     for closing_term in ["Refl", "Proved"] {
         let mut control = accepted.to_owned();
         control.replace_range(body.span().start..body.span().end, closing_term);
-        let SourceDecl::TheoremDecl { span, body, .. } = open_claim(&control) else {
+        let SourceDecl::TheoremDecl { span, body, .. } = &open_claim(&control) else {
             unreachable!("theorem selector")
         };
         let mut env = ElabEnv::new().expect("compiler base");

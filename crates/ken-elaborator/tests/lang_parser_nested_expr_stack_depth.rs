@@ -5,11 +5,12 @@
 //! tree is written out here, independently of the parser, with every span.
 //! The same expectations held on the recursive parser at depth 40.
 //!
-//! Records, `match`, `let`, `if`, lambda, `old`, truncation, types and
-//! patterns still recurse on the native stack and are out of scope here.
+//! `lang_parser_all_forms_stack_depth.rs` covers every other form.
 
-use std::process::Command;
+#[path = "support/default_test_stack.rs"]
+mod default_test_stack;
 
+use default_test_stack::on_the_default_test_stack;
 use ken_elaborator::error::ElabError;
 use ken_elaborator::parser::{parse_expr, MAX_EXPR_PAREN_DEPTH};
 use ken_elaborator::{Expr, Span, Type};
@@ -274,34 +275,6 @@ fn seven_parenthesized_forms_keep_their_tree_at_depth_40() {
     }
 }
 
-const DEPTH_CHILD: &str = "KEN_PARSER_NESTED_EXPR_DEPTH_CHILD";
-
-/// Re-run `row` in a child and run `check` there, on a test thread with the
-/// standard library's default stack of 2 MiB. The child drops RUST_MIN_STACK
-/// so that no caller can change that size: it is the size these rows are
-/// about. The harness runs a test body on a spawned thread, never on the main
-/// thread, and sets no stack size of its own. An overflow aborts the child,
-/// and the assertion reports it by name.
-fn on_the_default_test_stack(row: &str, check: impl FnOnce()) {
-    if std::env::var_os(DEPTH_CHILD).is_some() {
-        check();
-        return;
-    }
-    let output = Command::new(std::env::current_exe().expect("test executable path"))
-        .args([row, "--exact"])
-        .env(DEPTH_CHILD, "1")
-        .env_remove("RUST_MIN_STACK")
-        .output()
-        .expect("depth child must start");
-    assert!(
-        output.status.success(),
-        "{row} must pass on the default test-thread stack: {}\n{}{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 /// Durable invariant, one row per form, on the 2 MiB stack above. Measured
 /// there in a debug build: the old parser recursed through nine functions per
 /// `(` and overflowed past 50 levels, or 55 around a user operator. Recursing
@@ -401,7 +374,7 @@ fn the_bound_counts_open_levels_only() {
         );
 
         let siblings = vec!["(x)"; MAX_EXPR_PAREN_DEPTH + 1].join(", ");
-        match parse_expr(&format!("({siblings})")).expect("closed siblings do not nest") {
+        match &parse_expr(&format!("({siblings})")).expect("closed siblings do not nest") {
             Expr::EPair(components, _) => assert_eq!(components.len(), MAX_EXPR_PAREN_DEPTH + 1),
             _ => panic!("expected one wide pair"),
         }

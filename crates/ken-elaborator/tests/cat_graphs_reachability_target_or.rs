@@ -239,8 +239,8 @@ fn authored_target_or_checks_and_conjunctive_twin_refuses() {
     let claim = parse_decls(refused)
         .expect("refused seed parses")
         .into_iter()
-        .find_map(|decl| match decl {
-            SourceDecl::TheoremDecl { name, span, .. } if name == TWIN => Some(span),
+        .find_map(|decl| match &decl {
+            SourceDecl::TheoremDecl { name, span, .. } if name == TWIN => Some(span.clone()),
             _ => None,
         })
         .expect("conjunctive twin declaration span");
@@ -319,14 +319,16 @@ fn wrong_closed_target_answers_refuse() {
         let (claim, result) = parse_decls(accepted)
             .expect("accepted seed parses")
             .into_iter()
-            .find_map(|decl| match decl {
+            .find_map(|decl| match &decl {
                 SourceDecl::TheoremDecl {
                     name: decl_name,
                     theorem: SourceType::TApp(_, rhs, _),
                     span,
                     ..
-                } if decl_name == name => match *rhs {
-                    SourceType::TVar(value, result) if value == expected => Some((span, result)),
+                } if decl_name == name => match &**rhs {
+                    SourceType::TVar(value, result) if value == expected => {
+                        Some((span.clone(), result.clone()))
+                    }
                     other => panic!("{name} must claim {expected}, found {other:?}"),
                 },
                 _ => None,
@@ -365,10 +367,10 @@ fn authored_open_target_or_does_not_close_by_computation() {
     let (claim, body) = parse_decls(accepted)
         .expect("accepted seed parses")
         .into_iter()
-        .find_map(|decl| match decl {
+        .find_map(|decl| match &decl {
             SourceDecl::TheoremDecl {
                 name, span, body, ..
-            } if name == OPEN => Some((span, body.span().clone())),
+            } if name == OPEN => Some((span.clone(), body.span().clone())),
             _ => None,
         })
         .expect("open theorem declaration and body spans");

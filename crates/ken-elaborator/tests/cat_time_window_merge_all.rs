@@ -325,10 +325,10 @@ fn refused_after_own_value_controls(controls: &str, false_claim: &str, claim_nam
     let claims = parse_decls(&source)
         .expect("false claim parses")
         .into_iter()
-        .filter_map(|decl| match decl {
+        .filter_map(|decl| match &decl {
             SourceDecl::TheoremDecl {
                 name, span, params, ..
-            } if name == claim_name && params.is_empty() => Some(span),
+            } if name == claim_name && params.is_empty() => Some(span.clone()),
             _ => None,
         })
         .collect::<Vec<_>>();

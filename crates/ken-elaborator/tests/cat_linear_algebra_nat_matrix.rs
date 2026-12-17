@@ -669,7 +669,7 @@ fn zero_seed_case(name: &str) -> &'static str {
         let found = parse_decls(source)
             .expect("§11 seed Ken parses")
             .into_iter()
-            .any(|decl| matches!(decl, SourceDecl::TheoremDecl { name: actual, .. } if actual == name));
+            .any(|decl| matches!(&decl, SourceDecl::TheoremDecl { name: actual, .. } if actual == name));
         if found {
             assert!(
                 selected.replace(source).is_none(),
@@ -1649,7 +1649,7 @@ fn zero_matrix_scale_seed_checks_and_false_identity_refuses() {
     let row_start = parse_decls(accepted)
         .expect("accepted §26 seed parses")
         .into_iter()
-        .find_map(|decl| match decl {
+        .find_map(|decl| match &decl {
             SourceDecl::TheoremDecl { name, span, .. } if name == row_name => Some(span.start),
             _ => None,
         })

@@ -189,12 +189,12 @@ fn isolated_refusal(name: &str, negative: &str, terminal: &str) -> ElabError {
     let claims = parse_decls(&checked_negative)
         .expect("selected negative fixture parses")
         .into_iter()
-        .filter_map(|declaration| match declaration {
+        .filter_map(|declaration| match &declaration {
             SourceDecl::TheoremDecl {
                 name: declared,
                 span,
                 ..
-            } if declared == name => Some(span),
+            } if declared == name => Some(span.clone()),
             _ => None,
         })
         .collect::<Vec<_>>();

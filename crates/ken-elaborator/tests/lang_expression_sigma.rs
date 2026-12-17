@@ -225,10 +225,12 @@ fn sigma_is_a_binder_form_not_general_expression_infix() {
     assert!(matches!(parse_expr("(x : a) -> b"), Ok(Expr::EPi(..))));
     assert!(matches!(parse_expr("(x : a)"), Ok(Expr::EAsc(..))));
     let grouped = parse_expr("f ((x : a) × b)").expect("Sigma as grouped application argument");
-    assert!(matches!(grouped, Expr::EApp(_, argument, _) if matches!(*argument, Expr::ESigma(..))));
+    assert!(
+        matches!(&grouped, Expr::EApp(_, argument, _) if matches!(**argument, Expr::ESigma(..)))
+    );
     let nested = parse_expr("(x : a) × (y : b) × c").expect("right-associative dependent Sigma");
     assert!(
-        matches!(nested, Expr::ESigma(_, _, codomain, _) if matches!(*codomain, Expr::ESigma(..)))
+        matches!(&nested, Expr::ESigma(_, _, codomain, _) if matches!(**codomain, Expr::ESigma(..)))
     );
     assert!(matches!(
         parse_expr("(x : a) × b : Omega"),

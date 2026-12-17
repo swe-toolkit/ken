@@ -876,13 +876,13 @@ fn division_and_remainder_bind_at_multiplication_precedence_on_both_parser_paths
     for spelling in ["/", "%"] {
         let add = parse_expr(&format!("a + b {spelling} c")).expect("parse addition");
         assert!(
-            matches!(add, Expr::EBinOp(BinOp::Add, _, rhs, _)
+            matches!(&add, Expr::EBinOp(BinOp::Add, _, rhs, _)
             if matches!(rhs.as_ref(), Expr::EBinOp(BinOp::Div | BinOp::Mod, _, _, _))),
             "{spelling} must bind tighter than addition"
         );
         let multiply = parse_expr(&format!("a {spelling} b * c")).expect("parse multiplication");
         assert!(
-            matches!(multiply, Expr::EBinOp(BinOp::Mul, lhs, _, _)
+            matches!(&multiply, Expr::EBinOp(BinOp::Mul, lhs, _, _)
             if matches!(lhs.as_ref(), Expr::EBinOp(BinOp::Div | BinOp::Mod, _, _, _))),
             "{spelling} and * must associate left at level 7"
         );

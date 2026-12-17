@@ -135,13 +135,13 @@ fn seed_row<'a>(seed: &'a str, theorem: &str, required_sibling: Option<&str>) ->
         for decl in decls {
             if let SourceDecl::TheoremDecl {
                 name, span, body, ..
-            } = decl
+            } = &decl
             {
                 if name == theorem {
                     assert!(row.is_none(), "duplicate eligible seed theorem {theorem}");
                     row = Some(Row {
                         fence: source,
-                        declaration: span,
+                        declaration: span.clone(),
                         body: body.span().clone(),
                     });
                 }

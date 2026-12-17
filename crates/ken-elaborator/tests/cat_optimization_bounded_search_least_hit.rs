@@ -44,7 +44,7 @@ fn seed_case(theorem_name: &str) -> &'static str {
             .expect("seed client parses")
             .into_iter()
             .any(
-                |decl| matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
+                |decl| matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
             );
         if found {
             assert!(

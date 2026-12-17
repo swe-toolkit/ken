@@ -545,7 +545,7 @@ fn generic_and_fixed_operator_paths_remain_distinct() {
 
     let parsed = parse_expr("a + b * c == d").expect("fixed arithmetic parses");
     assert!(matches!(
-        parsed,
+        &parsed,
         Expr::EBinOp(BinOp::EqEq, left, _, _)
             if matches!(left.as_ref(), Expr::EBinOp(BinOp::Add, _, product, _)
                 if matches!(product.as_ref(), Expr::EBinOp(BinOp::Mul, _, _, _)))

@@ -180,6 +180,41 @@ pub enum TemporalExpr {
     Leadsto(Box<TemporalExpr>, Box<TemporalExpr>),
 }
 
+/// Prefix operators and binary operators nest to any depth, so the children go
+/// to one worklist instead of a recursive drop. See the note on dropping a
+/// tree in `ast.rs`.
+impl Drop for TemporalExpr {
+    fn drop(&mut self) {
+        fn detach(formula: &mut TemporalExpr, pending: &mut Vec<TemporalExpr>) {
+            let mut take = |child: &mut TemporalExpr| {
+                if !matches!(child, TemporalExpr::Atom(_)) {
+                    let placeholder = TemporalExpr::Atom(String::new());
+                    pending.push(std::mem::replace(child, placeholder));
+                }
+            };
+            match formula {
+                TemporalExpr::Atom(_) => {}
+                TemporalExpr::Not(inner)
+                | TemporalExpr::Next(inner)
+                | TemporalExpr::Eventually(inner)
+                | TemporalExpr::Always(inner) => take(inner),
+                TemporalExpr::And(first, second)
+                | TemporalExpr::Or(first, second)
+                | TemporalExpr::Until(first, second)
+                | TemporalExpr::Leadsto(first, second) => {
+                    take(first);
+                    take(second);
+                }
+            }
+        }
+        let mut pending = Vec::new();
+        detach(self, &mut pending);
+        while let Some(mut formula) = pending.pop() {
+            detach(&mut formula, &mut pending);
+        }
+    }
+}
+
 /// Elaborate a surface [`TemporalExpr`] to a core [`Temporal`] value (`72 §4`),
 /// expanding the derived operators to the `until`/`not` core (AC2/TE-C).
 ///
@@ -208,9 +243,7 @@ pub fn elaborate_temporal_expr(expr: &TemporalExpr) -> Temporal {
             Box::new(elaborate_temporal_expr(a)),
             Box::new(elaborate_temporal_expr(b)),
         ),
-        TemporalExpr::Eventually(a) => {
-            Temporal::eventually(&elaborate_temporal_expr(a))
-        }
+        TemporalExpr::Eventually(a) => Temporal::eventually(&elaborate_temporal_expr(a)),
         TemporalExpr::Always(a) => Temporal::always(&elaborate_temporal_expr(a)),
         TemporalExpr::Leadsto(a, b) => {
             Temporal::leadsto(&elaborate_temporal_expr(a), &elaborate_temporal_expr(b))

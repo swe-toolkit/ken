@@ -90,13 +90,13 @@ fn seed_case(name: &str) -> (&'static str, Span, Expr) {
         .filter(|fence| matches!(fence.role, KenMdFenceRole::Source | KenMdFenceRole::Reject))
         .filter_map(|fence| {
             let source = &SEED[fence.body_range];
-            match parse_decls(source).expect("seed declarations parse").pop() {
+            match &parse_decls(source).expect("seed declarations parse").pop() {
                 Some(SourceDecl::TheoremDecl {
                     name: actual,
                     span,
                     body,
                     ..
-                }) if actual == name => Some((source, span, body)),
+                }) if actual == name => Some((source, span.clone(), body.clone())),
                 _ => None,
             }
         });

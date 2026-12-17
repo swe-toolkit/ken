@@ -56,7 +56,7 @@ fn seed_case(theorem_name: &str) -> &'static str {
             .expect("§24 seed source parses")
             .into_iter()
             .any(
-                |decl| matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
+                |decl| matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
             )
         {
             assert!(
@@ -105,7 +105,7 @@ fn with_closing_term(source: &str, name: &str, replacement: &str) -> (String, So
             .find(|decl| matches!(decl, SourceDecl::TheoremDecl { name: actual, .. } if actual == name))
             .unwrap_or_else(|| panic!("missing {name} in accepted seed"))
     }
-    let SourceDecl::TheoremDecl { body, .. } = theorem(source, name) else {
+    let SourceDecl::TheoremDecl { body, .. } = &theorem(source, name) else {
         unreachable!("theorem selector")
     };
     let span = body.span();
@@ -152,7 +152,7 @@ fn open_seed_claim_does_not_close_by_computation() {
             span: claim,
             body,
             ..
-        } = claim
+        } = &claim
         else {
             unreachable!("theorem selector")
         };

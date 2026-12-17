@@ -217,10 +217,10 @@ fn selector_is_contextual_and_resolves_the_surface_binding_identity() {
 
     let ordinary = parse_expr("recursive result").unwrap();
     assert!(matches!(
-        ordinary,
+        &ordinary,
         Expr::EApp(f, a, _)
-            if matches!(*f, Expr::EVar(ref name, _) if name == "recursive")
-                && matches!(*a, Expr::EVar(ref name, _) if name == "result")
+            if matches!(**f, Expr::EVar(ref name, _) if name == "recursive")
+                && matches!(**a, Expr::EVar(ref name, _) if name == "result")
     ));
 }
 

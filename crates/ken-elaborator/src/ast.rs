@@ -812,6 +812,38 @@ impl Expr {
             Expr::EMatch { span, .. } => span,
         }
     }
+
+    pub(crate) fn span_mut(&mut self) -> &mut Span {
+        match self {
+            Expr::EVar(_, s)
+            | Expr::ECon(_, s)
+            | Expr::EUniv(_, s)
+            | Expr::EApp(_, _, s)
+            | Expr::ELam(_, _, s)
+            | Expr::ELet(_, _, s)
+            | Expr::EAsc(_, _, s)
+            | Expr::EOld(_, s)
+            | Expr::EBecomes(_, _, s)
+            | Expr::ENumLit(_, s)
+            | Expr::EStr(_, s)
+            | Expr::ECharLit(_, s)
+            | Expr::EByteStr(_, s)
+            | Expr::EPi(_, _, _, s)
+            | Expr::ESigma(_, _, _, s)
+            | Expr::EArrow(_, _, s)
+            | Expr::EAttachedProofRef { span: s, .. }
+            | Expr::ERecursiveResult { span: s, .. }
+            | Expr::EBinOp(_, _, _, s)
+            | Expr::EInfixSpine { span: s, .. }
+            | Expr::EIf { span: s, .. }
+            | Expr::EPair(_, s)
+            | Expr::ERecord { span: s, .. }
+            | Expr::EProj(_, _, s)
+            | Expr::EPosProj(_, _, s)
+            | Expr::ETrunc(_, s) => s,
+            Expr::EMatch { span, .. } => span,
+        }
+    }
 }
 
 /// The two contextual nested-result selector spellings (`32 §3`).
@@ -869,7 +901,7 @@ pub enum Type {
     /// name-to-index map.
     ///
     /// **INVARIANT ON THE BASE, AND CONSUMERS RELY ON IT.** The field is typed
-    /// as an arbitrary `Expr`, but the only producer — `parse_atom_type`'s
+    /// as an arbitrary `Expr`, but the only producer — `enter_type_atom`'s
     /// lowercase-head arm — emits an `Expr::EVar` wrapped in zero or more
     /// `Expr::EProj`, and nothing else constructs a `TProj`. So the base is a
     /// projection chain off a binder: it carries no operator spine, no
@@ -898,6 +930,287 @@ impl Type {
             | Type::TApp(_, _, s)
             | Type::TTrunc(_, s)
             | Type::TProj(_, _, s) => s,
+        }
+    }
+
+    pub(crate) fn span_mut(&mut self) -> &mut Span {
+        match self {
+            Type::TPi(_, _, _, s)
+            | Type::TSigma(_, _, _, s)
+            | Type::TArr(_, _, s)
+            | Type::TEffectArr(_, _, _, s)
+            | Type::TUniv(_, s)
+            | Type::TCon(_, s)
+            | Type::TVar(_, s)
+            | Type::TRefine(_, _, _, s)
+            | Type::TApp(_, _, s)
+            | Type::TTrunc(_, s)
+            | Type::TProj(_, _, s) => s,
+        }
+    }
+}
+
+// ─── Dropping a tree ────────────────────────────────────────────────────────
+//
+// A derived drop recurses once per level, and a long application, projection
+// or operator chain is a deep tree even though its source nests nothing. Each
+// type below instead moves its children onto one worklist. A node that is
+// dropped from the worklist has no children left but childless ones, so no
+// drop calls another drop that still has work to do.
+
+/// A subtree taken from its parent.
+enum Detached {
+    Expr(Expr),
+    Type(Type),
+    Pattern(Pattern),
+}
+
+/// Drop everything below a root, one node at a time, from a worklist.
+fn drop_descendants(detach_root: impl FnOnce(&mut Vec<Detached>)) {
+    let mut pending = Vec::new();
+    detach_root(&mut pending);
+    while let Some(mut node) = pending.pop() {
+        match &mut node {
+            Detached::Expr(expr) => expr.detach_children(&mut pending),
+            Detached::Type(ty) => ty.detach_children(&mut pending),
+            Detached::Pattern(pattern) => pattern.detach_children(&mut pending),
+        }
+    }
+}
+
+/// Take a boxed child, leaving a childless placeholder that allocates nothing.
+/// A childless child stays where it is: its own drop has nothing to do.
+fn detach_expr(child: &mut Expr, pending: &mut Vec<Detached>) {
+    if !child.is_childless() {
+        let placeholder = Expr::EUniv(None, Span::zero());
+        pending.push(Detached::Expr(std::mem::replace(child, placeholder)));
+    }
+}
+
+fn detach_type(child: &mut Type, pending: &mut Vec<Detached>) {
+    if !child.is_childless() {
+        let placeholder = Type::TUniv(None, Span::zero());
+        pending.push(Detached::Type(std::mem::replace(child, placeholder)));
+    }
+}
+
+fn detach_pattern(child: &mut Pattern, pending: &mut Vec<Detached>) {
+    if !child.is_childless() {
+        let placeholder = Pattern {
+            kind: PatKind::Wild,
+            span: Span::zero(),
+        };
+        pending.push(Detached::Pattern(std::mem::replace(child, placeholder)));
+    }
+}
+
+impl Expr {
+    fn is_childless(&self) -> bool {
+        matches!(
+            self,
+            Expr::EVar(..)
+                | Expr::ECon(..)
+                | Expr::EUniv(..)
+                | Expr::ENumLit(..)
+                | Expr::EStr(..)
+                | Expr::ECharLit(..)
+                | Expr::EByteStr(..)
+                | Expr::EAttachedProofRef { .. }
+                | Expr::ERecursiveResult { .. }
+        )
+    }
+
+    /// Exhaustive, with no `_` arm: a variant that gains a child must say here
+    /// how it gives the child up.
+    fn detach_children(&mut self, pending: &mut Vec<Detached>) {
+        match self {
+            Expr::EVar(..)
+            | Expr::ECon(..)
+            | Expr::EUniv(..)
+            | Expr::ENumLit(..)
+            | Expr::EStr(..)
+            | Expr::ECharLit(..)
+            | Expr::EByteStr(..)
+            | Expr::EAttachedProofRef { .. }
+            | Expr::ERecursiveResult { .. } => {}
+            Expr::ELam(_, inner, _)
+            | Expr::EOld(inner, _)
+            | Expr::EProj(inner, _, _)
+            | Expr::EPosProj(inner, _, _)
+            | Expr::ETrunc(inner, _) => detach_expr(inner, pending),
+            Expr::EApp(first, second, _)
+            | Expr::EBecomes(first, second, _)
+            | Expr::EBinOp(_, first, second, _)
+            | Expr::EArrow(first, second, _) => {
+                detach_expr(first, pending);
+                detach_expr(second, pending);
+            }
+            Expr::EAsc(expr, ty, _) | Expr::EPi(_, ty, expr, _) | Expr::ESigma(_, ty, expr, _) => {
+                detach_expr(expr, pending);
+                detach_type(ty, pending);
+            }
+            Expr::EIf {
+                condition,
+                then_branch,
+                else_branch,
+                span: _,
+            } => {
+                detach_expr(condition, pending);
+                detach_expr(then_branch, pending);
+                detach_expr(else_branch, pending);
+            }
+            Expr::EPair(children, _)
+            | Expr::EInfixSpine {
+                operands: children, ..
+            } => pending.extend(children.drain(..).map(Detached::Expr)),
+            Expr::ELet(bindings, body, _) => {
+                detach_expr(body, pending);
+                for binding in bindings.drain(..) {
+                    pending.push(Detached::Expr(*binding.value));
+                    pending.extend(binding.annotation.map(Detached::Type));
+                }
+            }
+            Expr::EMatch {
+                scrut,
+                equation: _,
+                arms,
+                span: _,
+            } => {
+                detach_expr(scrut, pending);
+                for arm in arms.drain(..) {
+                    pending.push(Detached::Pattern(arm.pat));
+                    pending.extend(arm.guard.map(Detached::Expr));
+                    pending.push(Detached::Expr(arm.body));
+                }
+            }
+            Expr::ERecord {
+                base,
+                fields,
+                span: _,
+            } => {
+                if let Some(base) = base {
+                    detach_expr(base, pending);
+                }
+                pending.extend(fields.drain(..).map(|field| Detached::Expr(field.value)));
+            }
+        }
+    }
+}
+
+impl Type {
+    fn is_childless(&self) -> bool {
+        matches!(self, Type::TUniv(..) | Type::TCon(..) | Type::TVar(..))
+    }
+
+    /// Exhaustive for the reason given at [`Expr::detach_children`].
+    fn detach_children(&mut self, pending: &mut Vec<Detached>) {
+        match self {
+            Type::TUniv(..) | Type::TCon(..) | Type::TVar(..) => {}
+            Type::TTrunc(inner, _) => detach_type(inner, pending),
+            Type::TPi(_, first, second, _)
+            | Type::TSigma(_, first, second, _)
+            | Type::TArr(first, second, _)
+            | Type::TEffectArr(first, _, second, _)
+            | Type::TApp(first, second, _) => {
+                detach_type(first, pending);
+                detach_type(second, pending);
+            }
+            Type::TRefine(_, base, predicate, _) => {
+                detach_type(base, pending);
+                detach_expr(predicate, pending);
+            }
+            Type::TProj(base, _, _) => detach_expr(base, pending),
+        }
+    }
+}
+
+impl Pattern {
+    fn is_childless(&self) -> bool {
+        matches!(
+            self.kind,
+            PatKind::Wild | PatKind::Var(_) | PatKind::Literal(_)
+        )
+    }
+
+    /// Exhaustive for the reason given at [`Expr::detach_children`].
+    fn detach_children(&mut self, pending: &mut Vec<Detached>) {
+        match &mut self.kind {
+            PatKind::Wild | PatKind::Var(_) | PatKind::Literal(_) => {}
+            PatKind::As(inner, _) => detach_pattern(inner, pending),
+            PatKind::Ctor(_, children) | PatKind::Tuple(children) | PatKind::Or(children) => {
+                pending.extend(children.drain(..).map(Detached::Pattern));
+            }
+            PatKind::Record(fields) => pending.extend(
+                fields
+                    .drain(..)
+                    .filter_map(|field| field.pattern)
+                    .map(Detached::Pattern),
+            ),
+        }
+    }
+}
+
+impl Drop for Expr {
+    fn drop(&mut self) {
+        drop_descendants(|pending| self.detach_children(pending));
+    }
+}
+
+impl Drop for Type {
+    fn drop(&mut self) {
+        drop_descendants(|pending| self.detach_children(pending));
+    }
+}
+
+impl Drop for Pattern {
+    fn drop(&mut self) {
+        drop_descendants(|pending| self.detach_children(pending));
+    }
+}
+
+/// Only nested modules and `pub` hold declarations. The expressions, types and
+/// patterns inside a declaration have their own drops.
+impl Drop for Decl {
+    fn drop(&mut self) {
+        fn detach(decl: &mut Decl, pending: &mut Vec<Decl>) {
+            match decl {
+                Decl::ModuleDecl { decls, .. } => pending.append(decls),
+                Decl::Pub(inner) if matches!(**inner, Decl::ModuleDecl { .. } | Decl::Pub(_)) => {
+                    let placeholder = Decl::ExportDecl {
+                        form: ExportForm::InScope { items: Vec::new() },
+                        span: Span::zero(),
+                    };
+                    pending.push(std::mem::replace(inner, placeholder));
+                }
+                Decl::Pub(_)
+                | Decl::BoundaryDecl { .. }
+                | Decl::ViewDecl { .. }
+                | Decl::FixityDecl { .. }
+                | Decl::SpaceDecl { .. }
+                | Decl::LetDecl { .. }
+                | Decl::ProveDecl { .. }
+                | Decl::PropDecl { .. }
+                | Decl::TheoremDecl { .. }
+                | Decl::AxiomDecl { .. }
+                | Decl::AttachedProofDecl { .. }
+                | Decl::LawDecl { .. }
+                | Decl::DataDecl { .. }
+                | Decl::ExplicitDataDecl { .. }
+                | Decl::TypeAlias { .. }
+                | Decl::ForeignDecl { .. }
+                | Decl::TemporalDecl { .. }
+                | Decl::RecordDecl { .. }
+                | Decl::ClassDecl { .. }
+                | Decl::InstanceDecl { .. }
+                | Decl::DeriveDecl { .. }
+                | Decl::ImportDecl { .. }
+                | Decl::ExportDecl { .. } => {}
+            }
+        }
+        let mut pending = Vec::new();
+        detach(self, &mut pending);
+        while let Some(mut decl) = pending.pop() {
+            detach(&mut decl, &mut pending);
         }
     }
 }

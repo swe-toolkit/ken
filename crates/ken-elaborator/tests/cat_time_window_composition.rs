@@ -125,7 +125,7 @@ fn seed_case(theorem_name: &str) -> &'static str {
             .expect("seed source program parses")
             .into_iter()
             .any(
-                |decl| matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
+                |decl| matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
             );
         if named {
             assert!(

@@ -44,7 +44,7 @@ fn chain_fixture() -> &'static str {
         if parse_decls(source)
             .expect("chain fixture parses")
             .into_iter()
-            .any(|decl| matches!(decl, SourceDecl::ExplicitDataDecl { name, .. } if name == "Vertex3"))
+            .any(|decl| matches!(&decl, SourceDecl::ExplicitDataDecl { name, .. } if name == "Vertex3"))
         {
             assert!(
                 selected.replace(source).is_none(),

@@ -135,7 +135,7 @@ fn seed_case(theorem_name: &str) -> &'static str {
             .expect("§9 seed fence parses")
             .into_iter()
             .any(
-                |decl| matches!(decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
+                |decl| matches!(&decl, SourceDecl::TheoremDecl { name, .. } if name == theorem_name),
             );
         if contains {
             assert!(

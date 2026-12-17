@@ -79,7 +79,7 @@ use ken_kernel::{
 pub use ast::{
     BinOp, BoundaryHeader, BoundaryKind, CapabilityDecl, ConstructorSignature,
     ConstructorSignatureArg, Decl, ExplicitDataCtor, ExportForm, Expr, ImportItem, ImportKind,
-    LetBinding, RecursiveResultSelector, SpaceCell, SpaceOperation, Type,
+    LetBinding, PatKind, Pattern, RecursiveResultSelector, SpaceCell, SpaceOperation, Type,
 };
 pub use bytes::BytesEnv;
 pub use classes::{ClassEnv, ClassInfo, ClassKind, ClassView, InstanceResolution, ProjectionView};

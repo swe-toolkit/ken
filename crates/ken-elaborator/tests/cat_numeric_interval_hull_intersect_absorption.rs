@@ -179,7 +179,7 @@ fn theorem_shape(source: &str, theorem_name: &str) -> (String, String) {
     let found = parse_decls(source)
         .expect("§8 proposition parses")
         .into_iter()
-        .filter_map(|decl| match decl {
+        .filter_map(|decl| match &decl {
             SourceDecl::TheoremDecl {
                 name,
                 theorem,

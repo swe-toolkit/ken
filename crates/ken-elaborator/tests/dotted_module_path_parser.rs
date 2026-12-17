@@ -17,7 +17,7 @@ fn single_decl(src: &str) -> Decl {
 #[test]
 fn import_accepts_a_dotted_module_path() {
     let decl = single_decl("import Data.Collections.Map");
-    let Decl::ImportDecl { module, kind, .. } = decl else {
+    let Decl::ImportDecl { module, kind, .. } = &decl else {
         panic!("expected ImportDecl, got {decl:?}");
     };
     assert_eq!(module, "Data.Collections.Map");
@@ -27,7 +27,7 @@ fn import_accepts_a_dotted_module_path() {
 #[test]
 fn import_as_accepts_a_dotted_module_path() {
     let decl = single_decl("import Data.Collections.Map as M");
-    let Decl::ImportDecl { module, kind, .. } = decl else {
+    let Decl::ImportDecl { module, kind, .. } = &decl else {
         panic!("expected ImportDecl, got {decl:?}");
     };
     assert_eq!(module, "Data.Collections.Map");
@@ -40,7 +40,7 @@ fn import_as_accepts_a_dotted_module_path() {
 #[test]
 fn selective_import_accepts_a_dotted_module_path() {
     let decl = single_decl("import Core.Classes.LawfulClasses (eq, Ord)");
-    let Decl::ImportDecl { module, kind, .. } = decl else {
+    let Decl::ImportDecl { module, kind, .. } = &decl else {
         panic!("expected ImportDecl, got {decl:?}");
     };
     assert_eq!(module, "Core.Classes.LawfulClasses");
@@ -76,7 +76,7 @@ fn use_is_retired_before_dotted_module_path_parsing() {
 #[test]
 fn module_decl_accepts_a_dotted_module_path() {
     let decl = single_decl("module Data.Collections { fn id (x : Bool) : Bool = x }");
-    let Decl::ModuleDecl { name, decls, .. } = decl else {
+    let Decl::ModuleDecl { name, decls, .. } = &decl else {
         panic!("expected ModuleDecl, got {decl:?}");
     };
     assert_eq!(name, "Data.Collections");
@@ -88,14 +88,14 @@ fn module_decl_accepts_a_dotted_module_path() {
 #[test]
 fn undotted_forms_still_parse() {
     let decl = single_decl("import Nat");
-    let Decl::ImportDecl { module, kind, .. } = decl else {
+    let Decl::ImportDecl { module, kind, .. } = &decl else {
         panic!("expected ImportDecl, got {decl:?}");
     };
     assert_eq!(module, "Nat");
     assert!(matches!(kind, ImportKind::Qualified));
 
     let decl = single_decl("module Nat { fn id (x : Bool) : Bool = x }");
-    let Decl::ModuleDecl { name, .. } = decl else {
+    let Decl::ModuleDecl { name, .. } = &decl else {
         panic!("expected ModuleDecl, got {decl:?}");
     };
     assert_eq!(name, "Nat");

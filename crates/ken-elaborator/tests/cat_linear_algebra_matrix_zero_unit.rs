@@ -119,7 +119,7 @@ fn seed_case(name: &str) -> &'static str {
         if parse_decls(source)
             .expect("§12 seed Ken parses")
             .into_iter()
-            .any(|decl| matches!(decl, SourceDecl::TheoremDecl { name: actual, .. } if actual == name))
+            .any(|decl| matches!(&decl, SourceDecl::TheoremDecl { name: actual, .. } if actual == name))
         {
             assert!(selected.replace(source).is_none(), "duplicate seed case {name}");
         }

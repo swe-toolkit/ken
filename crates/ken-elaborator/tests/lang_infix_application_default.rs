@@ -69,10 +69,10 @@ fn default_symbolic_infix_is_structurally_left_associative() {
 #[test]
 fn default_symbolic_infix_binds_tighter_than_star_and_plus() {
     let parsed = parse_expr("a + b <+> c * d").expect("mixed precedence parses");
-    let Expr::EBinOp(BinOp::Add, add_lhs, product, _) = parsed else {
+    let Expr::EBinOp(BinOp::Add, add_lhs, product, _) = &parsed else {
         panic!("expected additive root, got {parsed:?}");
     };
-    assert_var(&add_lhs, "a");
+    assert_var(add_lhs, "a");
 
     let Expr::EBinOp(BinOp::Mul, product_lhs, product_rhs, _) = product.as_ref() else {
         panic!("expected multiplicative right operand, got {product:?}");
