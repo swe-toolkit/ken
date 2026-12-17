@@ -62,7 +62,8 @@ raw carriage return is `int_to_uint8_raw visible_cr_code`; the design notes
 give the reason.
 
 ```ken
-import Core.Classes.LawfulClasses (IsTrue, Ord_instance_Int, bool_and, bool_not, bool_or)
+import Core.Classes.LawfulClasses
+  (IsTrue, Ord_instance_Int, and_true, bool_and, bool_false_of_not_true, bool_not, bool_or)
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -354,34 +355,28 @@ theorem visible_and_right
     False ↦ λh. absurd h
   }
 
-theorem visible_exclude
-      (t : Bool)
-    : (Equal Bool t True → Equal Bool False True) → Equal Bool t False =
-  match t {
-    True ↦ λclash. absurd (clash Proved);
-    False ↦ λclash. Proved
-  }
-
 theorem caret_printable_not_high
       (b : UInt8) (upper : IsTrue (caret_at_most_126 b))
     : Equal Bool (caret_is_high b) False =
-  visible_exclude
+  bool_false_of_not_true
     (caret_is_high b)
-    (λhigh. (Ord_instance_Int).trans (128 : Int) (uint8_to_int b) (126 : Int) high upper)
+    (λhigh.
+      absurd ((Ord_instance_Int).trans (128 : Int) (uint8_to_int b) (126 : Int) high upper))
 
 theorem caret_printable_not_control
       (b : UInt8) (lower : IsTrue (caret_at_least_32 b))
     : Equal Bool (caret_is_control b) False =
-  visible_exclude
+  bool_false_of_not_true
     (caret_is_control b)
-    (λcontrol. (Ord_instance_Int).trans (32 : Int) (uint8_to_int b) (31 : Int) lower control)
+    (λcontrol.
+      absurd ((Ord_instance_Int).trans (32 : Int) (uint8_to_int b) (31 : Int) lower control))
 
 theorem caret_control_not_high
       (b : UInt8) (low : IsTrue (caret_is_control b))
     : Equal Bool (caret_is_high b) False =
-  visible_exclude
+  bool_false_of_not_true
     (caret_is_high b)
-    (λhigh. (Ord_instance_Int).trans (128 : Int) (uint8_to_int b) (31 : Int) high low)
+    (λhigh. absurd ((Ord_instance_Int).trans (128 : Int) (uint8_to_int b) (31 : Int) high low))
 
 theorem caret_low_half
       (b : UInt8) (not_high : Equal Bool (caret_is_high b) False)
@@ -623,14 +618,6 @@ theorem visible_not_true (a : Bool) : Equal Bool (bool_not a) True → Equal Boo
     False ↦ λh. Proved
   }
 
-theorem visible_and_true
-      (a : Bool) (c : Bool)
-    : Equal Bool a True → Equal Bool c True → Equal Bool (bool_and a c) True =
-  match a {
-    True ↦ λha. λhc. hc;
-    False ↦ λha. λhc. absurd ha
-  }
-
 theorem visible_and_false
       (a : Bool) (c : Bool) (hc : Equal Bool c False)
     : Equal Bool (bool_and a c) False =
@@ -660,17 +647,17 @@ theorem visible_code_miss
     differ
 
 theorem visible_lf_not_ht : Equal Bool (eq_int visible_lf_code visible_ht_code) False =
-  visible_exclude
+  bool_false_of_not_true
     (eq_int visible_lf_code visible_ht_code)
     (λsame. absurd (int_eq_sound visible_lf_code visible_ht_code same))
 
 theorem visible_cr_not_ht : Equal Bool (eq_int visible_cr_code visible_ht_code) False =
-  visible_exclude
+  bool_false_of_not_true
     (eq_int visible_cr_code visible_ht_code)
     (λsame. absurd (int_eq_sound visible_cr_code visible_ht_code same))
 
 theorem visible_cr_not_lf : Equal Bool (eq_int visible_cr_code visible_lf_code) False =
-  visible_exclude
+  bool_false_of_not_true
     (eq_int visible_cr_code visible_lf_code)
     (λsame. absurd (int_eq_sound visible_cr_code visible_lf_code same))
 
@@ -968,7 +955,7 @@ pub theorem visible_crlf
         True
         (λhold.
           visible_close (visible_glue m (visible_feed_clear m c hold) (Cons UInt8 l rest)))
-        (visible_and_true (visible_cr_mode m) (visible_code c visible_cr_code) cr_mode cr))
+        (and_true (visible_cr_mode m) (visible_code c visible_cr_code) cr_mode cr))
       (trans
         (List UInt8)
         (visible_close
@@ -1126,11 +1113,7 @@ theorem visible_unpaired_case
               (bool_and (visible_cr_mode m) (visible_code x visible_cr_code))
               True
               (λhold. visible_close (visible_glue m (visible_feed_clear m x hold) rest))
-              (visible_and_true
-                (visible_cr_mode m)
-                (visible_code x visible_cr_code)
-                cr_mode
-                cr))
+              (and_true (visible_cr_mode m) (visible_code x visible_cr_code) cr_mode cr))
             (trans
               (List UInt8)
               (visible_close (visible_prefix (Nil UInt8) held))

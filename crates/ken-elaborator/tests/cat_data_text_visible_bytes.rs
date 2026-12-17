@@ -261,7 +261,7 @@ fn exact_trust_and_owned_public_api() {
 
 /// Private helpers a client outside the package must not reach: a law
 /// helper, a shared mark constant and a stream helper.
-const PRIVATE_CONTROLS: [&str; 3] = ["visible_exclude", "visible_caret_mark", "visible_feed"];
+const PRIVATE_CONTROLS: [&str; 3] = ["visible_and_left", "visible_caret_mark", "visible_feed"];
 
 /// Source: §85.4.1 (the operations and laws are public) and the frame's
 /// deliverable. Promise class: durable invariant.
