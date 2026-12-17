@@ -69,7 +69,16 @@ surface or host change. Add one test file under
   - 17 zero bytes, with and without `-v`;
   - `-A x` on `a..u`;
   - `-A n` on `foo\n`;
-  - both address width-growth boundaries.
+  - both address width-growth boundaries, as the finisher applied to the
+    counter state at each boundary length (Steward amendment
+    `evt_6rzje64cc9keq`, seam entry Architect `evt_p2cwprvsmt9q`): octal
+    state `[7,7,7,7,7,7,7]` finishes to `7777777` and, incremented, to
+    `10000000`; hex state `[15,15,15,15,15,15]` finishes to `ffffff` and,
+    incremented, to `1000000`. Two companion rows go through
+    `dump_address_digits` from a Nat at a real carry: octal 63 and 64 give
+    `0000077` and `0000100`, hex 255 and 256 give `0000ff` and `000100`.
+    No entry taking a Nat length fits a test budget at 2^21 or 2^24; the
+    AC-1 laws carry the counter and the final line for every input.
 - **AC-3.** The four §84 §4 refused twins are mutants. Each goes red on
   its named row and law and green on restore:
   - suppress-any-earlier: zeros, `A`, zeros; L3;

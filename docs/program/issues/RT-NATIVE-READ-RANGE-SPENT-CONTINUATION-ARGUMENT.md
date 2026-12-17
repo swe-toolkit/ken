@@ -41,6 +41,11 @@ past it too.
   follows `depth`, a runtime `Nat`, so it is not bounded statically.
 - **Out of scope:** the pre-existing two-host-bind finish panic that QA
   recorded on both base and candidate.
+- **Prior ruling.** The Architect ruled the lowering on `6fa72ed35`
+  (`evt_4makn5994pwaa`, `thr_3xqcfgxrkzcsd`): a defunctionalized flow per
+  ADR 0023, admitted only for the four-condition class. AC-0 on the new
+  base reports the measured facts SAME or CHANGED (`evt_3zacy6g2yxbx8`);
+  if all are SAME, that ruling stands and Step 1 starts.
 
 ## Order of work
 
