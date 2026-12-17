@@ -133,16 +133,19 @@ Internal. None is accepted wrongly.
 - **A local alias is opaque.** `let k : Fin m = i in` followed by
   `(Refl : Equal (Fin m) k i)` is refused with E0038, with or without an
   inner match. This is not part of this defect.
-- **The dependents test is pinned in one direction only.** Forcing the
-  substitution reddens 8 of the 9 new rows. Forcing the cast
-  (`keeps_index = !conflicting_equation`) changes no result on any measured
-  population: `dependent_match_coherent_frame_acceptance` 9/9, the nine other
-  binaries that reach the builder, 281 filtered `--lib` rows, `ken check`
-  over 578 `.ken` and `.ken.md` files in `catalog/`, `examples/`,
-  `conformance/` and the CLI fixtures, and 104 probe sources. No measured
-  source needs the substitution arm, but that is not shown to hold in
-  general. The arm is kept because spec 34 section 3.2.1 requires goal
-  refinement wherever it is well typed.
+- **The substitution direction is pinned by the generated term only.**
+  Forcing the substitution reddens 10 of the 11 new rows. Forcing the cast
+  (`keeps_index = !conflicting_equation`) reddens one row,
+  `inner_goal_moves_to_an_index_no_outer_field_uses`, which inspects the
+  stored proof and is labelled a transition sentinel. It changes no
+  acceptance result on any measured population:
+  `dependent_match_coherent_frame_acceptance` 9/9, the nine other binaries
+  that reach the builder, 281 filtered `--lib` rows, `ken check` over 578
+  `.ken` and `.ken.md` files in `catalog/`, `examples/`, `conformance/` and
+  the CLI fixtures, and 104 probe sources. No measured source needs the
+  substitution arm, but that is not shown to hold in general. The arm is
+  kept because spec 34 section 3.2.1 requires goal refinement wherever it is
+  well typed.
 
 ## Plans that changed while staying green
 
