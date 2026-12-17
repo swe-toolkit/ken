@@ -530,14 +530,16 @@ pub fn is_omega_classified(env: &GlobalEnv, ctx: &Context, ty: &Term) -> Result<
             // recursive transparent constants folded where unfolding is
             // stuck. Folding only declines kernel reductions, so either rung
             // preserves the Ω/Type classification, which the kernel decides.
-            let folds = recursive_transparent_ids(env);
             match infer_node(env, ctx, &beta_reduce(ty)) {
                 Ok(sort) => sort,
-                Err(_) => infer_node(
-                    env,
-                    ctx,
-                    &ken_kernel::normalize_folding(env, ctx, ty, &folds),
-                )?,
+                Err(_) => {
+                    let folds = recursive_transparent_ids(env);
+                    infer_node(
+                        env,
+                        ctx,
+                        &ken_kernel::normalize_folding(env, ctx, ty, &folds),
+                    )?
+                }
             }
         }
         Err(error) => return Err(error),
@@ -1383,9 +1385,14 @@ mod tests {
     /// their matches. With the rung reverted to `ken_kernel::normalize`, the
     /// classifier thread overflows this stack. THE GAP: this test builds the
     /// variant record in core; no surface program found on this base reaches
-    /// the folding rung, because R1's own field type is inferable after β. A
-    /// recursive constant whose unfolding is canonical and holds a stuck
-    /// self-call is not reached here either.
+    /// the folding rung, because R1's own field type is inferable after β.
+    /// On this base the surface refuses a named projection of an earlier
+    /// field inside a later class field type (`.field`: E0038). A surface Σ
+    /// whose later component type uses `.1` of an earlier pair is accepted,
+    /// but that component is not classified through its substituted type,
+    /// so it does not reach the folding rung either. A recursive
+    /// constant whose unfolding is canonical and holds a stuck self-call is
+    /// not reached here either.
     #[test]
     fn classifier_fallback_keeps_recursive_eq_folded_in_record_field_type() {
         let (env, ctx, eq_type, sound) = record_field_types();
