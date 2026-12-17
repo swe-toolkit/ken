@@ -3115,3 +3115,10 @@ Ken-native; no external reference implementation informed its source.
    byte before length, and unsigned bytes (`0x7f` below `0x80`). The byte
    views are opaque to kernel conversion, so these order rows are evaluated
    rather than `Proved`.
+   The `cat_classes_fin_deceq` package test imports `DecEq_instance_Fin` by
+   name in a client and checks that `eq` decides five pairs of positions
+   below three, with the opposite value refused for each; applies `sound`
+   and `complete` to one pair; and finds no postulate reachable from the
+   instance beyond the compiler base. It also shows that `eq` returning
+   `True` on `FZero`/`FSuc`, or on two `FSuc` without comparing them, is
+   refused by the kernel inside `fin_eq_sound_zero` or `fin_eq_sound_succ`.
