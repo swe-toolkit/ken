@@ -15,7 +15,8 @@ use std::{
 
 use crate::ast::{
     BinOp, ClassField, ConstructorSignatureArg, Decl, DefKeyword, EffectRowSyntax,
-    ExplicitDataCtor, Expr, InfixOperator, InstanceConstraint, LiteralPat, NumLit, PatKind,
+    ExplicitDataCtor, Expr, InfixOperator, InstanceConstraint, LetBinding, LiteralPat, MatchArm,
+    NumLit, PatKind,
     SpaceCell, SpaceOperation, Type,
 };
 use crate::error::{ElabError, Span};
@@ -525,6 +526,263 @@ impl RType {
             | RType::RProj(_, _, s) => s,
             RType::RCheckedGlobal { span, .. } => span,
         }
+    }
+}
+
+// ----- dropping a resolved tree -----
+//
+// As for the surface tree in `ast.rs`: a derived drop recurses once per level,
+// so each type below moves its children onto one worklist instead.
+
+/// A subtree taken from its parent.
+enum Detached {
+    Expr(RExpr),
+    Type(RType),
+    Pattern(RPattern),
+}
+
+/// Drop everything below a root, one node at a time, from a worklist.
+fn drop_descendants(detach_root: impl FnOnce(&mut Vec<Detached>)) {
+    let mut pending = Vec::new();
+    detach_root(&mut pending);
+    while let Some(mut node) = pending.pop() {
+        match &mut node {
+            Detached::Expr(expr) => expr.detach_children(&mut pending),
+            Detached::Type(ty) => ty.detach_children(&mut pending),
+            Detached::Pattern(pattern) => pattern.detach_children(&mut pending),
+        }
+    }
+}
+
+/// Take a boxed child out. A childless child stays where it is: its own drop
+/// has nothing to do.
+fn detach_expr(child: &mut RExpr, pending: &mut Vec<Detached>) {
+    if !child.is_childless() {
+        pending.push(Detached::Expr(child.take()));
+    }
+}
+
+fn detach_type(child: &mut RType, pending: &mut Vec<Detached>) {
+    if !child.is_childless() {
+        pending.push(Detached::Type(child.take()));
+    }
+}
+
+// A type with a drop of its own cannot have a field moved out of it. A walk
+// that consumes a tree therefore takes each child out with `take`, rewrites
+// it, and puts the result back, or builds a new node from what it took.
+
+impl RExpr {
+    /// Move this node out, leaving a childless placeholder that allocates
+    /// nothing.
+    pub(crate) fn take(&mut self) -> RExpr {
+        std::mem::replace(self, RExpr::RUniv(None, Span::zero()))
+    }
+}
+
+impl RType {
+    /// See [`RExpr::take`].
+    pub(crate) fn take(&mut self) -> RType {
+        std::mem::replace(self, RType::RUniv(None, Span::zero()))
+    }
+}
+
+impl RPattern {
+    /// See [`RExpr::take`].
+    pub(crate) fn take(&mut self) -> RPattern {
+        std::mem::replace(
+            self,
+            RPattern {
+                kind: RPatKind::Wild,
+                span: Span::zero(),
+            },
+        )
+    }
+}
+
+impl RExpr {
+    fn is_childless(&self) -> bool {
+        matches!(
+            self,
+            RExpr::RVar(..)
+                | RExpr::RPatternAlias(..)
+                | RExpr::RCon(..)
+                | RExpr::RCheckedGlobal { .. }
+                | RExpr::RUniv(..)
+                | RExpr::RCell(..)
+                | RExpr::RNumLit(..)
+                | RExpr::RStr(..)
+                | RExpr::RCharLit(..)
+                | RExpr::RByteStr(..)
+                | RExpr::RAttachedProofRef { .. }
+                | RExpr::RRecursiveResult { .. }
+                | RExpr::RSlotLocal { .. }
+        )
+    }
+
+    /// Exhaustive, with no `_` arm: a variant that gains a child must say here
+    /// how it gives the child up.
+    fn detach_children(&mut self, pending: &mut Vec<Detached>) {
+        match self {
+            RExpr::RVar(..)
+            | RExpr::RPatternAlias(..)
+            | RExpr::RCon(..)
+            | RExpr::RCheckedGlobal { .. }
+            | RExpr::RUniv(..)
+            | RExpr::RCell(..)
+            | RExpr::RNumLit(..)
+            | RExpr::RStr(..)
+            | RExpr::RCharLit(..)
+            | RExpr::RByteStr(..)
+            | RExpr::RAttachedProofRef { .. }
+            | RExpr::RRecursiveResult { .. }
+            | RExpr::RSlotLocal { .. } => {}
+            RExpr::RLam(_, inner, _)
+            | RExpr::ROld(inner, _)
+            | RExpr::RBecomes(_, _, inner, _)
+            | RExpr::RProj(inner, _, _)
+            | RExpr::RPosProj(inner, _, _)
+            | RExpr::RTrunc(inner, _) => detach_expr(inner, pending),
+            RExpr::RApp(first, second, _)
+            | RExpr::RBinOp(_, first, second, _)
+            | RExpr::RArrow(first, second, _)
+            | RExpr::RStandardOp {
+                op: _,
+                lhs: first,
+                rhs: second,
+                span: _,
+            } => {
+                detach_expr(first, pending);
+                detach_expr(second, pending);
+            }
+            RExpr::RAsc(expr, ty, _)
+            | RExpr::RPi(_, ty, expr, _)
+            | RExpr::RSigma(_, ty, expr, _) => {
+                detach_expr(expr, pending);
+                detach_type(ty, pending);
+            }
+            RExpr::RLet(_, annotation, value, body, _) => {
+                if let Some(annotation) = annotation {
+                    detach_type(annotation, pending);
+                }
+                detach_expr(value, pending);
+                detach_expr(body, pending);
+            }
+            RExpr::RIf {
+                condition,
+                then_branch,
+                else_branch,
+                span: _,
+            } => {
+                detach_expr(condition, pending);
+                detach_expr(then_branch, pending);
+                detach_expr(else_branch, pending);
+            }
+            RExpr::RPair(children, _)
+            | RExpr::RInfixSpine {
+                operands: children,
+                operators: _,
+                span: _,
+            } => pending.extend(children.drain(..).map(Detached::Expr)),
+            RExpr::RRecord {
+                base,
+                fields,
+                span: _,
+            } => {
+                if let Some(base) = base {
+                    detach_expr(base, pending);
+                }
+                pending.extend(fields.drain(..).map(|(_, value, _)| Detached::Expr(value)));
+            }
+            RExpr::RMatch {
+                scrut,
+                equation: _,
+                arms,
+                span: _,
+            } => {
+                detach_expr(scrut, pending);
+                for arm in arms.drain(..) {
+                    pending.push(Detached::Pattern(arm.pat));
+                    pending.extend(arm.guard.map(Detached::Expr));
+                    pending.push(Detached::Expr(arm.body));
+                }
+            }
+        }
+    }
+}
+
+impl RType {
+    fn is_childless(&self) -> bool {
+        matches!(
+            self,
+            RType::RUniv(..)
+                | RType::RCon(..)
+                | RType::RCheckedGlobal { .. }
+                | RType::RVarTy(..)
+                | RType::RPatternAliasTy(..)
+        )
+    }
+
+    /// Exhaustive for the reason given at [`RExpr::detach_children`].
+    fn detach_children(&mut self, pending: &mut Vec<Detached>) {
+        match self {
+            RType::RUniv(..)
+            | RType::RCon(..)
+            | RType::RCheckedGlobal { .. }
+            | RType::RVarTy(..)
+            | RType::RPatternAliasTy(..) => {}
+            RType::RTrunc(inner, _) => detach_type(inner, pending),
+            RType::RPi(_, first, second, _)
+            | RType::RSigma(_, first, second, _)
+            | RType::RArr(first, second, _)
+            | RType::REffectArr(first, _, second, _)
+            | RType::RApp(first, second, _) => {
+                detach_type(first, pending);
+                detach_type(second, pending);
+            }
+            RType::RRefine(_, carrier, predicate, _) => {
+                detach_type(carrier, pending);
+                detach_expr(predicate, pending);
+            }
+            RType::RProj(base, _, _) => detach_expr(base, pending),
+        }
+    }
+}
+
+impl RPattern {
+    /// Exhaustive for the reason given at [`RExpr::detach_children`].
+    fn detach_children(&mut self, pending: &mut Vec<Detached>) {
+        match &mut self.kind {
+            RPatKind::Wild | RPatKind::Var(..) | RPatKind::Literal(..) => {}
+            RPatKind::As(inner, _, _) => pending.push(Detached::Pattern(inner.take())),
+            RPatKind::Ctor(_, children)
+            | RPatKind::CheckedCtor(_, _, children)
+            | RPatKind::Tuple(children)
+            | RPatKind::Or(children) => {
+                pending.extend(children.drain(..).map(Detached::Pattern));
+            }
+            RPatKind::Record(fields) => {
+                pending.extend(fields.drain(..).map(|field| Detached::Pattern(field.pattern)));
+            }
+        }
+    }
+}
+
+impl Drop for RExpr {
+    fn drop(&mut self) {
+        drop_descendants(|pending| self.detach_children(pending));
+    }
+}
+
+impl Drop for RType {
+    fn drop(&mut self) {
+        drop_descendants(|pending| self.detach_children(pending));
+    }
+}
+
+impl Drop for RPattern {
+    fn drop(&mut self) {
+        drop_descendants(|pending| self.detach_children(pending));
     }
 }
 
@@ -1274,9 +1532,9 @@ pub(crate) fn resolve_decl_in_unit(
 
             let mut single_binders: Vec<(String, RType)> = Vec::new();
             for b in params {
-                let a = resolve_type(&mut scope, &b.ty)?;
-                for name_str in &b.names {
-                    single_binders.push((name_str.clone(), a.clone()));
+                let types = resolve_group_types(&mut scope, b)?;
+                for (name_str, ty) in b.names.iter().zip(types) {
+                    single_binders.push((name_str.clone(), ty));
                     scope.bind_source(name_str, b.span.clone())?;
                 }
             }
@@ -1902,604 +2160,616 @@ fn resolve_prop(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, E
     resolve_expr_ctx(scope, expr, ctx)
 }
 
-#[cold]
-#[inline(never)]
-fn resolve_infix_spine(
-    scope: &mut Scope,
-    operands: &[Expr],
-    operators: &[InfixOperator],
-    span: &Span,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    scope.saw_infix_spine();
-    Ok(RExpr::RInfixSpine {
-        operands: operands
-            .iter()
-            .map(|operand| resolve_expr_ctx(scope, operand, ctx))
-            .collect::<Result<Vec<_>, _>>()?,
-        operators: operators
-            .iter()
-            .map(|operator| match operator {
-                InfixOperator::Builtin(operator, span) => {
-                    RInfixOperator::Builtin(*operator, span.clone())
-                }
-                InfixOperator::User(name, span) => {
-                    RInfixOperator::User(name.clone(), span.clone())
-                }
-            })
-            .collect(),
-        span: span.clone(),
-    })
-}
-
 fn resolve_expr_ctx(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, ElabError> {
-    match expr {
-        Expr::EVar(..) => resolve_expr_ctx_evar(scope, expr, ctx),
-        Expr::ECon(name, span) => Ok(RExpr::RCon(name.clone(), span.clone())),
-        Expr::EUniv(l, span) => Ok(RExpr::RUniv(*l, span.clone())),
-        Expr::EApp(..) => resolve_expr_ctx_eapp(scope, expr, ctx),
-        Expr::ELam(..) => resolve_expr_ctx_elam(scope, expr, ctx),
-        Expr::ELet(..) => resolve_expr_ctx_elet(scope, expr, ctx),
-        Expr::EAsc(..) => resolve_expr_ctx_easc(scope, expr, ctx),
-        Expr::EOld(..) => resolve_expr_ctx_eold(scope, expr, ctx),
-        Expr::EBecomes(..) => resolve_expr_ctx_ebecomes(scope, expr, ctx),
-        Expr::ENumLit(..) => resolve_expr_ctx_enumlit(scope, expr, ctx),
-        Expr::EStr(..) => resolve_expr_ctx_estr(scope, expr, ctx),
-        Expr::ECharLit(..) => resolve_expr_ctx_echarlit(scope, expr, ctx),
-        Expr::EByteStr(..) => resolve_expr_ctx_ebytestr(scope, expr, ctx),
-        Expr::EBinOp(..) => resolve_expr_ctx_ebinop(scope, expr, ctx),
-        Expr::EInfixSpine {
-            operands,
-            operators,
-            span,
-        } => resolve_infix_spine(scope, operands, operators, span, ctx),
-        Expr::EProj(..) => resolve_expr_ctx_eproj(scope, expr, ctx),
-        Expr::EPosProj(..) => resolve_expr_ctx_eposproj(scope, expr, ctx),
-        Expr::EPair(..) => resolve_expr_ctx_epair(scope, expr, ctx),
-        Expr::ERecord { .. } => resolve_expr_ctx_erecord(scope, expr, ctx),
-        Expr::EPi(..) => resolve_expr_ctx_epi(scope, expr, ctx),
-        Expr::ESigma(..) => resolve_expr_ctx_esigma(scope, expr, ctx),
-        Expr::EArrow(..) => resolve_expr_ctx_earrow(scope, expr, ctx),
-        Expr::ETrunc(..) => resolve_expr_ctx_etrunc(scope, expr, ctx),
-        Expr::EAttachedProofRef { .. } => resolve_expr_ctx_eattachedproofref(scope, expr, ctx),
-        Expr::ERecursiveResult { .. } => resolve_expr_ctx_erecursiveresult(scope, expr, ctx),
-        Expr::EIf { .. } => resolve_expr_ctx_eif(scope, expr, ctx),
-        Expr::EMatch { .. } => resolve_expr_ctx_ematch(scope, expr, ctx),
-    }
+    let mut resolution = Resolution::default();
+    resolution.then([Step::Expr(expr, ctx)]);
+    resolution.run(scope)?;
+    Ok(resolution.expr())
 }
 
-#[inline(never)]
-fn resolve_expr_ctx_evar(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, ElabError> {
-    let Expr::EVar(name, span) = expr else {
-        unreachable!("resolve_expr_ctx_evar dispatch")
-    };
-    {
-        if name == "result" && !matches!(ctx, PropCtx::PureViewEnsures | PropCtx::SpaceOpEnsures) {
-            return Err(ElabError::UnboundName {
-                name: name.clone(),
-                span: span.clone(),
-            });
-        }
-        if scope.is_local_dictionary(name) {
-            return Ok(RExpr::RCon(name.clone(), span.clone()));
-        }
-        if let Some(slot) = scope.pattern_alias(name) {
-            Ok(RExpr::RPatternAlias(slot, name.clone(), span.clone()))
-        } else if let Some(i) = scope.index_of(name) {
-            Ok(RExpr::RVar(i, name.clone(), span.clone()))
-        } else if let Some(index) = scope.space_cells.get(name) {
-            Ok(RExpr::RCell(*index, name.clone(), span.clone()))
-        } else {
-            // Local scope miss — fall through to global lookup (same as TVar).
-            // The elaborator's RCon handler resolves the name against globals.
-            Ok(RExpr::RCon(name.clone(), span.clone()))
-        }
-    }
+fn resolve_type(scope: &mut Scope, ty: &Type) -> Result<RType, ElabError> {
+    let mut resolution = Resolution::default();
+    resolution.then([Step::Type(ty)]);
+    resolution.run(scope)?;
+    Ok(resolution.ty())
 }
 
-#[inline(never)]
-fn resolve_expr_ctx_eapp(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, ElabError> {
-    let Expr::EApp(f, a, span) = expr else {
-        unreachable!("resolve_expr_ctx_eapp dispatch")
-    };
-    {
-        let rf = resolve_expr_ctx(scope, f, ctx)?;
-        let ra = resolve_expr_ctx(scope, a, ctx)?;
-        Ok(RExpr::RApp(Box::new(rf), Box::new(ra), span.clone()))
-    }
+/// The type of a binder group, once for each name it binds. Every copy is
+/// resolved where the group stands, before any of its names is in scope, so
+/// the copies are equal. Each is resolved rather than cloned from the first:
+/// a derived clone recurses once per level of the type. A group with no
+/// names still resolves its type once, so its errors are still reported.
+fn resolve_group_types(
+    scope: &mut Scope,
+    binder: &crate::ast::Binder,
+) -> Result<Vec<RType>, ElabError> {
+    (0..binder.names.len().max(1))
+        .map(|_| resolve_type(scope, &binder.ty))
+        .collect()
 }
 
-#[inline(never)]
-fn resolve_expr_ctx_elam(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, ElabError> {
-    let Expr::ELam(names, body, span) = expr else {
-        unreachable!("resolve_expr_ctx_elam dispatch")
-    };
-    {
-        let depth_before = scope.depth();
-        for n in names {
-            scope.bind_source(n, expr.span().clone())?;
-        }
-        let rb = resolve_expr_ctx(scope, body, ctx)?;
-        for _ in names {
-            scope.pop();
-        }
-        assert_eq!(scope.depth(), depth_before);
-        let mut rexpr = rb;
-        for n in names.iter().rev() {
-            let s = rexpr.span().clone();
-            rexpr = RExpr::RLam(n.clone(), Box::new(rexpr), s);
-        }
-        let _ = span;
-        Ok(rexpr)
-    }
+/// One unit of work left to a [`Resolution`].
+enum Step<'a> {
+    Expr(&'a Expr, PropCtx),
+    Type(&'a Type),
+    Bind(&'a str, &'a Span),
+    /// Leave the scope of the last bindings made.
+    Unbind(usize),
+    /// Resolve and bind a let group from its binding `next` on.
+    LetGroup {
+        bindings: &'a [LetBinding],
+        next: usize,
+        seen: HashSet<&'a str>,
+        ctx: PropCtx,
+    },
+    /// Resolve one arm of a match whose equation binder, if any, is given.
+    Arm(&'a MatchArm, Option<(&'a str, &'a Span)>, PropCtx),
+    /// Build a node from its resolved children.
+    BuildExpr(&'a Expr),
+    BuildType(&'a Type),
 }
 
-#[inline(never)]
-fn resolve_expr_ctx_elet(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, ElabError> {
-    let Expr::ELet(bindings, body, _) = expr else {
-        unreachable!("resolve_expr_ctx_elet dispatch")
-    };
-    {
-        let depth_before = scope.depth();
-        let result = (|| {
-            let mut seen = std::collections::HashSet::new();
-            let mut resolved = Vec::with_capacity(bindings.len());
-            for binding in bindings {
-                if !seen.insert(binding.name.as_str()) {
+/// Resolution of one expression or type without native recursion: the steps
+/// still to take, and the results that no parent has taken yet.
+///
+/// Nesting in a source costs heap here, so its depth has no bound. The last
+/// step is taken first. A node's step puts back its children's steps, in
+/// source order, and then the step that builds it, so names are bound and
+/// errors are found in source order.
+#[derive(Default)]
+struct Resolution<'a> {
+    steps: Vec<Step<'a>>,
+    exprs: Vec<RExpr>,
+    types: Vec<RType>,
+    /// The pattern and scope width of each arm of an unfinished match.
+    patterns: Vec<(RPattern, usize)>,
+}
+
+impl<'a> Resolution<'a> {
+    /// Take `steps` next, in the order given.
+    fn then<const N: usize>(&mut self, steps: [Step<'a>; N]) {
+        self.steps.extend(steps.into_iter().rev());
+    }
+
+    /// Resolve `children` next, in order, and then build `parent`.
+    fn then_all(
+        &mut self,
+        parent: &'a Expr,
+        children: impl DoubleEndedIterator<Item = &'a Expr>,
+        ctx: PropCtx,
+    ) {
+        self.steps.push(Step::BuildExpr(parent));
+        self.steps
+            .extend(children.rev().map(|child| Step::Expr(child, ctx)));
+    }
+
+    /// The most recent expression no parent has taken.
+    fn expr(&mut self) -> RExpr {
+        self.exprs.pop().expect("a resolved child expression")
+    }
+
+    fn boxed_expr(&mut self) -> Box<RExpr> {
+        Box::new(self.expr())
+    }
+
+    fn ty(&mut self) -> RType {
+        self.types.pop().expect("a resolved child type")
+    }
+
+    fn boxed_ty(&mut self) -> Box<RType> {
+        Box::new(self.ty())
+    }
+
+    /// Take every step. The scope is left as it was found, also on an error.
+    fn run(&mut self, scope: &mut Scope) -> Result<(), ElabError> {
+        let depth = scope.depth();
+        while let Some(step) = self.steps.pop() {
+            if let Err(error) = self.step(scope, step) {
+                scope.bindings.truncate(depth);
+                return Err(error);
+            }
+        }
+        assert_eq!(scope.depth(), depth);
+        Ok(())
+    }
+
+    fn step(&mut self, scope: &mut Scope, step: Step<'a>) -> Result<(), ElabError> {
+        match step {
+            Step::Expr(expr, ctx) => self.visit_expr(scope, expr, ctx)?,
+            Step::Type(ty) => self.visit_type(scope, ty),
+            Step::Bind(name, span) => scope.bind_source(name, span.clone())?,
+            Step::Unbind(count) => {
+                for _ in 0..count {
+                    scope.pop();
+                }
+            }
+            Step::LetGroup {
+                bindings,
+                next,
+                mut seen,
+                ctx,
+            } => {
+                let Some(binding) = bindings.get(next) else {
+                    return Ok(());
+                };
+                if !seen.insert(&binding.name) {
                     return Err(ElabError::ParseError {
                         msg: format!("duplicate local binding '{}' in let group", binding.name),
                         span: binding.name_span.clone(),
                     });
                 }
-                let resolved_ty = binding
-                    .annotation
-                    .as_ref()
-                    .map(|ty| resolve_type(scope, ty))
-                    .transpose()?;
-                let resolved_value = resolve_expr_ctx(scope, &binding.value, ctx)?;
-                resolved.push((
-                    binding.name.clone(),
-                    resolved_ty,
-                    resolved_value,
-                    binding.span.clone(),
-                ));
-                scope.bind_source(&binding.name, binding.name_span.clone())?;
-            }
-            let mut resolved_body = resolve_expr_ctx(scope, body, ctx)?;
-            for (name, ty, value, binding_span) in resolved.into_iter().rev() {
-                let let_span = Span::new(binding_span.start, resolved_body.span().end);
-                resolved_body =
-                    RExpr::RLet(name, ty, Box::new(value), Box::new(resolved_body), let_span);
-            }
-            Ok(resolved_body)
-        })();
-        while scope.depth() > depth_before {
-            scope.pop();
-        }
-        assert_eq!(scope.depth(), depth_before);
-        result
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_easc(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, ElabError> {
-    let Expr::EAsc(e, ty, span) = expr else {
-        unreachable!("resolve_expr_ctx_easc dispatch")
-    };
-    {
-        let re = resolve_expr_ctx(scope, e, ctx)?;
-        let rt = resolve_type(scope, ty)?;
-        Ok(RExpr::RAsc(Box::new(re), Box::new(rt), span.clone()))
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_eold(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, ElabError> {
-    let Expr::EOld(e, span) = expr else {
-        unreachable!("resolve_expr_ctx_eold dispatch")
-    };
-    {
-        if ctx != PropCtx::SpaceOpEnsures {
-            return Err(ElabError::UnboundName {
-                name: "old".to_string(),
-                span: span.clone(),
-            });
-        }
-        let re = resolve_expr_ctx(scope, e, ctx)?;
-        Ok(RExpr::ROld(Box::new(re), span.clone()))
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_ebecomes(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::EBecomes(cell, value, span) = expr else {
-        unreachable!("resolve_expr_ctx_ebecomes dispatch")
-    };
-    {
-        let Expr::EVar(name, _) = cell.as_ref() else {
-            return Err(ElabError::MutationOutsideSpace {
-                construct: "becomes".to_string(),
-                span: span.clone(),
-            });
-        };
-        let Some(index) = scope.space_cells.get(name).copied() else {
-            return Err(ElabError::MutationOutsideSpace {
-                construct: "becomes".to_string(),
-                span: span.clone(),
-            });
-        };
-        let value = resolve_expr_ctx(scope, value, ctx)?;
-        Ok(RExpr::RBecomes(
-            index,
-            name.clone(),
-            Box::new(value),
-            span.clone(),
-        ))
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_enumlit(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::ENumLit(lit, span) = expr else {
-        unreachable!("resolve_expr_ctx_enumlit dispatch")
-    };
-    let _ = &scope;
-    let _ = &ctx;
-    Ok(RExpr::RNumLit(lit.clone(), span.clone()))
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_estr(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, ElabError> {
-    let Expr::EStr(s, span) = expr else {
-        unreachable!("resolve_expr_ctx_estr dispatch")
-    };
-    let _ = &scope;
-    let _ = &ctx;
-    Ok(RExpr::RStr(s.clone(), span.clone()))
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_echarlit(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::ECharLit(c, span) = expr else {
-        unreachable!("resolve_expr_ctx_echarlit dispatch")
-    };
-    let _ = &scope;
-    let _ = &ctx;
-    Ok(RExpr::RCharLit(*c, span.clone()))
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_ebytestr(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::EByteStr(b, span) = expr else {
-        unreachable!("resolve_expr_ctx_ebytestr dispatch")
-    };
-    let _ = &scope;
-    let _ = &ctx;
-    Ok(RExpr::RByteStr(b.clone(), span.clone()))
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_ebinop(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::EBinOp(op, l, r, span) = expr else {
-        unreachable!("resolve_expr_ctx_ebinop dispatch")
-    };
-    {
-        let rl = resolve_expr_ctx(scope, l, ctx)?;
-        let rr = resolve_expr_ctx(scope, r, ctx)?;
-        Ok(RExpr::RBinOp(*op, Box::new(rl), Box::new(rr), span.clone()))
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_eproj(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::EProj(e, field, span) = expr else {
-        unreachable!("resolve_expr_ctx_eproj dispatch")
-    };
-    {
-        let re = resolve_expr_ctx(scope, e, ctx)?;
-        Ok(RExpr::RProj(Box::new(re), field.clone(), span.clone()))
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_eposproj(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::EPosProj(e, index, span) = expr else {
-        unreachable!("resolve_expr_ctx_eposproj dispatch")
-    };
-    {
-        let re = resolve_expr_ctx(scope, e, ctx)?;
-        Ok(RExpr::RPosProj(Box::new(re), *index, span.clone()))
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_epair(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::EPair(components, span) = expr else {
-        unreachable!("resolve_expr_ctx_epair dispatch")
-    };
-    Ok(RExpr::RPair(
-        components
-            .iter()
-            .map(|component| resolve_expr_ctx(scope, component, ctx))
-            .collect::<Result<Vec<_>, _>>()?,
-        span.clone(),
-    ))
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_erecord(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::ERecord { base, fields, span } = expr else {
-        unreachable!("resolve_expr_ctx_erecord dispatch")
-    };
-    Ok(RExpr::RRecord {
-        base: base
-            .as_ref()
-            .map(|base| resolve_expr_ctx(scope, base, ctx).map(Box::new))
-            .transpose()?,
-        fields: fields
-            .iter()
-            .map(|field| {
-                Ok((
-                    field.name.clone(),
-                    resolve_expr_ctx(scope, &field.value, ctx)?,
-                    field.name_span.clone(),
-                ))
-            })
-            .collect::<Result<Vec<_>, ElabError>>()?,
-        span: span.clone(),
-    })
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_epi(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, ElabError> {
-    let Expr::EPi(x, a, b, span) = expr else {
-        unreachable!("resolve_expr_ctx_epi dispatch")
-    };
-    {
-        let ra = resolve_type(scope, a)?;
-        scope.bind_source(x, expr.span().clone())?;
-        let rb = resolve_expr_ctx(scope, b, ctx)?;
-        scope.pop();
-        Ok(RExpr::RPi(
-            x.clone(),
-            Box::new(ra),
-            Box::new(rb),
-            span.clone(),
-        ))
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_esigma(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::ESigma(x, a, b, span) = expr else {
-        unreachable!("resolve_expr_ctx_esigma dispatch")
-    };
-    {
-        let ra = resolve_type(scope, a)?;
-        scope.bind_source(x, expr.span().clone())?;
-        let rb = resolve_expr_ctx(scope, b, ctx)?;
-        scope.pop();
-        Ok(RExpr::RSigma(
-            x.clone(),
-            Box::new(ra),
-            Box::new(rb),
-            span.clone(),
-        ))
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_earrow(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::EArrow(a, b, span) = expr else {
-        unreachable!("resolve_expr_ctx_earrow dispatch")
-    };
-    {
-        let ra = resolve_expr_ctx(scope, a, ctx)?;
-        let rb = resolve_expr_ctx(scope, b, ctx)?;
-        Ok(RExpr::RArrow(Box::new(ra), Box::new(rb), span.clone()))
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_etrunc(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::ETrunc(e, span) = expr else {
-        unreachable!("resolve_expr_ctx_etrunc dispatch")
-    };
-    {
-        let re = resolve_expr_ctx(scope, e, ctx)?;
-        Ok(RExpr::RTrunc(Box::new(re), span.clone()))
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_eattachedproofref(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::EAttachedProofRef {
-        subject,
-        proof_name,
-        span,
-    } = expr
-    else {
-        unreachable!("resolve_expr_ctx_eattachedproofref dispatch")
-    };
-    let _ = &scope;
-    let _ = &ctx;
-    Ok(RExpr::RAttachedProofRef {
-        subject: subject.clone(),
-        proof_name: proof_name.clone(),
-        span: span.clone(),
-    })
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_erecursiveresult(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::ERecursiveResult {
-        selector,
-        operand,
-        operand_span,
-        span,
-    } = expr
-    else {
-        unreachable!("resolve_expr_ctx_erecursiveresult dispatch")
-    };
-    let _ = &ctx;
-    {
-        let (index, binding_span) =
-            scope
-                .resolve_binding(operand)
-                .ok_or_else(|| ElabError::UnboundName {
-                    name: operand.clone(),
-                    span: operand_span.clone(),
-                })?;
-        Ok(RExpr::RRecursiveResult {
-            selector: *selector,
-            index,
-            name: operand.clone(),
-            binding_span,
-            span: span.clone(),
-        })
-    }
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_eif(scope: &mut Scope, expr: &Expr, ctx: PropCtx) -> Result<RExpr, ElabError> {
-    let Expr::EIf {
-        condition,
-        then_branch,
-        else_branch,
-        span,
-    } = expr
-    else {
-        unreachable!("resolve_expr_ctx_eif dispatch")
-    };
-    Ok(RExpr::RIf {
-        condition: Box::new(resolve_expr_ctx(scope, condition, ctx)?),
-        then_branch: Box::new(resolve_expr_ctx(scope, then_branch, ctx)?),
-        else_branch: Box::new(resolve_expr_ctx(scope, else_branch, ctx)?),
-        span: span.clone(),
-    })
-}
-
-#[inline(never)]
-fn resolve_expr_ctx_ematch(
-    scope: &mut Scope,
-    expr: &Expr,
-    ctx: PropCtx,
-) -> Result<RExpr, ElabError> {
-    let Expr::EMatch {
-        scrut,
-        equation,
-        arms,
-        span,
-    } = expr
-    else {
-        unreachable!("resolve_expr_ctx_ematch dispatch")
-    };
-    {
-        let rscrut = resolve_expr_ctx(scope, scrut, ctx)?;
-        let mut rarms = Vec::new();
-        for arm in arms {
-            let (rpat, bound_names) = resolve_pattern(&arm.pat)?;
-            let depth_before = scope.depth();
-            for binding in &bound_names {
-                if let Some(slot) = binding.alias_slot {
-                    scope.bind_pattern_alias(&binding.name, binding.span.clone(), slot)?;
-                } else if binding.name == "_" {
-                    scope.push_anonymous(binding.span.clone());
-                } else {
-                    scope.bind_source(&binding.name, binding.span.clone())?;
+                self.then([
+                    Step::Expr(&binding.value, ctx),
+                    Step::Bind(&binding.name, &binding.name_span),
+                    Step::LetGroup {
+                        bindings,
+                        next: next + 1,
+                        seen,
+                        ctx,
+                    },
+                ]);
+                if let Some(annotation) = &binding.annotation {
+                    self.then([Step::Type(annotation)]);
                 }
             }
-            if let Some(equation) = equation {
-                scope.bind_source(equation, expr.span().clone())?;
+            Step::Arm(arm, equation, ctx) => self.visit_arm(scope, arm, equation, ctx)?,
+            Step::BuildExpr(expr) => {
+                let built = self.build_expr(scope, expr);
+                self.exprs.push(built);
             }
-            let rguard = arm
-                .guard
-                .as_ref()
-                .map(|guard| resolve_expr_ctx(scope, guard, ctx))
-                .transpose()?;
-            let rbody = resolve_expr_ctx(scope, &arm.body, ctx)?;
-            if equation.is_some() {
-                scope.pop();
+            Step::BuildType(ty) => {
+                let built = self.build_type(ty);
+                self.types.push(built);
             }
-            for _ in &bound_names {
-                scope.pop();
-            }
-            assert_eq!(scope.depth(), depth_before);
-            rarms.push(RMatchArm {
-                pat: rpat,
-                guard: rguard,
-                body: rbody,
-                span: arm.span.clone(),
-                scope_width: bound_names
-                    .iter()
-                    .filter(|binding| binding.alias_slot.is_none())
-                    .count()
-                    + usize::from(equation.is_some()),
-            });
         }
-        Ok(RExpr::RMatch {
-            scrut: Box::new(rscrut),
-            equation: equation.clone(),
-            arms: rarms,
-            span: span.clone(),
-        })
+        Ok(())
     }
+
+    fn visit_expr(
+        &mut self,
+        scope: &mut Scope,
+        expr: &'a Expr,
+        ctx: PropCtx,
+    ) -> Result<(), ElabError> {
+        let build = Step::BuildExpr(expr);
+        match expr {
+            Expr::EVar(name, span) => self.exprs.push(resolve_variable(scope, name, span, ctx)?),
+            Expr::ECon(name, span) => self.exprs.push(RExpr::RCon(name.clone(), span.clone())),
+            Expr::EUniv(level, span) => self.exprs.push(RExpr::RUniv(*level, span.clone())),
+            Expr::ENumLit(lit, span) => self.exprs.push(RExpr::RNumLit(lit.clone(), span.clone())),
+            Expr::EStr(s, span) => self.exprs.push(RExpr::RStr(s.clone(), span.clone())),
+            Expr::ECharLit(c, span) => self.exprs.push(RExpr::RCharLit(*c, span.clone())),
+            Expr::EByteStr(bytes, span) => {
+                self.exprs.push(RExpr::RByteStr(bytes.clone(), span.clone()))
+            }
+            Expr::EAttachedProofRef {
+                subject,
+                proof_name,
+                span,
+            } => self.exprs.push(RExpr::RAttachedProofRef {
+                subject: subject.clone(),
+                proof_name: proof_name.clone(),
+                span: span.clone(),
+            }),
+            Expr::ERecursiveResult {
+                selector,
+                operand,
+                operand_span,
+                span,
+            } => {
+                let (index, binding_span) =
+                    scope
+                        .resolve_binding(operand)
+                        .ok_or_else(|| ElabError::UnboundName {
+                            name: operand.clone(),
+                            span: operand_span.clone(),
+                        })?;
+                self.exprs.push(RExpr::RRecursiveResult {
+                    selector: *selector,
+                    index,
+                    name: operand.clone(),
+                    binding_span,
+                    span: span.clone(),
+                });
+            }
+            Expr::EApp(first, second, _)
+            | Expr::EBinOp(_, first, second, _)
+            | Expr::EArrow(first, second, _) => {
+                self.then([Step::Expr(first, ctx), Step::Expr(second, ctx), build]);
+            }
+            Expr::EProj(inner, _, _) | Expr::EPosProj(inner, _, _) | Expr::ETrunc(inner, _) => {
+                self.then([Step::Expr(inner, ctx), build]);
+            }
+            Expr::EOld(inner, span) => {
+                if ctx != PropCtx::SpaceOpEnsures {
+                    return Err(ElabError::UnboundName {
+                        name: "old".to_string(),
+                        span: span.clone(),
+                    });
+                }
+                self.then([Step::Expr(inner, ctx), build]);
+            }
+            Expr::EBecomes(cell, value, span) => {
+                if written_space_cell(scope, cell).is_none() {
+                    return Err(ElabError::MutationOutsideSpace {
+                        construct: "becomes".to_string(),
+                        span: span.clone(),
+                    });
+                }
+                self.then([Step::Expr(value, ctx), build]);
+            }
+            Expr::ELam(names, body, _) => {
+                for name in names {
+                    scope.bind_source(name, expr.span().clone())?;
+                }
+                self.then([Step::Expr(body, ctx), Step::Unbind(names.len()), build]);
+            }
+            Expr::ELet(bindings, body, _) => self.then([
+                Step::LetGroup {
+                    bindings,
+                    next: 0,
+                    seen: HashSet::new(),
+                    ctx,
+                },
+                Step::Expr(body, ctx),
+                Step::Unbind(bindings.len()),
+                build,
+            ]),
+            Expr::EAsc(inner, ty, _) => {
+                self.then([Step::Expr(inner, ctx), Step::Type(ty), build]);
+            }
+            Expr::EPi(name, domain, codomain, _) | Expr::ESigma(name, domain, codomain, _) => self
+                .then([
+                    Step::Type(domain),
+                    Step::Bind(name, expr.span()),
+                    Step::Expr(codomain, ctx),
+                    Step::Unbind(1),
+                    build,
+                ]),
+            Expr::EIf {
+                condition,
+                then_branch,
+                else_branch,
+                span: _,
+            } => self.then([
+                Step::Expr(condition, ctx),
+                Step::Expr(then_branch, ctx),
+                Step::Expr(else_branch, ctx),
+                build,
+            ]),
+            Expr::EInfixSpine { operands, .. } => {
+                scope.saw_infix_spine();
+                self.then_all(expr, operands.iter(), ctx);
+            }
+            Expr::EPair(components, _) => self.then_all(expr, components.iter(), ctx),
+            Expr::ERecord { base, fields, .. } => {
+                self.then_all(expr, fields.iter().map(|field| &field.value), ctx);
+                if let Some(base) = base {
+                    self.then([Step::Expr(base, ctx)]);
+                }
+            }
+            Expr::EMatch {
+                scrut,
+                equation,
+                arms,
+                span: _,
+            } => {
+                let equation = equation.as_deref().map(|name| (name, expr.span()));
+                self.then([build]);
+                self.steps
+                    .extend(arms.iter().rev().map(|arm| Step::Arm(arm, equation, ctx)));
+                self.then([Step::Expr(scrut, ctx)]);
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_arm(
+        &mut self,
+        scope: &mut Scope,
+        arm: &'a MatchArm,
+        equation: Option<(&'a str, &'a Span)>,
+        ctx: PropCtx,
+    ) -> Result<(), ElabError> {
+        let (pattern, bound_names) = resolve_pattern(&arm.pat)?;
+        let equations = usize::from(equation.is_some());
+        let aliases = bound_names
+            .iter()
+            .filter(|binding| binding.alias_slot.is_some())
+            .count();
+        let bound = bound_names.len() + equations;
+        for binding in bound_names {
+            if let Some(slot) = binding.alias_slot {
+                scope.bind_pattern_alias(&binding.name, binding.span, slot)?;
+            } else if binding.name == "_" {
+                scope.push_anonymous(binding.span);
+            } else {
+                scope.bind_source(&binding.name, binding.span)?;
+            }
+        }
+        if let Some((equation, span)) = equation {
+            scope.bind_source(equation, span.clone())?;
+        }
+        self.patterns.push((pattern, bound - aliases));
+        self.then([Step::Expr(&arm.body, ctx), Step::Unbind(bound)]);
+        if let Some(guard) = &arm.guard {
+            self.then([Step::Expr(guard, ctx)]);
+        }
+        Ok(())
+    }
+
+    /// Build a node whose children are the latest results. They are taken in
+    /// reverse source order. Childless nodes are built by [`Self::visit_expr`].
+    fn build_expr(&mut self, scope: &Scope, expr: &Expr) -> RExpr {
+        match expr {
+            Expr::EVar(..)
+            | Expr::ECon(..)
+            | Expr::EUniv(..)
+            | Expr::ENumLit(..)
+            | Expr::EStr(..)
+            | Expr::ECharLit(..)
+            | Expr::EByteStr(..)
+            | Expr::EAttachedProofRef { .. }
+            | Expr::ERecursiveResult { .. } => unreachable!("a childless node has no build step"),
+            Expr::EApp(_, _, span) => {
+                let argument = self.boxed_expr();
+                RExpr::RApp(self.boxed_expr(), argument, span.clone())
+            }
+            Expr::EBinOp(op, _, _, span) => {
+                let rhs = self.boxed_expr();
+                RExpr::RBinOp(*op, self.boxed_expr(), rhs, span.clone())
+            }
+            Expr::EArrow(_, _, span) => {
+                let codomain = self.boxed_expr();
+                RExpr::RArrow(self.boxed_expr(), codomain, span.clone())
+            }
+            Expr::EProj(_, field, span) => {
+                RExpr::RProj(self.boxed_expr(), field.clone(), span.clone())
+            }
+            Expr::EPosProj(_, index, span) => {
+                RExpr::RPosProj(self.boxed_expr(), *index, span.clone())
+            }
+            Expr::ETrunc(_, span) => RExpr::RTrunc(self.boxed_expr(), span.clone()),
+            Expr::EOld(_, span) => RExpr::ROld(self.boxed_expr(), span.clone()),
+            Expr::EBecomes(cell, _, span) => {
+                let (index, name) =
+                    written_space_cell(scope, cell).expect("the visit found this space cell");
+                RExpr::RBecomes(index, name.to_string(), self.boxed_expr(), span.clone())
+            }
+            Expr::ELam(names, _, _) => names.iter().rev().fold(self.expr(), |body, name| {
+                let span = body.span().clone();
+                RExpr::RLam(name.clone(), Box::new(body), span)
+            }),
+            Expr::ELet(bindings, _, _) => {
+                let mut result = self.expr();
+                for binding in bindings.iter().rev() {
+                    let value = self.boxed_expr();
+                    let annotation = binding.annotation.as_ref().map(|_| self.ty());
+                    let span = Span::new(binding.span.start, result.span().end);
+                    result = RExpr::RLet(
+                        binding.name.clone(),
+                        annotation,
+                        value,
+                        Box::new(result),
+                        span,
+                    );
+                }
+                result
+            }
+            Expr::EAsc(_, _, span) => {
+                RExpr::RAsc(self.boxed_expr(), self.boxed_ty(), span.clone())
+            }
+            Expr::EPi(name, _, _, span) => RExpr::RPi(
+                name.clone(),
+                self.boxed_ty(),
+                self.boxed_expr(),
+                span.clone(),
+            ),
+            Expr::ESigma(name, _, _, span) => RExpr::RSigma(
+                name.clone(),
+                self.boxed_ty(),
+                self.boxed_expr(),
+                span.clone(),
+            ),
+            Expr::EIf { span, .. } => {
+                let else_branch = self.boxed_expr();
+                let then_branch = self.boxed_expr();
+                RExpr::RIf {
+                    condition: self.boxed_expr(),
+                    then_branch,
+                    else_branch,
+                    span: span.clone(),
+                }
+            }
+            Expr::EInfixSpine {
+                operands,
+                operators,
+                span,
+            } => RExpr::RInfixSpine {
+                operands: self.last_exprs(operands.len()),
+                operators: operators
+                    .iter()
+                    .map(|operator| match operator {
+                        InfixOperator::Builtin(operator, span) => {
+                            RInfixOperator::Builtin(*operator, span.clone())
+                        }
+                        InfixOperator::User(name, span) => {
+                            RInfixOperator::User(name.clone(), span.clone())
+                        }
+                    })
+                    .collect(),
+                span: span.clone(),
+            },
+            Expr::EPair(components, span) => {
+                RExpr::RPair(self.last_exprs(components.len()), span.clone())
+            }
+            Expr::ERecord { base, fields, span } => {
+                let values = self.last_exprs(fields.len());
+                RExpr::RRecord {
+                    base: base.as_ref().map(|_| self.boxed_expr()),
+                    fields: fields
+                        .iter()
+                        .zip(values)
+                        .map(|(field, value)| (field.name.clone(), value, field.name_span.clone()))
+                        .collect(),
+                    span: span.clone(),
+                }
+            }
+            Expr::EMatch {
+                scrut: _,
+                equation,
+                arms,
+                span,
+            } => {
+                let mut resolved = Vec::with_capacity(arms.len());
+                for arm in arms.iter().rev() {
+                    let body = self.expr();
+                    let guard = arm.guard.as_ref().map(|_| self.expr());
+                    let (pat, scope_width) = self.patterns.pop().expect("the arm's pattern");
+                    resolved.push(RMatchArm {
+                        pat,
+                        guard,
+                        body,
+                        span: arm.span.clone(),
+                        scope_width,
+                    });
+                }
+                resolved.reverse();
+                RExpr::RMatch {
+                    scrut: self.boxed_expr(),
+                    equation: equation.clone(),
+                    arms: resolved,
+                    span: span.clone(),
+                }
+            }
+        }
+    }
+
+    /// The latest `count` expressions, in source order.
+    fn last_exprs(&mut self, count: usize) -> Vec<RExpr> {
+        self.exprs.split_off(self.exprs.len() - count)
+    }
+
+    fn visit_type(&mut self, scope: &Scope, ty: &'a Type) {
+        let build = Step::BuildType(ty);
+        match ty {
+            Type::TUniv(level, span) => self.types.push(RType::RUniv(*level, span.clone())),
+            Type::TCon(name, span) => self.types.push(RType::RCon(name.clone(), span.clone())),
+            Type::TVar(name, span) => {
+                self.types
+                    .push(if let Some(slot) = scope.pattern_alias(name) {
+                        RType::RPatternAliasTy(slot, name.clone(), span.clone())
+                    } else if let Some(index) = scope.index_of(name) {
+                        RType::RVarTy(index, name.clone(), span.clone())
+                    } else {
+                        RType::RCon(name.clone(), span.clone())
+                    })
+            }
+            Type::TArr(first, second, _)
+            | Type::TEffectArr(first, _, second, _)
+            | Type::TApp(first, second, _) => {
+                self.then([Step::Type(first), Step::Type(second), build]);
+            }
+            Type::TPi(name, domain, codomain, span)
+            | Type::TSigma(name, domain, codomain, span) => self.then([
+                Step::Type(domain),
+                Step::Bind(name, span),
+                Step::Type(codomain),
+                Step::Unbind(1),
+                build,
+            ]),
+            Type::TRefine(name, carrier, predicate, span) => self.then([
+                Step::Type(carrier),
+                Step::Bind(name, span),
+                Step::Expr(predicate, PropCtx::None),
+                Step::Unbind(1),
+                build,
+            ]),
+            Type::TTrunc(inner, _) => self.then([Step::Type(inner), build]),
+            // `d.Query`. The base is an expression -- the projected object is a
+            // value binder -- so it resolves as one, which is what binds `d` to
+            // its de Bruijn index in the SAME scope the telescope's earlier
+            // binders live in. `PropCtx::None` matches the treatment of
+            // `TRefine`'s predicate: a type annotation is not a proposition
+            // context.
+            Type::TProj(base, _, _) => self.then([Step::Expr(base, PropCtx::None), build]),
+        }
+    }
+
+    /// See [`Self::build_expr`].
+    fn build_type(&mut self, ty: &Type) -> RType {
+        match ty {
+            Type::TUniv(..) | Type::TCon(..) | Type::TVar(..) => {
+                unreachable!("a childless type has no build step")
+            }
+            Type::TArr(_, _, span) => {
+                let codomain = self.boxed_ty();
+                RType::RArr(self.boxed_ty(), codomain, span.clone())
+            }
+            Type::TEffectArr(_, row, _, span) => {
+                let codomain = self.boxed_ty();
+                RType::REffectArr(self.boxed_ty(), row.clone(), codomain, span.clone())
+            }
+            Type::TApp(_, _, span) => {
+                let argument = self.boxed_ty();
+                RType::RApp(self.boxed_ty(), argument, span.clone())
+            }
+            Type::TPi(name, _, _, span) => {
+                let codomain = self.boxed_ty();
+                RType::RPi(name.clone(), self.boxed_ty(), codomain, span.clone())
+            }
+            Type::TSigma(name, _, _, span) => {
+                let codomain = self.boxed_ty();
+                RType::RSigma(name.clone(), self.boxed_ty(), codomain, span.clone())
+            }
+            Type::TRefine(name, _, _, span) => RType::RRefine(
+                name.clone(),
+                self.boxed_ty(),
+                self.boxed_expr(),
+                span.clone(),
+            ),
+            Type::TTrunc(_, span) => RType::RTrunc(self.boxed_ty(), span.clone()),
+            Type::TProj(_, field, span) => {
+                RType::RProj(self.boxed_expr(), field.clone(), span.clone())
+            }
+        }
+    }
+}
+
+fn resolve_variable(
+    scope: &Scope,
+    name: &str,
+    span: &Span,
+    ctx: PropCtx,
+) -> Result<RExpr, ElabError> {
+    if name == "result" && !matches!(ctx, PropCtx::PureViewEnsures | PropCtx::SpaceOpEnsures) {
+        return Err(ElabError::UnboundName {
+            name: name.to_string(),
+            span: span.clone(),
+        });
+    }
+    let (name, span) = (name.to_string(), span.clone());
+    Ok(if scope.is_local_dictionary(&name) {
+        RExpr::RCon(name, span)
+    } else if let Some(slot) = scope.pattern_alias(&name) {
+        RExpr::RPatternAlias(slot, name, span)
+    } else if let Some(index) = scope.index_of(&name) {
+        RExpr::RVar(index, name, span)
+    } else if let Some(index) = scope.space_cells.get(&name) {
+        RExpr::RCell(*index, name, span)
+    } else {
+        // Local scope miss — fall through to global lookup (same as TVar).
+        // The elaborator's RCon handler resolves the name against globals.
+        RExpr::RCon(name, span)
+    })
+}
+
+/// The index and name of the space cell that the target of a `becomes` names.
+fn written_space_cell<'e>(scope: &Scope, target: &'e Expr) -> Option<(usize, &'e str)> {
+    let Expr::EVar(name, _) = target else {
+        return None;
+    };
+    Some((*scope.space_cells.get(name)?, name))
 }
 
 #[derive(Clone)]
@@ -2519,227 +2789,293 @@ struct PatternBinding {
 fn resolve_pattern(
     pat: &crate::ast::Pattern,
 ) -> Result<(RPattern, Vec<PatternBinding>), ElabError> {
-    let mut next_slot = 0;
-    let (resolved, bindings) = resolve_pattern_inner(pat, &mut next_slot, false, false)?;
-    for (index, binding) in bindings.iter().enumerate() {
-        for other in bindings.iter().skip(index + 1) {
-            if binding.name != "_"
-                && binding.name == other.name
-                && (binding.is_as_alias || other.is_as_alias)
-            {
-                let alias = if binding.is_as_alias { binding } else { other };
-                return Err(ElabError::ParseError {
-                    msg: format!(
-                        "as-pattern alias '{}' collides with an existing pattern binder",
-                        alias.name
-                    ),
-                    span: alias.span.clone(),
-                });
-            }
-        }
+    let mut resolution = PatternResolution::default();
+    resolution.steps.push(PatternStep::Visit(pat, Backing::Core));
+    while let Some(step) = resolution.steps.pop() {
+        resolution.step(step)?;
     }
+    let bindings = resolution.bindings;
+    if let Some(alias) = colliding_alias(&bindings) {
+        return Err(ElabError::ParseError {
+            msg: format!(
+                "as-pattern alias '{}' collides with an existing pattern binder",
+                alias.name
+            ),
+            span: alias.span.clone(),
+        });
+    }
+    let resolved = resolution.patterns.pop().expect("the resolved pattern");
     Ok((resolved, bindings))
 }
 
-fn resolve_pattern_inner(
-    pat: &crate::ast::Pattern,
-    next_slot: &mut usize,
-    occurrence_backed: bool,
-    anonymous_occurrence_backed: bool,
-) -> Result<(RPattern, Vec<PatternBinding>), ElabError> {
-    match &pat.kind {
-        PatKind::Wild => {
-            let slot = occurrence_backed.then_some(*next_slot);
-            *next_slot += 1;
-            Ok((
-                RPattern {
-                    // Occurrence-backed wildcards inside an or-pattern are
-                    // retained as anonymous occurrence variables until the
-                    // matrix can hide their alternative-specific core binder.
-                    kind: if anonymous_occurrence_backed {
-                        RPatKind::Var(
-                            "_".to_string(),
-                            Some(slot.expect("anonymous occurrence backing allocates a slot")),
-                        )
-                    } else {
-                        RPatKind::Wild
-                    },
-                    span: pat.span.clone(),
-                },
-                vec![PatternBinding {
-                    name: "_".to_string(),
-                    span: pat.span.clone(),
-                    alias_slot: slot,
-                    is_as_alias: false,
-                }],
-            ))
+/// The alias of the first pair of bindings that share a name when at least one
+/// of them is an `as` alias. Pairs are ordered by their first member and then
+/// their second, and a pair of aliases reports its first.
+fn colliding_alias(bindings: &[PatternBinding]) -> Option<&PatternBinding> {
+    // For each name, the nearest later binding and the nearest later alias.
+    let mut later: HashMap<&str, (usize, Option<usize>)> = HashMap::new();
+    let mut first = None;
+    for (index, binding) in bindings.iter().enumerate().rev() {
+        if binding.name == "_" {
+            continue;
         }
-        PatKind::Var(name) => {
-            let slot = occurrence_backed.then_some(*next_slot);
-            *next_slot += 1;
-            Ok((
-                RPattern {
-                    kind: RPatKind::Var(name.clone(), slot),
-                    span: pat.span.clone(),
-                },
-                vec![PatternBinding {
-                    name: name.clone(),
-                    span: pat.span.clone(),
-                    alias_slot: slot,
-                    is_as_alias: false,
-                }],
-            ))
+        let known = later.get(binding.name.as_str()).copied();
+        let alias_after = known.and_then(|(_, alias)| alias);
+        if binding.is_as_alias && known.is_some() {
+            first = Some(index);
+        } else if alias_after.is_some() {
+            first = alias_after;
         }
-        PatKind::Ctor(name, subs) => {
-            let mut rsubs = Vec::new();
-            let mut all_names = Vec::new();
-            for sub in subs {
-                let (rpat, names) = resolve_pattern_inner(
-                    sub,
-                    next_slot,
-                    occurrence_backed,
-                    anonymous_occurrence_backed,
-                )?;
-                rsubs.push(rpat);
-                all_names.extend(names);
+        let nearest_alias = binding.is_as_alias.then_some(index).or(alias_after);
+        later.insert(&binding.name, (index, nearest_alias));
+    }
+    first.map(|index| &bindings[index])
+}
+
+/// What the bindings of a subpattern stand for.
+#[derive(Clone, Copy)]
+enum Backing {
+    /// Core binders.
+    Core,
+    /// Occurrence slots, under a record.
+    Occurrence,
+    /// Occurrence slots under an or-pattern, where a wildcard is retained as
+    /// an anonymous occurrence variable until the matrix can hide its
+    /// alternative-specific core binder.
+    Alternative,
+}
+
+/// One unit of work left to a [`PatternResolution`].
+enum PatternStep<'a> {
+    Visit(&'a crate::ast::Pattern, Backing),
+    /// A punned record field, which binds its own label.
+    Pun(&'a crate::ast::FieldPat),
+    /// Build a constructor, tuple or record from its resolved children.
+    Build(&'a crate::ast::Pattern),
+    BuildAs(&'a crate::ast::Pattern, &'a str, usize),
+    /// Each alternative of an or-pattern counts its own slots from zero.
+    EnterAlternative,
+    LeaveAlternative,
+    BuildOr(&'a crate::ast::Pattern, &'a [crate::ast::Pattern]),
+}
+
+/// An or-pattern whose alternatives are being resolved.
+struct OpenAlternation {
+    /// The first slot the whole or-pattern may use.
+    base_slot: usize,
+    /// How many bindings precede the or-pattern.
+    outer_bindings: usize,
+    alternative_bindings: Vec<Vec<PatternBinding>>,
+}
+
+/// Resolution of one pattern without native recursion, on the plan of
+/// [`Resolution`]. Every subpattern appends its bindings to the one list.
+#[derive(Default)]
+struct PatternResolution<'a> {
+    steps: Vec<PatternStep<'a>>,
+    patterns: Vec<RPattern>,
+    bindings: Vec<PatternBinding>,
+    alternations: Vec<OpenAlternation>,
+    next_slot: usize,
+}
+
+impl<'a> PatternResolution<'a> {
+    fn take_slot(&mut self) -> usize {
+        let slot = self.next_slot;
+        self.next_slot += 1;
+        slot
+    }
+
+    fn step(&mut self, step: PatternStep<'a>) -> Result<(), ElabError> {
+        match step {
+            PatternStep::Visit(pat, backing) => return self.visit(pat, backing),
+            PatternStep::Pun(field) => {
+                let slot = Some(self.take_slot());
+                self.leaf(
+                    RPatKind::Var(field.label.clone(), slot),
+                    &field.label,
+                    &field.label_span,
+                    slot,
+                );
             }
-            Ok((
-                RPattern {
-                    kind: RPatKind::Ctor(name.clone(), rsubs),
+            PatternStep::Build(pat) => self.build(pat),
+            PatternStep::BuildAs(pat, alias, slot) => {
+                let inner = Box::new(self.patterns.pop().expect("the aliased pattern"));
+                self.patterns.push(RPattern {
+                    kind: RPatKind::As(inner, alias.to_string(), slot),
                     span: pat.span.clone(),
-                },
-                all_names,
-            ))
-        }
-        PatKind::Tuple(components) => {
-            let mut resolved_components = Vec::with_capacity(components.len());
-            let mut all_bindings = Vec::new();
-            for component in components {
-                let (resolved, mut bindings) = resolve_pattern_inner(
-                    component,
-                    next_slot,
-                    occurrence_backed,
-                    anonymous_occurrence_backed,
-                )?;
-                resolved_components.push(resolved);
-                all_bindings.append(&mut bindings);
-            }
-            Ok((
-                RPattern {
-                    kind: RPatKind::Tuple(resolved_components),
-                    span: pat.span.clone(),
-                },
-                all_bindings,
-            ))
-        }
-        PatKind::Record(fields) => {
-            let mut resolved_fields = Vec::with_capacity(fields.len());
-            let mut all_bindings = Vec::new();
-            for field in fields {
-                let surface_pattern =
-                    field
-                        .pattern
-                        .clone()
-                        .unwrap_or_else(|| crate::ast::Pattern {
-                            kind: PatKind::Var(field.label.clone()),
-                            span: field.label_span.clone(),
-                        });
-                let (pattern, mut bindings) =
-                    resolve_pattern_inner(&surface_pattern, next_slot, true, false)?;
-                resolved_fields.push(RRecordPatField {
-                    label: field.label.clone(),
-                    pattern,
-                    label_span: field.label_span.clone(),
                 });
-                all_bindings.append(&mut bindings);
             }
-            Ok((
-                RPattern {
-                    kind: RPatKind::Record(resolved_fields),
-                    span: pat.span.clone(),
-                },
-                all_bindings,
-            ))
+            PatternStep::EnterAlternative => self.next_slot = 0,
+            PatternStep::LeaveAlternative => {
+                let open = self.alternations.last_mut().expect("an open or-pattern");
+                let bindings = self.bindings.split_off(open.outer_bindings);
+                check_alternative_binds_once(&bindings)?;
+                open.alternative_bindings.push(bindings);
+            }
+            PatternStep::BuildOr(pat, alternatives) => {
+                let open = self.alternations.pop().expect("an open or-pattern");
+                let resolved = self
+                    .patterns
+                    .split_off(self.patterns.len() - alternatives.len());
+                let (pattern, bindings, next_slot) = merge_or_alternatives(
+                    pat,
+                    alternatives,
+                    resolved,
+                    open.alternative_bindings,
+                    open.base_slot,
+                )?;
+                self.patterns.push(pattern);
+                self.bindings.extend(bindings);
+                self.next_slot = next_slot;
+            }
         }
-        PatKind::As(inner, alias) => {
-            let slot = *next_slot;
-            *next_slot += 1;
-            let (resolved_inner, mut bindings) = resolve_pattern_inner(
-                inner,
-                next_slot,
-                occurrence_backed,
-                anonymous_occurrence_backed,
-            )?;
-            let mut all_bindings = vec![PatternBinding {
-                name: alias.clone(),
-                span: pat.span.clone(),
-                alias_slot: Some(slot),
-                is_as_alias: true,
-            }];
-            all_bindings.append(&mut bindings);
-            Ok((
-                RPattern {
-                    kind: RPatKind::As(Box::new(resolved_inner), alias.clone(), slot),
+        Ok(())
+    }
+
+    /// A pattern without children. It occupies one matched position, so it
+    /// makes one binding, which is anonymous when the pattern names nothing.
+    fn leaf(&mut self, kind: RPatKind, name: &str, span: &Span, slot: Option<usize>) {
+        self.patterns.push(RPattern {
+            kind,
+            span: span.clone(),
+        });
+        self.bindings.push(PatternBinding {
+            name: name.to_string(),
+            span: span.clone(),
+            alias_slot: slot,
+            is_as_alias: false,
+        });
+    }
+
+    fn visit(&mut self, pat: &'a crate::ast::Pattern, backing: Backing) -> Result<(), ElabError> {
+        match &pat.kind {
+            PatKind::Wild | PatKind::Var(_) | PatKind::Literal(_) => {
+                let position = self.take_slot();
+                let slot = match backing {
+                    Backing::Core => None,
+                    Backing::Occurrence | Backing::Alternative => Some(position),
+                };
+                let (kind, name) = match &pat.kind {
+                    PatKind::Var(name) => (RPatKind::Var(name.clone(), slot), name.as_str()),
+                    // Like `_`, a literal binds no name but occupies the
+                    // matched core column. Counting one anonymous position
+                    // keeps outer de Bruijn references aligned with the
+                    // method/literal-test binder.
+                    PatKind::Literal(literal) => (RPatKind::Literal(literal.clone(), slot), "_"),
+                    _ if matches!(backing, Backing::Alternative) => {
+                        (RPatKind::Var("_".to_string(), slot), "_")
+                    }
+                    _ => (RPatKind::Wild, "_"),
+                };
+                self.leaf(kind, name, &pat.span, slot);
+            }
+            PatKind::Ctor(_, children) | PatKind::Tuple(children) => {
+                self.steps.push(PatternStep::Build(pat));
+                self.steps.extend(
+                    children
+                        .iter()
+                        .rev()
+                        .map(|child| PatternStep::Visit(child, backing)),
+                );
+            }
+            PatKind::Record(fields) => {
+                self.steps.push(PatternStep::Build(pat));
+                self.steps
+                    .extend(fields.iter().rev().map(|field| match &field.pattern {
+                        Some(pattern) => PatternStep::Visit(pattern, Backing::Occurrence),
+                        None => PatternStep::Pun(field),
+                    }));
+            }
+            PatKind::As(inner, alias) => {
+                let slot = self.take_slot();
+                self.bindings.push(PatternBinding {
+                    name: alias.clone(),
                     span: pat.span.clone(),
-                },
-                all_bindings,
-            ))
+                    alias_slot: Some(slot),
+                    is_as_alias: true,
+                });
+                self.steps.push(PatternStep::BuildAs(pat, alias, slot));
+                self.steps.push(PatternStep::Visit(inner, backing));
+            }
+            PatKind::Or(alternatives) => {
+                if alternatives.len() < 2 {
+                    return Err(ElabError::Internal(
+                        "resolved or-pattern must contain at least two alternatives".into(),
+                    ));
+                }
+                self.alternations.push(OpenAlternation {
+                    base_slot: self.next_slot,
+                    outer_bindings: self.bindings.len(),
+                    alternative_bindings: Vec::with_capacity(alternatives.len()),
+                });
+                self.steps.push(PatternStep::BuildOr(pat, alternatives));
+                for alternative in alternatives.iter().rev() {
+                    self.steps.extend([
+                        PatternStep::LeaveAlternative,
+                        PatternStep::Visit(alternative, Backing::Alternative),
+                        PatternStep::EnterAlternative,
+                    ]);
+                }
+            }
         }
-        PatKind::Or(alternatives) => resolve_or_pattern(pat, alternatives, next_slot),
-        PatKind::Literal(literal) => {
-            // Like `_`, a literal binds no name but occupies the matched core
-            // column. Counting one anonymous position keeps outer de Bruijn
-            // references aligned with the method/literal-test binder.
-            let slot = occurrence_backed.then_some(*next_slot);
-            *next_slot += 1;
-            Ok((
-                RPattern {
-                    kind: RPatKind::Literal(literal.clone(), slot),
-                    span: pat.span.clone(),
-                },
-                vec![PatternBinding {
-                    name: "_".to_string(),
-                    span: pat.span.clone(),
-                    alias_slot: slot,
-                    is_as_alias: false,
-                }],
-            ))
-        }
+        Ok(())
+    }
+
+    fn build(&mut self, pat: &crate::ast::Pattern) {
+        let count = match &pat.kind {
+            PatKind::Ctor(_, children) | PatKind::Tuple(children) => children.len(),
+            PatKind::Record(fields) => fields.len(),
+            _ => unreachable!("only a constructor, tuple or record has this build step"),
+        };
+        let children = self.patterns.split_off(self.patterns.len() - count);
+        let kind = match &pat.kind {
+            PatKind::Ctor(name, _) => RPatKind::Ctor(name.clone(), children),
+            PatKind::Record(fields) => RPatKind::Record(
+                fields
+                    .iter()
+                    .zip(children)
+                    .map(|(field, pattern)| RRecordPatField {
+                        label: field.label.clone(),
+                        pattern,
+                        label_span: field.label_span.clone(),
+                    })
+                    .collect(),
+            ),
+            _ => RPatKind::Tuple(children),
+        };
+        self.patterns.push(RPattern {
+            kind,
+            span: pat.span.clone(),
+        });
     }
 }
 
-fn resolve_or_pattern(
+fn check_alternative_binds_once(bindings: &[PatternBinding]) -> Result<(), ElabError> {
+    let mut seen = HashSet::new();
+    for binding in bindings.iter().filter(|binding| binding.name != "_") {
+        if !seen.insert(binding.name.as_str()) {
+            return Err(ElabError::ParseError {
+                msg: format!(
+                    "or-pattern alternative binds '{}' more than once",
+                    binding.name
+                ),
+                span: binding.span.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Give the alternatives of an or-pattern one shared slot for each name, from
+/// `base_slot` on. Returns the first slot left unused as well.
+fn merge_or_alternatives(
     pat: &crate::ast::Pattern,
     alternatives: &[crate::ast::Pattern],
-    next_slot: &mut usize,
-) -> Result<(RPattern, Vec<PatternBinding>), ElabError> {
-    if alternatives.len() < 2 {
-        return Err(ElabError::Internal(
-            "resolved or-pattern must contain at least two alternatives".into(),
-        ));
-    }
-
-    let mut resolved = Vec::with_capacity(alternatives.len());
-    let mut alternative_bindings = Vec::with_capacity(alternatives.len());
-    for alternative in alternatives {
-        let mut local_slot = 0;
-        let (pattern, bindings) = resolve_pattern_inner(alternative, &mut local_slot, true, true)?;
-        let mut seen = HashSet::new();
-        for binding in bindings.iter().filter(|binding| binding.name != "_") {
-            if !seen.insert(binding.name.clone()) {
-                return Err(ElabError::ParseError {
-                    msg: format!(
-                        "or-pattern alternative binds '{}' more than once",
-                        binding.name
-                    ),
-                    span: binding.span.clone(),
-                });
-            }
-        }
-        resolved.push(pattern);
-        alternative_bindings.push(bindings);
-    }
-
+    mut resolved: Vec<RPattern>,
+    mut alternative_bindings: Vec<Vec<PatternBinding>>,
+    base_slot: usize,
+) -> Result<(RPattern, Vec<PatternBinding>, usize), ElabError> {
     let canonical = alternative_bindings[0]
         .iter()
         .filter(|binding| binding.name != "_")
@@ -2771,7 +3107,6 @@ fn resolve_or_pattern(
         }
     }
 
-    let base_slot = *next_slot;
     let canonical_slots = canonical_names
         .iter()
         .enumerate()
@@ -2800,7 +3135,6 @@ fn resolve_or_pattern(
         }
         remap_pattern_occurrence_slots(pattern, &remap);
     }
-    *next_slot = fresh_slot;
 
     let mut bindings = canonical
         .into_iter()
@@ -2816,6 +3150,7 @@ fn resolve_or_pattern(
             span: pat.span.clone(),
         },
         bindings,
+        fresh_slot,
     ))
 }
 
@@ -2848,127 +3183,5 @@ fn remap_pattern_occurrence_slots(pattern: &mut RPattern, remap: &HashMap<usize,
     }
 }
 
-fn resolve_type(scope: &mut Scope, ty: &Type) -> Result<RType, ElabError> {
-    match ty {
-        Type::TUniv(l, span) => Ok(RType::RUniv(*l, span.clone())),
-
-        Type::TCon(name, span) => Ok(RType::RCon(name.clone(), span.clone())),
-
-        Type::TVar(name, span) => {
-            if let Some(slot) = scope.pattern_alias(name) {
-                Ok(RType::RPatternAliasTy(slot, name.clone(), span.clone()))
-            } else if let Some(i) = scope.index_of(name) {
-                Ok(RType::RVarTy(i, name.clone(), span.clone()))
-            } else {
-                Ok(RType::RCon(name.clone(), span.clone()))
-            }
-        }
-
-        Type::TArr(a, b, span) => {
-            let ra = resolve_type(scope, a)?;
-            let rb = resolve_type(scope, b)?;
-            Ok(RType::RArr(Box::new(ra), Box::new(rb), span.clone()))
-        }
-        Type::TEffectArr(a, row, b, span) => {
-            let ra = resolve_type(scope, a)?;
-            let rb = resolve_type(scope, b)?;
-            Ok(RType::REffectArr(
-                Box::new(ra),
-                row.clone(),
-                Box::new(rb),
-                span.clone(),
-            ))
-        }
-
-        Type::TPi(x, a, b, span) => resolve_pi_type(scope, x, a, b, span),
-
-        Type::TSigma(x, a, b, span) => resolve_sigma_type(scope, x, a, b, span),
-
-        Type::TRefine(x, a, phi, span) => resolve_refinement_type(scope, x, a, phi, span),
-
-        Type::TApp(f, a, span) => {
-            let rf = resolve_type(scope, f)?;
-            let ra = resolve_type(scope, a)?;
-            Ok(RType::RApp(Box::new(rf), Box::new(ra), span.clone()))
-        }
-
-        Type::TTrunc(a, span) => {
-            let ra = resolve_type(scope, a)?;
-            Ok(RType::RTrunc(Box::new(ra), span.clone()))
-        }
-
-        // `d.Query`. The base is an expression -- the projected object is a
-        // value binder -- so it resolves through the expression resolver, which
-        // is what binds `d` to its de Bruijn index in the SAME scope the
-        // telescope's earlier binders live in. `PropCtx::None` matches the
-        // treatment of `TRefine`'s predicate: a type annotation is not a
-        // proposition context.
-        Type::TProj(base, field, span) => {
-            let rbase = resolve_expr_ctx(scope, base, PropCtx::None)?;
-            Ok(RType::RProj(Box::new(rbase), field.clone(), span.clone()))
-        }
-    }
-}
-
-// Keep the fallible binder introductions out of resolve_type's recursive
-// frame: each extra local there is repeated at every level of a type tower.
-// The stated-stack T row exercises that recursion without widening its stack.
-#[inline(never)]
-fn resolve_pi_type(
-    scope: &mut Scope,
-    x: &str,
-    a: &Type,
-    b: &Type,
-    span: &Span,
-) -> Result<RType, ElabError> {
-    let ra = resolve_type(scope, a)?;
-    scope.bind_source(x, span.clone())?;
-    let rb = resolve_type(scope, b)?;
-    scope.pop();
-    Ok(RType::RPi(
-        x.to_string(),
-        Box::new(ra),
-        Box::new(rb),
-        span.clone(),
-    ))
-}
-
-#[inline(never)]
-fn resolve_sigma_type(
-    scope: &mut Scope,
-    x: &str,
-    a: &Type,
-    b: &Type,
-    span: &Span,
-) -> Result<RType, ElabError> {
-    let ra = resolve_type(scope, a)?;
-    scope.bind_source(x, span.clone())?;
-    let rb = resolve_type(scope, b)?;
-    scope.pop();
-    Ok(RType::RSigma(
-        x.to_string(),
-        Box::new(ra),
-        Box::new(rb),
-        span.clone(),
-    ))
-}
-
-#[inline(never)]
-fn resolve_refinement_type(
-    scope: &mut Scope,
-    x: &str,
-    a: &Type,
-    phi: &Expr,
-    span: &Span,
-) -> Result<RType, ElabError> {
-    let ra = resolve_type(scope, a)?;
-    scope.bind_source(x, span.clone())?;
-    let rphi = resolve_expr_ctx(scope, phi, PropCtx::None)?;
-    scope.pop();
-    Ok(RType::RRefine(
-        x.to_string(),
-        Box::new(ra),
-        Box::new(rphi),
-        span.clone(),
-    ))
-}
+#[cfg(test)]
+mod depth_tests;

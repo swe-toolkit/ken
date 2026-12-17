@@ -190,11 +190,11 @@ fn selector_is_contextual_and_resolves_the_surface_binding_identity() {
     // branch association; the positive and out-of-scope tests below cover it.
     let parsed = parse_expr("let x : Nat = Zero in recursive result for x").unwrap();
     let resolved = resolve_expr_standalone(&parsed).unwrap();
-    let RExpr::RLet(_, _, _, body, _) = resolved else {
+    let RExpr::RLet(_, _, _, body, _) = &resolved else {
         panic!("expected a resolved let expression");
     };
     assert!(matches!(
-        *body,
+        **body,
         RExpr::RRecursiveResult {
             selector: RecursiveResultSelector::RecursiveResult,
             index: 0,
@@ -207,8 +207,8 @@ fn selector_is_contextual_and_resolves_the_surface_binding_identity() {
     let resolved = resolve_expr_standalone(&induction).unwrap();
     assert!(matches!(
         resolved,
-        RExpr::RLet(_, _, _, body, _)
-            if matches!(*body, RExpr::RRecursiveResult {
+        RExpr::RLet(_, _, _, ref body, _)
+            if matches!(**body, RExpr::RRecursiveResult {
                 selector: RecursiveResultSelector::InductionHypothesis,
                 index: 0,
                 ..
