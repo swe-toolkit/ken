@@ -17,6 +17,10 @@
 //! Operand moved: production source, never the test. Baseline is 11 passed / 0
 //! failed; every row below is a genuine build, not a vacuous edit.
 //!
+//! The table is the record of that run. M1's fast path has since gone: every
+//! source takes one infix loop, `continue_infix_expr`, which replaced
+//! `parse_mixed_infix_expr` at M5.
+//!
 //! mutation | production site | tests reddened
 //! ---|---|---
 //! M1 fast-path trigger | `parser.rs` `Parser::new` | 4

@@ -101,7 +101,7 @@ enum AtomPosition {
     Type,
     /// Pattern-application argument position (`can_start_atom_pat`).
     Pattern,
-    /// Expression-application argument position (`parse_app_expr`'s loop).
+    /// Expression-application argument position (`continue_app_expr`).
     Expression,
 }
 
@@ -242,7 +242,7 @@ enum StartExclusion {
     /// hazard -- an admitted token that is NOT a legal infix continuation,
     /// where stopping the loop defers the real error to a worse place. There
     /// cannot be one here: this predicate is `canonical_operator_name(..)
-    /// .is_some()`, and `parse_mixed_infix_expr`'s loop decides whether to
+    /// .is_some()`, and `continue_infix_expr` decides whether to
     /// continue by calling the SAME function (`other => match
     /// canonical_operator_name(&other) { Some(..) => user operator, None =>
     /// break }`). The admitted set and the infix-continuable set are one set
@@ -318,7 +318,7 @@ impl StartExclusion {
             // Governs two positions. The TYPE membership is measured; the
             // EXPRESSION one is NOT -- restricting this to `Type` alone reds
             // nothing in any suite, and I could not construct a fixture that
-            // reaches `parse_app_expr`'s loop with `visits [` ahead of it. It
+            // reaches `continue_app_expr` with `visits [` ahead of it. It
             // stays because the inline break it replaced lived in that loop,
             // so removing it would change behaviour on an input I cannot
             // exhibit. Flagged rather than left to read as reviewed.
@@ -1712,7 +1712,7 @@ mod atom_form_closure {
             };
 
             let expr = parser_at(vec![token.clone()])
-                .parse_atom_expr_base()
+                .parse_atom_expr()
                 .unwrap_or_else(|e| panic!("{token:?} must parse as an expression: {e:?}"));
             let from_expr = match expr {
                 Expr::ENumLit(value, _) => LiteralPat::Numeric(value),
@@ -1792,9 +1792,9 @@ mod atom_start_premise {
     ///
     /// That is said flatly because the softer version contradicted the residual
     /// below it, and a crisp claim beside an accurate paragraph is the one that
-    /// gets read. `canonical_operator_name` remains the authority — production
-    /// derives `contains_user_operator` from it rather than repeating its token
-    /// set — but this module mirrors it rather than deriving from it.
+    /// gets read. `canonical_operator_name` remains the authority — the
+    /// infix loop reads it rather than repeating its token set — but this module
+    /// mirrors it rather than deriving from it.
     ///
     /// **Residual, and it is the floor `StartExclusion::ALL` already sits on
     /// rather than a new one:** the roster below is hand-written, so a variant
@@ -2053,17 +2053,85 @@ mod atom_start_premise {
     }
 }
 
+/// The deepest `(` nesting the expression parser accepts. An implementation
+/// limit, not a language rule: past it the parser refuses with a
+/// [`ElabError::ParseError`]. The value is above every depth that parsed when
+/// `(` still recursed on the native stack (58,140 in a release build on the
+/// CLI's 256 MiB worker), so it refuses nothing that was accepted.
+pub const MAX_EXPR_PAREN_DEPTH: usize = 65_536;
+
+/// Where a run of the expression grammar starts, loosest level first.
+#[derive(Clone, Copy)]
+enum ExprEntry {
+    Expr,
+    Arrow,
+    Infix,
+    App,
+    Atom,
+}
+
+/// What [`Parser::run_expr`] does next.
+enum ExprStep {
+    Enter(ExprEntry),
+    Value(Expr),
+}
+
+/// A level of the expression grammar waiting for one subexpression.
+///
+/// The larger payloads are boxed because a `(` level pushes six frames.
+enum ExprFrame {
+    /// The whole expression, before `becomes` or `:`.
+    Expr,
+    /// The right side of `cell becomes value`.
+    BecomesValue { cell: Box<Expr> },
+    /// The left side of a possible `->`.
+    Arrow,
+    /// The right side of `A -> B`.
+    ArrowCodomain { domain: Box<Expr> },
+    /// The right side of `(x : A) -> B` or `(x : A) × B`.
+    BinderCodomain(Box<BinderPrefix>),
+    /// The first operand of a possible infix run.
+    FirstOperand,
+    /// The operand after the last operator of an infix run.
+    NextOperand(Box<InfixRun>),
+    /// The head of an application.
+    AppHead,
+    /// The next argument of an application.
+    AppArgument { function: Box<Expr> },
+    /// An atom, before its projections.
+    Atom,
+    /// The next component inside `(`; `components` holds those before it.
+    Paren { start: usize, components: Vec<Expr> },
+}
+
+type BinderFormer = fn(String, Box<Type>, Box<Expr>, Span) -> Expr;
+
+/// A parsed `(x : A) ->` or `(x : A) ×`.
+struct BinderPrefix {
+    start: usize,
+    name: String,
+    domain: Box<Type>,
+    former: BinderFormer,
+}
+
+/// An infix run with one operator after each operand so far.
+#[derive(Default)]
+struct InfixRun {
+    operands: Vec<Expr>,
+    operators: Vec<InfixOperator>,
+}
+
 pub struct Parser {
     tokens: Vec<(Token, Span)>,
     pos: usize,
     /// The original source — retained so a `temporal{}` block can carry its
     /// verbatim formula text (human-visible, not erased, `72 §4`).
     src: String,
-    /// True only for a source that lexically contains a user operator. A
-    /// source without one takes the exact merge-base arithmetic parser.
-    contains_user_operator: bool,
-    /// Set while parsing a declaration-dependent user-operator spine. Pure
-    /// fixed arithmetic stays on the merge-base `EBinOp` path.
+    /// Expression `(` levels open at the cursor, across nested
+    /// [`Parser::run_expr`] calls. Bounded by [`MAX_EXPR_PAREN_DEPTH`].
+    paren_depth: usize,
+    /// Set while parsing a declaration-dependent user-operator spine. A run
+    /// of built-in operators alone becomes `EBinOp` at once.
     contains_infix_spine: bool,
     /// How many truncation bodies enclose the cursor.
     ///
@@ -2106,14 +2174,11 @@ pub struct Parser {
 
 impl Parser {
     pub fn new(tokens: Vec<(Token, Span)>, src: String) -> Self {
-        let contains_user_operator = tokens
-            .iter()
-            .any(|(token, _)| canonical_operator_name(token).is_some());
         Self {
             tokens,
             pos: 0,
             src,
-            contains_user_operator,
+            paren_depth: 0,
             contains_infix_spine: false,
             truncation_depth: 0,
         }
@@ -4372,50 +4437,183 @@ impl Parser {
     }
 
     pub fn parse_expr(&mut self) -> Result<Expr, ElabError> {
-        let lhs = self.parse_arrow_expr()?;
+        self.run_expr(ExprEntry::Expr)
+    }
+
+    /// Function types and dependent Σ in expression position, without the
+    /// enclosing `becomes` or ascription. See [`Self::enter_arrow_expr`].
+    fn parse_arrow_expr(&mut self) -> Result<Expr, ElabError> {
+        self.run_expr(ExprEntry::Arrow)
+    }
+
+    /// One infix run, without a following arrow.
+    fn parse_infix_expr(&mut self) -> Result<Expr, ElabError> {
+        self.run_expr(ExprEntry::Infix)
+    }
+
+    /// One application, or a leading `\\`, `let`, `match` or `if`.
+    fn parse_app_expr(&mut self) -> Result<Expr, ElabError> {
+        self.run_expr(ExprEntry::App)
+    }
+
+    /// One atom with its postfix projections.
+    fn parse_atom_expr(&mut self) -> Result<Expr, ElabError> {
+        self.run_expr(ExprEntry::Atom)
+    }
+
+    /// Run the expression grammar from `entry` to its value.
+    ///
+    /// The levels of the expression chain live on `frames`, not on the native
+    /// stack, so `(` nesting costs heap. The forms with their own production
+    /// (record, `match`, `let`, `if`, lambda, `old`, truncation, types and
+    /// patterns) still call back into a parse function, and each such level
+    /// costs native stack.
+    fn run_expr(&mut self, entry: ExprEntry) -> Result<Expr, ElabError> {
+        let mut frames = Vec::new();
+        let mut step = ExprStep::Enter(entry);
+        loop {
+            step = match step {
+                ExprStep::Enter(entry) => self.enter_expr(entry, &mut frames)?,
+                ExprStep::Value(value) => match frames.pop() {
+                    Some(frame) => self.resume_expr(frame, value, &mut frames)?,
+                    None => return Ok(value),
+                },
+            };
+        }
+    }
+
+    /// Begin one level: leave the frame that will receive its first
+    /// subexpression, and name the next thing to parse.
+    fn enter_expr(
+        &mut self,
+        entry: ExprEntry,
+        frames: &mut Vec<ExprFrame>,
+    ) -> Result<ExprStep, ElabError> {
+        match entry {
+            ExprEntry::Expr => {
+                frames.push(ExprFrame::Expr);
+                Ok(ExprStep::Enter(ExprEntry::Arrow))
+            }
+            ExprEntry::Arrow => self.enter_arrow_expr(frames),
+            ExprEntry::Infix => {
+                frames.push(ExprFrame::FirstOperand);
+                Ok(ExprStep::Enter(ExprEntry::App))
+            }
+            ExprEntry::App => self.enter_app_expr(frames),
+            ExprEntry::Atom => {
+                frames.push(ExprFrame::Atom);
+                self.parse_atom_expr_base(frames)
+            }
+        }
+    }
+
+    /// Give a finished subexpression to the level that was waiting for it.
+    fn resume_expr(
+        &mut self,
+        frame: ExprFrame,
+        value: Expr,
+        frames: &mut Vec<ExprFrame>,
+    ) -> Result<ExprStep, ElabError> {
+        match frame {
+            ExprFrame::Expr => self.finish_expr(value, frames),
+            ExprFrame::BecomesValue { cell } => {
+                let span = Span::merge(cell.span(), value.span());
+                Ok(ExprStep::Value(Expr::EBecomes(cell, Box::new(value), span)))
+            }
+            ExprFrame::Arrow => {
+                if !matches!(self.peek(), Token::Arrow) {
+                    return Ok(ExprStep::Value(value));
+                }
+                self.advance();
+                frames.push(ExprFrame::ArrowCodomain {
+                    domain: Box::new(value),
+                });
+                Ok(ExprStep::Enter(ExprEntry::Arrow)) // right-assoc
+            }
+            ExprFrame::ArrowCodomain { domain } => {
+                let span = Span::merge(domain.span(), value.span());
+                Ok(ExprStep::Value(Expr::EArrow(domain, Box::new(value), span)))
+            }
+            ExprFrame::BinderCodomain(binder) => {
+                let BinderPrefix {
+                    start,
+                    name,
+                    domain,
+                    former,
+                } = *binder;
+                let span = Span::new(start, value.span().end);
+                Ok(ExprStep::Value(former(name, domain, Box::new(value), span)))
+            }
+            ExprFrame::FirstOperand => self.continue_infix_expr(None, value, frames),
+            ExprFrame::NextOperand(run) => self.continue_infix_expr(Some(run), value, frames),
+            ExprFrame::AppHead => self.continue_app_expr(value, frames),
+            ExprFrame::AppArgument { function } => {
+                let span = Span::merge(function.span(), value.span());
+                let applied = Expr::EApp(function, Box::new(value), span);
+                self.continue_app_expr(applied, frames)
+            }
+            ExprFrame::Atom => self.finish_atom_projections(value).map(ExprStep::Value),
+            ExprFrame::Paren { start, components } => {
+                self.continue_paren_expr(start, components, value, frames)
+            }
+        }
+    }
+
+    /// `becomes` and ascription, the two loosest forms.
+    fn finish_expr(
+        &mut self,
+        lhs: Expr,
+        frames: &mut Vec<ExprFrame>,
+    ) -> Result<ExprStep, ElabError> {
         if matches!(self.peek(), Token::KwBecomes) {
             self.advance();
-            let rhs = self.parse_arrow_expr()?;
-            let span = Span::merge(lhs.span(), rhs.span());
-            return Ok(Expr::EBecomes(Box::new(lhs), Box::new(rhs), span));
+            frames.push(ExprFrame::BecomesValue {
+                cell: Box::new(lhs),
+            });
+            return Ok(ExprStep::Enter(ExprEntry::Arrow));
         }
         if matches!(self.peek(), Token::Colon) {
-            let colon_span = self.peek_span().clone();
             self.advance();
             let ty = self.parse_type()?;
             let span = Span::merge(lhs.span(), ty.span());
-            let _ = colon_span;
-            return Ok(Expr::EAsc(Box::new(lhs), Box::new(ty), span));
+            return Ok(ExprStep::Value(Expr::EAsc(
+                Box::new(lhs),
+                Box::new(ty),
+                span,
+            )));
         }
-        Ok(lhs)
+        Ok(ExprStep::Value(lhs))
     }
 
-    /// `parse_arrow_expr` — expression-position function types and dependent
-    /// Σ (`32 §3`). A dependent `(x:A) -> B` or `(x:A) × B` uses the same
-    /// speculative binder parse; the standalone `A -> B` remains unchanged.
-    /// Both binder forms associate right, tighter than ascription. Without
-    /// a following `->`/`×`, `(ident : type)` stays an ordinary ascription:
-    /// rewind and reparse it on the existing expression path.
-    fn parse_arrow_expr(&mut self) -> Result<Expr, ElabError> {
+    /// Expression-position function types and dependent Σ (`32 §3`). A
+    /// dependent `(x:A) -> B` or `(x:A) × B` uses the same speculative binder
+    /// parse; the standalone `A -> B` remains unchanged. Both binder forms
+    /// associate right, tighter than ascription. Without a following
+    /// `->`/`×`, `(ident : type)` stays an ordinary ascription: rewind and
+    /// reparse it on the existing expression path.
+    fn enter_arrow_expr(&mut self, frames: &mut Vec<ExprFrame>) -> Result<ExprStep, ElabError> {
         if matches!(self.peek(), Token::LParen) && self.is_dep_pi_ahead() {
             let save = self.pos;
             let start = self.peek_span().start;
             self.advance(); // '('
-            let (x, _) = self.expect_ident()?;
+            let (name, _) = self.expect_ident()?;
             self.expect(&Token::Colon)?;
-            let a = self.parse_type()?;
-            if matches!(self.peek(), Token::RParen)
-                && matches!(self.lookahead(1), Token::Arrow | Token::Times)
-            {
+            let domain = Box::new(self.parse_type()?);
+            let former = match (self.peek(), self.lookahead(1)) {
+                (Token::RParen, Token::Arrow) => Some(Expr::EPi as BinderFormer),
+                (Token::RParen, Token::Times) => Some(Expr::ESigma as BinderFormer),
+                _ => None,
+            };
+            if let Some(former) = former {
                 self.advance(); // ')'
-                let separator = self.advance().0; // '->' or '×'
-                let b = self.parse_arrow_expr()?; // right-assoc
-                let span = Span::new(start, b.span().end);
-                return Ok(match separator {
-                    Token::Arrow => Expr::EPi(x, Box::new(a), Box::new(b), span),
-                    Token::Times => Expr::ESigma(x, Box::new(a), Box::new(b), span),
-                    _ => unreachable!("separator checked above"),
-                });
+                self.advance(); // '->' or '×'
+                frames.push(ExprFrame::BinderCodomain(Box::new(BinderPrefix {
+                    start,
+                    name,
+                    domain,
+                    former,
+                })));
+                return Ok(ExprStep::Enter(ExprEntry::Arrow)); // right-assoc
             }
             // Not a dependent arrow or pair — this was
             // a plain parenthesized ascription/expr; rewind and re-parse
@@ -4423,180 +4621,137 @@ impl Parser {
             // changed above).
             self.pos = save;
         }
-        let lhs = self.parse_infix_expr()?;
-        if matches!(self.peek(), Token::Arrow) {
-            self.advance();
-            let rhs = self.parse_arrow_expr()?; // right-assoc
-            let span = Span::merge(lhs.span(), rhs.span());
-            return Ok(Expr::EArrow(Box::new(lhs), Box::new(rhs), span));
-        }
-        Ok(lhs)
+        frames.push(ExprFrame::Arrow);
+        Ok(ExprStep::Enter(ExprEntry::Infix))
     }
 
-    /// Select the fixed-arithmetic parser for a source with
-    /// no user operator. Sources that can contain a declared operator retain
-    /// a neutral mixed run until canonical identities and fixities are known.
-    #[inline(always)]
-    fn parse_infix_expr(&mut self) -> Result<Expr, ElabError> {
-        if self.contains_user_operator {
-            self.parse_mixed_infix_expr()
-        } else {
-            self.parse_fixed_infix_expr()
-        }
-    }
-
-    /// Merge-base `==` level for sources with no user-defined operators.
-    fn parse_fixed_infix_expr(&mut self) -> Result<Expr, ElabError> {
-        let mut lhs = self.parse_fixed_additive_expr()?;
-        while matches!(self.peek(), Token::EqEq) {
-            self.advance();
-            let rhs = self.parse_fixed_additive_expr()?;
-            let span = Span::merge(lhs.span(), rhs.span());
-            lhs = Expr::EBinOp(BinOp::EqEq, Box::new(lhs), Box::new(rhs), span);
-        }
-        Ok(lhs)
-    }
-
-    /// Merge-base `+`/`+%`/`-` level for sources with no user operators.
-    fn parse_fixed_additive_expr(&mut self) -> Result<Expr, ElabError> {
-        let mut lhs = self.parse_fixed_multiplicative_expr()?;
-        loop {
-            let operator = match self.peek() {
-                Token::Plus => BinOp::Add,
-                Token::PlusPercent => BinOp::WrappingAdd,
-                Token::Minus => BinOp::Sub,
-                _ => break,
-            };
-            self.advance();
-            let rhs = self.parse_fixed_multiplicative_expr()?;
-            let span = Span::merge(lhs.span(), rhs.span());
-            lhs = Expr::EBinOp(operator, Box::new(lhs), Box::new(rhs), span);
-        }
-        Ok(lhs)
-    }
-
-    /// Fixed `*`/`/`/`%` level for sources with no user-defined operators.
-    fn parse_fixed_multiplicative_expr(&mut self) -> Result<Expr, ElabError> {
-        let mut lhs = self.parse_app_expr()?;
-        loop {
-            let operator = match self.peek() {
-                Token::Star => BinOp::Mul,
-                Token::Slash => BinOp::Div,
-                Token::Percent => BinOp::Mod,
-                _ => break,
-            };
-            self.advance();
-            let rhs = self.parse_app_expr()?;
-            let span = Span::merge(lhs.span(), rhs.span());
-            lhs = Expr::EBinOp(operator, Box::new(lhs), Box::new(rhs), span);
-        }
-        Ok(lhs)
-    }
-
+    /// Add one operand to an infix run, then take the next operator or finish.
+    ///
     /// A run containing a user operator stays neutral so its declared level
-    /// can compare with fixed arithmetic after resolution. A pure fixed run
-    /// within such a source still returns directly to `EBinOp`.
-    fn parse_mixed_infix_expr(&mut self) -> Result<Expr, ElabError> {
-        let first = self.parse_app_expr()?;
-        let mut operands = vec![first];
-        let mut operators = Vec::new();
-        loop {
-            let operator = match self.peek().clone() {
-                Token::EqEq => InfixOperator::Builtin(BinOp::EqEq, self.peek_span().clone()),
-                Token::Plus => InfixOperator::Builtin(BinOp::Add, self.peek_span().clone()),
-                Token::PlusPercent => {
-                    InfixOperator::Builtin(BinOp::WrappingAdd, self.peek_span().clone())
-                }
-                Token::Minus => InfixOperator::Builtin(BinOp::Sub, self.peek_span().clone()),
-                Token::Star => InfixOperator::Builtin(BinOp::Mul, self.peek_span().clone()),
-                Token::Slash => InfixOperator::Builtin(BinOp::Div, self.peek_span().clone()),
-                Token::Percent => InfixOperator::Builtin(BinOp::Mod, self.peek_span().clone()),
-                other => match canonical_operator_name(&other) {
-                    Some(name) => InfixOperator::User(name.to_owned(), self.peek_span().clone()),
-                    None => break,
-                },
-            };
+    /// can compare with fixed arithmetic after resolution. A run of built-in
+    /// operators associates here and returns `EBinOp` directly.
+    fn continue_infix_expr(
+        &mut self,
+        run: Option<Box<InfixRun>>,
+        operand: Expr,
+        frames: &mut Vec<ExprFrame>,
+    ) -> Result<ExprStep, ElabError> {
+        let operator = match self.peek() {
+            Token::EqEq => Some(InfixOperator::Builtin(
+                BinOp::EqEq,
+                self.peek_span().clone(),
+            )),
+            Token::Plus => Some(InfixOperator::Builtin(BinOp::Add, self.peek_span().clone())),
+            Token::PlusPercent => Some(InfixOperator::Builtin(
+                BinOp::WrappingAdd,
+                self.peek_span().clone(),
+            )),
+            Token::Minus => Some(InfixOperator::Builtin(BinOp::Sub, self.peek_span().clone())),
+            Token::Star => Some(InfixOperator::Builtin(BinOp::Mul, self.peek_span().clone())),
+            Token::Slash => Some(InfixOperator::Builtin(BinOp::Div, self.peek_span().clone())),
+            Token::Percent => Some(InfixOperator::Builtin(BinOp::Mod, self.peek_span().clone())),
+            other => canonical_operator_name(other)
+                .map(|name| InfixOperator::User(name.to_owned(), self.peek_span().clone())),
+        };
+        if let Some(operator) = operator {
             self.advance();
-            operators.push(operator);
-            operands.push(self.parse_app_expr()?);
+            let mut run = run.unwrap_or_default();
+            run.operands.push(operand);
+            run.operators.push(operator);
+            frames.push(ExprFrame::NextOperand(run));
+            return Ok(ExprStep::Enter(ExprEntry::App));
         }
-        if operators.is_empty() {
-            return Ok(operands.pop().expect("an infix run has its first operand"));
-        }
+        let Some(run) = run else {
+            return Ok(ExprStep::Value(operand));
+        };
+        let InfixRun {
+            mut operands,
+            operators,
+        } = *run;
+        operands.push(operand);
         if operators
             .iter()
             .all(|operator| matches!(operator, InfixOperator::Builtin(_, _)))
         {
-            return Ok(associate_surface_spine(operands, operators));
+            return Ok(ExprStep::Value(associate_surface_spine(
+                operands, operators,
+            )));
         }
         self.contains_infix_spine = true;
         let span = Span::merge(
             operands.first().expect("nonempty operands").span(),
             operands.last().expect("nonempty operands").span(),
         );
-        Ok(Expr::EInfixSpine {
+        Ok(ExprStep::Value(Expr::EInfixSpine {
             operands,
             operators,
             span,
-        })
+        }))
     }
 
-    fn parse_app_expr(&mut self) -> Result<Expr, ElabError> {
-        match self.peek().clone() {
-            Token::Lambda => self.parse_lambda(),
-            Token::KwLet => self.parse_let_expr(),
-            Token::KwMatch => self.parse_match_expr(),
-            Token::KwIf => self.parse_if_expr(),
+    fn enter_app_expr(&mut self, frames: &mut Vec<ExprFrame>) -> Result<ExprStep, ElabError> {
+        match self.peek() {
+            Token::Lambda => self.parse_lambda().map(ExprStep::Value),
+            Token::KwLet => self.parse_let_expr().map(ExprStep::Value),
+            Token::KwMatch => self.parse_match_expr().map(ExprStep::Value),
+            Token::KwIf => self.parse_if_expr().map(ExprStep::Value),
             _ => {
-                let mut f = self.parse_atom_expr()?;
-                loop {
-                    // Both of the inline breaks that used to sit here are
-                    // negative start conditions, identical in shape to the
-                    // type side's: `eqn :` modifies the enclosing `match`, and
-                    // `visits [` is an effect-row annotation. They are now
-                    // stated once, in the classification, rather than twice in
-                    // two loops that could drift apart.
-                    // AC-3: the exclusion layer decides SPEAK-or-YIELD, in
-                    // ONE place.
-                    //
-                    // **This guard used to `break` on ANY exclusion, and that
-                    // is why it had to move.** `32 §3` says an ungrouped
-                    // leading form must reject AT its leading token, and a
-                    // bare `break` cannot: a continuation predicate can only
-                    // stop, and the leftover token is then reported as a stray
-                    // by whatever production runs next, at the same
-                    // coordinate. So `if` needed an affirmative raise -- which
-                    // it had, as a hand-written `matches!(peek(), KwIf)` below
-                    // this guard, carrying its own message.
-                    //
-                    // Moving that message into the classification made the
-                    // hand-written case unreachable: `IfExpression` is an
-                    // exclusion, so THIS guard matched it and broke first. A
-                    // layer in front of the law must not pre-empt the law's own
-                    // refusals -- it derives from them, it does not speak for
-                    // them. Measured: the contract test went red naming the
-                    // DECLARATION PARSER as the producer, which is exactly the
-                    // defect `lang_application_atom_if_rejection.rs` exists to
-                    // catch.
-                    if let Some(exclusion) = self.atom_start_exclusion(AtomPosition::Expression) {
-                        if let Some(diagnostic) = exclusion.argument_diagnostic() {
-                            return Err(ElabError::ParseError {
-                                msg: diagnostic,
-                                span: self.peek_span().clone(),
-                            });
-                        }
-                        break;
-                    }
-                    if !self.can_start_atom_expr() {
-                        break;
-                    }
-                    let arg = self.parse_atom_expr()?;
-                    let span = Span::merge(f.span(), arg.span());
-                    f = Expr::EApp(Box::new(f), Box::new(arg), span);
-                }
-                Ok(f)
+                frames.push(ExprFrame::AppHead);
+                Ok(ExprStep::Enter(ExprEntry::Atom))
             }
         }
+    }
+
+    /// The application loop: take one more argument, or finish with `f`.
+    fn continue_app_expr(
+        &mut self,
+        f: Expr,
+        frames: &mut Vec<ExprFrame>,
+    ) -> Result<ExprStep, ElabError> {
+        // Both of the inline breaks that used to sit here are
+        // negative start conditions, identical in shape to the
+        // type side's: `eqn :` modifies the enclosing `match`, and
+        // `visits [` is an effect-row annotation. They are now
+        // stated once, in the classification, rather than twice in
+        // two loops that could drift apart.
+        // AC-3: the exclusion layer decides SPEAK-or-YIELD, in
+        // ONE place.
+        //
+        // **This guard used to `break` on ANY exclusion, and that
+        // is why it had to move.** `32 §3` says an ungrouped
+        // leading form must reject AT its leading token, and a
+        // bare `break` cannot: a continuation predicate can only
+        // stop, and the leftover token is then reported as a stray
+        // by whatever production runs next, at the same
+        // coordinate. So `if` needed an affirmative raise -- which
+        // it had, as a hand-written `matches!(peek(), KwIf)` below
+        // this guard, carrying its own message.
+        //
+        // Moving that message into the classification made the
+        // hand-written case unreachable: `IfExpression` is an
+        // exclusion, so THIS guard matched it and broke first. A
+        // layer in front of the law must not pre-empt the law's own
+        // refusals -- it derives from them, it does not speak for
+        // them. Measured: the contract test went red naming the
+        // DECLARATION PARSER as the producer, which is exactly the
+        // defect `lang_application_atom_if_rejection.rs` exists to
+        // catch.
+        if let Some(exclusion) = self.atom_start_exclusion(AtomPosition::Expression) {
+            if let Some(diagnostic) = exclusion.argument_diagnostic() {
+                return Err(ElabError::ParseError {
+                    msg: diagnostic,
+                    span: self.peek_span().clone(),
+                });
+            }
+            return Ok(ExprStep::Value(f));
+        }
+        if !self.can_start_atom_expr() {
+            return Ok(ExprStep::Value(f));
+        }
+        frames.push(ExprFrame::AppArgument {
+            function: Box::new(f),
+        });
+        Ok(ExprStep::Enter(ExprEntry::Atom))
     }
 
     /// Does this `{` open a `match`'s arm block rather than a record literal?
@@ -5172,8 +5327,8 @@ impl Parser {
     /// inside the `ConId` arm below), so this loop finds nothing left to
     /// consume there — it only fires for atoms that didn't already eat
     /// their own dots (`d.leq`, `(sort xs).leq`, etc).
-    fn parse_atom_expr(&mut self) -> Result<Expr, ElabError> {
-        let mut e = self.parse_atom_expr_base()?;
+    /// The postfix projections after an atom.
+    fn finish_atom_projections(&mut self, mut e: Expr) -> Result<Expr, ElabError> {
         // The admitted set is `projection_field_token`'s `Ident` and
         // `Positional`; `ConId` is NOT admitted here, and the reason is stated
         // once, at that enum, rather than inferred from this guard.
@@ -5261,8 +5416,9 @@ impl Parser {
         })
     }
 
-    fn parse_atom_expr_base(&mut self) -> Result<Expr, ElabError> {
-        let start = self.peek_span().start;
+    /// One atom without its projections. A parenthesized form pushes a frame
+    /// and continues in the machine; every other form finishes here.
+    fn parse_atom_expr_base(&mut self, frames: &mut Vec<ExprFrame>) -> Result<ExprStep, ElabError> {
         // AC-1: the ONLY way into an arm below, over BOTH kinds of atom form.
         // Three of the fourteen are recognized by a four-token lookahead and by
         // no token at all -- a `Token`-keyed dispatch cannot express them, and
@@ -5278,6 +5434,15 @@ impl Parser {
                 span: self.peek_span().clone(),
             });
         };
+        if form == ExprAtomForm::Paren {
+            return self.enter_paren_expr(frames);
+        }
+        self.parse_leaf_atom_expr(form).map(ExprStep::Value)
+    }
+
+    /// Every atom form except the parenthesized one.
+    fn parse_leaf_atom_expr(&mut self, form: ExprAtomForm) -> Result<Expr, ElabError> {
+        let start = self.peek_span().start;
         match form {
             ExprAtomForm::Record => self.parse_record_expr(),
             ExprAtomForm::If => self.parse_if_expr(),
@@ -5323,7 +5488,7 @@ impl Parser {
                 // and it is the wrong error: a span is a coordinate, and the
                 // requirement is about authorship.
                 //
-                // The infix path (`parse_mixed_infix_expr`) is untouched: it
+                // The infix path (`continue_infix_expr`) is untouched: it
                 // consumes its operator directly and never routes one through
                 // this arm, because `can_start_atom_expr` does not admit an
                 // operator token, so an operator is only ever seen here when an
@@ -5453,144 +5618,7 @@ impl Parser {
                     span: Span::new(start, end),
                 })
             }
-            ExprAtomForm::Paren => {
-                self.advance();
-                // DO NOT DELETE THIS AS REDUNDANT WITH THE `operator_name`
-                // ARM BELOW. It is not a convenience: that arm now REJECTS an
-                // operator with no following atom, so without this production
-                // `(<+>)` -- which `32 Section 3` preserves -- would reject
-                // too. This is what keeps the guard from eating the grouped
-                // form.
-                //
-                // `( operator_name )` is the sanctioned way to use an operator
-                // as a value. It is recognised
-                // HERE, as its own production, rather than by peeking `RParen`
-                // from inside the operator arm below: the parens must ENCLOSE
-                // the operator, and a peek cannot tell `(<+>)` from the `<+>`
-                // in `(a, <+>)`, which is ungrouped and must still reject.
-                //
-                // The span deliberately covers both parens, which is what the
-                // re-span at the end of this arm would have produced. Grouped
-                // and bare therefore yield the SAME node and the discriminator
-                // is the source byte AT `span.start` -- not the node type, and
-                // not the start offset.
-                if canonical_operator_name(self.peek()).is_some()
-                    && matches!(self.lookahead(1), Token::RParen)
-                {
-                    let name = canonical_operator_name(self.peek())
-                        .expect("guarded by the condition above")
-                        .to_owned();
-                    self.advance();
-                    let end = self.peek_span().end;
-                    self.advance();
-                    return Ok(Expr::EVar(name, Span::new(start, end)));
-                }
-                if matches!(self.peek(), Token::KwProof) {
-                    self.advance();
-                    let (proof_name, _) = self.expect_ident()?;
-                    self.expect_contextual_ident("for")?;
-                    let subject = self.parse_path()?;
-                    let end = self.peek_span().end;
-                    self.expect(&Token::RParen)?;
-                    return Ok(Expr::EAttachedProofRef {
-                        subject,
-                        proof_name,
-                        span: Span::new(start, end),
-                    });
-                }
-                let inner = self.parse_expr()?;
-                if matches!(self.peek(), Token::Comma) {
-                    let mut components = vec![inner];
-                    while matches!(self.peek(), Token::Comma) {
-                        self.advance();
-                        components.push(self.parse_expr()?);
-                    }
-                    self.expect(&Token::RParen)?;
-                    let end = self.tokens[self.pos - 1].1.end;
-                    return Ok(Expr::EPair(components, Span::new(start, end)));
-                }
-                self.expect(&Token::RParen)?;
-                let end = self.tokens[self.pos - 1].1.end;
-                let span = Span::new(start, end);
-                Ok(match inner {
-                    Expr::EAsc(e, t, _) => Expr::EAsc(e, t, span),
-                    e => match e {
-                        Expr::EVar(s, _) => Expr::EVar(s, span),
-                        Expr::ECon(s, _) => Expr::ECon(s, span),
-                        Expr::EUniv(l, _) => Expr::EUniv(l, span),
-                        Expr::EApp(f, a, _) => Expr::EApp(f, a, span),
-                        Expr::ELam(ns, b, _) => Expr::ELam(ns, b, span),
-                        Expr::ELet(bindings, body, _) => Expr::ELet(bindings, body, span),
-                        Expr::EAsc(e, t, _) => Expr::EAsc(e, t, span),
-                        Expr::EOld(e, _) => Expr::EOld(e, span),
-                        Expr::EBecomes(cell, value, _) => Expr::EBecomes(cell, value, span),
-                        Expr::ENumLit(lit, _) => Expr::ENumLit(lit, span),
-                        Expr::EStr(s, _) => Expr::EStr(s, span),
-                        Expr::ECharLit(c, _) => Expr::ECharLit(c, span),
-                        Expr::EByteStr(b, _) => Expr::EByteStr(b, span),
-                        Expr::EBinOp(op, l, r, _) => Expr::EBinOp(op, l, r, span),
-                        Expr::EInfixSpine {
-                            operands,
-                            operators,
-                            ..
-                        } => Expr::EInfixSpine {
-                            operands,
-                            operators,
-                            span,
-                        },
-                        Expr::EMatch {
-                            scrut,
-                            equation,
-                            arms,
-                            span: _,
-                        } => Expr::EMatch {
-                            scrut,
-                            equation,
-                            arms,
-                            span,
-                        },
-                        Expr::EIf {
-                            condition,
-                            then_branch,
-                            else_branch,
-                            ..
-                        } => Expr::EIf {
-                            condition,
-                            then_branch,
-                            else_branch,
-                            span,
-                        },
-                        Expr::EPair(components, _) => Expr::EPair(components, span),
-                        Expr::ERecord { base, fields, .. } => Expr::ERecord { base, fields, span },
-                        Expr::EProj(e, field, _) => Expr::EProj(e, field, span),
-                        Expr::EPosProj(e, index, _) => Expr::EPosProj(e, index, span),
-                        Expr::EPi(x, a, b, _) => Expr::EPi(x, a, b, span),
-                        Expr::ESigma(x, a, b, _) => Expr::ESigma(x, a, b, span),
-                        Expr::EArrow(a, b, _) => Expr::EArrow(a, b, span),
-                        Expr::ETrunc(e, _) => Expr::ETrunc(e, span),
-                        Expr::EAttachedProofRef {
-                            subject,
-                            proof_name,
-                            ..
-                        } => Expr::EAttachedProofRef {
-                            subject,
-                            proof_name,
-                            span,
-                        },
-                        Expr::ERecursiveResult {
-                            selector,
-                            operand,
-                            operand_span,
-                            ..
-                        } => Expr::ERecursiveResult {
-                            selector,
-                            operand,
-                            operand_span,
-                            span,
-                        },
-                    },
-                })
-            }
+            ExprAtomForm::Paren => Err(self.atom_form_drift(form)),
             // `‖A‖` / `||A||` — propositional-truncation formation (`16 §6`,
             // LANG-TRUNCATION-SURFACE-SYNTAX D1). Same token both sides, so
             // parsing is symmetric with `(e)`: consume the opener, parse a
@@ -5608,6 +5636,94 @@ impl Parser {
         }
     }
 
+    /// `(`: an operator name or attached proof closes at once; any other
+    /// content is a nested expression, held by a [`ExprFrame::Paren`].
+    fn enter_paren_expr(&mut self, frames: &mut Vec<ExprFrame>) -> Result<ExprStep, ElabError> {
+        let opening = self.peek_span().clone();
+        let start = opening.start;
+        self.advance();
+        // DO NOT DELETE THIS AS REDUNDANT WITH THE `operator_name`
+        // ARM of `parse_leaf_atom_expr`. It is not a convenience: that arm now REJECTS an
+        // operator with no following atom, so without this production
+        // `(<+>)` -- which `32 Section 3` preserves -- would reject
+        // too. This is what keeps the guard from eating the grouped
+        // form.
+        //
+        // `( operator_name )` is the sanctioned way to use an operator
+        // as a value. It is recognised
+        // HERE, as its own production, rather than by peeking `RParen`
+        // from inside that operator arm: the parens must ENCLOSE
+        // the operator, and a peek cannot tell `(<+>)` from the `<+>`
+        // in `(a, <+>)`, which is ungrouped and must still reject.
+        //
+        // The span deliberately covers both parens, which is what the
+        // re-span in `continue_paren_expr` would have produced. Grouped
+        // and bare therefore yield the SAME node and the discriminator
+        // is the source byte AT `span.start` -- not the node type, and
+        // not the start offset.
+        if canonical_operator_name(self.peek()).is_some()
+            && matches!(self.lookahead(1), Token::RParen)
+        {
+            let name = canonical_operator_name(self.peek())
+                .expect("guarded by the condition above")
+                .to_owned();
+            self.advance();
+            let end = self.peek_span().end;
+            self.advance();
+            return Ok(ExprStep::Value(Expr::EVar(name, Span::new(start, end))));
+        }
+        if matches!(self.peek(), Token::KwProof) {
+            self.advance();
+            let (proof_name, _) = self.expect_ident()?;
+            self.expect_contextual_ident("for")?;
+            let subject = self.parse_path()?;
+            let end = self.peek_span().end;
+            self.expect(&Token::RParen)?;
+            return Ok(ExprStep::Value(Expr::EAttachedProofRef {
+                subject,
+                proof_name,
+                span: Span::new(start, end),
+            }));
+        }
+        if self.paren_depth == MAX_EXPR_PAREN_DEPTH {
+            return Err(ElabError::ParseError {
+                msg: format!("expression nesting exceeds {MAX_EXPR_PAREN_DEPTH} levels"),
+                span: opening,
+            });
+        }
+        self.paren_depth += 1;
+        frames.push(ExprFrame::Paren {
+            start,
+            components: Vec::new(),
+        });
+        Ok(ExprStep::Enter(ExprEntry::Expr))
+    }
+
+    /// A component of a parenthesized form has finished: take the next one
+    /// after `,`, or close as a pair or as plain grouping.
+    fn continue_paren_expr(
+        &mut self,
+        start: usize,
+        mut components: Vec<Expr>,
+        value: Expr,
+        frames: &mut Vec<ExprFrame>,
+    ) -> Result<ExprStep, ElabError> {
+        if matches!(self.peek(), Token::Comma) {
+            self.advance();
+            components.push(value);
+            frames.push(ExprFrame::Paren { start, components });
+            return Ok(ExprStep::Enter(ExprEntry::Expr));
+        }
+        self.expect(&Token::RParen)?;
+        self.paren_depth -= 1;
+        let span = Span::new(start, self.tokens[self.pos - 1].1.end);
+        if components.is_empty() {
+            return Ok(ExprStep::Value(respan_grouped_expr(value, span)));
+        }
+        components.push(value);
+        Ok(ExprStep::Value(Expr::EPair(components, span)))
+    }
+
     pub fn parse_expr_only(&mut self) -> Result<Expr, ElabError> {
         let e = self.parse_expr()?;
         if !self.at_eof() {
@@ -5621,6 +5737,85 @@ impl Parser {
         } else {
             Ok(e)
         }
+    }
+}
+
+/// Grouping adds no node: the inner expression takes the parentheses' span.
+fn respan_grouped_expr(expr: Expr, span: Span) -> Expr {
+    match expr {
+        Expr::EVar(s, _) => Expr::EVar(s, span),
+        Expr::ECon(s, _) => Expr::ECon(s, span),
+        Expr::EUniv(l, _) => Expr::EUniv(l, span),
+        Expr::EApp(f, a, _) => Expr::EApp(f, a, span),
+        Expr::ELam(ns, b, _) => Expr::ELam(ns, b, span),
+        Expr::ELet(bindings, body, _) => Expr::ELet(bindings, body, span),
+        Expr::EAsc(e, t, _) => Expr::EAsc(e, t, span),
+        Expr::EOld(e, _) => Expr::EOld(e, span),
+        Expr::EBecomes(cell, value, _) => Expr::EBecomes(cell, value, span),
+        Expr::ENumLit(lit, _) => Expr::ENumLit(lit, span),
+        Expr::EStr(s, _) => Expr::EStr(s, span),
+        Expr::ECharLit(c, _) => Expr::ECharLit(c, span),
+        Expr::EByteStr(b, _) => Expr::EByteStr(b, span),
+        Expr::EBinOp(op, l, r, _) => Expr::EBinOp(op, l, r, span),
+        Expr::EInfixSpine {
+            operands,
+            operators,
+            ..
+        } => Expr::EInfixSpine {
+            operands,
+            operators,
+            span,
+        },
+        Expr::EMatch {
+            scrut,
+            equation,
+            arms,
+            span: _,
+        } => Expr::EMatch {
+            scrut,
+            equation,
+            arms,
+            span,
+        },
+        Expr::EIf {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } => Expr::EIf {
+            condition,
+            then_branch,
+            else_branch,
+            span,
+        },
+        Expr::EPair(components, _) => Expr::EPair(components, span),
+        Expr::ERecord { base, fields, .. } => Expr::ERecord { base, fields, span },
+        Expr::EProj(e, field, _) => Expr::EProj(e, field, span),
+        Expr::EPosProj(e, index, _) => Expr::EPosProj(e, index, span),
+        Expr::EPi(x, a, b, _) => Expr::EPi(x, a, b, span),
+        Expr::ESigma(x, a, b, _) => Expr::ESigma(x, a, b, span),
+        Expr::EArrow(a, b, _) => Expr::EArrow(a, b, span),
+        Expr::ETrunc(e, _) => Expr::ETrunc(e, span),
+        Expr::EAttachedProofRef {
+            subject,
+            proof_name,
+            ..
+        } => Expr::EAttachedProofRef {
+            subject,
+            proof_name,
+            span,
+        },
+        Expr::ERecursiveResult {
+            selector,
+            operand,
+            operand_span,
+            ..
+        } => Expr::ERecursiveResult {
+            selector,
+            operand,
+            operand_span,
+            span,
+        },
     }
 }
 
