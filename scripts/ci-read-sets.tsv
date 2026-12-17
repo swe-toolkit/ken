@@ -985,6 +985,9 @@ crates/ken-cli/tests/cat_coreutils_sort.rs	membership:examples	ken-cli::cat_core
 crates/ken-cli/tests/cat_coreutils_sort.rs	membership:examples/sort	ken-cli::cat_coreutils_sort
 crates/ken-cli/tests/cat_coreutils_tac.rs	membership:examples	ken-cli::cat_coreutils_tac
 crates/ken-cli/tests/cat_coreutils_tac.rs	membership:examples/tac	ken-cli::cat_coreutils_tac
+crates/ken-cli/tests/cat_coreutils_basename_dirname.rs	catalog/packages/	ken-cli::cat_coreutils_basename_dirname
+crates/ken-cli/tests/cat_coreutils_basename_dirname.rs	examples/basename/basename.ken	ken-cli::cat_coreutils_basename_dirname
+crates/ken-cli/tests/cat_coreutils_basename_dirname.rs	examples/dirname/dirname.ken	ken-cli::cat_coreutils_basename_dirname
 crates/ken-cli/tests/cat_coreutils_paste.rs	membership:examples	ken-cli::cat_coreutils_paste
 crates/ken-cli/tests/cat_coreutils_paste.rs	membership:examples/paste	ken-cli::cat_coreutils_paste
 crates/ken-cli/tests/cat_coreutils_tail.rs	membership:examples	ken-cli::cat_coreutils_tail

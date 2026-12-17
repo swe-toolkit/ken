@@ -1,0 +1,155 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Filesystem.Path.Name (dir_name)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+-- dirname [-z] NAME... prints each NAME without its last component, as
+-- LC_ALL=C dirname does. The result is Capability.Filesystem.Path.Name.dir_name
+-- of the operand's bytes. Each result ends in LF, or in NUL under -z. The tool
+-- never reads the filesystem.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps _ ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match parse False argv {
+            Refused problem ↦ complain problem;
+            Parsed zero operands ↦
+              match operands {
+                Nil ↦ complain (t "missing operand");
+                Cons _ _ ↦ emit (results zero operands)
+              }
+          }
+      }
+  }
+
+data Argument = Operand | EndOfOptions | LongOption | ShortOptions (List UInt8)
+
+-- A dash followed by one or more bytes is an option cluster, and `--` ends
+-- the options. A lone dash and an empty argument are operands. A longer
+-- argument that starts with `--` is a long option, which is not supported.
+fn argument_kind (argument : Bytes) : Argument =
+  match bytes_to_list argument {
+    Nil ↦ Operand;
+    Cons dash rest ↦
+      match is_byte dash (45 : Int) {
+        False ↦ Operand;
+        True ↦
+          match rest {
+            Nil ↦ Operand;
+            Cons second more ↦
+              match is_byte second (45 : Int) {
+                False ↦ ShortOptions rest;
+                True ↦
+                  match more {
+                    Nil ↦ EndOfOptions;
+                    Cons _ _ ↦ LongOption
+                  }
+              }
+          }
+      }
+  }
+
+data Letters = AllZero | BadLetter UInt8
+
+-- The only option letter is z.
+fn letters_kind (letters : List UInt8) : Letters =
+  match letters {
+    Nil ↦ AllZero;
+    Cons letter more ↦
+      match is_byte letter (122 : Int) {
+        True ↦ letters_kind more;
+        False ↦ BadLetter letter
+      }
+  }
+
+data Parse = Parsed Bool (List Bytes) | Refused Bytes
+
+-- Options may come before, between or after the operands, until `--`; every
+-- argument after `--` is an operand. `zero` says whether -z has been read.
+fn parse (zero : Bool) (args : List Bytes) : Parse =
+  match args {
+    Nil ↦ Parsed zero (Nil Bytes);
+    Cons argument rest ↦
+      match argument_kind argument {
+        Operand ↦
+          match parse zero rest {
+            Refused problem ↦ Refused problem;
+            Parsed later operands ↦ Parsed later (Cons Bytes argument operands)
+          };
+        EndOfOptions ↦ Parsed zero rest;
+        LongOption ↦ Refused (quoted (t "unrecognized option ") argument);
+        ShortOptions letters ↦
+          match letters_kind letters {
+            BadLetter letter ↦ Refused (quoted (t "invalid option -- ") (one_byte letter));
+            AllZero ↦ parse True rest
+          }
+      }
+  }
+
+-- Each name's parent prefix, then its terminator.
+fn results (zero : Bool) (names : List Bytes) : Bytes =
+  match names {
+    Nil ↦ t "";
+    Cons name rest ↦
+      bytes_concat (bytes_concat (dir_name name) (terminator zero)) (results zero rest)
+  }
+
+fn terminator (zero : Bool) : Bytes =
+  match zero {
+    True ↦ one_byte (0 : UInt8);
+    False ↦ t "\n"
+  }
+
+fn quoted (label : Bytes) (raw : Bytes) : Bytes =
+  bytes_concat label (bytes_concat (t "'") (bytes_concat raw (t "'")))
+
+fn one_byte (byte : UInt8) : Bytes = list_to_bytes (Cons UInt8 byte (Nil UInt8))
+
+fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
+
+-- Writes every result to stdout at once; exits with 3 if the write fails.
+proc emit (output : Bytes) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ ExitCode.Success
+        }))
+
+-- Writes `dirname: PROBLEM` to stderr and exits with 2, or with 3 if the
+-- write fails.
+proc complain (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write
+        ConsoleStream.Stderr
+        (bytes_concat (t "dirname: ") (bytes_concat problem (t "\n")))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ ExitCode.Failure 2
+        }))
+
+fn t (text : String) : Bytes = bytes_encode text
