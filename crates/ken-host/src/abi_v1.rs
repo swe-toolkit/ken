@@ -708,6 +708,22 @@ impl ProcessHost {
         }
     }
 
+    /// A parent-resolving operation (remove, rename) through a directory
+    /// leaf first opens that leaf as a directory, before it touches the
+    /// entry. A directory, or a missing leaf, leaves the decision to the
+    /// base operation, so `d/` behaves as `d`. Any other answer is the
+    /// refusal: `NotDirectory` for a regular file or a symlink, and the
+    /// host's own error for a directory that cannot be opened. The
+    /// interpreter lane applies the same rule, and both compare only
+    /// against NotFound.
+    fn refuse_non_directory_leaf(target: &ScopedLeaf) -> Result<(), FileErrorCauseV1> {
+        match crate::open_at(&target.parent, &target.leaf, OpenRequest::ReadDirectory) {
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(host_error(error)),
+        }
+    }
+
     /// A write, append or create through a directory leaf never opens or
     /// creates a regular file. The leaf is opened as a directory only to
     /// learn the refusal: `NotDirectory` for a regular file, the host's own
@@ -913,6 +929,8 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
+        // The leaf this creates is a directory, so `d/` already satisfies
+        // the directory-leaf rule and takes the base path.
         let ScopedLeaf { parent, leaf, .. } = Self::parent(grant, path)?;
         crate::create_directory(&parent, &leaf).map_err(host_error)
     }
@@ -922,8 +940,11 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let ScopedLeaf { parent, leaf, .. } = Self::parent(grant, path)?;
-        crate::remove(&parent, &leaf, crate::RemoveKind::File).map_err(host_error)
+        let target = Self::parent(grant, path)?;
+        if target.directory_leaf {
+            Self::refuse_non_directory_leaf(&target)?;
+        }
+        crate::remove(&target.parent, &target.leaf, crate::RemoveKind::File).map_err(host_error)
     }
 
     fn fs_remove_directory(
@@ -932,7 +953,11 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         recursive: bool,
     ) -> Result<(), FileErrorCauseV1> {
-        let ScopedLeaf { parent, leaf, .. } = Self::parent(grant, path)?;
+        let target = Self::parent(grant, path)?;
+        if target.directory_leaf {
+            Self::refuse_non_directory_leaf(&target)?;
+        }
+        let ScopedLeaf { parent, leaf, .. } = target;
         if recursive {
             crate::remove_directory_tree(&parent, &leaf).map_err(host_error)
         } else {
@@ -946,21 +971,21 @@ impl HostEffectBackendV1 for ProcessHost {
         source: &[u8],
         destination: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let ScopedLeaf {
-            parent: source_parent,
-            leaf: source_leaf,
-            ..
-        } = Self::parent(grant, source)?;
-        let ScopedLeaf {
-            parent: destination_parent,
-            leaf: destination_leaf,
-            ..
-        } = Self::parent(grant, destination)?;
+        let source = Self::parent(grant, source)?;
+        let destination = Self::parent(grant, destination)?;
+        // A rename to `x/` makes its source the directory `x`, so either
+        // side's directory leaf requires the source to be a directory.
+        if source.directory_leaf || destination.directory_leaf {
+            Self::refuse_non_directory_leaf(&source)?;
+        }
+        if destination.directory_leaf {
+            Self::refuse_non_directory_leaf(&destination)?;
+        }
         crate::rename(
-            &source_parent,
-            &source_leaf,
-            &destination_parent,
-            &destination_leaf,
+            &source.parent,
+            &source.leaf,
+            &destination.parent,
+            &destination.leaf,
         )
         .map_err(host_error)
     }
@@ -5097,8 +5122,9 @@ mod tests {
         out
     }
 
-    /// A scope holding a regular file `one`, a directory `d` (with one file)
-    /// and a regular file `x`, under a fresh temporary directory.
+    /// A scope holding regular files `one`, `x` and `y`, a directory `d`
+    /// (with one file) and an empty directory `e`, under a fresh temporary
+    /// directory.
     #[cfg(target_os = "linux")]
     fn trailing_slash_scope(lane: &str) -> std::path::PathBuf {
         let directory = std::env::temp_dir().join(format!(
@@ -5113,6 +5139,8 @@ mod tests {
         std::fs::write(directory.join("d/inner"), b"inner").unwrap();
         std::fs::write(directory.join("one"), b"one\n").unwrap();
         std::fs::write(directory.join("x"), b"keep").unwrap();
+        std::fs::write(directory.join("y"), b"why").unwrap();
+        std::fs::create_dir(directory.join("e")).unwrap();
         directory
     }
 
@@ -5301,6 +5329,185 @@ mod tests {
 
         unsafe { ken_host_invocation_v1_destroy(initialized.context) };
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A remove or rename request, named by its operation.
+    #[cfg(target_os = "linux")]
+    fn remove_file_row(path: &[u8]) -> (HostOpV1, CanonicalRequestV1) {
+        (
+            HostOpV1::FsRemoveFile,
+            CanonicalRequestV1::FsRemoveFile {
+                path: path.to_vec(),
+            },
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn remove_directory_row(path: &[u8], recursive: bool) -> (HostOpV1, CanonicalRequestV1) {
+        (
+            HostOpV1::FsRemoveDirectory,
+            CanonicalRequestV1::FsRemoveDirectory {
+                recursive,
+                path: path.to_vec(),
+            },
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn rename_row(source: &[u8], destination: &[u8]) -> (HostOpV1, CanonicalRequestV1) {
+        (
+            HostOpV1::FsRename,
+            CanonicalRequestV1::FsRename {
+                source: source.to_vec(),
+                destination: destination.to_vec(),
+            },
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn create_directory_row(path: &[u8]) -> (HostOpV1, CanonicalRequestV1) {
+        (
+            HostOpV1::FsCreateDirectory,
+            CanonicalRequestV1::FsCreateDirectory {
+                path: path.to_vec(),
+            },
+        )
+    }
+
+    /// Promise class: durable invariant (POSIX path resolution: a trailing
+    /// slash on a non-directory is ENOTDIR, for the entry a remove or
+    /// rename would touch).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, with `x`
+    /// and `y` regular files and `z` missing: FsRemoveFile of `x/` and
+    /// `x/.`, FsRemoveDirectory (plain and recursive) of `x/`, and FsRename
+    /// `x/`->`y`, `x/`->`z`, `y`->`x/` and `y`->`z/` all fail with
+    /// Io(NotDirectory); the scope's byte state, recorded before and after
+    /// each row, is identical, and `x` and `y` keep their bytes.
+    /// CLAIMED: the native lane never removes or moves a regular file
+    /// through a target ending in `/` or `.`, on either side of a rename.
+    /// THE GAP: the leaf is opened as a directory and then removed or
+    /// renamed by name, so a replacement between the two steps is not
+    /// excluded; the raw wire decode is not exercised.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_remove_and_rename_never_reach_a_regular_file_in_the_native_lane() {
+        let directory = trailing_slash_scope("remove");
+        let initialized = context(&directory);
+        for (operation, request) in [
+            remove_file_row(b"x/"),
+            remove_file_row(b"x/."),
+            remove_directory_row(b"x/", false),
+            remove_directory_row(b"x/", true),
+            rename_row(b"x/", b"y"),
+            rename_row(b"x/", b"z"),
+            rename_row(b"y", b"x/"),
+            rename_row(b"y", b"z/"),
+        ] {
+            let before = scope_bytes(&directory);
+            let outcome = native_fs_row(&initialized, operation, request.clone());
+            let after = scope_bytes(&directory);
+            eprintln!("native {request:?}: {outcome:?}; scope before {before:?}; after {after:?}");
+            assert_eq!(before, after, "{request:?} changed the scope");
+            assert_eq!(
+                file_error_cause(&outcome),
+                Some(FileErrorCauseV1::Io(IoErrorIdentityV1::NotDirectory)),
+                "{request:?}"
+            );
+        }
+        assert_eq!(std::fs::read(directory.join("x")).unwrap(), b"keep");
+        assert_eq!(std::fs::read(directory.join("y")).unwrap(), b"why");
+        assert!(!directory.join("z").exists());
+
+        unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Promise class: durable invariant (a trailing slash on a directory, or
+    /// on a directory a rename or create-directory makes, changes nothing).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, each pair
+    /// below runs on its own fresh scope (`d` a non-empty directory, `e` an
+    /// empty one, `x` a regular file, `nd` and `moved` missing), once with
+    /// the suffix and once without. Each pair gives the same outcome (the
+    /// error cause, or the reply) and the same final scope bytes. The base
+    /// outcome is success for removing `e`, recursively removing `d`,
+    /// renaming `d` to `moved` (suffix on either side) and creating `nd`, so
+    /// a blanket refusal of the suffix cannot pass; it is the base refusal
+    /// for removing the non-empty `d`, remove-file of `d`, and creating the
+    /// existing `x` or `d`.
+    /// CLAIMED: in the native lane, `d/` takes the base path's behaviour for
+    /// every parent-resolving operation that accepts a directory, and
+    /// create-directory of `p/` behaves as `p`.
+    /// THE GAP: a directory the process cannot open is refused rather than
+    /// taking the base path; no row covers it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_parent_operations_on_a_directory_match_the_base_path_in_the_native_lane() {
+        let shape = |outcome: CanonicalOutcomeV1| match outcome {
+            CanonicalOutcomeV1::Success(reply) => Ok(reply),
+            other => Err(file_error_cause(&other).expect("an FS row fails as a file error")),
+        };
+        let mut successes = 0;
+        for (suffixed, plain, base_succeeds) in [
+            (
+                remove_directory_row(b"e/", false),
+                remove_directory_row(b"e", false),
+                true,
+            ),
+            (
+                remove_directory_row(b"d/.", false),
+                remove_directory_row(b"d", false),
+                false,
+            ),
+            (
+                remove_directory_row(b"d/", true),
+                remove_directory_row(b"d", true),
+                true,
+            ),
+            (remove_file_row(b"d/"), remove_file_row(b"d"), false),
+            (
+                rename_row(b"d/", b"moved"),
+                rename_row(b"d", b"moved"),
+                true,
+            ),
+            (
+                rename_row(b"d", b"moved/"),
+                rename_row(b"d", b"moved"),
+                true,
+            ),
+            (
+                create_directory_row(b"nd/"),
+                create_directory_row(b"nd"),
+                true,
+            ),
+            (
+                create_directory_row(b"x/"),
+                create_directory_row(b"x"),
+                false,
+            ),
+            (
+                create_directory_row(b"d/"),
+                create_directory_row(b"d"),
+                false,
+            ),
+        ] {
+            let mut observed = Vec::new();
+            for (operation, request) in [suffixed, plain] {
+                let directory = trailing_slash_scope("parity");
+                let initialized = context(&directory);
+                let outcome = native_fs_row(&initialized, operation, request.clone());
+                let after = scope_bytes(&directory);
+                eprintln!("native {request:?}: {outcome:?}; scope after {after:?}");
+                observed.push((shape(outcome), after));
+                unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+                std::fs::remove_dir_all(directory).unwrap();
+            }
+            assert_eq!(observed[0], observed[1], "suffixed and plain rows differ");
+            assert_eq!(observed[1].0.is_ok(), base_succeeds, "base outcome");
+            successes += usize::from(base_succeeds);
+        }
+        assert_eq!(successes, 5);
     }
 
     /// Promise class: normative compatibility vector for the existing raw

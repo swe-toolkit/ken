@@ -3915,6 +3915,22 @@ impl HostHandler for PosixHost {
                             return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
                         }
                     }
+                    // A remove or rename through a directory leaf first
+                    // opens that leaf as a directory, before it touches the
+                    // entry. A directory or a missing leaf takes the base
+                    // path; any other answer is the refusal (NotADirectory
+                    // for a regular file or symlink). A created directory
+                    // already satisfies the rule, so CreateDirectory takes
+                    // the base path.
+                    if directory_leaf && op != FsOpKind::CreateDirectory {
+                        if let Err(error) =
+                            openat_handle(&current, &component, HostOpenRequest::ReadDirectory)
+                        {
+                            if error.kind() != io::ErrorKind::NotFound {
+                                return Err(ResolveError::Io(error));
+                            }
+                        }
+                    }
                     return Ok(Resolution::Parent(current, component));
                 }
                 let request = if !last || op == FsOpKind::Enumerate || directory_leaf {
@@ -4691,6 +4707,14 @@ impl HostHandler for CaptureHost {
                         && symlink == capabilities::SymlinkPolicy::NoFollow
                     {
                         return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
+                    }
+                    if directory_leaf
+                        && op != FsOpKind::CreateDirectory
+                        && !matches!(self.fs_nodes.get(id), Some(VirtualFsNode::Directory))
+                    {
+                        return Err(ResolveError::Io(io::Error::from(
+                            io::ErrorKind::NotADirectory,
+                        )));
                     }
                 }
                 return Ok(Resolution::Parent(current, part));
@@ -5639,10 +5663,19 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
     ) -> Result<Resolution<H::Handle>, ken_host::FileErrorCauseV1> {
         let target = fs_target_components(path)
             .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))?;
+        self.resolve_target(grant, &target, op)
+    }
+
+    fn resolve_target(
+        &mut self,
+        grant: &ken_host::CapabilityGrantV1,
+        target: &FsTarget,
+        op: FsOpKind,
+    ) -> Result<Resolution<H::Handle>, ken_host::FileErrorCauseV1> {
         let scope = grant.capability.scope();
         let resolved = self
             .handler
-            .fs_resolve(&scope.root, &target, op, scope.symlink)
+            .fs_resolve(&scope.root, target, op, scope.symlink)
             .map_err(|error| match error {
                 ResolveError::Denied(error) => {
                     ken_host::FileErrorCauseV1::Capability(map_denial_v1(error))
@@ -5904,15 +5937,24 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         source: &[u8],
         destination: &[u8],
     ) -> Result<(), ken_host::FileErrorCauseV1> {
+        let split = |path| {
+            fs_target_components(path)
+                .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))
+        };
+        let mut source = split(source)?;
+        let destination = split(destination)?;
+        // A rename to `x/` makes its source the directory `x`, so either
+        // side's directory leaf requires the source to be a directory.
+        source.directory_leaf |= destination.directory_leaf;
         let Resolution::Parent(from_parent, from_leaf) =
-            self.resolve(grant, source, FsOpKind::RenameSource)?
+            self.resolve_target(grant, &source, FsOpKind::RenameSource)?
         else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
             ));
         };
         let Resolution::Parent(to_parent, to_leaf) =
-            self.resolve(grant, destination, FsOpKind::RenameDestination)?
+            self.resolve_target(grant, &destination, FsOpKind::RenameDestination)?
         else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
@@ -11931,9 +11973,9 @@ mod trailing_slash_directory_leaf_tests {
     }
 
     /// The interpreter's production FS lane (`InterpreterHostBackend` over
-    /// `PosixHost`, the `ken run` host) rooted at a fresh scope holding a
-    /// regular file `one`, a directory `d` (with one file) and a regular
-    /// file `x`, with a full-authority root grant.
+    /// `PosixHost`, the `ken run` host) rooted at a fresh scope holding
+    /// regular files `one`, `x` and `y`, a directory `d` (with one file) and
+    /// an empty directory `e`, with a full-authority root grant.
     struct Lane {
         directory: PathBuf,
         host: PosixHost,
@@ -11957,6 +11999,8 @@ mod trailing_slash_directory_leaf_tests {
             std::fs::write(directory.join("d/inner"), b"inner").unwrap();
             std::fs::write(directory.join("one"), b"one\n").unwrap();
             std::fs::write(directory.join("x"), b"keep").unwrap();
+            std::fs::write(directory.join("y"), b"why").unwrap();
+            std::fs::create_dir(directory.join("e")).unwrap();
             let host = PosixHost::new_at(&directory);
             let mut revocation = ken_host::RevocationDomain::default();
             let mut capabilities = ken_host::CapabilityTableV1::default();
@@ -12158,5 +12202,180 @@ mod trailing_slash_directory_leaf_tests {
         let [_, fresh, _] = writes(b"fresh");
         assert_eq!(lane.run(fresh.0, fresh.1), unit);
         assert_eq!(std::fs::read(lane.directory.join("fresh")).unwrap(), b"new");
+    }
+
+    fn remove_file_row(path: &[u8]) -> (ken_host::HostOpV1, ken_host::CanonicalRequestV1) {
+        (
+            ken_host::HostOpV1::FsRemoveFile,
+            ken_host::CanonicalRequestV1::FsRemoveFile {
+                path: path.to_vec(),
+            },
+        )
+    }
+
+    fn remove_directory_row(
+        path: &[u8],
+        recursive: bool,
+    ) -> (ken_host::HostOpV1, ken_host::CanonicalRequestV1) {
+        (
+            ken_host::HostOpV1::FsRemoveDirectory,
+            ken_host::CanonicalRequestV1::FsRemoveDirectory {
+                recursive,
+                path: path.to_vec(),
+            },
+        )
+    }
+
+    fn rename_row(
+        source: &[u8],
+        destination: &[u8],
+    ) -> (ken_host::HostOpV1, ken_host::CanonicalRequestV1) {
+        (
+            ken_host::HostOpV1::FsRename,
+            ken_host::CanonicalRequestV1::FsRename {
+                source: source.to_vec(),
+                destination: destination.to_vec(),
+            },
+        )
+    }
+
+    fn create_directory_row(path: &[u8]) -> (ken_host::HostOpV1, ken_host::CanonicalRequestV1) {
+        (
+            ken_host::HostOpV1::FsCreateDirectory,
+            ken_host::CanonicalRequestV1::FsCreateDirectory {
+                path: path.to_vec(),
+            },
+        )
+    }
+
+    /// Promise class: durable invariant (POSIX path resolution: a trailing
+    /// slash on a non-directory is ENOTDIR, for the entry a remove or
+    /// rename would touch).
+    ///
+    /// MEASURED: through the shared typed dispatcher into the interpreter's
+    /// production backend, with `x` and `y` regular files and `z` missing:
+    /// FsRemoveFile of `x/` and `x/.`, FsRemoveDirectory (plain and
+    /// recursive) of `x/`, and FsRename `x/`->`y`, `x/`->`z`, `y`->`x/` and
+    /// `y`->`z/` all fail with Io(NotDirectory); the scope's byte state,
+    /// recorded before and after each row, is identical, and `x` and `y`
+    /// keep their bytes.
+    /// CLAIMED: the interpreter lane never removes or moves a regular file
+    /// through a target ending in `/` or `.`, on either side of a rename.
+    /// THE GAP: the leaf is opened as a directory and then removed or
+    /// renamed by name, so a replacement between the two steps is not
+    /// excluded; no Ken program is evaluated.
+    #[test]
+    fn trailing_slash_remove_and_rename_never_reach_a_regular_file_in_the_interpreter_lane() {
+        let mut lane = Lane::new("remove");
+        for (operation, request) in [
+            remove_file_row(b"x/"),
+            remove_file_row(b"x/."),
+            remove_directory_row(b"x/", false),
+            remove_directory_row(b"x/", true),
+            rename_row(b"x/", b"y"),
+            rename_row(b"x/", b"z"),
+            rename_row(b"y", b"x/"),
+            rename_row(b"y", b"z/"),
+        ] {
+            let before = scope_bytes(&lane.directory);
+            let outcome = lane.run(operation, request.clone());
+            let after = scope_bytes(&lane.directory);
+            eprintln!(
+                "interpreter {request:?}: {outcome:?}; scope before {before:?}; after {after:?}"
+            );
+            assert_eq!(before, after, "{request:?} changed the scope");
+            assert_eq!(
+                file_error_cause(&outcome),
+                io(ken_host::IoErrorIdentityV1::NotDirectory),
+                "{request:?}"
+            );
+        }
+        assert_eq!(std::fs::read(lane.directory.join("x")).unwrap(), b"keep");
+        assert_eq!(std::fs::read(lane.directory.join("y")).unwrap(), b"why");
+        assert!(!lane.directory.join("z").exists());
+    }
+
+    /// Promise class: durable invariant (a trailing slash on a directory, or
+    /// on a directory a rename or create-directory makes, changes nothing).
+    ///
+    /// MEASURED: through the shared typed dispatcher into the interpreter's
+    /// production backend, each pair below runs on its own fresh scope (`d`
+    /// a non-empty directory, `e` an empty one, `x` a regular file, `nd`
+    /// and `moved` missing), once with the suffix and once without. Each
+    /// pair gives the same outcome (the error cause, or the reply) and the
+    /// same final scope bytes. The base outcome is success for removing
+    /// `e`, recursively removing `d`, renaming `d` to `moved` (suffix on
+    /// either side) and creating `nd`, so a blanket refusal of the suffix
+    /// cannot pass; it is the base refusal for removing the non-empty `d`,
+    /// remove-file of `d`, and creating the existing `x` or `d`.
+    /// CLAIMED: in the interpreter lane, `d/` takes the base path's
+    /// behaviour for every parent-resolving operation that accepts a
+    /// directory, and create-directory of `p/` behaves as `p`.
+    /// THE GAP: a directory the process cannot open is refused rather than
+    /// taking the base path; no row covers it.
+    #[test]
+    fn trailing_slash_parent_operations_on_a_directory_match_the_base_path_in_the_interpreter_lane()
+    {
+        let shape = |outcome: ken_host::CanonicalOutcomeV1| match outcome {
+            ken_host::CanonicalOutcomeV1::Success(reply) => Ok(reply),
+            other => Err(file_error_cause(&other).expect("an FS row fails as a file error")),
+        };
+        let mut successes = 0;
+        for (suffixed, plain, base_succeeds) in [
+            (
+                remove_directory_row(b"e/", false),
+                remove_directory_row(b"e", false),
+                true,
+            ),
+            (
+                remove_directory_row(b"d/.", false),
+                remove_directory_row(b"d", false),
+                false,
+            ),
+            (
+                remove_directory_row(b"d/", true),
+                remove_directory_row(b"d", true),
+                true,
+            ),
+            (remove_file_row(b"d/"), remove_file_row(b"d"), false),
+            (
+                rename_row(b"d/", b"moved"),
+                rename_row(b"d", b"moved"),
+                true,
+            ),
+            (
+                rename_row(b"d", b"moved/"),
+                rename_row(b"d", b"moved"),
+                true,
+            ),
+            (
+                create_directory_row(b"nd/"),
+                create_directory_row(b"nd"),
+                true,
+            ),
+            (
+                create_directory_row(b"x/"),
+                create_directory_row(b"x"),
+                false,
+            ),
+            (
+                create_directory_row(b"d/"),
+                create_directory_row(b"d"),
+                false,
+            ),
+        ] {
+            let mut observed = Vec::new();
+            for (operation, request) in [suffixed, plain] {
+                let mut lane = Lane::new("parity");
+                let outcome = lane.run(operation, request.clone());
+                let after = scope_bytes(&lane.directory);
+                eprintln!("interpreter {request:?}: {outcome:?}; scope after {after:?}");
+                observed.push((shape(outcome), after));
+            }
+            assert_eq!(observed[0], observed[1], "suffixed and plain rows differ");
+            assert_eq!(observed[1].0.is_ok(), base_succeeds, "base outcome");
+            successes += usize::from(base_succeeds);
+        }
+        assert_eq!(successes, 5);
     }
 }
