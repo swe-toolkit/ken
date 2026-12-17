@@ -302,6 +302,8 @@ crates/ken-elaborator/tests/cat_classes_fin_deceq.rs	catalog/packages/	ken-elabo
 crates/ken-elaborator/tests/cat_codec_import.rs	catalog/packages/	ken-elaborator::cat_codec_import
 crates/ken-elaborator/tests/cat_concat_map_append_law.rs	catalog/packages/	ken-elaborator::cat_concat_map_append_law
 crates/ken-elaborator/tests/cat_console_text_exports.rs	catalog/packages/Capability/Console/Text.ken.md	ken-elaborator::cat_console_text_exports
+crates/ken-elaborator/tests/cat_data_text_byte_dump.rs	catalog/packages/	ken-elaborator::cat_data_text_byte_dump
+crates/ken-elaborator/tests/cat_data_text_byte_dump.rs	conformance/stdlib/text/seed-byte-dump.md	ken-elaborator::cat_data_text_byte_dump
 crates/ken-elaborator/tests/cat_data_text_fold.rs	catalog/packages/	ken-elaborator::cat_data_text_fold
 crates/ken-elaborator/tests/cat_data_text_lines.rs	catalog/packages/	ken-elaborator::cat_data_text_lines
 crates/ken-elaborator/tests/cat_data_text_lines.rs	conformance/stdlib/text/seed-text-lines.md	ken-elaborator::cat_data_text_lines
