@@ -322,6 +322,8 @@ crates/ken-elaborator/tests/cat_either_catalog_package_acceptance.rs	catalog/pac
 crates/ken-elaborator/tests/cat_either_catalog_package_acceptance.rs	catalog/packages/Data/Sums/Combinators.ken.md	ken-elaborator::cat_either_catalog_package_acceptance
 crates/ken-elaborator/tests/cat_elaborated_beta_redex_at_kernel_inference.rs	catalog/packages/	ken-elaborator::cat_elaborated_beta_redex_at_kernel_inference
 crates/ken-elaborator/tests/cat_es2_acceptance.rs	catalog/packages/Data/Collections/Map.ken.md	ken-elaborator::cat_es2_acceptance
+crates/ken-elaborator/tests/cat_filesystem_path_name.rs	catalog/packages/	ken-elaborator::cat_filesystem_path_name
+crates/ken-elaborator/tests/cat_filesystem_path_name.rs	conformance/stdlib/filesystem/seed-path-names.md	ken-elaborator::cat_filesystem_path_name
 crates/ken-elaborator/tests/cat_finite_base_certificates.rs	catalog/packages/	ken-elaborator::cat_finite_base_certificates
 crates/ken-elaborator/tests/cat_formal_languages_dfa.rs	catalog/packages/	ken-elaborator::cat_formal_languages_dfa
 crates/ken-elaborator/tests/cat_formal_languages_finite_reachability.rs	catalog/packages/	ken-elaborator::cat_formal_languages_finite_reachability

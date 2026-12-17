@@ -28,9 +28,9 @@ pub fn path_is_absolute (path : Path) : Bool =
 fn path_segment_eq (left : List UInt8) (right : List UInt8) : Bool =
   list_eq UInt8 uint8_deceq_eq left right
 
-const path_slash_byte : UInt8 = 47
+pub const path_slash_byte : UInt8 = 47
 
-fn path_byte_is_slash (byte : UInt8) : Bool = (DecEq_instance_UInt8).eq byte path_slash_byte
+pub fn path_byte_is_slash (byte : UInt8) : Bool = (DecEq_instance_UInt8).eq byte path_slash_byte
 
 fn path_finish_segment
       (current : List UInt8) (segments : List (List UInt8))
