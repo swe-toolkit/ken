@@ -7,7 +7,10 @@
 //! to bound variables. Inference refuses that introduction form, and the
 //! classifier's fallback used to normalize the open type in full, unfolding
 //! `nat_same`/`fin_nat` under their stuck matches without bound (Architect
-//! ruling evt_3f14pmyvps3mx). The fixture is the standalone reproduction R1
+//! ruling evt_3f14pmyvps3mx). The fallback now first β-reduces the type,
+//! which makes R1's field types inferable; the folding rung behind it is
+//! pinned by `omega_erasure::tests` in `ken-elaborator`. This file pins the
+//! end-to-end memory bound. The fixture is the standalone reproduction R1
 //! (evt_1rkhgmc99qgft) in canonical `ken fmt` layout; formatting changed only
 //! whitespace.
 
@@ -26,11 +29,12 @@ const FIXTURE: &str = "crates/ken-cli/tests/fixtures/rt_interp_deceq_record_recu
 /// Address-space cap on `ken run` and its elaboration worker, in bytes.
 /// MEASURED in a debug build: with the repair, `ken run` of the fixture prints
 /// `T` under `ulimit -v` of 384 MiB and 512 MiB, at 51 MiB peak RSS, and
-/// cannot spawn its elaboration worker under 256 MiB. Without the repair it
-/// aborts with "memory allocation of 120 bytes failed" under this cap after
-/// 10.5 s, and under 4 GiB at 3,441 MiB after 14.9 s; uncapped, the same
-/// mechanism reached 16 GiB. 1 GiB is 2.7 times the smallest measured pass and
-/// a quarter of the 4 GiB triage cap.
+/// cannot spawn its elaboration worker under 256 MiB. Before the classifier
+/// had a β rung, full normalization in its fallback aborted with "memory
+/// allocation of 120 bytes failed" under this cap after 10.5 s, and under
+/// 4 GiB at 3,441 MiB after 14.9 s; uncapped, the same mechanism reached
+/// 16 GiB. 1 GiB is 2.7 times the smallest measured pass and a quarter of
+/// the 4 GiB triage cap.
 const ADDRESS_SPACE_CAP: libc::rlim_t = 1 << 30;
 
 /// Wall-clock deadline for the whole run, module loading included. MEASURED:
@@ -123,9 +127,11 @@ fn observe() -> Observation {
 /// evaluates this program in bounded memory keeps it green; reintroducing an
 /// unbounded classification of the record's field types turns it red.
 /// MEASURED: `ken run` of R1 under a 1 GiB address-space cap exits 0, prints
-/// `T` and writes nothing to stderr. Reverting the classifier fallback to full
-/// normalization makes the same run abort on allocation failure inside the
-/// cap, which fails the exit assertion.
+/// `T` and writes nothing to stderr. Without the β rung or the folding rung,
+/// the classifier fallback normalized R1's field types in full and the run
+/// aborted on allocation failure inside the cap, which fails the exit
+/// assertion. With the β rung alone, the run passes: β-reduction makes R1's
+/// field types inferable before the folding rung.
 /// CLAIMED: projecting a field of a record-literal dictionary whose `eq`
 /// calls recursive constants costs memory comparable to a program without
 /// the dictionary.

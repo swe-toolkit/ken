@@ -1304,16 +1304,19 @@ mod tests {
     /// 16 KiB grid: with the folding fallback the classification needs more
     /// than 480 KiB and passes at 496 KiB, so 1 MiB leaves 528 KiB for
     /// build and toolchain variation. With the fallback reverted to full
-    /// normalization the same thread overflows this stack. The size is
+    /// normalization the same thread overflows this stack, and 16 MiB; at
+    /// 256 MiB it exhausts an 8 GiB address-space cap instead. The size is
     /// fixed so the outcome does not borrow the ambient `RUST_MIN_STACK`,
     /// which `Builder::stack_size` overrides. Elaboration of the fixture is
     /// outside the bound.
     const CLASSIFIER_STACK: usize = 1 << 20;
 
-    /// The `eq` and `sound` field types of R1's `DecEq (Fin n)` record
-    /// literal, under the context `n : Nat`. The `sound` type is the class's
-    /// field type with the record's bare `eq` λ substituted for the field, as
-    /// projection erasure classifies it.
+    /// The `eq` field type of R1's `DecEq (Fin n)` record literal and a
+    /// `sound` field type, under the context `n : Nat`. Projection erasure
+    /// classifies the class's `sound` field type with the record's bare `eq`
+    /// λ substituted for the field; β-reduction makes that type inferable.
+    /// The returned `sound` type substitutes `(eq, n).1` instead, a
+    /// convertible checked term whose projection β leaves in place.
     fn record_field_types() -> (ElabEnv, Context, Term, Term) {
         let source =
             include_str!("../../ken-cli/tests/fixtures/rt_interp_deceq_record_recursive_eq.ken");
@@ -1346,28 +1349,38 @@ mod tests {
         let Term::Sigma(sound_type, _) = *rest else {
             panic!("the sound field follows eq");
         };
-        let sound = subst0(&sound_type, eq);
+        let projected = Term::proj1(Term::pair(eq.as_ref().clone(), Term::Var(0)));
+        let sound = subst0(&sound_type, &projected);
         (env, ctx, *eq_type, sound)
     }
 
     /// Durable invariant (16 §8.2, 42 §2 and §3.2; Architect ruling
-    /// evt_3f14pmyvps3mx, pin 5). MEASURED: kernel inference refuses R1's
-    /// `sound` field type as an introduction form, so classification takes
-    /// the fallback; on a stated stack the fallback classifies that type as
-    /// Ω and the `eq` field type as not Ω. CLAIMED: the fallback's reduct
-    /// stops at stuck recursive constants (`nat_same`, `fin_nat`) instead of
-    /// unfolding them under their matches. With the fallback reverted to
-    /// `ken_kernel::normalize`, the classifier thread overflows this stack.
-    /// THE GAP: one open type whose recursion is match-first. A recursive
-    /// constant whose unfolding is canonical and holds a stuck self-call is
-    /// not reached here.
+    /// evt_3f14pmyvps3mx, pin 5). MEASURED: kernel inference refuses the
+    /// `sound` field type as an introduction form, and so does rung 1 after
+    /// β-reduction, so classification takes the folding rung; on a stated
+    /// stack that rung classifies the type as Ω and the `eq` field type as
+    /// not Ω. CLAIMED: the folding rung's reduct stops at stuck recursive
+    /// constants (`nat_same`, `fin_nat`) instead of unfolding them under
+    /// their matches. With the rung reverted to `ken_kernel::normalize`, the
+    /// classifier thread overflows this stack. THE GAP: this test builds the
+    /// `(eq, n).1` substitution; no surface program found on this base
+    /// reaches the folding rung, because R1's own field type is inferable
+    /// after β. A
+    /// recursive constant whose unfolding is canonical and holds a stuck
+    /// self-call is not reached here either.
     #[test]
     fn classifier_fallback_keeps_recursive_eq_folded_in_record_field_type() {
         let (env, ctx, eq_type, sound) = record_field_types();
-        let refusal = infer(&env.env, &ctx, &sound).expect_err("bare eq λ is not inferred");
+        let refusal = infer(&env.env, &ctx, &sound).expect_err("the pair is not inferred");
         assert!(
             matches!(&refusal, KernelError::Msg(reason) if reason.contains("cannot infer an introduction form")),
             "the sound field type must reach the classifier fallback, got {refusal:?}"
+        );
+        let rung1 = infer_node(&env.env, &ctx, &beta_reduce(&sound))
+            .expect_err("β leaves the projected pair");
+        assert!(
+            matches!(&rung1, KernelError::Msg(reason) if reason.contains("cannot infer an introduction form")),
+            "the witness must pass rung 1 to the folding rung, got {rung1:?}"
         );
         let (sound_omega, eq_omega) = std::thread::scope(|scope| {
             std::thread::Builder::new()
