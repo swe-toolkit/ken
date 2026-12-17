@@ -1268,7 +1268,11 @@ fn sweep_all_bytes_all_modes() {
         for kind in ["byte", "list"] {
             let name = format!("sweep_{kind}_{tag}");
             let outputs = bytes_list(&env, &evaluate(&env, &mut store, &name), &name);
-            assert_eq!(outputs.len(), 256, "{name} covers every byte");
+            assert_eq!(
+                outputs.len(),
+                usize::from(u8::MAX) + 1,
+                "{name} covers every byte"
+            );
             for (b, got) in outputs.iter().enumerate() {
                 let b = u8::try_from(b).expect("a byte");
                 let want = oracle_byte(mode, b);
