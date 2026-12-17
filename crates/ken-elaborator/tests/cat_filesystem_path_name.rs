@@ -494,9 +494,19 @@ fn ken_bytes(bytes: &[u8]) -> String {
     text
 }
 
-/// The IDs `prefix` 01 to `last`, as the frame names the seed's rows.
-fn ids(prefix: char, last: usize) -> Vec<String> {
-    (1..=last).map(|n| format!("{prefix}{n:02}")).collect()
+/// Every row ID of `table` is unique and carries `prefix`, and the table
+/// holds at least the IDs `prefix` 01 to `last` that the frame names. Rows
+/// the seed adds, or a new row order, still reach evaluation.
+fn assert_holds_rows(table: &[(String, Vec<Vec<u8>>)], prefix: char, last: usize, label: &str) {
+    let mut seen = BTreeSet::new();
+    for (id, _) in table {
+        assert!(id.starts_with(prefix), "{label} row {id} carries {prefix}");
+        assert!(seen.insert(id.clone()), "{label} row {id} is unique");
+    }
+    for n in 1..=last {
+        let id = format!("{prefix}{n:02}");
+        assert!(seen.contains(&id), "{label} table holds {id}");
+    }
 }
 
 /// Source: §83 §2 and the frame's AC-4. Promise class: durable invariant.
@@ -607,8 +617,9 @@ fn laws_check_at_stated_types() {
 /// `stdlib/filesystem/path-name-suffix-vectors`, and the frame's AC-2.
 /// Promise class: normative compatibility vector: each expected byte string
 /// is the seed's result for its operand.
-/// MEASURED: the seed's path table has rows P01 to P25 and its suffix table
-/// S01 to S08. For each path row, `base_name` and `dir_name` of the operand,
+/// MEASURED: the seed's path table holds rows P01 to P25 and its suffix
+/// table S01 to S08, each ID once; added rows are evaluated too. A row whose
+/// cells are not one byte literal each is refused. For each path row, `base_name` and `dir_name` of the operand,
 /// elaborated after the package and evaluated by the interpreter, equal the
 /// table's bytes; for each suffix row, `base_name` of the operand and
 /// `strip_suffix` of the suffix on that result do.
@@ -617,16 +628,15 @@ fn laws_check_at_stated_types() {
 /// components and non-UTF-8 bytes, and suffix removal follows trailing-slash
 /// removal and keeps a whole-name or absent suffix.
 /// THE GAP: finite rows, not the rules over every input; the kernel checks
-/// the laws in the package. A row that differs from the seed, or a seed table
-/// that no longer selects with these IDs, is breaking.
+/// the laws in the package. A row that differs from the seed, a missing
+/// named row, or a seed table that no longer selects is breaking; a valid
+/// added or reordered row is not.
 #[test]
 fn seed_rows_evaluate() {
     let paths = table_rows(PATH_HEADING);
     let suffixes = table_rows(SUFFIX_HEADING);
-    let path_ids: Vec<String> = paths.iter().map(|(id, _)| id.clone()).collect();
-    let suffix_ids: Vec<String> = suffixes.iter().map(|(id, _)| id.clone()).collect();
-    assert_eq!(path_ids, ids('P', 25), "path table rows");
-    assert_eq!(suffix_ids, ids('S', 8), "suffix table rows");
+    assert_holds_rows(&paths, 'P', 25, "path");
+    assert_holds_rows(&suffixes, 'S', 8, "suffix");
     let mut source = String::from(
         "import Capability.Filesystem.Path.Name (base_name, dir_name, strip_suffix)\n",
     );

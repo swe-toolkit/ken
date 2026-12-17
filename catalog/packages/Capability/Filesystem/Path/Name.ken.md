@@ -35,26 +35,20 @@ gone, and `trailing_slash_inert` removes those trailing slashes one at a
 time. `suffix_strip` gives the result of `strip_suffix` in both of its cases.
 Parsing options, reporting errors and writing the terminator are client work.
 
-The contract is spec §83,
-[Last component and parent prefix of a path](../../../../../spec/50-stdlib/83-path-names.md).
+The contract is spec §83, [Last component and parent prefix of a
+path](../../../../../spec/50-stdlib/83-path-names.md).
 
 ## Definition
 
-### The slash test and the reversed view
-
-A slash is byte `0x2F`. The package tests for it with `path_byte_is_slash`
-from `Capability.Filesystem.Path.Posix`, so there is one slash classifier,
-and `name_slash_byte` is Posix's `path_slash_byte` under the spec's name.
-`name_slash` and `name_dot` are the one-byte results `/` and `.`, built with
-`list_to_bytes` so that their byte lists are known.
+### The three operations
 
 Both name operations look at the end of the path, so they work on the
 reversed byte list. There, the trailing slashes come first, then the last
-component, then the separator run, then the parent prefix, reversed. Three
-scans take that apart: `name_drop_slashes` drops a leading run of slashes,
-`name_take_run` keeps a leading run of other bytes, and `name_drop_run` drops
-it. Each scan passes the slash test of the byte in front to `name_pick`, which
-selects the slash case or the other case.
+component, then the separator run, then the parent prefix, reversed.
+`base_name` and `dir_name` reverse the operand once and drop its leading
+slashes, which were the trailing ones; `name_last` and `name_dir` then read
+the rest. `strip_suffix suffix name` compares the reversed suffix with the
+reversed name through `name_strip`.
 
 ```ken
 import Capability.Filesystem.Path.Posix (path_byte_is_slash, path_slash_byte)
@@ -76,6 +70,34 @@ import Data.Binary.BytesPrimitiveContracts (bytes_concat_list_view)
 
 import Data.Collections.Derived (list_all, list_append, reverse)
 
+pub fn base_name (path : Bytes) : Bytes =
+  name_last
+    (reverse UInt8 (bytes_to_list path))
+    (name_drop_slashes (reverse UInt8 (bytes_to_list path)))
+
+pub fn dir_name (path : Bytes) : Bytes =
+  name_dir
+    (reverse UInt8 (bytes_to_list path))
+    (name_drop_slashes (reverse UInt8 (bytes_to_list path)))
+
+pub fn strip_suffix (suffix : Bytes) (name : Bytes) : Bytes =
+  name_strip (reverse UInt8 (bytes_to_list suffix)) (reverse UInt8 (bytes_to_list name)) name
+```
+
+### The slash test and the scans
+
+A slash is byte `0x2F`. The package tests for it with `path_byte_is_slash`
+from `Capability.Filesystem.Path.Posix`, so there is one slash classifier,
+and `name_slash_byte` is Posix's `path_slash_byte` under the spec's name.
+`name_slash` and `name_dot` are the one-byte results `/` and `.`, built with
+`list_to_bytes` so that their byte lists are known.
+
+Three scans take the reversed path apart: `name_drop_slashes` drops a
+leading run of slashes, `name_take_run` keeps a leading run of other bytes,
+and `name_drop_run` drops it. Each scan passes the slash test of the byte in
+front to `name_pick`, which selects the slash case or the other case.
+
+```ken
 const name_slash_byte : UInt8 = path_slash_byte
 
 const name_slash : Bytes = list_to_bytes (Cons UInt8 name_slash_byte (Nil UInt8))
@@ -83,12 +105,6 @@ const name_slash : Bytes = list_to_bytes (Cons UInt8 name_slash_byte (Nil UInt8)
 const name_dot : Bytes = list_to_bytes (Cons UInt8 (46 : UInt8) (Nil UInt8))
 
 const name_empty : Bytes = list_to_bytes (Nil UInt8)
-
-fn name_pick (on_slash : List UInt8) (otherwise : List UInt8) (slash : Bool) : List UInt8 =
-  match slash {
-    True ↦ on_slash;
-    False ↦ otherwise
-  }
 
 fn name_drop_slashes (xs : List UInt8) : List UInt8 =
   match xs {
@@ -110,15 +126,20 @@ fn name_drop_run (xs : List UInt8) : List UInt8 =
     Cons byte rest ↦
       name_pick (Cons UInt8 byte rest) (name_drop_run rest) (path_byte_is_slash byte)
   }
+
+fn name_pick (on_slash : List UInt8) (otherwise : List UInt8) (slash : Bool) : List UInt8 =
+  match slash {
+    True ↦ on_slash;
+    False ↦ otherwise
+  }
 ```
 
 ### The last component and the parent
 
-Both operations first drop the trailing slashes from the reversed path. If
-nothing is left, `name_whole` tells the empty operand from an all-slash one.
-Otherwise `name_last` keeps the run of other bytes that follows and reverses
-it back. `name_dir` drops that run instead, and `name_parent` decides on what
-remains:
+If nothing is left once the trailing slashes are dropped, `name_whole` tells
+the empty operand from an all-slash one. Otherwise `name_last` keeps the run
+of other bytes that follows and reverses it back. `name_dir` drops that run
+instead, and `name_parent` decides on what remains:
 
 - **Nothing remains.** There was no separator, so the parent is `.`.
 - **A separator run remains.** `name_parent` drops the whole run, and
@@ -126,28 +147,10 @@ remains:
   the path in its original order, repeated slashes included.
 
 ```ken
-fn name_whole (reversed : List UInt8) (on_empty : Bytes) : Bytes =
-  match reversed {
-    Nil ↦ on_empty;
-    Cons byte rest ↦ name_slash
-  }
-
 fn name_last (reversed : List UInt8) (kept : List UInt8) : Bytes =
   match kept {
     Nil ↦ name_whole reversed name_empty;
     Cons byte rest ↦ list_to_bytes (reverse UInt8 (name_take_run (Cons UInt8 byte rest)))
-  }
-
-fn name_prefix (reversed : List UInt8) : Bytes =
-  match reversed {
-    Nil ↦ name_slash;
-    Cons byte rest ↦ list_to_bytes (reverse UInt8 (Cons UInt8 byte rest))
-  }
-
-fn name_parent (after : List UInt8) : Bytes =
-  match after {
-    Nil ↦ name_dot;
-    Cons byte rest ↦ name_prefix (name_drop_slashes rest)
   }
 
 fn name_dir (reversed : List UInt8) (kept : List UInt8) : Bytes =
@@ -156,20 +159,27 @@ fn name_dir (reversed : List UInt8) (kept : List UInt8) : Bytes =
     Cons byte rest ↦ name_parent (name_drop_run (Cons UInt8 byte rest))
   }
 
-pub fn base_name (path : Bytes) : Bytes =
-  name_last
-    (reverse UInt8 (bytes_to_list path))
-    (name_drop_slashes (reverse UInt8 (bytes_to_list path)))
+fn name_parent (after : List UInt8) : Bytes =
+  match after {
+    Nil ↦ name_dot;
+    Cons byte rest ↦ name_prefix (name_drop_slashes rest)
+  }
 
-pub fn dir_name (path : Bytes) : Bytes =
-  name_dir
-    (reverse UInt8 (bytes_to_list path))
-    (name_drop_slashes (reverse UInt8 (bytes_to_list path)))
+fn name_prefix (reversed : List UInt8) : Bytes =
+  match reversed {
+    Nil ↦ name_slash;
+    Cons byte rest ↦ list_to_bytes (reverse UInt8 (Cons UInt8 byte rest))
+  }
+
+fn name_whole (reversed : List UInt8) (on_empty : Bytes) : Bytes =
+  match reversed {
+    Nil ↦ on_empty;
+    Cons byte rest ↦ name_slash
+  }
 ```
 
 ### Removing a suffix
 
-`strip_suffix suffix name` compares the two byte lists from their ends.
 `name_strip` walks the reversed suffix and the reversed name together, and
 `name_choose` keeps going while the bytes are equal. When the suffix runs out
 with name bytes left over, those bytes are the result. When the suffix runs
@@ -178,12 +188,6 @@ first, the name is returned unchanged. An empty suffix therefore never changes
 the name.
 
 ```ken
-fn name_choose (stripped : Bytes) (kept : Bytes) (same : Bool) : Bytes =
-  match same {
-    True ↦ stripped;
-    False ↦ kept
-  }
-
 fn name_strip (suffix : List UInt8) (reversed : List UInt8) (name : Bytes) : Bytes =
   match suffix {
     Nil ↦
@@ -199,8 +203,11 @@ fn name_strip (suffix : List UInt8) (reversed : List UInt8) (name : Bytes) : Byt
       }
   }
 
-pub fn strip_suffix (suffix : Bytes) (name : Bytes) : Bytes =
-  name_strip (reverse UInt8 (bytes_to_list suffix)) (reverse UInt8 (bytes_to_list name)) name
+fn name_choose (stripped : Bytes) (kept : Bytes) (same : Bool) : Bytes =
+  match same {
+    True ↦ stripped;
+    False ↦ kept
+  }
 ```
 
 ## Using it
@@ -1952,8 +1959,8 @@ structural `Bytes` view.
 
 ## Trust & derivation
 
-1. **Spec.** Spec §83,
-   [Last component and parent prefix of a path](../../../../../spec/50-stdlib/83-path-names.md).
+1. **Spec.** Spec §83, [Last component and parent prefix of a
+   path](../../../../../spec/50-stdlib/83-path-names.md).
 2. **Public API.** `base_name`, `dir_name` and `strip_suffix`, and the
    theorems `name_split`, `name_bare`, `name_root`, `trailing_slash_inert`
    and `suffix_strip`. Every other declaration is private.
@@ -1961,7 +1968,8 @@ structural `Bytes` view.
 
    | Reader task | Section |
    |---|---|
-   | Read how the slash test and scans work | [The slash test and the reversed view](#the-slash-test-and-the-reversed-view) |
+   | Read the three operations | [The three operations](#the-three-operations) |
+| Read how the slash test and scans work | [The slash test and the scans](#the-slash-test-and-the-scans) |
    | Read the two name operations | [The last component and the parent](#the-last-component-and-the-parent) |
    | Remove a suffix | [Removing a suffix](#removing-a-suffix) |
    | Read a law's proof | [Laws & proofs](#laws--proofs) |
