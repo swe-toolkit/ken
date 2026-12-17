@@ -1386,11 +1386,13 @@ mod tests {
     /// classifier thread overflows this stack. THE GAP: this test builds the
     /// variant record in core; no surface program found on this base reaches
     /// the folding rung, because R1's own field type is inferable after β.
-    /// On this base the surface refuses a named projection of an earlier
-    /// field inside a later class field type (`.field`: E0038). A surface Σ
-    /// whose later component type uses `.1` of an earlier pair is accepted,
-    /// but that component is not classified through its substituted type,
-    /// so it does not reach the folding rung either. A recursive
+    /// On this base the surface refuses a projection of an earlier field
+    /// inside a later field type in two forms: a named projection in a class
+    /// field type (`.field`: E0038), and a positional `.1` written in type
+    /// position (E0001). The same Σ written as the body of a `Type`-valued
+    /// function, where `.1` is an expression, is accepted, but its later
+    /// component is not classified through its substituted type. None of
+    /// these surface forms reaches the folding rung. A recursive
     /// constant whose unfolding is canonical and holds a stuck self-call is
     /// not reached here either.
     #[test]
