@@ -48,7 +48,13 @@ pub fn caret_byte (b : UInt8) : List UInt8 = caret_split b (caret_is_high b)
 pub fn visible_byte (m : VisibleMode) (b : UInt8) : List UInt8 =
   match m {
     MkVisibleMode v t e ↦
-      visible_byte_case v t e b (visible_code b (9 : Int)) (visible_code b (10 : Int))
+      visible_byte_case
+        v
+        t
+        e
+        b
+        (visible_code b visible_ht_code)
+        (visible_code b visible_lf_code)
   }
 
 pub data VisibleState = MkVisibleState Bool
@@ -71,7 +77,7 @@ pub fn visible_finish (s : VisibleState) : List UInt8 =
   match s {
     MkVisibleState held ↦
       match held {
-        True ↦ Cons UInt8 visible_cr (Nil UInt8);
+        True ↦ Cons UInt8 (int_to_uint8_raw visible_cr_code) (Nil UInt8);
         False ↦ Nil UInt8
       }
   }
@@ -103,6 +109,44 @@ fn caret_seven_case (b : UInt8) (control : Bool) (printable : Bool) : List UInt8
 
 fn visible_code (b : UInt8) (n : Int) : Bool = eq_int (uint8_to_int b) n
 
+const visible_ht_code : Int = (9 : Int)
+
+const visible_lf_code : Int = (10 : Int)
+
+const visible_cr_code : Int = (13 : Int)
+
+const caret_del_code : Int = (127 : Int)
+
+fn visible_starts_lf (xs : List UInt8) : Bool =
+  match xs {
+    Nil ↦ False;
+    Cons x rest ↦ visible_code x visible_lf_code
+  }
+
+fn visible_tab_form (t : Bool) (b : UInt8) : List UInt8 =
+  match t {
+    True ↦ caret_byte b;
+    False ↦ Cons UInt8 b (Nil UInt8)
+  }
+
+fn visible_newline_form (e : Bool) (b : UInt8) : List UInt8 =
+  match e {
+    True ↦ Cons UInt8 (36 : UInt8) (Cons UInt8 b (Nil UInt8));
+    False ↦ Cons UInt8 b (Nil UInt8)
+  }
+
+fn visible_other_form (v : Bool) (b : UInt8) : List UInt8 =
+  match v {
+    True ↦ caret_byte b;
+    False ↦ Cons UInt8 b (Nil UInt8)
+  }
+
+fn visible_crlf_form (l : UInt8) : List UInt8 =
+  Cons
+    UInt8
+    (94 : UInt8)
+    (Cons UInt8 (77 : UInt8) (Cons UInt8 (36 : UInt8) (Cons UInt8 l (Nil UInt8))))
+
 fn visible_byte_case
       (v : Bool) (t : Bool) (e : Bool) (b : UInt8) (tab : Bool) (newline : Bool)
     : List UInt8 =
@@ -127,15 +171,13 @@ fn visible_byte_case
       }
   }
 
-const visible_cr : UInt8 = (13 : UInt8)
-
 fn visible_feed (m : VisibleMode) (s : VisibleState) (x : UInt8) : VisibleStep =
   match s {
     MkVisibleState held ↦
       match held {
-        True ↦ visible_feed_held m x (visible_code x (10 : Int));
+        True ↦ visible_feed_held m x (visible_code x visible_lf_code);
         False ↦
-          visible_feed_clear m x (bool_and (visible_cr_mode m) (visible_code x (13 : Int)))
+          visible_feed_clear m x (bool_and (visible_cr_mode m) (visible_code x visible_cr_code))
       }
   }
 
@@ -147,8 +189,8 @@ fn visible_feed_held (m : VisibleMode) (x : UInt8) (newline : Bool) : VisibleSte
         (MkVisibleState False);
     False ↦
       visible_prefix
-        (Cons UInt8 visible_cr (Nil UInt8))
-        (visible_feed_clear m x (bool_and (visible_cr_mode m) (visible_code x (13 : Int))))
+        (Cons UInt8 (int_to_uint8_raw visible_cr_code) (Nil UInt8))
+        (visible_feed_clear m x (bool_and (visible_cr_mode m) (visible_code x visible_cr_code)))
   }
 
 fn visible_feed_clear (m : VisibleMode) (x : UInt8) (hold : Bool) : VisibleStep =
@@ -178,6 +220,11 @@ fn visible_ascii_printable (b : UInt8) : Bool =
 fn visible_is_v (m : VisibleMode) : Bool =
   match m {
     MkVisibleMode v t e ↦ v
+  }
+
+fn visible_is_t (m : VisibleMode) : Bool =
+  match m {
+    MkVisibleMode v t e ↦ t
   }
 
 fn visible_is_e (m : VisibleMode) : Bool =
@@ -365,7 +412,10 @@ theorem visible_pointwise_step
         VisibleStep
         (visible_glue
           m
-          (visible_feed_clear m x (bool_and (visible_cr_mode m) (visible_code x (13 : Int))))
+          (visible_feed_clear
+            m
+            x
+            (bool_and (visible_cr_mode m) (visible_code x visible_cr_code)))
           rest)
         (visible_glue m (visible_feed_clear m x False) rest)
         (MkVisibleStep
@@ -379,7 +429,7 @@ theorem visible_pointwise_step
           (λcr.
             visible_glue
               m
-              (visible_feed_clear m x (bool_and cr (visible_code x (13 : Int))))
+              (visible_feed_clear m x (bool_and cr (visible_code x visible_cr_code)))
               rest)
           quiet)
         (cong
