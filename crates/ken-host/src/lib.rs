@@ -1509,7 +1509,7 @@ mod tests {
         // trips `parse_probe`'s "duplicate probe fact". Those pre-existing gates
         // are the real first line for duplicates; this anchor is not, and does
         // not claim to be.
-        const EXPECTED_ABI_FACT_NAMES: [&str; 43] = [
+        const EXPECTED_ABI_FACT_NAMES: [&str; 44] = [
             "POINTER_WIDTH",
             "POINTER_ALIGNMENT",
             "C_CHAR_WIDTH",
@@ -1553,6 +1553,7 @@ mod tests {
             "SYS_MUNMAP",
             "ERRNO_ENOENT",
             "ERRNO_EEXIST",
+            "ERRNO_ENOTDIR",
         ];
         let pinned: std::collections::BTreeSet<&str> =
             EXPECTED_ABI_FACT_NAMES.iter().copied().collect();

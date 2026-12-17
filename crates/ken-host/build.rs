@@ -585,6 +585,7 @@ fn linux_raw_facts() -> Vec<(&'static str, u64)> {
         ("SYS_MUNMAP", general::__NR_munmap.into()),
         ("ERRNO_ENOENT", errno::ENOENT.into()),
         ("ERRNO_EEXIST", errno::EEXIST.into()),
+        ("ERRNO_ENOTDIR", errno::ENOTDIR.into()),
     ]
 }
 
