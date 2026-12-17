@@ -1,0 +1,92 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+import Core.Classes.LawfulClasses (DecEq, DecEq_instance_List, DecEq_instance_UInt8, IsTrue)
+import Core.Logic.Or (Or, Inl, Inr)
+import Data.Collections.Derived (list_elem, list_elem_later)
+
+const RequestId : Type = List UInt8
+
+const request_id_eq : DecEq RequestId = DecEq_instance_List UInt8 DecEq_instance_UInt8
+
+data IdMembership (id : RequestId) (ids : List RequestId) : Type where {
+  IdPresent : list_elem RequestId id ids → IdMembership id ids;
+  IdAbsent : (list_elem RequestId id ids → Bottom) → IdMembership id ids
+}
+
+fn decide_cons
+      (id : RequestId)
+      (head : RequestId)
+      (tail : List RequestId)
+      (in_tail : IdMembership id tail)
+      (matches_head : Bool)
+    : Equal Bool (request_id_eq.eq id head) matches_head
+      → IdMembership id (Cons RequestId head tail) =
+  match matches_head {
+    True ↦
+      λdecision.
+        IdPresent
+          id
+          (Cons RequestId head tail)
+          (trunc_intro
+            (Inl
+              (Equal RequestId id head)
+              (list_elem RequestId id tail)
+              (request_id_eq.sound id head decision)));
+    False ↦
+      λdecision.
+        match in_tail {
+          IdPresent member ↦
+            IdPresent
+              id
+              (Cons RequestId head tail)
+              (list_elem_later RequestId id head tail member);
+          IdAbsent absent ↦
+            IdAbsent
+              id
+              (Cons RequestId head tail)
+              (λmember.
+                elim_trunc
+                  Bottom
+                  (λwhere_id.
+                    match where_id {
+                      Inl same ↦
+                        contradict_decision
+                          (request_id_eq.eq id head)
+                          decision
+                          (request_id_eq.complete id head same);
+                      Inr later ↦ absent later
+                    })
+                  member)
+        }
+  }
+
+fn decide_member (id : RequestId) (ids : List RequestId) : IdMembership id ids =
+  match ids {
+    Nil ↦ IdAbsent id (Nil RequestId) (λmember. member);
+    Cons head tail ↦
+      decide_cons id head tail (decide_member id tail) (request_id_eq.eq id head) Refl
+  }
+
+theorem contradict_decision
+      (decision : Bool)
+    : Equal Bool decision False → IsTrue decision → Bottom =
+  match decision {
+    True ↦ λis_false. λis_true. is_false;
+    False ↦ λis_false. λis_true. is_true
+  }
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+  let
+    sought = Cons UInt8 1 (Nil UInt8);
+    other = Cons UInt8 2 (Nil UInt8);
+    ids = Cons RequestId sought (Nil RequestId)
+  in
+    match decide_member sought ids {
+      IdAbsent _ ↦ host_pure AFull ExitCode (ExitCode.Failure 41);
+      IdPresent _ ↦
+        match decide_member other ids {
+          IdPresent _ ↦ host_pure AFull ExitCode (ExitCode.Failure 42);
+          IdAbsent _ ↦ host_pure AFull ExitCode (ExitCode.Failure 12)
+        }
+    }
