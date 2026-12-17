@@ -1,8 +1,8 @@
 //! Checked clients for `spec/50-stdlib/85-visible-bytes.md`, the caret,
 //! per-byte and stream rendering of `Data.Text.Visible`.
 //!
-//! This file holds the trust pin and the clients of the laws the package
-//! proves so far: every §85 Completion law except `visible_crlf`.
+//! This file holds the trust pin and the clients of the twelve §85
+//! Completion laws.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -14,7 +14,7 @@ const MODULE: &str = "Data.Text.Visible";
 const PACKAGE: &str = include_str!("../../../catalog/packages/Data/Text/Visible.ken.md");
 
 /// The public operations and proved laws of §85 the package owns.
-const PUBLIC_DEFINITIONS: [&str; 18] = [
+const PUBLIC_DEFINITIONS: [&str; 19] = [
     "caret_byte",
     "visible_byte",
     "visible_start",
@@ -30,6 +30,7 @@ const PUBLIC_DEFINITIONS: [&str; 18] = [
     "visible_newline",
     "visible_other",
     "visible_pointwise",
+    "visible_crlf",
     "visible_unpaired",
     "visible_empty",
     "visible_chunked",
@@ -76,6 +77,16 @@ theorem client_other
       (not_lf : IsTrue (bool_not (visible_code b visible_lf_code)))
     : Equal (List UInt8) (visible_byte m b) (visible_other_form (visible_is_v m) b) =
   visible_other m b not_ht not_lf
+
+theorem client_crlf
+      (m : VisibleMode) (c : UInt8) (l : UInt8) (rest : List UInt8)
+      (cr_mode : IsTrue (visible_cr_mode m))
+      (cr : IsTrue (visible_code c visible_cr_code))
+      (lf : IsTrue (visible_code l visible_lf_code))
+    : Equal (List UInt8)
+        (visible_list m (Cons UInt8 c (Cons UInt8 l rest)))
+        (list_append UInt8 (visible_crlf_form l) (visible_list m rest)) =
+  visible_crlf m c l rest cr_mode cr lf
 
 theorem client_unpaired
       (m : VisibleMode) (x : UInt8) (rest : List UInt8)
@@ -203,13 +214,13 @@ fn exact_trust_and_owned_public_api() {
 }
 
 /// Source: §85.3 and the frame's AC-1. Promise class: durable invariant.
-/// MEASURED: eleven clients whose types restate the §85.3 statements of the
+/// MEASURED: twelve clients whose types restate the §85.3 statements of the
 /// proved laws over the package's vocabulary elaborate after the package
 /// source in one Strict unit, and each body cites the owned law Const.
 /// CLAIMED: each proved law is kernel-checked at its stated type and binder
 /// order.
 /// THE GAP: the vocabulary is the package's own, so this pins the
-/// statements, not the operations; the remaining laws are not yet proved.
+/// statements, not the operations.
 #[test]
 fn laws_check_at_stated_types() {
     let source = package_source();
@@ -224,6 +235,7 @@ fn laws_check_at_stated_types() {
         ("client_newline", "visible_newline"),
         ("client_other", "visible_other"),
         ("client_pointwise", "visible_pointwise"),
+        ("client_crlf", "visible_crlf"),
         ("client_unpaired", "visible_unpaired"),
         ("client_empty", "visible_empty"),
         ("client_chunked", "visible_chunked"),

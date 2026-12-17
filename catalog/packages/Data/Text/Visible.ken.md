@@ -32,6 +32,13 @@ shown as `^M` before the line feed's own rendering; followed by any other
 byte, it is emitted raw and that byte is processed from the cleared state.
 `visible_finish` emits a still-held carriage return raw.
 
+The `^`, `M` and `$` marks are each written once, as a private constant, and
+named at every site. Each occurrence of a `UInt8` literal elaborates to its
+own opaque constant, so two occurrences of the same literal are not equal to
+the kernel; the laws compare the renderer's marks with the forms' marks, and
+only a shared definition makes them agree. A raw carriage return is written
+`int_to_uint8_raw visible_cr_code` for the same reason.
+
 ```ken
 import Core.Classes.LawfulClasses (IsTrue, Ord_instance_Int, bool_and, bool_not, bool_or)
 
@@ -109,6 +116,12 @@ fn caret_seven_case (b : UInt8) (control : Bool) (printable : Bool) : List UInt8
 
 fn visible_code (b : UInt8) (n : Int) : Bool = eq_int (uint8_to_int b) n
 
+const visible_caret_mark : UInt8 = (94 : UInt8)
+
+const visible_meta_mark : UInt8 = (77 : UInt8)
+
+const visible_end_mark : UInt8 = (36 : UInt8)
+
 const visible_ht_code : Int = (9 : Int)
 
 const visible_lf_code : Int = (10 : Int)
@@ -131,7 +144,7 @@ fn visible_tab_form (t : Bool) (b : UInt8) : List UInt8 =
 
 fn visible_newline_form (e : Bool) (b : UInt8) : List UInt8 =
   match e {
-    True ↦ Cons UInt8 (36 : UInt8) (Cons UInt8 b (Nil UInt8));
+    True ↦ Cons UInt8 visible_end_mark (Cons UInt8 b (Nil UInt8));
     False ↦ Cons UInt8 b (Nil UInt8)
   }
 
@@ -144,8 +157,8 @@ fn visible_other_form (v : Bool) (b : UInt8) : List UInt8 =
 fn visible_crlf_form (l : UInt8) : List UInt8 =
   Cons
     UInt8
-    (94 : UInt8)
-    (Cons UInt8 (77 : UInt8) (Cons UInt8 (36 : UInt8) (Cons UInt8 l (Nil UInt8))))
+    visible_caret_mark
+    (Cons UInt8 visible_meta_mark (Cons UInt8 visible_end_mark (Cons UInt8 l (Nil UInt8))))
 
 fn visible_byte_case
       (v : Bool) (t : Bool) (e : Bool) (b : UInt8) (tab : Bool) (newline : Bool)
@@ -173,7 +186,7 @@ fn visible_feed_held (m : VisibleMode) (x : UInt8) (newline : Bool) : VisibleSte
   match newline {
     True ↦
       MkVisibleStep
-        (Cons UInt8 (94 : UInt8) (Cons UInt8 (77 : UInt8) (visible_byte m x)))
+        (Cons UInt8 visible_caret_mark (Cons UInt8 visible_meta_mark (visible_byte m x)))
         (MkVisibleState False);
     False ↦
       visible_prefix
@@ -230,14 +243,14 @@ fn caret_is_high (b : UInt8) : Bool = leq_int (128 : Int) (uint8_to_int b)
 fn caret_control_form (b : UInt8) : List UInt8 =
   Cons
     UInt8
-    (94 : UInt8)
+    visible_caret_mark
     (Cons UInt8 (int_to_uint8_raw (add_int (uint8_to_int b) (64 : Int))) (Nil UInt8))
 
 const caret_delete_form : List UInt8 =
-  Cons UInt8 (94 : UInt8) (Cons UInt8 (63 : UInt8) (Nil UInt8))
+  Cons UInt8 visible_caret_mark (Cons UInt8 (63 : UInt8) (Nil UInt8))
 
 const caret_meta_prefix : List UInt8 =
-  Cons UInt8 (77 : UInt8) (Cons UInt8 (45 : UInt8) (Nil UInt8))
+  Cons UInt8 visible_meta_mark (Cons UInt8 (45 : UInt8) (Nil UInt8))
 
 fn caret_low (b : UInt8) : UInt8 = int_to_uint8_raw (sub_int (uint8_to_int b) (128 : Int))
 
@@ -269,8 +282,10 @@ concatenation.
 the low byte's caret form, given the explicit premise that the low byte
 fails the high test; the conversion layer does not let Ken prove that
 range fact. `visible_tab`, `visible_newline` and `visible_other` fix the
-per-byte cases under their code premises, and `visible_unpaired` shows that
-a head byte which does not open a CR LF pair is rendered on its own.
+per-byte cases under their code premises. `visible_crlf` renders a CR LF
+pair as `^M$` and the line feed when a carriage return is held, and
+`visible_unpaired` shows that a head byte which does not open a CR LF pair is
+rendered on its own.
 
 ```ken
 fn caret_at_least_32 (b : UInt8) : Bool = leq_int (32 : Int) (uint8_to_int b)
@@ -867,6 +882,107 @@ theorem visible_cr_release
         (int_to_uint8_raw visible_cr_code)
         (λy. Cons UInt8 y (Nil UInt8))
         (visible_cr_raw x cr)))
+
+pub theorem visible_crlf
+      (m : VisibleMode)
+      (c : UInt8)
+      (l : UInt8)
+      (rest : List UInt8)
+      (cr_mode : IsTrue (visible_cr_mode m))
+      (cr : IsTrue (visible_code c visible_cr_code))
+      (lf : IsTrue (visible_code l visible_lf_code))
+    : Equal
+        (List UInt8)
+        (visible_list m (Cons UInt8 c (Cons UInt8 l rest)))
+        (list_append UInt8 (visible_crlf_form l) (visible_list m rest)) =
+  let
+    later = visible_step m visible_start rest;
+    marked = Cons UInt8 visible_caret_mark (Cons UInt8 visible_meta_mark (visible_byte m l));
+    tail = visible_close later
+  in
+    trans
+      (List UInt8)
+      (visible_close
+        (visible_glue
+          m
+          (visible_feed_clear
+            m
+            c
+            (bool_and (visible_cr_mode m) (visible_code c visible_cr_code)))
+          (Cons UInt8 l rest)))
+      (visible_close
+        (visible_prefix
+          (Nil UInt8)
+          (visible_glue m (visible_feed_held m l (visible_code l visible_lf_code)) rest)))
+      (list_append UInt8 (visible_crlf_form l) tail)
+      (cong
+        Bool
+        (List UInt8)
+        (bool_and (visible_cr_mode m) (visible_code c visible_cr_code))
+        True
+        (λhold.
+          visible_close (visible_glue m (visible_feed_clear m c hold) (Cons UInt8 l rest)))
+        (visible_and_true (visible_cr_mode m) (visible_code c visible_cr_code) cr_mode cr))
+      (trans
+        (List UInt8)
+        (visible_close
+          (visible_prefix
+            (Nil UInt8)
+            (visible_glue m (visible_feed_held m l (visible_code l visible_lf_code)) rest)))
+        (visible_close (visible_prefix (Nil UInt8) (visible_prefix marked later)))
+        (list_append UInt8 (visible_crlf_form l) tail)
+        (cong
+          Bool
+          (List UInt8)
+          (visible_code l visible_lf_code)
+          True
+          (λnewline.
+            visible_close
+              (visible_prefix
+                (Nil UInt8)
+                (visible_glue m (visible_feed_held m l newline) rest)))
+          lf)
+        (trans
+          (List UInt8)
+          (visible_close (visible_prefix (Nil UInt8) (visible_prefix marked later)))
+          (visible_close (visible_prefix marked later))
+          (list_append UInt8 (visible_crlf_form l) tail)
+          (cong
+            VisibleStep
+            (List UInt8)
+            (visible_prefix (Nil UInt8) (visible_prefix marked later))
+            (visible_prefix marked later)
+            visible_close
+            (visible_prefix_nil (visible_prefix marked later)))
+          (trans
+            (List UInt8)
+            (visible_close (visible_prefix marked later))
+            (list_append UInt8 marked tail)
+            (list_append UInt8 (visible_crlf_form l) tail)
+            (visible_close_prefix marked later)
+            (cong
+              (List UInt8)
+              (List UInt8)
+              (visible_byte m l)
+              (Cons UInt8 visible_end_mark (Cons UInt8 l (Nil UInt8)))
+              (λw.
+                Cons
+                  UInt8
+                  visible_caret_mark
+                  (Cons UInt8 visible_meta_mark (list_append UInt8 w tail)))
+              (trans
+                (List UInt8)
+                (visible_byte m l)
+                (visible_newline_form (visible_is_e m) l)
+                (Cons UInt8 visible_end_mark (Cons UInt8 l (Nil UInt8)))
+                (visible_newline m l lf)
+                (cong
+                  Bool
+                  (List UInt8)
+                  (visible_is_e m)
+                  True
+                  (λe. visible_newline_form e l)
+                  (visible_cr_mode_e m cr_mode)))))))
 
 theorem visible_held_rest
       (m : VisibleMode) (rest : List UInt8)
