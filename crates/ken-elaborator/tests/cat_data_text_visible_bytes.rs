@@ -259,6 +259,45 @@ fn exact_trust_and_owned_public_api() {
     }
 }
 
+/// Private helpers a client outside the package must not reach: a law
+/// helper, a shared mark constant and a stream helper.
+const PRIVATE_CONTROLS: [&str; 3] = ["visible_exclude", "visible_caret_mark", "visible_feed"];
+
+/// Source: §85.4.1 (the operations and laws are public) and the frame's
+/// deliverable. Promise class: durable invariant.
+/// MEASURED: after the real roots load, a unit outside the package
+/// selectively imports each public definition, data type and constructor
+/// under a fresh alias; the same import of each private control, which the
+/// package does own, is refused with `UnboundName` for its qualified name.
+/// CLAIMED: every §85 operation, law and type is on the package's public
+/// surface, and the import check can tell a public name from a private one.
+/// THE GAP: this is an inclusion check over the listed names; it does not
+/// claim that no other name is public.
+#[test]
+fn public_surface_imports_from_outside() {
+    let mut env = loaded();
+    let constructors = ["MkVisibleMode", "MkVisibleState", "MkVisibleStep"];
+    let names = PUBLIC_DEFINITIONS
+        .iter()
+        .chain(PUBLIC_TYPES.iter())
+        .chain(constructors.iter());
+    for (index, name) in names.enumerate() {
+        let alias = format!("outside_public_{index}");
+        env.elaborate_file(&format!("import {MODULE} ({name} as {alias})"))
+            .unwrap_or_else(|error| panic!("{name} must import from outside: {error:?}"));
+    }
+    for name in PRIVATE_CONTROLS {
+        owned(&env, name);
+        match env.elaborate_file(&format!("import {MODULE} ({name})")) {
+            Err(ElabError::UnboundName { name: refused, .. }) => {
+                assert_eq!(refused, format!("{MODULE}.{name}"));
+            }
+            Err(other) => panic!("private {name} refused for the wrong reason: {other:?}"),
+            Ok(_) => panic!("private {name} was unexpectedly published"),
+        }
+    }
+}
+
 /// Source: §85.3 and the frame's AC-1. Promise class: durable invariant.
 /// MEASURED: twelve clients whose types restate the §85.3 statements of the
 /// proved laws over the package's vocabulary elaborate after the package
