@@ -298,6 +298,7 @@ crates/ken-elaborator/tests/cat_cc8_env_config_decoder_acceptance.rs	catalog/pac
 crates/ken-elaborator/tests/cat_cc8_env_config_decoder_acceptance.rs	catalog/packages/Data/Text/Codec.ken.md	ken-elaborator::cat_cc8_env_config_decoder_acceptance
 crates/ken-elaborator/tests/cat_cc8_env_config_decoder_acceptance.rs	catalog/packages/Data/Text/StringBijection.ken.md	ken-elaborator::cat_cc8_env_config_decoder_acceptance
 crates/ken-elaborator/tests/cat_cc8_env_config_decoder_acceptance.rs	catalog/packages/Data/Text/StringKeys.ken.md	ken-elaborator::cat_cc8_env_config_decoder_acceptance
+crates/ken-elaborator/tests/cat_classes_fin_deceq.rs	catalog/packages/	ken-elaborator::cat_classes_fin_deceq
 crates/ken-elaborator/tests/cat_codec_import.rs	catalog/packages/	ken-elaborator::cat_codec_import
 crates/ken-elaborator/tests/cat_concat_map_append_law.rs	catalog/packages/	ken-elaborator::cat_concat_map_append_law
 crates/ken-elaborator/tests/cat_console_text_exports.rs	catalog/packages/Capability/Console/Text.ken.md	ken-elaborator::cat_console_text_exports
