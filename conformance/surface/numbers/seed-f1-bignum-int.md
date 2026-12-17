@@ -32,12 +32,11 @@ not two homes for one property:
   cannot reach. F1 delivers the "iff bignum" half of the ratified `18a §5.2`
   boundary.
 
-Neither bug is a false kernel proof: the kernel keeps `Eq` at a primitive type
-**neutral** (`ken-kernel/src/obs.rs:84`, no `eq→Eq` bridge, no `ken-interp`
-dependency), so the i128 wrap is a **wrong value in the tested-not-trusted
-interpreter ring** (`18a §4`), never a false proof — the F1 correctness AC is
-the **precondition for the eventual K3 trusted-base promotion** of these ops (a
-reduction that can produce a wrong value cannot be promoted to kernel-executed).
+At the pre-Layer-2 F1 baseline, primitive `Eq` stayed neutral and the kernel
+did not call `ken-interp`. The i128 wrap was a **wrong value in the tested-
+not-trusted interpreter ring** (`18a §4`), not a false kernel proof. The
+later kernel literal rules (`16 §2.2`, ADR 0013 Layer 2) are separate from
+this F1 runtime oracle and do not execute the interpreter reducer.
 
 ## Reading disciplines (what these cases pin, and how they flip)
 
@@ -356,11 +355,10 @@ Structural / trace assertions on the canonical encoding — never a value.
   one value produce identical canonical bytes; zero keeps exactly one zero
   limb; `sign` is preserved and `+n`/`−n` stay distinct. No case admits a
   raw-limb (unstripped) or sign-dropping encoding.
-- **Kernel-untouched boundary holds.** No case asserts a **kernel** reduction of
-  these ops — F1 is interp-local; `obs.rs:84` keeps `Eq` at a primitive type
-  neutral, so `eq_int (2^128) (2^128)` reduces in the **interpreter** to `true`
-  but the **kernel** does not reflect it into a definitional `Eq`. This is the
-  no-`trusted_base()`-promotion / no-false-proof line (`18a §4`).
+- **F1 is interpreter-local.** No case asserts a kernel reduction of these
+  ops. The kernel-neutral description belongs to the pre-Layer-2 baseline,
+  not the later literal contract (`16 §2.2`). This seed only tests the
+  interpreter and durable-value behavior.
 
 ## Relationship to `seed-numbers.md` (single-home discipline)
 
@@ -385,5 +383,5 @@ Per `18a §4.1` / the F1 brief's OUT scope — flagged so no case over-reaches:
   obligation, negative-`mod` truncated) — `18a §2` / `35 §3.1`, already seeded
   in `seed-numbers.md §3.1`; F1's representation must **support** correct bignum
   div/mod when that WP lands, but F1 does not add the div/mod arm.
-- **`Decimal` / `Char` demotes** and any **K3 trusted-base promotion** — ride F1
-  but are their own frames.
+- **`Decimal` / `Char` demotes** and **kernel literal computation** are
+  separate from the F1 runtime contract.

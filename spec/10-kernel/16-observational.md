@@ -533,8 +533,8 @@ is recorded, each registration is refused unless its `true_id` (respectively
 `bool_true`) is that constructor. Registration order therefore does not
 matter. The reduct is `true_id` or `false_id` as the table states; it is never
 selected by constructor position or constructor name. This rekeying also
-covers the existing `leq_int` rule. Removing a declaration removes any
-recorded truth constructor whose inductive or constructor it was.
+covers the existing `leq_int` rule. A refused registration records no truth
+constructor.
 
 The table is for fully applied operations (no level arguments). In the Int
 rows the operand WHNFs must be `IntLit m` and `IntLit n`; in the UInt8 rows

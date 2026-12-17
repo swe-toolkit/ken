@@ -569,10 +569,10 @@ operands and Eq at UInt8. These finite vectors are not the build child's
 - spec: `16 §2.2`
 - given: Use a fresh environment for each case, with a fixture Int literal
   carrier, `Bool'` declaring `F'` first and `T'` second, and the same
-  `eq_int' : Int → Int → Bool'` signature throughout. The certificate, when
-  installed, is for the fixture carrier and `eq_int'`, with `bool_true = T'`.
-  In each ordered pair below the first constructor is `true_id` and the
-  second is `false_id`.
+  `eq_int' : Int → Int → Bool'` signature throughout. Unless specified
+  otherwise, the fixture certificate is for `eq_int'` and the fixture Int
+  carrier, with `bool_true = T'`. In each ordered pair below the first
+  constructor is `true_id` and the second is `false_id`.
   1. Register the op as `(T', F')` with no certificate; query
      `whnf(eq_int' (IntLit 3) (IntLit 3))` and
      `whnf(eq_int' (IntLit 3) (IntLit 4))`.
@@ -580,14 +580,25 @@ operands and Eq at UInt8. These finite vectors are not the build child's
   3. Declare the certificate first, then register the op as `(F', T')`.
   4. Register the op as `(F', T')` first, then declare the certificate.
   5. Register the op as `(T', F')` first, then declare the certificate.
+  6. Try to declare the certificate with `bool_true = F'` and the ill-shaped
+     equality operation `bad' : Int → Bool'`. Then register `eq_int'` as
+     `(T', F')` and query `whnf(eq_int' (IntLit 3) (IntLit 3))`.
+  7. Try to register the op as `(F', F')`. Then declare the certificate
+     with `bool_true = T'`.
 - expect: In 1, registration succeeds and the queries return `T'` and `F'`,
   respectively. Both registrations succeed in 2 and 5. In 3, the certificate
   is accepted and the op registration is refused. In 4, the op registration
-  is accepted and the certificate registration is refused.
-- why: constructor position does not select Bool results; whichever
-  registration comes first fixes the truth identity for that inductive. The
+  is accepted and the certificate registration is refused. In 6, the
+  certificate is refused, the op registration succeeds, and the query
+  returns `T'`. In 7, the op registration is refused because the identities
+  are not distinct, and the certificate is accepted.
+- why: constructor position does not select Bool results; the first
+  successful registration fixes the truth identity for that inductive. The
   mismatch cases have no earlier registration of the refused kind, so a
-  duplicate-registration guard cannot account for either refusal.
+  duplicate-registration guard cannot account for either refusal. In 6 and
+  7, recording `F'` before validation would wrongly block the next
+  registration. Neither case has an earlier successful registration, so
+  no duplicate guard or real mismatch can account for that failure.
 
 ### conversion/int-add-literal-and-open-neutral (soundness)
 - spec: `16 §2.2`, `18a §5.2.1(1)`
