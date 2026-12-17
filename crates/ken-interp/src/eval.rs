@@ -3548,10 +3548,14 @@ pub trait HostHandler {
     /// Deterministic test seam after resolution and before handle operation.
     fn fs_after_resolve(&mut self) {}
 
+    /// Resolve `target` beneath `root`. When `target.directory_leaf` holds,
+    /// an operation that opens its leaf opens it as a directory: a regular
+    /// file there is `NotADirectory`, and a write or append never opens or
+    /// creates a regular file.
     fn fs_resolve(
         &mut self,
         root: &capabilities::FsHandle,
-        components: &[Vec<u8>],
+        target: &FsTarget,
         op: FsOpKind,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError>;
@@ -3875,12 +3879,15 @@ impl HostHandler for PosixHost {
     fn fs_resolve(
         &mut self,
         root: &capabilities::FsHandle,
-        components: &[Vec<u8>],
+        target: &FsTarget,
         op: FsOpKind,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
         #[cfg(target_os = "linux")]
         {
+            let components = &target.components;
+            let directory_leaf = target.directory_leaf;
+            let writes_leaf = matches!(op, FsOpKind::Write | FsOpKind::Append);
             let capabilities::FsHandle::Posix(root) = root else {
                 return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
             };
@@ -3910,9 +3917,9 @@ impl HostHandler for PosixHost {
                     }
                     return Ok(Resolution::Parent(current, component));
                 }
-                let request = if !last || op == FsOpKind::Enumerate {
+                let request = if !last || op == FsOpKind::Enumerate || directory_leaf {
                     HostOpenRequest::ReadDirectory
-                } else if matches!(op, FsOpKind::Write | FsOpKind::Append) {
+                } else if writes_leaf {
                     HostOpenRequest::ReadWrite
                 } else {
                     HostOpenRequest::Read
@@ -3920,6 +3927,12 @@ impl HostHandler for PosixHost {
                 match openat_handle(&current, &component, request) {
                     Ok(handle) => {
                         if last {
+                            if directory_leaf && writes_leaf {
+                                // Opening `x/` for writing is EISDIR on Linux.
+                                return Err(ResolveError::Io(io::Error::from(
+                                    io::ErrorKind::IsADirectory,
+                                )));
+                            }
                             return Ok(Resolution::Existing(handle));
                         }
                         stack.push(handle);
@@ -3960,7 +3973,8 @@ impl HostHandler for PosixHost {
                         Err(_)
                             if error.kind() == io::ErrorKind::NotFound
                                 && last
-                                && matches!(op, FsOpKind::Write | FsOpKind::Append) =>
+                                && writes_leaf
+                                && !directory_leaf =>
                         {
                             return Ok(Resolution::Parent(current, component));
                         }
@@ -3974,7 +3988,7 @@ impl HostHandler for PosixHost {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (root, components, op, symlink);
+            let _ = (root, target, op, symlink);
             Err(ResolveError::Io(host_abi_unsupported()))
         }
     }
@@ -4646,16 +4660,18 @@ impl HostHandler for CaptureHost {
     fn fs_resolve(
         &mut self,
         root: &capabilities::FsHandle,
-        components: &[Vec<u8>],
+        target: &FsTarget,
         op: FsOpKind,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
         self.fs_resolve_count += 1;
+        let directory_leaf = target.directory_leaf;
+        let writes_leaf = matches!(op, FsOpKind::Write | FsOpKind::Append);
         let capabilities::FsHandle::Virtual(root) = root else {
             return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
         };
         let mut stack = vec![*root];
-        let mut pending = components.to_vec();
+        let mut pending = target.components.clone();
         let mut index = 0;
         let mut symlink_hops = 0usize;
         while index < pending.len() {
@@ -4680,7 +4696,7 @@ impl HostHandler for CaptureHost {
                 return Ok(Resolution::Parent(current, part));
             }
             let Some(child) = self.fs_entries.get(&(current, part.clone())).copied() else {
-                if last && matches!(op, FsOpKind::Write | FsOpKind::Append) {
+                if last && writes_leaf && !directory_leaf {
                     return Ok(Resolution::Parent(current, part));
                 }
                 return Err(ResolveError::Io(io::Error::from(io::ErrorKind::NotFound)));
@@ -4718,6 +4734,17 @@ impl HostHandler for CaptureHost {
                 Some(VirtualFsNode::Directory) if !last => {
                     stack.push(child);
                     index += 1;
+                }
+                Some(VirtualFsNode::Directory) if directory_leaf && writes_leaf => {
+                    return Err(ResolveError::Io(io::Error::from(
+                        io::ErrorKind::IsADirectory,
+                    )));
+                }
+                Some(VirtualFsNode::Directory) => return Ok(Resolution::Existing(child)),
+                Some(_) if last && directory_leaf => {
+                    return Err(ResolveError::Io(io::Error::from(
+                        io::ErrorKind::NotADirectory,
+                    )));
                 }
                 Some(_) if last => return Ok(Resolution::Existing(child)),
                 Some(_) => {
@@ -5287,13 +5314,28 @@ pub fn check_fs_capability<'a>(
     ken_host::capability::check_fs_capability(cap, op, required)
 }
 
-pub fn fs_target_components(path: &[u8]) -> Result<Vec<Vec<u8>>, CapabilityDenied> {
+/// A scoped path target split into its named components.
+///
+/// An empty or `.` component names no entry and is not a component, but a
+/// target that ENDS in one (`x/`, `x/.`) requires its leaf to be a
+/// directory, as POSIX path resolution requires of a trailing slash.
+/// `directory_leaf` carries that requirement to the leaf open, so no walk
+/// re-reads the spelling.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FsTarget {
+    pub components: Vec<Vec<u8>>,
+    pub directory_leaf: bool,
+}
+
+pub fn fs_target_components(path: &[u8]) -> Result<FsTarget, CapabilityDenied> {
     if path.starts_with(b"/") {
         return Err(CapabilityDenied::ScopeEscape);
     }
     let mut components = Vec::new();
+    let mut directory_leaf = false;
     for component in path.split(|byte| *byte == b'/') {
         if component.is_empty() || component == b"." {
+            directory_leaf = true;
             continue;
         }
         if component == b".." {
@@ -5302,9 +5344,13 @@ pub fn fs_target_components(path: &[u8]) -> Result<Vec<Vec<u8>>, CapabilityDenie
         if component.contains(&0) {
             return Err(CapabilityDenied::ScopeEscape);
         }
+        directory_leaf = false;
         components.push(component.to_vec());
     }
-    Ok(components)
+    Ok(FsTarget {
+        components,
+        directory_leaf,
+    })
 }
 
 /// Map a `std::io::ErrorKind` to Ken's in-language `IOError` sum (D2, D5:
@@ -5527,9 +5573,9 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         path: &[u8],
         request: ken_host::OpenRequest,
     ) -> Result<ken_host::ResourceHandleV1, ken_host::FileErrorCauseV1> {
-        let components = fs_target_components(path)
+        let target = fs_target_components(path)
             .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))?;
-        let (leaf, parents) = components.split_last().ok_or_else(|| {
+        let (leaf, parents) = target.components.split_last().ok_or_else(|| {
             ken_host::FileErrorCauseV1::Io(ken_host::IoErrorIdentityV1::InvalidInput)
         })?;
         let capabilities::FsHandle::Posix(mut parent) = grant.capability.scope().root.clone()
@@ -5556,6 +5602,31 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
                 ken_host::CapabilityDeniedV1::SymlinkDenied,
             ));
         }
+        let request = if target.directory_leaf {
+            match request {
+                ken_host::OpenRequest::Read | ken_host::OpenRequest::ReadDirectory => {
+                    ken_host::OpenRequest::ReadDirectory
+                }
+                // A write or create through `x/` never opens or creates a
+                // regular file; the directory open only names the refusal.
+                _ => {
+                    return Err(
+                        match ken_host::open_at(
+                            &parent,
+                            &leaf,
+                            ken_host::OpenRequest::ReadDirectory,
+                        ) {
+                            Ok(_) => ken_host::FileErrorCauseV1::Io(
+                                ken_host::IoErrorIdentityV1::IsDirectory,
+                            ),
+                            Err(error) => host_error_v1(error.into_io_error()),
+                        },
+                    );
+                }
+            }
+        } else {
+            request
+        };
         ken_host::open_resource_at_v1(&parent, &leaf, request)
             .map_err(|error| host_error_v1(error.into_io_error()))
     }
@@ -5566,12 +5637,12 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         path: &[u8],
         op: FsOpKind,
     ) -> Result<Resolution<H::Handle>, ken_host::FileErrorCauseV1> {
-        let components = fs_target_components(path)
+        let target = fs_target_components(path)
             .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))?;
         let scope = grant.capability.scope();
         let resolved = self
             .handler
-            .fs_resolve(&scope.root, &components, op, scope.symlink)
+            .fs_resolve(&scope.root, &target, op, scope.symlink)
             .map_err(|error| match error {
                 ResolveError::Denied(error) => {
                     ken_host::FileErrorCauseV1::Capability(map_denial_v1(error))
@@ -8425,7 +8496,7 @@ mod px0_target_classification_tests {
         ));
         match host.fs_resolve(
             &capabilities::FsHandle::Virtual(0),
-            &[],
+            &FsTarget::default(),
             FsOpKind::Read,
             capabilities::SymlinkPolicy::NoFollow,
         ) {
@@ -11830,5 +11901,262 @@ mod f1_bignum_tests {
             slot_neg, slot_pos,
             "+n and -n must have distinct content-addresses"
         );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod trailing_slash_directory_leaf_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    /// Every entry beneath `root`, keyed by its relative path: `None` for a
+    /// directory and the exact bytes for a file.
+    fn scope_bytes(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+        fn walk(root: &Path, here: &Path, out: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
+            for entry in std::fs::read_dir(here).unwrap() {
+                let path = entry.unwrap().path();
+                let key = path.strip_prefix(root).unwrap().to_path_buf();
+                if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                    out.insert(key, None);
+                    walk(root, &path, out);
+                } else {
+                    out.insert(key, Some(std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    /// The interpreter's production FS lane (`InterpreterHostBackend` over
+    /// `PosixHost`, the `ken run` host) rooted at a fresh scope holding a
+    /// regular file `one`, a directory `d` (with one file) and a regular
+    /// file `x`, with a full-authority root grant.
+    struct Lane {
+        directory: PathBuf,
+        host: PosixHost,
+        capabilities: ken_host::CapabilityTableV1,
+        revocation: ken_host::RevocationDomain,
+        resources: ken_host::ResourceTableV1,
+        token: ken_host::CapabilityTokenV1,
+    }
+
+    impl Lane {
+        fn new(lane: &str) -> Self {
+            let directory = std::env::temp_dir().join(format!(
+                "ken-interp-trailing-slash-{lane}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(directory.join("d")).unwrap();
+            std::fs::write(directory.join("d/inner"), b"inner").unwrap();
+            std::fs::write(directory.join("one"), b"one\n").unwrap();
+            std::fs::write(directory.join("x"), b"keep").unwrap();
+            let host = PosixHost::new_at(&directory);
+            let mut revocation = ken_host::RevocationDomain::default();
+            let mut capabilities = ken_host::CapabilityTableV1::default();
+            let token = capabilities.insert(ken_host::CapabilityGrantV1::mint_root(
+                ken_host::program_caps_fs_trace_identity_v1(),
+                host.mint_fs_cap(capabilities::AUTH_FULL),
+                &mut revocation,
+            ));
+            Self {
+                directory,
+                host,
+                capabilities,
+                revocation,
+                resources: ken_host::ResourceTableV1::default(),
+                token,
+            }
+        }
+
+        fn run(
+            &mut self,
+            operation: ken_host::HostOpV1,
+            request: ken_host::CanonicalRequestV1,
+        ) -> ken_host::CanonicalOutcomeV1 {
+            let mut backend = InterpreterHostBackend {
+                handler: &mut self.host,
+            };
+            ken_host::dispatch_host_op_v1(
+                &mut backend,
+                &self.capabilities,
+                &self.revocation,
+                &mut self.resources,
+                operation,
+                Some(self.token),
+                ken_host::ResourceInputsV1::None,
+                &request,
+            )
+            .expect("an FS row is a typed host reply")
+            .outcome
+        }
+    }
+
+    impl Drop for Lane {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    fn file_error_cause(
+        outcome: &ken_host::CanonicalOutcomeV1,
+    ) -> Option<ken_host::FileErrorCauseV1> {
+        match outcome {
+            ken_host::CanonicalOutcomeV1::Error(ken_host::SemanticErrorV1::File(error)) => {
+                Some(error.cause.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn io(identity: ken_host::IoErrorIdentityV1) -> Option<ken_host::FileErrorCauseV1> {
+        Some(ken_host::FileErrorCauseV1::Io(identity))
+    }
+
+    /// The write, create-new and append requests for `path`, in that order.
+    fn writes(path: &[u8]) -> [(ken_host::HostOpV1, ken_host::CanonicalRequestV1); 3] {
+        [
+            (
+                ken_host::HostOpV1::FsWriteFile,
+                ken_host::CanonicalRequestV1::FsWriteFile {
+                    path: path.to_vec(),
+                    create_policy: ken_host::CreatePolicyV1::CreateOrTruncate,
+                    bytes: b"new".to_vec(),
+                },
+            ),
+            (
+                ken_host::HostOpV1::FsWriteFile,
+                ken_host::CanonicalRequestV1::FsWriteFile {
+                    path: path.to_vec(),
+                    create_policy: ken_host::CreatePolicyV1::CreateNew,
+                    bytes: b"new".to_vec(),
+                },
+            ),
+            (
+                ken_host::HostOpV1::FsAppendFile,
+                ken_host::CanonicalRequestV1::FsAppendFile {
+                    path: path.to_vec(),
+                    bytes: b"new".to_vec(),
+                },
+            ),
+        ]
+    }
+
+    /// Promise class: durable invariant (POSIX path resolution: a trailing
+    /// slash on a non-directory is ENOTDIR; `IOError.NotDirectory`).
+    ///
+    /// MEASURED: through the shared typed dispatcher into the interpreter's
+    /// production backend, FsReadFile and FsMetadata of `one/` and `one/.`
+    /// (a regular file) fail with Io(NotDirectory); `d/` and `d/.` (a
+    /// directory) give exactly the outcome of `d`; `one` reads its bytes.
+    /// CLAIMED: the interpreter lane reads a target ending in `/` or `.`
+    /// only as a directory, and the suffix changes nothing for a directory.
+    /// THE GAP: no Ken program is evaluated; the request is built directly.
+    #[test]
+    fn trailing_slash_read_requires_a_directory_leaf_in_the_interpreter_lane() {
+        let mut lane = Lane::new("read");
+        let read = |path: &[u8]| ken_host::CanonicalRequestV1::FsReadFile {
+            path: path.to_vec(),
+        };
+        let metadata = |path: &[u8]| ken_host::CanonicalRequestV1::FsMetadata {
+            path: path.to_vec(),
+        };
+        let not_directory = io(ken_host::IoErrorIdentityV1::NotDirectory);
+
+        assert_eq!(
+            lane.run(ken_host::HostOpV1::FsReadFile, read(b"one")),
+            ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Bytes(
+                b"one\n".to_vec()
+            ))
+        );
+        for path in [b"one/".as_slice(), b"one/."] {
+            assert_eq!(
+                file_error_cause(&lane.run(ken_host::HostOpV1::FsReadFile, read(path))),
+                not_directory,
+                "read {path:?}"
+            );
+            assert_eq!(
+                file_error_cause(&lane.run(ken_host::HostOpV1::FsMetadata, metadata(path))),
+                not_directory,
+                "metadata {path:?}"
+            );
+        }
+        let read_d = file_error_cause(&lane.run(ken_host::HostOpV1::FsReadFile, read(b"d")));
+        assert!(
+            read_d.is_some(),
+            "reading a directory is refused on the base path"
+        );
+        let metadata_d = lane.run(ken_host::HostOpV1::FsMetadata, metadata(b"d"));
+        for path in [b"d/".as_slice(), b"d/."] {
+            assert_eq!(
+                file_error_cause(&lane.run(ken_host::HostOpV1::FsReadFile, read(path))),
+                read_d
+            );
+            assert_eq!(
+                lane.run(ken_host::HostOpV1::FsMetadata, metadata(path)),
+                metadata_d
+            );
+        }
+    }
+
+    /// Promise class: durable invariant for the `x/` rows (POSIX: a trailing
+    /// slash on a non-directory is ENOTDIR); normative compatibility vector
+    /// for the `absent/` and `d/` causes, which are this repair's choice and
+    /// pinned so the native lane's sibling (`ken-host` abi_v1
+    /// `trailing_slash_write_and_create_never_reach_a_regular_file_in_the_native_lane`)
+    /// stays equal.
+    ///
+    /// MEASURED: through the shared typed dispatcher into the interpreter's
+    /// production backend, FsWriteFile (CreateOrTruncate, CreateNew) and
+    /// FsAppendFile of `x/` and `x/.` (a regular file) fail with
+    /// Io(NotDirectory), of the missing `absent/` with Io(NotFound), and of
+    /// `d/` with Io(IsDirectory); the scope's byte state, recorded before
+    /// and after each row, is identical. The same writes of `x` and `fresh`
+    /// without the suffix succeed.
+    /// CLAIMED: the interpreter lane never opens or creates a regular file
+    /// through a target ending in `/` or `.`.
+    /// THE GAP: no Ken program is evaluated; FsOpenResource's write modes
+    /// take the same refusal but are not exercised here.
+    #[test]
+    fn trailing_slash_write_and_create_never_reach_a_regular_file_in_the_interpreter_lane() {
+        let mut lane = Lane::new("write");
+        for (path, expected) in [
+            (b"x/".as_slice(), ken_host::IoErrorIdentityV1::NotDirectory),
+            (b"x/.", ken_host::IoErrorIdentityV1::NotDirectory),
+            (b"absent/", ken_host::IoErrorIdentityV1::NotFound),
+            (b"d/", ken_host::IoErrorIdentityV1::IsDirectory),
+        ] {
+            for (operation, request) in writes(path) {
+                let before = scope_bytes(&lane.directory);
+                let outcome = lane.run(operation, request.clone());
+                let after = scope_bytes(&lane.directory);
+                eprintln!(
+                    "interpreter {request:?}: {outcome:?}; scope before {before:?}; after {after:?}"
+                );
+                assert_eq!(before, after, "{request:?} changed the scope");
+                assert_eq!(file_error_cause(&outcome), io(expected), "{request:?}");
+            }
+        }
+        assert_eq!(std::fs::read(lane.directory.join("x")).unwrap(), b"keep");
+        assert!(!lane.directory.join("absent").exists());
+
+        let unit = ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Unit);
+        let [truncate, create_new, append] = writes(b"x");
+        assert_eq!(lane.run(truncate.0, truncate.1), unit);
+        assert_eq!(lane.run(append.0, append.1), unit);
+        assert_eq!(std::fs::read(lane.directory.join("x")).unwrap(), b"newnew");
+        assert_eq!(
+            file_error_cause(&lane.run(create_new.0, create_new.1)),
+            io(ken_host::IoErrorIdentityV1::AlreadyExists)
+        );
+        let [_, fresh, _] = writes(b"fresh");
+        assert_eq!(lane.run(fresh.0, fresh.1), unit);
+        assert_eq!(std::fs::read(lane.directory.join("fresh")).unwrap(), b"new");
     }
 }

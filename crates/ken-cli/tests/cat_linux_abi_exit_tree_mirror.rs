@@ -7,8 +7,8 @@ use ken_host::{
     HostOpV1 as Op, IoErrorIdentityV1, SemanticErrorV1,
 };
 use ken_interp::eval::{
-    CapabilityDenied, ConsoleStream, FsOpKind, HostCreatePolicy, HostFileMetadata, HostHandler,
-    HostRead, PosixHost, Resolution, ResolveError,
+    CapabilityDenied, ConsoleStream, FsOpKind, FsTarget, HostCreatePolicy, HostFileMetadata,
+    HostHandler, HostRead, PosixHost, Resolution, ResolveError,
 };
 use ken_runtime::EffectObservation;
 use num_bigint::BigInt;
@@ -101,11 +101,11 @@ impl HostHandler for ScriptedHost {
     fn fs_resolve(
         &mut self,
         root: &capabilities::FsHandle,
-        components: &[Vec<u8>],
+        target: &FsTarget,
         op: FsOpKind,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
-        self.posix.fs_resolve(root, components, op, symlink)
+        self.posix.fs_resolve(root, target, op, symlink)
     }
 
     fn fs_read_at(&mut self, handle: &Self::Handle) -> io::Result<Vec<u8>> {

@@ -11,7 +11,7 @@ use std::path::Path;
 use ken_elaborator::capabilities::{self, Cap};
 use ken_host::{CreatePolicyV1, HostOpV1};
 use ken_interp::{
-    CapabilityDenied, ConsoleStream, FsOpKind, HostCreatePolicy, HostFileMetadata,
+    CapabilityDenied, ConsoleStream, FsOpKind, FsTarget, HostCreatePolicy, HostFileMetadata,
     HostHandler, HostRead, PosixHost, Resolution, ResolveError,
 };
 use num_bigint::BigInt;
@@ -359,10 +359,11 @@ impl HostHandler for ScriptedPosixHost {
     fn fs_resolve(
         &mut self,
         root: &capabilities::FsHandle,
-        components: &[Vec<u8>],
+        target: &FsTarget,
         op: FsOpKind,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
+        let components = &target.components;
         let expected = self.expected_fs.front().cloned();
         let mut completes_expected = true;
         if let Some(expected) = &expected {
@@ -373,7 +374,7 @@ impl HostHandler for ScriptedPosixHost {
                     .filter(|part| !part.is_empty() && *part != b".")
                     .map(ToOwned::to_owned)
                     .collect::<Vec<_>>();
-                if expected_components != components {
+                if &expected_components != components {
                     self.fail_assertion(format!(
                         "interpreter FS resolution diverged: expected={expected:?}, \
                          op={op:?}, components={components:?}"
@@ -389,7 +390,7 @@ impl HostHandler for ScriptedPosixHost {
                 "interpreter performed unplanned FS resolution: op={op:?}, components={components:?}"
             ));
         }
-        let result = self.inner.fs_resolve(root, components, op, symlink);
+        let result = self.inner.fs_resolve(root, target, op, symlink);
         match &result {
             Ok(_) if completes_expected => {
                 self.pending_fs = self.expected_fs.pop_front();
