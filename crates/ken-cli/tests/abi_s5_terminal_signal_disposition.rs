@@ -10,6 +10,10 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "support/process_blocked.rs"]
+mod process_blocked;
+use process_blocked::{blocked, Blocked};
+
 const BLOCKED_READER: &str = include_str!("fixtures/abi_s5_block_on_stdin.ken");
 const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64},"persistent":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64}}"#;
 
@@ -77,17 +81,6 @@ fn task_ids(pid: u32) -> io::Result<Vec<u32>> {
         .collect()
 }
 
-fn blocked_in_stdin_read(pid: u32) -> bool {
-    let Ok(tasks) = task_ids(pid) else {
-        return false;
-    };
-    tasks.into_iter().any(|tid| {
-        fs::read_to_string(format!("/proc/{pid}/task/{tid}/syscall"))
-            .ok()
-            .is_some_and(|syscall| syscall.split_whitespace().take(2).eq(["0", "0x0"]))
-    })
-}
-
 fn wait_until_read(parent: &mut Child, worker: bool) -> u32 {
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
@@ -97,7 +90,7 @@ fn wait_until_read(parent: &mut Child, worker: bool) -> u32 {
             vec![parent.id()]
         };
         for pid in candidates {
-            if blocked_in_stdin_read(pid) {
+            if blocked(pid, Blocked::ReadStdin) {
                 return pid;
             }
         }

@@ -5341,6 +5341,7 @@ mod tests {
             !crate::process_v1::child_pidfd_exited_for_test(child, 250).unwrap(),
             "revoked signal reached the live child"
         );
+        crate::test_support::wait_until_blocked(child.pid(), crate::test_support::Blocked::Sleep);
         child.send_signal(libc::SIGKILL).unwrap();
         assert_eq!(child.wait().unwrap(), crate::ChildExitV1::Signaled(9));
         unsafe { ken_host_invocation_v1_destroy(initialized.context) };

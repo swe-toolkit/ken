@@ -7,6 +7,10 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
+#[cfg(target_os = "linux")]
+#[path = "support/process_blocked.rs"]
+mod process_blocked;
+
 #[cfg(unix)]
 const FAULT_MARKER: &str = "KEN_CLI_WORKER_CHILD_FAULT_FD";
 
@@ -595,6 +599,10 @@ fn externally_signal_worker(signal: &str) -> Output {
         );
         std::thread::sleep(Duration::from_millis(10));
     };
+    // The worker may still be in ld.so when it first appears. Signal it only
+    // once it blocks in its own stdin read, so SIGKILL lands past the loader;
+    // the ABRT row waits the same way (CI-TEST-KILL-AFTER-LOADER).
+    process_blocked::wait_until_blocked(worker_pid, process_blocked::Blocked::ReadStdin);
     let killed = Command::new("kill")
         .arg(format!("-{signal}"))
         .arg(worker_pid.to_string())

@@ -29,9 +29,12 @@ const STUB_WRITER_READY_TIMEOUT: Duration = Duration::from_secs(5);
 // Forking also copies unrelated test pipes until exec; keep this control's
 // pause below the installed solver's two-second deadline.
 const FORCED_FORK_HOLD: Duration = Duration::from_millis(500);
-// The delayed stub sleeps for one second and emits a valid refuting model;
-// this shorter deadline makes enforced timeout the only Unknown outcome.
-const DELIBERATE_TIMEOUT_PROBE: Duration = Duration::from_millis(100);
+// The delayed stub sleeps for thirty seconds and then emits a valid refuting
+// model; this shorter deadline makes enforced timeout the only Unknown
+// outcome. Two seconds leaves python3 startup as a margin, so the timeout
+// kill lands in the stub's sleep rather than in its loader
+// (CI-TEST-KILL-AFTER-LOADER).
+const DELIBERATE_TIMEOUT_PROBE: Duration = Duration::from_secs(2);
 const STUB_WRITER_SCRIPT: &str = r#"
 import os, sys
 
@@ -218,7 +221,7 @@ fn delayed_valid_stub(dir: &TempDir) -> Z3ProcessConfig {
     let path = write_executable_stub(
         dir,
         "z3-delayed-stub",
-        "#!/usr/bin/python3\nimport sys, time\nsys.stdin.read()\ntime.sleep(1)\nprint('sat')\nprint('((k0 1))')\n",
+        "#!/usr/bin/python3\nimport sys, time\nsys.stdin.read()\ntime.sleep(30)\nprint('sat')\nprint('((k0 1))')\n",
     );
     Z3ProcessConfig {
         program: path,

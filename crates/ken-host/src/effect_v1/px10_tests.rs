@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{wait_until_blocked, Blocked};
 use std::io::Read;
 
 struct ProcessBackend;
@@ -156,6 +157,12 @@ fn process_signal_dispatches_seven_and_refuses_invalid_numbers() {
             .read_exact(&mut ready)
             .unwrap();
         assert_eq!(ready, *b"x");
+        // The ready byte precedes `exec sleep`; SIGKILL alone has no delivery
+        // witness, so it must land past the loader. Catchable signals keep
+        // their existing timing (CI-TEST-KILL-AFTER-LOADER).
+        if signal == 9 {
+            wait_until_blocked(child.pid(), Blocked::Sleep);
+        }
         let mut resources = ResourceTableV1::default();
         let (token, _) = resources.insert_child(child, provenance);
         let capabilities = CapabilityTableV1::default();
@@ -251,6 +258,7 @@ fn process_signal_dispatches_seven_and_refuses_invalid_numbers() {
             unreachable!()
         };
         assert_child_lives_before_cleanup(&mut child.process);
+        wait_until_blocked(child.process.pid(), Blocked::Sleep);
         child.process.send_signal(libc::SIGKILL).unwrap();
         assert_eq!(
             child.process.wait().unwrap(),
@@ -321,6 +329,7 @@ fn process_signal_revoked_target_keeps_child_alive_and_settled_target_is_closed(
         unreachable!()
     };
     assert_child_lives_before_cleanup(&mut child.process);
+    wait_until_blocked(child.process.pid(), Blocked::Sleep);
     child.process.send_signal(libc::SIGKILL).unwrap();
     assert_eq!(
         child.process.wait().unwrap(),
