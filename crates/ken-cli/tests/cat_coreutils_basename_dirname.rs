@@ -1,13 +1,17 @@
 //! APP-COREUTILS-BASENAME-DIRNAME: `examples/basename/basename.ken` and
 //! `examples/dirname/dirname.ken` on a real host, through `ken run`.
 //!
-//! Every expected stdout, and every stderr line for an argv GNU also
-//! rejects, is a constant recorded from GNU coreutils 9.7 `basename` and
-//! `dirname` with `LC_ALL=C` on the same argv, not computed from the Ken
-//! package the tools call. The exit codes follow the tac scheme, and the
-//! stderr lines for long options, which GNU accepts, are the tools' own;
-//! `invalid_invocations_exit_2_and_name_the_problem` separates the two. The
-//! operands are those of the three tables in spec §83 §4.
+//! The stdout of every row GNU accepts, and the empty stdout and first
+//! stderr line of every argv GNU also rejects, are constants recorded from
+//! GNU coreutils 9.7 `basename` and `dirname` with `LC_ALL=C` on the same
+//! argv, not computed from the Ken package the tools call. Two rows are
+//! documented divergences and not GNU vectors: GNU accepts
+//! `basename --help` and `dirname --zero a`, printing usage and `.` NUL,
+//! while the tools refuse them, so the empty stdout and the stderr line
+//! expected there are the tools' own. The exit codes follow the tac scheme.
+//! `invalid_invocations_exit_2_and_name_the_problem` keeps the two
+//! populations apart. The operands are those of the three tables in spec
+//! §83 §4.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
@@ -271,12 +275,13 @@ fn dirname_option_rows_match_gnu() {
 
 /// AC-2, invalid invocations. Promise class: normative compatibility
 /// vector, in two populations. `gnu_rejects` holds argv that GNU 9.7 also
-/// rejects; each stderr constant is GNU's first error line on the same argv,
-/// and the exit is the tac scheme's 2 where GNU exits 1 (a documented
-/// divergence). `ken_refuses` holds argv that GNU accepts: `basename --help`
-/// prints usage on stdout and exits 0, and `dirname --zero a` prints `.` NUL
-/// and exits 0. The tools refuse them, a documented divergence, and each
-/// stderr constant is the tool's own line, not a GNU vector. It takes the
+/// rejects: GNU's stdout is empty there, each stderr constant is GNU's first
+/// error line on the same argv, and the exit is the tac scheme's 2 where GNU
+/// exits 1 (a documented divergence). `ken_refuses` holds argv that GNU
+/// accepts: `basename --help` prints usage on stdout and exits 0, and
+/// `dirname --zero a` prints `.` NUL and exits 0. The tools refuse them, a
+/// documented divergence, so the empty stdout and the stderr constant of
+/// each are the tool's own, not GNU vectors. That stderr line takes the
 /// form of GNU's line for a long option GNU does not know, such as
 /// `basename: unrecognized option '--foo'`. MEASURED: exit code, stdout and
 /// stderr per row. CLAIMED: an invalid invocation prints nothing to stdout,
