@@ -107,3 +107,39 @@ and checksummed. The local binaries predate main (release 11-15, debug
 reproduce it; AC-0 re-measures at the build head. 8 fired: "no Internal"
 is also what a fix that skips the convoy check would produce, so the stop
 requires a wrong-argument mutation to stay refused.
+
+## Residuals
+
+Measured at the base `88768b7d0` and at the candidate. Each is refused with
+a user error at both, or at the candidate where the base raised E0060
+Internal. None is accepted wrongly.
+
+- **Two indices.** `build_index_equation_convoy_body` declines a family with
+  more than one index. For `Two : Nat → Nat → Type` with a recursive field,
+  the Boolean comparison written like `feq` is itself refused with K0014, so
+  no soundness proof is reachable.
+- **An index type without `Nat`'s shape.** The same proof over a family
+  indexed by `data Shape = Ground | Up Shape | Fork Shape Shape` is refused
+  with K0004. The AC-1 second family, indexed by
+  `data Level = Ground | Up Level`, checks.
+- **A `Type`-valued goal.** `fn t (n : Nat) (x : Fin n) (y : Fin n) :
+  Equal (Fin n) x y → Bool`, matching `x` and then `y`, is refused with
+  K0004. The goal is not a proposition, so the index equation is not used.
+- **A local proof about the inner argument.** With
+  `let k : Equal (Fin (Suc m)) y y = Refl` around the inner match, a goal
+  that mentions both `x` and `y` is refused with K0004 (E0060 at the base).
+  Its convoy carries `y`, so it cannot be emptied. Goals that do not mention
+  `x` check.
+- **A local alias is opaque.** `let k : Fin m = i in` followed by
+  `(Refl : Equal (Fin m) k i)` is refused with E0038, with or without an
+  inner match. This is not part of this defect.
+- **The dependents test is pinned in one direction only.** Forcing the
+  substitution reddens 8 of the 9 new rows. Forcing the cast
+  (`keeps_index = !conflicting_equation`) changes no result on any measured
+  population: `dependent_match_coherent_frame_acceptance` 9/9, the nine other
+  binaries that reach the builder, 281 filtered `--lib` rows, `ken check`
+  over 578 `.ken` and `.ken.md` files in `catalog/`, `examples/`,
+  `conformance/` and the CLI fixtures, and 104 probe sources. No measured
+  source needs the substitution arm, but that is not shown to hold in
+  general. The arm is kept because spec 34 section 3.2.1 requires goal
+  refinement wherever it is well typed.
