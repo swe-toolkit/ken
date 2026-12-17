@@ -403,45 +403,80 @@ conversion must consume the obs WHNF rules and decide.
 
 ## Core `let` typing and ζ (SPEC-CORE-LET-TYPING)
 
-Core `let` typing substitutes the RHS before typing the body; ζ reduces the
-same non-recursive binding.
+K1 checks each body under its checked local definition. In infer mode it
+transports the body's inferred result type out of that context. The separate
+ζ rule still reduces an explicit non-recursive binding.
 
 ### conversion/nonrecursive-let-zeta-open (soundness)
-- spec: `11 §1`, `17 §1`/`§3.2`, `18 §2`/`§3.1`
-- promise class: **durable invariant** — unrelated extensions preserving the
-  contract must preserve this typed, open substitution and its result type.
+- spec: `11 §1`/`§3`, `17 §1`/`§3.2`, `18 §1`/`§2`/`§3.1`
+- promise class: **durable invariant** — unrelated extensions preserving K1
+  must preserve this open local-definition typing and result-type transport.
 - given: In context `P : Nat → Type 0`, `f : (n : Nat) → P n`, and distinct
   `x y : Nat`, form `u := let z := x : Nat in z` and
   `t := let z := x : Nat in f z`. Query `infer(t)`, `infer(u)`, `whnf(u)`,
   `convert(Nat, u, x)`, and `convert(Nat, u, y)`.
 - expect: `infer(t) = P x`, `infer(u) = Nat`, and `whnf(u) = x`; conversion
   of `u` to `x` is **true**, and to distinct `y` is **false**.
-- why: `Let-Inf` infers the substituted body `f x` in the original context,
-  giving `P x`. ζ reduces `u` to `x`, while distinct neutral Nat variables
-  remain unequal.
+- why: Under `Let-Inf`, `f z` infers `P z` in the local-definition
+  context. Transporting the result type with `z := x` gives `P x`. Explicit
+  `u` still ζ-reduces to `x`, while distinct neutral Nat variables remain
+  unequal.
 
 ### conversion/nonrecursive-let-checks-introduction (soundness)
-- spec: `11 §1`, `18 §2`/`§3.2`
+- spec: `11 §1`/`§3`, `18 §1`/`§2`/`§3.2`
 - given: In context `x : Nat`, check
   `let z := x : Nat in λ (w : Nat). z` at `(w : Nat) → Nat`.
 - expect: accepted.
-- why: after substitution, the body is a λ-introduction, which is not
-  inferable alone. `Let-Check` must check it directly against the supplied Π
-  type.
+- why: `Let-Check` checks the lambda under the local definition at the
+  weakened Π type. `Var-Def` gives `z` its declared type `Nat`; no inference
+  of the lambda or substitution of its RHS is needed.
 
 ### conversion/nonrecursive-let-wrong-result-type (soundness)
-- spec: `11 §1`, `18 §2`/`§3.2`/`§4`
+- spec: `11 §1`/`§3`, `18 §1`/`§2`/`§3.2`/`§4`
 - given: In context `x : Nat`, check `let z := x : Nat in z` at `Bool`.
 - expect: rejected with `TypeMismatch { expected: Bool, found: Nat }`.
-- why: the RHS checks at `Nat`, but the substituted body `x` has type `Nat`,
-  which is not convertible to `Bool`.
+- why: `Let-Check` checks `z` under `z : Nat := x`; `Var-Def` gives it
+  type `Nat`, which is not convertible to `Bool`.
 
 ### conversion/nonrecursive-let-rejects-wrong-rhs (soundness)
-- spec: `11 §1`, `18 §2`/`§3.1`/`§4`
+- spec: `11 §1`/`§3`, `18 §1`/`§2`/`§3.1`/`§4`
 - given: In context `b : Bool`, infer `let z := b : Nat in z`.
 - expect: rejected with `TypeMismatch { expected: Nat, found: Bool }`.
-- why: `Let-Inf` checks the RHS against its `Nat` annotation before inferring
-  the substituted body; `Bool` does not convert to `Nat`.
+- why: `Let-Inf` checks the RHS `b` against `Nat` in `Γ` before adding
+  the local definition or checking its body; `Bool` does not convert to
+  `Nat`.
+
+### conversion/k1-let-infers-through-declared-function-type (soundness)
+- spec: `11 §1`/`§3`, `13 §1`, `18 §1`/`§2`/`§3.1`
+- promise class: **durable invariant** — a body application can use the
+  declared type of a checked local definition.
+- given: In the empty context, query `infer((λ (y : Nat). y) zero)` and
+  `infer(let f := λ (y : Nat). y : Nat → Nat in f zero)`.
+- expect: the raw lambda application is rejected in infer mode; the local-let
+  application is accepted with inferred type `Nat`.
+- why: The raw application has a non-inferable lambda head. Under the local
+  definition, `Var-Def` gives `f` its declared function type, so the body
+  application infers; `Let-Inf` then transports `Nat` out. Substituting the
+  raw value first puts that non-inferable lambda at the application head.
+
+### conversion/k1-let-uses-its-declared-type (soundness)
+- spec: `11 §1`/`§3`, `13 §2`, `14 §3`, `17 §3.2`, `18 §1`/`§2`/`§3.2`
+- promise class: **durable invariant** — the bound variable has its declared
+  type, not every type at which its value also checks.
+- given: Define transparent `F : Nat → Type 0` by
+  `F n = elim_Nat M Nat S n`, where `M : Nat → Type 1` is
+  `λ (_ : Nat). Type 0` and `S : (n : Nat) → Type 0 → Type 0` is
+  `λ (_ : Nat) (_ : Type 0). Bool`. Let
+  `A := (n : Nat) × F n`, `C := (n : Nat) × Nat`, and
+  `v := (zero, zero)`. In the empty context, check `v` at both `A` and
+  `C`; then check `let x := v : A in x` at both expected types `A` and `C`.
+- expect: `v` is accepted at both `A` and `C`; the local-let term is
+  accepted at `A` and rejected at `C`.
+- why: `F zero` reduces to `Nat`, so both value checks succeed. Under
+  K1, `x` has declared type `A`; the local-let check succeeds at `A` and
+  fails at `C`. At a fresh neutral `n`, `F n` remains stuck and `A` is
+  not convertible to `C`. The pre-K1 rule substitutes `v` before checking
+  the body, so it accepts the pair at both types.
 
 ---
 
