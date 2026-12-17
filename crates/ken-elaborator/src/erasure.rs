@@ -708,6 +708,15 @@ fn checked_bind_ret_case(view: &checked_core::CheckedCoreMatchView, ret: &Stable
     found
 }
 
+/// Which lowerer consults rule two. The classification is shared; the
+/// owner-recursion-under-a-data-split refusal is a host-lowerer limit
+/// (px10 V-MATCH2 / V-MATCH-MIXED), not part of the classification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RuleTwoRoute {
+    Body,
+    Host,
+}
+
 /// Read-only routing for a value bind's HostIO scrutinee. This does not
 /// allocate plan ordinals or borrow a mutable lowering collector.
 struct PerformedScrutinee<'a> {
@@ -717,6 +726,7 @@ struct PerformedScrutinee<'a> {
     spine: &'a CheckedHostSpineV1,
     owner: &'a StableSymbol,
     root: &'a StableSymbol,
+    route: RuleTwoRoute,
 }
 
 impl PerformedScrutinee<'_> {
@@ -741,10 +751,25 @@ impl PerformedScrutinee<'_> {
             return Ok(false);
         };
         let type_error = |reason| expression_lowering_error(self.root, "host_answer_member_type", reason);
-        let Some(answer) = checked_core::checked_pi_codomain(&decl.checked_type, arity).map_err(type_error)? else {
+        // Resolve the codomain's head through transparent aliases by checked
+        // identity, keeping HostIO itself, so a member typed through a `const`
+        // alias classifies in this trial exactly as the real pass's authority
+        // does. An alias cycle or an undecided or variable head declines.
+        let Some(answer) = checked_core::checked_pi_codomain_through_aliases(
+            self.semantic,
+            &decl.checked_type,
+            arity,
+            &self.spine.host_io,
+        )
+        .map_err(type_error)?
+        else {
             return Ok(false);
         };
-        Ok(checked_core::checked_type_head_symbol(&answer).map_err(type_error)?.as_ref() == Some(&self.spine.host_io))
+        Ok(matches!(
+            checked_core::checked_type_whnf_head(self.semantic, &answer, &self.spine.host_io)
+                .map_err(type_error)?,
+            Some(checked_core::CheckedTypeWhnfHead::Symbol(head)) if head == self.spine.host_io
+        ))
     }
 
     /// The static-Vis-arm admission is scoped to a self-recursive performing
@@ -772,17 +797,55 @@ impl PerformedScrutinee<'_> {
         decode_checked_host_operation(args[args.len() - 2], &entry, self.spine, self.root).ok()
     }
 
-    fn bracket_head(&self, mut term: &CheckedCoreBodyTerm) -> bool {
-        loop {
-            match term {
-                CheckedCoreBodyTerm::Let { body, .. } => term = body,
-                CheckedCoreBodyTerm::Match(view)
-                    if checked_bind_ret_case(view, &self.spine.ret).is_some() => term = &view.scrutinee,
-                _ => break,
-            }
+    /// True when a planned bracket node of this owner occurs anywhere in
+    /// `term`, as a Constructor or as a static Vis operation, including Let
+    /// values and every Match branch, not only at the head.
+    fn reaches_bracket_node(&self, term: &CheckedCoreBodyTerm) -> bool {
+        use checked_core::{CheckedCoreDictionaryFieldValue, CheckedCoreRecordSigmaFieldValue};
+        if self.static_vis_operation(term).is_some_and(|op| self.bracket_node(op.constructor)) {
+            return true;
         }
-        constructor_application_spine(term).is_some_and(|(ctor, _)| self.bracket_node(ctor))
-            || self.static_vis_operation(term).is_some_and(|op| self.bracket_node(op.constructor))
+        match term {
+            CheckedCoreBodyTerm::ConstructorReference(ctor) => self.bracket_node(ctor),
+            CheckedCoreBodyTerm::Lambda { body, .. } => self.reaches_bracket_node(body),
+            CheckedCoreBodyTerm::Application { function, argument } => {
+                self.reaches_bracket_node(function) || self.reaches_bracket_node(argument)
+            }
+            CheckedCoreBodyTerm::Let { value, body, .. } => {
+                self.reaches_bracket_node(value) || self.reaches_bracket_node(body)
+            }
+            CheckedCoreBodyTerm::Match(view) => {
+                self.reaches_bracket_node(&view.scrutinee)
+                    || view.branches.iter().any(|branch| self.reaches_bracket_node(&branch.method))
+            }
+            CheckedCoreBodyTerm::PrimitiveApplication(app) => {
+                app.arguments.iter().any(|argument| self.reaches_bracket_node(argument))
+            }
+            CheckedCoreBodyTerm::StructuralPair { first, second } => {
+                self.reaches_bracket_node(first) || self.reaches_bracket_node(second)
+            }
+            CheckedCoreBodyTerm::StructuralFirstProjection(inner)
+            | CheckedCoreBodyTerm::StructuralSecondProjection(inner) => self.reaches_bracket_node(inner),
+            CheckedCoreBodyTerm::RecordSigmaConstruction(view) => view.fields.iter().any(|field| match field {
+                CheckedCoreRecordSigmaFieldValue::Runtime { value, .. } => self.reaches_bracket_node(value),
+                CheckedCoreRecordSigmaFieldValue::Erased { .. } => false,
+            }),
+            CheckedCoreBodyTerm::RecordSigmaProjection(view) => self.reaches_bracket_node(&view.base),
+            CheckedCoreBodyTerm::DictionaryConstruction(view) => view.fields.iter().any(|field| match field {
+                CheckedCoreDictionaryFieldValue::Runtime { value, .. } => self.reaches_bracket_node(value),
+                CheckedCoreDictionaryFieldValue::Erased { .. } => false,
+            }),
+            CheckedCoreBodyTerm::Variable { .. }
+            | CheckedCoreBodyTerm::IntegerLiteral { .. }
+            | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
+            | CheckedCoreBodyTerm::RecursiveDeclarationCall(_)
+            | CheckedCoreBodyTerm::ImportedDeclarationCall(_)
+            | CheckedCoreBodyTerm::PrimitiveLiteral(_)
+            | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+            | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
+            | CheckedCoreBodyTerm::ErasedOmegaSubterm
+            | CheckedCoreBodyTerm::Unreachable => false,
+        }
     }
 
     fn pure_ret(&self, term: &CheckedCoreBodyTerm) -> bool {
@@ -803,15 +866,25 @@ impl PerformedScrutinee<'_> {
 
     /// D0 classification. `performed` is set only by a performing-member call
     /// leaf on an accepted path; a static Vis operation is not a witness.
-    fn direct(&self, term: &CheckedCoreBodyTerm, performed: &mut bool) -> Result<bool, ErasureError> {
+    /// `under_split` is true beneath an arm of a non-computational Match.
+    fn direct(
+        &self,
+        term: &CheckedCoreBodyTerm,
+        under_split: bool,
+        performed: &mut bool,
+    ) -> Result<bool, ErasureError> {
         match term {
-            CheckedCoreBodyTerm::Let { body, .. } => self.direct(body, performed),
+            CheckedCoreBodyTerm::Let { body, .. } => self.direct(body, under_split, performed),
             CheckedCoreBodyTerm::Match(view) => {
                 let computational = match_uses_computational_recursive_hypothesis(view, self.root)?;
                 if computational {
                     let Some(ret) = checked_bind_ret_case(view, &self.spine.ret) else { return Ok(false) };
-                    Ok(self.direct(&view.scrutinee, performed)?
-                        && self.direct(self.branch_body(view, &view.branches[ret])?, performed)?)
+                    Ok(self.direct(&view.scrutinee, under_split, performed)?
+                        && self.direct(
+                            self.branch_body(view, &view.branches[ret])?,
+                            under_split,
+                            performed,
+                        )?)
                 } else {
                     if view.branches.is_empty() {
                         return Ok(false);
@@ -825,7 +898,10 @@ impl PerformedScrutinee<'_> {
                             && self
                                 .static_vis_operation(arm)
                                 .is_some_and(|op| !self.bracket_node(op.constructor));
-                        if !self.pure_ret(arm) && !static_vis && !self.direct(arm, performed)? {
+                        if !self.pure_ret(arm)
+                            && !static_vis
+                            && !self.direct(arm, true, performed)?
+                        {
                             return Ok(false);
                         }
                     }
@@ -833,12 +909,59 @@ impl PerformedScrutinee<'_> {
                 }
             }
             _ => {
+                // px10 V-MATCH2 / V-MATCH-MIXED: on the host route the owner
+                // group's own recursive invocation beneath a data split stays
+                // outside rule two. The body route lowers it (landed rows).
+                if self.route == RuleTwoRoute::Host
+                    && under_split
+                    && recursive_application_spine(term).is_some()
+                {
+                    return Ok(false);
+                }
                 let call = self.performing_call(term)?;
                 *performed |= call;
                 Ok(call)
             }
         }
     }
+}
+
+/// Rule two: a computational bind whose scrutinee is a direct-style host
+/// computation (D0 classifier) with a checked Ret case and no planned
+/// bracket node anywhere inside it. Both lowerers consult it; `route`
+/// carries only the host lowerer's owner-recursion-under-split refusal.
+#[allow(clippy::too_many_arguments)]
+fn performed_split_bind_ret(
+    view: &checked_core::CheckedCoreMatchView,
+    computational: bool,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    plans: &NativeLoweringPlanCollector,
+    spine: &CheckedHostSpineV1,
+    owner: &StableSymbol,
+    root: &StableSymbol,
+    route: RuleTwoRoute,
+) -> Result<Option<usize>, ErasureError> {
+    if !computational || !view.computational_recursive_hypotheses {
+        return Ok(None);
+    }
+    let Some(ret) = checked_bind_ret_case(view, &spine.ret) else {
+        return Ok(None);
+    };
+    let scrutinee = PerformedScrutinee {
+        declarations,
+        semantic,
+        plans,
+        spine,
+        owner,
+        root,
+        route,
+    };
+    let mut performed = false;
+    Ok((!scrutinee.reaches_bracket_node(&view.scrutinee)
+        && scrutinee.direct(&view.scrutinee, false, &mut performed)?
+        && performed)
+        .then_some(ret))
 }
 
 /// Bind a performed member's bare payload through the checked Ret case without
@@ -4520,29 +4643,20 @@ fn lower_body_term_with_plans(
                 parent_oriented_frame,
                 host_spine.as_ref(),
             )?;
-            let rule_two = if rule_one.is_none() && computational && view.computational_recursive_hypotheses {
-                if let Some(spine) = host_spine.as_ref() {
-                    let route = PerformedScrutinee {
-                        declarations, semantic, plans: native_plans, spine, owner: &owner, root,
-                    };
-                    if let Some(ret) = checked_bind_ret_case(view, &spine.ret) {
-                        let mut performed = false;
-                        if !route.bracket_head(&view.scrutinee)
-                            && route.direct(&view.scrutinee, &mut performed)?
-                            && performed
-                        {
-                            Some((spine, ret))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
+            let rule_two = match (rule_one.is_none(), host_spine.as_ref()) {
+                (true, Some(spine)) => performed_split_bind_ret(
+                    view,
+                    computational,
+                    declarations,
+                    semantic,
+                    native_plans,
+                    spine,
+                    &owner,
+                    root,
+                    RuleTwoRoute::Body,
+                )?
+                .map(|ret| (spine, ret)),
+                _ => None,
             };
             let direct = if let Some((spine, ret)) = rule_two {
                 native_plans.retire_performed_bind_match(&owner, view)?;
@@ -5091,6 +5205,64 @@ fn lower_checked_host_computation(
                         p.extend([1, ret_branch as u64]);
                         p
                     },
+                    native_plans.as_deref_mut(),
+                    parent_oriented_frame,
+                )?;
+                return Ok(RuntimeExpr::Let {
+                    value: Box::new(call),
+                    body: Box::new(body),
+                });
+            }
+            // Rule two on the host route: the same shared gate as the body
+            // route, so a split bind reached through host lowering is consumed
+            // in direct style instead of falling to the data route.
+            if let Some(ret_branch) = performed_split_bind_ret(
+                view,
+                computational,
+                declarations,
+                semantic,
+                &*plans,
+                spine,
+                &owner,
+                root,
+                RuleTwoRoute::Host,
+            )? {
+                // Retire first, so the per-owner match ordinals are unchanged.
+                plans.retire_performed_bind_match(&owner, view)?;
+                let call = lower_checked_host_computation(
+                    &view.scrutinee,
+                    declarations,
+                    semantic,
+                    stack,
+                    root,
+                    context_depth,
+                    spine,
+                    branch_remap,
+                    &scrutinee_path,
+                    native_plans.as_deref_mut(),
+                    parent_oriented_frame,
+                )?;
+                let branch = &view.branches[ret_branch];
+                let method =
+                    peel_match_branch_method(&branch.method, 1, root, &branch.constructor.symbol)?;
+                let remap = branch_remap.cloned().unwrap_or_default().enter_match(
+                    1,
+                    0,
+                    computational,
+                    Vec::new(),
+                );
+                let mut body_path = path.to_vec();
+                body_path.extend([1, ret_branch as u64]);
+                let body = lower_checked_host_computation(
+                    method,
+                    declarations,
+                    semantic,
+                    stack,
+                    root,
+                    context_depth + 1,
+                    spine,
+                    Some(&remap),
+                    &body_path,
                     native_plans.as_deref_mut(),
                     parent_oriented_frame,
                 )?;

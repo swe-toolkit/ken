@@ -183,16 +183,19 @@ impl HostHandler for ScriptedHost {
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// Transition sentinel: retire or retarget when B1a direct-style lowering
-/// consumes the performed call that `execute_actions` binds with `host_bind`
-/// and matches on in its continuation. A different first refusal is not
+/// Transition sentinel: retire or retarget when the oriented plan composes the
+/// endpoints of `read_range_doubling`'s two self-call templates (catalog
+/// `readRange`), whose checked result interfaces differ. The same refusal
+/// reproduces on a plain `readRange` program at this WP's base, so it is a
+/// readRange boundary, not a tree_mirror one. A different first refusal is not
 /// evidence of this boundary.
-/// Source: RT-NATIVE-RECURSIVE-INVOCATION-TEMPLATE-BINDING AC-1, which bound
-/// the recursive invocation in `walk_complete_batches` (Architect AC-0
-/// `evt_3hgkax0658dx5`) and measured this as the next first refusal. This is
-/// a diagnostic transition sentinel, not a normative behavior vector.
+/// Source: RT-NATIVE-TREE-MIRROR-PERFORMED-SCRUTINEE-DIRECT AC-1, which routes
+/// a split bind reached through host lowering (`copy_mapping`'s `writeBytesAt`
+/// bind) through rule two (Architect `evt_74qnjf2dxtm4a`) and measured this as
+/// the next first refusal. This is a diagnostic transition sentinel, not a
+/// normative behavior vector.
 #[test]
-fn tree_mirror_native_refuses_performed_call_scrutinee_not_direct() {
+fn tree_mirror_native_refuses_recursive_template_endpoints() {
     use ken_elaborator::checked_core::StableSymbol;
     use ken_elaborator::compiler_driver::NativeProgramBuildError;
     use ken_elaborator::erasure::ErasureError;
@@ -241,11 +244,11 @@ fn tree_mirror_native_refuses_performed_call_scrutinee_not_direct() {
                         &error,
                         NativeProgramBuildError::Erasure(ErasureError::ExpressionLowering {
                             symbol,
-                            lane: "performed_call_scrutinee_not_direct",
-                            ..
+                            lane: "checked_oriented_marker_location",
+                            reason,
                         }) if symbol == &StableSymbol::declaration(
-                            "native-program", &[], "execute_actions",
-                        )
+                            "native-program", &[], "main",
+                        ) && reason == "recursive call template checked endpoints do not compose"
                     ),
                     "first native build refusal changed: {error:?}"
                 );
