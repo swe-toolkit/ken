@@ -4554,6 +4554,9 @@ struct CoherentFrameMotivePlan {
     embedded_method_repairs: Vec<(usize, usize)>,
     motive_user_body: Term,
     equation_convoy: bool,
+    /// Some branch goal of the equation convoy stays at the scrutinee's own
+    /// index. Such a plan has an empty `context_convoy`.
+    keeps_index: bool,
     recursive_field_index_path: RecursiveFieldIndexPath,
 }
 
@@ -5638,6 +5641,66 @@ fn motive_return_telescope_argument_occurs(
     }
 }
 
+/// May a branch goal replace this index equation's scrutinee side by the
+/// matched constructor's own index?
+///
+/// The scrutinee side must be an ambient variable, and every ambient binder
+/// whose type mentions it must be rebound by the context convoy. A binder left
+/// outside the convoy, such as a field of an enclosing match, would keep its
+/// type at the old index while the goal moved to the new one. The goal then
+/// has to stay at the old index, and the matched value is cast to it.
+///
+/// `depth` counts the binders between `cx.ctx` and the equation.
+fn index_side_is_replaceable(
+    cx: &ElabCtx<'_>,
+    scrut_core: &Term,
+    scrutinee_side: &Term,
+    depth: usize,
+    context_convoy: &[ConvoyEntry],
+) -> bool {
+    let Term::Var(side) = scrutinee_side else {
+        return false;
+    };
+    let Some(side) = side.checked_sub(depth) else {
+        return false;
+    };
+    let context_len = cx.ctx.len();
+    let side = Term::var(side);
+    (0..context_len).all(|var| {
+        if context_convoy.iter().any(|entry| entry.var == var) {
+            return true;
+        }
+        let Some(raw_ty) = cx.ctx.lookup(var) else {
+            return true;
+        };
+        let refinement = cx.var_refinements.get(&(context_len - 1 - var));
+        // The motive abstracts the matched value itself.
+        if *scrut_core == Term::var(var)
+            || refinement.is_some_and(|(value, _, at_depth)| {
+                weaken(value, (context_len - at_depth) as i64) == *scrut_core
+            })
+        {
+            return true;
+        }
+        let moves = |ty: &Term, growth: usize| {
+            scrut_occurs(&cx.metas.zonk_term(&weaken(ty, growth as i64)), &side)
+        };
+        !moves(raw_ty, var + 1)
+            && !refinement.is_some_and(|(_, ty, at_depth)| moves(ty, context_len - at_depth))
+    })
+}
+
+/// What [`build_index_equation_convoy_body`] built. `kept` lists the index
+/// constructors whose branch goal stays at the scrutinee's own index.
+enum IndexEquationMotive {
+    /// The shared motive body.
+    Body { body: Term, kept: Vec<usize> },
+    /// Some goal keeps its index, so there is nothing for the context convoy
+    /// to rebind in it. Constructors share one motive and one list of convoy
+    /// arguments, so the whole match has to be planned without a convoy.
+    NeedsEmptyConvoy { kept: Vec<usize> },
+}
+
 /// Build a branch-specific coherent-frame motive by large-eliminating the one
 /// generalized index before introducing the matched-family value. Conflict
 /// constructors compute to a J-free `Bottom -> Top`; compatible constructors
@@ -5658,7 +5721,7 @@ fn build_index_equation_convoy_body(
     context_convoy: &[ConvoyEntry],
     sentinel_region: usize,
     split_span: &Span,
-) -> Result<Option<Term>, ElabError> {
+) -> Result<Option<IndexEquationMotive>, ElabError> {
     let env: &GlobalEnv = &*cx.env;
     if ind.indices.len() != 1 || scrut_indices.len() != 1 {
         return Ok(None);
@@ -5768,6 +5831,7 @@ fn build_index_equation_convoy_body(
         Box::new(Term::pi(index_ty.clone(), predicate_sort)),
     );
 
+    let mut kept = Vec::new();
     let mut selector_methods = Vec::with_capacity(index_ind.constructors.len());
     for (constructor_ordinal, constructor) in index_ind.constructors.iter().enumerate() {
         let index_method_ty = method_type_in(
@@ -5866,6 +5930,25 @@ fn build_index_equation_convoy_body(
                 .map(|leaf| (leaf.scrutinee.clone(), leaf.target.clone()))
                 .collect()
         };
+        // One kept equation keeps the constructor's whole goal at the
+        // scrutinee's index, and so does a telescope with nothing to replace.
+        let keeps_index = !conflicting_equation
+            && (telescope_argument_substitutions.is_empty()
+                || !leaves.iter().all(|leaf| {
+                    index_side_is_replaceable(
+                        cx,
+                        scrut_core,
+                        &leaf.scrutinee,
+                        depth,
+                        context_convoy,
+                    )
+                }));
+        if return_telescope && keeps_index {
+            kept.push(constructor_ordinal);
+        }
+        if !kept.is_empty() && !context_convoy.is_empty() {
+            continue;
+        }
         let carried =
             carry_coherent_frame_data(leaves, raw_evidence, telescope_argument_substitutions);
         let raw_evidence = carried.index_equation.ok_or_else(|| {
@@ -5874,10 +5957,7 @@ fn build_index_equation_convoy_body(
         let branch_result = if conflicting_equation {
             Term::pi(raw_evidence, expected_at_depth.clone())
         } else {
-            let goal = if return_telescope {
-                if carried.telescope_argument_substitutions.is_empty() {
-                    return Ok(None);
-                }
+            let goal = if return_telescope && !keeps_index {
                 let telescope_substitutions = carried.telescope_argument_substitutions;
                 let mut goal_substitutions = telescope_substitutions.clone();
                 goal_substitutions.push((weaken(scrut_core, depth as i64), Term::var(1)));
@@ -6006,6 +6086,10 @@ fn build_index_equation_convoy_body(
         selector_methods.push(method);
     }
 
+    if !kept.is_empty() && !context_convoy.is_empty() {
+        return Ok(Some(IndexEquationMotive::NeedsEmptyConvoy { kept }));
+    }
+
     let selector_at_index = Term::Elim {
         fam: index_family,
         level_args: index_level_args,
@@ -6036,7 +6120,7 @@ fn build_index_equation_convoy_body(
             "large index convoy constructed an ill-typed shared motive: {error:?}"
         )),
     })?;
-    Ok(Some(body))
+    Ok(Some(IndexEquationMotive::Body { body, kept }))
 }
 
 fn has_nat_shaped_index(
@@ -6202,6 +6286,7 @@ fn ordinary_coherent_frame_plan(
             &motive_rebase,
         ),
         equation_convoy: false,
+        keeps_index: false,
         recursive_field_index_path,
     }))
 }
@@ -6306,23 +6391,52 @@ fn plan_coherent_frame_motive(
         probe_context_convoy.clone()
     };
     if equation_convoy {
-        if let Some(motive_user_body) = build_index_equation_convoy_body(
-            cx,
-            &zonked_ctx,
-            &motive_ctx,
-            ind,
-            params_terms,
-            scrut_core,
-            scrut_indices,
-            original_expected,
-            motive_base_depth,
-            &selector_convoy,
-            sentinel_region,
-            span,
-        )? {
+        let build = |convoy: &[ConvoyEntry]| {
+            build_index_equation_convoy_body(
+                cx,
+                &zonked_ctx,
+                &motive_ctx,
+                ind,
+                params_terms,
+                scrut_core,
+                scrut_indices,
+                original_expected,
+                motive_base_depth,
+                convoy,
+                sentinel_region,
+                span,
+            )
+        };
+        let (built, context_convoy) = match build(&selector_convoy)? {
+            // A convoy that carries the scrutinee still has work to do, so
+            // this route cannot drop it and leaves the match to the next one.
+            Some(IndexEquationMotive::NeedsEmptyConvoy { .. }) if carries_scrutinee => {
+                (None, selector_convoy)
+            }
+            Some(IndexEquationMotive::NeedsEmptyConvoy { kept: first }) => {
+                // Every decision is taken again: the first pass relied on
+                // rebinding that no longer happens.
+                let built = build(&[])?;
+                if let Some(IndexEquationMotive::Body { kept, .. }) = &built {
+                    if !first.iter().all(|ordinal| kept.contains(ordinal)) {
+                        return Err(ElabError::Internal(
+                            "index equation lost a kept index when its convoy was emptied".into(),
+                        ));
+                    }
+                }
+                (built, Vec::new())
+            }
+            built => (built, selector_convoy),
+        };
+        if let Some(IndexEquationMotive::Body {
+            body: motive_user_body,
+            kept,
+        }) = built
+        {
             return Ok(Box::new(CoherentFrameMotivePlan {
                 expected: original_expected.clone(),
-                context_convoy: selector_convoy.clone(),
+                context_convoy,
+                keeps_index: !kept.is_empty(),
                 embedded_method_convoy: Vec::new(),
                 embedded_method_repairs: Vec::new(),
                 motive_user_body,
@@ -6437,6 +6551,7 @@ fn plan_coherent_frame_motive(
         embedded_method_repairs,
         motive_user_body,
         equation_convoy: false,
+        keeps_index: false,
         recursive_field_index_path,
     }))
 }
@@ -9443,6 +9558,7 @@ fn build_dependent_constructor_frame(
     embedded_method_repairs: &[(usize, usize)],
     hidden_group_result_refinement: bool,
     equation_convoy: bool,
+    keeps_index: bool,
     recursive_field_index_path: RecursiveFieldIndexPath,
     span: &Span,
 ) -> Result<Box<DependentConstructorFrame>, ElabError> {
@@ -9516,6 +9632,13 @@ fn build_dependent_constructor_frame(
         sentinel_region,
     );
     if equation_convoy && !context_convoy.is_empty() {
+        // The plan decides each index's direction. A convoy here means every
+        // goal moved to its constructor's index, as these binders do below.
+        if keeps_index {
+            return Err(ElabError::Internal(
+                "index equation kept an index but still carries a context convoy".into(),
+            ));
+        }
         let index_equation = premise_domains[0].clone();
         let leaves = project_generated_index_equality_leaves(
             cx.env,
@@ -11449,6 +11572,7 @@ fn check_match_dependent_mode<const MAY_REFINE_GROUP_RESULT: bool>(
             embedded_method_repairs,
             hidden_group_result_refinement,
             equation_convoy,
+            motive_plan.keeps_index,
             recursive_field_index_path,
             span,
         ));
