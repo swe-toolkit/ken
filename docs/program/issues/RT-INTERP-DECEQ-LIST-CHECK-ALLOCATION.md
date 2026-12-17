@@ -55,11 +55,23 @@ comparable to the same program without them (81 MiB), not 3.5 GiB.
     allocation site or a growth curve over input size.
   - The Architect rules the repair before code changes.
 - **AC-1.** The reduced reproduction is a pin in
-  `crates/ken-interp/tests` or `crates/ken-cli/tests`. It runs to its
-  expected output under a stated memory cap well below 4 GiB. Run 5 and
-  V-PLAIN-EQ on row 1 print `TTT` and `a b c` under the same cap.
-- **AC-2.** Mutation: reverting the repair turns the AC-1 pin red on its
-  memory or abort assertion. Restoring the repair turns it green.
+  `crates/ken-interp/tests`, `crates/ken-cli/tests` or
+  `crates/ken-elaborator`. It runs to its expected output under a stated
+  memory cap well below 4 GiB. Run 5 and V-PLAIN-EQ on row 1 print `TTT`
+  and `a b c` under the same cap. **Amended 2026-12-17** (Steward
+  `evt_74ghmqwgg0hb9`): the CLI R1 pin stays as the end-to-end row, and
+  its comments say the inherited beta rung alone passes it on this base.
+  The unit pin
+  `omega_erasure::tests::classifier_fallback_keeps_recursive_eq_folded_in_record_field_type`
+  (Architect pin 5, `evt_3f14pmyvps3mx`) is also an AC-1 pin.
+- **AC-2.** Mutation, **amended 2026-12-17** (`evt_74ghmqwgg0hb9`):
+  reverting the folding fallback (`normalize_folding` back to `normalize`)
+  turns the unit pin red, and restoring it turns the pin green. The pin's
+  `(eq, n).1` witness refuses both raw `infer` and
+  `infer_node(beta_reduce(..))`, so it measures the folding rung, not the
+  beta rung. The CLI pin is not AC-2's discriminator: it stays green under
+  that revert. If the Architect rules the folding rung redundant at
+  exact-tip review, it comes out and AC-2 lapses with it.
 - **AC-3.** Every new test file has its `scripts/ci-read-sets.tsv` row.
   CI is green.
 

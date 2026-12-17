@@ -331,6 +331,22 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
   (owner, context, slot) identities, at most 11, and no two keys differ
   only by an SSA value. Measure it from a per-row, supervisor-only
   helper-key log; the mixed three-row log cannot.
+- **Item-5 respin on `aa03eae78`** (four edits, Architect
+  `evt_7d0tsczk05azx`). Its AC-1 to AC-3 stand as ruled there. **AC-4,
+  amended 2026-12-17** (Architect `evt_5g9c3sbtxddf4`): M2 reddens at
+  least one of the five rows through the Exact-mode terminal assertion.
+  Each of the five item-5 rows wraps its unchanged compile call in
+  `with_grafted_spine_validation_mutation(Exact, ..)`, asserts zero
+  applications, and asserts that no terminal member is observed at more
+  than one effect. Order: log (member, bodies) on the green candidate
+  first, and stop to the Architect if any member shows two effects; then
+  the five rows pass; then M2 (drop the effect filter on the
+  `body_response_row()` arm only) reddens at least one row with "observed
+  at more than one effect", naming each red row and its member/body pair,
+  or it is a stop to the Architect; then M1 (restore the `aa03eae78`
+  owner-presence block) reddens all five with the item-5 message. The AC-2
+  handoff records as a GAP that the 75 `licensed=false` entries cover only
+  in-process compiles, naming each AC-1 target with no log line.
 - **Carried items,** owned here once `close` is reached.
 - **AC-3.** Every new test file has its `scripts/ci-read-sets.tsv` row,
   and CI is green.
