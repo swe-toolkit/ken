@@ -7938,12 +7938,12 @@ impl<'a> Lowering<'a> {
                     if !region.row().is_some_and(|row| row.k_body_origin() == body) {
                         return Err(Self::bracket_error("a settled bracket K is not its row's K body"));
                     }
-                    if let ResponseKEntry::Worker { worker, boundary_environment } = entry {
-                        let value = self.enter_bracket_k_worker(builder, &region, worker, boundary_environment, body, env)?;
+                    if let Some(value) = self.transfer_bracket_k(builder, &region, body, &env, producer_env)? {
                         let value = self.continue_joined_operand(builder, value, Some(eliminators))?;
                         return Ok(ProducerTrampolineStep::ordinary(value));
                     }
-                    if let Some(value) = self.transfer_bracket_k(builder, &region, body, &env, producer_env)? {
+                    if let ResponseKEntry::Worker { worker, boundary_environment } = entry {
+                        let value = self.enter_bracket_k_worker(builder, &region, worker, boundary_environment, body, env)?;
                         let value = self.continue_joined_operand(builder, value, Some(eliminators))?;
                         return Ok(ProducerTrampolineStep::ordinary(value));
                     }
@@ -18628,11 +18628,11 @@ impl<'a> Lowering<'a> {
                 if !region.row().is_some_and(|row| row.k_body_origin() == body) {
                     return Err(Self::bracket_error("a settled bracket K is not its row's K body"));
                 }
-                if let ResponseKEntry::Worker { worker, boundary_environment } = entry {
-                    return self.enter_bracket_k_worker(builder, &region, worker, boundary_environment, body, k_env);
-                }
                 if let Some(value) = self.transfer_bracket_k(builder, &region, body, &k_env, env)? {
                     return Ok(value);
+                }
+                if let ResponseKEntry::Worker { worker, boundary_environment } = entry {
+                    return self.enter_bracket_k_worker(builder, &region, worker, boundary_environment, body, k_env);
                 }
                 // CAPACITY step 7f (B): the K root's retained occurrence
                 // carries its owner stamp.

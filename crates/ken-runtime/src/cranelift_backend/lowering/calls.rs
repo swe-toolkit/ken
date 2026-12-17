@@ -1519,7 +1519,8 @@ impl<'a> Lowering<'a> {
             if !self.function_local.verifies_recorded_discharges {
                 return Err(refuse("a bracket K transfer is emitted in a pass that does not verify it"));
             }
-            let Some(owner @ ContinuationEmissionOwner::Predeclared(_)) = placement else {
+            let Some(owner @ (ContinuationEmissionOwner::Predeclared(_)
+                | ContinuationEmissionOwner::ClosureArgument(_))) = placement else {
                 return Err(refuse("a bracket K transfer has no predeclared S placement"));
             };
             if self.defining_emission_owner != Some(owner) {

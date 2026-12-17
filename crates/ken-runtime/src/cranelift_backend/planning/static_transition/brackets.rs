@@ -320,18 +320,46 @@ impl BracketSettlementControlView {
                 .map(|row| plan.k_emission_placement(row.k_identity()))
                 .transpose()?;
             let k_transfer_claims = match (&row, k_placement) {
-                (Some(row), Some(emitter @ ContinuationEmissionOwner::Predeclared(_)))
+                (Some(row), Some(emitter @ (ContinuationEmissionOwner::Predeclared(_)
+                    | ContinuationEmissionOwner::ClosureArgument(_))))
                     if mode == BracketSettlementMode::Deferred && region.parent.is_none() =>
                 {
                     let body = row.k_body_origin();
                     let contexts = plan.continuation_contexts()?;
-                    let mut matching = contexts.iter().filter(|context|
-                        context.worker_body_origin() == body);
-                    let context = matching.next().ok_or_else(||
-                        planner_error("a root bracket K has no generated context"))?;
-                    if matching.next().is_some() || context.id() != row.k_context()
+                    let context = match emitter {
+                        // A predeclared K body has exactly one generated context
+                        // and no other emission.
+                        ContinuationEmissionOwner::Predeclared(_) => {
+                            let mut matching = contexts.iter().filter(|context|
+                                context.worker_body_origin() == body);
+                            let context = matching.next().ok_or_else(||
+                                planner_error("a root bracket K has no generated context"))?;
+                            if matching.next().is_some()
+                                || !plan.template_only_worker_bodies()?.contains(&body)
+                            {
+                                return Err(planner_error("a root bracket K has no unique context emission"));
+                            }
+                            context
+                        }
+                        // A closure-argument K body is specialized once per
+                        // instance, so uniqueness by body does not hold: select
+                        // the row's own context by identity. The emitter's
+                        // discharge verification (every call to this context in
+                        // the emission instance is a recorded discharge) makes
+                        // the transfer the single K entry.
+                        _ => {
+                            let mut matching = contexts.iter().filter(|context|
+                                context.id() == row.k_context());
+                            let context = matching.next().ok_or_else(||
+                                planner_error("a root bracket K has no generated context"))?;
+                            if matching.next().is_some() || context.worker_body_origin() != body {
+                                return Err(planner_error("a root bracket K has no unique context emission"));
+                            }
+                            context
+                        }
+                    };
+                    if context.id() != row.k_context()
                         || context.enclosing_specialization() != row.k_specialization()
-                        || !plan.template_only_worker_bodies()?.contains(&body)
                     {
                         return Err(planner_error("a root bracket K has no unique context emission"));
                     }
