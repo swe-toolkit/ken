@@ -15,9 +15,9 @@ The operator directed us to "do the right thing" — make these lawful without a
 scattered postulate.
 
 **The load-bearing constraint (verified):** `Int` is an **opaque primitive with no
-induction**. The kernel's `conv`/`whnf` does not execute `PrimReduction::Op`, so
-`eq_int 5 5` is **neutral at kernel type-checking time** and `Eq Int` is neutral
-(`obs.rs:84`, the named gap). Consequently the **universal** laws —
+induction**. Before Layer 2, the kernel did not compute `eq_int 5 5` or reduce
+`Eq Int` on literal endpoints. Even with the Layer 2 literal rules below, the
+**universal** laws —
 `∀ (x y : Int). IsTrue (eq_int x y) → Equal Int x y` and the converse, quantified
 over *abstract* `x, y` — are **irreducibly trusted**: nothing reduces under an
 abstract `Int`, so no computation and no reflection can prove them closed. **No

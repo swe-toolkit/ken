@@ -36,9 +36,10 @@ interpreter semantics:
 2. **The primitive declarations and operation registrations** — the irreducible
    primitive surface (`../10-kernel/14 §5`), each registered via
    `declare_primitive` as a `Decl::Primitive` and enumerated for audit. The
-   declaration and its type are trusted. Landed `PrimReduction::Op` execution
-   is in `ken-interp`, not kernel conversion; that implementation is tested
-   runtime semantics, not a proof-producing TCB path.
+   declaration and its type are trusted. The `ken-interp` implementation of
+   `PrimReduction::Op` is tested runtime semantics, not a proof-producing
+   TCB path. The separately implemented kernel-WHNF rules (`16 §2.2`,
+   `17 §1`) are part of item 1.
 3. **The postulates** — every assumed axiom and `foreign`/FFI signature, each
    admitted via `declare_postulate` as a `Decl::Opaque` and listed in
    `trusted_base_delta` (`../20-verification/25 §3`).
@@ -50,11 +51,10 @@ Definitions and inductives are **re-checked, not trusted**, so they are excluded
 from the trusted base.
 
 The kernel's `trusted_base()` ledger includes item 2 because the primitive
-declaration/signature is trusted. This does not claim that the kernel executes
-its registered `Op`. A wrong interpreter reduction is a wrong value and a
-semantic correctness defect; it cannot manufacture a false `proved`. Moving
-registered operations into conversion would change that boundary and is
-K3-deferred.
+declaration/signature is trusted. This does not by itself let the operation
+reduce in the kernel. A wrong interpreter reduction is a wrong value and a
+semantic correctness defect; it cannot manufacture a false `proved`. Further
+kernel-WHNF rules require a separate K3 decision.
 
 ### 1.1 The enumeration contract (soundness) [landed producer]
 

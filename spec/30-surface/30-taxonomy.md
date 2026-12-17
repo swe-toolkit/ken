@@ -85,8 +85,8 @@ primitive Ken to define it from):
   on values. These bottom out in the interpreter's audited `prim_reduce`
   surface and are **not** Ken-definable. Registration alone does not make an
   operation compute in kernel conversion. The specified exceptions are
-  `leq_int` on two WHNF `IntLit` operands (`../10-kernel/16 §2.2`) and the
-  checked-literal `string_to_list_char` view (`../10-kernel/17 §1`); all other
+  the registered Int and UInt8 literal rules (`../10-kernel/16 §2.2`) and
+  the checked-literal `string_to_list_char` view (`../10-kernel/17 §1`); other
   registered Ops remain opaque until K3. An equation over a neutral Op result
   needs a visible proof assumption rather than computation by `Refl`.
 - **The effect / FFI boundary** — `foreign` and the base `IO`/effect primitive

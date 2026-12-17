@@ -238,29 +238,19 @@ the netted behavior does not depend on the spelling.
   (`18a §5.2`). The `-1` remainder is specified independently of the
   interpreter's implementation path.
 
-## §6 — kernel-primitive / prelude-law boundary (no kernel enlargement)
+## §6 — kernel-primitive / prelude-law boundary
 
-### surface/numbers/primitive-op-runtime-value-k3-conversion-deferred
-- spec: `35 §6.1`, `14 §5` (`Literal` value vs `Op` distinction), `18 §5`;
-  K3 primitive-`Op` conversion deferred
+### surface/numbers/primitive-op-runtime-value-and-literal-conversion
+- spec: `35 §6.1`, `14 §5`, `16 §2.2`, `18 §5`
 - given: `2 + 3 : Int`, a proposed `Refl` proof of
   `Equal Int (add_int 2 3) 5`, and `a + b` for abstract `a b : Int`.
-- expect: the **real interpreter** evaluates `add_int 2 3` to `Int 5`. Kernel
-  conversion does not: `2` and `3` are checked `PrimReduction::Literal` values,
-  but `add_int` is a distinct `PrimReduction::Op`, so the application remains
-  neutral and the equality does **not** close by `Refl`. A proof over the
-  literal application needs a visible audited postulate/`Axiom` today. The
-  abstract application remains neutral as before. A positive conversion/`Refl`
-  oracle is **DEFERRED/RED-UNTIL-K3**, conditional on K3 registering `add_int`
-  for conversion.
-- why: the trusted-primitive obligation (`35 §6.2`, `35 §7`) still requires the
-  interpreter's registered `prim_reduce` result to match the independent
-  reference model — a wrong value remains a soundness bug (`14 §5`, `18 §5`).
-  The obligation is re-homed to the runtime producer; it does not imply a kernel
-  conversion rule. Keeping `Literal` values distinct from the opaque `Op` step
-  preserves the genuine `14 §5` literal claim while removing only the false
-  operation-reduction claim. (runtime value + neutral conversion; trusted-base;
-  K3-gated proof.)
+- expect: the **real interpreter** evaluates `add_int 2 3` to `Int 5`. The
+  registered kernel literal rule gives `IntLit 5`, so the equality closes by
+  `Refl`. The abstract application remains neutral.
+- why: the runtime result still owes its independent value oracle (`35 §7`).
+  The separate kernel rule requires recognized literal operands and checked
+  operation identity, not merely an interpreter `Op` registration. The direct
+  kernel WHNF controls are in `conversion/int-add-literal-and-open-neutral`.
 
 ### surface/numbers/algebraic-law-is-proposition-not-reduction  (soundness)
 - spec: `35 §6.2`, `14 §5`
@@ -335,7 +325,7 @@ the netted behavior does not depend on the spelling.
   `int-div-by-zero-emits-obligation`,
   `int-div-mod-truncates-negative-remainder`
 - **§6.1/§6.2** (primitive reduction vs prelude law) —
-  `primitive-op-runtime-value-k3-conversion-deferred`,
+  `primitive-op-runtime-value-and-literal-conversion`,
   `algebraic-law-is-proposition-not-reduction`
 - **§2.4** (`Char` scalar exclusion) — `char-excludes-surrogates`,
   `char-expected-integer-literal-scalar-boundary`

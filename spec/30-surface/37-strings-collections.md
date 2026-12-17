@@ -765,10 +765,11 @@ absence; the L-classes staging boundary.
 
 **K3-deferred kernel/TCB gap for other Ops (not an API deferral).** The
 registered checked-literal `string_to_list_char` view already computes in
-kernel WHNF (§2.4, `../10-kernel/17 §1`); `leq_int` is the other existing
-kernel-WHNF Op rule (`../10-kernel/16 §2.2`). Other registered Op applications
-remain conversion-opaque. The interpreter behavior and operation signatures
-are pinned; any further promotion needs a separate trusted-rule decision.
+kernel WHNF (§2.4, `../10-kernel/17 §1`). The registered Int and UInt8 literal
+rules (`../10-kernel/16 §2.2`) do not change the String or Bytes operations.
+Ops outside the specified rules remain conversion-opaque. The interpreter
+behavior and operation signatures are pinned; any further promotion needs a
+separate trusted-rule decision.
 This chapter does not invent `Refl` proofs for the still-neutral operations.
 
 **`(oracle)`-deferred to the build team / X2 (spelling, not concept).** The
