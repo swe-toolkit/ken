@@ -120,6 +120,9 @@ rows! {
     pi_codomain_nests => resolves_expr(nest("(x : x) -> ", "x", ""));
     // `f x x .. x`: one application per argument, nested in its function.
     application_chain_nests => resolves_expr(nest("", "x", " x"));
+    tuple_component_nests => resolves_expr(nest("(x, ", "x", ")"));
+    // A user operator keeps its operands in one spine until reassociation.
+    user_operator_operand_nests => resolves_expr(nest("x <+> (", "x", ")"));
     // Parameter types.
     type_application_nests => param_type("List (", "Nat", ")");
     // `List Nat Nat .. Nat`: one type application per argument.
