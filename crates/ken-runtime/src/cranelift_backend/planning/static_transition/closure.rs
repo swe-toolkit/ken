@@ -1098,7 +1098,7 @@ impl<'src> StaticTransitionPlan<'src> {
     /// compared with the body raw owner of the Function being lowered.
     pub(in crate::cranelift_backend) fn case_emission_status(
         &self,
-        body_raw_owner: Option<super::owner_roles::SourceBodyOwner>,
+        body_raw_owner: super::owner_roles::SourceBodyOwner,
         match_origin: StaticOriginId,
         ordinal: usize,
     ) -> Result<Option<CaseEmissionStatus>, CraneliftBackendError> {

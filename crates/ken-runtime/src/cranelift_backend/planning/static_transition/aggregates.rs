@@ -11854,7 +11854,7 @@ impl<'src> StaticTransitionPlan<'src> {
     /// their emission owner ([`Self::synthesized_aggregate_occurrence`]).
     pub(in crate::cranelift_backend) fn source_aggregate_occurrence_in_body(
         &self,
-        body_raw_owner: Option<super::owner_roles::SourceBodyOwner>,
+        body_raw_owner: super::owner_roles::SourceBodyOwner,
         origin: StaticOriginId,
         shape: PlannedAggregateShape,
     ) -> Result<AggregateOccurrenceId, CraneliftBackendError> {
@@ -11864,6 +11864,22 @@ impl<'src> StaticTransitionPlan<'src> {
         })?;
         Self::check_raw_owner_record("aggregate_ownership", origin, record.owner, body_raw_owner)?;
         Ok(id)
+    }
+
+    /// CAPACITY step 7f (B), value plane: the occurrence identity of a source
+    /// aggregate read where lowering holds a VALUE, not an occurrence. No
+    /// owner check, by design: a Source record's owner is
+    /// `semantic.function_owner(producer)`, the same function of the same
+    /// origin as `source_body_owner`, so any stamp derived for that origin
+    /// can only equal it. The one non-tautological comparand was the ambient
+    /// body owner, which B removed. A held value's authority is the producer
+    /// occurrence it carries.
+    pub(in crate::cranelift_backend) fn source_aggregate_occurrence_of_value(
+        &self,
+        origin: StaticOriginId,
+        shape: PlannedAggregateShape,
+    ) -> Result<AggregateOccurrenceId, CraneliftBackendError> {
+        self.source_aggregate_occurrence(origin, shape)
     }
 
     pub(in crate::cranelift_backend::planning) fn source_aggregate_occurrence(

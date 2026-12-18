@@ -1544,10 +1544,12 @@ impl<'a> Lowering<'a> {
                 if !position_is_producer {
                     continue;
                 }
+                // CAPACITY step 7f (B), Architect `evt_4xa9a8yspgrjg`: a held
+                // value, read with no occurrence; its authority is the producer
+                // occurrence pinned by identity below.
                 let expected = self
                     .static_transition_plan
-                    .source_aggregate_occurrence_in_body(
-                        /* CAPACITY B OPEN (stop to Architect): no occurrence in scope */ None, child_origin, child_shape)?;
+                    .source_aggregate_occurrence_of_value(child_origin, child_shape)?;
                 // ⭐ The child must carry the occurrence the planner planned AT
                 // THAT POSITION -- not merely some record of the same shape, and
                 // not the same producer's record reached from elsewhere in the
@@ -2367,10 +2369,11 @@ impl<'a> Lowering<'a> {
                 // occurrence in the program. `source_aggregate_occurrence` then
                 // fails closed unless the transfer coordinate genuinely is a
                 // producer, which for those is the rig that built them.
+                // CAPACITY step 7f (B), Architect `evt_4xa9a8yspgrjg`: the
+                // value lookup, no owner check.
                 None => self
                     .static_transition_plan
-                    .source_aggregate_occurrence_in_body(
-                        /* CAPACITY B OPEN (stop to Architect): no occurrence in scope */ None, origin, shape)?,
+                    .source_aggregate_occurrence_of_value(origin, shape)?,
             };
             Ok((occurrence, class))
         }
@@ -6289,7 +6292,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         // unusable: the plan can answer at exactly this origin, and the template
         // is refused anyway because it does not carry the answer itself.
         let wrap_occurrence = plan
-            .source_aggregate_occurrence_in_body(None, construct_origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_of_value(construct_origin, PlannedAggregateShape::Constructor)
             .expect("the planned `Construct` has an ownership record at its own origin");
         let mut compiler = bare_carrier_test_lowering(&seed_env, plan);
 
@@ -6692,7 +6695,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, construct_origin) = planned_root_occurrence(&construct);
         let wrap_occurrence = plan
-            .source_aggregate_occurrence_in_body(None, construct_origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_of_value(construct_origin, PlannedAggregateShape::Constructor)
             .expect("the planned `Construct` has an ownership record at its own origin");
         let wrap_identity = plan
             .constructor_symbol_identity(construct_origin)
@@ -6865,7 +6868,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, construct_origin) = planned_root_occurrence(&fixture);
         let wrap_occurrence = plan
-            .source_aggregate_occurrence_in_body(None, construct_origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_of_value(construct_origin, PlannedAggregateShape::Constructor)
             .expect("the planned `Construct` has an ownership record at its own origin");
         assert_eq!(
             plan.aggregate_record_view(wrap_occurrence)
@@ -6954,7 +6957,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, origin) = planned_root_occurrence(&fixture);
         let occurrence = plan
-            .source_aggregate_occurrence_in_body(None, origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_of_value(origin, PlannedAggregateShape::Constructor)
             .expect("source Construct has an ownership record");
         let owners = plan.aggregate_record_view(occurrence).unwrap().children()[0]
             .owners
@@ -7034,7 +7037,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, origin) = planned_root_occurrence(&fixture);
         let occurrence = plan
-            .source_aggregate_occurrence_in_body(None, origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_of_value(origin, PlannedAggregateShape::Constructor)
             .expect("source Construct has an ownership record");
         let record = plan.aggregate_record_view(occurrence).unwrap();
         let [left, right] = record.children() else {

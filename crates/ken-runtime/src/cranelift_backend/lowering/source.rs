@@ -4544,7 +4544,7 @@ eliminated_origin: static_origin,
         let static_origin = parent.static_origin;
         let status = self
             .static_transition_plan
-            .case_emission_status(Some(parent.body_owner), static_origin, index)?
+            .case_emission_status(parent.body_owner, static_origin, index)?
             .ok_or_else(|| {
                 unsupported(LoweringCause::PlannerInvariant,
                     "Match",
@@ -7340,7 +7340,7 @@ impl<'a> Lowering<'a> {
             ),
             // `D7` -- the allocation lane is the second fact resolved
             // at the producer and carried with the template.
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(parent.body_owner,
                 static_origin,
                 PlannedAggregateShape::Constructor,
             )?),

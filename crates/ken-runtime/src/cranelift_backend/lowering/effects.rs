@@ -577,7 +577,7 @@ impl<'a> Lowering<'a> {
         let effect_origin = effect_origin_at.static_origin;
         let record = self
             .static_transition_plan
-            .host_effect_seat(Some(effect_origin_at.body_owner), effect_origin, slot)?;
+            .host_effect_seat(effect_origin_at.body_owner, effect_origin, slot)?;
         let observed = operand.effect_seat_phase();
         #[cfg(test)]
         let observed = match effect_seat_visit_mutation() {

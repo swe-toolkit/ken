@@ -8300,7 +8300,7 @@ impl<'a> Lowering<'a> {
                 ),
                 // `D7` -- the allocation lane is the second fact resolved
                 // at the producer and carried with the template.
-                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(parent.body_owner,
                     static_origin,
                     PlannedAggregateShape::Constructor,
                 )?),
@@ -8700,7 +8700,7 @@ impl<'a> Lowering<'a> {
                 ),
                 // `D7` -- the allocation lane is the second fact resolved
                 // at the producer and carried with the template.
-                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(parent.body_owner,
                     static_origin,
                     PlannedAggregateShape::Constructor,
                 )?),
@@ -8785,7 +8785,7 @@ impl<'a> Lowering<'a> {
                     self.static_transition_plan
                         .constructor_symbol_identity(static_origin)?,
                 ),
-                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(parent.body_owner,
                     static_origin,
                     PlannedAggregateShape::Constructor,
                 )?),
@@ -9364,7 +9364,7 @@ impl<'a> Lowering<'a> {
             // `D7` -- the allocation lane is the second fact resolved
             // at the producer and carried with the template.
             occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(
-                Some(deferred.construct_body_owner),
+                deferred.construct_body_owner,
                 deferred.construct_origin,
                 PlannedAggregateShape::Constructor,
             )?),
@@ -15537,7 +15537,7 @@ impl<'a> Lowering<'a> {
                 self.static_transition_plan
                     .constructor_symbol_identity(static_origin)?,
             ),
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(parent.body_owner,
                 static_origin,
                 PlannedAggregateShape::Constructor,
             )?),
@@ -18723,7 +18723,7 @@ impl<'a> Lowering<'a> {
             })
             .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
         Ok(LoweringOperand::Specialized(Lowered::Record {
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(parent.body_owner,
                 static_origin,
                 PlannedAggregateShape::Record,
             )?),
@@ -20163,7 +20163,7 @@ impl<'a> Lowering<'a> {
             ),
             // `D7` -- the allocation lane is the second fact resolved
             // at the producer and carried with the template.
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(parent.body_owner,
                 static_origin,
                 PlannedAggregateShape::Constructor,
             )?),

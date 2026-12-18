@@ -7451,23 +7451,17 @@ impl StaticTransitionPlan<'_> {
     /// CAPACITY step 7, item 3(a): a source-iterated, single-valued plan record
     /// names a raw owner as provenance. Every lowering read compares it with
     /// the body raw owner of the Function being lowered and refuses a
-    /// mismatch; it never selects. `body_raw_owner` is `None` only outside
-    /// every bound body, which production lowering refuses; unit-test
-    /// harnesses that build a bare `Lowering` bind no body.
+    /// mismatch; it never selects. CAPACITY step 7f (B), Architect
+    /// `evt_4xa9a8yspgrjg`: the owner is required, the reading occurrence's
+    /// stamp. A read "outside any lowered body" cannot be expressed; a value
+    /// read with no occurrence uses the value lookup, which has no owner check.
     pub(in crate::cranelift_backend) fn check_raw_owner_record(
         table: &str,
         key: impl std::fmt::Debug,
         record_owner: Option<PredeclaredFunctionId>,
-        body_raw_owner: Option<SourceBodyOwner>,
+        body_raw_owner: SourceBodyOwner,
     ) -> Result<(), CraneliftBackendError> {
-        let Some(body) = body_raw_owner.map(SourceBodyOwner::function) else {
-            if cfg!(test) {
-                return Ok(());
-            }
-            return Err(planner_error(format!(
-                "CAPACITY item 3: a {table} record at {key:?} is read outside any lowered body"
-            )));
-        };
+        let body = body_raw_owner.function();
         if record_owner != Some(body) {
             return Err(planner_error(format!(
                 "CAPACITY item 3 stop: the {table} record at {key:?} names raw owner {record_owner:?}, \
@@ -9770,16 +9764,17 @@ pub(in crate::cranelift_backend) mod tests {
     // single-valued raw-owner record. Promise class: durable invariant -- a
     // record whose raw owner is the lowered body's is admitted, any other
     // refuses, and the check never selects among records.
-    // MEASURED: the check's verdict on synthetic owners. CLAIMED: every
-    // lowering read of case_emissions, host_effect_seats and Source
-    // aggregate_ownership passes through it with the body raw owner installed
-    // by bind_body. GAP: a body bound outside the five bind_body sites would
-    // read with no body raw owner; production refuses that, unit-test
-    // harnesses that bind no body admit it.
+    // MEASURED: the check's verdict on synthetic owners, including a record
+    // with no owner. CLAIMED: every occurrence-keyed lowering read of
+    // case_emissions, host_effect_seats and Source aggregate_ownership passes
+    // through it with the reading occurrence's stamp, which the signature
+    // requires (CAPACITY step 7f B, Architect `evt_4xa9a8yspgrjg`). GAP: the
+    // two value-plane aggregate reads use the value lookup and are not
+    // checked here by design; their authority is the producer occurrence.
     #[test]
     fn raw_owner_record_admits_the_lowered_body_owner_and_refuses_another() {
         let p = |n| super::super::units::PredeclaredFunctionId(n);
-        let body = |n| Some(super::super::owner_roles::SourceBodyOwner::for_test(p(n)));
+        let body = |n| super::super::owner_roles::SourceBodyOwner::for_test(p(n));
         StaticTransitionPlan::check_raw_owner_record("table", 7, Some(p(40)), body(40)).unwrap();
         let error = StaticTransitionPlan::check_raw_owner_record("table", 7, Some(p(40)), body(82))
             .unwrap_err();
