@@ -102,6 +102,14 @@ impl Doc {
     }
 }
 
+/// One application of a same-head right spine (`print_same_head_spine`).
+struct SpineFrame<'e> {
+    expr: &'e Expr,
+    head: Doc,
+    leading: Vec<Doc>,
+    last: &'e Expr,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Flat,
@@ -1742,6 +1750,13 @@ impl<'a> LayoutPrinter<'a> {
     }
 
     fn print_application(&self, expr: &Expr, local_fit: bool) -> Doc {
+        if let Some(spine) = self.print_same_head_spine(expr) {
+            return if local_fit {
+                spine.fit_group()
+            } else {
+                spine.group()
+            };
+        }
         let mut arguments = Vec::new();
         let head = self.flatten_application_keeping_gap_comments(expr, &mut arguments);
         let mut continuation = Vec::new();
@@ -1757,20 +1772,33 @@ impl<'a> LayoutPrinter<'a> {
                     continuation.push(Doc::hard_line());
                 }
             }
-            let synthesized_parens = expr_needs_parens(argument, ExprContext::ApplicationArgument)
-                && !self.rendered_expr_has_outer_parens(argument);
-            let argument_doc = if synthesized_parens {
-                self.print_expr_for_synthesized_parens(argument)
-            } else {
-                self.print_expr_locally(argument)
-            };
-            continuation.push(if synthesized_parens {
-                Doc::concat([Doc::text("("), argument_doc, Doc::text(")")]).fit_group()
-            } else {
-                argument_doc
-            });
+            continuation.push(self.application_argument_doc(argument));
             previous_end = argument.span().end;
         }
+        let head_doc = self.application_head_doc(head);
+        let application = Doc::concat([head_doc, Doc::concat(continuation).nest(INDENT_WIDTH)]);
+        if local_fit {
+            application.fit_group()
+        } else {
+            application.group()
+        }
+    }
+
+    fn application_argument_doc(&self, argument: &Expr) -> Doc {
+        if self.argument_needs_synthesized_parens(argument) {
+            let argument_doc = self.print_expr_for_synthesized_parens(argument);
+            Doc::concat([Doc::text("("), argument_doc, Doc::text(")")]).fit_group()
+        } else {
+            self.print_expr_locally(argument)
+        }
+    }
+
+    fn argument_needs_synthesized_parens(&self, argument: &Expr) -> bool {
+        expr_needs_parens(argument, ExprContext::ApplicationArgument)
+            && !self.rendered_expr_has_outer_parens(argument)
+    }
+
+    fn application_head_doc(&self, head: &Expr) -> Doc {
         let head_synthesized_parens = expr_needs_parens(head, ExprContext::ApplicationHead)
             && !self.rendered_expr_has_outer_parens(head);
         let head_doc = if head_synthesized_parens {
@@ -1781,17 +1809,106 @@ impl<'a> LayoutPrinter<'a> {
         } else {
             self.print_expr(head)
         };
-        let head_doc = if head_synthesized_parens {
+        if head_synthesized_parens {
             Doc::concat([Doc::text("("), head_doc, Doc::text(")")]).fit_group()
         } else {
             head_doc
-        };
-        let application = Doc::concat([head_doc, Doc::concat(continuation).nest(INDENT_WIDTH)]);
-        if local_fit {
-            application.fit_group()
-        } else {
-            application.group()
         }
+    }
+
+    /// A same-head right spine: two or more applications, each the last
+    /// argument of the one before, sharing their head and leading arguments
+    /// (`Suc (Suc (Suc Zero))`, `Cons Word32 a (Cons Word32 b ...)`).
+    ///
+    /// Every frame is laid at the spine's own indent rather than one
+    /// `INDENT_WIDTH` deeper than its parent, packed fill-style: the
+    /// separator before each frame is its own group, so a frame starts a new
+    /// line only when it does not fit on the current one. A frame's leading
+    /// arguments break at the spine indent plus `INDENT_WIDTH`, and a frame
+    /// that breaks them ends its line, because its separator shares their
+    /// group. A spine that fits flat prints exactly as before. A frame with a
+    /// comment in an argument gap, or a frame whose parentheses hold one,
+    /// ends the spine; with fewer than two frames this returns `None` and the
+    /// application keeps the per-level layout.
+    fn print_same_head_spine(&self, expr: &Expr) -> Option<Doc> {
+        let mut frames: Vec<SpineFrame<'_>> = Vec::new();
+        let mut current = expr;
+        loop {
+            let mut arguments = Vec::new();
+            let head = self.flatten_application_keeping_gap_comments(current, &mut arguments);
+            let (last, leading) = arguments.split_last()?;
+            let mut previous_end = head.span().end;
+            let mut commented = false;
+            for argument in &arguments {
+                commented |= !self
+                    .comments_between(previous_end, argument.span().start)
+                    .is_empty();
+                previous_end = argument.span().end;
+            }
+            if commented {
+                break;
+            }
+            let frame = SpineFrame {
+                expr: current,
+                head: self.application_head_doc(head),
+                leading: leading
+                    .iter()
+                    .map(|argument| self.application_argument_doc(argument))
+                    .collect(),
+                last,
+            };
+            if let Some(previous) = frames.last() {
+                // The shared prefix is the head and every leading argument
+                // before the element; the element (the last leading
+                // argument, as in `Cons Word32 <element> <rest>`) may vary.
+                let shared = |frame: &SpineFrame<'_>| {
+                    frame.leading[..frame.leading.len().saturating_sub(1)].to_vec()
+                };
+                if previous.head != frame.head
+                    || previous.leading.len() != frame.leading.len()
+                    || shared(previous) != shared(&frame)
+                {
+                    break;
+                }
+            }
+            frames.push(frame);
+            let next = *last;
+            let parenthesized = self.rendered_expr_has_outer_parens(next)
+                || self.argument_needs_synthesized_parens(next);
+            if !matches!(next, Expr::EApp(_, _, _))
+                || !parenthesized
+                || self.paren_gaps_hold_comment(next.span())
+            {
+                break;
+            }
+            current = next;
+        }
+        if frames.len() < 2 {
+            return None;
+        }
+        Some(self.spine_from(&frames))
+    }
+
+    fn spine_from(&self, frames: &[SpineFrame<'_>]) -> Doc {
+        let (frame, rest) = frames.split_first().expect("a spine has frames");
+        let mut leading = Vec::new();
+        for argument in &frame.leading {
+            leading.push(Doc::line());
+            leading.push(argument.clone());
+        }
+        let separator = Doc::concat([Doc::concat(leading).nest(INDENT_WIDTH), Doc::line()]).group();
+        let next = match rest.first() {
+            Some(next) => {
+                let inner = self.spine_from(rest);
+                if self.argument_needs_synthesized_parens(next.expr) {
+                    Doc::concat([Doc::text("("), inner, Doc::text(")")]).fit_group()
+                } else {
+                    self.with_source_parens(next.expr.span(), inner)
+                }
+            }
+            None => self.application_argument_doc(frame.last),
+        };
+        Doc::concat([frame.head.clone(), Doc::concat([separator, next])])
     }
 
     fn print_arrow(&self, left: &Expr, right: &Expr) -> Doc {
