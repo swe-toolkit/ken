@@ -76,10 +76,10 @@ stop and report the mismatch; do not build around it.
 - Elaborator Refl sugar (Architect `evt_5phhe979c13t2`, in scope, no new
   node): a goal of equality origin whose whnf is Top (a closed literal Eq at
   Int or UInt8) admits Refl. Two hunks in elab.rs: the `check_refl_sugar`
-  gate admits a Top head when `states_equality` holds, and
-  `synth_refl_proof` gains a Top arm that reads `stated_equality` and emits
-  `Term::Refl`. The `one_refl` fixture and omega_erasure.rs:1285 stay
-  unchanged.
+  gate admits a goal that reduced to Top (no `states_equality` conjunct;
+  `evt_54dfvng65khyq`), and `synth_refl_proof` gains a Top arm that reads
+  `stated_equality`, emits `Term::Refl`, and refuses a bare `Top`. The
+  `one_refl` fixture and omega_erasure.rs:1285 stay unchanged.
 - Must not move: interpreter and runtime evaluation (the canonical shape
   is already an identity there, eval.rs:2596, runtime primitive.rs:98);
   open-term behaviour; `trusted_base()`.
@@ -97,16 +97,27 @@ stop and report the mismatch; do not build around it.
 2. **Neutral and census.** For every arm, a row with one operand a
    variable, and one with `raw (IntLit 256)`, stays neutral, and `Eq UInt8`
    on it does not reduce. After prelude and catalog load, no
-   `Primitive{Literal}` of type UInt8 exists. K1 row:
-   `let k : UInt8 := 47 in (refl : Equal UInt8 k 47)` checks.
+   `Primitive{Literal}` of type UInt8 exists. K1 row (kernel level,
+   Architect `evt_54dfvng65khyq`; a surface `let` is opaque by design): a
+   kernel `Term::Let` binding `k := 47` at UInt8 checks
+   `Refl : Eq UInt8 k 47`.
 3. **Guards bite.** One mutation per arm guard (range bound, zero divisor,
    overflow bound, non-literal operand) reddens its named row.
 4. **Refl at a reduced literal Eq** (`evt_5phhe979c13t2`). R1: the
    `one_refl` fixture passes both consumers, the ken-cli singleton test and
    `runtime_normalization_empty_folds_preserves_singleton_proof`. R2:
    `theorem t : Equal Int 1 1 = Refl` checks. R3: `Equal UInt8 1 2 = Refl`
-   is refused. R4: a goal that is literally `Top` refuses Refl. Mutation:
-   dropping `&& states_equality(...)` for the Top case reddens R4.
+   is refused. R4 (Architect `evt_54dfvng65khyq`): a goal that is
+   literally `Top` refuses Refl with `ElabError::TypeMismatch` and reason
+   exactly "Refl expects an `Eq`-shaped goal". Mutation: in
+   `synth_refl_proof`'s `Top` arm, replace the `None` case
+   `None => Err(ElabError::TypeMismatch { span: span.clone(), reason:
+   "Refl expects an `Eq`-shaped goal".into() })` with
+   `None => Ok(Term::Const { id: env.tt_id(), level_args: vec![] })`.
+   R4 must go red because the goal is accepted (`tt : Top` is well-typed,
+   so the kernel cannot mask it). Record as equivalences, not criteria,
+   that the gate-conjunct mutant and the delete-the-Top-arm mutant both
+   leave R4 green. Record every result exactly.
 
 ## Stop condition
 
