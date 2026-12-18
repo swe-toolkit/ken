@@ -110,13 +110,31 @@ fn assert_fixed_accepts(target: &str, literal: &str) {
     let source = format!("const accepted : {target} = {literal}");
     let id = env.elaborate_decl(&source).expect("in-range literal accepts");
     let (_, body) = env.env.transparent_body(id).expect("accepted body");
-    let Term::Const { id: literal_id, .. } = body else {
-        panic!("fixed-width literal must use its checked literal primitive")
-    };
     let expected = literal.parse::<BigInt>().unwrap();
-    let Some(NumericLitVal::Int(value)) = env.num_values.get(&literal_id) else {
-        panic!("fixed-width literal must retain an integer side-table value")
+    let value = match body {
+        // `16 §2.2`: a UInt8 literal is the canonical
+        // `int_to_uint8_raw (IntLit n)` the kernel computes on.
+        Term::App(head, argument) if target == "UInt8" => {
+            let carrier = env
+                .env
+                .uint8_literal_carrier()
+                .expect("UInt8 literal carrier is registered");
+            assert_eq!(*head, Term::const_(carrier.narrow, vec![]));
+            let Term::IntLit(value) = *argument else {
+                panic!("canonical UInt8 literal must carry an IntLit")
+            };
+            value
+        }
+        Term::Const { id: literal_id, .. } => {
+            assert_ne!(target, "UInt8", "UInt8 literal must not mint a fresh constant");
+            let Some(NumericLitVal::Int(value)) = env.num_values.get(&literal_id) else {
+                panic!("fixed-width literal must retain an integer side-table value")
+            };
+            value.clone()
+        }
+        other => panic!("fixed-width literal has an unexpected shape: {other:?}"),
     };
+    let value = &value;
     assert_eq!(value, &expected);
     assert_eq!(
         ken_interp::EvalVal::from(value.clone()),

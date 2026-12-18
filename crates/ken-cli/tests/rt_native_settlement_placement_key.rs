@@ -32,9 +32,15 @@ fn b2_native_profile() -> ken_runtime::boundary_resource_profile::BoundaryResour
     // peak Words: argv 249, live 240, null 225 (all below starter 256).
     // Starter Nodes are 64. Round the maximum peak up to the next multiple
     // of 16: 80 leaves 7 nodes of headroom above argv's observed 73.
-    // Every other limit, including Invocation Words, stays at starter.
+    // Every other limit stays at starter.
     let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
     profile.invocation.nodes = 80;
+    // KERNEL-UINT8-INT-LITERAL-COMPUTATION: with closed Int arithmetic
+    // computed by the kernel, live's measured peak Invocation Words rose
+    // above starter 256 (traps requesting 313 at 312; completes at 316).
+    // Round that peak up to the next multiple of 16; argv and null still
+    // complete at starter.
+    profile.invocation.words = 320;
     profile
 }
 

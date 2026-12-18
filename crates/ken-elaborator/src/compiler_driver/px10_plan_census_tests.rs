@@ -243,7 +243,9 @@ fn px10_argv_alternative_writer_fixture_emits_binder_field_artifacts() {
 
 #[test]
 fn px10_live_alternative_writer_returns_through_host_binder_fields() {
-    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 791, 797);
+    // KERNEL-UINT8: +4 planned nodes from canonical UInt8 literals in the
+    // imported catalog ahead of the site (was 791/797).
+    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 795, 801);
 }
 
 /// Transition sentinel for the BC host-route population: four emitted copies
@@ -482,7 +484,8 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
         assert_region_exit_owners(
             "smoke",
             &owners,
-            &[(ReturnFold, 987, 12), (ReturnedVisSettlement, 987, 1022)],
+            // KERNEL-UINT8: +4 planned nodes, as above (was 987/1022).
+            &[(ReturnFold, 991, 12), (ReturnedVisSettlement, 991, 1026)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -510,7 +513,8 @@ fn px10_argv_below_process_gate_emits_binder_field_artifacts() {
 
 #[test]
 fn px10_g_erasure_argv_returns_through_host_binder_fields() {
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1704, 1710);
+    // KERNEL-UINT8: +4 planned nodes, as above (was 1704/1710).
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1708, 1714);
 }
 
 #[test]

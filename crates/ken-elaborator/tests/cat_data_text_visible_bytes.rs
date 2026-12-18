@@ -1427,12 +1427,14 @@ fn twin_t03_skip_cr_lookahead() {
 }
 
 /// Source: the Architect ruling on the shared mark constants and the frame's
-/// AC-2. Promise class: durable invariant.
+/// AC-2, re-pinned by KERNEL-UINT8-INT-LITERAL-COMPUTATION. Promise class:
+/// durable invariant.
 /// MEASURED: the honest `visible_crlf` closure checks; writing the caret mark
-/// back as a `(94 : UInt8)` literal at the one site in `visible_crlf_form`
-/// makes it refuse in a proof, and the honest source is unchanged.
-/// CLAIMED: L9 rests on the shared mark constant, because each fixed-width
-/// literal occurrence is its own constant.
+/// back as the equal `(94 : UInt8)` literal at the one site in
+/// `visible_crlf_form` still checks, and writing a different byte
+/// `(95 : UInt8)` there refuses in a proof; the honest source is unchanged.
+/// CLAIMED: L9 rests on the caret mark's byte value, because equal UInt8
+/// literals are one canonical term (`16 §2.2`).
 /// THE GAP: one site of one mark; the other marks follow the same rule.
 #[test]
 fn inlined_mark_literal_refuses_crlf() {
@@ -1442,7 +1444,7 @@ fn inlined_mark_literal_refuses_crlf() {
         None,
         "the honest visible_crlf closure checks"
     );
-    let twin = mutant(
+    let equal_twin = mutant(
         &source,
         "visible_crlf_form",
         "visible_caret_mark",
@@ -1450,9 +1452,21 @@ fn inlined_mark_literal_refuses_crlf() {
         "",
     );
     assert_eq!(
-        closure_refusal(&twin, "visible_crlf").as_deref(),
+        closure_refusal(&equal_twin, "visible_crlf"),
+        None,
+        "inlining the caret mark's own byte keeps visible_crlf checking"
+    );
+    let other_twin = mutant(
+        &source,
+        "visible_crlf_form",
+        "visible_caret_mark",
+        "(95 : UInt8)",
+        "",
+    );
+    assert_eq!(
+        closure_refusal(&other_twin, "visible_crlf").as_deref(),
         Some("visible_crlf"),
-        "inlining the caret mark refuses visible_crlf"
+        "a different byte at the caret site refuses visible_crlf"
     );
     assert_eq!(package_source(), source, "the honest source is unchanged");
 }
