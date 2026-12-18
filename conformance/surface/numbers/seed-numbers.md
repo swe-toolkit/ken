@@ -242,11 +242,13 @@ the netted behavior does not depend on the spelling.
 
 ### surface/numbers/primitive-op-runtime-value-and-literal-conversion
 - spec: `35 §6.1`, `14 §5`, `16 §2.2`, `18 §5`
-- given: `2 + 3 : Int`, a proposed `Refl` proof of
-  `Equal Int (add_int 2 3) 5`, and `a + b` for abstract `a b : Int`.
+- given: `2 + 3 : Int`, separate proof attempts with `Proved` and `Refl`
+  against the same goal `Equal Int (add_int 2 3) 5`, and `a + b` for abstract
+  `a b : Int`.
 - expect: the **real interpreter** evaluates `add_int 2 3` to `Int 5`. The
-  registered kernel literal rule gives `IntLit 5`, so the equality closes by
-  `Refl`. The abstract application remains neutral.
+  registered kernel literal rule gives `IntLit 5`; the goal reduces to `Top`.
+  `Proved` is accepted, and `Refl` is refused because it requires an
+  `Eq`-shaped goal (55 §3.2). The abstract application remains neutral.
 - why: the runtime result still owes its independent value oracle (`35 §7`).
   The separate kernel rule requires recognized literal operands and checked
   operation identity, not merely an interpreter `Op` registration. The direct
