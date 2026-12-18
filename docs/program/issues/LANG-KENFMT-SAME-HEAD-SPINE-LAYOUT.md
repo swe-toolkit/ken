@@ -36,26 +36,45 @@ stop and report the mismatch; do not build around it.
 
 ## Scope
 
-- Changes: `print_application` in `layout.rs`, formatter tests, and any
-  formatted catalog/example/conformance file whose canonical output changes
-  (whitespace only).
+- Changes (amended, Architect `evt_3yrrhhxdf67pg` Q1): one shared `Doc`
+  builder in `layout.rs` taking the frame docs, the leaf doc and the closing
+  run; its two callers, `print_application` and the parenthesized-application
+  path of `grouped_token_slice` (layout.rs:1029, which prints type position
+  via `print_type` → `print_span`); formatter tests; and any formatted
+  catalog/example/conformance file whose canonical output changes
+  (whitespace only). Each site keeps its own membership test (AST, tokens),
+  both applying the rule below.
 - **Must not move:** `check_unit_width` and `indivisible_overflow` in
   `crates/ken-elaborator/src/r_layer_tests/formatter_corpus.rs` stay
   byte-identical. A mixed-head chain keeps today's per-level indent.
 
 ## Deliverable
 
-A **spine** is a maximal run of two or more applications, each the last
-argument of the one before, sharing head and leading non-last arguments
-(`Suc`; `Cons Word32`). A spine that fits flat prints unchanged. One that
+A **spine** (amended, `evt_3yrrhhxdf67pg` Q3) is a maximal run of two or
+more applications, in term or type position, in which each application is
+the last argument of the one before, every application has the same head
+token and that token is a `conid` (spec/30-surface/31-lexical.md:587-590),
+and every application has the same argument count. Non-last arguments may
+vary, so `Suc` and `Cons Word32 <element> <rest>` chains qualify; an
+`ident`-headed chain such as `nc9_and a (nc9_and b …)` is not a spine. A
+spine that fits flat prints unchanged. One that
 does not fit lays every frame at the column of the outermost frame's `(`,
 packed fill-style (break before a frame only when it does not fit), built
 from the existing `Doc` vocabulary (`Doc::line()` in a per-separator
 `group()`). A frame whose own arguments break breaks them at spine column
 plus `INDENT_WIDTH`; the next frame starts a new line at the spine column.
-The leaf and its closing-paren run end the last line. The ruling's
-`sha256_length` rendering (two 88-column frame lines at spine column 8) is
-the required output.
+The leaf and its closing-paren run end the last frame line only when they
+fit there; otherwise they take their own line at the spine column. Greedy
+fill is normative (Q2). The required `sha256_length` output, spine at
+column 8, lines of 92, 82 and 46 columns:
+
+```text
+    : Equal Nat
+        (length Octet (sha256 xs))
+        (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
+        (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
+        Zero)))))))))))))))))))))))))))))))) =
+```
 
 ## Acceptance
 
@@ -73,15 +92,30 @@ the required output.
    `kenfmt_signature_layout.rs` and `cat_kenfmt_c_capstone.rs`) at base and
    at the candidate. Every changed output is a same-head spine that does
    not fit flat; each changed checked-in file is reformatted in this WP
-   with `git diff -w` empty. A new row pins a non-fitting mixed-head chain
-   `f x (g y (h z))` byte-identical to base.
+   with `git diff -w` empty. Every changed output must be `conid`-headed.
+   New rows: F5, a non-fitting mixed-head chain `f x (g y (h z))`,
+   byte-identical to base; F7, a non-fitting same-head chain under an
+   `ident` head (the `nc9_and` shape), byte-identical to base.
+4. **Term and type agree (F6).** The same non-fitting `Suc` chain, once in
+   a term and once in a type at the same starting column, formats
+   byte-identically.
 
 ## Stop condition
 
-Stop and report if: the ruling's required `sha256_length` output cannot be
-produced without a new `Doc` combinator or a change to the width
-predicate; any changed output in AC-3 is not a non-fitting same-head
-spine; or a K-table chain still exceeds 96 after the frame-argument break.
+Stop and report if (amended, `evt_3yrrhhxdf67pg`): the shared builder
+needs a new `Doc` variant or a change to the width predicate; the F6 term
+and type outputs differ; any changed output in AC-3 is not a non-fitting
+`conid`-headed spine; or a K-table line still exceeds 96.
+
+## Hard-stop inventory
+
+§1a count 1 (Architect owns the count).
+
+§1b:
+
+1. the spine rule was placed in print_application, but type-position
+   chains print through grouped_token_slice; keyed on which printer path
+   the chain reaches.
 
 Checks: 3 fired: kenfmt consumers grepped across crates/*/tests (6 files
 name kenfmt or format_ken_md) plus catalog/, examples/, conformance/, CLI
