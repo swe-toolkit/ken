@@ -624,6 +624,52 @@ fn bool_results_follow_one_registered_truth_constructor() {
     assert!(c.certify(c.eq, c.t));
 }
 
+// Promise class: durable invariant. The `LeqInt` sibling of case 1 above:
+// the fixture's Bool declares `False` at constructor position 0 and `True` at
+// position 1, so a result chosen by constructor position rather than by the
+// registered identities disagrees with this row in every case. MEASURED:
+// `leq_int` on literal pairs below, equal to and above reduces to the
+// registered `true_id`, `true_id` and `false_id`. CLAIMED: the `LeqInt`
+// reducer selects its result by registered identity (spec 16 §2.2), on its
+// own arm, independently of `EqInt`. THE GAP: one Bool with two
+// constructors in one order; the other order is the existing
+// `leq_int_literal_reduction` fixture.
+#[test]
+fn leq_results_follow_registered_identity_when_false_is_declared_first() {
+    let mut c = bool_fixture();
+    let leq = op(
+        &mut c.env,
+        "leq_int",
+        binary(c.int, Term::indformer(c.bool_, vec![])),
+    );
+    register_literal_operation(
+        &mut c.env,
+        leq,
+        L::LeqInt {
+            true_id: c.t,
+            false_id: c.f,
+        },
+    )
+    .expect("LeqInt registers with distinct identities");
+    for (left, right, expected) in [
+        (lit(0), lit(1), c.t),
+        (lit(-5), lit(-5), c.t),
+        (lit(1), lit(0), c.f),
+        (
+            lit(big("340282366920938463463374607431768211456")),
+            lit(-1),
+            c.f,
+        ),
+    ] {
+        let label = format!("leq_int {left:?} {right:?}");
+        assert_eq!(
+            whnf(&c.env, &Context::new(), &call2(leq, left, right)),
+            Term::constructor(expected, vec![]),
+            "{label}"
+        );
+    }
+}
+
 // Rollback purge (Architect `evt_4v8rjktn221cs`): a truth record keyed on a
 // rolled-back Bool' must not refuse a fresh registration that reuses its ids.
 #[test]
