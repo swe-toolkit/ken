@@ -10999,6 +10999,9 @@ mod namespace_effect_tests {
 #[path = "modules_reused_env_tests.rs"]
 mod reused_env_identity_scrub_tests;
 #[cfg(test)]
+#[path = "modules_rlet_chain_tests.rs"]
+mod rlet_chain_depth_tests;
+#[cfg(test)]
 mod strict_catalog_home_tests {
     use super::*;
 
