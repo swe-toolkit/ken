@@ -1874,6 +1874,12 @@ struct ComputationalIHTemplateCollector<'a> {
     next_runtime_match_index: BTreeMap<StableSymbol, usize>,
     slots: Vec<crate::erasure::CheckedComputationalIHSlotSeed>,
     calls: Vec<crate::erasure::CheckedComputationalIHCallSeed>,
+    /// The visited body's nodes, by address, in the checked preorder the
+    /// Ω erasure plan and the canonical body decoder share.
+    node_ids: std::collections::HashMap<*const Term, u32>,
+    /// The owner's plan `collapsed_sigmas`: exactly the nodes the body-view
+    /// decoder peels ("pair"/"proj1" if collapsed_sigma).
+    collapsed_sigmas: std::collections::BTreeSet<u32>,
 }
 
 fn raw_pair_fields(term: &Term, field_count: usize) -> Option<(Vec<&Term>, &Term)> {
@@ -1904,6 +1910,49 @@ fn raw_projection_base(term: &Term, skipped_fields: usize) -> Option<&Term> {
 }
 
 impl ComputationalIHTemplateCollector<'_> {
+    /// Peel exactly what the checked body decoder drops before it builds a
+    /// view node: index-refinement casts, and the plan's collapsed Σ nodes
+    /// (a collapsed pair decodes as its first component, a collapsed `proj1`
+    /// as its base). Also reports whether a collapsed node was crossed.
+    fn peel_decoder_transparent<'t>(
+        &self,
+        owner: &StableSymbol,
+        term: &'t Term,
+    ) -> Result<(&'t Term, bool), CompilerDriverError> {
+        let mut cursor = term;
+        let mut crossed_collapse = false;
+        loop {
+            if let Term::Cast(_, _, _, value) = cursor {
+                cursor = value.as_ref();
+                continue;
+            }
+            let id = self
+                .node_ids
+                .get(&(cursor as *const Term))
+                .copied()
+                .ok_or_else(|| {
+                    Self::runtime_shape_mismatch(
+                        owner,
+                        "checked computational IH node preorder identity",
+                    )
+                })?;
+            if !self.collapsed_sigmas.contains(&id) {
+                return Ok((cursor, crossed_collapse));
+            }
+            crossed_collapse = true;
+            cursor = match cursor {
+                Term::Pair(first, _) => first.as_ref(),
+                Term::Proj1(base) => base.as_ref(),
+                _ => {
+                    return Err(Self::runtime_shape_mismatch(
+                        owner,
+                        "checked computational IH collapsed sigma node shape",
+                    ))
+                }
+            };
+        }
+    }
+
     fn runtime_shape_mismatch(owner: &StableSymbol, section: &'static str) -> CompilerDriverError {
         CompilerDriverError::MissingClosureMetadata {
             section,
@@ -2052,12 +2101,9 @@ impl ComputationalIHTemplateCollector<'_> {
         bindings: &mut Vec<Option<ComputationalIHBinding>>,
         is_application_function: bool,
     ) -> Result<(), CompilerDriverError> {
-        // The checked body view drops index-refinement casts. Compare its
-        // decoded value to the same raw node, not to the enclosing cast.
-        let mut term = term;
-        while let Term::Cast(_, _, _, value) = term {
-            term = value;
-        }
+        // Peel exactly what the checked body decoder drops (casts and the
+        // plan's collapsed Σ nodes) so raw and view name the same node.
+        let (term, entered_through_collapse) = self.peel_decoder_transparent(owner, term)?;
         if !is_application_function
             && matches!(
                 runtime_term,
@@ -2065,23 +2111,25 @@ impl ComputationalIHTemplateCollector<'_> {
             )
         {
             let (head, arguments) = term_application_spine_exact(term);
-            if let Term::Cast(..) = head {
-                let mut peeled = head;
-                while let Term::Cast(_, _, _, value) = peeled {
-                    peeled = value;
+            let (peeled_head, head_crossed_collapse) =
+                self.peel_decoder_transparent(owner, head)?;
+            if let Term::Var(index) = peeled_head {
+                let is_ih = bindings
+                    .len()
+                    .checked_sub(index + 1)
+                    .and_then(|position| bindings.get(position))
+                    .is_some_and(|binding| binding.is_some());
+                if is_ih && (entered_through_collapse || head_crossed_collapse) {
+                    return Err(Self::runtime_shape_mismatch(
+                        owner,
+                        "checked computational IH call under a collapsed sigma",
+                    ));
                 }
-                if let Term::Var(index) = peeled {
-                    let cast_ih = bindings
-                        .len()
-                        .checked_sub(index + 1)
-                        .and_then(|position| bindings.get(position))
-                        .is_some_and(|binding| binding.is_some());
-                    if cast_ih {
-                        return Err(Self::runtime_shape_mismatch(
-                            owner,
-                            "checked computational IH call under a dropped cast",
-                        ));
-                    }
+                if is_ih && !std::ptr::eq(peeled_head, head) {
+                    return Err(Self::runtime_shape_mismatch(
+                        owner,
+                        "checked computational IH call under a dropped cast",
+                    ));
                 }
             }
             if let Term::Var(index) = head {
@@ -2398,8 +2446,23 @@ fn checked_computational_ih_templates(
         next_runtime_match_index: BTreeMap::new(),
         slots: Vec::new(),
         calls: Vec::new(),
+        node_ids: std::collections::HashMap::new(),
+        collapsed_sigmas: std::collections::BTreeSet::new(),
     };
     for (owner, body) in bodies {
+        collector.node_ids = checked_body_preorder_node_ids(body).ok_or_else(|| {
+            ComputationalIHTemplateCollector::runtime_shape_mismatch(
+                owner,
+                "checked computational IH body preorder",
+            )
+        })?;
+        collector.collapsed_sigmas = checked_package
+            .artifact
+            .semantic
+            .omega_erasure_plans
+            .get(owner)
+            .map(|plan| plan.collapsed_sigmas.clone())
+            .unwrap_or_default();
         let mut runtime_body =
             checked_core_declaration_body_view(checked_package, body_view_selection, owner)
                 .map_err(|error| CompilerDriverError::CheckedCoreBodyView {
@@ -8699,6 +8762,8 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             next_runtime_match_index: BTreeMap::new(),
                 slots: Vec::new(),
             calls: Vec::new(),
+            node_ids: checked_body_preorder_node_ids(&raw_body).unwrap(),
+            collapsed_sigmas: BTreeSet::new(),
         };
         collector
             .visit(
@@ -8962,6 +9027,8 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             next_runtime_match_index: BTreeMap::new(),
                 slots: Vec::new(),
             calls: Vec::new(),
+            node_ids: checked_body_preorder_node_ids(&raw).unwrap(),
+            collapsed_sigmas: BTreeSet::new(),
         };
         collector
             .visit(
@@ -9062,6 +9129,8 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             next_runtime_match_index: BTreeMap::new(),
                 slots: Vec::new(),
             calls: Vec::new(),
+            node_ids: checked_body_preorder_node_ids(&raw).unwrap(),
+            collapsed_sigmas: BTreeSet::new(),
         };
 
         collector
