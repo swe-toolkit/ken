@@ -73,6 +73,13 @@ stop and report the mismatch; do not build around it.
   Eq-at-UInt8 arm beside Int's Layer-2 arm.
 - Elaborator and every other UInt8 literal emission site: emit the
   canonical form.
+- Elaborator Refl sugar (Architect `evt_5phhe979c13t2`, in scope, no new
+  node): a goal of equality origin whose whnf is Top (a closed literal Eq at
+  Int or UInt8) admits Refl. Two hunks in elab.rs: the `check_refl_sugar`
+  gate admits a Top head when `states_equality` holds, and
+  `synth_refl_proof` gains a Top arm that reads `stated_equality` and emits
+  `Term::Refl`. The `one_refl` fixture and omega_erasure.rs:1285 stay
+  unchanged.
 - Must not move: interpreter and runtime evaluation (the canonical shape
   is already an identity there, eval.rs:2596, runtime primitive.rs:98);
   open-term behaviour; `trusted_base()`.
@@ -94,9 +101,34 @@ stop and report the mismatch; do not build around it.
    `let k : UInt8 := 47 in (refl : Equal UInt8 k 47)` checks.
 3. **Guards bite.** One mutation per arm guard (range bound, zero divisor,
    overflow bound, non-literal operand) reddens its named row.
+4. **Refl at a reduced literal Eq** (`evt_5phhe979c13t2`). R1: the
+   `one_refl` fixture passes both consumers, the ken-cli singleton test and
+   `runtime_normalization_empty_folds_preserves_singleton_proof`. R2:
+   `theorem t : Equal Int 1 1 = Refl` checks. R3: `Equal UInt8 1 2 = Refl`
+   is refused. R4: a goal that is literally `Top` refuses Refl. Mutation:
+   dropping `&& states_equality(...)` for the Top case reddens R4.
 
 ## Stop condition
 
 Stop and hand back if a catalog, example or conformance load that is green
 today goes red under the canonical form, if an emission site cannot be
 moved without a new Term variant, or if any arm would need a postulate.
+Also stop if R1 still fails after the Refl patch (give the exact error),
+or if another elaborator site that matches Eq after whnf refuses a closed
+literal goal: the Architect rules that as a class, not seat by seat.
+
+## Hard stops
+
+§1a count 1 (Architect `evt_5phhe979c13t2`, advancing). §1b:
+
+1. Refl sugar refused a goal of equality origin whose whnf is Top (closed
+   literal Eq at UInt8) - keyed on the goal's whnf head, not its stated
+   equality. (population: one_refl fixture; catalog Path.Posix
+   path_slash_is_slash :450, Path.Name, TreeMirror)
+
+The stop-list item "a green catalog load goes red" fired (census
+`evt_6n4vp7fv2gzhm`: Path.Posix, Path.Name, TreeMirror). The same cause and
+the same count (Architect `evt_yja009teeh0s`): the exit is the Refl-sugar
+patch, not a catalog edit. Those three units stay byte-for-byte unchanged.
+The census reruns on the patched tree, with an executed baseline at
+`4a015087a`; a unit green at base and still red after the patch is a stop.
