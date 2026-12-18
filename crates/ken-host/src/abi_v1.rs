@@ -5623,8 +5623,12 @@ mod tests {
     /// and `nodir` missing): FsRemoveDirectory of `d/.` and of the empty
     /// `e/.`, each plain and recursive; FsRename `d/.`->`e`, `e`->`d/.`
     /// and `d`->`e/.`; FsCreateDirectory of `new/.`; and the same with the
-    /// dot followed by a slash (recursive remove of `d/./`, create of
-    /// `new/./`, rename `d/./`->`moved`) all fail with Io(InvalidInput).
+    /// dot followed by a slash (remove of `d/./`, plain and recursive,
+    /// create of `new/./`, rename `d/./`->`moved`) all fail with
+    /// Io(InvalidInput). So do the other spellings the kernel takes as a
+    /// final `.`: for each of `/.//`, `//.` and `/./.` after the name,
+    /// remove of `d`, plain and recursive, rename `d`->`moved`, rename
+    /// `d`->`e`, and create of `new`, with the suffix on the named side.
     /// For order, FsRename `nodir/a`->`e/.` fails with Io(NotFound) (the
     /// source resolves before the destination is split) and `d/.`->`../z`
     /// with Io(InvalidInput) (the source split refuses first). The scope's
@@ -5662,6 +5666,20 @@ mod tests {
         ));
         for path in [b"new/.".as_slice(), b"new/./"] {
             rows.push((create_directory_row(path), invalid.clone()));
+        }
+        // The kernel's other LAST_DOT spellings: slashes after the dot, a
+        // doubled slash before it, and a dot after a dot.
+        for suffix in [b"/.//".as_slice(), b"//.", b"/./."] {
+            let path = |entry: &[u8]| [entry, suffix].concat();
+            for recursive in [false, true] {
+                rows.push((
+                    remove_directory_row(&path(b"d"), recursive),
+                    invalid.clone(),
+                ));
+            }
+            rows.push((rename_row(&path(b"d"), b"moved"), invalid.clone()));
+            rows.push((rename_row(b"d", &path(b"e")), invalid.clone()));
+            rows.push((create_directory_row(&path(b"new")), invalid.clone()));
         }
         let mut wrong = Vec::new();
         for ((operation, request), expected) in rows {
