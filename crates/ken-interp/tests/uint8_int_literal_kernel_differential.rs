@@ -227,7 +227,7 @@ fn int_rows_agree_with_the_interpreter_on_the_boundary_set() {
 }
 
 #[test]
-fn byte_rows_on_out_of_range_raw_stay_neutral_on_both_sides() {
+fn out_of_range_raw_byte_stays_neutral_in_kernel_and_widens_unwrapped_in_interp() {
     let p = Prod::new();
     let mut store = EvalStore::for_prelude(&p.elab.prelude_env);
     let widen = p.id("uint8_to_int");
