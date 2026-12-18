@@ -2877,6 +2877,9 @@ struct PatternResolution<'a> {
     bindings: Vec<PatternBinding>,
     alternations: Vec<OpenAlternation>,
     next_slot: usize,
+    /// One slot map per alternative of each merged or-pattern that an
+    /// enclosing or-pattern has not yet applied, in merge order.
+    pending_remaps: Vec<Vec<HashMap<usize, usize>>>,
 }
 
 impl<'a> PatternResolution<'a> {
@@ -2918,13 +2921,17 @@ impl<'a> PatternResolution<'a> {
                 let resolved = self
                     .patterns
                     .split_off(self.patterns.len() - alternatives.len());
-                let (pattern, bindings, next_slot) = merge_or_alternatives(
+                let (mut pattern, bindings, next_slot, remaps) = merge_or_alternatives(
                     pat,
                     alternatives,
                     resolved,
                     open.alternative_bindings,
                     open.base_slot,
                 )?;
+                self.pending_remaps.push(remaps);
+                if self.alternations.is_empty() {
+                    apply_or_pattern_remaps(&mut pattern, &mut self.pending_remaps);
+                }
                 self.patterns.push(pattern);
                 self.bindings.extend(bindings);
                 self.next_slot = next_slot;
@@ -3068,14 +3075,25 @@ fn check_alternative_binds_once(bindings: &[PatternBinding]) -> Result<(), ElabE
 }
 
 /// Give the alternatives of an or-pattern one shared slot for each name, from
-/// `base_slot` on. Returns the first slot left unused as well.
+/// `base_slot` on. Returns the first slot left unused as well, and for each
+/// alternative the map from its own slots to the or-pattern's. The maps are
+/// not applied here: the outermost or-pattern applies every map once.
+#[allow(clippy::type_complexity)]
 fn merge_or_alternatives(
     pat: &crate::ast::Pattern,
     alternatives: &[crate::ast::Pattern],
-    mut resolved: Vec<RPattern>,
+    resolved: Vec<RPattern>,
     mut alternative_bindings: Vec<Vec<PatternBinding>>,
     base_slot: usize,
-) -> Result<(RPattern, Vec<PatternBinding>, usize), ElabError> {
+) -> Result<
+    (
+        RPattern,
+        Vec<PatternBinding>,
+        usize,
+        Vec<HashMap<usize, usize>>,
+    ),
+    ElabError,
+> {
     let canonical = alternative_bindings[0]
         .iter()
         .filter(|binding| binding.name != "_")
@@ -3114,7 +3132,8 @@ fn merge_or_alternatives(
         .collect::<HashMap<_, _>>();
     let mut fresh_slot = base_slot + canonical_slots.len();
     let mut wildcard_bindings = Vec::new();
-    for (pattern, bindings) in resolved.iter_mut().zip(&mut alternative_bindings) {
+    let mut remaps = Vec::with_capacity(alternative_bindings.len());
+    for bindings in &mut alternative_bindings {
         let mut remap = HashMap::new();
         for binding in bindings.iter_mut() {
             let old = binding
@@ -3133,7 +3152,7 @@ fn merge_or_alternatives(
                 wildcard_bindings.push(binding.clone());
             }
         }
-        remap_pattern_occurrence_slots(pattern, &remap);
+        remaps.push(remap);
     }
 
     let mut bindings = canonical
@@ -3151,36 +3170,69 @@ fn merge_or_alternatives(
         },
         bindings,
         fresh_slot,
+        remaps,
     ))
 }
 
-fn remap_pattern_occurrence_slots(pattern: &mut RPattern, remap: &HashMap<usize, usize>) {
-    match &mut pattern.kind {
-        RPatKind::Var(_, Some(slot)) => {
-            *slot = remap[slot];
-        }
-        RPatKind::Ctor(_, fields)
-        | RPatKind::CheckedCtor(_, _, fields)
-        | RPatKind::Tuple(fields)
-        | RPatKind::Or(fields) => {
-            for field in fields {
-                remap_pattern_occurrence_slots(field, remap);
+/// Give every occurrence slot under the outermost or-pattern `root` its final
+/// number, in one walk without native recursion. `pending` holds one entry per
+/// or-pattern under `root`, `root` included, in merge order, which is
+/// post-order. The walk takes a node before its children and its children
+/// last to first, so it meets the or-patterns in reverse merge order and pops
+/// each one's maps from the end. An alternative's slots reach final numbers
+/// through its own map composed with every enclosing alternative's.
+fn apply_or_pattern_remaps(root: &mut RPattern, pending: &mut Vec<Vec<HashMap<usize, usize>>>) {
+    let mut maps: Vec<HashMap<usize, usize>> = Vec::new();
+    let mut stack: Vec<(&mut RPattern, Option<usize>)> = vec![(root, None)];
+    while let Some((pattern, map)) = stack.pop() {
+        match &mut pattern.kind {
+            RPatKind::Or(alternatives) => {
+                let local = pending
+                    .pop()
+                    .expect("the slot maps of every merged or-pattern");
+                assert_eq!(
+                    local.len(),
+                    alternatives.len(),
+                    "one slot map per alternative"
+                );
+                for (alternative, local) in alternatives.iter_mut().zip(local) {
+                    let composed = match map {
+                        None => local,
+                        Some(outer) => local
+                            .into_iter()
+                            .map(|(slot, middle)| (slot, maps[outer][&middle]))
+                            .collect(),
+                    };
+                    maps.push(composed);
+                    stack.push((alternative, Some(maps.len() - 1)));
+                }
             }
-        }
-        RPatKind::Record(fields) => {
-            for field in fields {
-                remap_pattern_occurrence_slots(&mut field.pattern, remap);
+            RPatKind::Ctor(_, fields)
+            | RPatKind::CheckedCtor(_, _, fields)
+            | RPatKind::Tuple(fields) => {
+                stack.extend(fields.iter_mut().map(|field| (field, map)));
             }
+            RPatKind::Record(fields) => {
+                stack.extend(fields.iter_mut().map(|field| (&mut field.pattern, map)));
+            }
+            RPatKind::As(inner, _, slot) => {
+                if let Some(map) = map {
+                    *slot = maps[map][slot];
+                }
+                stack.push((inner, map));
+            }
+            RPatKind::Var(_, Some(slot)) | RPatKind::Literal(_, Some(slot)) => {
+                if let Some(map) = map {
+                    *slot = maps[map][slot];
+                }
+            }
+            RPatKind::Wild | RPatKind::Var(_, None) | RPatKind::Literal(_, None) => {}
         }
-        RPatKind::As(inner, _, slot) => {
-            *slot = remap[slot];
-            remap_pattern_occurrence_slots(inner, remap);
-        }
-        RPatKind::Literal(_, Some(slot)) => {
-            *slot = remap[slot];
-        }
-        RPatKind::Wild | RPatKind::Var(_, None) | RPatKind::Literal(_, None) => {}
     }
+    assert!(
+        pending.is_empty(),
+        "every merged or-pattern lies under the outermost"
+    );
 }
 
 #[cfg(test)]

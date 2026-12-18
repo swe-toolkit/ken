@@ -3,6 +3,7 @@
 //! standard library's default stack.
 
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::parser::{parse_decls, parse_expr};
@@ -86,6 +87,37 @@ fn pattern(source: String) {
     resolves_expr(format!("match x {{ {source} |-> x }}"));
 }
 
+/// The longest `nested_or_pattern_nests` may take to parse, resolve and drop
+/// its source on the debug test binary. Source: LANG-RESOLVE-OR-PATTERN-
+/// REMAP-DEPTH AC-2, which asks for a bound between the measured time of the
+/// single-pass remap and that of the per-level remap with the worklist kept,
+/// at least 4x from each. Measured on one development machine at depth
+/// 65536: 0.77 s with the single-pass remap, 345 s with the per-level remap
+/// and the worklist kept. 16 s is near their geometric mean, about 21x from
+/// each.
+const NESTED_OR_BOUND: Duration = Duration::from_secs(16);
+
+/// Run `row` and require it to finish within `NESTED_OR_BOUND`.
+///
+/// Promise class: durable invariant, a pattern that nests or-patterns
+/// resolves in time linear in its size (AC-2; Architect ruling
+/// `evt_dx1hra9ng8fy`, which applies each or-pattern's slot maps once at the
+/// outermost or-pattern). MEASURED: one source of depth 65536 finishes within
+/// the bound. CLAIMED: resolution does not revisit a subtree once per
+/// enclosing or-pattern. THE GAP: an elapsed time is a proxy for the growth
+/// rate, read at one size; it separates the two only because the per-level
+/// remap at this depth is far slower than the bound, and a runner many times
+/// slower than the one measured would red it without a regression.
+fn within_bound(row: fn()) {
+    let start = Instant::now();
+    row();
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < NESTED_OR_BOUND,
+        "took {elapsed:?}, over the bound of {NESTED_OR_BOUND:?}"
+    );
+}
+
 /// Promise class: durable invariant, one row per nesting form of the
 /// resolver. MEASURED: at depth 65536, on a 2 MiB thread, the row's source
 /// parses, resolves, and the resolved tree and the surface tree are dropped,
@@ -147,6 +179,16 @@ rows! {
         "(".repeat(DEPTH),
         (0..DEPTH).map(|i| format!(" as y{i})")).collect::<String>()
     ));
+    // Source: LANG-RESOLVE-OR-PATTERN-REMAP-DEPTH AC-1. One or-pattern whose
+    // first alternative nests: the slot remap of its alternatives walks the
+    // whole chain, so it must iterate.
+    or_pattern_alternative_nests => pattern(format!(
+        "({} | Zero)",
+        nest("Suc (", "Zero", ")")
+    ));
+    // Source: LANG-RESOLVE-OR-PATTERN-REMAP-DEPTH AC-2. Or-patterns nested in
+    // or-patterns: each level's remap must not walk the levels below it.
+    nested_or_pattern_nests => within_bound(|| pattern(nest("(Zero | Suc ", "Zero", ")")));
 }
 
 /// The rule of the original pairwise scan: the first pair `(i, j)`, `i < j`,
