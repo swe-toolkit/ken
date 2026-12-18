@@ -51,7 +51,11 @@ import Core.Classes.LawfulClasses (intToChar)
 
 import Data.Collections.List (length)
 
-import Data.Numeric.Nat.Arithmetic (mul)
+import Data.Collections.Derived (list_append)
+
+import Data.Numeric.Nat.Arithmetic (add, mul)
+
+import Data.Numeric.Nat.Order (max, sub)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps APartial)
@@ -287,16 +291,6 @@ fn chars_of (bytes : List UInt8) : Option (List Char) =
           }
       }
   }
-
-fn max_nat (a : Nat) (b : Nat) : Nat =
-  match a {
-    Zero ↦ b;
-    Suc a1 ↦
-      match b {
-        Zero ↦ a;
-        Suc b1 ↦ Suc (max_nat a1 b1)
-      }
-  }
 ```
 
 ## The run
@@ -354,8 +348,7 @@ proc seq_run (options : Options) (found : Bounds) : HostIO APartial ExitCode vis
       }
   }
 
-fn span (first : Number) (last : Number) : Nat =
-  max_nat (number_width first) (number_width last)
+fn span (first : Number) (last : Number) : Nat = max (number_width first) (number_width last)
 
 fn plan (sep : Bytes) (wide : Bool) (first : Number) (step : Number) (last : Number) : Plan =
   MkPlan
@@ -501,34 +494,12 @@ fn render (width : Nat) (fuel : Nat) (value : Int) : Bytes =
 
 -- The digits after `used` columns, preceded by the zeros that fill width.
 fn padded (width : Nat) (used : Nat) (ds : List UInt8) : List UInt8 =
-  append_bytes (zeros (minus width (add_nat used (length UInt8 ds)))) ds
-
-fn minus (a : Nat) (b : Nat) : Nat =
-  match b {
-    Zero ↦ a;
-    Suc b1 ↦
-      match a {
-        Zero ↦ Zero;
-        Suc a1 ↦ minus a1 b1
-      }
-  }
-
-fn add_nat (a : Nat) (b : Nat) : Nat =
-  match a {
-    Zero ↦ b;
-    Suc a1 ↦ Suc (add_nat a1 b)
-  }
+  list_append UInt8 (zeros (sub width (add used (length UInt8 ds)))) ds
 
 fn zeros (n : Nat) : List UInt8 =
   match n {
     Zero ↦ Nil UInt8;
     Suc more ↦ Cons UInt8 (48 : UInt8) (zeros more)
-  }
-
-fn append_bytes (xs : List UInt8) (ys : List UInt8) : List UInt8 =
-  match xs {
-    Nil ↦ ys;
-    Cons x rest ↦ Cons UInt8 x (append_bytes rest ys)
   }
 
 -- The decimal digits of a value that is not negative. The fuel is the digit
