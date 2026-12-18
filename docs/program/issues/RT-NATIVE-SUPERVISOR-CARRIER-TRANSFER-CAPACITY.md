@@ -314,6 +314,29 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
       `Lowering::body_raw_owner`, `SourceBodyEntry`, and the body_raw_owner
       installs in AmbientBodyAuthority and EffectAuthority. The emission-owner
       and defining-unit roles stay as step 7b typed them.
+    - **D0 result (Architect `evt_3vt29wag8pf85`, D0 commit `2139ca205`,
+      non-advancing).** All 831 child mismatches are parent
+      LexicalClosure, position 0, and none is lowered (zero foreign
+      stamps over 90,323 arrivals). The closure body edge is a structural
+      boundary, not a reset point. B proceeds with two changes:
+      - **B1.** The five closure-body seats that derive an occurrence only
+        to read `.static_origin` call
+        `self.static_transition_plan.child_static_origin(parent_origin, 0)?`
+        (occurrences.rs:622) instead of `child_occurrence(.., 0, body)`. A
+        seat that also passes the occurrence's `expr` to lowering is not
+        one of the five: stop and name it.
+      - **B2.** `child_occurrence`, `case_body_occurrence` and
+        `owned_case_body_occurrence` refuse, after computing the child
+        origin, when `source_body_owner(child_origin) != parent.body_owner`,
+        with `planner_error("a positional child occurrence crosses a
+        source-body owner")`.
+      - **Hand-built `SourceOccurrence` sites** (the compiler lists them
+        once `body_owner` is a required field): (a) a rebuild of the same
+        occurrence carries the field through; (b) a child built by hand
+        from `child_static_origin` routes through the derivations so B2
+        applies; (c) a body root calls `retained_body_occurrence(origin)`.
+        Test-only literals are not production sites. The handoff records
+        each B1 seat (file:line) and each site's (a)/(b)/(c).
     - **Keep.** The step 7/7b role types, fix A until the recut subsumes
       it, C, and every AC row.
     - **Not authorized.** Naming the owner change at any further inline
@@ -321,7 +344,15 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
     - **Stops.** A recursor_fusion test still refuses at
       `check_body_raw_owner` after C (report the fixture,
       `source_body_owner(continuation_origin)` and `key.consumer_owner`);
-      any D0 child mismatch (the positional tree crosses owners).
+      a B1 seat that passes `expr` to lowering; a construction site that
+      fits none of (a), (b), (c).
+    - **Acceptance added for B.** All 108 rows green with B2 active and
+      zero derivation refusals. M-cross: revert B1 at one seat; that row's
+      binary fails with "a positional child occurrence crosses a
+      source-body owner" (name the row; no red row is a population GAP to
+      report, not a pass). M-stamp: make `child_occurrence` stamp
+      `source_body_owner(child_origin)` instead of inheriting; report the
+      red rows (all green is an expected result, not a stop).
 
 ## Acceptance
 
@@ -413,7 +444,8 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 18; next Research trigger at 21. Entry 20 (step-7 B/C at WIP
+§1a count 18; next Research trigger at 21. The step-7f D0 return
+(Architect `evt_3vt29wag8pf85`) is non-advancing, no §1b entry. Entry 20 (step-7 B/C at WIP
 4a77d4c52, Architect `evt_1tdcf6mqp0cw1`, the held ruling resumed on
 Research `evt_3sr4z1v78nwyt`) is within this count: it is not a new
 stop. Count 18 (entry 18 at the PX8-F O1 build on candidate
