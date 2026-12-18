@@ -36,7 +36,7 @@ impl SourceBodyOwner {
     }
 
     #[cfg(test)]
-    pub(super) fn for_test(function: PredeclaredFunctionId) -> Self {
+    pub(in crate::cranelift_backend) fn for_test(function: PredeclaredFunctionId) -> Self {
         Self(function)
     }
 }

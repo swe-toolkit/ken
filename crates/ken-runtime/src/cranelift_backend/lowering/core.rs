@@ -2012,23 +2012,18 @@ pub(super) struct AmbientBodyAuthority {
     enclosing_unit: Option<DefiningUnit>,
     enclosing_instance: Option<EffectiveInstance>,
     enclosing_physical: Option<PhysicalOwner>,
-    enclosing_body_raw_owner: Option<SourceBodyOwner>,
     physical_body: bool,
 }
 
 impl AmbientBodyAuthority {
     /// Bind one emitted body's authority, before any source lowering.
     ///
-    /// CAPACITY step 7b (AC-B ruling): every scope, nested or physical, also
-    /// installs the source body owner of the body being entered, supplied by
-    /// the caller from the planner-issued root of that body. A nested scope
-    /// that lowers another function's source inline otherwise leaves the
-    /// enclosing body's owner in place for its readers.
+    /// CAPACITY step 7f (B): no source body owner is installed here. The
+    /// owner rides on the occurrence, stamped by `retained_body_occurrence`.
     pub(super) fn bind(
         compiler: &mut Lowering<'_>,
         owner: ContinuationEmissionOwner,
         unit: DefiningUnit,
-        body_raw_owner: SourceBodyOwner,
     ) -> Result<Self, CraneliftBackendError> {
         // CAPACITY step 7b: the emitted instance, computed before anything is
         // installed so a refusal leaves the enclosing scope untouched. Its only
@@ -2039,13 +2034,11 @@ impl AmbientBodyAuthority {
             enclosing_unit: compiler.defining_unit,
             enclosing_instance: compiler.body_instance,
             enclosing_physical: compiler.emitting_function_owner,
-            enclosing_body_raw_owner: compiler.body_raw_owner,
             physical_body: false,
         };
         compiler.defining_emission_owner = Some(owner);
         compiler.defining_unit = Some(unit);
         compiler.body_instance = Some(instance);
-        compiler.body_raw_owner = Some(body_raw_owner);
         // `D8o` — the observation, taken AFTER installation and read back out of
         // the LIVE fields, under the Function currently being defined.
         //
@@ -2075,17 +2068,12 @@ impl AmbientBodyAuthority {
     /// placement. Nested ambient scopes change record authority, not its
     /// emitted Function. Only the four unit/context body-definition sites
     /// call this variant; the other bind sites preserve the physical owner.
-    ///
-    /// CAPACITY step 7, item 3: it also installs the body raw owner, the
-    /// semantic-plane authority source-iterated raw-owner records compare
-    /// against, computed once per body by the caller.
     pub(super) fn bind_body(
         compiler: &mut Lowering<'_>,
         owner: ContinuationEmissionOwner,
         unit: DefiningUnit,
-        body_raw_owner: SourceBodyOwner,
     ) -> Result<Self, CraneliftBackendError> {
-        let mut scope = Self::bind(compiler, owner, unit, body_raw_owner)?;
+        let mut scope = Self::bind(compiler, owner, unit)?;
         scope.physical_body = true;
         // Step 7b: the sole `PhysicalOwner` construction site.
         compiler.emitting_function_owner = Some(PhysicalOwner::placed(owner));
@@ -2104,74 +2092,37 @@ impl AmbientBodyAuthority {
         compiler.defining_emission_owner = self.enclosing_owner;
         compiler.defining_unit = self.enclosing_unit;
         compiler.body_instance = self.enclosing_instance;
-        compiler.body_raw_owner = self.enclosing_body_raw_owner;
         if self.physical_body {
             compiler.emitting_function_owner = self.enclosing_physical;
         }
     }
 }
 
-/// A planner-declared inline entry into another source body's retained root
-/// (a settled bracket K, an inline drive K) inside the same emitted Function
-/// and record authority. Swaps only the source body owner; release restores it.
-///
-/// CAPACITY step 7b follow-up ruling: the K root stays in the same emitted
-/// Function and under the same record authority, so neither the emission
-/// owner nor the defining unit moves. Only the semantic body owner the
-/// source-iterated raw-owner records compare against changes, and it is the
-/// owner of the planner-named root being entered, never of a read occurrence.
-pub(super) struct SourceBodyEntry {
-    enclosing_body_raw_owner: Option<SourceBodyOwner>,
-}
-
-impl SourceBodyEntry {
-    pub(super) fn enter(
-        compiler: &mut Lowering<'_>,
-        body_root: StaticOriginId,
-    ) -> Result<Self, CraneliftBackendError> {
-        let owner = compiler.static_transition_plan.source_body_owner(body_root)?;
-        let scope = Self { enclosing_body_raw_owner: compiler.body_raw_owner };
-        compiler.body_raw_owner = Some(owner);
-        Ok(scope)
-    }
-
-    pub(super) fn release(self, compiler: &mut Lowering<'_>) {
-        compiler.body_raw_owner = self.enclosing_body_raw_owner;
-    }
-}
-
 /// A marked S's host effect borrows its base owner's records while code stays
 /// in the same emitted Function. Release restores exactly the prior authority.
 ///
-/// CAPACITY step 7b (Architect owner-role ruling): the binding also installs
-/// the source body owner of the effect origin itself, the semantic owner the
-/// effect's source-iterated seat records name. The innermost binding wins.
+/// CAPACITY step 7f (B): it no longer installs a source body owner; the
+/// effect's own occurrence carries its owner stamp.
 struct EffectAuthority {
     enclosing_owner: Option<ContinuationEmissionOwner>,
     enclosing_unit: Option<DefiningUnit>,
-    enclosing_body_raw_owner: Option<SourceBodyOwner>,
 }
 
 impl EffectAuthority {
-    fn bind(compiler: &mut Lowering<'_>, owner: ContinuationEmissionOwner,
-            unit: DefiningUnit, effect_origin: StaticOriginId)
-            -> Result<Self, CraneliftBackendError> {
-        let source = compiler.static_transition_plan.source_body_owner(effect_origin)?;
+    fn bind(compiler: &mut Lowering<'_>, owner: ContinuationEmissionOwner, unit: DefiningUnit)
+            -> Self {
         let scope = Self {
             enclosing_owner: compiler.defining_emission_owner,
             enclosing_unit: compiler.defining_unit,
-            enclosing_body_raw_owner: compiler.body_raw_owner,
         };
         compiler.defining_emission_owner = Some(owner);
         compiler.defining_unit = Some(unit);
-        compiler.body_raw_owner = Some(source);
-        Ok(scope)
+        scope
     }
 
     fn release(self, compiler: &mut Lowering<'_>) {
         compiler.defining_emission_owner = self.enclosing_owner;
         compiler.defining_unit = self.enclosing_unit;
-        compiler.body_raw_owner = self.enclosing_body_raw_owner;
     }
 }
 
@@ -3340,7 +3291,6 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         body_instance: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
-        body_raw_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
         aggregate_allocations: None,
@@ -3823,12 +3773,13 @@ impl<'a> Lowering<'a> {
         builder: &mut FunctionBuilder<'_>,
         residual: &LoweringOperand,
         args: &[RuntimeExpr],
-        call_origin: StaticOriginId,
+        call_origin_at: SourceParent,
         argument_env: &[LoweringEnvironmentBinding],
         saved_producer_env: &[LoweringEnvironmentBinding],
         outer_eliminators: &[EliminatorFrame<'_>],
         recursive_unit_body: Option<RecursiveUnitBodySelection>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let call_origin = call_origin_at.static_origin;
         // ⭐⭐ `AC-C4` — the carried residual, taken BEFORE the specialized
         // shapes so a carried word never reaches a template probe.
         if let LoweringOperand::Carried(word) = residual {
@@ -3837,7 +3788,7 @@ impl<'a> Lowering<'a> {
                     .iter()
                     .enumerate()
                     .map(|(position, arg)| {
-                        let arg = self.child_occurrence(call_origin, 1 + position, arg)?;
+                        let arg = self.child_occurrence(call_origin_at, 1 + position, arg)?;
                         self.lower_expr(builder, arg, argument_env)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -3897,7 +3848,7 @@ impl<'a> Lowering<'a> {
             .iter()
             .enumerate()
             .map(|(position, arg)| {
-                let arg = self.child_occurrence(call_origin, 1 + position, arg)?;
+                let arg = self.child_occurrence(call_origin_at, 1 + position, arg)?;
                 self.lower_expr(builder, arg, argument_env)
                     .map(LoweringEnvironmentBinding::Value)
             })
@@ -3931,10 +3882,11 @@ impl<'a> Lowering<'a> {
         scrutinee: SourceOccurrence<'_>,
         cases: &[crate::RuntimeComputationalMatchCase],
         default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         producer_env: &[LoweringEnvironmentBinding],
         eliminator_env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         // `D8m` — the shared derivation. ⛔ Not re-spelled here: the checked
         // bridge must carry this exact tuple, and two spellings is how they part.
         let checked = self.checked_computational_frame(builder, cases, default)?;
@@ -3949,6 +3901,7 @@ impl<'a> Lowering<'a> {
                     default,
                     env: eliminator_env,
                     static_origin,
+                    body_owner: parent.body_owner,
                     retained_scrutinee_index: None,
                     deferred_constructor_case: None,
                     provenance,
@@ -3980,7 +3933,7 @@ impl<'a> Lowering<'a> {
         crate::cranelift_backend::lowering::source_body_census::note_arrival(
             "lower_computational_producer_expr",
             occurrence.static_origin,
-            self.body_raw_owner,
+            Some(occurrence.body_owner),
             self.static_transition_plan.source_body_owner(occurrence.static_origin).ok(),
         );
         let mut step = self.lower_computational_producer_expr_once(
@@ -4026,14 +3979,10 @@ impl<'a> Lowering<'a> {
         env: &[LoweringEnvironmentBinding],
         eliminators: Vec<EliminatorFrame<'b>>,
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        // CAPACITY step 7f (B): the settled bracket's K root is another
+        // source body; its retained root carries that body's owner stamp.
         let k_body = self.retained_body_occurrence(body)?;
-        // CAPACITY step 7b follow-up: the settled bracket's K root is another
-        // source body, entered inline. Released before `?` so an error path
-        // restores the enclosing owner too.
-        let entry = SourceBodyEntry::enter(self, body)?;
-        let lowered = self.lower_expr(builder, k_body, env);
-        entry.release(self);
-        let answer = RoutedAnswer::direct(lowered?);
+        let answer = RoutedAnswer::direct(self.lower_expr(builder, k_body, env)?);
         Ok(ProducerTrampolineStep::Continue(Box::new(
             ProducerTrampolineWork::Value {
                 answer,
@@ -4123,6 +4072,7 @@ impl<'a> Lowering<'a> {
         let SourceOccurrence {
             expr: scrutinee,
             static_origin,
+            body_owner,
         } = occurrence;
         if eliminators.is_empty() {
             return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -4195,7 +4145,7 @@ impl<'a> Lowering<'a> {
                     builder,
                     continuation.residual,
                     continuation.args,
-                    continuation.call_origin,
+                    continuation.parent(),
                     &continuation_env,
                     continuation.env,
                     &eliminators[1..],
@@ -4237,9 +4187,11 @@ impl<'a> Lowering<'a> {
         // so the correct composed route overflowed before reaching its
         // transport. The eliminator stack is already explicit data -- retain it
         // on the heap and advance the source occurrence in a loop.
+        // CAPACITY step 7f (B), class (a): the same occurrence, rebuilt.
         let mut current = SourceOccurrence {
             expr: scrutinee,
             static_origin,
+            body_owner,
         };
         let mut composed_eliminators = eliminators.to_vec();
         let iterative_composition = matches!(
@@ -4260,7 +4212,7 @@ impl<'a> Lowering<'a> {
                     default,
                     borrowed_lane,
                 } => {
-                    let nested = self.child_occurrence(current.static_origin, 0, nested)?;
+                    let nested = self.child_occurrence(current.parent(), 0, nested)?;
                     let producer_route = (self.process_object
                         && matches!(
                             self.defining_emission_owner,
@@ -4280,6 +4232,7 @@ impl<'a> Lowering<'a> {
                             default,
                             env: producer_env,
                             static_origin: current.static_origin,
+                            body_owner: current.body_owner,
                             retained_scrutinee_index: None,
                             deferred_constructor_case: None,
                         }),
@@ -4301,6 +4254,7 @@ impl<'a> Lowering<'a> {
                             default,
                             env: producer_env,
                             static_origin: current.static_origin,
+                            body_owner: current.body_owner,
                             retained_scrutinee_index: None,
                             deferred_constructor_case: None,
                             provenance,
@@ -4311,21 +4265,23 @@ impl<'a> Lowering<'a> {
                             answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
                         }),
                     );
-                    current = self.child_occurrence(current.static_origin, 0, nested)?;
+                    current = self.child_occurrence(current.parent(), 0, nested)?;
                 }
                 _ => break,
             }
         }
+        let parent = current.parent();
         let SourceOccurrence {
             expr: scrutinee,
             static_origin,
+            body_owner: _,
         } = current;
         let eliminators = composed_eliminators.as_slice();
         self.enter_source_occurrence_plan(static_origin)?;
         match scrutinee {
             RuntimeExpr::CheckedSubcontinuationFrame { frame_id, body } => {
                 self.enter_checked_subcontinuation_frame(builder, *frame_id)?;
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 let result = self.lower_computational_producer_expr(
                     builder,
                     body,
@@ -4346,7 +4302,7 @@ impl<'a> Lowering<'a> {
                 ..
             } => {
                 let instance = self.enter_checked_recursive_invocation(builder, static_origin, *call_template_id, body)?;
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 let result = self.lower_computational_producer_expr(
                     builder,
                     body,
@@ -4360,7 +4316,7 @@ impl<'a> Lowering<'a> {
                 Ok(ProducerTrampolineStep::ordinary(value))
             }
             RuntimeExpr::CheckedComputationalIHSlots { body, .. } => {
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 self.lower_computational_producer_expr(builder, body, producer_env, eliminators)
                     .map(ProducerTrampolineStep::ordinary)
             }
@@ -4375,7 +4331,7 @@ impl<'a> Lowering<'a> {
                 // used both to enter the marker and to lower the body, so the
                 // occupancy check compares against the occurrence the lowering
                 // actually visits.
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 self.enter_checked_computational_ih_invocation(
                     *call_template_id,
                     *kind,
@@ -4394,12 +4350,12 @@ impl<'a> Lowering<'a> {
                     .map(ProducerTrampolineStep::ordinary)
             }
             RuntimeExpr::Let { value, body } => {
-                self.lower_computational_producer_let(builder, static_origin, value, body, producer_env, eliminators)
+                self.lower_computational_producer_let(builder, parent, value, body, producer_env, eliminators)
             }
             RuntimeExpr::Call { callee, args } => self
                 .lower_computational_producer_call(
                     builder,
-                    static_origin,
+                    parent,
                     callee,
                     args,
                     producer_env,
@@ -4421,7 +4377,7 @@ impl<'a> Lowering<'a> {
                 }
                 self.lower_computational_producer_construct(
                     builder,
-                    static_origin,
+                    parent,
                     constructor,
                     args,
                     producer_env,
@@ -4436,7 +4392,7 @@ impl<'a> Lowering<'a> {
             } => self
                 .lower_computational_producer_match(
                     builder,
-                    static_origin,
+                    parent,
                     scrutinee,
                     producer_cases,
                     *borrowed_lane,
@@ -4462,6 +4418,7 @@ impl<'a> Lowering<'a> {
                         default: inner_default,
                         env: producer_env,
                         static_origin,
+                        body_owner: parent.body_owner,
                         retained_scrutinee_index: None,
                         deferred_constructor_case: None,
                         provenance,
@@ -4473,7 +4430,7 @@ impl<'a> Lowering<'a> {
                     },
                 ));
                 composed.extend_from_slice(eliminators);
-                let inner_scrutinee = self.child_occurrence(static_origin, 0, inner_scrutinee)?;
+                let inner_scrutinee = self.child_occurrence(parent, 0, inner_scrutinee)?;
                 self.lower_computational_producer_expr(
                     builder,
                     inner_scrutinee,
@@ -4487,7 +4444,7 @@ impl<'a> Lowering<'a> {
                 then_expr,
                 else_expr,
             } => {
-                self.lower_computational_producer_if(builder, static_origin, scrutinee, then_expr, else_expr, producer_env, eliminators)
+                self.lower_computational_producer_if(builder, parent, scrutinee, then_expr, else_expr, producer_env, eliminators)
             }
             _ => {
                 // Everything this producer dispatcher does not special-case is
@@ -4499,6 +4456,7 @@ impl<'a> Lowering<'a> {
                     SourceOccurrence {
                         expr: scrutinee,
                         static_origin,
+                        body_owner: parent.body_owner,
                     },
                     producer_env,
                 )?;
@@ -4515,7 +4473,7 @@ impl<'a> Lowering<'a> {
     fn lower_computational_producer_let<'b>(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         value: &RuntimeExpr,
         body: &RuntimeExpr,
         producer_env: &[LoweringEnvironmentBinding],
@@ -4525,9 +4483,10 @@ impl<'a> Lowering<'a> {
         // is itself the `Call` below, that `Call` occurrence's origin is
         // this body child — which is what the pending-let frame carries
         // so its arguments stay positionally derivable.
-        let body_origin = self
-            .static_transition_plan
-            .child_static_origin(static_origin, 1)?;
+        // CAPACITY step 7f (B), class (b): the body child is derived, not
+        // built by hand, so it inherits this `Let`'s stamp.
+        let body_occurrence = self.child_occurrence(parent, 1, body)?;
+        let body_origin = body_occurrence.static_origin;
         if reaches_environment_computational_recursor(body, producer_env, 1) {
             if let RuntimeExpr::Call { callee, args } = body {
                 if let RuntimeExpr::Var(index) = callee.as_ref() {
@@ -4588,6 +4547,7 @@ impl<'a> Lowering<'a> {
                                     residual: &residual,
                                     args,
                                     call_origin: body_origin,
+                                    call_body_owner: body_occurrence.body_owner,
                                     env: producer_env,
                                     recursive_unit_body,
                                 },
@@ -4595,7 +4555,7 @@ impl<'a> Lowering<'a> {
                             composed.extend(frames);
                             composed.push(EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary()));
                             self.enter_oriented_semantic_region(installed.checked);
-                            let value = self.child_occurrence(static_origin, 0, value)?;
+                            let value = self.child_occurrence(parent, 0, value)?;
                             let returned = self.lower_computational_producer_expr(
                                 builder,
                                 value,
@@ -4613,11 +4573,7 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
-        let value_occurrence = self.child_occurrence(static_origin, 0, value)?;
-        let body_occurrence = SourceOccurrence {
-            expr: body,
-            static_origin: body_origin,
-        };
+        let value_occurrence = self.child_occurrence(parent, 0, value)?;
         let value = self.lower_expr(builder, value_occurrence, producer_env)?;
         let value = match value {
             LoweringOperand::Specialized(Lowered::Trap(trap)) => {
@@ -4644,16 +4600,17 @@ impl<'a> Lowering<'a> {
     fn lower_computational_producer_if<'b>(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         scrutinee: &RuntimeExpr,
         then_expr: &RuntimeExpr,
         else_expr: &RuntimeExpr,
         producer_env: &[LoweringEnvironmentBinding],
         eliminators: &[EliminatorFrame<'b>],
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
-        let scrutinee = self.child_occurrence(static_origin, 0, scrutinee)?;
-        let then_expr = self.child_occurrence(static_origin, 1, then_expr)?;
-        let else_expr = self.child_occurrence(static_origin, 2, else_expr)?;
+        let static_origin = parent.static_origin;
+        let scrutinee = self.child_occurrence(parent, 0, scrutinee)?;
+        let then_expr = self.child_occurrence(parent, 1, then_expr)?;
+        let else_expr = self.child_occurrence(parent, 2, else_expr)?;
         let selected = self.lower_expr(builder, scrutinee, producer_env)?;
         let (value, known) = match MatchScrutinee::classify(selected) {
             MatchScrutinee::Bool { value, known } => (value, known),
@@ -4923,11 +4880,15 @@ impl<'a> Lowering<'a> {
         // Consuming it at fusion close to green the assertion, or moving it to
         // the Inner call seat, each manufactures a receipt for an event that did
         // not occur. Neither was done.
+        // CAPACITY step 7f (B), class (c): the continuation frame's match is a
+        // retained root; its case bodies inherit that root's stamp.
+        let continuation_root = self.retained_body_occurrence(continuation_origin)?;
         let frame = ComputationalEliminatorFrame {
             cases,
             default,
             env: captures,
             static_origin: continuation_origin,
+            body_owner: continuation_root.body_owner,
             retained_scrutinee_index: None,
             deferred_constructor_case: None,
             provenance,
@@ -5237,7 +5198,7 @@ impl<'a> Lowering<'a> {
                         frame.cases,
                         frame.borrowed_lane,
                         frame.default,
-                        frame.static_origin,
+                        frame.parent(),
                         frame.env,
                         Some(suffix),
                     );
@@ -5368,7 +5329,7 @@ impl<'a> Lowering<'a> {
                         dynamic_host_result_producer_case(frame.cases, constructor)?
                     {
                         let case_env = env_with([payload], frame.env);
-                        let body = self.case_body_occurrence(frame.static_origin, index, &case.body)?;
+                        let body = self.case_body_occurrence(frame.parent(), index, &case.body)?;
                         self.lower_join_arm(builder, body, &case_env, arm_suffix)?
                     } else {
                         LoweringOperand::Specialized(Lowered::Trap(frame.default.clone()))
@@ -5436,7 +5397,7 @@ impl<'a> Lowering<'a> {
                         frame.static_origin,
                         Some(index),
                     )?;
-                    let body = self.case_body_occurrence(frame.static_origin, index, &case.body)?;
+                    let body = self.case_body_occurrence(frame.parent(), index, &case.body)?;
                     return if remaining.is_empty() {
                         self.lower_expr(builder, body, frame.env)
                     } else {
@@ -5460,7 +5421,7 @@ impl<'a> Lowering<'a> {
                 let mut merge_kind = None;
                 for (block, (index, case)) in [(true_block, true_case), (false_block, false_case)] {
                     builder.switch_to_block(block);
-                    let body = self.case_body_occurrence(frame.static_origin, index, &case.body)?;
+                    let body = self.case_body_occurrence(frame.parent(), index, &case.body)?;
                     let lowered = self.lower_join_arm(builder, body, frame.env, arm_suffix)?;
                     if self.seal_source_trap_branch(builder, &lowered)? {
                         continue;
@@ -5513,6 +5474,7 @@ impl<'a> Lowering<'a> {
                             default: frame.default,
                             env: frame.env,
                             static_origin: frame.static_origin,
+                            body_owner: frame.body_owner,
                             eliminators: &eliminators[1..],
                         },
                     )
@@ -5583,7 +5545,7 @@ impl<'a> Lowering<'a> {
                 COMPOSED_BORROWED_OPTION_SUFFIXES.with(|seen| seen.borrow_mut().push(eliminators.len() - 1));
                 return self.lower_borrowed_option_selection(
                     builder, present, value, &none, &some, frame.cases, frame.default,
-                    frame.static_origin, frame.env,
+                    frame.parent(), frame.env,
                     OptionSelectionMode::ComposedContinuation { eliminators: &eliminators[1..] },
                 ).map(ProducerTrampolineStep::ordinary);
             }
@@ -5701,6 +5663,7 @@ impl<'a> Lowering<'a> {
                         default: eliminator.default.clone(),
                         outer_env: eliminator.env.to_vec(),
                         static_origin: eliminator.static_origin,
+                        body_owner: eliminator.body_owner,
                         provenance: eliminator.provenance,
                         checked_frame_id: eliminator.checked_frame_id,
                         checked_invocation_id: eliminator.checked_invocation_id,
@@ -6026,7 +5989,7 @@ impl<'a> Lowering<'a> {
                                 eliminator.cases.to_vec(),
                                 eliminator.default.clone(),
                                 eliminator.env.to_vec(),
-                                eliminator.static_origin,
+                                eliminator.parent(),
                                 eliminator.provenance,
                                 eliminator.checked_frame_id,
                                 slot_template_id,
@@ -6117,7 +6080,7 @@ impl<'a> Lowering<'a> {
                 };
                 case_env.extend(frame_env);
                 let case_body =
-                    self.case_body_occurrence(eliminator.static_origin, case_index, &case.body)?;
+                    self.case_body_occurrence(eliminator.parent(), case_index, &case.body)?;
                 // ── `RT-LEXICAL-R3-FUSION-EMITTER` `D1` — THE PER-PHASE
                 //    AUTHORITY SWITCH, at the only point that can express it ──
                 //
@@ -6161,7 +6124,7 @@ impl<'a> Lowering<'a> {
                             self.static_transition_plan.source_body_owner(eliminator.static_origin)?;
                         self.static_transition_plan
                             .check_body_raw_owner(body_raw_owner, owner, consumer_owner, None)?;
-                        Some(AmbientBodyAuthority::bind(self, owner, consumer_owner, body_raw_owner)?)
+                        Some(AmbientBodyAuthority::bind(self, owner, consumer_owner)?)
                     }
                     None => None,
                 };
@@ -6240,7 +6203,7 @@ impl<'a> Lowering<'a> {
                 };
                 case_env.extend(frame_env);
                 (
-                    self.case_body_occurrence(eliminator.static_origin, case_index, &case.body)?,
+                    self.case_body_occurrence(eliminator.parent(), case_index, &case.body)?,
                     case_env,
                 )
             }
@@ -6550,7 +6513,7 @@ impl<'a> Lowering<'a> {
             *effect_operation,
             capability.as_ref(),
             effect_args,
-            effect.static_origin,
+            effect.parent(),
             &effect_env,
         )?;
         if !super::units::static_response_shape_matches(self, *effect_operation, &response)? {
@@ -6776,14 +6739,11 @@ impl<'a> Lowering<'a> {
                     "a worker-entered response K reached an at-handler route; K's own responses lower under the live stack",
                 ));
             }
+            // CAPACITY step 7f (B): `body == route.worker_body_origin` was
+            // checked above; the K root's retained occurrence carries its owner.
             let k_body = self.retained_body_occurrence(body)?;
             let eliminators = eliminators.to_vec();
-            // CAPACITY step 7b follow-up: `body == route.worker_body_origin`
-            // was checked above, so the planner's route names this K root.
-            let entry = SourceBodyEntry::enter(self, body)?;
-            let lowered = self.lower_computational_producer_expr(builder, k_body, &k_env, &eliminators);
-            entry.release(self);
-            return lowered;
+            return self.lower_computational_producer_expr(builder, k_body, &k_env, &eliminators);
         }
         if matches!(entry, ResponseKEntry::Worker { .. }) {
             return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -7071,29 +7031,20 @@ impl<'a> Lowering<'a> {
         // owner, even when this S is emitted in another owner's body. This
         // binding ends before K: its closure and arguments stay copy-lexical.
         let authority = effect_authority
-            .map(|(owner, unit)| EffectAuthority::bind(self, owner, unit, effect_origin))
-            .transpose()?;
-        // CAPACITY step 7b census class: the effect is the row's planner-named
-        // retained occurrence, which may sit in another source body than the
-        // handler that drives it. A marked bracket's binding above installs
-        // that body's owner; an unmarked drive enters it here, the same owner,
-        // and both end before K.
-        let source_entry = match authority {
-            Some(_) => None,
-            None => Some(SourceBodyEntry::enter(self, effect_origin)?),
-        };
+            .map(|(owner, unit)| EffectAuthority::bind(self, owner, unit));
+        // CAPACITY step 7f (B), subsuming fix A: the effect is the row's
+        // planner-named retained occurrence, which may sit in another source
+        // body than the handler that drives it; its retained root carries
+        // that body's owner stamp.
         let response = self.lower_process_host_effect(
             builder,
             family,
             *operation,
             capability.as_ref(),
             args,
-            effect.static_origin,
+            effect.parent(),
             &effect_env,
         );
-        if let Some(entry) = source_entry {
-            entry.release(self);
-        }
         if let Some(authority) = authority {
             authority.release(self);
         }
@@ -7174,14 +7125,15 @@ impl<'a> Lowering<'a> {
     fn lower_computational_producer_call(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         callee: &RuntimeExpr,
         args: &[RuntimeExpr],
         producer_env: &[LoweringEnvironmentBinding],
         eliminators: &[EliminatorFrame<'_>],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let join_plan = self.consumed_join_plan_token(static_origin)?;
-        let callee = self.child_occurrence(static_origin, 0, callee)?;
+        let callee = self.child_occurrence(parent, 0, callee)?;
         let callee = self.lower_expr(builder, callee, producer_env)?;
         match callee {
             LoweringOperand::Specialized(Lowered::DeclarationClosure {
@@ -7194,7 +7146,7 @@ impl<'a> Lowering<'a> {
                 // `RT-DECL-CLOSURE-PORT` `D4`, consumer 2 of 3.
                 let mut call_args = Vec::with_capacity(args.len());
                 for (position, argument) in args.iter().enumerate() {
-                    let argument = self.child_occurrence(static_origin, 1 + position, argument)?;
+                    let argument = self.child_occurrence(parent, 1 + position, argument)?;
                     let argument = self.lower_declaration_argument(builder, reference, position, argument, producer_env)?;
                     if let LoweringEnvironmentBinding::Value(value) = &argument {
                         if let Some(dead) = protocol_only_child(value) {
@@ -7238,7 +7190,7 @@ impl<'a> Lowering<'a> {
                 }
                 let mut call_inputs = Vec::with_capacity(args.len());
                 for (position, arg) in args.iter().enumerate() {
-                    let arg = self.child_occurrence(static_origin, 1 + position, arg)?;
+                    let arg = self.child_occurrence(parent, 1 + position, arg)?;
                     let lowered = self.lower_expr(builder, arg, producer_env)?;
                     if let Some(dead) = protocol_only_child(&lowered) {
                         return Ok(dead);
@@ -7442,7 +7394,7 @@ impl<'a> Lowering<'a> {
                             .enumerate()
                             .map(|(position, arg)| {
                                 let arg =
-                                    self.child_occurrence(static_origin, 1 + position, arg)?;
+                                    self.child_occurrence(parent, 1 + position, arg)?;
                                 self.lower_expr(builder, arg, producer_env)
                             })
                             .collect::<Result<Vec<_>, _>>()?;
@@ -7534,7 +7486,7 @@ impl<'a> Lowering<'a> {
                 }
                 let mut call_inputs = Vec::with_capacity(args.len());
                 for (position, arg) in args.iter().enumerate() {
-                    let arg = self.child_occurrence(static_origin, 1 + position, arg)?;
+                    let arg = self.child_occurrence(parent, 1 + position, arg)?;
                     let lowered = self.lower_expr(builder, arg, producer_env)?;
                     if let Some(dead) = protocol_only_child(&lowered) {
                         return Ok(dead);
@@ -7590,7 +7542,7 @@ impl<'a> Lowering<'a> {
     fn lower_computational_producer_match(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         scrutinee: &RuntimeExpr,
         producer_cases: &[crate::RuntimeMatchCase],
         borrowed_lane: crate::BorrowedLaneAdmission,
@@ -7598,7 +7550,8 @@ impl<'a> Lowering<'a> {
         producer_env: &[LoweringEnvironmentBinding],
         eliminators: &[EliminatorFrame<'_>],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let scrutinee = self.child_occurrence(static_origin, 0, scrutinee)?;
+        let static_origin = parent.static_origin;
+        let scrutinee = self.child_occurrence(parent, 0, scrutinee)?;
         let producer_route = self.process_object
             && !self
                 .static_transition_plan
@@ -7612,6 +7565,7 @@ impl<'a> Lowering<'a> {
                 default: producer_default,
                 env: producer_env,
                 static_origin,
+                body_owner: parent.body_owner,
                 retained_scrutinee_index: None,
                 deferred_constructor_case: None,
             }));
@@ -7644,7 +7598,7 @@ impl<'a> Lowering<'a> {
             if outer_needs_composition {
                 #[cfg(any(test, feature = "px8-ds-test-support"))]
                 note_exit_code_case_of_case_route();
-                let inner_scrutinee = self.child_occurrence(scrutinee.static_origin, 0, inner)?;
+                let inner_scrutinee = self.child_occurrence(scrutinee.parent(), 0, inner)?;
                 let mut composed = Vec::with_capacity(eliminators.len() + 2);
                 composed.push(EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
                     cases: inner_cases,
@@ -7652,6 +7606,7 @@ impl<'a> Lowering<'a> {
                     default: inner_default,
                     env: producer_env,
                     static_origin: scrutinee.static_origin,
+                    body_owner: scrutinee.body_owner,
                     retained_scrutinee_index: None,
                     deferred_constructor_case: None,
                 }));
@@ -7661,6 +7616,7 @@ impl<'a> Lowering<'a> {
                     default: producer_default,
                     env: producer_env,
                     static_origin,
+                    body_owner: parent.body_owner,
                     retained_scrutinee_index: None,
                     deferred_constructor_case: None,
                 }));
@@ -7686,7 +7642,7 @@ impl<'a> Lowering<'a> {
                 }
             }
             let eliminated = this.lower_carried_match(
-                builder, word, producer_cases, borrowed_lane, producer_default, static_origin, producer_env,
+                builder, word, producer_cases, borrowed_lane, producer_default, parent, producer_env,
                 Some(eliminators),
             );
             if !eliminators.is_empty() {
@@ -7718,7 +7674,7 @@ impl<'a> Lowering<'a> {
                 if let Some(known) = known {
                     let (index, case) = if known { true_case } else { false_case };
                     self.disposition_statically_unselected_match_cases(static_origin, Some(index))?;
-                    let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                    let body = self.case_body_occurrence(parent, index, &case.body)?;
                     return self.lower_computational_producer_expr(
                         builder,
                         body,
@@ -7744,7 +7700,7 @@ impl<'a> Lowering<'a> {
                     [(true_block, true_case), (false_block, false_case)]
                 {
                     builder.switch_to_block(block);
-                    let body = self.case_body_occurrence(static_origin, index, &producer_case.body)?;
+                    let body = self.case_body_occurrence(parent, index, &producer_case.body)?;
                     let lowered = self.lower_join_arm(builder, body, producer_env, arm_suffix)?;
                     if self.seal_source_trap_branch(builder, &lowered)? {
                         continue;
@@ -7812,7 +7768,7 @@ impl<'a> Lowering<'a> {
                     {
                         let case_env = env_with([payload], producer_env);
                         let body =
-                            self.case_body_occurrence(static_origin, index, &producer_case.body)?;
+                            self.case_body_occurrence(parent, index, &producer_case.body)?;
                         self.lower_join_arm(builder, body, &case_env, arm_suffix)?
                     } else {
                         LoweringOperand::Specialized(Lowered::Trap(producer_default.clone()))
@@ -7861,7 +7817,7 @@ impl<'a> Lowering<'a> {
             } => {
                 return self.lower_borrowed_option_selection(
                     builder, present, value, &none, &some, producer_cases, producer_default,
-                    static_origin, producer_env, OptionSelectionMode::ComposedContinuation { eliminators },
+                    parent, producer_env, OptionSelectionMode::ComposedContinuation { eliminators },
                 );
             }
             MatchScrutinee::DynamicConstructor(dynamic) => {
@@ -7873,6 +7829,7 @@ impl<'a> Lowering<'a> {
                         default: producer_default,
                         env: producer_env,
                         static_origin,
+                        body_owner: parent.body_owner,
                         eliminators,
                     },
                 );
@@ -7884,6 +7841,7 @@ impl<'a> Lowering<'a> {
                     default: producer_default,
                     env: producer_env,
                     static_origin,
+                    body_owner: parent.body_owner,
                     retained_scrutinee_index: None,
                     deferred_constructor_case: None,
                 };
@@ -7899,6 +7857,7 @@ impl<'a> Lowering<'a> {
                     default: producer_default,
                     env: producer_env,
                     static_origin,
+                    body_owner: parent.body_owner,
                     retained_scrutinee_index: None,
                     deferred_constructor_case: None,
                 };
@@ -7944,19 +7903,20 @@ impl<'a> Lowering<'a> {
             eliminated_origin: static_origin,
         });
         let case_env = self.bound_constructor_fields(&args, producer_env)?;
-        let body = self.case_body_occurrence(static_origin, case_index, &producer_case.body)?;
+        let body = self.case_body_occurrence(parent, case_index, &producer_case.body)?;
         self.lower_computational_producer_expr(builder, body, &case_env, eliminators)
     }
 
     fn lower_computational_producer_construct<'b>(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         constructor: &RuntimeSymbol,
         args: &[RuntimeExpr],
         producer_env: &[LoweringEnvironmentBinding],
         eliminators: &[EliminatorFrame<'b>],
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let physical = self.checked_placement_owner(self.emitting_function_owner)?;
         if let Some(region) = self.bracket_view.settlement_for(
             static_origin, physical,
@@ -7967,7 +7927,7 @@ impl<'a> Lowering<'a> {
                 ) => {}
                 BracketSettlementMode::InPlace | BracketSettlementMode::Deferred if region.row().is_some() => {
                     self.require_root_deferred_local_settlement(&region)?;
-                    let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+                    let lowered_args = match self.lower_construct_arguments(builder, parent, args, producer_env)? {
                         std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
                         std::ops::ControlFlow::Continue(args) => args,
                     };
@@ -8031,7 +7991,7 @@ impl<'a> Lowering<'a> {
                     HandlerOwnedDeferredResponseMutation::SuppressLocalContinuationDrive,
                 )
             {
-                let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+                let lowered_args = match self.lower_construct_arguments(builder, parent, args, producer_env)? {
                     std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
                     std::ops::ControlFlow::Continue(args) => args,
                 };
@@ -8067,13 +8027,13 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::Active(_) => false,
         };
         if terminal_exit && itree_frame {
-            return self.lower_producer_terminal_exit(builder, static_origin, constructor, args, producer_env);
+            return self.lower_producer_terminal_exit(builder, parent, constructor, args, producer_env);
         }
         if matches!(eliminator, EliminatorFrame::InvocationReturn(_)) {
-            return self.lower_producer_invocation_result(builder, static_origin, constructor, args, producer_env);
+            return self.lower_producer_invocation_result(builder, parent, constructor, args, producer_env);
         }
         if let EliminatorFrame::Active(active) = eliminator {
-            return self.lower_producer_active_transport(builder, static_origin, args, producer_env, active);
+            return self.lower_producer_active_transport(builder, parent, args, producer_env, active);
         }
         // `D3` retains the selected computational case facts: the
         // claim at the producer occurrence below needs the case index
@@ -8132,7 +8092,7 @@ impl<'a> Lowering<'a> {
                     case.recursive_positions.clone(),
                 ));
                 (
-                    self.case_body_occurrence(eliminator.static_origin, case_index, &case.body)?,
+                    self.case_body_occurrence(eliminator.parent(), case_index, &case.body)?,
                     case.recursive_positions.len(),
                 )
             }
@@ -8165,7 +8125,7 @@ impl<'a> Lowering<'a> {
                     ));
                 }
                 (
-                    self.case_body_occurrence(eliminator.static_origin, case_index, &case.body)?,
+                    self.case_body_occurrence(eliminator.parent(), case_index, &case.body)?,
                     0,
                 )
             }
@@ -8190,12 +8150,12 @@ impl<'a> Lowering<'a> {
 
         if let Some((field, consumer)) = bridge {
             return self.lower_producer_constructor_bridge(
-                builder, static_origin, constructor, args, producer_env, eliminators,
+                builder, parent, constructor, args, producer_env, eliminators,
                 case_body, field, consumer, selected_computational.as_ref(),
             );
         }
 
-        let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+        let lowered_args = match self.lower_construct_arguments(builder, parent, args, producer_env)? {
             std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
             std::ops::ControlFlow::Continue(args) => args,
         };
@@ -8340,7 +8300,7 @@ impl<'a> Lowering<'a> {
                 ),
                 // `D7` -- the allocation lane is the second fact resolved
                 // at the producer and carried with the template.
-                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
                     static_origin,
                     PlannedAggregateShape::Constructor,
                 )?),
@@ -8371,7 +8331,7 @@ impl<'a> Lowering<'a> {
     fn lower_producer_constructor_bridge<'b>(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         constructor: &RuntimeSymbol,
         args: &[RuntimeExpr],
         producer_env: &[LoweringEnvironmentBinding],
@@ -8381,12 +8341,13 @@ impl<'a> Lowering<'a> {
         consumer: ImmediateBinderEliminator<'_>,
         selected_computational: Option<&(StaticOriginId, usize, Vec<usize>)>,
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let eliminator = eliminators[0];
         let lowered_prefix = args[..field]
             .iter()
             .enumerate()
             .map(|(position, arg)| {
-                let arg = self.child_occurrence(static_origin, position, arg)?;
+                let arg = self.child_occurrence(parent, position, arg)?;
                 self.lower_expr(builder, arg, producer_env)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -8440,6 +8401,7 @@ impl<'a> Lowering<'a> {
             selected_field: field,
             trailing_fields: &args[field + 1..],
             construct_origin: static_origin,
+            construct_body_owner: parent.body_owner,
             producer_env,
             outer_eliminator: eliminator,
             splice_caller,
@@ -8460,6 +8422,7 @@ impl<'a> Lowering<'a> {
                     default,
                     env: &[],
                     static_origin: case_body.static_origin,
+                    body_owner: case_body.body_owner,
                     retained_scrutinee_index: None,
                     deferred_constructor_case: Some(&deferred),
                     provenance: self.mint_recursor_frame_provenance(),
@@ -8546,7 +8509,7 @@ impl<'a> Lowering<'a> {
                     // on the match.
                     static_origin: {
                         let wrapped = self
-                            .child_occurrence(case_body.static_origin, 0, case_body.expr)?
+                            .child_occurrence(case_body.parent(), 0, case_body.expr)?
                             .static_origin;
                         // `D8m` — SUBSTITUTE THE WRAPPER'S OWN
                         // OCCURRENCE, under test only. One node off,
@@ -8561,6 +8524,9 @@ impl<'a> Lowering<'a> {
                         };
                         wrapped
                     },
+                    // The wrapped match is `case_body`'s positional child, so
+                    // it carries `case_body`'s stamp (B2 refuses otherwise).
+                    body_owner: case_body.body_owner,
                     retained_scrutinee_index: None,
                     deferred_constructor_case: Some(&deferred),
                     provenance: self.mint_recursor_frame_provenance(),
@@ -8587,13 +8553,14 @@ impl<'a> Lowering<'a> {
                     default,
                     env: &[],
                     static_origin: case_body.static_origin,
+                    body_owner: case_body.body_owner,
                     retained_scrutinee_index: None,
                     deferred_constructor_case: Some(&deferred),
                 })
             }
         });
         composed.push(EliminatorFrame::Active(selected_active));
-        let selected = self.child_occurrence(static_origin, field, &args[field])?;
+        let selected = self.child_occurrence(parent, field, &args[field])?;
         // `RT-CONTINUATION-EDGE-DISPOSITION` `D1` — the candidates
         // whose call seat this bridge bypasses, read from the plan's
         // own binding query rather than reconstructed here.
@@ -8714,12 +8681,13 @@ impl<'a> Lowering<'a> {
     fn lower_producer_terminal_exit<'b>(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         constructor: &RuntimeSymbol,
         args: &[RuntimeExpr],
         producer_env: &[LoweringEnvironmentBinding],
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
-        let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+        let static_origin = parent.static_origin;
+        let lowered_args = match self.lower_construct_arguments(builder, parent, args, producer_env)? {
             std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
             std::ops::ControlFlow::Continue(args) => args,
         };
@@ -8732,7 +8700,7 @@ impl<'a> Lowering<'a> {
                 ),
                 // `D7` -- the allocation lane is the second fact resolved
                 // at the producer and carried with the template.
-                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
                     static_origin,
                     PlannedAggregateShape::Constructor,
                 )?),
@@ -8749,12 +8717,13 @@ impl<'a> Lowering<'a> {
     fn lower_producer_invocation_result<'b>(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         constructor: &RuntimeSymbol,
         args: &[RuntimeExpr],
         producer_env: &[LoweringEnvironmentBinding],
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
-        let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+        let static_origin = parent.static_origin;
+        let lowered_args = match self.lower_construct_arguments(builder, parent, args, producer_env)? {
             std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
             std::ops::ControlFlow::Continue(args) => args,
         };
@@ -8816,7 +8785,7 @@ impl<'a> Lowering<'a> {
                     self.static_transition_plan
                         .constructor_symbol_identity(static_origin)?,
                 ),
-                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
                     static_origin,
                     PlannedAggregateShape::Constructor,
                 )?),
@@ -8845,12 +8814,13 @@ impl<'a> Lowering<'a> {
     fn lower_producer_active_transport<'b>(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        static_origin_at: SourceParent,
         args: &[RuntimeExpr],
         producer_env: &[LoweringEnvironmentBinding],
         active: ActiveContinuationFrame<'b>,
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
-        let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+        let static_origin = static_origin_at.static_origin;
+        let lowered_args = match self.lower_construct_arguments(builder, static_origin_at, args, producer_env)? {
             std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
             std::ops::ControlFlow::Continue(args) => args,
         };
@@ -8942,8 +8912,8 @@ impl<'a> Lowering<'a> {
                     ));
                 };
                 (
-                    self.case_body_occurrence(frame.static_origin, zero_index, &zero.body)?,
-                    self.case_body_occurrence(frame.static_origin, suc_index, &suc.body)?,
+                    self.case_body_occurrence(frame.parent(), zero_index, &zero.body)?,
+                    self.case_body_occurrence(frame.parent(), suc_index, &suc.body)?,
                     true,
                 )
             }
@@ -8961,8 +8931,8 @@ impl<'a> Lowering<'a> {
                     ));
                 };
                 (
-                    self.case_body_occurrence(frame.static_origin, zero_index, &zero.body)?,
-                    self.case_body_occurrence(frame.static_origin, suc_index, &suc.body)?,
+                    self.case_body_occurrence(frame.parent(), zero_index, &zero.body)?,
+                    self.case_body_occurrence(frame.parent(), suc_index, &suc.body)?,
                     false,
                 )
             }
@@ -9373,7 +9343,7 @@ impl<'a> Lowering<'a> {
         // past the selected one: `child(construct_origin, selected_field + 1 + j)`.
         for (offset, field) in deferred.trailing_fields.iter().enumerate() {
             let field = self.child_occurrence(
-                deferred.construct_origin,
+                deferred.construct_parent(),
                 deferred.selected_field + 1 + offset,
                 field,
             )?;
@@ -9393,7 +9363,8 @@ impl<'a> Lowering<'a> {
             ),
             // `D7` -- the allocation lane is the second fact resolved
             // at the producer and carried with the template.
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(
+                Some(deferred.construct_body_owner),
                 deferred.construct_origin,
                 PlannedAggregateShape::Constructor,
             )?),
@@ -9470,7 +9441,7 @@ impl<'a> Lowering<'a> {
                         frame.cases.to_vec(),
                         frame.default.clone(),
                         outer_tail.clone(),
-                        frame.static_origin,
+                        frame.parent(),
                         frame.provenance,
                         frame.checked_frame_id,
                         slot_template_id,
@@ -9962,7 +9933,7 @@ impl<'a> Lowering<'a> {
             Some(operands.consumer_owner),
         )?;
         let ambient =
-            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner)?;
+            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner)?;
         #[cfg(test)]
         let post_field_direct_call_scope = D2fPostFieldDirectCallScope::enter();
         let lowered = super::units::lower_continuation_selected_case_body(
@@ -11352,7 +11323,8 @@ impl<'a> Lowering<'a> {
         // Running the single payload argument on the reassembled frame yields the
         // bare answer the `ITree::Ret` would wrap — i.e. exactly the shared Ret
         // block's input.
-        let body_expr = self.retained_body_occurrence(body_origin)?.expr.clone();
+        let body_root = self.retained_body_occurrence(body_origin)?;
+        let body_expr = body_root.expr.clone();
         let RuntimeExpr::Construct { args, .. } = &body_expr else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "ComposedReturnRetKMatch",
@@ -11365,19 +11337,15 @@ impl<'a> Lowering<'a> {
                 "the ITree::Ret continuation body does not carry exactly one payload argument",
             ));
         };
-        let payload = self.child_occurrence(body_origin, 0, payload)?;
+        let payload = self.child_occurrence(body_root.parent(), 0, payload)?;
         let payload_origin = payload.static_origin;
         let frame_env: Vec<LoweringEnvironmentBinding> = ordinary
             .into_iter()
             .map(LoweringEnvironmentBinding::Value)
             .collect();
-        // CAPACITY step 7b follow-up: the payload is a child of the transport
-        // unit's planner-named worker body root, another source body entered
-        // inline here. Released before `?`.
-        let entry = SourceBodyEntry::enter(self, body_origin)?;
-        let answer = self.lower_expr(builder, payload, &frame_env);
-        entry.release(self);
-        let answer = answer?;
+        // CAPACITY step 7f (B): the payload is a child of the transport unit's
+        // planner-named worker body root, and inherits that root's stamp.
+        let answer = self.lower_expr(builder, payload, &frame_env)?;
         if match &answer {
             LoweringOperand::Specialized(Lowered::RecursiveBackedge) => true,
             LoweringOperand::Residual(_) => false,
@@ -12302,7 +12270,7 @@ impl<'a> Lowering<'a> {
             return Err(refuse("names a closure occurrence that is not a lexical closure"));
         };
         let static_binding = |position: usize| -> Result<Option<&StaticWorkerBinding>, CraneliftBackendError> {
-            let capture = self.child_occurrence(closure_origin, 1 + position, &captures[position])?;
+            let capture = self.child_occurrence(closure.parent(), 1 + position, &captures[position])?;
             Ok(match capture.expr {
                 RuntimeExpr::Var(index) => match producer_env.get(*index as usize) {
                     Some(LoweringEnvironmentBinding::StaticWorker(binding)) => Some(binding),
@@ -13409,7 +13377,7 @@ impl<'a> Lowering<'a> {
             Some(operands.consumer_owner),
         )?;
         let ambient =
-            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner)?;
+            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner)?;
         let lowered = super::units::lower_continuation_selected_case_body(
             self,
             builder,
@@ -13566,7 +13534,7 @@ impl<'a> Lowering<'a> {
             Some(operands.consumer_owner),
         )?;
         let ambient =
-            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner, body_raw_owner)?;
+            AmbientBodyAuthority::bind(self, target_owner, operands.consumer_owner)?;
         let lowered = super::units::lower_continuation_selected_case_body(
             self,
             builder,
@@ -14840,10 +14808,11 @@ impl<'a> Lowering<'a> {
     pub(super) fn lower_spliced_closure_captures(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         captures: &[RuntimeExpr],
         env: &[LoweringEnvironmentBinding],
     ) -> Result<SplicedClosureCaptures, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let capturing_worker = match self.body_instance {
             Some(instance) => self.static_transition_plan.constructs_capturing_worker(instance, static_origin)?,
             None => false,
@@ -14856,7 +14825,7 @@ impl<'a> Lowering<'a> {
         // captures: the run coordinate's `argument`.
         let mut static_arguments = 0u32;
         for (position, capture) in captures.iter().enumerate() {
-            let capture = self.child_occurrence(static_origin, 1 + position, capture)?;
+            let capture = self.child_occurrence(parent, 1 + position, capture)?;
             if let RuntimeExpr::Var(index) = capture.expr {
                 if let Some(LoweringEnvironmentBinding::StaticWorker(worker)) = env.get(*index as usize)
                     .filter(|_| capturing_worker)
@@ -14940,14 +14909,16 @@ impl<'a> Lowering<'a> {
         occurrence: SourceOccurrence<'_>,
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringEnvironmentBinding, CraneliftBackendError> {
+        let parent = occurrence.parent();
         let SourceOccurrence {
             expr,
             static_origin,
+            body_owner: _,
         } = occurrence;
         let RuntimeExpr::LexicalClosure {
             captures,
             params,
-            body,
+            body: _,
         } = expr
         else {
             // Every other binder, `RuntimeExpr::Closure` included, keeps the
@@ -14959,12 +14930,15 @@ impl<'a> Lowering<'a> {
         // Positional projection from this occurrence: body is exact child 0,
         // lexical capture `i` is exact child `1 + i`. The declaration order
         // (`captures, params, body`) is NOT the child order.
-        let body = self.child_occurrence(static_origin, 0, body)?;
+        // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
+        // closure body is its own declared unit, named by origin only and never
+        // derived as an occurrence of this body.
+        let body_origin = self.static_transition_plan.child_static_origin(parent.static_origin, 0)?;
         let SplicedClosureCaptures {
             operands: lowered_captures,
             words: lowered_words,
             has_static_slot,
-        } = self.lower_spliced_closure_captures(builder, static_origin, captures, env)?;
+        } = self.lower_spliced_closure_captures(builder, parent, captures, env)?;
 
         // Exhaustive classification, completed before anything is selected.
         let mut carried = 0usize;
@@ -15010,7 +14984,7 @@ impl<'a> Lowering<'a> {
                     // All literal on this branch: no static slot was spliced.
                     words: lowered_words,
                     params: params.clone(),
-                    body: body.static_origin,
+                    body: body_origin,
                     boundary_environment,
                     // No static slot was spliced on this branch, so the
                     // capture run is the source closure's and the code is the
@@ -15031,7 +15005,7 @@ impl<'a> Lowering<'a> {
         let projected = if has_static_slot { lowered_captures.len() } else { captures.len() };
         self.construct_static_worker_binding(
             static_origin,
-            body.static_origin,
+            body_origin,
             declared_arity,
             projected,
             lowered_captures,
@@ -15315,6 +15289,29 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    /// CAPACITY step 7f (B), test-only: the explicit stamp a hand-built test
+    /// occurrence or frame carries, read from the plan for that origin. It is
+    /// the same value `retained_body_occurrence` stamps, and it does not count
+    /// as a root resolution.
+    #[cfg(test)]
+    pub(in crate::cranelift_backend) fn test_body_owner(
+        &self,
+        static_origin: StaticOriginId,
+    ) -> SourceBodyOwner {
+        self.static_transition_plan
+            .source_body_owner(static_origin)
+            .expect("CAPACITY B test stamp: the test origin names a planned source body")
+    }
+
+    /// The test stamp as a derivation parent.
+    #[cfg(test)]
+    pub(in crate::cranelift_backend) fn test_parent(
+        &self,
+        static_origin: StaticOriginId,
+    ) -> SourceParent {
+        SourceParent { static_origin, body_owner: self.test_body_owner(static_origin) }
+    }
+
     #[cfg_attr(feature = "px8-ds-test-support", track_caller)]
     pub(super) fn retained_body_occurrence(
         &self,
@@ -15332,11 +15329,14 @@ impl<'a> Lowering<'a> {
         // it shows up as `resolutions > invocations`.
         #[cfg(test)]
         crate::cranelift_backend::planning::ac4_note_route_invocation();
+        // CAPACITY step 7f (B): the sole writer of an owner stamp, the root's
+        // own owner.
         Ok(SourceOccurrence {
             expr: self
                 .static_transition_plan
                 .source_occurrence(static_origin)?,
             static_origin,
+            body_owner: self.static_transition_plan.source_body_owner(static_origin)?,
         })
     }
 
@@ -15350,17 +15350,23 @@ impl<'a> Lowering<'a> {
     /// pointer identity, not the term's content or hash, not clone order, not
     /// visit order, and no arithmetic that mints an origin
     /// for it.
+    ///
+    /// CAPACITY step 7f (B2): the child inherits `parent`'s owner stamp, and a
+    /// child the planner places in another source body refuses here.
     pub(super) fn child_occurrence<'x>(
         &self,
-        parent: StaticOriginId,
+        parent: SourceParent,
         position: usize,
         child: &'x RuntimeExpr,
     ) -> Result<SourceOccurrence<'x>, CraneliftBackendError> {
         Ok(SourceOccurrence {
             expr: child,
-            static_origin: self
-                .static_transition_plan
-                .child_static_origin(parent, position)?,
+            static_origin: self.static_transition_plan.inherited_child_static_origin(
+                parent.static_origin,
+                parent.body_owner,
+                position,
+            )?,
+            body_owner: parent.body_owner,
         })
     }
 
@@ -15375,7 +15381,7 @@ impl<'a> Lowering<'a> {
     /// recover the index rather than deriving identity from the match it found.
     pub(super) fn case_body_occurrence<'x>(
         &self,
-        parent: StaticOriginId,
+        parent: SourceParent,
         index: usize,
         body: &'x RuntimeExpr,
     ) -> Result<SourceOccurrence<'x>, CraneliftBackendError> {
@@ -15442,12 +15448,13 @@ impl<'a> Lowering<'a> {
     pub(super) fn static_worker_constructor_template(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         constructor: &str,
         args: &[RuntimeExpr],
         recognized: &[Option<StaticWorkerBinding>],
         env: &[LoweringEnvironmentBinding],
     ) -> Result<Lowered, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let mut fields = Vec::with_capacity(args.len());
         for (position, arg) in args.iter().enumerate() {
             if let Some(binding) = recognized[position].clone() {
@@ -15487,7 +15494,7 @@ impl<'a> Lowering<'a> {
                 });
                 continue;
             }
-            let occurrence = self.child_occurrence(static_origin, position, arg)?;
+            let occurrence = self.child_occurrence(parent, position, arg)?;
             match self.lower_expr(builder, occurrence, env)? {
                 // The ordinary path collapses the whole template to the
                 // backedge, which discards every field. Doing that here would
@@ -15530,7 +15537,7 @@ impl<'a> Lowering<'a> {
                 self.static_transition_plan
                     .constructor_symbol_identity(static_origin)?,
             ),
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
                 static_origin,
                 PlannedAggregateShape::Constructor,
             )?),
@@ -16583,11 +16590,12 @@ impl<'a> Lowering<'a> {
     /// `None` rather than an unwitnessed unit.
     fn recursive_position_unit_body(
         &self,
-        eliminator_origin: StaticOriginId,
+        eliminator_origin_at: SourceParent,
         position: usize,
         selected_constructor: &RuntimeSymbol,
         pending_outer_frames: usize,
     ) -> Result<Option<RecursiveUnitBodySelection>, CraneliftBackendError> {
+        let eliminator_origin = eliminator_origin_at.static_origin;
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_branched_scrutinee_unit_body_entry();
         let eliminator = self.retained_body_occurrence(eliminator_origin)?;
@@ -16596,9 +16604,9 @@ impl<'a> Lowering<'a> {
                 "recursive-position metadata names a non-computational eliminator".to_string(),
             ));
         };
-        let scrutinee = self.child_occurrence(eliminator_origin, 0, scrutinee)?;
+        let scrutinee = self.child_occurrence(eliminator_origin_at, 0, scrutinee)?;
         let selected = self.resolve_recursive_unit_body(
-            scrutinee.static_origin, position, selected_constructor,
+            scrutinee.parent(), position, selected_constructor,
         )?;
         if let Some(body) = selected {
             return Ok(Some(RecursiveUnitBodySelection::Exact(body)));
@@ -16747,10 +16755,11 @@ impl<'a> Lowering<'a> {
 
     fn resolve_recursive_unit_body(
         &self,
-        source_origin: StaticOriginId,
+        source_origin_at: SourceParent,
         position: usize,
         selected_constructor: &RuntimeSymbol,
     ) -> Result<Option<StaticOriginId>, CraneliftBackendError> {
+        let source_origin = source_origin_at.static_origin;
         let source = self.retained_body_occurrence(source_origin)?;
         let RuntimeExpr::Construct { constructor, args } = source.expr else {
             if let RuntimeExpr::Match { cases, .. } = source.expr {
@@ -16762,7 +16771,7 @@ impl<'a> Lowering<'a> {
                 record_branched_scrutinee_unit_body_match_branch_entered();
                 let mut declared_units = Vec::with_capacity(cases.len());
                 for (case_index, case) in cases.iter().enumerate() {
-                    let body = self.case_body_occurrence(source_origin, case_index, &case.body)?;
+                    let body = self.case_body_occurrence(source_origin_at, case_index, &case.body)?;
                     #[cfg(any(test, feature = "px8-ds-test-support"))]
                     record_branched_scrutinee_unit_body_match_arm_walked();
                     if let RuntimeExpr::Construct { constructor, args } = body.expr {
@@ -16787,7 +16796,7 @@ impl<'a> Lowering<'a> {
                         }
                     }
                     let Some(unit) = self.resolve_recursive_unit_body(
-                        body.static_origin,
+                        body.parent(),
                         position,
                         selected_constructor,
                     )?
@@ -16812,35 +16821,36 @@ impl<'a> Lowering<'a> {
         let Some(argument) = recursive_position_construct_argument(args, position, false)? else {
             return Ok(None);
         };
-        let argument = self.child_occurrence(source_origin, position, argument)?;
+        let argument = self.child_occurrence(source_origin_at, position, argument)?;
         match argument.expr {
             // ⭐ The zero-capture fast path, kept: nothing to claim, so the
             // widened predicate below is trivially true and this avoids asking
             // the planner about a body with no captures at all.
-            RuntimeExpr::LexicalClosure { captures, body, .. } if captures.is_empty() => Ok(Some(
-                self.child_occurrence(argument.static_origin, 0, body)?
-                    .static_origin,
+            // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
+            // closure body is its own declared unit, named by origin only and never
+            // derived as an occurrence of this body.
+            RuntimeExpr::LexicalClosure { captures, .. } if captures.is_empty() => Ok(Some(
+                self.static_transition_plan.child_static_origin(argument.static_origin, 0)?,
             )),
             // ⭐⭐ `RT-CAPTURE-PROJECTION-GROW` `D3` — captures all
             // planner-recoverable. See the predicate's own doc for the lineage
             // and the fail-closed posture; a set that is not fully recoverable
             // falls through to the refusing arm below, unchanged.
-            RuntimeExpr::LexicalClosure { captures, body, .. }
+            RuntimeExpr::LexicalClosure { captures, .. }
                 if {
-                    let body_origin = self.child_occurrence(argument.static_origin, 0, body)?;
+                    let body_origin = self
+                        .static_transition_plan
+                        .child_static_origin(argument.static_origin, 0)?;
                     self.recursive_position_captures_all_planner_recoverable(
-                        body_origin.static_origin,
+                        body_origin,
                         captures.len(),
                     )?
                 } =>
             {
-                Ok(Some(
-                    self.child_occurrence(argument.static_origin, 0, body)?
-                        .static_origin,
-                ))
+                Ok(Some(self.static_transition_plan.child_static_origin(argument.static_origin, 0)?))
             }
             RuntimeExpr::Closure { body, .. } => Ok(Some(
-                self.child_occurrence(argument.static_origin, 0, body)?
+                self.child_occurrence(argument.parent(), 0, body)?
                     .static_origin,
             )),
             RuntimeExpr::Value(_)
@@ -17680,7 +17690,7 @@ impl<'a> Lowering<'a> {
         let return_body = if let Some((assessment, return_case)) = return_case {
             let ret_case_body_origin = self
                 .case_body_occurrence(
-                    eliminator.static_origin,
+                    eliminator.parent(),
                     assessment.ret_case_index,
                     &return_case.body,
                 )?
@@ -17853,7 +17863,7 @@ impl<'a> Lowering<'a> {
                         None
                     } else {
                         self.recursive_position_unit_body(
-                            eliminator.static_origin, position, &case.constructor,
+                            eliminator.parent(), position, &case.constructor,
                             remaining_eliminators.iter().filter(|frame|
                                 !matches!(frame, EliminatorFrame::Active(_))).count()
                                 + active_recursor_frame(remaining_eliminators)
@@ -17917,7 +17927,7 @@ impl<'a> Lowering<'a> {
                         eliminator.cases.to_vec(),
                         eliminator.default.clone(),
                         eliminator.env.to_vec(),
-                        eliminator.static_origin,
+                        eliminator.parent(),
                         eliminator.provenance,
                         eliminator.checked_frame_id,
                         slot_template_id,
@@ -17962,7 +17972,7 @@ impl<'a> Lowering<'a> {
             }
             case_env.extend(frame_env);
 
-            let body = self.case_body_occurrence(eliminator.static_origin, index, &case.body)?;
+            let body = self.case_body_occurrence(eliminator.parent(), index, &case.body)?;
             let body_origin = body.static_origin;
             let lowered =
                 if let Some((activation, cursor, producer_origin, splice_caller)) = active_scope {
@@ -17994,6 +18004,7 @@ impl<'a> Lowering<'a> {
                             default: eliminator.default.clone(),
                             outer_env: eliminator.env.to_vec(),
                             static_origin: eliminator.static_origin,
+                            body_owner: eliminator.body_owner,
                             provenance: eliminator.provenance,
                             checked_frame_id: eliminator.checked_frame_id,
                             checked_invocation_id: eliminator.checked_invocation_id,
@@ -18113,7 +18124,7 @@ impl<'a> Lowering<'a> {
                 return_body.expect("a strict return case has a shared return-body block");
             #[cfg(feature = "px8-ds-test-support")]
             let body = self.case_body_occurrence(
-                eliminator.static_origin,
+                eliminator.parent(),
                 _return_assessment.ret_case_index,
                 &_return_case.body,
             )?;
@@ -18182,14 +18193,15 @@ impl<'a> Lowering<'a> {
     fn lower_runtime_match_expr(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         scrutinee: &RuntimeExpr,
         cases: &[crate::ir::RuntimeMatchCase],
         borrowed_lane: crate::BorrowedLaneAdmission,
         default: &RuntimeTrap,
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let scrutinee_occurrence = self.child_occurrence(static_origin, 0, scrutinee)?;
+        let static_origin = parent.static_origin;
+        let scrutinee_occurrence = self.child_occurrence(parent, 0, scrutinee)?;
         let producer_route = requires_heterogeneous_deforestation(scrutinee)
             || self.declaration_call_produces_deforestable_aggregate(scrutinee);
         if producer_route {
@@ -18203,6 +18215,7 @@ impl<'a> Lowering<'a> {
                     default,
                     env,
                     static_origin,
+                    body_owner: parent.body_owner,
                     retained_scrutinee_index: None,
                     deferred_constructor_case: None,
                 })],
@@ -18211,12 +18224,12 @@ impl<'a> Lowering<'a> {
         let lowered_scrutinee = self.lower_expr(builder, scrutinee_occurrence, env)?;
         let (constructor, args) = match MatchScrutinee::classify(lowered_scrutinee) {
             MatchScrutinee::Carried(word) => return self.lower_carried_match(
-                builder, word, cases, borrowed_lane, default, static_origin, env, None,
+                builder, word, cases, borrowed_lane, default, parent, env, None,
             ),
             MatchScrutinee::Residual(residual) => {
                 let child = self.decode_residual_child(builder, residual)?;
                 return self.lower_carried_match(
-                    builder, child, cases, borrowed_lane, default, static_origin, env, None,
+                    builder, child, cases, borrowed_lane, default, parent, env, None,
                 );
             }
             MatchScrutinee::BorrowedNativeValue { pointer } => {
@@ -18226,7 +18239,7 @@ impl<'a> Lowering<'a> {
                     pointer,
                     cases,
                     default,
-                    static_origin,
+                    parent,
                     env,
                     &join_plan,
                 );
@@ -18245,7 +18258,7 @@ impl<'a> Lowering<'a> {
                     &some,
                     cases,
                     default,
-                    static_origin,
+                    parent,
                     env,
                     OptionSelectionMode::OrdinaryJoin,
                 );
@@ -18257,7 +18270,7 @@ impl<'a> Lowering<'a> {
                     false,
                     cases,
                     default,
-                    static_origin,
+                    parent,
                     env,
                 );
             }
@@ -18268,7 +18281,7 @@ impl<'a> Lowering<'a> {
                     true,
                     cases,
                     default,
-                    static_origin,
+                    parent,
                     env,
                 );
             }
@@ -18288,7 +18301,7 @@ impl<'a> Lowering<'a> {
                     &ok_constructor,
                     cases,
                     default,
-                    static_origin,
+                    parent,
                     env,
                 );
             }
@@ -18301,6 +18314,7 @@ impl<'a> Lowering<'a> {
                         default,
                         env,
                         static_origin,
+                        body_owner: parent.body_owner,
                     },
                 );
             }
@@ -18327,7 +18341,7 @@ impl<'a> Lowering<'a> {
                         static_origin,
                         Some(index),
                     )?;
-                    let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                    let body = self.case_body_occurrence(parent, index, &case.body)?;
                     return self.lower_expr(builder, body, env);
                 }
                 let join_plan = self.consumed_join_plan_token(static_origin)?;
@@ -18348,7 +18362,7 @@ impl<'a> Lowering<'a> {
                     [(true_block, true_case), (false_block, false_case)]
                 {
                     builder.switch_to_block(block);
-                    let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                    let body = self.case_body_occurrence(parent, index, &case.body)?;
                     let lowered = self.lower_expr(builder, body, env)?;
                     match &lowered {
                         LoweringOperand::Specialized(Lowered::Trap(trap)) => {
@@ -18444,7 +18458,7 @@ impl<'a> Lowering<'a> {
             eliminated_origin: static_origin,
         });
         let case_env = self.bound_constructor_fields(&args, env)?;
-        let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+        let body = self.case_body_occurrence(parent, index, &case.body)?;
         {
             if let RuntimeExpr::LexicalClosure {
                 captures,
@@ -18509,7 +18523,7 @@ impl<'a> Lowering<'a> {
                 // already maps a capturing worker's body to its worker.
                 let spliced = self.lower_spliced_closure_captures(
                     builder,
-                    body.static_origin,
+                    body.parent(),
                     captures,
                     &case_env,
                 )?;
@@ -18545,7 +18559,7 @@ impl<'a> Lowering<'a> {
                     },
                 );
                 let closure_body = self
-                    .child_occurrence(body.static_origin, 0, closure_body)?
+                    .child_occurrence(body.parent(), 0, closure_body)?
                     .static_origin;
                 return self.call_declared_unit(
                     builder,
@@ -18566,10 +18580,11 @@ impl<'a> Lowering<'a> {
     fn lower_construct_bracket_entry(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         args: &[RuntimeExpr],
         env: &[LoweringEnvironmentBinding],
     ) -> ConstructBracketEntry {
+        let static_origin = parent.static_origin;
         let physical = match self.checked_placement_owner(self.emitting_function_owner) {
             Ok(owner) => owner,
             Err(error) => return ConstructBracketEntry::Done(Box::new(Err(error))),
@@ -18596,7 +18611,7 @@ impl<'a> Lowering<'a> {
                 self.require_root_deferred_local_settlement(&region)?;
                 let lowered_args = args.iter().enumerate()
                     .map(|(position, arg)| {
-                        let arg = self.child_occurrence(static_origin, position, arg)?;
+                        let arg = self.child_occurrence(parent, position, arg)?;
                         self.lower_expr(builder, arg, env)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -18609,11 +18624,10 @@ impl<'a> Lowering<'a> {
                 if let Some(value) = self.transfer_bracket_k(builder, &region, body, &k_env, env)? {
                     return Ok(value);
                 }
+                // CAPACITY step 7f (B): the K root's retained occurrence
+                // carries its owner stamp.
                 let k_body = self.retained_body_occurrence(body)?;
-                let entry = SourceBodyEntry::enter(self, body)?;
-                let lowered = self.lower_expr(builder, k_body, &k_env);
-                entry.release(self);
-                lowered
+                self.lower_expr(builder, k_body, &k_env)
             })())),
             BracketSettlementMode::InPlace => ConstructBracketEntry::Done(Box::new(Err(backend_module(
                 LoweringCause::PlannerInvariant,
@@ -18658,14 +18672,14 @@ impl<'a> Lowering<'a> {
     fn lower_construct_arguments(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         args: &[RuntimeExpr],
         env: &[LoweringEnvironmentBinding],
     ) -> Result<std::ops::ControlFlow<LoweringOperand, Vec<LoweringOperand>>, CraneliftBackendError> {
         use std::ops::ControlFlow;
         let mut lowered_args = Vec::with_capacity(args.len());
         for (position, arg) in args.iter().enumerate() {
-            let arg = self.child_occurrence(static_origin, position, arg)?;
+            let arg = self.child_occurrence(parent, position, arg)?;
             let lowered = self.lower_expr(builder, arg, env)?;
             if let Some(dead) = protocol_only_child(&lowered) {
                 return Ok(ControlFlow::Break(dead));
@@ -18680,15 +18694,16 @@ impl<'a> Lowering<'a> {
     fn lower_record_expr(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         fields: &[(String, RuntimeExpr)],
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let lowered_fields = fields
             .iter()
             .enumerate()
             .map(|(position, (name, expr))| {
-                let expr = self.child_occurrence(static_origin, position, expr)?;
+                let expr = self.child_occurrence(parent, position, expr)?;
                 Ok((position, name.clone(), self.lower_expr(builder, expr, env)?))
             })
             .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
@@ -18708,7 +18723,7 @@ impl<'a> Lowering<'a> {
             })
             .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
         Ok(LoweringOperand::Specialized(Lowered::Record {
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
                 static_origin,
                 PlannedAggregateShape::Record,
             )?),
@@ -18790,7 +18805,7 @@ impl<'a> Lowering<'a> {
         crate::cranelift_backend::lowering::source_body_census::note_arrival(
             "lower_expr",
             occurrence.static_origin,
-            self.body_raw_owner,
+            Some(occurrence.body_owner),
             self.static_transition_plan.source_body_owner(occurrence.static_origin).ok(),
         );
         // Entry 17: a unit-answer Call in a K context's own result walk yields
@@ -18870,9 +18885,11 @@ impl<'a> Lowering<'a> {
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         check_function_entity_capacity(builder.func, "expression-entry")?;
+        let parent = occurrence.parent();
         let SourceOccurrence {
             expr,
             static_origin,
+            body_owner: _,
         } = occurrence;
         self.enter_source_occurrence_plan(static_origin)?;
         match expr {
@@ -18880,7 +18897,7 @@ impl<'a> Lowering<'a> {
                 .lower_value(builder, value)
                 .map(LoweringOperand::Specialized),
             RuntimeExpr::CheckedBracketFinalizer { body, .. } => {
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 self.lower_expr(builder, body, env)
             }
             RuntimeExpr::CheckedJoinSite { site_id, body } => {
@@ -18890,7 +18907,7 @@ impl<'a> Lowering<'a> {
                         "nested checked join occurrence marker",
                     ));
                 }
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 let result = self.lower_expr(builder, body, env);
                 if self.active_join_site.take().is_some() {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -18902,7 +18919,7 @@ impl<'a> Lowering<'a> {
             }
             RuntimeExpr::CheckedSubcontinuationFrame { frame_id, body } => {
                 self.enter_checked_subcontinuation_frame(builder, *frame_id)?;
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 let result = self.lower_expr(builder, body, env);
                 if self.active_subcontinuation_frame.take().is_some() {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -18923,7 +18940,7 @@ impl<'a> Lowering<'a> {
                     *call_template_id,
                     body,
                 )?;
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 let result = self.lower_expr(builder, body, env);
                 let left = self.leave_checked_recursive_invocation(instance);
                 // A body that failed to lower never reached its call, so the marker is still
@@ -18933,7 +18950,7 @@ impl<'a> Lowering<'a> {
                 Ok(value)
             }
             RuntimeExpr::CheckedComputationalIHSlots { body, .. } => {
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 self.lower_expr(builder, body, env)
             }
             RuntimeExpr::CheckedComputationalIHInvocation {
@@ -18944,7 +18961,7 @@ impl<'a> Lowering<'a> {
                 ..
             } => {
                 // `D8f` — same derivation, same reason.
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 self.enter_checked_computational_ih_invocation(
                     *call_template_id,
                     *kind,
@@ -18993,10 +19010,10 @@ impl<'a> Lowering<'a> {
                 }
             }
             RuntimeExpr::PrimitiveCall { primitive, args } => {
-                self.lower_primitive_call(builder, primitive, args, static_origin, env)
+                self.lower_primitive_call(builder, primitive, args, parent, env)
             }
             RuntimeExpr::Let { value, body } => {
-                let value = self.child_occurrence(static_origin, 0, value)?;
+                let value = self.child_occurrence(parent, 0, value)?;
                 let bound = self.lower_binder(builder, value, env)?;
                 // `RT-CONTSRC-PRODUCER-LOCAL` `D4a` — the binder-creation seat.
                 // ⭐ The observatory's independent half: the operand and the
@@ -19032,7 +19049,7 @@ impl<'a> Lowering<'a> {
                 }
                 let mut body_env = vec![bound];
                 body_env.extend_from_slice(env);
-                let body = self.child_occurrence(static_origin, 1, body)?;
+                let body = self.child_occurrence(parent, 1, body)?;
                 self.lower_expr(builder, body, &body_env)
             }
             RuntimeExpr::If {
@@ -19040,9 +19057,9 @@ impl<'a> Lowering<'a> {
                 then_expr,
                 else_expr,
             } => {
-                let scrutinee = self.child_occurrence(static_origin, 0, scrutinee)?;
-                let then_expr = self.child_occurrence(static_origin, 1, then_expr)?;
-                let else_expr = self.child_occurrence(static_origin, 2, else_expr)?;
+                let scrutinee = self.child_occurrence(parent, 0, scrutinee)?;
+                let then_expr = self.child_occurrence(parent, 1, then_expr)?;
+                let else_expr = self.child_occurrence(parent, 2, else_expr)?;
                 let lowered_scrutinee = self.lower_expr(builder, scrutinee, env)?;
                 let (value, known) = match MatchScrutinee::classify(lowered_scrutinee) {
                     MatchScrutinee::Bool { value, known } => (value, known),
@@ -19129,32 +19146,32 @@ impl<'a> Lowering<'a> {
                 self.finish_planned_join(builder, merge, &join_plan, merge_kind, "If")
             }
             RuntimeExpr::Construct { constructor, args } => {
-                self.lower_expression_construct(builder, static_origin, constructor, args, env)
+                self.lower_expression_construct(builder, parent, constructor, args, env)
             }
             RuntimeExpr::Match { scrutinee, cases, default, borrowed_lane } => {
-                self.lower_runtime_match_expr(builder, static_origin, scrutinee, cases, *borrowed_lane, default, env)
+                self.lower_runtime_match_expr(builder, parent, scrutinee, cases, *borrowed_lane, default, env)
             }
             RuntimeExpr::ComputationalMatch {
                 scrutinee,
                 cases,
                 default,
             } => {
-                let scrutinee = self.child_occurrence(static_origin, 0, scrutinee)?;
+                let scrutinee = self.child_occurrence(parent, 0, scrutinee)?;
                 self.lower_computational_match_expr(
                     builder,
                     scrutinee,
                     cases,
                     default,
-                    static_origin,
+                    parent,
                     env,
                     env,
                 )
             }
             RuntimeExpr::Record { fields } => {
-                self.lower_record_expr(builder, static_origin, fields, env)
+                self.lower_record_expr(builder, parent, fields, env)
             }
             RuntimeExpr::Project { record, field } => {
-                let record = self.child_occurrence(static_origin, 0, record)?;
+                let record = self.child_occurrence(parent, 0, record)?;
                 let lowered_record = self.lower_expr(builder, record, env)?;
                 // ⭐ `D4`'s two-phase arm. ⛔ No wildcard over the phase: a
                 // third `LoweringOperand` inhabitant must break compilation
@@ -19237,7 +19254,7 @@ impl<'a> Lowering<'a> {
                 params,
                 body,
             } => {
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                let body = self.child_occurrence(parent, 0, body)?;
                 let lowered_captures = captures
                     .iter()
                     .map(|symbol| {
@@ -19271,18 +19288,22 @@ impl<'a> Lowering<'a> {
             RuntimeExpr::LexicalClosure {
                 captures,
                 params,
-                body,
+                body: _,
             } => {
-                let body = self.child_occurrence(static_origin, 0, body)?;
+                // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
+                // closure body is its own declared unit, named by origin only and never
+                // derived as an occurrence of this body.
+                let body_origin =
+                    self.static_transition_plan.child_static_origin(parent.static_origin, 0)?;
                 // The static capture splice, then the worker it is the ABI of
                 // (Architect evt_4nbwj150b7532, 3e). Without a capturing
                 // worker the splice lowers every capture as a value, exactly
                 // as before, and the worker is `None`.
-                let spliced = self.lower_spliced_closure_captures(builder, static_origin, captures, env)?;
+                let spliced = self.lower_spliced_closure_captures(builder, parent, captures, env)?;
                 let worker = self.spliced_closure_worker(static_origin, &spliced)?;
                 self.finish_lowered_lexical_closure(
                     static_origin,
-                    body.static_origin,
+                    body_origin,
                     params,
                     spliced.operands,
                     spliced.words,
@@ -19303,7 +19324,7 @@ impl<'a> Lowering<'a> {
                 ),
             )),
             RuntimeExpr::Call { callee, args } => {
-                self.lower_expression_call(builder, static_origin, callee, args, env)
+                self.lower_expression_call(builder, parent, callee, args, env)
             }
             RuntimeExpr::Trap(trap) => Ok(LoweringOperand::Specialized(Lowered::Trap(trap.clone()))),
             // ⚠ HAZARD 2 (D3): the capability occupies child position `0` **only
@@ -19323,7 +19344,7 @@ impl<'a> Lowering<'a> {
                 *operation,
                 capability.as_ref(),
                 args,
-                static_origin,
+                parent,
                 env,
             ),
             RuntimeExpr::Effect { family, operation, .. } => Err(unsupported(LoweringCause::Fragment,
@@ -19407,13 +19428,14 @@ impl<'a> Lowering<'a> {
     fn lower_expression_call(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         callee: &RuntimeExpr,
         args: &[RuntimeExpr],
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let join_plan = self.consumed_join_plan_token(static_origin)?;
-        let callee = self.child_occurrence(static_origin, 0, callee)?;
+        let callee = self.child_occurrence(parent, 0, callee)?;
         // **`D3` -- THE SOLE CONSUMER of a static worker binding.**
         //
         // Only a `Call` whose callee is an exact `Var` resolving to
@@ -19471,7 +19493,7 @@ impl<'a> Lowering<'a> {
                     builder,
                     &worker,
                     args,
-                    static_origin,
+                    parent,
                     env,
                 );
             }
@@ -19524,7 +19546,7 @@ impl<'a> Lowering<'a> {
                     self.generated_unit_call_body_callee(closure_origin);
                 let mut inputs = Vec::with_capacity(args.len());
                 for (position, argument) in args.iter().enumerate() {
-                    let argument = self.child_occurrence(static_origin, 1 + position, argument)?;
+                    let argument = self.child_occurrence(parent, 1 + position, argument)?;
                     let lowered = self.lower_expr(builder, argument, env)?;
                     if let Some(dead) = protocol_only_child(&lowered) {
                         return Ok(dead);
@@ -19563,7 +19585,7 @@ impl<'a> Lowering<'a> {
                 // symbols rather than expressions, so unlike the
                 // lexical form they occupy no child slots at all.
                 let body = self
-                    .child_occurrence(closure_origin, 0, body)?
+                    .child_occurrence(callee.parent(), 0, body)?
                     .static_origin;
                 // Counted at the HANDOFF point, AFTER arity and every
                 // capture have resolved: an arity or capture refusal
@@ -19589,7 +19611,7 @@ impl<'a> Lowering<'a> {
             if let RuntimeExpr::LexicalClosure {
                 captures,
                 params,
-                body,
+                body: _,
             } = callee.expr
             {
                 if params.len() != args.len() {
@@ -19618,7 +19640,7 @@ impl<'a> Lowering<'a> {
                 // is simply carried through to the transfer.
                 let mut inputs = Vec::with_capacity(args.len());
                 for (position, argument) in args.iter().enumerate() {
-                    let argument = self.child_occurrence(static_origin, 1 + position, argument)?;
+                    let argument = self.child_occurrence(parent, 1 + position, argument)?;
                     let lowered = self.lower_expr(builder, argument, env)?;
                     if let Some(dead) = protocol_only_child(&lowered) {
                         return Ok(dead);
@@ -19637,7 +19659,7 @@ impl<'a> Lowering<'a> {
                 // The static capture splice (Architect evt_4nbwj150b7532, 3e).
                 // The call stays body-keyed: this emission's override table
                 // already maps a capturing worker's body to its worker.
-                let spliced = self.lower_spliced_closure_captures(builder, closure_origin, captures, env)?;
+                let spliced = self.lower_spliced_closure_captures(builder, callee.parent(), captures, env)?;
                 for (capture, word) in spliced.operands.into_iter().zip(spliced.words) {
                     let carried = self.carry_call_input(
                         builder,
@@ -19650,9 +19672,10 @@ impl<'a> Lowering<'a> {
                     )?;
                     inputs.push(carried);
                 }
-                let body = self
-                    .child_occurrence(closure_origin, 0, body)?
-                    .static_origin;
+                // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
+                // closure body is its own declared unit, named by origin only and never
+                // derived as an occurrence of this body.
+                let body = self.static_transition_plan.child_static_origin(callee.static_origin, 0)?;
                 return self.with_grafted_spine_call_source(static_origin, |this| {
                     this.call_declared_unit(
                         builder,
@@ -19677,7 +19700,7 @@ impl<'a> Lowering<'a> {
                 // ordinary lowering route.
                 let mut call_args = Vec::with_capacity(args.len());
                 for (position, argument) in args.iter().enumerate() {
-                    let argument = self.child_occurrence(static_origin, 1 + position, argument)?;
+                    let argument = self.child_occurrence(parent, 1 + position, argument)?;
                     let argument = self.lower_declaration_argument(builder, reference, position, argument, env)?;
                     if let LoweringEnvironmentBinding::Value(value) = &argument {
                         if let Some(dead) = protocol_only_child(value) {
@@ -19703,7 +19726,7 @@ impl<'a> Lowering<'a> {
             }) => {
                 let mut call_inputs = Vec::with_capacity(args.len());
                 for (position, arg) in args.iter().enumerate() {
-                    let arg = self.child_occurrence(static_origin, 1 + position, arg)?;
+                    let arg = self.child_occurrence(parent, 1 + position, arg)?;
                     let lowered = self.lower_expr(builder, arg, env)?;
                     if let Some(dead) = protocol_only_child(&lowered) {
                         return Ok(dead);
@@ -19789,7 +19812,7 @@ impl<'a> Lowering<'a> {
                             .enumerate()
                             .map(|(position, arg)| {
                                 let arg = self.child_occurrence(
-                                    static_origin,
+                                    parent,
                                     1 + position,
                                     arg,
                                 )?;
@@ -19867,7 +19890,7 @@ impl<'a> Lowering<'a> {
                     .enumerate()
                     .map(|(position, arg)| {
                         let arg =
-                            self.child_occurrence(static_origin, 1 + position, arg)?;
+                            self.child_occurrence(parent, 1 + position, arg)?;
                         self.lower_expr(builder, arg, env)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -19920,11 +19943,12 @@ impl<'a> Lowering<'a> {
     fn lower_expression_construct(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         constructor: &String,
         args: &[RuntimeExpr],
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         self.lowered_construct_origins.insert(static_origin);
         self.function_local.lowered_construct_origins.insert(static_origin);
         if self.function_local.unselected_calls_settled
@@ -19940,7 +19964,7 @@ impl<'a> Lowering<'a> {
         // Kept out of this recursive frame: only a claimed Deferred
         // settlement's Copy id stays live across the arm below.
         let bracket = match self.lower_construct_bracket_entry(
-            builder, static_origin, args, env,
+            builder, parent, args, env,
         ) {
             ConstructBracketEntry::Done(result) => return *result,
             ConstructBracketEntry::Claimed(id) => Some(id),
@@ -20018,12 +20042,12 @@ impl<'a> Lowering<'a> {
         let recognized = Self::recognized_constructor_worker_fields(args, env);
         if recognized.iter().any(Option::is_some) {
             let constructed = self.static_worker_constructor_template(
-                builder, static_origin, constructor, args, &recognized, env,
+                builder, parent, constructor, args, &recognized, env,
             )?;
             return self.close_construct_bracket(
                 bracket, LoweringOperand::Specialized(constructed));
         }
-        let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, env)? {
+        let lowered_args = match self.lower_construct_arguments(builder, parent, args, env)? {
             std::ops::ControlFlow::Break(dead) => return Ok(dead),
             std::ops::ControlFlow::Continue(args) => args,
         };
@@ -20139,7 +20163,7 @@ impl<'a> Lowering<'a> {
             ),
             // `D7` -- the allocation lane is the second fact resolved
             // at the producer and carried with the template.
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
                 static_origin,
                 PlannedAggregateShape::Constructor,
             )?),
@@ -20214,13 +20238,16 @@ impl<'a> Lowering<'a> {
         // `LexicalClosure` captures are expressions of the declaration's own
         // body. That is the `Seed` / `Lexical` split `D3` established at the
         // ABI boundary, reaching the same distinction one layer up.
+        // CAPACITY step 7f (B), class (c): the declaration's own root carries
+        // its owner stamp; its closure's children derive from it.
+        let declaration_root = self.retained_body_occurrence(declaration_origin)?;
         let seed_binding = match body {
             RuntimeExpr::Closure {
                 captures,
                 params,
                 body,
             } => {
-                let body = self.child_occurrence(declaration_origin, 0, body)?;
+                let body = self.child_occurrence(declaration_root.parent(), 0, body)?;
                 let captures = captures
                     .iter()
                     .map(|capture| {
@@ -20236,19 +20263,24 @@ impl<'a> Lowering<'a> {
             RuntimeExpr::LexicalClosure {
                 captures,
                 params,
-                body,
+                body: _,
             } => {
                 // ⚠ HAZARD (`D3`): the planner plans the body FIRST and the
                 // capture sequence after it, so body is child `0` and capture
                 // *i* is child `1 + i` — the declaration order
                 // (`captures, params, body`) is NOT the child order.
-                let body = self.child_occurrence(declaration_origin, 0, body)?;
+                // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
+                // closure body is its own declared unit, named by origin only and never
+                // derived as an occurrence of this body.
+                let body_origin = self
+                    .static_transition_plan
+                    .child_static_origin(declaration_origin, 0)?;
                 let captures = captures
                     .iter()
                     .enumerate()
                     .map(|(position, capture)| {
                         let capture =
-                            self.child_occurrence(declaration_origin, 1 + position, capture)?;
+                            self.child_occurrence(declaration_root.parent(), 1 + position, capture)?;
                         // ⛔ The EMPTY environment, not the reference site's.
                         // A declaration body is closed — that is why the
                         // recursive-descent arm below lowers it with `&[]` too
@@ -20262,7 +20294,7 @@ impl<'a> Lowering<'a> {
                 // their own phases, exactly as a lexical closure's do, so they
                 // are stored unchanged. The former `specialized_operands_at`
                 // fold here is the same narrowing removed at the lexical sites.
-                Some((captures, params.clone(), body.static_origin))
+                Some((captures, params.clone(), body_origin))
             }
             _ => None,
         };

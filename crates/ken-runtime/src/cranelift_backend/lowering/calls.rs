@@ -208,9 +208,10 @@ impl<'a> Lowering<'a> {
             builder: &mut FunctionBuilder<'_>,
             worker: &StaticWorkerBinding,
             args: &[RuntimeExpr],
-            static_origin: StaticOriginId,
+            parent: SourceParent,
             env: &[LoweringEnvironmentBinding],
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let static_origin = parent.static_origin;
             // Explicit arguments in source order: argument `i` is child `1 + i` of
             // the `Call` occurrence, the callee being child `0`.
             //
@@ -234,7 +235,7 @@ impl<'a> Lowering<'a> {
                 .iter()
                 .enumerate()
                 .map(|(position, argument)| {
-                    let argument = self.child_occurrence(static_origin, 1 + position, argument)?;
+                    let argument = self.child_occurrence(parent, 1 + position, argument)?;
                     visited.push(argument.static_origin);
                     self.lower_expr(builder, argument, env)
                 })

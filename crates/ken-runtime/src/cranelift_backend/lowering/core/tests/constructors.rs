@@ -352,7 +352,6 @@ fn run_dynamic_constructor_dispatch_fixture(
         body_instance: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
-        body_raw_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
         aggregate_allocations: None,
@@ -478,6 +477,7 @@ fn run_dynamic_constructor_dispatch_fixture(
                 default: &default,
                 env: &[],
                 static_origin: match_origin,
+                body_owner: compiler.test_body_owner(match_origin),
             },
         )?;
         let lowered = lowered.specialized_at("this fixture's result")?;
@@ -576,6 +576,7 @@ fn heterogeneous_later_ordinary_missing_selects_exact_default() {
             default: &later_default,
             env: &[],
             static_origin: inert_test_static_origin(),
+            body_owner: inert_test_body_owner(),
             retained_scrutinee_index: None,
             deferred_constructor_case: None,
         },
@@ -656,6 +657,7 @@ fn heterogeneous_first_ordinary_missing_selects_exact_default() {
             default: &first_default,
             env: &[],
             static_origin: inert_test_static_origin(),
+            body_owner: inert_test_body_owner(),
             retained_scrutinee_index: None,
             deferred_constructor_case: None,
         },
@@ -2427,7 +2429,6 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
         body_instance: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
-        body_raw_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
         aggregate_allocations: None,
@@ -2714,6 +2715,7 @@ fn c1_d3_a_carried_operand_survives_case_env_and_nested_lowering() {
             SourceOccurrence {
                 expr: &nested_read,
                 static_origin: root_origin,
+                body_owner: compiler.test_body_owner(root_origin),
             },
             &carried_env,
         )
@@ -2746,6 +2748,7 @@ fn c1_d3_a_carried_operand_survives_case_env_and_nested_lowering() {
             SourceOccurrence {
                 expr: &nested_read,
                 static_origin: root_origin,
+                body_owner: compiler.test_body_owner(root_origin),
             },
             &specialized_env,
         )
@@ -3458,7 +3461,7 @@ fn d1_compile_carried_match_consumer<'src>(
                 cases,
                 crate::BorrowedLaneAdmission::ByCaseFamily,
                 default,
-                match_origin,
+                compiler.test_parent(match_origin),
                 &[],
                 None,
             )?;
@@ -3608,7 +3611,7 @@ fn run_hostile_list_head(symbols: &crate::NativeProcessSymbols, head_reader: Run
             let env = env_with_operands([
                 LoweringOperand::Specialized(Lowered::BorrowedNativeValue { pointer }),
             ], &[]);
-            let lowered = compiler.lower_expr(builder, SourceOccurrence { expr: &source, static_origin: origin }, &env)?;
+            let lowered = compiler.lower_expr(builder, SourceOccurrence { expr: &source, static_origin: origin, body_owner: compiler.test_body_owner(origin) }, &env)?;
             match lowered {
                 LoweringOperand::Specialized(Lowered::Bool { value, .. }) => Ok(value),
                 // Close the unreachable continuation distinctly from the
@@ -4623,7 +4626,7 @@ fn c2_ac4_runtime_host_result_selects_a_separately_generated_nested_payload() {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "C2 HostResult default".to_string(),
                 },
-                match_origin,
+                compiler.test_parent(match_origin),
                 &[],
                 None,
             )?;
@@ -5109,6 +5112,7 @@ fn ac_c7_project_edge(fields: [(&str, &str); 2], project: &str) -> (i64, u64, u6
             SourceOccurrence {
                 expr: project_expr.as_ref(),
                 static_origin: project_origin,
+                body_owner: compiler.test_body_owner(project_origin),
             },
             &[LoweringEnvironmentBinding::Value(LoweringOperand::Carried(word))],
         )?;
@@ -5361,6 +5365,7 @@ fn ac_c7_match_edge(scrutinee: &str, inner: &str) -> (i64, u64, u64) {
             SourceOccurrence {
                 expr: match_expr.as_ref(),
                 static_origin: match_origin,
+                body_owner: compiler.test_body_owner(match_origin),
             },
             &[LoweringEnvironmentBinding::Value(LoweringOperand::Carried(word))],
         )?;
@@ -5523,6 +5528,7 @@ fn ac_c7_computational_match_edge(scrutinee: &str, inner: &str) -> (i64, u64, u6
             SourceOccurrence {
                 expr: match_expr.as_ref(),
                 static_origin: match_origin,
+                body_owner: compiler.test_body_owner(match_origin),
             },
             &[LoweringEnvironmentBinding::Value(LoweringOperand::Carried(word))],
         )?;
@@ -5604,6 +5610,7 @@ fn compile_ret_vis_fixture(fixture: &RuntimeExpr) -> Result<(), CraneliftBackend
             SourceOccurrence {
                 expr: match_expr.as_ref(),
                 static_origin: match_origin,
+                body_owner: compiler.test_body_owner(match_origin),
             },
             &[LoweringEnvironmentBinding::Value(LoweringOperand::Carried(
                 word,
@@ -5833,6 +5840,7 @@ fn ac_c4_recursive_edge(
             SourceOccurrence {
                 expr: match_expr.as_ref(),
                 static_origin: match_origin,
+                body_owner: compiler.test_body_owner(match_origin),
             },
             &[LoweringEnvironmentBinding::Value(LoweringOperand::Carried(word))],
         )?;
@@ -6176,6 +6184,7 @@ fn ac_c4_ownership_edge_with_case_body(
             SourceOccurrence {
                 expr: match_expr.as_ref(),
                 static_origin: match_origin,
+                body_owner: compiler.test_body_owner(match_origin),
             },
             &[LoweringEnvironmentBinding::Value(LoweringOperand::Carried(word))],
         )?;
@@ -6451,6 +6460,7 @@ fn ac_c4_recursor_capsule(residual: LoweringOperand) -> Lowered {
                 },
                 outer_env: Vec::new(),
                 static_origin: inert_test_static_origin(),
+                body_owner: inert_test_body_owner(),
                 provenance: RecursorFrameProvenance(44),
                 role: RecursorLayerRole::SelectsOccurrence { origin },
                 checked_frame_id: None,
@@ -7528,6 +7538,7 @@ fn invocation_return_transport_selection_is_per_producer_in_production() {
             SourceOccurrence {
                 expr: destination,
                 static_origin: transport.destination_construct_origin(),
+            body_owner: destination_compiler.test_body_owner(transport.destination_construct_origin()),
             },
             &[],
             &[EliminatorFrame::InvocationReturn(boundary)],
@@ -7560,6 +7571,7 @@ fn invocation_return_transport_selection_is_per_producer_in_production() {
                 SourceOccurrence {
                     expr: ordinary,
                     static_origin: ordinary_origin,
+                    body_owner: compiler.test_body_owner(ordinary_origin),
                 },
                 &ordinary_env,
                 &[EliminatorFrame::InvocationReturn(boundary)],
@@ -8101,6 +8113,7 @@ fn lower_against_static_worker(
     let occurrence = SourceOccurrence {
         expr: subject,
         static_origin: subject_origin,
+        body_owner: compiler.test_body_owner(subject_origin),
     };
     match route {
         StaticWorkerTestRoute::Direct => compiler.lower_expr(&mut builder, occurrence, &env),
@@ -10519,11 +10532,13 @@ fn composed_borrowed_option_result(present: bool, has_suffix: bool) -> i64 {
             EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
                 borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
                 cases: head_cases, default: head_default, env: &[], static_origin: head_origin,
+                body_owner: compiler.test_body_owner(head_origin),
                 retained_scrutinee_index: None, deferred_constructor_case: None,
             }),
             EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
                 borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
                 cases, default, env: &[], static_origin: root,
+                body_owner: compiler.test_body_owner(root),
                 retained_scrutinee_index: None, deferred_constructor_case: None,
             }),
         ];
@@ -10592,6 +10607,7 @@ fn bytes_concat_copies_carried_lhs_then_response_span() {
             SourceOccurrence {
                 expr: &fixture,
                 static_origin: root,
+                body_owner: compiler.test_body_owner(root),
             },
             &[
                 LoweringEnvironmentBinding::Value(LoweringOperand::Carried(lhs)),
@@ -10638,6 +10654,7 @@ fn bytes_concat_two_literals_fold_without_allocating() {
             SourceOccurrence {
                 expr: &fixture,
                 static_origin: root,
+                body_owner: compiler.test_body_owner(root),
             },
             &[],
         )?;
@@ -10740,14 +10757,14 @@ fn list_to_bytes_runtime_spine_preserves_length_and_order() {
                     ))
                 })
                 .collect::<Vec<_>>();
-            let convert = compiler.child_occurrence(root, 0, &args[0])?;
+            let convert = compiler.child_occurrence(compiler.test_parent(root), 0, &args[0])?;
             let bytes = compiler.lower_expr(builder, convert, &env)?;
             assert!(
                 matches!(bytes, LoweringOperand::Carried(_)),
                 "runtime spine must emit Bytes"
             );
             let env = [LoweringEnvironmentBinding::Value(bytes)];
-            let length = compiler.child_occurrence(root, 1, &args[1])?;
+            let length = compiler.child_occurrence(compiler.test_parent(root), 1, &args[1])?;
             let LoweringOperand::Specialized(Lowered::Int { value: length, .. }) =
                 compiler.lower_expr(builder, length, &env)?
             else {
@@ -10755,7 +10772,7 @@ fn list_to_bytes_runtime_spine_preserves_length_and_order() {
             };
             let mut answer = length;
             for (index, expr) in args.iter().enumerate().skip(2) {
-                let occurrence = compiler.child_occurrence(root, index, expr)?;
+                let occurrence = compiler.child_occurrence(compiler.test_parent(root), index, expr)?;
                 let LoweringOperand::Specialized(Lowered::BorrowedOption {
                     present, value, ..
                 }) = compiler.lower_expr(builder, occurrence, &env)?
@@ -10796,6 +10813,7 @@ fn list_to_bytes_literal_spine_folds_without_allocating() {
             SourceOccurrence {
                 expr: &fixture,
                 static_origin: root,
+                body_owner: compiler.test_body_owner(root),
             },
             &[],
         )?;
@@ -10878,12 +10896,12 @@ fn list_to_bytes_carried_round_trip(seam: Option<ListToBytesSeam>) -> i64 {
         ac_c7_try_compile_edge_with_operands(&seed_env, plan, 1, |compiler, builder, _| {
             // The owner is the unit that holds the bytes_to_list seat's
             // synthesized List records, found by asking the plan.
-            let convert = compiler.child_occurrence(root, 0, &args[0])?;
+            let convert = compiler.child_occurrence(compiler.test_parent(root), 0, &args[0])?;
             let RuntimeExpr::PrimitiveCall { args: list, .. } = &args[0] else {
                 unreachable!()
             };
             let seat = compiler
-                .child_occurrence(convert.static_origin, 0, &list[0])?
+                .child_occurrence(convert.parent(), 0, &list[0])?
                 .static_origin;
             let nil_path = SynthesizedAggregatePath::root(SynthesizedAggregateRoot::PrimitiveResult)
                 .alternative(0);
@@ -10920,7 +10938,7 @@ fn list_to_bytes_carried_round_trip(seam: Option<ListToBytesSeam>) -> i64 {
                 "a carried list must emit Bytes"
             );
             let env = [LoweringEnvironmentBinding::Value(bytes)];
-            let length = compiler.child_occurrence(root, 1, &args[1])?;
+            let length = compiler.child_occurrence(compiler.test_parent(root), 1, &args[1])?;
             let LoweringOperand::Specialized(Lowered::Int { value: length, .. }) =
                 compiler.lower_expr(builder, length, &env)?
             else {
@@ -10928,7 +10946,7 @@ fn list_to_bytes_carried_round_trip(seam: Option<ListToBytesSeam>) -> i64 {
             };
             let mut answer = length;
             for (index, expr) in args.iter().enumerate().skip(2) {
-                let occurrence = compiler.child_occurrence(root, index, expr)?;
+                let occurrence = compiler.child_occurrence(compiler.test_parent(root), index, expr)?;
                 let LoweringOperand::Specialized(Lowered::BorrowedOption {
                     present, value, ..
                 }) = compiler.lower_expr(builder, occurrence, &env)?

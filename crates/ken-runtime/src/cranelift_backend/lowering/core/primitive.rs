@@ -286,14 +286,15 @@ impl<'a> Lowering<'a> {
         builder: &mut FunctionBuilder<'_>,
         primitive: &RuntimePrimitive,
         args: &[RuntimeExpr],
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let lowered_args = args
             .iter()
             .enumerate()
             .map(|(position, arg)| {
-                let arg = self.child_occurrence(static_origin, position, arg)?;
+                let arg = self.child_occurrence(parent, position, arg)?;
                 self.lower_expr(builder, arg, env)
             })
             .collect::<Result<Vec<_>, _>>()?;

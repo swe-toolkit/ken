@@ -76,6 +76,9 @@ pub(super) enum SourceContinuation<'a> {
     ConstructArgument {
         constructor: RuntimeSymbol,
         static_origin: StaticOriginId,
+        /// CAPACITY step 7f (B): the occurrence's owner stamp, carried with its
+        /// origin so the deferred derivation inherits it.
+        body_owner: SourceBodyOwner,
         remaining: Vec<OwnedSourceOccurrence>,
         lowered: Vec<LoweringOperand>,
         env: Vec<LoweringEnvironmentBinding>,
@@ -94,6 +97,9 @@ pub(super) enum SourceContinuation<'a> {
         default: RuntimeTrap,
         env: Vec<LoweringEnvironmentBinding>,
         static_origin: StaticOriginId,
+        /// CAPACITY step 7f (B): the occurrence's owner stamp, carried with its
+        /// origin so the deferred derivation inherits it.
+        body_owner: SourceBodyOwner,
         next: Box<SourceContinuation<'a>>,
     },
     ComputationalMatchScrutinee {
@@ -101,6 +107,9 @@ pub(super) enum SourceContinuation<'a> {
         default: RuntimeTrap,
         env: Vec<LoweringEnvironmentBinding>,
         static_origin: StaticOriginId,
+        /// CAPACITY step 7f (B): the occurrence's owner stamp, carried with its
+        /// origin so the deferred derivation inherits it.
+        body_owner: SourceBodyOwner,
         provenance: RecursorFrameProvenance,
         checked_frame_id: Option<u64>,
         answer_route: SourceComputationalAnswerRoute,
@@ -273,6 +282,8 @@ enum SourceValueLowering<'a> {
         default: RuntimeTrap,
         env: Vec<LoweringEnvironmentBinding>,
         static_origin: StaticOriginId,
+        /// CAPACITY step 7f (B): the match occurrence's owner stamp.
+        body_owner: SourceBodyOwner,
         provenance: RecursorFrameProvenance,
         checked_frame_id: Option<u64>,
         route: SourceComputationalAnswerRoute,
@@ -297,7 +308,8 @@ enum SourceEvalStep<'a> {
 }
 
 struct SourceWorkerConstructor<'a> {
-    static_origin: StaticOriginId,
+    /// CAPACITY step 7f (B): the `Construct` occurrence, stamp included.
+    parent: SourceParent,
     constructor: RuntimeSymbol,
     args: Vec<RuntimeExpr>,
     recognized: Vec<Option<StaticWorkerBinding>>,
@@ -324,6 +336,8 @@ struct SourceMatchInput<'a> {
     default: RuntimeTrap,
     env: Vec<LoweringEnvironmentBinding>,
     static_origin: StaticOriginId,
+    /// CAPACITY step 7f (B): the match occurrence's owner stamp.
+    body_owner: SourceBodyOwner,
     control: SourceControl<'a>,
 }
 
@@ -1758,6 +1772,7 @@ impl<'a> Lowering<'a> {
             SourceContinuation::ConstructArgument {
                 constructor,
                 static_origin,
+                body_owner,
                 remaining,
                 lowered,
                 env,
@@ -1767,7 +1782,7 @@ impl<'a> Lowering<'a> {
                     SourceContinuationTerminal::ReturnValue,
                 );
                 self.step_source_construct_argument(
-                    builder, constructor, static_origin, remaining, lowered, env, next,
+                    builder, constructor, SourceParent { static_origin, body_owner }, remaining, lowered, env, next,
                     value, incoming_route, incoming_role, control,
                 )?
             }
@@ -1777,12 +1792,13 @@ impl<'a> Lowering<'a> {
                 default,
                 env,
                 static_origin,
+                body_owner,
                 next,
             } => {
                 control.continuation = *next;
                 match self.prepare_source_match(
                     builder, value, incoming_route, incoming_role, cases, borrowed_lane,
-                    default, env, static_origin, control,
+                    default, env, SourceParent { static_origin, body_owner }, control,
                 )? {
                     SourceMatchStep::Continue(state) => state,
                     SourceMatchStep::Trap(trap) => {
@@ -1798,6 +1814,7 @@ impl<'a> Lowering<'a> {
                 default,
                 env,
                 static_origin,
+                body_owner,
                 provenance,
                 checked_frame_id,
                 answer_route,
@@ -1931,6 +1948,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                             default: &default,
                             env: &env,
                             static_origin,
+                            body_owner,
                             retained_scrutinee_index: None,
                             deferred_constructor_case: None,
                             provenance,
@@ -1993,8 +2011,9 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                         let invocation_depth = frame.checked_invocation_depth;
                         control.continuation = *next;
                         return Ok(SourceValueStep::Lower(Box::new(SourceValueLowering::Computational {
-                            word, cases, default, env, static_origin, provenance, checked_frame_id,
-                            route, invocation_id, invocation_source, invocation_depth, control,
+                            word, cases, default, env, static_origin, body_owner, provenance,
+                            checked_frame_id, route, invocation_id, invocation_source,
+                            invocation_depth, control,
                         })));
                     }
                     MatchScrutinee::Constructor { constructor, synthesized_identity, occurrence, args } => {
@@ -2023,7 +2042,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                 control.continuation = *next;
                 match self.prepare_source_computational_constructor(
                     builder, constructor, synthesized_identity, occurrence, args,
-                    cases, default, env, static_origin, provenance,
+                    cases, default, env, SourceParent { static_origin, body_owner }, provenance,
                     checked_frame_id, answer_route, control,
                 )? {
                     SourceComputationalConstructorStep::Continue(state) => state,
@@ -2215,7 +2234,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                 self.lower_source_machine_with_continuation(builder, expr, env, control).map(SourceCallOutcome::Complete)
             }
             SourceValueLowering::Computational {
-                word, cases, default, env, static_origin, provenance, checked_frame_id,
+                word, cases, default, env, static_origin, body_owner, provenance, checked_frame_id,
                 route, invocation_id, invocation_source, invocation_depth, control,
             } => {
                 let frame = ComputationalEliminatorFrame {
@@ -2223,6 +2242,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                     default: &default,
                     env: &env,
                     static_origin,
+                    body_owner,
                     retained_scrutinee_index: None,
                     deferred_constructor_case: None,
                     provenance,
@@ -2429,7 +2449,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         constructor: RuntimeSymbol,
-        static_origin: StaticOriginId,
+        static_origin_at: SourceParent,
         mut remaining: Vec<OwnedSourceOccurrence>,
         mut lowered: Vec<LoweringOperand>,
         env: Vec<LoweringEnvironmentBinding>,
@@ -2439,6 +2459,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         incoming_role: EliminatorRole,
         mut control: SourceControl<'b>,
     ) -> Result<SourceMachineState<'b>, CraneliftBackendError> {
+        let static_origin = static_origin_at.static_origin;
         if match &value {
             LoweringOperand::Specialized(Lowered::RecursiveBackedge) => true,
             LoweringOperand::Residual(_) => false,
@@ -2528,7 +2549,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                 let template = self.finish_source_constructor(
                     builder,
                     constructor.clone(),
-                    static_origin,
+                    static_origin_at,
                     specialized_operands_at(
                         &lowered,
                         "a source constructor argument",
@@ -2555,6 +2576,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
             control.continuation = SourceContinuation::ConstructArgument {
                 constructor,
                 static_origin,
+                body_owner: static_origin_at.body_owner,
                 remaining,
                 lowered,
                 env: env.clone(),
@@ -2611,6 +2633,7 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
                 default: layer.default,
                 env: layer.outer_env,
                 static_origin: layer.static_origin,
+                body_owner: layer.body_owner,
                 provenance: layer.provenance,
                 checked_frame_id: layer.checked_frame_id,
                 answer_route,
@@ -2663,6 +2686,7 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
                     default: layer.default,
                     env: layer.outer_env,
                     static_origin: layer.static_origin,
+                    body_owner: layer.body_owner,
                     provenance: layer.provenance,
                     checked_frame_id: layer.checked_frame_id,
                     answer_route,
@@ -2691,12 +2715,13 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
         cases: Vec<crate::RuntimeComputationalMatchCase>,
         default: RuntimeTrap,
         env: Vec<LoweringEnvironmentBinding>,
-        static_origin: StaticOriginId,
+        match_at: SourceParent,
         provenance: RecursorFrameProvenance,
         checked_frame_id: Option<u64>,
         answer_route: SourceComputationalAnswerRoute,
         mut control: SourceControl<'b>,
     ) -> Result<SourceComputationalConstructorStep<'b>, CraneliftBackendError> {
+        let static_origin = match_at.static_origin;
         let next = Box::new(std::mem::replace(
             &mut control.continuation,
             SourceContinuation::Terminal(SourceContinuationTerminal::ReturnValue),
@@ -2773,7 +2798,7 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
             let case_env = env_with_operands([retained], &env);
             control.continuation = *next;
             let body = self.owned_case_body_occurrence(
-                static_origin,
+                match_at,
                 return_index,
                 return_case.body.clone(),
             )?;
@@ -2829,6 +2854,7 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
             default: &default,
             env: &env,
             static_origin,
+            body_owner: match_at.body_owner,
             retained_scrutinee_index: None,
             deferred_constructor_case: None,
             provenance,
@@ -2890,7 +2916,7 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
                     cases.clone(),
                     default.clone(),
                     env.clone(),
-                    static_origin,
+                    match_at,
                     provenance,
                     frame.checked_frame_id,
                     slot_template_id,
@@ -2946,6 +2972,7 @@ eliminated_origin: frame.static_origin,
                 default: default.clone(),
                 outer_env: env.clone(),
                 static_origin,
+                body_owner: match_at.body_owner,
                 provenance,
                 checked_frame_id: frame.checked_frame_id,
                 checked_invocation_id: frame.checked_invocation_id,
@@ -2991,7 +3018,7 @@ eliminated_origin: frame.static_origin,
         };
         control.selected_lineage.push(previous_selected);
         let body = self.owned_case_body_occurrence(
-            static_origin,
+            match_at,
             case_index,
             case.body.clone(),
         )?;
@@ -3014,9 +3041,10 @@ eliminated_origin: frame.static_origin,
         borrowed_lane: crate::BorrowedLaneAdmission,
         default: RuntimeTrap,
         env: Vec<LoweringEnvironmentBinding>,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         control: SourceControl<'b>,
     ) -> Result<SourceMatchStep<'b>, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         // A realized recursive edge has already emitted its CFG jump. It is
         // a protocol marker, not a scrutinee value, so this enclosing Match
         // forwards it without entering the Match occurrence or selecting a
@@ -3103,7 +3131,7 @@ eliminated_origin: frame.static_origin,
                     )?;
                     return Ok(SourceMatchStep::Continue(SourceMachineState::Eval {
                         expr: self.owned_case_body_occurrence(
-                            static_origin,
+                            parent,
                             index,
                             case.body.clone(),
                         )?,
@@ -3168,7 +3196,7 @@ eliminated_origin: static_origin,
                 case_env.extend(env);
                 return Ok(SourceMatchStep::Continue(SourceMachineState::Eval {
                     expr: self.owned_case_body_occurrence(
-                        static_origin,
+                        parent,
                         case_index,
                         case.body.clone(),
                     )?,
@@ -3254,6 +3282,7 @@ eliminated_origin: static_origin,
             default,
             env,
             static_origin,
+            body_owner: parent.body_owner,
             control,
         })))
     }
@@ -3263,14 +3292,17 @@ eliminated_origin: static_origin,
         builder: &mut FunctionBuilder<'_>,
         input: Box<SourceMatchInput<'b>>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let SourceMatchInput { selection, cases, borrowed_lane, default, env, static_origin, control } = *input;
+        let SourceMatchInput {
+            selection, cases, borrowed_lane, default, env, static_origin, body_owner, control,
+        } = *input;
+        let parent = SourceParent { static_origin, body_owner };
         match selection {
             SourceMatchSelection::Nat { nat, structural } => self.lower_source_bounded_nat_match(
-                builder, nat, structural, &cases, &default, static_origin, &env, control,
+                builder, nat, structural, &cases, &default, parent, &env, control,
             ),
             SourceMatchSelection::Bool { value, true_index, false_index } => {
-                let true_body = self.case_body_occurrence(static_origin, true_index, &cases[true_index].body)?;
-                let false_body = self.case_body_occurrence(static_origin, false_index, &cases[false_index].body)?;
+                let true_body = self.case_body_occurrence(parent, true_index, &cases[true_index].body)?;
+                let false_body = self.case_body_occurrence(parent, false_index, &cases[false_index].body)?;
                 self.lower_source_dynamic_bool_match(
                     builder, value, true_body, false_body, static_origin, &env, control,
                 )
@@ -3278,17 +3310,17 @@ eliminated_origin: static_origin,
             SourceMatchSelection::HostResult { success, error, ok, err_constructor, ok_constructor } => {
                 self.lower_source_dynamic_host_result_match(
                     builder, success, *error, *ok, &err_constructor, &ok_constructor,
-                    &cases, default, static_origin, &env, control,
+                    &cases, default, parent, &env, control,
                 )
             }
             SourceMatchSelection::DynamicConstructor(dynamic) => self.lower_source_dynamic_constructor_match(
-                builder, dynamic, &cases, &default, static_origin, &env, control,
+                builder, dynamic, &cases, &default, parent, &env, control,
             ),
             SourceMatchSelection::Carried(word) => self.lower_source_carried_match(
-                builder, word, &cases, borrowed_lane, &default, static_origin, &env, control,
+                builder, word, &cases, borrowed_lane, &default, parent, &env, control,
             ),
             SourceMatchSelection::Borrowed(borrowed) => self.lower_source_borrowed_match(
-                builder, borrowed, &cases, &default, static_origin, &env, control,
+                builder, borrowed, &cases, &default, parent, &env, control,
             ),
         }
     }
@@ -3302,10 +3334,11 @@ eliminated_origin: static_origin,
         scrutinee: SourceBorrowedSelection,
         cases: &[crate::RuntimeMatchCase],
         default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        static_origin_at: SourceParent,
         env: &[LoweringEnvironmentBinding],
         control: SourceControl<'b>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = static_origin_at.static_origin;
         let mut leaves = Vec::new();
         let rejected = builder.create_block();
         match scrutinee {
@@ -3415,7 +3448,7 @@ eliminated_origin: static_origin,
                 selected_lineage: control.selected_lineage.clone(),
                 terminal_outer: control.terminal_outer,
             };
-            self.lower_source_carried_leaf(builder, &mut frame_scope, static_origin,
+            self.lower_source_carried_leaf(builder, &mut frame_scope, static_origin_at,
                 index, cases[index].body.clone(), bindings, env, branch_control)?;
         }
         self.consumed_subcontinuation_frames = frame_scope.finish();
@@ -3455,7 +3488,8 @@ eliminated_origin: static_origin,
                 Ok(SourceMachineState::Value {
                     value: RoutedAnswer::direct(self.lower_expr(
                         builder,
-                        SourceOccurrence { expr: &expr.expr, static_origin: expr.static_origin },
+                        // CAPACITY step 7f (B), class (a): the same occurrence.
+                        expr.borrowed(),
                         &env,
                     )?),
                     control,
@@ -3471,9 +3505,9 @@ eliminated_origin: static_origin,
                 })
             }
             SourceEvalStep::WorkerConstructor(input) => {
-                let SourceWorkerConstructor { static_origin, constructor, args, recognized, env, control } = *input;
+                let SourceWorkerConstructor { parent, constructor, args, recognized, env, control } = *input;
                 let value = self.static_worker_constructor_template(
-                    builder, static_origin, &constructor, &args, &recognized, &env,
+                    builder, parent, &constructor, &args, &recognized, &env,
                 )?;
                 Ok(SourceMachineState::Value {
                     value: RoutedAnswer::direct(LoweringOperand::Specialized(value)),
@@ -3491,22 +3525,24 @@ eliminated_origin: static_origin,
         env: Vec<LoweringEnvironmentBinding>,
         mut control: SourceControl<'b>,
     ) -> Result<SourceEvalStep<'b>, CraneliftBackendError> {
+        let parent = expr.parent();
         let OwnedSourceOccurrence {
             expr,
             static_origin,
+            body_owner: _,
         } = expr;
         // Record this occurrence before dispatch, including delegated forms.
         self.enter_source_occurrence_plan(static_origin)?;
         let state = match expr {
             RuntimeExpr::CheckedBracketFinalizer { body, .. } => SourceMachineState::Eval {
-                expr: self.owned_child_occurrence(static_origin, 0, *body)?,
+                expr: self.owned_child_occurrence(parent, 0, *body)?,
                 env,
                 control,
             },
             RuntimeExpr::CheckedSubcontinuationFrame { frame_id, body } => {
                 self.enter_checked_subcontinuation_frame(builder, frame_id)?;
                 SourceMachineState::Eval {
-                    expr: self.owned_child_occurrence(static_origin, 0, *body)?,
+                    expr: self.owned_child_occurrence(parent, 0, *body)?,
                     env,
                     control,
                 }
@@ -3528,14 +3564,14 @@ eliminated_origin: static_origin,
                         next: Box::new(control.continuation),
                     };
                 SourceMachineState::Eval {
-                    expr: self.owned_child_occurrence(static_origin, 0, *body)?,
+                    expr: self.owned_child_occurrence(parent, 0, *body)?,
                     env,
                     control,
                 }
             }
             RuntimeExpr::CheckedComputationalIHSlots { body, .. } => {
                 SourceMachineState::Eval {
-                    expr: self.owned_child_occurrence(static_origin, 0, *body)?,
+                    expr: self.owned_child_occurrence(parent, 0, *body)?,
                     env,
                     control,
                 }
@@ -3550,7 +3586,7 @@ eliminated_origin: static_origin,
                 // `D8f` — the machine's own child derivation, taken
                 // BEFORE the marker is entered so the same occurrence is
                 // recorded and evaluated.
-                let body = self.owned_child_occurrence(static_origin, 0, *body)?;
+                let body = self.owned_child_occurrence(parent, 0, *body)?;
                 self.enter_checked_computational_ih_invocation(
                     call_template_id,
                     kind,
@@ -3633,12 +3669,12 @@ eliminated_origin: static_origin,
             }
             RuntimeExpr::Let { value, body } => {
                 control.continuation = SourceContinuation::LetBody {
-                    body: self.owned_child_occurrence(static_origin, 1, *body)?,
+                    body: self.owned_child_occurrence(parent, 1, *body)?,
                     env: env.clone(),
                     next: Box::new(control.continuation),
                 };
                 SourceMachineState::Eval {
-                    expr: self.owned_child_occurrence(static_origin, 0, *value)?,
+                    expr: self.owned_child_occurrence(parent, 0, *value)?,
                     env: env.clone(),
                     control,
                 }
@@ -3670,7 +3706,7 @@ eliminated_origin: static_origin,
                     Self::recognized_constructor_worker_fields(&args, &env);
                 if recognized.iter().any(Option::is_some) {
                     return Ok(SourceEvalStep::WorkerConstructor(Box::new(
-                        SourceWorkerConstructor { static_origin, constructor, args, recognized, env, control },
+                        SourceWorkerConstructor { parent, constructor, args, recognized, env, control },
                     )));
                 } else if args.is_empty() {
                     SourceMachineState::Value {
@@ -3678,7 +3714,7 @@ eliminated_origin: static_origin,
                             self.finish_source_constructor(
                                 builder,
                                 constructor,
-                                static_origin,
+                                parent,
                                 vec![],
                             )?,
                         )),
@@ -3693,19 +3729,20 @@ eliminated_origin: static_origin,
                         .into_iter()
                         .enumerate()
                         .map(|(offset, arg)| {
-                            self.owned_child_occurrence(static_origin, 1 + offset, arg)
+                            self.owned_child_occurrence(parent, 1 + offset, arg)
                         })
                         .collect::<Result<Vec<_>, _>>()?;
                     control.continuation = SourceContinuation::ConstructArgument {
                         constructor,
                         static_origin,
+                        body_owner: parent.body_owner,
                         remaining,
                         lowered: Vec::new(),
                         env: env.clone(),
                         next: Box::new(control.continuation),
                     };
                     SourceMachineState::Eval {
-                        expr: self.owned_child_occurrence(static_origin, 0, first)?,
+                        expr: self.owned_child_occurrence(parent, 0, first)?,
                         env,
                         control,
                     }
@@ -3723,10 +3760,11 @@ eliminated_origin: static_origin,
                     default,
                     env: env.clone(),
                     static_origin,
+                    body_owner: parent.body_owner,
                     next: Box::new(control.continuation),
                 };
                 SourceMachineState::Eval {
-                    expr: self.owned_child_occurrence(static_origin, 0, *scrutinee)?,
+                    expr: self.owned_child_occurrence(parent, 0, *scrutinee)?,
                     env,
                     control,
                 }
@@ -3736,7 +3774,7 @@ eliminated_origin: static_origin,
                     .into_iter()
                     .enumerate()
                     .map(|(position, arg)| {
-                        self.owned_child_occurrence(static_origin, 1 + position, arg)
+                        self.owned_child_occurrence(parent, 1 + position, arg)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 // **`RT-CONTSRC-PRODUCER-LOCAL` `D8e` — THE SOLE
@@ -3937,7 +3975,7 @@ eliminated_origin: static_origin,
                         next: Box::new(control.continuation),
                     };
                     SourceMachineState::Eval {
-                        expr: self.owned_child_occurrence(static_origin, 0, *callee)?,
+                        expr: self.owned_child_occurrence(parent, 0, *callee)?,
                         env,
                         control,
                     }
@@ -3955,13 +3993,14 @@ eliminated_origin: static_origin,
                     default,
                     env: env.clone(),
                     static_origin,
+                    body_owner: parent.body_owner,
                     provenance: self.mint_recursor_frame_provenance(),
                     checked_frame_id,
                     answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
                     next: Box::new(control.continuation),
                 };
                 SourceMachineState::Eval {
-                    expr: self.owned_child_occurrence(static_origin, 0, *scrutinee)?,
+                    expr: self.owned_child_occurrence(parent, 0, *scrutinee)?,
                     env,
                     control,
                 }
@@ -3973,7 +4012,8 @@ eliminated_origin: static_origin,
             // have been threaded soundly.
             other => {
                 return Ok(SourceEvalStep::Delegate(Box::new(SourceMatchReentry {
-                    expr: OwnedSourceOccurrence { expr: other, static_origin },
+                    // CAPACITY step 7f (B), class (a): the same occurrence.
+                    expr: OwnedSourceOccurrence { expr: other, static_origin, body_owner: parent.body_owner },
                     env,
                     control,
                 })));
@@ -3990,10 +4030,11 @@ eliminated_origin: static_origin,
         structural: bool,
         cases: &[crate::RuntimeMatchCase],
         _default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         env: &[LoweringEnvironmentBinding],
         suffix_control: SourceControl<'b>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let zero = cases.iter().enumerate().find(|(_, case)| {
             case.constructor == self.process_symbols.nat_zero && case.binders == 0
         });
@@ -4006,8 +4047,8 @@ eliminated_origin: static_origin,
                 "structural Nat source match requires exact Zero and Suc predecessor arms",
             ));
         };
-        let zero_body = self.case_body_occurrence(static_origin, zero_index, &zero.body)?;
-        let suc_body = self.case_body_occurrence(static_origin, suc_index, &suc.body)?;
+        let zero_body = self.case_body_occurrence(parent, zero_index, &zero.body)?;
+        let suc_body = self.case_body_occurrence(parent, suc_index, &suc.body)?;
 
         let (source_prefix_template, terminal) =
             Self::split_source_prefix(suffix_control.continuation)?;
@@ -4321,10 +4362,11 @@ eliminated_origin: static_origin,
         ok_constructor: &str,
         cases: &[crate::RuntimeMatchCase],
         default: RuntimeTrap,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         env: &[LoweringEnvironmentBinding],
         suffix_control: SourceControl<'b>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let (source_prefix_template, terminal) =
             Self::split_source_prefix(suffix_control.continuation)?;
         let mut local_completion = None;
@@ -4389,7 +4431,7 @@ eliminated_origin: static_origin,
             {
                 let arm_env = env_with([payload], env);
                 let body =
-                    self.owned_case_body_occurrence(static_origin, index, case.body.clone())?;
+                    self.owned_case_body_occurrence(parent, index, case.body.clone())?;
                 self.lower_forked_branch(builder, &mut frame_scope, body, arm_env, branch_control)?
             } else {
                 // ⚠ THE ONE SYNTHESIZED TERM in the whole lowering: no source
@@ -4405,6 +4447,7 @@ eliminated_origin: static_origin,
                     OwnedSourceOccurrence {
                         expr: RuntimeExpr::Trap(default.clone()),
                         static_origin,
+                        body_owner: parent.body_owner,
                     },
                     env.to_vec(),
                     branch_control,
@@ -4463,11 +4506,12 @@ eliminated_origin: static_origin,
     fn source_carried_descriptors(
         &self,
         cases: &[crate::RuntimeMatchCase],
-        static_origin: StaticOriginId,
+        static_origin_at: SourceParent,
     ) -> Result<Vec<SourceCarriedCase>, CraneliftBackendError> {
+        let static_origin = static_origin_at.static_origin;
         let mut descriptors = Vec::with_capacity(cases.len());
         for (index, case) in cases.iter().enumerate() {
-            let emitted = self.source_carried_case_is_emitted(static_origin, index)?;
+            let emitted = self.source_carried_case_is_emitted(static_origin_at, index)?;
             let identity = self
                 .static_transition_plan
                 .case_constructor_identity(static_origin, index)?
@@ -4494,12 +4538,13 @@ eliminated_origin: static_origin,
     /// answer, so it fails closed rather than being read as `Reachable`.
     fn source_carried_case_is_emitted(
         &self,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         index: usize,
     ) -> Result<bool, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let status = self
             .static_transition_plan
-            .case_emission_status(self.body_raw_owner, static_origin, index)?
+            .case_emission_status(Some(parent.body_owner), static_origin, index)?
             .ok_or_else(|| {
                 unsupported(LoweringCause::PlannerInvariant,
                     "Match",
@@ -4527,14 +4572,14 @@ eliminated_origin: static_origin,
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         frame_scope: &mut CheckedFrameBranchScope,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         index: usize,
         body: RuntimeExpr,
         bindings: Vec<LoweringOperand>,
         env: &[LoweringEnvironmentBinding],
         branch_control: SourceControl<'b>,
     ) -> Result<(), CraneliftBackendError> {
-        let case_body = self.owned_case_body_occurrence(static_origin, index, body)?;
+        let case_body = self.owned_case_body_occurrence(parent, index, body)?;
         let lowered = self.lower_forked_branch(
             builder,
             frame_scope,
@@ -4587,10 +4632,11 @@ eliminated_origin: static_origin,
         cases: &[crate::RuntimeMatchCase],
         borrowed_lane: crate::BorrowedLaneAdmission,
         default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        static_origin_at: SourceParent,
         env: &[LoweringEnvironmentBinding],
         suffix_control: SourceControl<'b>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = static_origin_at.static_origin;
         let SourceCarriedMatchSetup {
             carried_leaves,
             borrowed_leaves,
@@ -4603,7 +4649,7 @@ eliminated_origin: static_origin,
             scrutinee,
             cases,
             borrowed_lane,
-            static_origin,
+            static_origin_at,
             suffix_control.continuation,
             &suffix_control.selected,
             &suffix_control.selected_lineage,
@@ -4637,7 +4683,7 @@ eliminated_origin: static_origin,
             self.lower_source_carried_leaf(
                 builder,
                 &mut frame_scope,
-                static_origin,
+                static_origin_at,
                 index,
                 cases[index].body.clone(),
                 bindings,
@@ -4668,7 +4714,7 @@ eliminated_origin: static_origin,
             self.lower_source_carried_leaf(
                 builder,
                 &mut frame_scope,
-                static_origin,
+                static_origin_at,
                 index,
                 cases[index].body.clone(),
                 bindings,
@@ -4694,9 +4740,12 @@ eliminated_origin: static_origin,
         let lowered = self.lower_forked_branch(
             builder,
             &mut frame_scope,
+            // CAPACITY step 7f (B), class (a): the synthesized default stands
+            // at the match occurrence's own origin and carries its stamp.
             OwnedSourceOccurrence {
                 expr: RuntimeExpr::Trap(default.clone()),
                 static_origin,
+                body_owner: static_origin_at.body_owner,
             },
             env.to_vec(),
             default_control,
@@ -4752,19 +4801,20 @@ eliminated_origin: static_origin,
         scrutinee: CarriedBoundaryWord,
         cases: &[crate::RuntimeMatchCase],
         borrowed_lane: crate::BorrowedLaneAdmission,
-        static_origin: StaticOriginId,
+        static_origin_at: SourceParent,
         continuation: SourceContinuation<'b>,
         selected: &'b SourceSelectedContinuation<'b>,
         selected_lineage: &'b [SourceSelectedContinuation<'b>],
         terminal_outer: ContinuationCursorId,
     ) -> Result<SourceCarriedMatchSetup<'b>, CraneliftBackendError> {
+        let static_origin = static_origin_at.static_origin;
         // ── PHASE 0 — PREVALIDATE, BEFORE A SINGLE BLOCK EXISTS ──
         //
         // A malformed table must fail as an `Err`, not as half an emitted
         // graph. Every planner and schema question is answered here, including
         // the carrier arena's pointer type, so nothing below the first
         // `create_block` asks one.
-        let descriptors = self.source_carried_descriptors(cases, static_origin)?;
+        let descriptors = self.source_carried_descriptors(cases, static_origin_at)?;
         let pointer_type = builder.func.dfg.value_type(self.carrier_arena()?);
         let emitted: Vec<usize> = descriptors
             .iter()
@@ -5189,7 +5239,7 @@ eliminated_origin: static_origin,
         dynamic: DynamicConstructorV1,
         cases: &[crate::RuntimeMatchCase],
         default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        static_origin_at: SourceParent,
         env: &[LoweringEnvironmentBinding],
         suffix_control: SourceControl<'b>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
@@ -5205,7 +5255,7 @@ eliminated_origin: static_origin,
                 dynamic,
                 cases,
                 default,
-                static_origin,
+                static_origin_at,
                 env,
                 suffix_control,
             );
@@ -5215,7 +5265,7 @@ eliminated_origin: static_origin,
             dynamic,
             cases,
             default,
-            static_origin,
+            static_origin_at,
             env,
             suffix_control,
         )
@@ -5227,7 +5277,7 @@ eliminated_origin: static_origin,
         dynamic: DynamicConstructorV1,
         cases: &[crate::RuntimeMatchCase],
         default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         env: &[LoweringEnvironmentBinding],
         suffix_control: SourceControl<'b>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
@@ -5285,7 +5335,7 @@ eliminated_origin: static_origin,
             let lowered = self.lower_forked_branch(
                 builder,
                 &mut frame_scope,
-                self.owned_case_body_occurrence(static_origin, case_index, case.body.clone())?,
+                self.owned_case_body_occurrence(parent, case_index, case.body.clone())?,
                 materialize_dynamic_constructor_env(&alternative, env),
                 control,
             )?;
@@ -5319,10 +5369,11 @@ eliminated_origin: static_origin,
         dynamic: DynamicConstructorV1,
         cases: &[crate::RuntimeMatchCase],
         default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         env: &[LoweringEnvironmentBinding],
         suffix_control: SourceControl<'b>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let active = suffix_control
             .selected
             .as_active(&suffix_control.selected_lineage);
@@ -5398,7 +5449,7 @@ eliminated_origin: static_origin,
             let lowered = self.lower_forked_branch(
                 builder,
                 &mut frame_scope,
-                self.owned_case_body_occurrence(static_origin, case_index, case.body.clone())?,
+                self.owned_case_body_occurrence(parent, case_index, case.body.clone())?,
                 materialize_dynamic_constructor_env(&alternative, env),
                 control,
             )?;
@@ -6417,22 +6468,26 @@ impl<'a> Lowering<'a> {
     /// was dropped was dropped.
     fn owned_child_occurrence(
         &self,
-        parent: StaticOriginId,
+        parent: SourceParent,
         position: usize,
         child: RuntimeExpr,
     ) -> Result<OwnedSourceOccurrence, CraneliftBackendError> {
+        // CAPACITY step 7f (B2): inherited stamp, cross-owner child refused.
         Ok(OwnedSourceOccurrence {
             expr: child,
-            static_origin: self
-                .static_transition_plan
-                .child_static_origin(parent, position)?,
+            static_origin: self.static_transition_plan.inherited_child_static_origin(
+                parent.static_origin,
+                parent.body_owner,
+                position,
+            )?,
+            body_owner: parent.body_owner,
         })
     }
 
     /// The owned form of `case_body_occurrence`, for the source machine.
     fn owned_case_body_occurrence(
         &self,
-        parent: StaticOriginId,
+        parent: SourceParent,
         index: usize,
         body: RuntimeExpr,
     ) -> Result<OwnedSourceOccurrence, CraneliftBackendError> {
@@ -6589,6 +6644,7 @@ impl<'a> Lowering<'a> {
             SourceContinuation::ConstructArgument {
                 constructor,
                 static_origin,
+                body_owner,
                 remaining: arguments,
                 lowered,
                 env,
@@ -6596,6 +6652,7 @@ impl<'a> Lowering<'a> {
             } => SourceContinuation::ConstructArgument {
                 constructor,
                 static_origin,
+                body_owner,
                 remaining: arguments,
                 lowered,
                 env,
@@ -6611,6 +6668,7 @@ impl<'a> Lowering<'a> {
                 default,
                 env,
                 static_origin,
+                body_owner,
                 next,
             } => SourceContinuation::MatchScrutinee {
                 cases,
@@ -6618,6 +6676,7 @@ impl<'a> Lowering<'a> {
                 default,
                 env,
                 static_origin,
+                body_owner,
                 next: Box::new(Self::replace_source_terminal_with_unwind(
                     *next,
                     stack,
@@ -6629,6 +6688,7 @@ impl<'a> Lowering<'a> {
                 default,
                 env,
                 static_origin,
+                body_owner,
                 provenance,
                 checked_frame_id,
                 answer_route,
@@ -6638,6 +6698,7 @@ impl<'a> Lowering<'a> {
                 default,
                 env,
                 static_origin,
+                body_owner,
                 provenance,
                 checked_frame_id,
                 answer_route,
@@ -6910,6 +6971,7 @@ impl<'a> Lowering<'a> {
             SourceContinuation::ConstructArgument {
                 constructor,
                 static_origin,
+                body_owner,
                 remaining,
                 lowered,
                 env,
@@ -6920,6 +6982,7 @@ impl<'a> Lowering<'a> {
                     SourcePrefixTemplate::ConstructArgument {
                         constructor,
                         static_origin,
+                        body_owner,
                         remaining,
                         lowered,
                         env,
@@ -6934,6 +6997,7 @@ impl<'a> Lowering<'a> {
                 default,
                 env,
                 static_origin,
+                body_owner,
                 next,
             } => {
                 let (next, terminal) = Self::split_source_prefix(*next)?;
@@ -6944,6 +7008,7 @@ impl<'a> Lowering<'a> {
                         default,
                         env,
                         static_origin,
+                        body_owner,
                         next: Box::new(next),
                     },
                     terminal,
@@ -6954,6 +7019,7 @@ impl<'a> Lowering<'a> {
                 default,
                 env,
                 static_origin,
+                body_owner,
                 provenance,
                 checked_frame_id,
                 answer_route,
@@ -6966,6 +7032,7 @@ impl<'a> Lowering<'a> {
                         default,
                         env,
                         static_origin,
+                        body_owner,
                         provenance,
                         checked_frame_id,
                         answer_route,
@@ -7084,6 +7151,7 @@ impl<'a> Lowering<'a> {
             SourcePrefixTemplate::ConstructArgument {
                 constructor,
                 static_origin,
+                body_owner,
                 remaining,
                 lowered,
                 env,
@@ -7091,6 +7159,7 @@ impl<'a> Lowering<'a> {
             } => SourceContinuation::ConstructArgument {
                 constructor: constructor.clone(),
                 static_origin: *static_origin,
+                body_owner: *body_owner,
                 remaining: remaining.clone(),
                 lowered: lowered.clone(),
                 env: env.clone(),
@@ -7102,6 +7171,7 @@ impl<'a> Lowering<'a> {
                 default,
                 env,
                 static_origin,
+                body_owner,
                 next,
             } => SourceContinuation::MatchScrutinee {
                 cases: cases.clone(),
@@ -7112,6 +7182,7 @@ impl<'a> Lowering<'a> {
                 // clone that copied the terms and dropped this field would
                 // silently reintroduce the vacancy this unit closes.
                 static_origin: *static_origin,
+                body_owner: *body_owner,
                 next: Box::new(Self::instantiate_source_prefix_template(next, edge)?),
             },
             SourcePrefixTemplate::ComputationalMatchScrutinee {
@@ -7119,6 +7190,7 @@ impl<'a> Lowering<'a> {
                 default,
                 env,
                 static_origin,
+                body_owner,
                 provenance,
                 checked_frame_id,
                 answer_route,
@@ -7128,6 +7200,7 @@ impl<'a> Lowering<'a> {
                 default: default.clone(),
                 env: env.clone(),
                 static_origin: *static_origin,
+                body_owner: *body_owner,
                 provenance: *provenance,
                 checked_frame_id: *checked_frame_id,
                 answer_route: *answer_route,
@@ -7227,9 +7300,10 @@ impl<'a> Lowering<'a> {
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         constructor: RuntimeSymbol,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         lowered_args: Vec<Lowered>,
     ) -> Result<Lowered, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         if lowered_args
             .iter()
             .any(|arg| matches!(arg, Lowered::RecursiveBackedge))
@@ -7266,7 +7340,7 @@ impl<'a> Lowering<'a> {
             ),
             // `D7` -- the allocation lane is the second fact resolved
             // at the producer and carried with the template.
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(self.body_raw_owner,
+            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(Some(parent.body_owner),
                 static_origin,
                 PlannedAggregateShape::Constructor,
             )?),
@@ -7296,7 +7370,8 @@ mod tests {
     use super::*;
     use crate::cranelift_backend::UnsupportedLowering;
     use crate::cranelift_backend::lowering::core::tests::{
-        host_result_closure_match, inert_test_static_origin, px8j_layered_recursive_result,
+        host_result_closure_match, inert_test_body_owner, inert_test_static_origin,
+        px8j_layered_recursive_result,
     };
     use crate::cranelift_backend::lowering::core::tests::control::{
         oriented_dynamic_sibling_fixture, px8j_aggregate_result, px8j_capture_source_trace,
@@ -7320,6 +7395,7 @@ mod tests {
         let next = SourceContinuation::ConstructArgument {
             constructor: symbol.to_owned(),
             static_origin: origin,
+            body_owner: inert_test_body_owner(),
             remaining: vec![],
             lowered: vec![LoweringOperand::Specialized(Lowered::RecursiveBackedge)],
             env: vec![],
@@ -7450,7 +7526,7 @@ mod tests {
                 terminal_active_prefix: Vec::new(),
             });
             let root = OwnedSourceOccurrence::cloned(SourceOccurrence {
-                expr: &fixture, static_origin: root,
+                expr: &fixture, static_origin: root, body_owner: compiler.test_body_owner(root),
             });
             let answer = compiler.lower_source_machine_with_continuation(
                 builder, root,
@@ -7616,6 +7692,7 @@ mod tests {
             },
             outer_env: Vec::new(),
             static_origin: inert_test_static_origin(),
+            body_owner: inert_test_body_owner(),
             provenance: RecursorFrameProvenance(18),
             role,
             checked_frame_id: None,

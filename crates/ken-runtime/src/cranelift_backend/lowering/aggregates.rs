@@ -1546,7 +1546,8 @@ impl<'a> Lowering<'a> {
                 }
                 let expected = self
                     .static_transition_plan
-                    .source_aggregate_occurrence_in_body(self.body_raw_owner, child_origin, child_shape)?;
+                    .source_aggregate_occurrence_in_body(
+                        /* CAPACITY B OPEN (stop to Architect): no occurrence in scope */ None, child_origin, child_shape)?;
                 // ⭐ The child must carry the occurrence the planner planned AT
                 // THAT POSITION -- not merely some record of the same shape, and
                 // not the same producer's record reached from elsewhere in the
@@ -2368,7 +2369,8 @@ impl<'a> Lowering<'a> {
                 // producer, which for those is the rig that built them.
                 None => self
                     .static_transition_plan
-                    .source_aggregate_occurrence_in_body(self.body_raw_owner, origin, shape)?,
+                    .source_aggregate_occurrence_in_body(
+                        /* CAPACITY B OPEN (stop to Architect): no occurrence in scope */ None, origin, shape)?,
             };
             Ok((occurrence, class))
         }
@@ -7192,8 +7194,6 @@ pub(in crate::cranelift_backend) struct PendingTransferHelper {
     pub(in crate::cranelift_backend) seat: StaticOriginId,
     pub(in crate::cranelift_backend) owner: ContinuationEmissionOwner,
     pub(in crate::cranelift_backend) unit: DefiningUnit,
-    /// CAPACITY step 7, item 3: the requesting body's raw owner.
-    pub(in crate::cranelift_backend) body_raw_owner: SourceBodyOwner,
     pub(in crate::cranelift_backend) signature: cranelift_codegen::ir::Signature,
     pub(in crate::cranelift_backend) placeholder: u32,
     name: cranelift_codegen::ir::UserExternalNameRef,
@@ -7539,8 +7539,7 @@ impl<'a> Lowering<'a> {
                 return Ok(None);
             };
             // The helper is keyed on, and emitted under, this body's own owner.
-            let (Some(owner), Some(unit), Some(body_raw_owner)) =
-                (self.defining_emission_owner, self.defining_unit, self.body_raw_owner) else {
+            let (Some(owner), Some(unit)) = (self.defining_emission_owner, self.defining_unit) else {
                 return Ok(None);
             };
             let mut signature_key = String::new();
@@ -7601,7 +7600,6 @@ impl<'a> Lowering<'a> {
                         seat: origin,
                         owner,
                         unit,
-                        body_raw_owner,
                         signature,
                         placeholder,
                         name,
@@ -7798,8 +7796,7 @@ impl<'a> Lowering<'a> {
                 decline(self, builder, "services");
                 return Ok(None);
             };
-            let (Some(owner), Some(unit), Some(body_raw_owner)) =
-                (self.defining_emission_owner, self.defining_unit, self.body_raw_owner) else {
+            let (Some(owner), Some(unit)) = (self.defining_emission_owner, self.defining_unit) else {
                 decline(self, builder, "owner/unit");
                 return Ok(None);
             };
@@ -7851,7 +7848,6 @@ impl<'a> Lowering<'a> {
                         seat: disposition.parent,
                         owner,
                         unit,
-                        body_raw_owner,
                         signature,
                         placeholder,
                         name,

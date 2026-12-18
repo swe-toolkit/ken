@@ -7379,6 +7379,29 @@ impl StaticTransitionPlan<'_> {
             .ok_or_else(|| planner_error("a lowered body has no function owner"))
     }
 
+    /// CAPACITY step 7f, B2 (Architect `evt_3vt29wag8pf85`): the origin of
+    /// positional child `position` of `parent`, an occurrence stamped
+    /// `parent_owner`, refused when the planner places the child in another
+    /// source body. The child inherits the parent's stamp, so a cross-owner
+    /// child fails closed here instead of carrying a foreign stamp. A closure
+    /// body is such a child; its seats name it by
+    /// [`Self::child_static_origin`] and never derive it as an occurrence.
+    pub(in crate::cranelift_backend) fn inherited_child_static_origin(
+        &self,
+        parent: StaticOriginId,
+        parent_owner: SourceBodyOwner,
+        position: usize,
+    ) -> Result<StaticOriginId, CraneliftBackendError> {
+        let child_origin = self.child_static_origin(parent, position)?;
+        let child_owner = self.source_body_owner(child_origin)?;
+        if child_owner != parent_owner {
+            return Err(planner_error(
+                "a positional child occurrence crosses a source-body owner",
+            ));
+        }
+        Ok(child_origin)
+    }
+
     /// CAPACITY step 7, item 3: the emission-plane cross-check of
     /// [`Self::source_body_owner`]. The two planes are independent: the semantic
     /// owner of the body root, against a generated context's `raw_owner`, a

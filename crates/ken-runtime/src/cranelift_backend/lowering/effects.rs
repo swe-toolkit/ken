@@ -570,13 +570,14 @@ impl<'a> Lowering<'a> {
     fn claim_host_effect_seat(
         &mut self,
         group: Option<EffectSeatGroupId>,
-        effect_origin: StaticOriginId,
+        effect_origin_at: SourceParent,
         slot: EffectSeatSlot,
         operand: &LoweringOperand,
     ) -> Result<SeatClaimOutcome, CraneliftBackendError> {
+        let effect_origin = effect_origin_at.static_origin;
         let record = self
             .static_transition_plan
-            .host_effect_seat(self.body_raw_owner, effect_origin, slot)?;
+            .host_effect_seat(Some(effect_origin_at.body_owner), effect_origin, slot)?;
         let observed = operand.effect_seat_phase();
         #[cfg(test)]
         let observed = match effect_seat_visit_mutation() {
@@ -4374,9 +4375,10 @@ impl<'a> Lowering<'a> {
         operation: ken_host::HostOpV1,
         capability: Option<&crate::RuntimeCapabilityUse>,
         args: &[RuntimeExpr],
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         // Recut §7 total match (AC-2) over the response classify verdict. No
         // catch-all: adding a ResponseDisposition variant reddens the build here.
         use crate::cranelift_backend::planning::{ResponseDisposition, StaticResponseSite};
@@ -4488,7 +4490,7 @@ impl<'a> Lowering<'a> {
             .enumerate()
             .map(|(position, argument)| {
                 let argument =
-                    self.child_occurrence(static_origin, argument_base + position, argument)?;
+                    self.child_occurrence(parent, argument_base + position, argument)?;
                 self.lower_expr(builder, argument, env)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -4501,7 +4503,7 @@ impl<'a> Lowering<'a> {
         let capability_operand = match capability {
             Some(capability) => {
                 // Present ⇒ the capability value is child 0 of this occurrence.
-                let value = self.child_occurrence(static_origin, 0, &capability.value)?;
+                let value = self.child_occurrence(parent, 0, &capability.value)?;
                 Some(self.lower_expr(builder, value, env)?)
             }
             None => None,
@@ -4544,7 +4546,7 @@ impl<'a> Lowering<'a> {
             if omitted == Some(slot) {
                 return Ok(());
             }
-            match lowering.claim_host_effect_seat(group, static_origin, slot, operand)? {
+            match lowering.claim_host_effect_seat(group, parent, slot, operand)? {
                 SeatClaimOutcome::Claimed(record) => {
                     claimed.insert(slot, record);
                 }

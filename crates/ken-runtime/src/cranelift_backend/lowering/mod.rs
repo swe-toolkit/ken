@@ -446,8 +446,8 @@ use super::planning::{DefiningUnit, EffectiveInstance, PhysicalOwner, SourceBody
 /// support only).
 ///
 /// Every source occurrence that arrives at the head of `lower_expr` or
-/// `lower_computational_producer_expr` is compared with the installed
-/// `body_raw_owner`. Each distinct installed-to-source edge where the two
+/// `lower_computational_producer_expr` is compared with its own owner stamp
+/// (CAPACITY step 7f, B: the stamp replaced the installed `body_raw_owner`). Each distinct installed-to-source edge where the two
 /// differ is recorded once, with its first origin, the head it arrived at,
 /// and, when that origin was resolved as a retained root, the call site that
 /// resolved it. A mismatch whose first origin is not a resolved root arrived
@@ -1114,10 +1114,59 @@ pub(super) fn verify_cranelift_function_for_artifact_tests(
 /// - it still **never** alters a branch or reaches emitted code by comparison,
 ///   ordering, or arithmetic — the binding lookup is an exact equality on a
 ///   planner-issued identity, not a decision computed from an origin's value.
+///
+/// CAPACITY step 7f (B, Architect `evt_1tdcf6mqp0cw1`, D0 adjudication
+/// `evt_3vt29wag8pf85`): the occurrence also carries the source body owner it
+/// is lowered under. Only `retained_body_occurrence` writes one, as its own
+/// origin's owner; a positional derivation inherits its parent's, and refuses
+/// a child the planner places in another owner. There is no ambient owner.
 #[derive(Clone, Copy)]
 struct SourceOccurrence<'a> {
     expr: &'a RuntimeExpr,
     static_origin: StaticOriginId,
+    body_owner: SourceBodyOwner,
+}
+
+/// The two fields of an occurrence a positional derivation reads from its
+/// parent: the parent's origin and the owner stamp the child inherits.
+#[derive(Clone, Copy)]
+struct SourceParent {
+    static_origin: StaticOriginId,
+    body_owner: SourceBodyOwner,
+}
+
+impl SourceOccurrence<'_> {
+    fn parent(&self) -> SourceParent {
+        SourceParent { static_origin: self.static_origin, body_owner: self.body_owner }
+    }
+}
+
+impl ComputationalEliminatorFrame<'_> {
+    /// The eliminated match occurrence, as the parent of its case bodies.
+    fn parent(&self) -> SourceParent {
+        SourceParent { static_origin: self.static_origin, body_owner: self.body_owner }
+    }
+}
+
+impl OrdinaryEliminatorFrame<'_> {
+    /// The eliminated match occurrence, as the parent of its case bodies.
+    fn parent(&self) -> SourceParent {
+        SourceParent { static_origin: self.static_origin, body_owner: self.body_owner }
+    }
+}
+
+impl DeferredConstructorCaseEnvironment<'_> {
+    /// The `Construct` occurrence, as the parent of its trailing fields.
+    fn construct_parent(&self) -> SourceParent {
+        SourceParent { static_origin: self.construct_origin, body_owner: self.construct_body_owner }
+    }
+}
+
+impl PendingLetContinuationFrame<'_> {
+    /// The call occurrence, as the parent of its argument children.
+    fn parent(&self) -> SourceParent {
+        SourceParent { static_origin: self.call_origin, body_owner: self.call_body_owner }
+    }
 }
 
 /// An owned source occurrence, for the points where the lowering **clones** a
@@ -1138,15 +1187,30 @@ struct SourceOccurrence<'a> {
 struct OwnedSourceOccurrence {
     expr: RuntimeExpr,
     static_origin: StaticOriginId,
+    body_owner: SourceBodyOwner,
 }
 
 impl OwnedSourceOccurrence {
-    /// Clones a borrowed occurrence into an owned one, carrying the origin in
-    /// the same constructor as the clone.
+    /// Clones a borrowed occurrence into an owned one, carrying the origin and
+    /// the owner stamp in the same constructor as the clone.
     fn cloned(occurrence: SourceOccurrence<'_>) -> Self {
         Self {
             expr: occurrence.expr.clone(),
             static_origin: occurrence.static_origin,
+            body_owner: occurrence.body_owner,
+        }
+    }
+
+    fn parent(&self) -> SourceParent {
+        SourceParent { static_origin: self.static_origin, body_owner: self.body_owner }
+    }
+
+    /// The borrowed view of this occurrence, stamp included.
+    fn borrowed(&self) -> SourceOccurrence<'_> {
+        SourceOccurrence {
+            expr: &self.expr,
+            static_origin: self.static_origin,
+            body_owner: self.body_owner,
         }
     }
 }
@@ -3807,14 +3871,6 @@ struct Lowering<'a> {
     /// Physical owner of the Function currently emitted. Unlike the ambient
     /// record authority above, it survives nested effect/consumer rebindings.
     emitting_function_owner: Option<PhysicalOwner>,
-    /// CAPACITY step 7, item 3: the raw source function whose body the
-    /// Function now emitted lowers, from the semantic plane
-    /// (`StaticTransitionPlan::source_body_owner`). Body provenance, never
-    /// instance identity. Installed with physical placement by
-    /// `AmbientBodyAuthority::bind_body`, and by `EffectAuthority::bind` for a
-    /// marked S effect (step 7b); source-iterated raw-owner plan records are
-    /// keyed by this role and refuse on mismatch.
-    body_raw_owner: Option<SourceBodyOwner>,
     /// **`RT-DECL-CLOSURE-PORT` `D7`** — the exact declared function whose body
     /// is being emitted, which scopes this body's allocation EVENTS.
     ///
@@ -4119,6 +4175,8 @@ struct ComputationalRecursorFramePayload {
     /// later resumption can still derive a case body's origin positionally
     ///.
     static_origin: StaticOriginId,
+    /// CAPACITY step 7f (B): the frame's owner stamp, carried with its origin.
+    body_owner: SourceBodyOwner,
     provenance: RecursorFrameProvenance,
     checked_frame_id: Option<u64>,
     checked_invocation_id: Option<u64>,
@@ -10853,6 +10911,9 @@ struct ComputationalEliminatorFrame<'a> {
     /// The origin of the computational-match occurrence these cases belong to.
     /// Case *i*'s body is `child(static_origin, 1 + i)`.
     static_origin: StaticOriginId,
+    /// CAPACITY step 7f (B): the owner stamp of the occurrence this frame
+    /// derives its children from; they inherit it.
+    body_owner: SourceBodyOwner,
     retained_scrutinee_index: Option<usize>,
     deferred_constructor_case: Option<&'a DeferredConstructorCaseEnvironment<'a>>,
     provenance: RecursorFrameProvenance,
@@ -10925,6 +10986,9 @@ struct OrdinaryEliminatorFrame<'a> {
     /// body is `child(static_origin, 1 + i)`; see `SourceContinuation::
     /// MatchScrutinee` for why one parent origin beats a per-case vector.
     static_origin: StaticOriginId,
+    /// CAPACITY step 7f (B): the owner stamp of the occurrence this frame
+    /// derives its children from; they inherit it.
+    body_owner: SourceBodyOwner,
     retained_scrutinee_index: Option<usize>,
     deferred_constructor_case: Option<&'a DeferredConstructorCaseEnvironment<'a>>,
 }
@@ -10978,6 +11042,9 @@ struct PendingLetContinuationFrame<'a> {
     /// The origin of the `Call` occurrence `args` belong to; argument *i* is
     /// `child(call_origin, 1 + i)`.
     call_origin: StaticOriginId,
+    /// CAPACITY step 7f (B): the owner stamp of the occurrence this frame
+    /// derives its children from; they inherit it.
+    call_body_owner: SourceBodyOwner,
     env: &'a [LoweringEnvironmentBinding],
     recursive_unit_body: Option<RecursiveUnitBodySelection>,
 }
@@ -11001,6 +11068,9 @@ struct ComputationalRecursorLayer {
     /// carried with the clone so a resumed selection can still derive a case
     /// body's origin positionally.
     static_origin: StaticOriginId,
+    /// CAPACITY step 7f (B): the owner stamp of the frame this layer was
+    /// captured from; its case bodies inherit it.
+    body_owner: SourceBodyOwner,
     provenance: RecursorFrameProvenance,
     role: RecursorLayerRole,
     checked_frame_id: Option<u64>,
@@ -12000,6 +12070,7 @@ fn installed_oriented_eliminator_frames(
                 default: &layer.default,
                 env: &layer.outer_env,
                 static_origin: layer.static_origin,
+                body_owner: layer.body_owner,
                 retained_scrutinee_index: None,
                 deferred_constructor_case: None,
                 provenance: layer.provenance,
@@ -13168,6 +13239,8 @@ enum SourcePrefixTemplate {
     ConstructArgument {
         constructor: RuntimeSymbol,
         static_origin: StaticOriginId,
+        /// CAPACITY step 7f (B): the occurrence's owner stamp.
+        body_owner: SourceBodyOwner,
         remaining: Vec<OwnedSourceOccurrence>,
         lowered: Vec<LoweringOperand>,
         env: Vec<LoweringEnvironmentBinding>,
@@ -13179,6 +13252,8 @@ enum SourcePrefixTemplate {
         default: RuntimeTrap,
         env: Vec<LoweringEnvironmentBinding>,
         static_origin: StaticOriginId,
+        /// CAPACITY step 7f (B): the occurrence's owner stamp.
+        body_owner: SourceBodyOwner,
         next: Box<SourcePrefixTemplate>,
     },
     ComputationalMatchScrutinee {
@@ -13186,6 +13261,8 @@ enum SourcePrefixTemplate {
         default: RuntimeTrap,
         env: Vec<LoweringEnvironmentBinding>,
         static_origin: StaticOriginId,
+        /// CAPACITY step 7f (B): the occurrence's owner stamp.
+        body_owner: SourceBodyOwner,
         provenance: RecursorFrameProvenance,
         checked_frame_id: Option<u64>,
         answer_route: SourceComputationalAnswerRoute,
@@ -13299,12 +13376,16 @@ enum DynamicConstructorContinuation<'a> {
         default: &'a RuntimeTrap,
         env: &'a [LoweringEnvironmentBinding],
         static_origin: StaticOriginId,
+        /// CAPACITY step 7f (B): the match occurrence's owner stamp.
+        body_owner: SourceBodyOwner,
     },
     Producer {
         cases: &'a [crate::RuntimeMatchCase],
         default: &'a RuntimeTrap,
         env: &'a [LoweringEnvironmentBinding],
         static_origin: StaticOriginId,
+        /// CAPACITY step 7f (B): the match occurrence's owner stamp.
+        body_owner: SourceBodyOwner,
         eliminators: &'a [EliminatorFrame<'a>],
     },
 }
@@ -13340,6 +13421,9 @@ struct DeferredConstructorCaseEnvironment<'a> {
     /// of that constructor is its child *i*, so `trailing_fields[j]` is
     /// `child(construct_origin, selected_field + 1 + j)`.
     construct_origin: StaticOriginId,
+    /// CAPACITY step 7f (B): the `Construct` occurrence's owner stamp; its
+    /// trailing fields inherit it.
+    construct_body_owner: SourceBodyOwner,
     producer_env: &'a [LoweringEnvironmentBinding],
     outer_eliminator: EliminatorFrame<'a>,
     splice_caller: Option<&'a ActiveContinuationFrame<'a>>,
@@ -14692,7 +14776,7 @@ impl<'a> Lowering<'a> {
         cases: Vec<crate::RuntimeComputationalMatchCase>,
         default: RuntimeTrap,
         outer_env: Vec<LoweringEnvironmentBinding>,
-        static_origin: StaticOriginId,
+        frame_at: SourceParent,
         provenance: RecursorFrameProvenance,
         checked_frame_id: Option<u64>,
         computational_ih_slot_template_id: Option<u64>,
@@ -14708,6 +14792,7 @@ impl<'a> Lowering<'a> {
         )>,
         recursive_unit_body: Option<RecursiveUnitBodySelection>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = frame_at.static_origin;
         // The checked transport can describe this slot today; native
         // execution of it is held behind the borrowed-selector prerequisite.
         // Never treat it as an ordinary same-frame slot in the meantime.
@@ -14774,6 +14859,7 @@ impl<'a> Lowering<'a> {
             default,
             outer_env,
             static_origin,
+            body_owner: frame_at.body_owner,
             provenance,
             role,
             checked_frame_id: exact_frame_id,
@@ -14882,6 +14968,7 @@ impl<'a> Lowering<'a> {
                                 default: scope.frame.default.clone(),
                                 outer_env: scope.frame.outer_env.clone(),
                                 static_origin: scope.frame.static_origin,
+                                body_owner: scope.frame.body_owner,
                                 provenance: scope.frame.provenance,
                                 checked_frame_id: scope.frame.checked_frame_id,
                                 checked_invocation_id: scope.frame.checked_invocation_id,

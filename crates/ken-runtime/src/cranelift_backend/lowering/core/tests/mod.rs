@@ -140,6 +140,16 @@ pub(in crate::cranelift_backend::lowering) fn inert_test_static_origin() -> Stat
     planned_root_occurrence(&RuntimeExpr::Var(0)).1
 }
 
+/// CAPACITY step 7f (B): the owner stamp of `inert_test_static_origin`, read
+/// from the same minimal plan, for a hand-built test frame at that origin.
+#[cfg(test)]
+pub(in crate::cranelift_backend::lowering) fn inert_test_body_owner(
+) -> crate::cranelift_backend::planning::SourceBodyOwner {
+    let (plan, root) = planned_root_occurrence(&RuntimeExpr::Var(0));
+    plan.source_body_owner(root)
+        .expect("the inert test origin names a planned source body")
+}
+
 /// The inert plan's source term.
 ///
 /// A `static` rather than a temporary because the plan now **borrows** the term
@@ -1830,6 +1840,7 @@ fn oriented_test_layer(frame_id: u64, role: RecursorLayerRole) -> ComputationalR
         },
         outer_env: Vec::new(),
         static_origin: inert_test_static_origin(),
+        body_owner: inert_test_body_owner(),
         provenance: RecursorFrameProvenance(frame_id),
         role,
         checked_frame_id: Some(frame_id),

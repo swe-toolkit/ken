@@ -80,7 +80,7 @@ fn producer_invocation_marker_preserves_argument_lowering_error() {
         unreachable!("D5 declaration has a lexical closure");
     };
     let marker = lowering
-        .child_occurrence(declaration_origin, 0, marker)
+        .child_occurrence(lowering.test_parent(declaration_origin), 0, marker)
         .expect("planned invocation marker");
     let pending = [EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
         cases,
@@ -88,6 +88,7 @@ fn producer_invocation_marker_preserves_argument_lowering_error() {
         default,
         env: &[],
         static_origin: root,
+        body_owner: lowering.test_body_owner(root),
         retained_scrutinee_index: None,
         deferred_constructor_case: None,
     })];
@@ -182,7 +183,7 @@ fn carried_producer_match_reentry_admits_limit_and_refuses_first_excess() {
         lowering.enter_source_occurrence_plan(origin).expect("the Match join is planned");
         let boundary = lowering.mint_invocation_return_boundary();
         let result = lowering.lower_computational_producer_match(
-            &mut builder, origin, scrutinee, cases, crate::BorrowedLaneAdmission::ByCaseFamily, default, &env,
+            &mut builder, lowering.test_parent(origin), scrutinee, cases, crate::BorrowedLaneAdmission::ByCaseFamily, default, &env,
             &[EliminatorFrame::InvocationReturn(boundary)],
         );
         assert_eq!(lowering.carried_suffix_reentries, depth, "balanced R6 guard");
@@ -252,6 +253,7 @@ fn carried_ordinary_suffix_reentry_admits_limit_and_refuses_first_excess() {
                 default,
                 env: &env,
                 static_origin: origin,
+                body_owner: lowering.test_body_owner(origin),
                 retained_scrutinee_index: None,
                 deferred_constructor_case: None,
             }),
@@ -580,7 +582,6 @@ pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(s
         body_instance: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
-        body_raw_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
         aggregate_allocations: None,
@@ -802,7 +803,6 @@ fn run_px8j_malformed_recursor_consumer(
         body_instance: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
-        body_raw_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
         aggregate_allocations: None,
@@ -899,6 +899,7 @@ fn run_px8j_malformed_recursor_consumer(
         },
         outer_env: Vec::new(),
         static_origin: inert_test_static_origin(),
+        body_owner: inert_test_body_owner(),
         provenance: RecursorFrameProvenance(6),
         role,
         checked_frame_id: None,
@@ -992,6 +993,7 @@ fn run_px8j_malformed_recursor_consumer(
     let occurrence = SourceOccurrence {
         expr: lowered_fixture,
         static_origin: fixture_origin,
+        body_owner: compiler.test_body_owner(fixture_origin),
     };
     match consumer {
         Px8jDirectRecursorConsumer::PendingLetProducer
@@ -1310,6 +1312,7 @@ fn run_px8ds_edge_consumer(
     let occurrence = SourceOccurrence {
         expr: lowered_fixture,
         static_origin: fixture_origin,
+        body_owner: compiler.test_body_owner(fixture_origin),
     };
     match consumer {
         Px8jDirectRecursorConsumer::PendingLetProducer
@@ -1457,6 +1460,7 @@ fn oriented_source_open_occurrence_cross_checks_the_closure_selected_parent() {
             },
             outer_env: Vec::new(),
             static_origin: inert_test_static_origin(),
+            body_owner: inert_test_body_owner(),
             provenance: RecursorFrameProvenance(71),
             checked_frame_id: Some(2),
             checked_invocation_id: Some(0),
@@ -2426,6 +2430,7 @@ fn nested_computational_inner_missing_selects_exact_inner_default() {
             default: &inner_default,
             env: &[],
             static_origin: inert_test_static_origin(),
+            body_owner: inert_test_body_owner(),
             retained_scrutinee_index: None,
             deferred_constructor_case: None,
             provenance: RecursorFrameProvenance(1),
@@ -2440,6 +2445,7 @@ fn nested_computational_inner_missing_selects_exact_inner_default() {
             default: &outer_default,
             env: &[],
             static_origin: inert_test_static_origin(),
+            body_owner: inert_test_body_owner(),
             retained_scrutinee_index: None,
             deferred_constructor_case: None,
             provenance: RecursorFrameProvenance(0),
@@ -2802,6 +2808,7 @@ fn nested_computational_outer_missing_selects_exact_outer_default() {
             default: &inner_default,
             env: &[],
             static_origin: inert_test_static_origin(),
+            body_owner: inert_test_body_owner(),
             retained_scrutinee_index: None,
             deferred_constructor_case: None,
             provenance: RecursorFrameProvenance(1),
@@ -2816,6 +2823,7 @@ fn nested_computational_outer_missing_selects_exact_outer_default() {
             default: &outer_default,
             env: &[],
             static_origin: inert_test_static_origin(),
+            body_owner: inert_test_body_owner(),
             retained_scrutinee_index: None,
             deferred_constructor_case: None,
             provenance: RecursorFrameProvenance(0),
@@ -2903,7 +2911,6 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
         body_instance: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
-        body_raw_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
         aggregate_allocations: None,
@@ -4256,7 +4263,7 @@ fn the_branch_local_partition_mints_a_declared_body_for_a_capture_free_recursive
     lowering.process_symbols = d1_ret_vis_symbols();
 
     let minted = lowering
-        .recursive_position_unit_body(root, 1, &"ctor:fixture::ITree::Vis".to_string(), 0)
+        .recursive_position_unit_body(lowering.test_parent(root), 1, &"ctor:fixture::ITree::Vis".to_string(), 0)
         .expect("the fixture is plannable and the resolver must not error");
 
     // ⭐ The MINTING path, not merely a lifted veto. Before the partition this
@@ -4303,7 +4310,7 @@ fn the_partition_still_refuses_a_capture_bearing_recursive_position() {
     lowering.process_symbols = d1_ret_vis_symbols();
 
     let minted = lowering
-        .recursive_position_unit_body(root, 1, &"ctor:fixture::ITree::Vis".to_string(), 0)
+        .recursive_position_unit_body(lowering.test_parent(root), 1, &"ctor:fixture::ITree::Vis".to_string(), 0)
         .expect("the fixture is plannable and the resolver must not error");
 
     assert!(
@@ -4352,7 +4359,7 @@ fn a_direct_source_of_another_constructor_is_outside_the_selected_bucket() {
     lowering.process_symbols = d1_ret_vis_symbols();
 
     let selected = lowering
-        .recursive_position_unit_body(root, 1, &"ctor:fixture::ITree::Vis".to_string(), 0)
+        .recursive_position_unit_body(lowering.test_parent(root), 1, &"ctor:fixture::ITree::Vis".to_string(), 0)
         .expect("a direct Ret source is outside the Vis bucket, not a planner invariant");
     assert!(
         selected.is_none(),

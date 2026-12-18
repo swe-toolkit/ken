@@ -21,7 +21,7 @@
 //! ⛔ **not** because this module filters them out. There is deliberately no
 //! filter here to get wrong.
 
-use super::core::{AmbientBodyAuthority, CheckedFrameFunctionScope, CheckedTokenFunctionScope, SourceBodyEntry};
+use super::core::{AmbientBodyAuthority, CheckedFrameFunctionScope, CheckedTokenFunctionScope};
 use super::*;
 use crate::cranelift_backend::surface::{LoweringCause, define_native_function};
 // `close_host_effect_seat_ledger`'s own `#[cfg(test)]` mutation check reaches
@@ -3776,7 +3776,7 @@ pub(super) fn lower_continuation_selected_case_body(
         )
     })?;
     let body =
-        compiler.case_body_occurrence(frame_occurrence.static_origin, alternative, &case.body)?;
+        compiler.case_body_occurrence(frame_occurrence.parent(), alternative, &case.body)?;
     // The semantic case environment, through the sole binding
     // authority, in the order `continuation_case_binder_run` states:
     // the IH prefix, then ALL the constructor arguments in source
@@ -4073,21 +4073,20 @@ pub(super) fn lower_static_response_effect(
                             }
                         })
                         .collect::<Result<Vec<_>, _>>()?;
-                    // CAPACITY step 7b follow-up: the row's effect environment
-                    // names this operation argument's retained root, which may
-                    // sit in another source body than the effect. Entered
-                    // inline; released before `?`.
-                    let entry = SourceBodyEntry::enter(compiler, *origin)?;
+                    // CAPACITY step 7f (B), class (c): the row's effect
+                    // environment names this operation argument's retained
+                    // root, which may sit in another source body than the
+                    // effect; the root carries that body's owner stamp.
+                    let root = compiler.retained_body_occurrence(*origin)?;
                     let lowered = compiler.lower_expr(
                         builder,
                         SourceOccurrence {
                             expr: argument,
-                            static_origin: *origin,
+                            static_origin: root.static_origin,
+                            body_owner: root.body_owner,
                         },
                         &argument_environment,
-                    );
-                    entry.release(compiler);
-                    let lowered = lowered?;
+                    )?;
                     if lowered_arguments.insert(*origin, lowered.clone()).is_some() {
                         return Err(backend_module(
                             LoweringCause::PlannerInvariant,
@@ -4101,11 +4100,15 @@ pub(super) fn lower_static_response_effect(
         effect_environment.push(LoweringEnvironmentBinding::Value(operand));
     }
 
+    // CAPACITY step 7f (B), class (c): the row's effect root carries its own
+    // source body owner.
+    let root = compiler.retained_body_occurrence(row.effect_origin())?;
     let response = compiler.lower_expr(
         builder,
         SourceOccurrence {
             expr: effect,
-            static_origin: row.effect_origin(),
+            static_origin: root.static_origin,
+            body_owner: root.body_owner,
         },
         &effect_environment,
     )?;
@@ -4560,14 +4563,10 @@ fn emit_pending_vis_owner_loop(
                 offset: region.discriminant,
                 source: PendingVisStoreSource::Cleared,
             });
-        // CAPACITY step 7b (AC-B ruling): the effect's own source body owner.
-        let effect_body_raw_owner =
-            compiler.static_transition_plan.source_body_owner(row.effect_origin())?;
         let nested = AmbientBodyAuthority::bind(
             compiler,
             row.base_owner(),
             row.effect_source_owner(),
-            effect_body_raw_owner,
         )?;
         let effect = lower_static_response_effect(
             compiler,
@@ -4740,15 +4739,13 @@ fn emit_pending_vis_owner_loop(
                     compiler.function_local.pending_vis_slot_stores.push(PendingVisSlotStore {
                         inst: cleared, offset: region.discriminant, source: PendingVisStoreSource::Cleared,
                     });
-                    // CAPACITY step 7b (AC-B ruling): the arm Effect's own
-                    // source body owner.
-                    let effect_body_raw_owner = compiler
-                        .static_transition_plan
-                        .source_body_owner(arm.arm.route.effect_origin)?;
+                    // CAPACITY step 7f (B), class (c): the arm Effect's
+                    // retained root carries its own source body owner.
+                    let root = compiler.retained_body_occurrence(arm.arm.route.effect_origin)?;
                     let nested = AmbientBodyAuthority::bind(
-                        compiler, initial.base_owner(), arm.arm.source_owner, effect_body_raw_owner)?;
+                        compiler, initial.base_owner(), arm.arm.source_owner)?;
                     let effect = compiler.lower_expr(builder, SourceOccurrence {
-                        expr: &arm.effect, static_origin: arm.arm.route.effect_origin,
+                        expr: &arm.effect, static_origin: root.static_origin, body_owner: root.body_owner,
                     }, &effect_environment);
                     nested.release(compiler);
                     let response = effect?;
@@ -6262,7 +6259,6 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
             compiler,
             emission.owner.base_owner(),
             emission.row.effect_source_owner(),
-            body_raw_owner,
         )?;
         let mut func_ctx = FunctionBuilderContext::new();
         let mut finished_body = None;
@@ -7516,7 +7512,6 @@ pub(super) fn stage_continuation_bodies<M: Module>(
             compiler,
             ContinuationEmissionOwner::Specialization(unit.id),
             unit.consumer_owner,
-            body_raw_owner,
         )?;
         // `D8o` — the exact body key, supplied by the pass that knows it.
         #[cfg(test)]
@@ -8246,7 +8241,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             let body_raw_owner = compiler.static_transition_plan.source_body_owner(context.worker_body_origin)?;
             compiler.static_transition_plan.check_body_raw_owner(
                 body_raw_owner, emission_owner, context.raw_defining_unit, Some(context.raw_defining_unit))?;
-            let ambient = AmbientBodyAuthority::bind_body(compiler, emission_owner, context.raw_defining_unit, body_raw_owner)?;
+            let ambient = AmbientBodyAuthority::bind_body(compiler, emission_owner, context.raw_defining_unit)?;
             // CAPACITY step 7b: the header's instance (from the enclosing
             // specialization and the raw owner) and the bound body instance
             // (from the emission owner and the defining unit) are derived
@@ -9164,7 +9159,6 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                     compiler,
                     causal_owner,
                     fusion.producer_unit,
-                    producer_body_raw_owner,
                 )?;
                 // `RT-LEXICAL-R3-FUSION-EMITTER` `D1` — arm the interior switch
                 // for the extent of THIS region's body, and no longer.
@@ -12012,7 +12006,7 @@ fn define_transfer_helper_bodies<M: Module>(
         compiler.open_aggregate_events(id)?;
         // CAPACITY step 7, item 3: a helper runs under its requesting body's
         // authority, recorded when the helper was requested.
-        let ambient = AmbientBodyAuthority::bind_body(compiler, helper.owner, helper.unit, helper.body_raw_owner)?;
+        let ambient = AmbientBodyAuthority::bind_body(compiler, helper.owner, helper.unit)?;
         let mut func_ctx = FunctionBuilderContext::new();
         let emitted = {
             let mut builder = FunctionBuilder::new(&mut func, &mut func_ctx);
@@ -12229,7 +12223,6 @@ fn define_unit_body<M: Module>(
         compiler,
         emission_owner,
         unit.defining_unit,
-        body_raw_owner,
     )?;
     // CAPACITY step 7b: the header instance (from the unit's own emission
     // owner and function) against the bound body instance (from the owner and

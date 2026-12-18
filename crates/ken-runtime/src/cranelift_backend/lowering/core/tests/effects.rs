@@ -105,7 +105,6 @@ fn run_checked_bounded_nat_fixture(
         body_instance: None,
         defining_emission_owner: None,
         emitting_function_owner: None,
-        body_raw_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
         aggregate_allocations: None,
@@ -296,7 +295,7 @@ fn run_checked_bounded_nat_fixture(
                         false,
                         &cases,
                         &default,
-                        match_origin,
+                        compiler.test_parent(match_origin),
                         &[],
                     )?
                 }
@@ -375,6 +374,7 @@ fn run_checked_bounded_nat_fixture(
                             default: &default,
                             env: &[],
                             static_origin: match_origin,
+                            body_owner: compiler.test_body_owner(match_origin),
                             retained_scrutinee_index: None,
                             deferred_constructor_case: None,
                             provenance: compiler.mint_recursor_frame_provenance(),

@@ -702,16 +702,17 @@ impl<'a> Lowering<'a> {
             cases: &[crate::RuntimeMatchCase],
             borrowed_lane: crate::BorrowedLaneAdmission,
             default: &RuntimeTrap,
-            static_origin: StaticOriginId,
+            parent: SourceParent,
             env: &[LoweringEnvironmentBinding],
         composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let static_origin = parent.static_origin;
             let (arm_suffix, after_join) = self.join_once_suffix(static_origin, composed_suffix.unwrap_or(&[]));
             // Only a continuing suffix takes the extra frame; an empty or
             // non-ordinary suffix lowers in this frame, as before.
             if let Some(after_join) = after_join {
                 return self.lower_carried_match_then_continue(
-                    builder, scrutinee, cases, borrowed_lane, default, static_origin, env, after_join,
+                    builder, scrutinee, cases, borrowed_lane, default, parent, env, after_join,
                 );
             }
             let composed_suffix = (!arm_suffix.is_empty()).then_some(arm_suffix);
@@ -826,7 +827,7 @@ impl<'a> Lowering<'a> {
                     } else {
                         env.to_vec()
                     };
-                    let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                    let body = self.case_body_occurrence(parent, index, &case.body)?;
                     let lowered = match composed_suffix {
                         Some(suffix) if !suffix.is_empty() => {
                             self.lower_computational_producer_expr(builder, body, &case_env, suffix)?
@@ -882,7 +883,7 @@ impl<'a> Lowering<'a> {
                     scrutinee,
                     cases,
                     default,
-                    static_origin,
+                    parent,
                     env,
                     &join_plan,
                 composed_suffix,
@@ -914,7 +915,7 @@ impl<'a> Lowering<'a> {
                 pointer,
                 cases,
                 default,
-                static_origin,
+                parent,
                 env,
                 &join_plan,
             )?;
@@ -951,7 +952,7 @@ impl<'a> Lowering<'a> {
                 scrutinee,
                 cases,
                 default,
-                static_origin,
+                parent,
                 env,
                 &join_plan,
             composed_suffix,
@@ -997,11 +998,12 @@ impl<'a> Lowering<'a> {
             scrutinee: CarriedBoundaryWord,
             cases: &[crate::RuntimeMatchCase],
             default: &RuntimeTrap,
-            static_origin: StaticOriginId,
+            parent: SourceParent,
             env: &[LoweringEnvironmentBinding],
             join_plan: &JoinPlanToken,
         composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let static_origin = parent.static_origin;
             // ⭐ Handled before any block is created, and that ordering matters: a
             // case-free match reaches the default unconditionally, so building a
             // merge block for it would leave one with no predecessor.
@@ -1104,7 +1106,7 @@ impl<'a> Lowering<'a> {
                         word: builder.block_params(block)[0],
                     };
                     let case_env = env_with_operands([LoweringOperand::Carried(payload)], env);
-                    let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                    let body = self.case_body_occurrence(parent, index, &case.body)?;
                     let body_origin = body.static_origin;
                 let lowered = match composed_suffix {
                     Some(suffix) if !suffix.is_empty() => {
@@ -1150,7 +1152,7 @@ impl<'a> Lowering<'a> {
                 scrutinee,
                 cases,
                 default,
-                static_origin,
+                parent,
                 env,
                 join_plan,
             composed_suffix,
@@ -1165,7 +1167,7 @@ impl<'a> Lowering<'a> {
         scrutinee: CarriedBoundaryWord,
         cases: &[crate::RuntimeMatchCase],
         default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         env: &[LoweringEnvironmentBinding],
         join_plan: &JoinPlanToken,
         bool_cases: BoolMatchCaseOrdinals,
@@ -1230,7 +1232,7 @@ impl<'a> Lowering<'a> {
         for (block, ordinal) in [(false_body, false_ordinal), (true_body, true_ordinal)] {
             builder.switch_to_block(block);
             let case = &cases[ordinal];
-            let body = self.case_body_occurrence(static_origin, ordinal, &case.body)?;
+            let body = self.case_body_occurrence(parent, ordinal, &case.body)?;
             let body_origin = body.static_origin;
             let lowered = match composed_suffix {
                 Some(suffix) if !suffix.is_empty() => {
@@ -1279,11 +1281,12 @@ impl<'a> Lowering<'a> {
             scrutinee: CarriedBoundaryWord,
             cases: &[crate::RuntimeMatchCase],
             default: &RuntimeTrap,
-            static_origin: StaticOriginId,
+            parent: SourceParent,
             env: &[LoweringEnvironmentBinding],
             join_plan: &JoinPlanToken,
         composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let static_origin = parent.static_origin;
             // The planner classifies the exact Bool family in the typed identity
             // namespace before lowering emits a case block. Lowering receives only
             // the order-independent case ordinals, never a role spelling.
@@ -1296,7 +1299,7 @@ impl<'a> Lowering<'a> {
                     scrutinee,
                     cases,
                     default,
-                    static_origin,
+                    parent,
                     env,
                     join_plan,
                     bool_cases,
@@ -1398,7 +1401,7 @@ impl<'a> Lowering<'a> {
                     bindings.push(LoweringOperand::Carried(child));
                 }
                 let case_env = env_with_operands(bindings, env);
-                let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                let body = self.case_body_occurrence(parent, index, &case.body)?;
                 let body_origin = body.static_origin;
             let lowered = match composed_suffix {
                 Some(suffix) if !suffix.is_empty() => {
@@ -1479,7 +1482,7 @@ impl<'a> Lowering<'a> {
             pointer: cranelift_codegen::ir::Value,
             cases: &[crate::RuntimeMatchCase],
             default: &RuntimeTrap,
-            static_origin: StaticOriginId,
+            parent: SourceParent,
             env: &[LoweringEnvironmentBinding],
             join_plan: &JoinPlanToken,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
@@ -1537,7 +1540,7 @@ impl<'a> Lowering<'a> {
                     env,
                 );
                 // The single-case fast path is still case 0 of this match.
-                let body = self.case_body_occurrence(static_origin, 0, &case.body)?;
+                let body = self.case_body_occurrence(parent, 0, &case.body)?;
                 return self.lower_expr(builder, body, &arm_env);
             }
             let merge = join_plan
@@ -1580,7 +1583,7 @@ impl<'a> Lowering<'a> {
                     }),
                     env,
                 );
-                let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                let body = self.case_body_occurrence(parent, index, &case.body)?;
                 let lowered = self.lower_expr(builder, body, &arm_env)?;
                 if !self.seal_source_trap_branch(builder, &lowered)? {
                     let merge = merge.ok_or_else(|| {
@@ -1637,10 +1640,11 @@ impl<'a> Lowering<'a> {
         some: &str,
         cases: &[crate::RuntimeMatchCase],
         default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         env: &[LoweringEnvironmentBinding],
         mode: OptionSelectionMode<'_, '_>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         let (mode, after_join) = match mode {
             OptionSelectionMode::OrdinaryJoin => (mode, None),
             OptionSelectionMode::ComposedContinuation { eliminators } => {
@@ -1695,7 +1699,7 @@ impl<'a> Lowering<'a> {
                         return Err(unsupported(LoweringCause::PlannerInvariant, construct, arity_error));
                     }
                     let arm_env = env_with(fields, env);
-                    let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                    let body = self.case_body_occurrence(parent, index, &case.body)?;
                     let lowered = match mode {
                         OptionSelectionMode::OrdinaryJoin => self.lower_expr(builder, body, &arm_env)?,
                         OptionSelectionMode::ComposedContinuation { eliminators } => {
@@ -1766,9 +1770,10 @@ impl<'a> Lowering<'a> {
             ok_constructor: &str,
             cases: &[crate::RuntimeMatchCase],
             default: &RuntimeTrap,
-            static_origin: StaticOriginId,
+            parent: SourceParent,
             env: &[LoweringEnvironmentBinding],
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let static_origin = parent.static_origin;
             // D8: the source traversal consumed the origin-keyed contract before
             // reaching this helper. Reborrow it before creating a block or lowering
             // either arm. The specialized HostResult scrutinee is not a selector
@@ -1810,7 +1815,7 @@ impl<'a> Lowering<'a> {
                     continue;
                 };
                 let arm_env = env_with([payload], env);
-                let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                let body = self.case_body_occurrence(parent, index, &case.body)?;
                 let lowered = self.lower_expr(builder, body, &arm_env)?;
                 if self.seal_source_trap_branch(builder, &lowered)? {
                     continue;
@@ -1881,9 +1886,10 @@ impl<'a> Lowering<'a> {
             structural: bool,
             cases: &[crate::RuntimeMatchCase],
             _default: &RuntimeTrap,
-            static_origin: StaticOriginId,
+            static_origin_at: SourceParent,
             env: &[LoweringEnvironmentBinding],
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let static_origin = static_origin_at.static_origin;
             let join_plan = self.consumed_join_plan_token(static_origin)?;
             self.lower_bounded_nat_match_with_plan(
                 builder,
@@ -1891,7 +1897,7 @@ impl<'a> Lowering<'a> {
                 structural,
                 cases,
                 _default,
-                static_origin,
+                static_origin_at,
                 env,
                 &join_plan,
                 None,
@@ -1906,15 +1912,16 @@ impl<'a> Lowering<'a> {
             structural: bool,
             cases: &[crate::RuntimeMatchCase],
             _default: &RuntimeTrap,
-            static_origin: StaticOriginId,
+            parent: SourceParent,
             env: &[LoweringEnvironmentBinding],
             join_plan: &JoinPlanToken,
             composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let static_origin = parent.static_origin;
             let (arm_suffix, after_join) = self.join_once_suffix(static_origin, composed_suffix.unwrap_or(&[]));
             if let Some(after_join) = after_join {
                 return self.lower_bounded_nat_match_with_plan_then_continue(
-                    builder, nat, structural, cases, _default, static_origin, env, after_join,
+                    builder, nat, structural, cases, _default, parent, env, after_join,
                 );
             }
             let zero = cases.iter().enumerate().find(|(_, case)| {
@@ -1963,7 +1970,7 @@ impl<'a> Lowering<'a> {
                     .unwrap_or_default();
                 let mut arm_env = env_with(arm_env, &[]);
                 arm_env.extend_from_slice(env);
-                let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                let body = self.case_body_occurrence(parent, index, &case.body)?;
                 let lowered = self.lower_join_arm(builder, body, &arm_env, arm_suffix)?;
                 match &lowered {
                     LoweringOperand::Specialized(Lowered::Trap(trap)) => {
@@ -2060,20 +2067,22 @@ impl<'a> Lowering<'a> {
                 );
                 builder.ins().brif(selected, arm, &[], next, &[]);
                 builder.switch_to_block(arm);
-                let (cases, default, env, static_origin) = match continuation {
+                let (cases, default, env, parent) = match continuation {
                     DynamicConstructorContinuation::Ordinary {
                         cases,
                         default,
                         env,
                         static_origin,
+                        body_owner,
                     }
                     | DynamicConstructorContinuation::Producer {
                         cases,
                         default,
                         env,
                         static_origin,
+                        body_owner,
                         ..
-                    } => (cases, default, env, static_origin),
+                    } => (cases, default, env, SourceParent { static_origin, body_owner }),
                 };
                 let (index, case) = match select_dynamic_constructor_case(cases, &alternative, default)?
                 {
@@ -2087,7 +2096,7 @@ impl<'a> Lowering<'a> {
                     }
                 };
                 let arm_env = materialize_dynamic_constructor_env(&alternative, env);
-                let body = self.case_body_occurrence(static_origin, index, &case.body)?;
+                let body = self.case_body_occurrence(parent, index, &case.body)?;
                 let lowered = match continuation {
                     DynamicConstructorContinuation::Ordinary { .. } => {
                         self.lower_expr(builder, body, &arm_env)?
@@ -2503,12 +2512,12 @@ impl<'a> Lowering<'a> {
         cases: &[crate::RuntimeMatchCase],
         borrowed_lane: crate::BorrowedLaneAdmission,
         default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        static_origin_at: SourceParent,
         env: &[LoweringEnvironmentBinding],
         after_join: &[EliminatorFrame<'_>],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         let joined =
-            self.lower_carried_match(builder, scrutinee, cases, borrowed_lane, default, static_origin, env, None)?;
+            self.lower_carried_match(builder, scrutinee, cases, borrowed_lane, default, static_origin_at, env, None)?;
         self.continue_joined_operand(builder, joined, Some(after_join))
     }
 
@@ -2521,10 +2530,11 @@ impl<'a> Lowering<'a> {
         structural: bool,
         cases: &[crate::RuntimeMatchCase],
         default: &RuntimeTrap,
-        static_origin: StaticOriginId,
+        static_origin_at: SourceParent,
         env: &[LoweringEnvironmentBinding],
         after_join: &[EliminatorFrame<'_>],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = static_origin_at.static_origin;
         let local_join = self.consumed_composed_join_plan_token(static_origin, &[])?;
         let joined = self.lower_bounded_nat_match_with_plan(
             builder,
@@ -2532,7 +2542,7 @@ impl<'a> Lowering<'a> {
             structural,
             cases,
             default,
-            static_origin,
+            static_origin_at,
             env,
             &local_join,
             None,
