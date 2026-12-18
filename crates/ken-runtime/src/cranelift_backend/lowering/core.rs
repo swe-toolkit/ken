@@ -9950,8 +9950,11 @@ impl<'a> Lowering<'a> {
         // CAPACITY step 7b (AC-B ruling): including the source body owner of
         // the worker body being entered, checked before the bind.
         let target_owner = ContinuationEmissionOwner::Specialization(realization.target());
+        // CAPACITY step 7, item 3 (C ruling): the entered body is the selected
+        // case body of the continuation frame, as in the standalone definition
+        // (units.rs:7512); the worker body is a declared callee.
         let body_raw_owner =
-            self.static_transition_plan.source_body_owner(operands.body.worker_body_origin)?;
+            self.static_transition_plan.source_body_owner(operands.body.continuation_origin)?;
         self.static_transition_plan.check_body_raw_owner(
             body_raw_owner,
             target_owner,
@@ -13394,8 +13397,11 @@ impl<'a> Lowering<'a> {
         // body being entered is computed and checked before the bind, so a
         // refusal leaves nothing installed.
         let target_owner = ContinuationEmissionOwner::Specialization(target);
+        // CAPACITY step 7, item 3 (C ruling): the entered body is the selected
+        // case body of the continuation frame, as in the standalone definition
+        // (units.rs:7512); the worker body is a declared callee.
         let body_raw_owner =
-            self.static_transition_plan.source_body_owner(operands.body.worker_body_origin)?;
+            self.static_transition_plan.source_body_owner(operands.body.continuation_origin)?;
         self.static_transition_plan.check_body_raw_owner(
             body_raw_owner,
             target_owner,
@@ -13548,8 +13554,11 @@ impl<'a> Lowering<'a> {
         let target = identity.target();
         // CAPACITY step 7b (AC-B ruling): as at the other selected-case seams.
         let target_owner = ContinuationEmissionOwner::Specialization(target);
+        // CAPACITY step 7, item 3 (C ruling): the entered body is the selected
+        // case body of the continuation frame, as in the standalone definition
+        // (units.rs:7512); the worker body is a declared callee.
         let body_raw_owner =
-            self.static_transition_plan.source_body_owner(operands.body.worker_body_origin)?;
+            self.static_transition_plan.source_body_owner(operands.body.continuation_origin)?;
         self.static_transition_plan.check_body_raw_owner(
             body_raw_owner,
             target_owner,
