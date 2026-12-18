@@ -544,13 +544,15 @@ fn debug_eight_mib_literal_cons_overflows() {
     assert!(output.stdout.is_empty());
 }
 
-/// MEASURED: a 4096-KiB debug worker reports C0023 on r1 K=160.
-/// CLAIMED: the D0 kernel Term::clone walker also lies inside the child.
-/// THE GAP: the exit code cannot itself name the overflow site; the D0
-/// backtrace supplies the site, not this test.
+/// MEASURED: a 4096-KiB debug worker reports C0023 on r1 K=160. lldb on the
+/// worker child puts the overflow in `refresh_embedded_elim_evidence`, from
+/// K=76 (K=70 before that walk's `Let` arm moved out); below that, check
+/// succeeds. CLAIMED: halving the stated stack still ends in one coded
+/// refusal. THE GAP: elaboration overflows first, so this source reaches no
+/// kernel walker at 4 MiB; the exit code alone does not name the site.
 #[cfg(all(unix, debug_assertions))]
 #[test]
-fn debug_four_mib_kernel_clone_overflows() {
+fn debug_four_mib_worker_overflow_is_coded() {
     let (_dir, path) = fixture(160, false);
     let output = lowered_stack("check", &path, &[], 4096);
     assert_c0023(&output, "4-MiB worker, r1 K=160");
