@@ -387,14 +387,7 @@ fn rewrite_core(
                 None => Term::proj2(inner),
             }
         }
-        Term::Let { ty, val, body } => {
-            let bound = mode.with_call(env, val, members);
-            Term::Let {
-                ty: Box::new(rewrite_core(env, ty, members, &bound)?),
-                val: Box::new(walk(val)?),
-                body: Box::new(rewrite_core(env, body, members, &bound.under_binder())?),
-            }
-        }
+        Term::Let { .. } => rewrite_let_group(env, term, members, mode)?,
         Term::Ascript(body, ty) => match mode {
             ProjectionRedexes::All => Term::Ascript(Box::new(walk(body)?), Box::new(walk(ty)?)),
             ProjectionRedexes::Induced(_) => Term::Ascript(
@@ -448,6 +441,32 @@ fn rewrite_core(
         | Term::Constructor { .. }
         | Term::IntLit(_) => term.clone(),
     })
+}
+
+/// Rewrite a `let` and every `let` that is directly its body, in one native
+/// frame. A `let`'s type, and everything in its scope, inherit the member call
+/// its value returns; the value itself keeps the enclosing mode.
+#[inline(never)]
+fn rewrite_let_group(
+    env: &GlobalEnv,
+    mut term: &Term,
+    members: &HashMap<GlobalId, (&[Option<(Term, Term)>], GlobalId)>,
+    mode: &ProjectionRedexes,
+) -> Option<Term> {
+    let mut rewritten = Vec::new();
+    let mut inherited = None;
+    while let Term::Let { ty, val, body } = term {
+        let mode = inherited.as_ref().unwrap_or(mode);
+        let bound = mode.with_call(env, val, members);
+        rewritten.push((
+            rewrite_core(env, ty, members, &bound)?,
+            rewrite_core(env, val, members, mode)?,
+        ));
+        inherited = Some(bound.under_binder());
+        term = body;
+    }
+    let body = rewrite_core(env, term, members, inherited.as_ref().unwrap_or(mode))?;
+    Some(let_group::bind_all(rewritten, body))
 }
 
 /// Rewrite an eliminator whose motive and methods inherit `returned`; its

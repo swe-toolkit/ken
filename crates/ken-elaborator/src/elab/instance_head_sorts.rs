@@ -15,9 +15,9 @@ pub(super) fn infer_sorts(
     // Keep the resolver's indices stable while learning the telescope. Earlier
     // arguments are visited before they are elaborated; unset slots are never
     // used to store a sort that depends on them.
-    cx.ctx.types = vec![Term::ty(Level::Zero); count];
+    cx.ctx = Context::from_types(vec![Term::ty(Level::Zero); count]);
     let result = visit(cx, &mut taken, head, class_param_kind);
-    let sorts = std::mem::take(&mut cx.ctx.types);
+    let sorts = std::mem::take(&mut cx.ctx).types().cloned().collect();
     result.map(|()| sorts)
 }
 
@@ -52,10 +52,8 @@ fn visit(
                 }
                 let sort = weaken(&sort, -(removed as i64));
                 if taken[i] {
-                    let first = &cx.ctx.types[i];
-                    let prefix = Context {
-                        types: cx.ctx.types[..i].to_vec(),
-                    };
+                    let first = cx.ctx.type_at_level(i).expect("slot is within the context");
+                    let prefix = Context::from_types(cx.ctx.types().take(i).cloned());
                     if !convert_type(cx.env, &prefix, first, &sort) {
                         return Err(ElabError::InstanceHeadSortMismatch {
                             name: name.clone(),
@@ -65,7 +63,7 @@ fn visit(
                         });
                     }
                 } else {
-                    cx.ctx.types[i] = sort;
+                    cx.ctx.assume_at_level(i, sort);
                     taken[i] = true;
                 }
             }

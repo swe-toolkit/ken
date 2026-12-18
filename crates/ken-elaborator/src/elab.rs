@@ -26,6 +26,8 @@ use ken_kernel::{
 
 #[path = "elab/instance_head_sorts.rs"]
 mod instance_head_sorts;
+#[path = "elab/let_group.rs"]
+mod let_group;
 #[path = "elab/refinement_snapshot.rs"]
 mod refinement_snapshot;
 #[path = "elab/refined_recursion.rs"]
@@ -206,11 +208,9 @@ impl MetaCtx {
             Term::Pi(a, b) => Term::pi(self.zonk_term_with(a, default), self.zonk_term_with(b, default)),
             Term::Lam(a, body) => Term::lam(self.zonk_term_with(a, default), self.zonk_term_with(body, default)),
             Term::App(f, a) => Term::app(self.zonk_term_with(f, default), self.zonk_term_with(a, default)),
-            Term::Let { ty, val, body } => Term::Let {
-                ty: Box::new(self.zonk_term_with(ty, default)),
-                val: Box::new(self.zonk_term_with(val, default)),
-                body: Box::new(self.zonk_term_with(body, default)),
-            },
+            Term::Let { .. } => {
+                let_group::rebuild(t, |term, _| self.zonk_term_with(term, default))
+            }
             Term::Const { id, level_args } => {
                 Term::const_(*id, level_args.iter().map(|l| self.zonk_level_with(l, default)).collect())
             }
@@ -2179,9 +2179,11 @@ fn let_equation(cx: &ElabCtx<'_>, rhs_ty: &Term, rhs_core: &Term) -> Option<Term
     })
 }
 
-/// The kernel's Let rule checks the body with the value substituted
-/// (check.rs:398, :580), and an introduction form cannot be inferred
-/// (check.rs:470). Keep the let's type on a stored introduction value.
+/// The kernel checks a let body under the local definition, so the binder
+/// itself has the let's type. But unfolding it (`17 §3.2`) or transporting an
+/// inferred result type out of the let (`18 §2`) exposes the value alone, and
+/// an introduction form cannot be inferred. Keep the let's type on a stored
+/// introduction value.
 fn ascribe_introduction_let_value(val: Term, ty: &Term) -> Term {
     fn introduction_tail(term: &Term) -> bool {
         match term {
@@ -2426,7 +2428,7 @@ fn let_may_perform(cx: &ElabCtx<'_>, rhs: &RExpr, expected: Option<&Term>) -> bo
         && expected.map_or(true, |expected| let_itree_parts(cx, expected).is_some())
 }
 
-/// The `36 §2.4` sequenced arm of `check_let_once`, outlined so its
+/// The `36 §2.4` sequenced arm of a checked `let`, outlined so its
 /// locals never enlarge the frame every ordinary checked `let` holds
 /// across its body (row M of elab_recursive_frame_budget).
 #[inline(never)]
@@ -2497,9 +2499,13 @@ impl<'a> SequencedBody<'a> {
         expected: &Term, span: &Span, result_predicates: &[ResultPredicate],
     ) -> Result<Term, ElabError> {
         match self {
-            SequencedBody::Let(body) => check_let_once(
-                cx, ty_opt, rhs, body, expected, span, result_predicates, false,
-            ),
+            SequencedBody::Let(body) => {
+                let mut walk = let_group::LetWalk::new(
+                    ty_opt, rhs, body, span, Some(expected), result_predicates,
+                );
+                walk.run_unsequenced(cx);
+                walk.into_checked()
+            }
             SequencedBody::Scrutinee { equation, arms } => check_match_result_unsequenced(
                 cx, rhs, equation, arms, expected, span, result_predicates,
             ),
@@ -2513,7 +2519,12 @@ impl<'a> SequencedBody<'a> {
         self, cx: &mut ElabCtx, ty_opt: &Option<RType>, rhs: &RExpr, span: &Span,
     ) -> Result<(Term, Term), ElabError> {
         match self {
-            SequencedBody::Let(body) => infer_let_once(cx, ty_opt, rhs, body, span, false),
+            SequencedBody::Let(body) => {
+                let mut walk =
+                    let_group::LetWalk::new(ty_opt, rhs, body, span, None, &[]);
+                walk.run_unsequenced(cx);
+                walk.into_inferred()
+            }
             SequencedBody::Scrutinee { equation: Some(_), .. } => infer_match_equation_error(span),
             SequencedBody::Scrutinee { equation: None, arms } => {
                 infer_match(cx, rhs, arms, span, None)
@@ -2577,23 +2588,10 @@ fn check_let(
     span: &Span,
     result_predicates: &[ResultPredicate],
 ) -> Result<Term, ElabError> {
-    let split_id = cx.mint_split();
-    cx.active_splits.push(split_id);
-    let snapshot = refinement_snapshot::Snapshot::capture(cx);
-    let first = check_let_once(cx, ty_opt, rhs, body, expected, span, result_predicates, true);
-    let result = match first {
-        Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => match snapshot.rollback(cx) {
-            Ok(()) => {
-                cx.convoy_splits.insert(split_id);
-                check_let_once(cx, ty_opt, rhs, body, expected, span, result_predicates, true)
-            }
-            Err(error) => Err(error),
-        },
-        other => other,
-    };
-    leave_split(cx, split_id);
-    result
+    let mut walk =
+        let_group::LetWalk::new(ty_opt, rhs, body, span, Some(expected), result_predicates);
+    walk.run(cx);
+    walk.into_checked()
 }
 
 /// A performing let cannot be bound where there is no applicable result tree:
@@ -2622,88 +2620,6 @@ fn refuse_unsequenced_performed_let(
     Err(ElabError::TypeMismatch {
         span: span.clone(),
         reason: "this let's right-hand side performs an action, but its result type is not an action tree, so the action cannot be sequenced (36 §2.4): the expected position has no tree when a proc whose declared result is a function performs outside its final arrow, in a space operation, or when the row has no applicable summand (36 §2.5); perform the action at a tree result, or hold it as a value without `let`".into(),
-    })
-}
-
-/// `check_let_once`'s one post-RHS call: refine the RHS, then refuse it if it
-/// performs unsequenced. One call site keeps that recursive frame at its base
-/// size (`elab_recursive_frame_budget` row M).
-#[inline(never)]
-fn refine_checked_let_rhs(
-    cx: &ElabCtx<'_>,
-    rhs: &RExpr,
-    rhs_core: &mut Term,
-    rhs_ty: &mut Term,
-    expected: &Term,
-    span: &Span,
-) -> Result<(), ElabError> {
-    refine_let_rhs(cx, rhs_core, rhs_ty)?;
-    refuse_unsequenced_performed_let(cx, rhs, rhs_ty, Some(expected), span)
-}
-
-#[inline(never)]
-fn check_let_once(
-    cx: &mut ElabCtx,
-    ty_opt: &Option<RType>, rhs: &RExpr, body: &RExpr,
-    expected: &Term, span: &Span, result_predicates: &[ResultPredicate],
-    sequencing: bool,
-) -> Result<Term, ElabError> {
-    if sequencing && let_may_perform(cx, rhs, Some(expected)) {
-        return check_performed_let(cx, ty_opt, rhs, body, expected, span, result_predicates);
-    }
-    let (mut rhs_core, mut rhs_ty) = prepare_let_rhs(cx, ty_opt, rhs, span)?;
-    refine_checked_let_rhs(cx, rhs, &mut rhs_core, &mut rhs_ty, expected, span)?;
-    let equation = let_equation(cx, &rhs_ty, &rhs_core);
-    let convoy = cx.active_splits.last().is_some_and(|id| cx.convoy_splits.contains(id));
-    let latent = let_latent(cx, ty_opt, rhs, &rhs_ty, false);
-    cx.push_match_binder(rhs_ty.clone(), MatchBinderOrigin::UserLocal);
-    cx.push_let_latent(latent);
-    let path_base = cx.path_conditions.len();
-    if let Some(equation) = &equation {
-        cx.push_path(equation.clone(), cx.ctx.len(), SplitKind::Let);
-    }
-    if convoy {
-        let Some(equation) = &equation else {
-            cx.ctx.pop();
-            cx.pop_let_latent();
-            return Err(ElabError::TypeMismatch {
-                span: span.clone(), reason: "let result has no informative checked equation".into(),
-            });
-        };
-        let position = cx.ctx.len();
-        cx.push_match_binder(equation.clone(), MatchBinderOrigin::GeneratedEquation);
-        cx.hidden_positions.push(position);
-        cx.path_conditions.last_mut().expect("let path installed").witness_position = Some(position);
-    }
-    let checked = check_result_position(
-        cx, body, &weaken(expected, if convoy { 2 } else { 1 }), span, result_predicates,
-    );
-    cx.path_conditions.truncate(path_base);
-    if convoy {
-        let top = cx.ctx.len() - 1;
-        leave_hidden_position(cx, top);
-        cx.ctx.pop();
-    }
-    cx.ctx.pop();
-    cx.pop_let_latent();
-    let body_core = checked?;
-    let body_core = if let Some(eq) = equation.filter(|_| convoy) {
-        let rhs_witness = if kernel_infer_raw(cx.env, &cx.ctx, &rhs_core).is_ok() {
-            rhs_core.clone()
-        } else {
-            ascribe_introduction_let_value(rhs_core.clone(), &rhs_ty)
-        };
-        let function = Term::Ascript(
-            Box::new(Term::lam(eq.clone(), body_core)),
-            Box::new(Term::pi(eq, weaken(expected, 2))),
-        );
-        Term::app(function, Term::Refl(Box::new(weaken(&rhs_witness, 1))))
-    } else { body_core };
-    let rhs_core = ascribe_introduction_let_value(rhs_core, &rhs_ty);
-    Ok(Term::Let {
-        ty: Box::new(rhs_ty),
-        val: Box::new(rhs_core),
-        body: Box::new(body_core),
     })
 }
 
@@ -3980,7 +3896,7 @@ fn check_refl_sugar(
     let exp_wh = whnf(env, ctx, expected);
     if matches!(exp_wh, Term::Eq(..))
         || (matches!(exp_wh, Term::Sigma(..)) && states_equality(env, ctx, expected))
-        || (matches!(exp_wh, Term::Pi(..)) && recorded_eq_endpoints(env, expected).is_some())
+        || (matches!(exp_wh, Term::Pi(..)) && recorded_eq_endpoints(env, ctx, expected).is_some())
     {
         synth_refl_proof(env, ctx, expected, span)
     } else {
@@ -3998,7 +3914,7 @@ fn synth_refl_pi_proof(
     expected: &Term,
     span: &Span,
 ) -> Result<Term, ElabError> {
-    match recorded_eq_endpoints(env, expected) {
+    match recorded_eq_endpoints(env, ctx, expected) {
         Some((a_ty, t, u)) if convert(env, ctx, &a_ty, &t, &u) => Ok(Term::Refl(Box::new(t))),
         Some(_) => Err(ElabError::TypeMismatch {
             span: span.clone(),
@@ -5034,7 +4950,7 @@ fn install_embedded_method_sentinels(
         local: usize,
     ) -> Term {
         let env: &GlobalEnv = &*cx.env;
-        let recur = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
+        let at = |term: &Term, local: usize, next_elim: &mut usize, seen: &mut [bool]| {
             go(
                 cx,
                 ctx,
@@ -5049,20 +4965,11 @@ fn install_embedded_method_sentinels(
                 local,
             )
         };
+        let recur = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
+            at(term, local, next_elim, seen)
+        };
         let under = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
-            go(
-                cx,
-                ctx,
-                term,
-                plan,
-                repairs,
-                slot_base,
-                plan_slots,
-                next_elim,
-                seen,
-                repair_error,
-                local + 1,
-            )
+            at(term, local + 1, next_elim, seen)
         };
         match term {
             Term::Elim {
@@ -5151,11 +5058,9 @@ fn install_embedded_method_sentinels(
             Term::Pi(a, b) => Term::pi(recur(a, next_elim, seen), under(b, next_elim, seen)),
             Term::Lam(a, b) => Term::lam(recur(a, next_elim, seen), under(b, next_elim, seen)),
             Term::Sigma(a, b) => Term::sigma(recur(a, next_elim, seen), under(b, next_elim, seen)),
-            Term::Let { ty, val, body } => Term::Let {
-                ty: Box::new(recur(ty, next_elim, seen)),
-                val: Box::new(recur(val, next_elim, seen)),
-                body: Box::new(under(body, next_elim, seen)),
-            },
+            Term::Let { .. } => let_group::rebuild(term, |term, binders| {
+                at(term, local + binders, next_elim, seen)
+            }),
             Term::App(f, a) => Term::app(recur(f, next_elim, seen), recur(a, next_elim, seen)),
             Term::Pair(a, b) => Term::pair(recur(a, next_elim, seen), recur(b, next_elim, seen)),
             Term::Proj1(p) => Term::proj1(recur(p, next_elim, seen)),
@@ -5305,17 +5210,7 @@ fn refresh_embedded_elim_evidence(
             body_ctx.push(a.clone());
             Ok(Term::sigma(a, go(b, &body_ctx)?))
         }
-        Term::Let { ty, val, body } => {
-            let ty = go(ty, ctx)?;
-            let val = go(val, ctx)?;
-            let mut body_ctx = ctx.clone();
-            body_ctx.push(ty.clone());
-            Ok(Term::Let {
-                ty: Box::new(ty),
-                val: Box::new(val),
-                body: Box::new(go(body, &body_ctx)?),
-            })
-        }
+        Term::Let { .. } => refresh_let_group(env, ctx, term, span),
         Term::Pair(a, b) => Ok(Term::pair(go(a, ctx)?, go(b, ctx)?)),
         Term::Proj1(p) => Ok(Term::proj1(go(p, ctx)?)),
         Term::Proj2(p) => Ok(Term::proj2(go(p, ctx)?)),
@@ -5396,6 +5291,25 @@ fn refresh_embedded_elim_evidence(
     }
 }
 
+/// [`refresh_embedded_elim_evidence`] for a `let` and every `let` that is
+/// directly its body, in one native frame.
+#[inline(never)]
+fn refresh_let_group(
+    env: &GlobalEnv, ctx: &Context, mut term: &Term, span: &Span,
+) -> Result<Term, ElabError> {
+    let mut ctx = ctx.clone();
+    let mut bindings = Vec::new();
+    while let Term::Let { ty, val, body } = term {
+        let ty = refresh_embedded_elim_evidence(env, &ctx, ty, span)?;
+        let val = refresh_embedded_elim_evidence(env, &ctx, val, span)?;
+        ctx.push(ty.clone());
+        bindings.push((ty, val));
+        term = body;
+    }
+    let body = refresh_embedded_elim_evidence(env, &ctx, term, span)?;
+    Ok(let_group::bind_all(bindings, body))
+}
+
 /// Replace each completed embedded eliminator at its outermost occurrence.
 /// A captured eliminator's children are its own frame, not further siblings.
 #[inline(never)]
@@ -5416,7 +5330,7 @@ fn install_embedded_index_equation_companions(
         seen: &mut [bool],
         local: usize,
     ) -> Term {
-        let recur = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
+        let at = |term: &Term, local: usize, next_elim: &mut usize, seen: &mut [bool]| {
             go(
                 term,
                 plan,
@@ -5428,17 +5342,11 @@ fn install_embedded_index_equation_companions(
                 local,
             )
         };
+        let recur = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
+            at(term, local, next_elim, seen)
+        };
         let under = |term: &Term, next_elim: &mut usize, seen: &mut [bool]| {
-            go(
-                term,
-                plan,
-                slot_base,
-                frame_depth,
-                plan_slots,
-                next_elim,
-                seen,
-                local + 1,
-            )
+            at(term, local + 1, next_elim, seen)
         };
         match term {
             Term::App(_, _) => {
@@ -5527,11 +5435,9 @@ fn install_embedded_index_equation_companions(
             Term::Pi(a, b) => Term::pi(recur(a, next_elim, seen), under(b, next_elim, seen)),
             Term::Lam(a, b) => Term::lam(recur(a, next_elim, seen), under(b, next_elim, seen)),
             Term::Sigma(a, b) => Term::sigma(recur(a, next_elim, seen), under(b, next_elim, seen)),
-            Term::Let { ty, val, body } => Term::Let {
-                ty: Box::new(recur(ty, next_elim, seen)),
-                val: Box::new(recur(val, next_elim, seen)),
-                body: Box::new(under(body, next_elim, seen)),
-            },
+            Term::Let { .. } => let_group::rebuild(term, |term, binders| {
+                at(term, local + binders, next_elim, seen)
+            }),
             Term::Pair(a, b) => Term::pair(recur(a, next_elim, seen), recur(b, next_elim, seen)),
             Term::Proj1(p) => Term::proj1(recur(p, next_elim, seen)),
             Term::Proj2(p) => Term::proj2(recur(p, next_elim, seen)),
@@ -6184,14 +6090,7 @@ fn recursive_field_index_path(
         return Ok(RecursiveFieldIndexPath::CoupledRefinement);
     }
 
-    let zonked_ctx = Context {
-        types: cx
-            .ctx
-            .types
-            .iter()
-            .map(|term| cx.metas.zonk_term(term))
-            .collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|term| cx.metas.zonk_term(term)));
     let index_ty = cx.metas.zonk_term(&subst_levels(
         &subst_outer(&ind.indices[0], ind.params.len(), params, 0),
         &ind.level_params,
@@ -6311,14 +6210,7 @@ fn plan_coherent_frame_motive(
     span: &Span,
     frame: &MatchFrame,
 ) -> Result<Box<CoherentFrameMotivePlan>, ElabError> {
-    let zonked_ctx = Context {
-        types: cx
-            .ctx
-            .types
-            .iter()
-            .map(|term| cx.metas.zonk_term(term))
-            .collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|term| cx.metas.zonk_term(term)));
     let motive_ctx = motive_context(&zonked_ctx, ind, params_terms);
     if recursive_field_index_path == RecursiveFieldIndexPath::PlainDeclared
         || !has_nat_shaped_index(cx.env, &zonked_ctx, ind, params_terms)
@@ -7687,7 +7579,10 @@ fn premise_proof_in_scope(cx: &ElabCtx<'_>, goal: &Term) -> Option<Term> {
         return Some(proof);
     }
     (0..cx.ctx.len()).rev().find_map(|position| {
-        let proposition = weaken(&cx.ctx.types[position], (cx.ctx.len() - position) as i64);
+        let proposition = weaken(
+            cx.ctx.type_at_level(position).expect("position is within the context"),
+            (cx.ctx.len() - position) as i64,
+        );
         convert_type(cx.env, &cx.ctx, &proposition, goal)
             .then(|| Term::var(cx.ctx.len() - 1 - position))
     })
@@ -8648,14 +8543,7 @@ fn check_generalized_branch_goal(
                 &solved.replacement,
                 (length - original_depth) as i64,
             ));
-            let zonked_ctx = Context {
-                types: cx
-                    .ctx
-                    .types
-                    .iter()
-                    .map(|ty| cx.metas.zonk_term(ty))
-                    .collect(),
-            };
+            let zonked_ctx = Context::from_types(cx.ctx.types().map(|ty| cx.metas.zonk_term(ty)));
             let replacement_type = kernel_infer_in_zonked_current(cx, &zonked_ctx, &replacement)
                 .map_err(|error| {
                     ElabError::Internal(format!(
@@ -8733,7 +8621,7 @@ fn check_generalized_branch_goal(
         }
         Ok(body)
     })();
-    cx.ctx.types.truncate(original_depth);
+    cx.ctx.truncate(original_depth);
     cx.hidden_positions.truncate(original_hidden);
     cx.var_refinements = saved_refinements;
     cx.arm_coordinates = saved_arm_coordinates;
@@ -9210,9 +9098,7 @@ fn finish_dependent_elim(
         let proof = synth_generated_index_evidence(cx.env, &cx.ctx, &hidden_equation, span)?;
         elim = Term::app(elim, proof);
         if cx.active_index_premise_frames.is_empty() {
-            let zonked_ctx = Context {
-                types: cx.ctx.types.iter().map(|t| cx.metas.zonk_term(t)).collect(),
-            };
+            let zonked_ctx = Context::from_types(cx.ctx.types().map(|t| cx.metas.zonk_term(t)));
             let zonked_elim = cx.metas.zonk_term(&elim);
             kernel_infer_in_zonked_current(cx, &zonked_ctx, &zonked_elim).map_err(
                 |error| match error {
@@ -9244,14 +9130,7 @@ fn validate_large_convoy_base(
 ) -> Result<Term, ElabError> {
     let zonked_base = cx.metas.zonk_term(base);
     let zonked_ty = cx.metas.zonk_term(base_ty);
-    let zonked_ctx = Context {
-        types: cx
-            .ctx
-            .types
-            .iter()
-            .map(|term| cx.metas.zonk_term(term))
-            .collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|term| cx.metas.zonk_term(term)));
     kernel_check_in_context_current(cx, &zonked_ctx, &zonked_base, &zonked_ty).map_err(
         |error| match error {
             CurrentKernelQueryError::View(error) => error,
@@ -10014,14 +9893,7 @@ fn install_plain_declared_index_aliases(
     // elaborator context even though the admitted family parameter has already
     // zonked it. Every raw-kernel query below must see the same zonked context,
     // target indices, and level-instantiated constructor.
-    let zonked_ctx = Context {
-        types: cx
-            .ctx
-            .types
-            .iter()
-            .map(|term| cx.metas.zonk_term(term))
-            .collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|term| cx.metas.zonk_term(term)));
     for (ordinal, (actual, target)) in scrut_indices.iter().zip(target_indices).enumerate() {
         let Term::Var(actual_index) = actual else {
             return Err(ElabError::Internal(
@@ -10158,14 +10030,7 @@ fn install_arm_coordinates(
             _ => Term::var(depth - 1 - position),
         }
     };
-    let zonked_ctx = Context {
-        types: cx
-            .ctx
-            .types
-            .iter()
-            .map(|term| cx.metas.zonk_term(term))
-            .collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|term| cx.metas.zonk_term(term)));
     let mut renamed: Vec<(Term, Term, Term)> = Vec::new();
     for (ordinal, (actual, target)) in scrut_indices.iter().zip(target_indices).enumerate() {
         let Term::Var(actual_index) = actual else {
@@ -10296,14 +10161,7 @@ fn method_has_variable_side_leaves(
     n: usize,
     sentinel_region: usize,
 ) -> Result<bool, ElabError> {
-    let zonked_ctx = Context {
-        types: cx
-            .ctx
-            .types
-            .iter()
-            .map(|ty| cx.metas.zonk_term(ty))
-            .collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|ty| cx.metas.zonk_term(ty)));
     let pairs = method_index_premise_pairs(ind, params, target_indices, scrut_indices, n);
     let Some(leaves) = project_method_index_premises(cx, &zonked_ctx, &pairs, sentinel_region)?
     else {
@@ -11536,7 +11394,7 @@ fn check_match_dependent_mode<const MAY_REFINE_GROUP_RESULT: bool>(
                 match $result {
                     Ok(value) => value,
                     Err(error) => {
-                        cx.ctx.types.truncate(constructor_scope_depth);
+                        cx.ctx.truncate(constructor_scope_depth);
                         cx.match_frames.pop();
                         return Err(error);
                     }
@@ -12456,9 +12314,7 @@ fn refine_branch_goal(
     expected_here: &Term,
     eliminate_variable_side: bool,
 ) -> Result<(Term, Vec<BranchGoalRestoration>), ElabError> {
-    let zonked_ctx = Context {
-        types: cx.ctx.types.iter().map(|t| cx.metas.zonk_term(t)).collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|t| cx.metas.zonk_term(t)));
     let pairs = method_index_premise_pairs(ind, params, target_indices, scrut_indices, n);
     let sentinel_region = cx.match_frames.last().ok_or_else(|| {
         ElabError::Internal("goal refinement has no owning match frame".into())
@@ -12730,9 +12586,7 @@ fn install_hidden_result_variable_refinements(
     if outer_scope_depth == 0 {
         return Ok(Vec::new());
     }
-    let zonked_ctx = Context {
-        types: cx.ctx.types.iter().map(|t| cx.metas.zonk_term(t)).collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|t| cx.metas.zonk_term(t)));
     let index_ty = cx.metas.zonk_term(index_ty);
     let concrete_index = cx.metas.zonk_term(concrete_index);
     let refined_index = cx.metas.zonk_term(refined_index);
@@ -12882,9 +12736,7 @@ fn install_index_refinements(
     // Zonk a throwaway copy of the context (and every term this function
     // hands to the raw kernel): a bare surface `(a:Type)` parameter's own
     // type may still carry an unresolved elaborator level metavariable here.
-    let zonked_ctx = Context {
-        types: cx.ctx.types.iter().map(|t| cx.metas.zonk_term(t)).collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|t| cx.metas.zonk_term(t)));
     let pairs = method_index_premise_pairs(ind, params, target_indices, scrut_indices, n);
     let sentinel_region = cx.match_frames.last().ok_or_else(|| {
         ElabError::Internal("index refinement has no owning match frame".into())
@@ -13037,11 +12889,7 @@ fn finalize_refined_body(
         Term::Pi(a, b) => Term::pi(go(a, depth), go(b, depth + 1)),
         Term::Lam(a, t) => Term::lam(go(a, depth), go(t, depth + 1)),
         Term::Sigma(a, b) => Term::sigma(go(a, depth), go(b, depth + 1)),
-        Term::Let { ty, val, body } => Term::Let {
-            ty: Box::new(go(ty, depth)),
-            val: Box::new(go(val, depth)),
-            body: Box::new(go(body, depth + 1)),
-        },
+        Term::Let { .. } => let_group::rebuild(term, |term, binders| go(term, depth + binders)),
         Term::App(f, a) => Term::app(go(f, depth), go(a, depth)),
         Term::Pair(a, b) => Term::pair(go(a, depth), go(b, depth)),
         Term::Proj1(p) => Term::proj1(go(p, depth)),
@@ -13714,7 +13562,7 @@ fn active_premise_kernel_view_for_context_with(
     for source in &embedding.expanded_sources {
         let (raw_domain, original_prefix_len) = match source {
             ExpandedBindingSource::Original(original_position) => (
-                original_context.types[*original_position].clone(),
+                original_context.type_at_level(*original_position).expect("original binding is in its context").clone(),
                 *original_position,
             ),
             ExpandedBindingSource::Premise {
@@ -13777,13 +13625,7 @@ fn zonked_kernel_query_context(cx: &ElabCtx<'_>, context: &Context) -> Context {
 }
 
 fn zonked_kernel_query_context_with(cx: &ElabCtx<'_>, context: &Context, default: bool) -> Context {
-    Context {
-        types: context
-            .types
-            .iter()
-            .map(|ty| cx.metas.zonk_term_with(ty, default))
-            .collect(),
-    }
+    Context::from_types(context.types().map(|ty| cx.metas.zonk_term_with(ty, default)))
 }
 
 /// Check original owner-local operands in a disposable premise-expanded view.
@@ -14660,7 +14502,7 @@ fn unify_sorts_walk(
     if sort_walk_is_inert(metas, &expected, &zonked_actual) {
         return;
     }
-    let key = (ctx.types.clone(), expected.clone(), zonked_actual);
+    let key = (ctx.types().cloned().collect(), expected.clone(), zonked_actual);
     if !failed.contains(&key) {
         if sort_walk_same_constant_spine(env, metas, ctx, failed, &expected, actual) {
             return;
@@ -15247,26 +15089,12 @@ fn infer_let(
     body: &RExpr,
     span: &Span,
 ) -> Result<(Term, Term), ElabError> {
-    let split_id = cx.mint_split();
-    cx.active_splits.push(split_id);
-    let snapshot = refinement_snapshot::Snapshot::capture(cx);
-    let first = infer_let_once(cx, ty_opt, rhs, body, span, true);
-    let result = match first {
-        Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => match snapshot.rollback(cx) {
-            Ok(()) => {
-                cx.convoy_splits.insert(split_id);
-                infer_let_once(cx, ty_opt, rhs, body, span, true)
-            }
-            Err(error) => Err(error),
-        },
-        other => other,
-    };
-    leave_split(cx, split_id);
-    result
+    let mut walk = let_group::LetWalk::new(ty_opt, rhs, body, span, None, &[]);
+    walk.run(cx);
+    walk.into_inferred()
 }
 
-/// The `36 §2.4` sequenced arm of `infer_let_once`, outlined so an
+/// The `36 §2.4` sequenced arm of an inferred `let`, outlined so an
 /// ordinary inferred let does not hold its arm's locals across its body.
 #[inline(never)]
 fn infer_performed_let(
@@ -15404,88 +15232,6 @@ fn infer_sequenced_bind(
     let tree_ty = [rhs_tree.0, rhs_tree.1, result_ty]
         .into_iter().fold(Term::indformer(itree_id, vec![]), Term::app);
     Ok((core, tree_ty))
-}
-
-/// `infer_let_once`'s one RHS call: prepare the RHS, then refuse it if it
-/// performs unsequenced. One call site keeps that recursive frame, which every
-/// inferred `let` holds across its body, at its base size.
-#[inline(never)]
-fn prepare_inferred_let_rhs(
-    cx: &mut ElabCtx<'_>,
-    ty_opt: &Option<RType>,
-    rhs: &RExpr,
-    span: &Span,
-) -> Result<(Term, Term), ElabError> {
-    let (rhs_core, rhs_ty) = prepare_let_rhs(cx, ty_opt, rhs, span)?;
-    refuse_unsequenced_performed_let(cx, rhs, &rhs_ty, None, span)?;
-    Ok((rhs_core, rhs_ty))
-}
-
-#[inline(never)]
-fn infer_let_once(
-    cx: &mut ElabCtx,
-    ty_opt: &Option<RType>, rhs: &RExpr, body: &RExpr, span: &Span,
-    sequencing: bool,
-) -> Result<(Term, Term), ElabError> {
-    if sequencing && let_may_perform(cx, rhs, None) {
-        return infer_performed_let(cx, ty_opt, rhs, body, span);
-    }
-    let (rhs_core, rhs_ty) = prepare_inferred_let_rhs(cx, ty_opt, rhs, span)?;
-    let equation = let_equation(cx, &rhs_ty, &rhs_core);
-    let convoy = cx.active_splits.last().is_some_and(|id| cx.convoy_splits.contains(id));
-    let latent = let_latent(cx, ty_opt, rhs, &rhs_ty, false);
-    cx.push_match_binder(rhs_ty.clone(), MatchBinderOrigin::UserLocal);
-    cx.push_let_latent(latent);
-    let path_base = cx.path_conditions.len();
-    if let Some(eq) = &equation {
-        cx.push_path(eq.clone(), cx.ctx.len(), SplitKind::Let);
-    }
-    if convoy {
-        let Some(eq) = &equation else {
-            cx.ctx.pop();
-            cx.pop_let_latent();
-            return Err(ElabError::TypeMismatch {
-                span: span.clone(), reason: "inferred let has no informative checked equation".into(),
-            });
-        };
-        let position = cx.ctx.len();
-        cx.push_match_binder(eq.clone(), MatchBinderOrigin::GeneratedEquation);
-        cx.hidden_positions.push(position);
-        cx.path_conditions.last_mut().expect("let path installed").witness_position = Some(position);
-    }
-    let inferred = infer(cx, body);
-    cx.path_conditions.truncate(path_base);
-    if convoy {
-        let top = cx.ctx.len() - 1;
-        leave_hidden_position(cx, top);
-        cx.ctx.pop();
-    }
-    cx.ctx.pop();
-    cx.pop_let_latent();
-    let (body_core, body_ty) = inferred?;
-    let (body_core, body_ty) = if let Some(eq) = equation.filter(|_| convoy) {
-        let ty_without_proof = lower_binders(&body_ty, 1, 0).map_err(|_| ElabError::TypeMismatch {
-            span: span.clone(), reason: "inferred let result type depends on its equation proof".into(),
-        })?;
-        let rhs_witness = if kernel_infer_raw(cx.env, &cx.ctx, &rhs_core).is_ok() {
-            rhs_core.clone()
-        } else { ascribe_introduction_let_value(rhs_core.clone(), &rhs_ty) };
-        let function = Term::Ascript(
-            Box::new(Term::lam(eq.clone(), body_core)),
-            Box::new(Term::pi(eq, body_ty)),
-        );
-        (Term::app(function, Term::Refl(Box::new(weaken(&rhs_witness, 1)))), ty_without_proof)
-    } else { (body_core, body_ty) };
-    let result_ty = subst0(&body_ty, &rhs_core);
-    let rhs_core = ascribe_introduction_let_value(rhs_core, &rhs_ty);
-    Ok((
-        Term::Let {
-            ty: Box::new(rhs_ty),
-            val: Box::new(rhs_core),
-            body: Box::new(body_core),
-        },
-        result_ty,
-    ))
 }
 
 #[inline(never)]
@@ -15699,9 +15445,7 @@ fn infer_eq(
     let b_core = check(cx, b_expr, &a_ty_core, span)?;
     let eq_term = Term::Eq(Box::new(a_ty_core), Box::new(a_core), Box::new(b_core));
 
-    let zonked_ctx = Context {
-        types: cx.ctx.types.iter().map(|t| cx.metas.zonk_term(t)).collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|t| cx.metas.zonk_term(t)));
     let zonked_eq = cx.metas.zonk_term(&eq_term);
     let ty = kernel_infer_in_zonked_current(cx, &zonked_ctx, &zonked_eq).map_err(|error| {
         match error {
@@ -15738,9 +15482,7 @@ fn infer_pi(
     let b_core = cx.metas.zonk_term(&b_core);
     let pi = Term::pi(a_core, b_core);
 
-    let zonked_ctx = Context {
-        types: cx.ctx.types.iter().map(|t| cx.metas.zonk_term(t)).collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|t| cx.metas.zonk_term(t)));
     let zonked_pi = cx.metas.zonk_term(&pi);
     let sort = kernel_infer_in_zonked_current(cx, &zonked_ctx, &zonked_pi).map_err(
         |error| match error {
@@ -15773,9 +15515,7 @@ fn infer_sigma(
     let b_core = cx.metas.zonk_term(&b_core);
     let sigma = Term::sigma(a_core, b_core);
 
-    let zonked_ctx = Context {
-        types: cx.ctx.types.iter().map(|t| cx.metas.zonk_term(t)).collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|t| cx.metas.zonk_term(t)));
     let zonked_sigma = cx.metas.zonk_term(&sigma);
     let sort =
         kernel_infer_in_zonked_current(cx, &zonked_ctx, &zonked_sigma).map_err(
@@ -15812,9 +15552,7 @@ fn infer_arrow(
     let b_core = cx.metas.zonk_term(&b_core);
     let pi = Term::pi(a_core, weaken(&b_core, 1));
 
-    let zonked_ctx = Context {
-        types: cx.ctx.types.iter().map(|t| cx.metas.zonk_term(t)).collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|t| cx.metas.zonk_term(t)));
     let zonked_pi = cx.metas.zonk_term(&pi);
     let sort = kernel_infer_in_zonked_current(cx, &zonked_ctx, &zonked_pi).map_err(
         |error| match error {
@@ -15865,9 +15603,7 @@ fn infer_trunc(cx: &mut ElabCtx, inner: &RExpr, span: &Span) -> Result<(Term, Te
     let a_core = cx.metas.zonk_term(&a_core);
     let trunc = Term::Trunc(Box::new(a_core));
 
-    let zonked_ctx = Context {
-        types: cx.ctx.types.iter().map(|t| cx.metas.zonk_term(t)).collect(),
-    };
+    let zonked_ctx = Context::from_types(cx.ctx.types().map(|t| cx.metas.zonk_term(t)));
     let zonked_trunc = cx.metas.zonk_term(&trunc);
     let sort = kernel_infer_in_zonked_current(cx, &zonked_ctx, &zonked_trunc).map_err(
         |error| match error {
@@ -16004,7 +15740,7 @@ fn j_evidence_endpoints(
     // when observational WHNF does not retain an Eq head.
     match whnf(env, ctx, eq_ty) {
         Term::Eq(at, x, y) => Ok((*at, *x, *y, false)),
-        _ => recorded_eq_endpoints(env, eq_ty)
+        _ => recorded_eq_endpoints(env, ctx, eq_ty)
             .map(|(at, x, y)| (at, x, y, true))
             .ok_or_else(|| ElabError::TypeMismatch {
                 span: span.clone(),
@@ -16617,7 +16353,7 @@ fn close_goal(ctx: &Context, assumptions: &[Assumption], goal: Term) -> Term {
             result = Term::pi(assumption.prop.clone(), weaken(&result, 1));
         }
         if depth > 0 {
-            result = Term::pi(ctx.types[depth - 1].clone(), result);
+            result = Term::pi(ctx.type_at_level(depth - 1).expect("depth is within the context").clone(), result);
         }
     }
     result
@@ -17071,7 +16807,7 @@ fn close_refinement_goal_with(
         certificate = certificate.map(|term| Term::lam(domain, term));
     }
     let mut result = closed;
-    for stored in cx.ctx.types.iter().rev() {
+    for stored in cx.ctx.types().rev() {
         result = Term::pi(stored.clone(), result);
         certificate = certificate.map(|term| Term::lam(stored.clone(), term));
     }
@@ -17234,8 +16970,8 @@ fn checked_evidence_certificate(
                 if let Some(ty) = cx.ctx.lookup(*index) {
                     let inferred = cx.metas.zonk_term(&weaken(ty, (*index + 1) as i64));
                     if let (Some(actual), Some(expected)) = (
-                        recorded_eq_endpoints(cx.env, &inferred),
-                        recorded_eq_endpoints(cx.env, goal),
+                        recorded_eq_endpoints(cx.env, &cx.ctx, &inferred),
+                        recorded_eq_endpoints(cx.env, &cx.ctx, goal),
                     ) {
                         if actual == expected {
                             return true;
@@ -17751,7 +17487,7 @@ fn resolve_instance_dictionary(
     let class_id = checked_class_id(class_env, globals, class_name, selected_class_id, span)?;
     let mut cx = ElabCtx::new(env, globals, num_values, numeric_env, refinement_facts, owner_label)
         .with_preconditions(preconditions, PremiseHoles::Refused);
-    for ty in &ctx.types {
+    for ty in ctx.types() {
         cx.ctx.push(ty.clone());
     }
     let carrier = elab_type(&mut cx, requested)?;
@@ -17982,7 +17718,7 @@ fn resolve_instance_dictionary_inner(
                 let core_args = {
                     let mut cx = ElabCtx::new(env, globals, num_values, numeric_env, refinement_facts, owner_label)
                         .with_preconditions(preconditions, PremiseHoles::Refused);
-                    for ty in &ctx.types {
+                    for ty in ctx.types() {
                         cx.ctx.push(ty.clone());
                     }
                     let mut args = Vec::with_capacity(type_args.len());
@@ -24988,7 +24724,7 @@ fn elab_in_ctx_at_omega(
     .with_preconditions(preconditions, PremiseHoles::Reported);
     // Populate cx.ctx from the snapshot. The requires binders are real entries
     // in this context; only their source-level visibility is hidden.
-    for ty in &ctx.types {
+    for ty in ctx.types() {
         cx.ctx.push(ty.clone());
     }
     for (index, prop) in requires.iter().enumerate() {
@@ -25497,7 +25233,7 @@ fn install_matrix_alias_type(
         let equal = match (prior_common, alias_common) {
             (Some(prior_ty), Some(alias_ty)) => {
                 let mut common_ctx = cx.ctx.clone();
-                common_ctx.types.truncate(common_depth);
+                common_ctx.truncate(common_depth);
                 let prior_ty = cx.metas.zonk_term(&prior_ty);
                 let alias_ty = cx.metas.zonk_term(&alias_ty);
                 convert_type(cx.env, &common_ctx, &prior_ty, &alias_ty)
@@ -27318,7 +27054,7 @@ fn reuse_matrix_first_leaf(
             "replayed leaf changed its arm or IH binder count".into(),
         ));
     }
-    for (old_pos, old_domain) in leaf.context.types.iter().enumerate() {
+    for (old_pos, old_domain) in leaf.context.types().enumerate() {
         let mut thinned = old_domain.clone();
         for &depth in &leaf.skipped_ih {
             if depth <= old_pos {
@@ -27326,7 +27062,7 @@ fn reuse_matrix_first_leaf(
             }
         }
         let inserted = leaf.skipped_ih.iter().filter(|&&depth| depth <= old_pos).count();
-        if cx.ctx.types.get(old_pos + inserted) != Some(&thinned) {
+        if cx.ctx.type_at_level(old_pos + inserted) != Some(&thinned) {
             return Err(ElabError::Internal(
                 "replayed leaf changed a non-IH context entry".into(),
             ));
@@ -27964,9 +27700,7 @@ fn compile_match_matrix(
                     unreachable!("shared matrix constructor returns an eliminator")
                 };
                 let params = &args[..m0];
-                let mut nested_ctx = Context {
-                    types: cx.ctx.types.iter().map(|ty| cx.metas.zonk_term(ty)).collect(),
-                };
+                let mut nested_ctx = Context::from_types(cx.ctx.types().map(|ty| cx.metas.zonk_term(ty)));
                 nested_ctx.push(cx.metas.zonk_term(&col_types[0]));
                 for (ordinal, (ctor, method)) in ind0.constructors.iter()
                     .zip(methods.iter()).enumerate()
@@ -28643,7 +28377,7 @@ fn finish_inferred_indexed_match(
             missing_pattern_witness(cx, ctor.id),
             span,
         );
-        cx.ctx.types.truncate(old_depth);
+        cx.ctx.truncate(old_depth);
         cx.match_frames.pop();
         let mut omitted = omitted?;
         for domain in domains.iter().rev() {
@@ -30605,7 +30339,7 @@ mod result_transport_control_flow_tests {
             "inverse translation must restore the exact owner-local growth"
         );
 
-        cx.ctx.types[0] = index_refinement_sentinel(41, 0);
+        cx.ctx.assume_at_level(0, index_refinement_sentinel(41, 0));
         let Err(unknown_context) = active_premise_kernel_view(&cx) else {
             panic!("an unknown sentinel in a context-entry type must reject")
         };
@@ -31847,7 +31581,7 @@ mod nested_lift_association_tests {
         // Change only the selected slot, retaining the exact resolved selector
         // and association shape. This raw out-of-scope variable makes
         // kernel_infer itself fail before the classifier arm.
-        selected.ctx.types[2] = Term::var(99);
+        selected.ctx.assume_at_level(2, Term::var(99));
         assert!(matches!(
             infer(&mut selected, &recursive),
             Err(ElabError::KernelRejected {

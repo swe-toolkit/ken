@@ -299,6 +299,81 @@ fn sort_sigma(s1: &Sort, s2: &Sort) -> Term {
     }
 }
 
+/// A `let` and every `let` that is directly its body, opened for typing.
+struct LetGroup<'t> {
+    /// The outer context extended with one definition per binding.
+    ctx: Context,
+    /// The bound values, outermost first.
+    values: Vec<&'t Term>,
+    body: &'t Term,
+}
+
+/// Admit each `x : A := v` of the group headed by `term` under the ones before
+/// it (`18 §1`): classify `A`, check `v` at it once, and extend the context.
+/// Both `Let` rules open their bindings here. Nested bindings share one native
+/// frame, so a group's length costs heap.
+fn open_let_group<'t>(
+    env: &GlobalEnv,
+    ctx: &Context,
+    term: &'t Term,
+) -> KernelResult<LetGroup<'t>> {
+    let mut group = LetGroup { ctx: ctx.clone(), values: Vec::new(), body: term };
+    while let Term::Let { ty, val, body } = group.body {
+        classify(env, &group.ctx, ty)?;
+        check(env, &group.ctx, val, ty)?;
+        group.ctx.push_definition((**ty).clone(), (**val).clone());
+        group.values.push(val);
+        group.body = body;
+    }
+    Ok(group)
+}
+
+/// (Let-Inf), `18 §2`, for a whole group: only the body's result type is
+/// transported out, past one binding at a time, and it is never re-inferred.
+fn infer_let_group(env: &GlobalEnv, ctx: &Context, term: &Term) -> KernelResult<Term> {
+    let LetGroup { ctx: body_ctx, values, body } = open_let_group(env, ctx, term)?;
+    let body_ty = infer(env, &body_ctx, body)?;
+    Ok(values.into_iter().rev().fold(body_ty, |ty, val| subst0(&ty, val)))
+}
+
+/// (Let-Check), `18 §2`, for a whole group: check the body, not infer it, at
+/// the expected type weakened past every binding.
+fn check_let_group(
+    env: &GlobalEnv,
+    ctx: &Context,
+    term: &Term,
+    ty: &Term,
+) -> KernelResult<()> {
+    let LetGroup { ctx: body_ctx, values, body } = open_let_group(env, ctx, term)?;
+    check(env, &body_ctx, body, &weaken(ty, values.len() as i64))
+}
+
+/// Counts how often the checker types one constant, so a test can tell a
+/// subterm checked once from one checked again through a copy.
+#[cfg(test)]
+pub(crate) mod const_probe {
+    use crate::term::GlobalId;
+    use std::cell::Cell;
+    thread_local! {
+        static TRACKED: Cell<Option<(GlobalId, usize)>> = const { Cell::new(None) };
+    }
+    pub(super) fn visit(id: GlobalId) {
+        TRACKED.with(|tracked| {
+            if let Some((wanted, count)) = tracked.get() {
+                if wanted == id {
+                    tracked.set(Some((id, count + 1)));
+                }
+            }
+        });
+    }
+    /// The number of times `run` types `id`.
+    pub(crate) fn count(id: GlobalId, run: impl FnOnce()) -> usize {
+        TRACKED.with(|tracked| tracked.set(Some((id, 0))));
+        run();
+        TRACKED.with(|tracked| tracked.take()).expect("tracking is on").1
+    }
+}
+
 // --- infer (`18 §3`) -------------------------------------------------------
 
 /// `Γ ⊢ t ⇒ A` — infer the type of `t` (`18 §3`). Fails for `[K2]`-reserved
@@ -314,6 +389,8 @@ pub fn infer(env: &GlobalEnv, ctx: &Context, t: &Term) -> KernelResult<Term> {
                 })
         }
         Term::Const { id, level_args } => {
+            #[cfg(test)]
+            const_probe::visit(*id);
             let (params, ty) = env
                 .const_type(*id)
                 .ok_or_else(|| KernelError::Msg(format!("unknown constant {:?}", id)))?;
@@ -395,11 +472,7 @@ pub fn infer(env: &GlobalEnv, ctx: &Context, t: &Term) -> KernelResult<Term> {
             check(env, ctx, t, a)?;
             Ok((**a).clone())
         }
-        Term::Let { ty, val, body } => {
-            classify(env, ctx, ty)?;
-            check(env, ctx, val, ty)?;
-            infer(env, ctx, &subst0(body, val))
-        }
+        Term::Let { .. } => infer_let_group(env, ctx, t),
         Term::Elim {
             fam,
             level_args,
@@ -577,15 +650,7 @@ pub fn check(env: &GlobalEnv, ctx: &Context, t: &Term, ty: &Term) -> KernelResul
             }
             Ok(())
         }
-        Term::Let {
-            ty: let_ty,
-            val,
-            body,
-        } => {
-            classify(env, ctx, let_ty)?;
-            check(env, ctx, val, let_ty)?;
-            check(env, ctx, &subst0(body, val), ty)
-        }
+        Term::Let { .. } => check_let_group(env, ctx, t, ty),
         // --- K2 introduction forms (`15`, `16`) ---
         Term::Refl(a) => {
             // `refl a` checks at any type convertible to `Eq (infer a) a a`
@@ -830,9 +895,10 @@ fn motive_expected_type(
 /// Infer the type of `J motive base eq` = `motive b eq` (`15 §4`). Recover
 /// its endpoints from the proof's recorded Eq, verify the motive's first
 /// domain, check `base : motive a (refl a)`, and return `motive b eq`.
-/// Peel only β/δ/let/ascription/function heads of a recorded Eq formation;
-/// never reduce the Eq head itself when reading the recording.
-pub(crate) fn eq_formation_head(env: &GlobalEnv, ty: &Term) -> Term {
+/// Peel only β/δ/δ-local/let/ascription/function heads of a recorded Eq
+/// formation; never reduce the Eq head itself when reading the recording.
+/// `ctx` is the context `ty` is scoped in.
+pub(crate) fn eq_formation_head(env: &GlobalEnv, ctx: &Context, ty: &Term) -> Term {
     let mut current = ty.clone();
     loop {
         current = match current {
@@ -845,7 +911,11 @@ pub(crate) fn eq_formation_head(env: &GlobalEnv, ty: &Term) -> Term {
                     return Term::Const { id, level_args };
                 }
             }
-            Term::App(f, a) => match eq_formation_head(env, &f) {
+            Term::Var(i) => match ctx.unfold_definition(i) {
+                Some(value) => value,
+                None => return Term::Var(i),
+            },
+            Term::App(f, a) => match eq_formation_head(env, ctx, &f) {
                 Term::Lam(_, body) => subst0(&body, &a),
                 head => return Term::app(head, *a),
             },
@@ -856,8 +926,12 @@ pub(crate) fn eq_formation_head(env: &GlobalEnv, ty: &Term) -> Term {
 
 /// Recover an Eq formation without reducing the equality head. Consumers
 /// must still submit the recorded type to kernel checking before trusting it.
-pub fn recorded_eq_endpoints(env: &GlobalEnv, ty: &Term) -> Option<(Term, Term, Term)> {
-    match eq_formation_head(env, ty) {
+pub fn recorded_eq_endpoints(
+    env: &GlobalEnv,
+    ctx: &Context,
+    ty: &Term,
+) -> Option<(Term, Term, Term)> {
+    match eq_formation_head(env, ctx, ty) {
         Term::Eq(a, x, y) => Some((*a, *x, *y)),
         _ => None,
     }
@@ -865,19 +939,26 @@ pub fn recorded_eq_endpoints(env: &GlobalEnv, ty: &Term) -> Option<(Term, Term, 
 
 /// Read J's recorded Eq endpoints. A checked ascription is authoritative:
 /// reducing its Eq head could instead expose a different Eq or a Sigma.
-/// For an unrecorded proof, retain the old whnf-and-Eq demand exactly.
+/// A defined variable is recorded the same way, by its declared type, which
+/// its value was checked at. For an unrecorded proof, an assumption included,
+/// retain the old whnf-and-Eq demand exactly.
 pub(crate) fn j_endpoints(
     env: &GlobalEnv,
     ctx: &Context,
     eq: &Term,
 ) -> KernelResult<(Term, Term, Term)> {
-    if let Term::Ascript(_, recorded_ty) = eq {
-        infer(env, ctx, eq)?; // Check the recording before reducing it.
-        if let Term::Eq(a, x, y) = eq_formation_head(env, recorded_ty) {
+    // Check the recording before reducing it.
+    let eq_ty = infer(env, ctx, eq)?;
+    let is_recorded = match eq {
+        Term::Ascript(..) => true,
+        Term::Var(i) => ctx.unfold_definition(*i).is_some(),
+        _ => false,
+    };
+    if is_recorded {
+        if let Term::Eq(a, x, y) = eq_formation_head(env, ctx, &eq_ty) {
             return Ok((*a, *x, *y));
         }
     }
-    let eq_ty = infer(env, ctx, eq)?;
     match whnf(env, ctx, &eq_ty) {
         Term::Eq(a, x, y) => Ok((*a, *x, *y)),
         _ => Err(KernelError::BadEliminator(
@@ -1085,6 +1166,7 @@ fn infer_quot_elim(
     };
     // motive M : (z : scrut_ty) → Type ℓ'. Verify the Π shape and codomain Type.
     let m_ty = infer(env, ctx, motive)?;
+    let mut m_cod_ctx = ctx.clone();
     let m_cod = match &whnf(env, ctx, &m_ty) {
         Term::Pi(dom, cod) => {
             if !convert_type(env, ctx, dom, &scrut_ty) {
@@ -1092,6 +1174,7 @@ fn infer_quot_elim(
                     "motive's domain ≠ scrutinee type".into(),
                 ));
             }
+            m_cod_ctx.push((**dom).clone());
             (**cod).clone()
         }
         _ => {
@@ -1102,7 +1185,7 @@ fn infer_quot_elim(
     };
     // Motive codomain sort ⇒ target kind (§5):
     //   Ω_l ⇒ respect-free (Ω-PI); Type ℓ ⇒ verify cong/cast schema (§5.1).
-    let target_level = match whnf(env, ctx, &m_cod) {
+    let target_level = match whnf(env, &m_cod_ctx, &m_cod) {
         Term::Omega(_) => None,
         Term::Type(level) => Some(level),
         _ => {

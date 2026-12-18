@@ -10,10 +10,9 @@ use cli_errors::{emit_cli_error, emit_coded_error, CliError};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-// K=160's debug goal overflows an 8 MiB stack and checks at 16 MiB. The
-// Architect ruled 256 MiB for the CLI's elaboration/checking worker: at least
-// 240 MiB above that passing bound, and independent of the caller's stack.
-// The Unix process boundary below turns exhaustion past it into C0023.
+// The Architect ruled 256 MiB for the CLI's elaboration/checking worker,
+// independent of the caller's stack. The Unix process boundary below turns
+// exhaustion past it into C0023.
 const CLI_ELABORATION_STACK_BYTES: usize = 256 * 1024 * 1024;
 
 /// Debug builds only: a test may LOWER the worker stack so that a walker the

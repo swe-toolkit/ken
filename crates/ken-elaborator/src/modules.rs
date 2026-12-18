@@ -3774,24 +3774,40 @@ fn rewrite_rexpr_inner_rlam(
     })
 }
 
+/// Rewrite a `let` and every `let` that is directly its body, outermost
+/// first, with one heap entry per binding: a long group must not cost native
+/// stack here that the checker behind this pass no longer spends.
 #[inline(never)]
 fn rewrite_rexpr_inner_rlet(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    mut e: RExpr,
-    kernel_head: Option<&'static str>,
+    e: RExpr,
+    _kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let _ = &kernel_head;
     rewrite_rexpr_arm(move || {
-        let RExpr::RLet(_, ty, rhs, body, _) = &mut e else {
-            unreachable!("rewrite_rexpr_inner_rlet dispatch")
-        };
-        if let Some(ty) = ty {
-            *ty = rewrite_rtype(scope, exports, ty.take())?;
+        // `RExpr` has a drop of its own, so each level is rewritten in place
+        // through `take` and kept with a placeholder body until the chain's
+        // last body is done.
+        let mut levels = Vec::new();
+        let mut body = e;
+        while let RExpr::RLet(_, ty, rhs, inner, _) = &mut body {
+            if let Some(ty) = ty {
+                *ty = rewrite_rtype(scope, exports, ty.take())?;
+            }
+            **rhs = rewrite_rexpr(scope, exports, rhs.take())?;
+            let next = inner.take();
+            levels.push(body);
+            body = next;
         }
-        **rhs = rewrite_rexpr(scope, exports, rhs.take())?;
-        **body = rewrite_rexpr(scope, exports, body.take())?;
-        Ok(e)
+        let mut result = rewrite_rexpr(scope, exports, body)?;
+        while let Some(mut level) = levels.pop() {
+            let RExpr::RLet(_, _, _, inner, _) = &mut level else {
+                unreachable!("rewrite_rexpr_inner_rlet keeps only lets")
+            };
+            **inner = result;
+            result = level;
+        }
+        Ok(result)
     })
 }
 
@@ -10982,6 +10998,9 @@ mod namespace_effect_tests {
 #[cfg(test)]
 #[path = "modules_reused_env_tests.rs"]
 mod reused_env_identity_scrub_tests;
+#[cfg(test)]
+#[path = "modules_rlet_chain_tests.rs"]
+mod rlet_chain_depth_tests;
 #[cfg(test)]
 mod strict_catalog_home_tests {
     use super::*;

@@ -61,9 +61,7 @@ fn catalog_and_expression_sigma_converts_with_prelude_both_ways() {
         b.clone(),
     );
     let catalog = Term::app(Term::app(Term::const_(catalog_and, vec![]), a), b);
-    let context = Context {
-        types: vec![Term::omega(Level::zero()), Term::omega(Level::zero())],
-    };
+    let context = Context::from_types([Term::omega(Level::zero()), Term::omega(Level::zero())]);
     assert!(convert_type(&env.env, &context, &prelude, &catalog));
     assert!(convert_type(&env.env, &context, &catalog, &prelude));
     assert_eq!(env.env.trusted_base(), baseline);
