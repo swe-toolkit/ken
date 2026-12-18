@@ -320,13 +320,12 @@ fn deeper_nested_nat_still_checks() {
 }
 
 /// A record literal nested `depth` levels, built linearly rather than by
-/// cloning each prefix. The parser needs no native stack for it, but the
-/// walks over the parsed tree still recurse once per record: cloning and
-/// resolving it before elaboration, and collecting its spans before
-/// formatting. These rows are about the worker, so
-/// LANG-RESOLVE-ELAB-NESTING-DEPTH, which takes the first two off the native
-/// stack, has to move the rows that run `check`, `run`, `native-build` and
-/// `repl`.
+/// cloning each prefix. The parser needs no native stack for it. The first
+/// walk over the parsed tree, and the one that overflows, is module
+/// expansion's clone of the declaration (`qualify_decl_name`) for `check`,
+/// `run`, `native-build` and `repl`, and span collection for `fmt`. Both
+/// recurse once per record, before resolution, so these rows keep their
+/// overflow whether or not the resolver recurses.
 #[cfg(unix)]
 fn nested_record_source(depth: usize) -> String {
     let mut source = String::with_capacity(8 * depth + 32);
@@ -478,15 +477,29 @@ fn lowered_stack(command: &str, path: &Path, extra: &[&Path], kib: usize) -> Out
         .expect("spawn Ken CLI with stated debug worker stack")
 }
 
-/// MEASURED: 8192-KiB debug worker refuses r1 K=160 for check, run, and
-/// native-build with C0023. CLAIMED: the child sees the elaborator's
-/// refresh_embedded_elim_evidence depth on all three paths. THE GAP: the
-/// tree walks and kernel walker have separate lower-stack rows below.
+/// The depth at which the two 8192-KiB rows below overflow the
+/// elaborator's `refresh_embedded_elim_evidence` walk. Measured with lldb on
+/// the worker child: r1 overflows there from K=163 for check, run and
+/// native-build alike, and so does a literal Cons list. Before
+/// LANG-CATALOG-SOURCE-DEPTH-STACK-OVERFLOW moved the walk's `Let` arm out,
+/// a larger frame overflowed from K=151 (150 for native-build), and these
+/// rows used K=160, which now checks. About twice the threshold, 320 keeps
+/// the overflow through a further shrink of that frame. A walk that
+/// iterates still removes it, and then both rows fail on exit 0.
+#[cfg(all(unix, debug_assertions))]
+const EIGHT_MIB_OVERFLOW_K: usize = 320;
+
+/// MEASURED: an 8192-KiB debug worker refuses r1 at `EIGHT_MIB_OVERFLOW_K`
+/// for check, run and native-build with C0023, each overflow in
+/// `refresh_embedded_elim_evidence`. CLAIMED: the child encloses that
+/// elaborator walk on all three paths. THE GAP: the tree walks and the
+/// halved stack have separate rows below; the depth is measured, not derived.
 #[cfg(all(unix, debug_assertions))]
 #[test]
 fn debug_eight_mib_r1_overflow_through_three_commands() {
     for command in ["check", "run", "native-build"] {
-        let (_dir, path) = fixture(160, command == "run" || command == "native-build");
+        let with_main = command == "run" || command == "native-build";
+        let (_dir, path) = fixture(EIGHT_MIB_OVERFLOW_K, with_main);
         let output_dir = tempfile::tempdir().expect("native output directory");
         let artifact_dir = output_dir.path().join("artifact");
         let profile = output_dir.path().join("profile.json");
@@ -496,7 +509,8 @@ fn debug_eight_mib_r1_overflow_through_three_commands() {
         } else {
             lowered_stack(command, &path, &[], 8192)
         };
-        assert_c0023(&output, &format!("8-MiB worker, K=160 {command}"));
+        let context = format!("8-MiB worker, K={EIGHT_MIB_OVERFLOW_K} {command}");
+        assert_c0023(&output, &context);
         assert!(output.stdout.is_empty(), "{command}: no successful output");
     }
 }
@@ -512,18 +526,21 @@ fn literal_cons_goal_source(depth: usize) -> String {
     original.replace(build_call, &list)
 }
 
-/// MEASURED: an 8192-KiB debug worker reports C0023 on a literal Cons
-/// K=160 list. CLAIMED: the elaborator walker is reached by a different
-/// deep source form than r1. THE GAP: sites are identified by the D0
-/// backtrace; this status row alone does not identify the Rust stack frame.
+/// MEASURED: an 8192-KiB debug worker reports C0023 on a literal Cons list
+/// `EIGHT_MIB_OVERFLOW_K` deep, overflowing the same walk as r1. CLAIMED: the
+/// elaborator walker is reached by a different deep source form than r1.
+/// THE GAP: lldb on the worker child identifies the site; this status row
+/// alone does not identify the Rust stack frame.
 #[cfg(all(unix, debug_assertions))]
 #[test]
 fn debug_eight_mib_literal_cons_overflows() {
     let dir = tempfile::tempdir().expect("literal list fixture directory");
     let path = dir.path().join("deep_list.ken");
-    std::fs::write(&path, literal_cons_goal_source(160)).expect("write literal goal");
+    let source = literal_cons_goal_source(EIGHT_MIB_OVERFLOW_K);
+    std::fs::write(&path, source).expect("write literal goal");
     let output = lowered_stack("check", &path, &[], 8192);
-    assert_c0023(&output, "8-MiB worker, literal Cons K=160");
+    let context = format!("8-MiB worker, literal Cons K={EIGHT_MIB_OVERFLOW_K}");
+    assert_c0023(&output, &context);
     assert!(output.stdout.is_empty());
 }
 
