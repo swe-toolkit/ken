@@ -89,6 +89,9 @@ fn row_with_inputs(name: &str, inputs: &[(&str, i32, &[u8])], refusal: Option<&s
     }
 }
 
+// Source: spec 45 §4 (the interpreter is the oracle the native artifact
+// agrees with) and 42 §6.4 (effects run in order); each row's own source is
+// beside it where it has one.
 // Durable parity. MEASURED: native and interpreter status and streams
 // agree on the same checked source and input, with discriminating effects
 // and exit values. CLAIMED: the admitted callback paths preserve answers
@@ -121,6 +124,10 @@ parity! {
     v0_wrap3: 0, b"action\n";
     multileaf0: 84, b"";
     t2_carry: 7, b"";
+    // Source: LANG-DATAGRAM-HOST-CLOSURE-PARTIAL-APPLICATION AC-1 and
+    // Architect ruling `evt_7kegeefr70tzs`: a partial application of a
+    // recursive member, short by exactly the formal's arity (1, then 2), is
+    // lowered as its eta-expansion and keeps its answers and effect order.
     p1_partial_member1: 54, b"gg";
     p2_partial_member2: 67, b"lglg";
 }

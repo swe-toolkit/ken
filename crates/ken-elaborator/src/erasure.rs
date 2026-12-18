@@ -12279,6 +12279,11 @@ mod px7l_tests {
         certified
     }
 
+    // Source: LANG-DATAGRAM-HOST-CLOSURE-PARTIAL-APPLICATION AC-1, bullet 3
+    // (the comparison is guarded: eta count 0 with arity 1, and 2 with arity
+    // 1, are not certified), and Architect ruling `evt_7kegeefr70tzs`: certify
+    // a partial recursive application only when its eta seed count equals the
+    // formal's required arity.
     // Durable invariant. MEASURED: a partial recursive application is a
     // certified host argument exactly when it lacks the formal's arity.
     // CLAIMED: an argument the callee would call with another number of
