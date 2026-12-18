@@ -4,6 +4,14 @@ import Capability.System.Buffer (BufferHandle, MkBufferWindow)
 import Capability.System.IO (readAt, writeAt)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, withBuffer, withResource)
 import Data.Numeric.FixedWidth (intToUInt64)
+fn rt_runtime_source (input : ProcessInput) : Int =
+  match input {
+MkProcessInput arguments environment working_directory |-> bytes_length working_directory
+  }
+
+fn rt_negative_from (source : Int) : Int =
+  sub_int (sub_int (0 : Int) source) (1 : Int)
+
 fn rt_body_ok (_buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) =
   host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
@@ -68,90 +76,90 @@ Err error |-> host_pure AFull ExitCode (ExitCode.Failure 41);
 Ok bracket |-> host_pure AFull ExitCode (ExitCode.Failure 42)
   }
 
-proc rt_allocate_stage (cap : Cap AFull)
+proc rt_allocate_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-(withBuffer AFull Unit Unit (sub_int 0 1) rt_body_ok)
+(withBuffer AFull Unit Unit (rt_negative_from rt_source) rt_body_ok)
 (\outcome. rt_allocate_done outcome)
 
-proc rt_read_offset_body (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+proc rt_read_offset_body (rt_source : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-(readAt AFull file (sub_int 0 1) buffer (MkBufferWindow (0 : Int) (1 : Int)))
+(readAt AFull file (rt_negative_from rt_source) buffer (MkBufferWindow (0 : Int) (1 : Int)))
 (\outcome. rt_expect_invalid_offset outcome)
 
-proc rt_read_offset_file (file : Resource ResourceKind.FsHandle)
+proc rt_read_offset_file (rt_source : Int) (file : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
 (ResourceBodyResult Unit Unit)
-(withBuffer AFull Unit Unit (1 : Int) (rt_read_offset_body file))
+(withBuffer AFull Unit Unit (1 : Int) (rt_read_offset_body rt_source file))
 (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_read_offset_stage (cap : Cap AFull)
+proc rt_read_offset_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
 (withResource AFull Unit Unit cap (bytes_encode "source")
-  ResourceOpenMode.ResourceRead rt_read_offset_file)
+  ResourceOpenMode.ResourceRead (rt_read_offset_file rt_source))
 (\outcome. rt_bracket_done outcome)
 
-proc rt_read_window_body (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+proc rt_read_window_body (rt_source : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
 (readAt AFull file (0 : Int) buffer
-  (MkBufferWindow (sub_int 0 1) (1 : Int)))
+  (MkBufferWindow (rt_negative_from rt_source) (1 : Int)))
 (\outcome. rt_expect_invalid_bounds outcome)
 
-proc rt_read_window_file (file : Resource ResourceKind.FsHandle)
+proc rt_read_window_file (rt_source : Int) (file : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
 (ResourceBodyResult Unit Unit)
-(withBuffer AFull Unit Unit (1 : Int) (rt_read_window_body file))
+(withBuffer AFull Unit Unit (1 : Int) (rt_read_window_body rt_source file))
 (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_read_window_stage (cap : Cap AFull)
+proc rt_read_window_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
 (withResource AFull Unit Unit cap (bytes_encode "source")
-  ResourceOpenMode.ResourceRead rt_read_window_file)
+  ResourceOpenMode.ResourceRead (rt_read_window_file rt_source))
 (\outcome. rt_bracket_done outcome)
 
-proc rt_read_norights_stage (cap : Cap AFull)
+proc rt_read_norights_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
 (withResource AFull Unit Unit cap (bytes_encode "sink")
-  (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate) rt_read_offset_file)
+  (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate) (rt_read_offset_file rt_source))
 (\outcome. rt_bracket_done outcome)
 
 proc rt_write_after_read
-  (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+  (rt_source : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   (outcome : Result ResourceError ReadProgress)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   match outcome {
 Ok (ReadProgress.ReadSome span count) |-> host_bind AFull (Result ResourceError WriteProgress) (ResourceBodyResult Unit Unit)
-  (writeAt AFull file (sub_int 0 1) buffer span)
+  (writeAt AFull file (rt_negative_from rt_source) buffer span)
   (\written. rt_expect_write_invalid_offset written);
 Ok ReadProgress.ReadEof |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
 Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
-proc rt_write_body (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+proc rt_write_body (rt_source : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
 (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
-(\outcome. rt_write_after_read file buffer outcome)
+(\outcome. rt_write_after_read rt_source file buffer outcome)
 
-proc rt_write_file (file : Resource ResourceKind.FsHandle)
+proc rt_write_file (rt_source : Int) (file : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
 (ResourceBodyResult Unit Unit)
-(withBuffer AFull Unit Unit (1 : Int) (rt_write_body file))
+(withBuffer AFull Unit Unit (1 : Int) (rt_write_body rt_source file))
 (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_write_readonly_stage (cap : Cap AFull)
+proc rt_write_readonly_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
 (withResource AFull Unit Unit cap (bytes_encode "source")
-  ResourceOpenMode.ResourceRead rt_write_file)
+  ResourceOpenMode.ResourceRead (rt_write_file rt_source))
 (\outcome. rt_bracket_done outcome)
 
 fn rt_file_bracket_result
@@ -164,46 +172,46 @@ Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Un
   }
 
 proc rt_write_pair_after
-  (sink : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+  (rt_source : Int) (sink : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   (outcome : Result ResourceError ReadProgress)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   match outcome {
 Ok (ReadProgress.ReadSome span count) |-> host_bind AFull (Result ResourceError WriteProgress) (ResourceBodyResult Unit Unit)
-  (writeAt AFull sink (sub_int 0 1) buffer span)
+  (writeAt AFull sink (rt_negative_from rt_source) buffer span)
   (\written. rt_expect_write_invalid_offset written);
 Ok ReadProgress.ReadEof |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
 Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
 proc rt_write_pair_buffer
-  (source : Resource ResourceKind.FsHandle) (sink : Resource ResourceKind.FsHandle)
+  (rt_source : Int) (source : Resource ResourceKind.FsHandle) (sink : Resource ResourceKind.FsHandle)
   (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
 (readAt AFull source (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
-(\outcome. rt_write_pair_after sink buffer outcome)
+(\outcome. rt_write_pair_after rt_source sink buffer outcome)
 
 proc rt_write_pair_sink
-  (source : Resource ResourceKind.FsHandle) (sink : Resource ResourceKind.FsHandle)
+  (rt_source : Int) (source : Resource ResourceKind.FsHandle) (sink : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
 (ResourceBodyResult Unit Unit)
-(withBuffer AFull Unit Unit (1 : Int) (rt_write_pair_buffer source sink))
+(withBuffer AFull Unit Unit (1 : Int) (rt_write_pair_buffer rt_source source sink))
 (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_write_pair_source (cap : Cap AFull) (source : Resource ResourceKind.FsHandle)
+proc rt_write_pair_source (rt_source : Int) (cap : Cap AFull) (source : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit))
 (ResourceBodyResult Unit Unit)
 (withResource AFull Unit Unit cap (bytes_encode "sink")
-  (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate) (rt_write_pair_sink source))
+  (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate) (rt_write_pair_sink rt_source source))
 (\outcome. rt_file_bracket_result outcome)
 
-proc rt_write_writable_stage (cap : Cap AFull)
+proc rt_write_writable_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
 (withResource AFull Unit Unit cap (bytes_encode "source")
-  ResourceOpenMode.ResourceRead (rt_write_pair_source cap))
+  ResourceOpenMode.ResourceRead (rt_write_pair_source rt_source cap))
 (\outcome. rt_bracket_done outcome)
 
 fn rt_cap41_expect_eof (outcome : Result ResourceError ReadProgress)
@@ -239,18 +247,18 @@ proc rt_cap41_out_of_range_eof_buffer
     (\outcome. rt_cap41_expect_eof outcome)
 
 proc rt_cap41_offset_endpoint_buffer
-  (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+  (rt_source : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (sub_int 0 1) buffer
+    (readAt AFull file (rt_negative_from rt_source) buffer
       (MkBufferWindow (8 : Int) (4 : Int)))
     (\outcome. rt_expect_invalid_offset outcome)
 
 proc rt_cap41_offset_out_of_range_buffer
-  (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+  (rt_source : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (sub_int 0 1) buffer
+    (readAt AFull file (rt_negative_from rt_source) buffer
       (MkBufferWindow (9 : Int) (4 : Int)))
     (\outcome. rt_expect_invalid_offset outcome)
 
@@ -276,72 +284,72 @@ proc rt_cap41_out_of_range_eof_file (file : Resource ResourceKind.FsHandle)
       (rt_cap41_out_of_range_eof_buffer file))
     (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_cap41_offset_endpoint_file (file : Resource ResourceKind.FsHandle)
+proc rt_cap41_offset_endpoint_file (rt_source : Int) (file : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (8 : Int) (rt_cap41_offset_endpoint_buffer file))
+    (withBuffer AFull Unit Unit (8 : Int) (rt_cap41_offset_endpoint_buffer rt_source file))
     (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_cap41_offset_out_of_range_file (file : Resource ResourceKind.FsHandle)
+proc rt_cap41_offset_out_of_range_file (rt_source : Int) (file : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
     (withBuffer AFull Unit Unit (8 : Int)
-      (rt_cap41_offset_out_of_range_buffer file))
+      (rt_cap41_offset_out_of_range_buffer rt_source file))
     (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_cap41_endpoint_stage (cap : Cap AFull)
+proc rt_cap41_endpoint_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
     (withResource AFull Unit Unit cap (bytes_encode "source")
       ResourceOpenMode.ResourceRead rt_cap41_endpoint_file)
     (\outcome. rt_bracket_done outcome)
 
-proc rt_cap41_out_of_range_stage (cap : Cap AFull)
+proc rt_cap41_out_of_range_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
     (withResource AFull Unit Unit cap (bytes_encode "source")
       ResourceOpenMode.ResourceRead rt_cap41_out_of_range_file)
     (\outcome. rt_bracket_done outcome)
 
-proc rt_cap41_out_of_range_eof_stage (cap : Cap AFull)
+proc rt_cap41_out_of_range_eof_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
     (withResource AFull Unit Unit cap (bytes_encode "source")
       ResourceOpenMode.ResourceRead rt_cap41_out_of_range_eof_file)
     (\outcome. rt_bracket_done outcome)
 
-proc rt_cap41_offset_endpoint_stage (cap : Cap AFull)
+proc rt_cap41_offset_endpoint_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
     (withResource AFull Unit Unit cap (bytes_encode "source")
-      ResourceOpenMode.ResourceRead rt_cap41_offset_endpoint_file)
+      ResourceOpenMode.ResourceRead (rt_cap41_offset_endpoint_file rt_source))
     (\outcome. rt_bracket_done outcome)
 
-proc rt_cap41_offset_out_of_range_stage (cap : Cap AFull)
+proc rt_cap41_offset_out_of_range_stage (rt_source : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
     (withResource AFull Unit Unit cap (bytes_encode "source")
-      ResourceOpenMode.ResourceRead rt_cap41_offset_out_of_range_file)
+      ResourceOpenMode.ResourceRead (rt_cap41_offset_out_of_range_file rt_source))
     (\outcome. rt_bracket_done outcome)
 
-fn rt_uint64_checked_bounds_stage (_cap : Cap AFull)
+fn rt_uint64_checked_bounds_stage (rt_source : Int) (_cap : Cap AFull)
   : HostIO AFull ExitCode =
   match intToUInt64 18446744073709551615 {
   None |-> host_pure AFull ExitCode (ExitCode.Failure 61);
   Some bounded |-> match intToUInt64
       (add_int 18446744073709551615 1) {
     Some overflow |-> host_pure AFull ExitCode (ExitCode.Failure 62);
-    None |-> match intToUInt64 (sub_int 0 1) {
+    None |-> match intToUInt64 (rt_negative_from rt_source) {
       Some negative |-> host_pure AFull ExitCode (ExitCode.Failure 63);
       None |-> host_pure AFull ExitCode ExitCode.Success
       }
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   : HostIO AFull ExitCode visits [FS] =
   match caps {
-ProgramCaps.MkProgramCaps cap |-> __RT_PARITY_ENTRY__ cap
+ProgramCaps.MkProgramCaps cap |-> __RT_PARITY_ENTRY__ (rt_runtime_source input) cap
   }

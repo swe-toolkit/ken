@@ -24,6 +24,12 @@ import Capability.System.Resource
     ResourceBracketResult,
     withBuffer)
 
+fn rt_runtime_source (input : ProcessInput) : Int =
+  match input {
+    MkProcessInput arguments environment working_directory ↦
+      bytes_length working_directory
+  }
+
 proc child_body
       (buffer : BufferHandle) (child : Resource ResourceKind.ChildProcess)
     : HostIO AFull (ResourceBodyResult Unit Unit)
@@ -139,7 +145,7 @@ proc buffer_body
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
+      (input : ProcessInput) (caps : ProgramCaps AFull)
     : HostIO AFull ExitCode
     visits [FS, Process] =
   match caps {
@@ -148,7 +154,12 @@ proc main
         AFull
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
-        (withBuffer AFull Unit Unit (256 : Int) (buffer_body cap))
+        (withBuffer
+          AFull
+          Unit
+          Unit
+          (add_int (256 : Int) (rt_runtime_source input))
+          (buffer_body cap))
         (λoutcome.
           match outcome {
             Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
