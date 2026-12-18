@@ -493,13 +493,9 @@ fn utf8_bmp (a : Nibble) (b : Nibble) (c : Nibble) (d : Nibble) : List Octet =
                 Nib d0 d1 d2 d3 ↦
                   match bool_or a0 (bool_or a1 (bool_or a2 (bool_or a3 b3))) {
                     True ↦
-                      Cons
-                        Octet
-                        (MkOctet a0 a1 a2 a3 False True True True)
-                        (Cons
-                          Octet
-                          (continuation c2 c3 b0 b1 b2 b3)
-                          (one (continuation d0 d1 d2 d3 c0 c1)));
+                      Cons Octet (MkOctet a0 a1 a2 a3 False True True True)
+                      (Cons Octet (continuation c2 c3 b0 b1 b2 b3)
+                      (one (continuation d0 d1 d2 d3 c0 c1)));
                     False ↦
                       match bool_or b0 (bool_or b1 (bool_or b2 c3)) {
                         True ↦
@@ -536,16 +532,10 @@ fn utf8_pair_bits
             Nib l20 l21 l22 l23 ↦
               match l3 {
                 Nib l30 l31 l32 l33 ↦
-                  Cons
-                    Octet
-                    (MkOctet u2 u3 carry False True True True True)
-                    (Cons
-                      Octet
-                      (continuation h32 h33 h20 h21 u0 u1)
-                      (Cons
-                        Octet
-                        (continuation l22 l23 l8 l9 h30 h31)
-                        (one (continuation l30 l31 l32 l33 l20 l21))))
+                  Cons Octet (MkOctet u2 u3 carry False True True True True)
+                  (Cons Octet (continuation h32 h33 h20 h21 u0 u1)
+                  (Cons Octet (continuation l22 l23 l8 l9 h30 h31)
+                  (one (continuation l30 l31 l32 l33 l20 l21))))
               }
           }
       }
@@ -714,16 +704,12 @@ fn ascii_zero_or_one (b : Bool) : Octet = MkOctet b False False False True True 
 fn escape_pair (code : Octet) : List Octet = Cons Octet backslash (one code)
 
 fn escape_hex (hi : Bool) (lo : Nibble) : List Octet =
-  Cons
-    Octet
-    backslash
-    (Cons
-      Octet
-      lower_u
-      (Cons
-        Octet
-        zero
-        (Cons Octet zero (Cons Octet (ascii_zero_or_one hi) (one (hex_ascii lo))))))
+  Cons Octet backslash
+  (Cons Octet lower_u
+  (Cons Octet zero
+  (Cons Octet zero
+  (Cons Octet (ascii_zero_or_one hi)
+  (one (hex_ascii lo))))))
 
 fn escape_octet (o : Octet) : List Octet =
   match quote_byte o {

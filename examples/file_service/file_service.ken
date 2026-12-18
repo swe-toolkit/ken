@@ -142,15 +142,11 @@ proc handle
 
 fn listen_address (port : UInt16) : SocketAddress =
   socket_ipv4
-    (VCons
-      UInt8
-      (Suc (Suc (Suc Zero)))
-      (127 : UInt8)
-      (VCons
-        UInt8
-        (Suc (Suc Zero))
-        (0 : UInt8)
-        (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero (1 : UInt8) (VNil UInt8)))))
+    (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
+    (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
+    (VCons UInt8 (Suc Zero) (0 : UInt8)
+    (VCons UInt8 Zero (1 : UInt8)
+    (VNil UInt8)))))
     port
 
 fn port_number (raw : Bytes) : Option UInt16 =

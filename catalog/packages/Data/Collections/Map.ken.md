@@ -201,11 +201,10 @@ fn Ordered (k : Type) (v : Type) (leq : k → k → Bool) (m : Tree k v) : Prop 
   match m {
     Leaf ↦ Top;
     Node l key val r ↦
-      And
-        (all_keys k v (λk2. Equal Bool (leq k2 key) True) l)
-        (And
-          (all_keys k v (λk2. Equal Bool (leq key k2) True) r)
-          (And (Ordered k v leq l) (Ordered k v leq r)))
+      And (all_keys k v (λk2. Equal Bool (leq k2 key) True) l)
+      (And (all_keys k v (λk2. Equal Bool (leq key k2) True) r)
+      (And (Ordered k v leq l)
+      (Ordered k v leq r)))
   }
 
 theorem ordered_empty (k : Type) (v : Type) (leq : k → k → Bool) : Ordered k v leq (empty k v) =
@@ -617,9 +616,9 @@ theorem ord_above_r
     (And (Ordered k v leq l) (Ordered k v leq r))
     (and_snd
       (all_keys k v (le_below k v leq key) l)
-      (And
-        (all_keys k v (le_above k v leq key) r)
-        (And (Ordered k v leq l) (Ordered k v leq r)))
+      (And (all_keys k v (le_above k v leq key) r)
+      (And (Ordered k v leq l)
+      (Ordered k v leq r)))
       h)
 
 theorem ord_l
@@ -640,9 +639,9 @@ theorem ord_l
       (And (Ordered k v leq l) (Ordered k v leq r))
       (and_snd
         (all_keys k v (le_below k v leq key) l)
-        (And
-          (all_keys k v (le_above k v leq key) r)
-          (And (Ordered k v leq l) (Ordered k v leq r)))
+        (And (all_keys k v (le_above k v leq key) r)
+        (And (Ordered k v leq l)
+        (Ordered k v leq r)))
         h))
 
 theorem ord_r
@@ -663,9 +662,9 @@ theorem ord_r
       (And (Ordered k v leq l) (Ordered k v leq r))
       (and_snd
         (all_keys k v (le_below k v leq key) l)
-        (And
-          (all_keys k v (le_above k v leq key) r)
-          (And (Ordered k v leq l) (Ordered k v leq r)))
+        (And (all_keys k v (le_above k v leq key) r)
+        (And (Ordered k v leq l)
+        (Ordered k v leq r)))
         h))
 
 theorem to_list_ordered
@@ -1537,9 +1536,9 @@ theorem ow_witness_above
       (And (Ordered k v leq l) (Ordered k v leq r))
       (and_snd
         (all_keys k v (le_below k v leq k2) l)
-        (And
-          (all_keys k v (le_above k v leq k2) r)
-          (And (Ordered k v leq l) (Ordered k v leq r)))
+        (And (all_keys k v (le_above k v leq k2) r)
+        (And (Ordered k v leq l)
+        (Ordered k v leq r)))
         h))
 
 theorem ow_witness_ordered_l
@@ -1560,9 +1559,9 @@ theorem ow_witness_ordered_l
       (And (Ordered k v leq l) (Ordered k v leq r))
       (and_snd
         (all_keys k v (le_below k v leq k2) l)
-        (And
-          (all_keys k v (le_above k v leq k2) r)
-          (And (Ordered k v leq l) (Ordered k v leq r)))
+        (And (all_keys k v (le_above k v leq k2) r)
+        (And (Ordered k v leq l)
+        (Ordered k v leq r)))
         h))
 
 theorem ow_witness_ordered_r
@@ -1583,9 +1582,9 @@ theorem ow_witness_ordered_r
       (And (Ordered k v leq l) (Ordered k v leq r))
       (and_snd
         (all_keys k v (le_below k v leq k2) l)
-        (And
-          (all_keys k v (le_above k v leq k2) r)
-          (And (Ordered k v leq l) (Ordered k v leq r)))
+        (And (all_keys k v (le_above k v leq k2) r)
+        (And (Ordered k v leq l)
+        (Ordered k v leq r)))
         h))
 
 theorem preserves_ordered_overwrite_witness
@@ -1649,9 +1648,9 @@ theorem get_ordered_l
       (And (Ordered k v leq l) (Ordered k v leq r))
       (and_snd
         (all_keys k v (le_below k v leq k2) l)
-        (And
-          (all_keys k v (le_above k v leq k2) r)
-          (And (Ordered k v leq l) (Ordered k v leq r)))
+        (And (all_keys k v (le_above k v leq k2) r)
+        (And (Ordered k v leq l)
+        (Ordered k v leq r)))
         h))
 
 theorem get_ordered_r
@@ -1672,9 +1671,9 @@ theorem get_ordered_r
       (And (Ordered k v leq l) (Ordered k v leq r))
       (and_snd
         (all_keys k v (le_below k v leq k2) l)
-        (And
-          (all_keys k v (le_above k v leq k2) r)
-          (And (Ordered k v leq l) (Ordered k v leq r)))
+        (And (all_keys k v (le_above k v leq k2) r)
+        (And (Ordered k v leq l)
+        (Ordered k v leq r)))
         h))
 
 theorem get_below_l
@@ -1726,9 +1725,9 @@ theorem preserves_ordered_into_l_witness
     : Ordered k v leq (Node k v (insert k v leq key val l) k2 v2 r) =
   and_intro
     (all_keys k v (le_below k v leq k2) (insert k v leq key val l))
-    (And
-      (all_keys k v (le_above k v leq k2) r)
-      (And (Ordered k v leq (insert k v leq key val l)) (Ordered k v leq r)))
+    (And (all_keys k v (le_above k v leq k2) r)
+    (And (Ordered k v leq (insert k v leq key val l))
+    (Ordered k v leq r)))
     insLBelow
     (and_intro
       (all_keys k v (le_above k v leq k2) r)
@@ -1756,9 +1755,9 @@ theorem preserves_ordered_into_r_witness
     : Ordered k v leq (Node k v l k2 v2 (insert k v leq key val r)) =
   and_intro
     (all_keys k v (le_below k v leq k2) l)
-    (And
-      (all_keys k v (le_above k v leq k2) (insert k v leq key val r))
-      (And (Ordered k v leq l) (Ordered k v leq (insert k v leq key val r))))
+    (And (all_keys k v (le_above k v leq k2) (insert k v leq key val r))
+    (And (Ordered k v leq l)
+    (Ordered k v leq (insert k v leq key val r))))
     (get_below_l k v leq l k2 v2 r h)
     (and_intro
       (all_keys k v (le_above k v leq k2) (insert k v leq key val r))
@@ -2019,9 +2018,9 @@ theorem preserves_ordered
       λh.
         and_intro
           (all_keys k v (le_below k v leq key) (Leaf k v))
-          (And
-            (all_keys k v (le_above k v leq key) (Leaf k v))
-            (And (Ordered k v leq (Leaf k v)) (Ordered k v leq (Leaf k v))))
+          (And (all_keys k v (le_above k v leq key) (Leaf k v))
+          (And (Ordered k v leq (Leaf k v))
+          (Ordered k v leq (Leaf k v))))
           Proved
           (and_intro
             (all_keys k v (le_above k v leq key) (Leaf k v))
@@ -8903,9 +8902,9 @@ theorem replace_left_ordered_witness
     : Ordered k v leq (Node k v newL k2 v2 r) =
   and_intro
     (all_keys k v (le_below k v leq k2) newL)
-    (And
-      (all_keys k v (le_above k v leq k2) r)
-      (And (Ordered k v leq newL) (Ordered k v leq r)))
+    (And (all_keys k v (le_above k v leq k2) r)
+    (And (Ordered k v leq newL)
+    (Ordered k v leq r)))
     belowNewL
     (and_intro
       (all_keys k v (le_above k v leq k2) r)
@@ -8932,9 +8931,9 @@ theorem replace_right_ordered_witness
     : Ordered k v leq (Node k v l k2 v2 newR) =
   and_intro
     (all_keys k v (le_below k v leq k2) l)
-    (And
-      (all_keys k v (le_above k v leq k2) newR)
-      (And (Ordered k v leq l) (Ordered k v leq newR)))
+    (And (all_keys k v (le_above k v leq k2) newR)
+    (And (Ordered k v leq l)
+    (Ordered k v leq newR)))
     (get_below_l k v leq l k2 v2 r h)
     (and_intro
       (all_keys k v (le_above k v leq k2) newR)
@@ -9358,9 +9357,9 @@ theorem insert_with_preserves_ordered
       λh.
         and_intro
           (all_keys k v (le_below k v leq key) (Leaf k v))
-          (And
-            (all_keys k v (le_above k v leq key) (Leaf k v))
-            (And (Ordered k v leq (Leaf k v)) (Ordered k v leq (Leaf k v))))
+          (And (all_keys k v (le_above k v leq key) (Leaf k v))
+          (And (Ordered k v leq (Leaf k v))
+          (Ordered k v leq (Leaf k v))))
           Proved
           (and_intro
             (all_keys k v (le_above k v leq key) (Leaf k v))
@@ -15358,9 +15357,9 @@ fn successors_ordered (k : Type) (d : Ord k) (adjacency : Tree k (Tree k Unit)) 
   match adjacency {
     Leaf ↦ Top;
     Node left key successors right ↦
-      And
-        (ordered_by k Unit d successors)
-        (And (successors_ordered k d left) (successors_ordered k d right))
+      And (ordered_by k Unit d successors)
+      (And (successors_ordered k d left)
+      (successors_ordered k d right))
   }
 
 pub data RelationEdgeMembership (k : Type) : Type where {
@@ -22713,11 +22712,9 @@ fn all_relation_entries_visible
   match tree {
     Leaf ↦ Top;
     Node left key targets right ↦
-      And
-        (Equal (Tree k Unit) (succ k leq key whole) targets)
-        (And
-          (all_relation_entries_visible k leq whole left)
-          (all_relation_entries_visible k leq whole right))
+      And (Equal (Tree k Unit) (succ k leq key whole) targets)
+      (And (all_relation_entries_visible k leq whole left)
+      (all_relation_entries_visible k leq whole right))
   }
 
 theorem relation_stored_edge_observed
@@ -23584,11 +23581,9 @@ theorem relation_singleton_successors_ordered
     : Ordered Nat Unit leq_nat (Node Nat Unit (Leaf Nat Unit) n MkUnit (Leaf Nat Unit)) =
   and_intro
     (all_keys Nat Unit (λq. Equal Bool (leq_nat q n) True) (Leaf Nat Unit))
-    (And
-      (all_keys Nat Unit (λq. Equal Bool (leq_nat n q) True) (Leaf Nat Unit))
-      (And
-        (Ordered Nat Unit leq_nat (Leaf Nat Unit))
-        (Ordered Nat Unit leq_nat (Leaf Nat Unit))))
+    (And (all_keys Nat Unit (λq. Equal Bool (leq_nat n q) True) (Leaf Nat Unit))
+    (And (Ordered Nat Unit leq_nat (Leaf Nat Unit))
+    (Ordered Nat Unit leq_nat (Leaf Nat Unit))))
     Proved
     (and_intro
       (all_keys Nat Unit (λq. Equal Bool (leq_nat n q) True) (Leaf Nat Unit))
@@ -23616,9 +23611,8 @@ theorem relation_duplicate_right_ordered
         (Tree Nat Unit)
         (λq. Equal Bool (leq_nat Zero q) True)
         (Leaf Nat (Tree Nat Unit)))
-      (And
-        (Ordered Nat (Tree Nat Unit) leq_nat (Leaf Nat (Tree Nat Unit)))
-        (Ordered Nat (Tree Nat Unit) leq_nat (Leaf Nat (Tree Nat Unit)))))
+    (And (Ordered Nat (Tree Nat Unit) leq_nat (Leaf Nat (Tree Nat Unit)))
+    (Ordered Nat (Tree Nat Unit) leq_nat (Leaf Nat (Tree Nat Unit)))))
     Proved
     (and_intro
       (all_keys
@@ -23682,9 +23676,8 @@ theorem relation_duplicate_outer_ordered
         (Tree Nat Unit)
         (λq. Equal Bool (leq_nat Zero q) True)
         relation_duplicate_right)
-      (And
-        (Ordered Nat (Tree Nat Unit) leq_nat (Leaf Nat (Tree Nat Unit)))
-        (Ordered Nat (Tree Nat Unit) leq_nat relation_duplicate_right)))
+    (And (Ordered Nat (Tree Nat Unit) leq_nat (Leaf Nat (Tree Nat Unit)))
+    (Ordered Nat (Tree Nat Unit) leq_nat relation_duplicate_right)))
     Proved
     (and_intro
       (all_keys
@@ -23984,11 +23977,9 @@ theorem map_example_down_left_ordered
     : Ordered Nat Unit map_example_down_leq map_example_down_left =
   and_intro
     (all_keys Nat Unit map_example_down_below_suc (Leaf Nat Unit))
-    (And
-      (all_keys Nat Unit map_example_down_above_suc (Leaf Nat Unit))
-      (And
-        (Ordered Nat Unit map_example_down_leq (Leaf Nat Unit))
-        (Ordered Nat Unit map_example_down_leq (Leaf Nat Unit))))
+    (And (all_keys Nat Unit map_example_down_above_suc (Leaf Nat Unit))
+    (And (Ordered Nat Unit map_example_down_leq (Leaf Nat Unit))
+    (Ordered Nat Unit map_example_down_leq (Leaf Nat Unit))))
     Proved
     (and_intro
       (all_keys Nat Unit map_example_down_above_suc (Leaf Nat Unit))
@@ -24020,11 +24011,9 @@ theorem map_example_down_tree_ordered
     : Ordered Nat Unit map_example_down_leq map_example_down_tree =
   and_intro
     (all_keys Nat Unit map_example_down_below_zero map_example_down_left)
-    (And
-      (all_keys Nat Unit map_example_down_above_zero (Leaf Nat Unit))
-      (And
-        (Ordered Nat Unit map_example_down_leq map_example_down_left)
-        (Ordered Nat Unit map_example_down_leq (Leaf Nat Unit))))
+    (And (all_keys Nat Unit map_example_down_above_zero (Leaf Nat Unit))
+    (And (Ordered Nat Unit map_example_down_leq map_example_down_left)
+    (Ordered Nat Unit map_example_down_leq (Leaf Nat Unit))))
     map_example_down_left_below_root
     (and_intro
       (all_keys Nat Unit map_example_down_above_zero (Leaf Nat Unit))
@@ -24059,11 +24048,9 @@ theorem map_example_down_adjacency_ordered
     : Ordered Nat (Tree Nat Unit) map_example_down_leq map_example_down_adjacency =
   and_intro
     (all_keys Nat (Tree Nat Unit) map_example_down_below_zero (Leaf Nat (Tree Nat Unit)))
-    (And
-      (all_keys Nat (Tree Nat Unit) map_example_down_above_zero (Leaf Nat (Tree Nat Unit)))
-      (And
-        (Ordered Nat (Tree Nat Unit) map_example_down_leq (Leaf Nat (Tree Nat Unit)))
-        (Ordered Nat (Tree Nat Unit) map_example_down_leq (Leaf Nat (Tree Nat Unit)))))
+    (And (all_keys Nat (Tree Nat Unit) map_example_down_above_zero (Leaf Nat (Tree Nat Unit)))
+    (And (Ordered Nat (Tree Nat Unit) map_example_down_leq (Leaf Nat (Tree Nat Unit)))
+    (Ordered Nat (Tree Nat Unit) map_example_down_leq (Leaf Nat (Tree Nat Unit)))))
     Proved
     (and_intro
       (all_keys Nat (Tree Nat Unit) map_example_down_above_zero (Leaf Nat (Tree Nat Unit)))

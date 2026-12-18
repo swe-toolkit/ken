@@ -63,11 +63,9 @@ fn DocContentInvariant (doc : Doc) : Prop =
     Nest amount body ↦ DocContentInvariant body;
     Group body ↦ DocContentInvariant body;
     Alt first second ↦
-      And
-        (DocContentInvariant first)
-        (And
-          (DocContentInvariant second)
-          (Equal (List Char) (doc_content first) (doc_content second)))
+      And (DocContentInvariant first)
+      (And (DocContentInvariant second)
+      (Equal (List Char) (doc_content first) (doc_content second)))
   }
 ```
 

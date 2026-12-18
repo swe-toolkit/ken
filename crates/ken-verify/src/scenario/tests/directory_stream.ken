@@ -50,16 +50,8 @@ fn listing_exit (count : Int) (bytes : Int) : ExitCode =
 
 const twenty : Nat =
   Suc
-    (Suc
-      (Suc
-        (Suc
-          (Suc
-            (Suc
-              (Suc
-                (Suc
-                  (Suc
-                    (Suc
-                      (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))))))))))))
+    (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
+    (Suc Zero)))))))))))))))))))
 
 -- Each non-End batch contains at least one entry. Two reads plus twenty
 -- blocks of twenty cover 400 entries, End, and one spare read.

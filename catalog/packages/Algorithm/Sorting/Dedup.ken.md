@@ -91,10 +91,11 @@ theorem dedup_example_runs
         (dedup
           Nat
           dedup_example_nat_eq
-          (Cons
-            Nat
-            (Suc Zero)
-            (Cons Nat (Suc Zero) (Cons Nat Zero (Cons Nat (Suc Zero) (Nil Nat))))))
+          (Cons Nat (Suc Zero)
+          (Cons Nat (Suc Zero)
+          (Cons Nat Zero
+          (Cons Nat (Suc Zero)
+          (Nil Nat))))))
         (Cons Nat (Suc Zero) (Cons Nat Zero (Cons Nat (Suc Zero) (Nil Nat)))) =
   Refl
 ```

@@ -205,13 +205,12 @@ const fok_preorder_reflexive : FokForm =
 -- `forall w v u. (Le w v and Le v u) => Le w u`.
 const fok_preorder_transitive : FokForm =
   FokForallWorld
-    (FokForallWorld
-      (FokForallWorld
-        (FokImp
-          (FokAnd
-            (FokAccess (FokQBound (Suc (Suc Zero))) (FokQBound (Suc Zero)))
-            (FokAccess (FokQBound (Suc Zero)) (FokQBound Zero)))
-          (FokAccess (FokQBound (Suc (Suc Zero))) (FokQBound Zero)))))
+    (FokForallWorld (FokForallWorld
+    (FokImp
+      (FokAnd
+        (FokAccess (FokQBound (Suc (Suc Zero))) (FokQBound (Suc Zero)))
+        (FokAccess (FokQBound (Suc Zero)) (FokQBound Zero)))
+      (FokAccess (FokQBound (Suc (Suc Zero))) (FokQBound Zero)))))
 
 -- `forall w v x. (Le w v and Dom_A w x) => Dom_A v x`.
 const fok_domain_growth_a : FokForm =
@@ -268,11 +267,9 @@ fn fok_w_forces (world : Nat) (object_env : List Nat) (f : FokIForm) : FokForm =
     FokIOr p q ↦ FokOr (fok_w_forces world object_env p) (fok_w_forces world object_env q);
     FokIImp p q ↦
       FokForallWorld
-        (FokImp
-          (FokAccess (FokQBound (Suc world)) (FokQBound Zero))
-          (FokImp
-            (fok_w_forces Zero (fok_map_suc object_env) p)
-            (fok_w_forces Zero (fok_map_suc object_env) q)));
+        (FokImp (FokAccess (FokQBound (Suc world)) (FokQBound Zero))
+        (FokImp (fok_w_forces Zero (fok_map_suc object_env) p)
+        (fok_w_forces Zero (fok_map_suc object_env) q)));
     FokIForall p ↦
       FokForallWorld
         (FokImp
@@ -5671,10 +5668,8 @@ theorem fok_embedding_formula_forward
                         (FokBoundCons
                           (fok_sort_a sigma c)
                           (FokLevelObject (fok_sort_a sigma c) x)
-                          (FokBoundCons
-                            (fok_sort_a sigma c)
-                            (FokLevelWorld (fok_sort_a sigma c))
-                            bound))
+                        (FokBoundCons (fok_sort_a sigma c) (FokLevelWorld (fok_sort_a sigma c))
+                        bound))
                         (FokObjectEnvCons sigma c n x xs)
                         (fok_embedding_env_object
                           sigma
@@ -5920,10 +5915,10 @@ theorem fok_embedding_formula_backward
                             (FokBoundCons
                               (fok_sort_a sigma c)
                               (FokLevelObject (fok_sort_a sigma c) x)
-                              (FokBoundCons
-                                (fok_sort_a sigma c)
-                                (FokLevelWorld (fok_sort_a sigma c))
-                                bound))
+                            (FokBoundCons
+                              (fok_sort_a sigma c)
+                              (FokLevelWorld (fok_sort_a sigma c))
+                            bound))
                             (FokObjectEnvCons sigma c n x xs)
                             (fok_embedding_env_object
                               sigma

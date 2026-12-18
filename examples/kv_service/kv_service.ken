@@ -186,13 +186,9 @@ fn checked_key (rest : Wire) : Option Wire =
 data KvHandler = KvGet | KvPut
 
 const kv_routes : List (Route KvHandler) =
-  Cons
-    (Route KvHandler)
-    (MkRoute KvHandler get_method key_prefix KvGet)
-    (Cons
-      (Route KvHandler)
-      (MkRoute KvHandler put_method key_prefix KvPut)
-      (Nil (Route KvHandler)))
+  Cons (Route KvHandler) (MkRoute KvHandler get_method key_prefix KvGet)
+  (Cons (Route KvHandler) (MkRoute KvHandler put_method key_prefix KvPut)
+  (Nil (Route KvHandler)))
 
 data Replacement = Replace Wire JsonText
 
@@ -201,10 +197,9 @@ data Replacement = Replace Wire JsonText
 -- with only JSON whitespace after it. The decoder names each refusal; this
 -- service answers every one of them with StatusBadRequest.
 const put_specs : List MemberSpec =
-  Cons
-    MemberSpec
-    (MkMemberSpec replace_key MemberRequired ShapeNatural)
-    (Cons MemberSpec (MkMemberSpec value_key MemberRequired ShapeAny) (Nil MemberSpec))
+  Cons MemberSpec (MkMemberSpec replace_key MemberRequired ShapeNatural)
+  (Cons MemberSpec (MkMemberSpec value_key MemberRequired ShapeAny)
+  (Nil MemberSpec))
 
 fn read_put (wire : Wire) : Option Replacement =
   match decode_body put_specs wire {
@@ -276,10 +271,9 @@ fn set_key (key : Wire) (updated : Entry) (entries : Store) : Store =
 -- optional `value`. The encoder writes the present members in that order
 -- and omits an absent one, so a refusal's body is `{}`.
 const response_specs : List MemberSpec =
-  Cons
-    MemberSpec
-    (MkMemberSpec version_key MemberOptional ShapeNatural)
-    (Cons MemberSpec (MkMemberSpec value_key MemberOptional ShapeAny) (Nil MemberSpec))
+  Cons MemberSpec (MkMemberSpec version_key MemberOptional ShapeNatural)
+  (Cons MemberSpec (MkMemberSpec value_key MemberOptional ShapeAny)
+  (Nil MemberSpec))
 
 fn response_body (version : Decoded) (value : Decoded) : Wire =
   encode_body response_specs (Cons Decoded version (Cons Decoded value (Nil Decoded)))

@@ -197,13 +197,10 @@ proc buffer_body
         (with_stdout
           (spawn_plan
             (bytes_encode "/bin/sh")
-            (Cons
-              Bytes
-              (bytes_encode "caller-zero")
-              (Cons
-                Bytes
-                (bytes_encode "-c")
-                (Cons Bytes (bytes_encode "printf payload; /bin/cat >/dev/null") (Nil Bytes)))))
+            (Cons Bytes (bytes_encode "caller-zero")
+            (Cons Bytes (bytes_encode "-c")
+            (Cons Bytes (bytes_encode "printf payload; /bin/cat >/dev/null")
+            (Nil Bytes)))))
           ChildPipe)
         ChildPipe)
       (λchild. read_from_child buffer child))

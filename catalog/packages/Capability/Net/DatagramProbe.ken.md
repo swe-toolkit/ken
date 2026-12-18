@@ -819,9 +819,9 @@ pub fn distinct_ids (ids : List RequestId) : Omega =
   }
 
 fn id_invariant (state : ClientState) : Omega =
-  And
-    (separated (outstanding state) (retired state))
-    (And (included (accepted state) (retired state)) (distinct_ids (accepted state)))
+  And (separated (outstanding state) (retired state))
+  (And (included (accepted state) (retired state))
+  (distinct_ids (accepted state)))
 
 theorem mk_id_invariant
       (state : ClientState)

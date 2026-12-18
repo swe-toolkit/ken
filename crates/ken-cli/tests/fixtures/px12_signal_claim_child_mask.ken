@@ -58,10 +58,10 @@ proc sample (cap : Cap AFull) (command : String) : HostIO AFull Body visits [FS,
       cap
       (spawn_plan
         (bytes_encode "/bin/sh")
-        (Cons
-          Bytes
-          (bytes_encode "sh")
-          (Cons Bytes (bytes_encode "-c") (Cons Bytes (bytes_encode command) (Nil Bytes)))))
+        (Cons Bytes (bytes_encode "sh")
+        (Cons Bytes (bytes_encode "-c")
+        (Cons Bytes (bytes_encode command)
+        (Nil Bytes)))))
       child_status)
     (λanswer.
       match answer {

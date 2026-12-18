@@ -165,13 +165,10 @@ proc buffer_body
           (with_environment
             (spawn_plan
               (bytes_encode "PX10_CHILD_PROBE_PATH")
-              (Cons
-                Bytes
-                (bytes_encode "caller-zero")
-                (Cons
-                  Bytes
-                  (bytes_encode "argv-env")
-                  (Cons Bytes (bytes_encode "payload") (Nil Bytes)))))
+              (Cons Bytes (bytes_encode "caller-zero")
+              (Cons Bytes (bytes_encode "argv-env")
+              (Cons Bytes (bytes_encode "payload")
+              (Nil Bytes)))))
             (Cons
               (Prod Bytes Bytes)
               (MkProd Bytes Bytes (bytes_encode "PX10_REPLACED") (bytes_encode "old"))

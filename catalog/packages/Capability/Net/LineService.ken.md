@@ -484,31 +484,17 @@ fn count_digits (count : Nat) : List Nat =
   }
 
 const digit_table : List UInt8 =
-  Cons
-    UInt8
-    (48 : UInt8)
-    (Cons
-      UInt8
-      (49 : UInt8)
-      (Cons
-        UInt8
-        (50 : UInt8)
-        (Cons
-          UInt8
-          (51 : UInt8)
-          (Cons
-            UInt8
-            (52 : UInt8)
-            (Cons
-              UInt8
-              (53 : UInt8)
-              (Cons
-                UInt8
-                (54 : UInt8)
-                (Cons
-                  UInt8
-                  (55 : UInt8)
-                  (Cons UInt8 (56 : UInt8) (Cons UInt8 (57 : UInt8) (Nil UInt8))))))))))
+  Cons UInt8 (48 : UInt8)
+  (Cons UInt8 (49 : UInt8)
+  (Cons UInt8 (50 : UInt8)
+  (Cons UInt8 (51 : UInt8)
+  (Cons UInt8 (52 : UInt8)
+  (Cons UInt8 (53 : UInt8)
+  (Cons UInt8 (54 : UInt8)
+  (Cons UInt8 (55 : UInt8)
+  (Cons UInt8 (56 : UInt8)
+  (Cons UInt8 (57 : UInt8)
+  (Nil UInt8))))))))))
 
 fn digit_byte (digit : Nat) : UInt8 =
   match nth UInt8 digit digit_table {

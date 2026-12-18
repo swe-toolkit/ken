@@ -41,11 +41,10 @@ fn diagnostic_origin_label (origin : Origin) : String =
 
 pub fn diagnostic_to_doc (diagnostic : Diagnostic) : Doc =
   Group
-    (Concat
-      (text_string (diagnostic_origin_label (diagnostic_origin diagnostic)))
-      (Concat
-        (text_string ":")
-        (Concat Line (text_string (diagnostic_code_string (diagnostic_code diagnostic))))))
+    (Concat (text_string (diagnostic_origin_label (diagnostic_origin diagnostic)))
+    (Concat (text_string ":")
+    (Concat Line
+    (text_string (diagnostic_code_string (diagnostic_code diagnostic))))))
 ```
 
 ## 2. Trust and derivation

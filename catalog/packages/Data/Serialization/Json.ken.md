@@ -152,10 +152,8 @@ const json_example_nested_structure_size : Nat =
           Json
           "array"
           (JsonArray (Cons Json JsonNull (Cons Json (JsonBool True) (Nil Json)))))
-        (Cons
-          (Pair String Json)
-          (mk_pair String Json "leaf" (JsonString "x"))
-          (Nil (Pair String Json)))))
+      (Cons (Pair String Json) (mk_pair String Json "leaf" (JsonString "x"))
+      (Nil (Pair String Json)))))
 
 theorem json_example_contract_json_nat_add_right_suc
       (m : Nat) (n : Nat)

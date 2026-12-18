@@ -691,10 +691,9 @@ fn render_field (f : Field) (tail : List Octet) : List Octet =
       list_append
         Octet
         n
-        (Cons
-          Octet
-          colon
-          (Cons Octet sp (list_append Octet v (Cons Octet cr (Cons Octet lf tail)))))
+        (Cons Octet colon
+        (Cons Octet sp
+        (list_append Octet v (Cons Octet cr (Cons Octet lf tail)))))
   }
 
 fn render_through
@@ -999,223 +998,87 @@ const colon : Octet = MkOctet False True False True True True False False
 const digit_zero : Octet = MkOctet False False False False True True False False
 
 const http11 : List Octet =
-  Cons
-    Octet
-    (MkOctet False False False True False False True False)
-    (Cons
-      Octet
-      (MkOctet False False True False True False True False)
-      (Cons
-        Octet
-        (MkOctet False False True False True False True False)
-        (Cons
-          Octet
-          (MkOctet False False False False True False True False)
-          (Cons
-            Octet
-            (MkOctet True True True True False True False False)
-            (Cons
-              Octet
-              (MkOctet True False False False True True False False)
-              (Cons
-                Octet
-                (MkOctet False True True True False True False False)
-                (Cons
-                  Octet
-                  (MkOctet True False False False True True False False)
-                  (Nil Octet))))))))
+  Cons Octet (MkOctet False False False True False False True False)
+  (Cons Octet (MkOctet False False True False True False True False)
+  (Cons Octet (MkOctet False False True False True False True False)
+  (Cons Octet (MkOctet False False False False True False True False)
+  (Cons Octet (MkOctet True True True True False True False False)
+  (Cons Octet (MkOctet True False False False True True False False)
+  (Cons Octet (MkOctet False True True True False True False False)
+  (Cons Octet (MkOctet True False False False True True False False)
+  (Nil Octet))))))))
 
 const tchar_punctuation : List Octet =
-  Cons
-    Octet
-    (MkOctet True False False False False True False False)
-    (Cons
-      Octet
-      (MkOctet True True False False False True False False)
-      (Cons
-        Octet
-        (MkOctet False False True False False True False False)
-        (Cons
-          Octet
-          (MkOctet True False True False False True False False)
-          (Cons
-            Octet
-            (MkOctet False True True False False True False False)
-            (Cons
-              Octet
-              (MkOctet True True True False False True False False)
-              (Cons
-                Octet
-                (MkOctet False True False True False True False False)
-                (Cons
-                  Octet
-                  (MkOctet True True False True False True False False)
-                  (Cons
-                    Octet
-                    (MkOctet True False True True False True False False)
-                    (Cons
-                      Octet
-                      (MkOctet False True True True False True False False)
-                      (Cons
-                        Octet
-                        (MkOctet False True True True True False True False)
-                        (Cons
-                          Octet
-                          (MkOctet True True True True True False True False)
-                          (Cons
-                            Octet
-                            (MkOctet False False False False False True True False)
-                            (Cons
-                              Octet
-                              (MkOctet False False True True True True True False)
-                              (Cons
-                                Octet
-                                (MkOctet False True True True True True True False)
-                                (Nil Octet)))))))))))))))
+  Cons Octet (MkOctet True False False False False True False False)
+  (Cons Octet (MkOctet True True False False False True False False)
+  (Cons Octet (MkOctet False False True False False True False False)
+  (Cons Octet (MkOctet True False True False False True False False)
+  (Cons Octet (MkOctet False True True False False True False False)
+  (Cons Octet (MkOctet True True True False False True False False)
+  (Cons Octet (MkOctet False True False True False True False False)
+  (Cons Octet (MkOctet True True False True False True False False)
+  (Cons Octet (MkOctet True False True True False True False False)
+  (Cons Octet (MkOctet False True True True False True False False)
+  (Cons Octet (MkOctet False True True True True False True False)
+  (Cons Octet (MkOctet True True True True True False True False)
+  (Cons Octet (MkOctet False False False False False True True False)
+  (Cons Octet (MkOctet False False True True True True True False)
+  (Cons Octet (MkOctet False True True True True True True False)
+  (Nil Octet)))))))))))))))
 
 const content_length : List Octet =
-  Cons
-    Octet
-    (MkOctet True True False False False True True False)
-    (Cons
-      Octet
-      (MkOctet True True True True False True True False)
-      (Cons
-        Octet
-        (MkOctet False True True True False True True False)
-        (Cons
-          Octet
-          (MkOctet False False True False True True True False)
-          (Cons
-            Octet
-            (MkOctet True False True False False True True False)
-            (Cons
-              Octet
-              (MkOctet False True True True False True True False)
-              (Cons
-                Octet
-                (MkOctet False False True False True True True False)
-                (Cons
-                  Octet
-                  (MkOctet True False True True False True False False)
-                  (Cons
-                    Octet
-                    (MkOctet False False True True False True True False)
-                    (Cons
-                      Octet
-                      (MkOctet True False True False False True True False)
-                      (Cons
-                        Octet
-                        (MkOctet False True True True False True True False)
-                        (Cons
-                          Octet
-                          (MkOctet True True True False False True True False)
-                          (Cons
-                            Octet
-                            (MkOctet False False True False True True True False)
-                            (Cons
-                              Octet
-                              (MkOctet False False False True False True True False)
-                              (Nil Octet))))))))))))))
+  Cons Octet (MkOctet True True False False False True True False)
+  (Cons Octet (MkOctet True True True True False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet False False True False True True True False)
+  (Cons Octet (MkOctet True False True False False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet False False True False True True True False)
+  (Cons Octet (MkOctet True False True True False True False False)
+  (Cons Octet (MkOctet False False True True False True True False)
+  (Cons Octet (MkOctet True False True False False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet True True True False False True True False)
+  (Cons Octet (MkOctet False False True False True True True False)
+  (Cons Octet (MkOctet False False False True False True True False)
+  (Nil Octet))))))))))))))
 
 const transfer_encoding : List Octet =
-  Cons
-    Octet
-    (MkOctet False False True False True True True False)
-    (Cons
-      Octet
-      (MkOctet False True False False True True True False)
-      (Cons
-        Octet
-        (MkOctet True False False False False True True False)
-        (Cons
-          Octet
-          (MkOctet False True True True False True True False)
-          (Cons
-            Octet
-            (MkOctet True True False False True True True False)
-            (Cons
-              Octet
-              (MkOctet False True True False False True True False)
-              (Cons
-                Octet
-                (MkOctet True False True False False True True False)
-                (Cons
-                  Octet
-                  (MkOctet False True False False True True True False)
-                  (Cons
-                    Octet
-                    (MkOctet True False True True False True False False)
-                    (Cons
-                      Octet
-                      (MkOctet True False True False False True True False)
-                      (Cons
-                        Octet
-                        (MkOctet False True True True False True True False)
-                        (Cons
-                          Octet
-                          (MkOctet True True False False False True True False)
-                          (Cons
-                            Octet
-                            (MkOctet True True True True False True True False)
-                            (Cons
-                              Octet
-                              (MkOctet False False True False False True True False)
-                              (Cons
-                                Octet
-                                (MkOctet True False False True False True True False)
-                                (Cons
-                                  Octet
-                                  (MkOctet False True True True False True True False)
-                                  (Cons
-                                    Octet
-                                    (MkOctet True True True False False True True False)
-                                    (Nil Octet)))))))))))))))))
+  Cons Octet (MkOctet False False True False True True True False)
+  (Cons Octet (MkOctet False True False False True True True False)
+  (Cons Octet (MkOctet True False False False False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet True True False False True True True False)
+  (Cons Octet (MkOctet False True True False False True True False)
+  (Cons Octet (MkOctet True False True False False True True False)
+  (Cons Octet (MkOctet False True False False True True True False)
+  (Cons Octet (MkOctet True False True True False True False False)
+  (Cons Octet (MkOctet True False True False False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet True True False False False True True False)
+  (Cons Octet (MkOctet True True True True False True True False)
+  (Cons Octet (MkOctet False False True False False True True False)
+  (Cons Octet (MkOctet True False False True False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet True True True False False True True False)
+  (Nil Octet)))))))))))))))))
 
 const content_length_title : List Octet =
-  Cons
-    Octet
-    (MkOctet True True False False False False True False)
-    (Cons
-      Octet
-      (MkOctet True True True True False True True False)
-      (Cons
-        Octet
-        (MkOctet False True True True False True True False)
-        (Cons
-          Octet
-          (MkOctet False False True False True True True False)
-          (Cons
-            Octet
-            (MkOctet True False True False False True True False)
-            (Cons
-              Octet
-              (MkOctet False True True True False True True False)
-              (Cons
-                Octet
-                (MkOctet False False True False True True True False)
-                (Cons
-                  Octet
-                  (MkOctet True False True True False True False False)
-                  (Cons
-                    Octet
-                    (MkOctet False False True True False False True False)
-                    (Cons
-                      Octet
-                      (MkOctet True False True False False True True False)
-                      (Cons
-                        Octet
-                        (MkOctet False True True True False True True False)
-                        (Cons
-                          Octet
-                          (MkOctet True True True False False True True False)
-                          (Cons
-                            Octet
-                            (MkOctet False False True False True True True False)
-                            (Cons
-                              Octet
-                              (MkOctet False False False True False True True False)
-                              (Nil Octet))))))))))))))
+  Cons Octet (MkOctet True True False False False False True False)
+  (Cons Octet (MkOctet True True True True False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet False False True False True True True False)
+  (Cons Octet (MkOctet True False True False False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet False False True False True True True False)
+  (Cons Octet (MkOctet True False True True False True False False)
+  (Cons Octet (MkOctet False False True True False False True False)
+  (Cons Octet (MkOctet True False True False False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet True True True False False True True False)
+  (Cons Octet (MkOctet False False True False True True True False)
+  (Cons Octet (MkOctet False False False True False True True False)
+  (Nil Octet))))))))))))))
 
 fn scan_exact (s : Nat) (ph : Phase) (head : List Octet) (rest : List Octet) : HeadScan =
   scan (LimitedHead (add s (length Octet head))) ph (list_append Octet head rest)

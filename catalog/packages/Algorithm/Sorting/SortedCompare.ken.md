@@ -254,10 +254,11 @@ of each input, leaves the second `1` in the first column, and pairs the `2`s.
 import Core.Classes.LawfulClasses (leq_nat)
 
 const sorted_compare_example_first : List Nat =
-  Cons
-    Nat
-    Zero
-    (Cons Nat (Suc Zero) (Cons Nat (Suc Zero) (Cons Nat (Suc (Suc Zero)) (Nil Nat))))
+  Cons Nat Zero
+  (Cons Nat (Suc Zero)
+  (Cons Nat (Suc Zero)
+  (Cons Nat (Suc (Suc Zero))
+  (Nil Nat))))
 
 const sorted_compare_example_second : List Nat =
   Cons Nat (Suc Zero) (Cons Nat (Suc (Suc Zero)) (Nil Nat))
@@ -269,19 +270,11 @@ theorem sorted_compare_example_labels
     : Equal
         (List (Compared Nat))
         sorted_compare_example_rows
-        (Cons
-          (Compared Nat)
-          (FirstOnly Nat Zero)
-          (Cons
-            (Compared Nat)
-            (InBoth Nat (Suc Zero) (Suc Zero))
-            (Cons
-              (Compared Nat)
-              (FirstOnly Nat (Suc Zero))
-              (Cons
-                (Compared Nat)
-                (InBoth Nat (Suc (Suc Zero)) (Suc (Suc Zero)))
-                (Nil (Compared Nat)))))) =
+        (Cons (Compared Nat) (FirstOnly Nat Zero)
+        (Cons (Compared Nat) (InBoth Nat (Suc Zero) (Suc Zero))
+        (Cons (Compared Nat) (FirstOnly Nat (Suc Zero))
+        (Cons (Compared Nat) (InBoth Nat (Suc (Suc Zero)) (Suc (Suc Zero)))
+        (Nil (Compared Nat)))))) =
   Refl
 
 theorem sorted_compare_example_common_column

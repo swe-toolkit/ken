@@ -61,15 +61,11 @@ const Bracket : Type = ResourceBracketResult UInt8 Unit
 
 const address : SocketAddress =
   socket_ipv4
-    (VCons
-      UInt8
-      (Suc (Suc (Suc Zero)))
-      (127 : UInt8)
-      (VCons
-        UInt8
-        (Suc (Suc Zero))
-        (0 : UInt8)
-        (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero (1 : UInt8) (VNil UInt8)))))
+    (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
+    (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
+    (VCons UInt8 (Suc Zero) (0 : UInt8)
+    (VCons UInt8 Zero (1 : UInt8)
+    (VNil UInt8)))))
     (0 : UInt16)
 
 const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)

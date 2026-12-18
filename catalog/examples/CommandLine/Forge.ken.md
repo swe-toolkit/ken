@@ -11,13 +11,11 @@ import Data.Collections.NonEmpty (NonEmpty)
 import Data.Sums.Validation (Validation)
 
 const forge_build_options : List OptionSpec =
-  Cons
+  Cons OptionSpec (MkOptionSpec "verbose" (Some String "v") FlagOption "show build steps")
+  (Cons
     OptionSpec
-    (MkOptionSpec "verbose" (Some String "v") FlagOption "show build steps")
-    (Cons
-      OptionSpec
-      (MkOptionSpec "output" (Some String "o") ValueOption "write raw output bytes")
-      (Nil OptionSpec))
+    (MkOptionSpec "output" (Some String "o") ValueOption "write raw output bytes")
+  (Nil OptionSpec))
 
 const forge_build_positionals : List PositionalSpec =
   Cons PositionalSpec (MkPositionalSpec "input" True) (Nil PositionalSpec)
@@ -26,13 +24,9 @@ const forge_build_spec : CommandSpec =
   MkCommandSpec "build" "compile one input" forge_build_options forge_build_positionals
 
 const forge_inspect_options : List OptionSpec =
-  Cons
-    OptionSpec
-    (MkOptionSpec "format" (None String) ValueOption "select the report format")
-    (Cons
-      OptionSpec
-      (MkOptionSpec "quiet" (Some String "q") FlagOption "suppress headings")
-      (Nil OptionSpec))
+  Cons OptionSpec (MkOptionSpec "format" (None String) ValueOption "select the report format")
+  (Cons OptionSpec (MkOptionSpec "quiet" (Some String "q") FlagOption "suppress headings")
+  (Nil OptionSpec))
 
 const forge_inspect_positionals : List PositionalSpec =
   Cons PositionalSpec (MkPositionalSpec "artifact" True) (Nil PositionalSpec)

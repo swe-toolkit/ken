@@ -101,16 +101,12 @@ proc buffer_body
           (with_environment
             (spawn_plan
               (bytes_encode "/bin/sh")
+              (Cons Bytes (bytes_encode "caller-zero")
+              (Cons Bytes (bytes_encode "-c")
               (Cons
                 Bytes
-                (bytes_encode "caller-zero")
-                (Cons
-                  Bytes
-                  (bytes_encode "-c")
-                  (Cons
-                    Bytes
-                    (bytes_encode "printf ready; printf %s $$ > $PX10_READY_PATH; read line")
-                    (Nil Bytes)))))
+                (bytes_encode "printf ready; printf %s $$ > $PX10_READY_PATH; read line")
+              (Nil Bytes)))))
             (Cons
               (Prod Bytes Bytes)
               (MkProd

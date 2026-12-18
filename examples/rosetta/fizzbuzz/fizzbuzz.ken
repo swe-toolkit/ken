@@ -252,17 +252,8 @@ proc fizzBuzzLoop (remaining : Nat) (current : Nat) : Unit visits [Console] =
 -- ── Oracle ───────────────────────────────────────────────────────────────────
 -- main: fizzBuzzLine 1..20, one per line.
 const twenty : Nat =
-  Suc
-    (Suc
-      (Suc
-        (Suc
-          (Suc
-            (Suc
-              (Suc
-                (Suc
-                  (Suc
-                    (Suc
-                      (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))))))))))))
+  Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
+  (Suc Zero)))))))))))))))))))
 
 proc main
       (_input : ProcessInput) (_caps : ProgramCaps APartial)
