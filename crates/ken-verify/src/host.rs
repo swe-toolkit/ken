@@ -111,24 +111,12 @@ impl ExpectedFsEffect {
     /// Whether the scenario's spelling of the path resolved for `operation`
     /// requires a directory leaf. Derived here from the expected spelling,
     /// independently of the interpreter's splitter: a path whose final
-    /// `/`-separated piece is empty or `.` requires one, and a rename to
-    /// such a path requires its source to be a directory.
+    /// `/`-separated piece is empty or `.` requires one. Each rename side
+    /// carries its own spelling's bit.
     fn expected_directory_leaf(&self, operation: FsOpKind) -> bool {
-        fn names_directory_leaf(path: &[u8]) -> bool {
+        self.resolution(operation).is_some_and(|(path, _)| {
             matches!(path.rsplit(|byte| *byte == b'/').next(), Some([] | [b'.']))
-        }
-        match (self, operation) {
-            (
-                Self::Rename {
-                    source,
-                    destination,
-                },
-                FsOpKind::RenameSource,
-            ) => names_directory_leaf(source) || names_directory_leaf(destination),
-            _ => self
-                .resolution(operation)
-                .is_some_and(|(path, _)| names_directory_leaf(path)),
-        }
+        })
     }
 }
 
@@ -527,6 +515,10 @@ impl HostHandler for ScriptedPosixHost {
             .fs_rename_at(from_parent, from_leaf, to_parent, to_leaf)
     }
 
+    fn fs_probe_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
+        self.inner.fs_probe_directory_at(parent, leaf)
+    }
+
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()> {
         let expected = self.take_pending(HostOpV1::FsChangeMode);
         if !matches!(expected, Some(ExpectedFsEffect::ChangeMode { mode: expected, .. }) if expected == mode)
@@ -653,8 +645,8 @@ mod tests {
     /// divergence exactly when the interpreter's target differs from the
     /// expected spelling in its directory-leaf bit: expected `x` with actual
     /// `x/` and expected `x/` with actual `x` diverge; equal spellings do
-    /// not. For a rename to `moved/`, a source target that carries the
-    /// directory requirement matches and one that does not diverges.
+    /// not. For a rename of `d` to `moved/`, the source target matches
+    /// without the bit and diverges with it: each side carries its own.
     /// CLAIMED: the scripted host no longer accepts `x/` where a scenario
     /// expects `x`, or the reverse.
     /// THE GAP: only the read and rename-source resolutions are exercised.
@@ -707,8 +699,8 @@ mod tests {
             components: vec![b"d".to_vec()],
             directory_leaf: true,
         };
-        assert_eq!(check(rename(), carried, FsOpKind::RenameSource), None);
-        assert!(check(rename(), target(b"d"), FsOpKind::RenameSource).is_some());
+        assert_eq!(check(rename(), target(b"d"), FsOpKind::RenameSource), None);
+        assert!(check(rename(), carried, FsOpKind::RenameSource).is_some());
 
         // A whole scripted rename of `d/` to `moved/` resolves both sides,
         // performs the rename, and records no divergence.
@@ -733,9 +725,8 @@ mod tests {
             .root
             .clone();
         let no_follow = capabilities::SymlinkPolicy::NoFollow;
-        let mut source = target(b"d/");
+        let source = target(b"d/");
         let destination = target(b"moved/");
-        source.directory_leaf |= destination.directory_leaf;
         let Ok(Resolution::Parent(from_parent, from_leaf)) =
             host.fs_resolve(&root, &source, FsOpKind::RenameSource, no_follow)
         else {

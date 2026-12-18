@@ -343,6 +343,17 @@ mod linux {
         .map_err(io::Error::from)
     }
 
+    pub(super) fn probe_directory_at(parent: &Handle, leaf: &PathComponent) -> io::Result<()> {
+        fs::openat(
+            &*parent.0,
+            leaf.as_bytes(),
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o666),
+        )
+        .map(drop)
+        .map_err(io::Error::from)
+    }
+
     pub(super) fn open_resource_at(
         parent: &Handle,
         leaf: &PathComponent,
@@ -958,6 +969,24 @@ pub fn open_at(
     }
 }
 
+/// Classify a leaf as a directory without opening it for reading or
+/// writing. `O_PATH | O_DIRECTORY | O_NOFOLLOW` needs search permission on
+/// the parent only, so the answer is: Ok for a directory (readable or not),
+/// ENOTDIR for a non-directory, ENOENT for a missing leaf, and EACCES only
+/// when the parent cannot be searched. The descriptor is closed on return.
+pub fn probe_directory_at(parent: &RootedHandle, leaf: &PathComponent) -> HostResult<()> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::probe_directory_at(&parent.inner, leaf).map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (parent, leaf);
+        unsupported()
+    }
+}
+
 pub fn open_resource_at_v1(
     parent: &RootedHandle,
     leaf: &PathComponent,
@@ -1509,7 +1538,7 @@ mod tests {
         // trips `parse_probe`'s "duplicate probe fact". Those pre-existing gates
         // are the real first line for duplicates; this anchor is not, and does
         // not claim to be.
-        const EXPECTED_ABI_FACT_NAMES: [&str; 44] = [
+        const EXPECTED_ABI_FACT_NAMES: [&str; 45] = [
             "POINTER_WIDTH",
             "POINTER_ALIGNMENT",
             "C_CHAR_WIDTH",
@@ -1535,6 +1564,7 @@ mod tests {
             "O_TRUNC",
             "O_DIRECTORY",
             "O_NOFOLLOW",
+            "O_PATH",
             "O_CLOEXEC",
             "AT_REMOVEDIR",
             "AT_EMPTY_PATH",

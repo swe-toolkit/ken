@@ -179,6 +179,10 @@ impl HostHandler for ScriptedHost {
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()> {
         self.posix.fs_change_mode_at(handle, mode)
     }
+
+    fn fs_probe_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
+        self.posix.fs_probe_directory_at(parent, leaf)
+    }
 }
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");

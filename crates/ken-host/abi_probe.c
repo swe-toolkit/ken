@@ -34,6 +34,7 @@ int main(void) {
     printf("O_TRUNC=%lld\n", (long long)O_TRUNC);
     printf("O_DIRECTORY=%lld\n", (long long)O_DIRECTORY);
     printf("O_NOFOLLOW=%lld\n", (long long)O_NOFOLLOW);
+    printf("O_PATH=%lld\n", (long long)O_PATH);
     printf("O_CLOEXEC=%lld\n", (long long)O_CLOEXEC);
     printf("AT_REMOVEDIR=%lld\n", (long long)AT_REMOVEDIR);
     printf("AT_EMPTY_PATH=%lld\n", (long long)AT_EMPTY_PATH);

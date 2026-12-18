@@ -555,6 +555,7 @@ fn linux_raw_facts() -> Vec<(&'static str, u64)> {
         ("O_TRUNC", general::O_TRUNC.into()),
         ("O_DIRECTORY", general::O_DIRECTORY.into()),
         ("O_NOFOLLOW", general::O_NOFOLLOW.into()),
+        ("O_PATH", general::O_PATH.into()),
         ("O_CLOEXEC", general::O_CLOEXEC.into()),
         ("AT_REMOVEDIR", general::AT_REMOVEDIR.into()),
         ("AT_EMPTY_PATH", general::AT_EMPTY_PATH.into()),
