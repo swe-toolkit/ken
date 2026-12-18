@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-// A run of this tool on these fixtures took 7 to 17 s locally, checking
+// A run of this tool on these fixtures took 7 to 22 s locally, checking
 // included. Five times that absorbs a shared CI runner.
 const RUN: Duration = Duration::from_secs(120);
 
@@ -36,6 +36,18 @@ struct Ran {
 /// `dirs`, with `args` as its argv. `full_stdout` sends stdout to
 /// `/dev/full`, so every write to it fails.
 fn run(files: &[(&str, &[u8])], dirs: &[&str], args: &[&str], full_stdout: bool) -> Ran {
+    run_in(files, dirs, args, full_stdout, None)
+}
+
+/// `run`, and when `fail_close` names one of `files`, the final close of
+/// that file fails with EIO.
+fn run_in(
+    files: &[(&str, &[u8])],
+    dirs: &[&str],
+    args: &[&str],
+    full_stdout: bool,
+    fail_close: Option<&str>,
+) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     for (name, bytes) in files {
         std::fs::write(dir.path().join(name), bytes).unwrap();
@@ -59,6 +71,11 @@ fn run(files: &[(&str, &[u8])], dirs: &[&str], args: &[&str], full_stdout: bool)
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(File::create(dir.path().join("stderr")).unwrap());
+    if let Some(name) = fail_close {
+        command
+            .env("LD_PRELOAD", failing_close_preload(dir.path()))
+            .env("KEN_TEST_FAIL_CLOSE", dir.path().join(name));
+    }
     let started = Instant::now();
     let mut child = command.spawn().expect("spawn ken run");
     let status = loop {
@@ -82,6 +99,113 @@ fn run(files: &[(&str, &[u8])], dirs: &[&str], args: &[&str], full_stdout: bool)
         },
         stderr: std::fs::read(dir.path().join("stderr")).unwrap(),
     }
+}
+
+// An LD_PRELOAD library that makes the release of the file named by
+// KEN_TEST_FAIL_CLOSE fail with EIO. The host closes the file's own
+// descriptor without going through libc, so `close` cannot be interposed.
+// Instead, the first read of the file, which the host makes through libc
+// `pread64` on a clone of that descriptor, finds the descriptor it was cloned
+// from and installs a seccomp filter: from then on, close of that descriptor
+// number fails with EIO and leaves it open. Clones are other numbers and
+// close normally. The descriptor never closes, so its number is never reused.
+fn failing_close_preload(dir: &Path) -> PathBuf {
+    let source = dir.join("failing_close.c");
+    let library = dir.join("libfailing_close.so");
+    std::fs::write(
+        &source,
+        r#"#define _GNU_SOURCE
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+static int armed = 0;
+
+static int same_file(int fd, const struct stat *target) {
+  struct stat st;
+  return fstat(fd, &st) == 0 && st.st_dev == target->st_dev &&
+         st.st_ino == target->st_ino;
+}
+
+/* The lowest other descriptor on the target: the file's own descriptor,
+   of which `clone` is a copy. */
+static int original_of(int clone, const struct stat *target) {
+  DIR *dir = opendir("/proc/self/fd");
+  if (!dir) return -1;
+  int own = dirfd(dir), found = -1;
+  struct dirent *entry;
+  while ((entry = readdir(dir))) {
+    if (entry->d_name[0] == '.') continue;
+    int other = atoi(entry->d_name);
+    if (other == clone || other == own) continue;
+    if (same_file(other, target) && (found < 0 || other < found)) found = other;
+  }
+  closedir(dir);
+  return found;
+}
+
+/* Every thread's close(fd) now fails with EIO and leaves fd open. */
+static void fail_close_of(int fd) {
+  struct sock_filter filter[] = {
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 0, 5),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_close, 0, 3),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned)fd, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EIO),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog prog = {sizeof filter / sizeof filter[0], filter};
+  prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+  syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog);
+}
+
+static void arm(int fd) {
+  const char *path = getenv("KEN_TEST_FAIL_CLOSE");
+  struct stat target;
+  if (armed || !path || stat(path, &target) != 0 || !same_file(fd, &target)) return;
+  int original = original_of(fd, &target);
+  if (original < 0) return;
+  armed = 1;
+  fail_close_of(original);
+}
+
+ssize_t pread(int fd, void *buf, size_t count, off_t offset) {
+  static ssize_t (*next)(int, void *, size_t, off_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "pread");
+  arm(fd);
+  return next(fd, buf, count, offset);
+}
+
+ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
+  static ssize_t (*next)(int, void *, size_t, off64_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "pread64");
+  arm(fd);
+  return next(fd, buf, count, offset);
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&library)
+        .arg(&source)
+        .arg("-ldl")
+        .status()
+        .expect("compile the failing-close preload");
+    assert!(status.success(), "failing-close preload compilation failed");
+    library
 }
 
 /// Runs one row and asserts a successful exit, exactly `expected` on stdout,
@@ -318,6 +442,23 @@ fn an_unreadable_file_exits_1_and_is_named() {
         ran.stderr,
         b"cannot read file: missing\ncannot read file: d\n"
     );
+}
+
+/// A file whose close fails after all of it was written is named on stderr,
+/// and the next file continues from the state it left: its held CR joins the
+/// next file's LF. The stdout is GNU's for the same argv without the fault.
+#[test]
+fn a_close_failure_keeps_the_held_cr_and_names_the_file() {
+    let ran = run_in(
+        &[("a", b"a\r"), ("b", b"\nb\n")],
+        &[],
+        &["-E", "a", "b"],
+        false,
+        Some("a"),
+    );
+    assert_eq!(ran.code, 1, "{:?}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(ran.stdout, b"a^M$\nb$\n");
+    assert_eq!(ran.stderr, b"cannot close file: a\n");
 }
 
 /// Unsupported options, standard input and no operand exit 2 with the usage
