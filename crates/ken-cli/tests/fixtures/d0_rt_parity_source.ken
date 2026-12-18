@@ -12,6 +12,12 @@ MkProcessInput arguments environment working_directory |-> bytes_length working_
 fn rt_negative_from (source : Int) : Int =
   sub_int (sub_int (0 : Int) source) (1 : Int)
 
+fn rt_uint64_max_from (source : Int) : Int =
+  add_int 18446744073709551615 (sub_int source source)
+
+fn rt_uint64_overflow_from (source : Int) : Int =
+  add_int 18446744073709551615 (add_int (1 : Int) (sub_int source source))
+
 fn rt_body_ok (_buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) =
   host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
@@ -336,10 +342,10 @@ proc rt_cap41_offset_out_of_range_stage (rt_source : Int) (cap : Cap AFull)
 
 fn rt_uint64_checked_bounds_stage (rt_source : Int) (_cap : Cap AFull)
   : HostIO AFull ExitCode =
-  match intToUInt64 18446744073709551615 {
+  match intToUInt64 (rt_uint64_max_from rt_source) {
   None |-> host_pure AFull ExitCode (ExitCode.Failure 61);
   Some bounded |-> match intToUInt64
-      (add_int 18446744073709551615 1) {
+      (rt_uint64_overflow_from rt_source) {
     Some overflow |-> host_pure AFull ExitCode (ExitCode.Failure 62);
     None |-> match intToUInt64 (rt_negative_from rt_source) {
       Some negative |-> host_pure AFull ExitCode (ExitCode.Failure 63);
