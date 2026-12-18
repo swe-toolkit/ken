@@ -287,6 +287,42 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
      census needs a disposition read; a new first refusal after the
      agreement check (the 16th stop; Research re-triggers at the 18th).
 
+10. **Step 7f: the source-body owner rides on the occurrence** (Architect
+    `evt_1tdcf6mqp0cw1` on entry 20, Research `evt_3sr4z1v78nwyt`; a recut
+    in place, not a new node). Start from WIP `4a77d4c52`.
+    - **C first, independent of the recut.** At core.rs:9954, :13398 and
+      :13552, `body_raw_owner` reads
+      `source_body_owner(operands.body.continuation_origin)`, as the
+      standalone definition does (units.rs:7512). Leave the
+      `check_body_raw_owner` call unchanged. Report the four
+      recursor_fusion tests by name.
+    - **D0 (log-only; Runtime runs it, the Architect reads it).** Over the
+      WP's rows, log every derivation where `source_body_owner(child
+      origin)` differs from the inherited stamp, and every check where
+      `body_raw_owner` differs from the stamp. Zero child mismatches lets
+      the recut proceed.
+    - **Recut B.** `SourceOccurrence` and `OwnedSourceOccurrence` gain
+      `body_owner: SourceBodyOwner`. `retained_body_occurrence(origin)`
+      (core.rs:15310) is the sole root constructor and stamps
+      `source_body_owner(origin)`. `child_occurrence`,
+      `case_body_occurrence` and `owned_case_body_occurrence` take the
+      parent occurrence and inherit its stamp (about 46 derivation sites;
+      the signature change makes the compiler list them, including the
+      source machine's deferred work items).
+      `source_aggregate_occurrence_in_body` (aggregates.rs:1549, :2371) and
+      every `check_body_raw_owner` read the stamp. Delete
+      `Lowering::body_raw_owner`, `SourceBodyEntry`, and the body_raw_owner
+      installs in AmbientBodyAuthority and EffectAuthority. The emission-owner
+      and defining-unit roles stay as step 7b typed them.
+    - **Keep.** The step 7/7b role types, fix A until the recut subsumes
+      it, C, and every AC row.
+    - **Not authorized.** Naming the owner change at any further inline
+      seat.
+    - **Stops.** A recursor_fusion test still refuses at
+      `check_body_raw_owner` after C (report the fixture,
+      `source_body_owner(continuation_origin)` and `key.consumer_owner`);
+      any D0 child mismatch (the positional tree crosses owners).
+
 ## Acceptance
 
 - **AC-1.** u2:99 builds under the limit, and its instructions at the
@@ -377,7 +413,10 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 18. Count 18 (entry 18 at the PX8-F O1 build on candidate
+§1a count 18; next Research trigger at 21. Entry 20 (step-7 B/C at WIP
+4a77d4c52, Architect `evt_1tdcf6mqp0cw1`, the held ruling resumed on
+Research `evt_3sr4z1v78nwyt`) is within this count: it is not a new
+stop. Count 18 (entry 18 at the PX8-F O1 build on candidate
 878944dbc, Architect `evt_2r24qe3a50n0k`, advancing; Research advisory
 `evt_675t9ggmtrqa5`; ruling `evt_42pp63ymp7m5x`: O1 stands, the
 seed-relative law goes to RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY;
@@ -506,6 +545,7 @@ after the step-4 population measurement. Entry 1 is independent.
 18. Nested activation's terminal charged to the outer seed: keyed on
     terminal-node membership in one global absorbing set, not on the seed's
     member or activation.
+20. B: the handler-owned drive (owner 3) lowers owner 4's eliminator case bodies through drive_response_at_source -> lower_host_carried_recursor with body_raw_owner still owner 3; no planner-named entry covers the descent. C: three fusion-local seats (core.rs:9954, 13398, 13552) root the entered body's owner at worker_body_origin while the standalone definition (units.rs:7512) roots it at continuation_origin. Keyed on which seat entered the foreign body, and which root that seat chose.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
@@ -520,6 +560,10 @@ required-argument bind closes it (`evt_2vcj9cka2fdff`).
 Entries 10 and 11 are one defect (`evt_4v72cbmwtwww2`): an inline entry
 into another source body's retained root does not install that body's
 owner. The census-measured `SourceBodyEntry` closes the class.
+Entries 10, 11 and 20 share one predicate (`evt_1tdcf6mqp0cw1`): the
+source-body owner is an ambient moved by hand at enumerated inline-entry
+seats, so `SourceBodyEntry` could not close the class. Step 7f writes the
+owner once, where the occurrence is created, and derivation inherits it.
 Entry 12 shares the predicate of entries 7 to 11 (`evt_2xsb513qyqftt`): 7b
 typed three roles but left the emitted instance uncarried, so an
 instance-role reader falls back to the raw defining unit. Carrying the
