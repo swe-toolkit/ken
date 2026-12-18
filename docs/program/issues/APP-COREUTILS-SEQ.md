@@ -30,8 +30,14 @@ authoring obstacle in the README as an authoring finding, and name the
 
 - **Base.** `origin/main` `cc33ebd67`.
 - **Measured GNU 9.7 behaviour** (`LC_ALL=C`):
-  - `seq -w -3 3` prints `-3 -2 -1 00 01 02 03`, one per line. The width
-    is the widest of the printed values, and the minus sign counts.
+  - `-w` width is the widest of the FIRST and LAST operand texts, not of
+    the printed values. INCREMENT does not count, a leading `+` is dropped,
+    a `-` counts, and zeros pad after the sign. Measured: `seq -w 1 4 10`
+    prints `01 05 09`; `seq -w -3 3` prints `-3 -2 -1 00 01 02 03`;
+    `seq -w 007 9` prints `007 008 009`; `seq -w -05 0` ends `-01 000`;
+    `seq -w 1 100 5` prints `1`.
+  - `seq -w -0 1` prints `-0 01`: GNU keeps a negative zero. `Int` has none,
+    so this is a documented divergence.
   - `seq -s, 3` prints `1,2,3` followed by a newline. SEP goes between
     values, not after the last one.
   - `seq 5 -2 0` prints `5 3 1`.
@@ -52,8 +58,8 @@ stop and report the mismatch; do not build around it.
 - **AC-1.** The rows above, plus a negative descending sequence with `-w`,
   are byte-equal to GNU `seq` output recorded in the test.
 - **AC-2.** Mutations: emit SEP after the last value; compute the `-w`
-  width without the minus sign; reduce `Int` to a 64-bit value. Each must
-  fail a named row and pass again once restored.
+  width from printed values instead of operand text; reduce `Int` to a
+  64-bit value. Each must fail a named row and pass again once restored.
 - **AC-3.** CI is green.
 
 ## Stop conditions
