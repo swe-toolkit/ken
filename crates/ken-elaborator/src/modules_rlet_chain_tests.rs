@@ -52,6 +52,14 @@ fn on_the_stated_stack(row: &str, check: fn()) {
     );
 }
 
+/// Source: LANG-CATALOG-SOURCE-DEPTH-STACK-OVERFLOW, AC-2b ("restoring the
+/// recursion in `rewrite_rexpr`'s `RLet` arm reddens" a named row) and the
+/// frame's module-rewrite clause (Steward ruling `evt_a9ww4gs6xjc`: the `RLet`
+/// body arm of `rewrite_rexpr_inner_rlet` iterates, in rewrite order). AC-2b
+/// names the AC-1 rows, but on top of LANG-RESOLVE-ELAB-NESTING-DEPTH they
+/// stay green with that recursion restored, so this row carries AC-2b
+/// (Steward ruling `evt_pxabh914cvpe`). Row: this test; assertion: the
+/// child's success, then `depth == LETS` and the binding order.
 /// Promise class: durable invariant, the module rewriter spends constant
 /// native stack per `let` that is directly the body of a `let`.
 /// MEASURED: `rewrite_rexpr` on a chain of `LETS` lets, with no callers' frames
