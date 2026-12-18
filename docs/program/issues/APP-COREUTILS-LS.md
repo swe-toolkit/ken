@@ -25,7 +25,19 @@ standard output is not a terminal and `LC_ALL=C` is set:
 
 - one name per line, sorted bytewise;
 - entries whose names begin with `.` are omitted;
-- with no operand, the working directory is listed.
+- operands name directories or files under the working directory.
+
+Listing the working directory itself is out of scope (Steward ruling
+2026-12-18, `evt_1vv9sbrbrw4fn`). At base `6cc0b1797`, `withDirectory` on
+`.`, `./`, `./.` and the empty path returns `IOError.InvalidInput`, and
+`file_metadata` on the same paths returns `KDirectory`. The open path needs a
+parent plus a leaf, and §1.14.1 has no root-open case. With no operand, or
+with one of these operands, `ls` calls `withDirectory` on the path as given and
+prints `ls: cannot open directory '.': <message>`, then exits 2. There is no
+workaround: no reopening through a parent, no fallback driven by metadata, and
+no new capability path. The literate file records this as an authoring finding
+and names the cause. Whether root-open is a spec gap is with the Architect, and
+LS does not wait for that answer.
 
 The cycle has three purposes (operator 2026-12-18): a practical program, a
 demo, and a search for weaknesses in the language or compiler. Record each
@@ -39,7 +51,7 @@ authoring obstacle in the literate file as an authoring finding, and name the
   `ken example` fence is refused as an entrypoint
   (`crates/ken-cli/tests/verify_example_main_not_entrypoint.rs`). The
   catalog's `.ken.md` packages are the style model.
-- **Base.** `origin/main` `cc33ebd67`.
+- **Base.** `origin/main` `6cc0b1797`.
 - **Directory reads.** Use `withDirectory` (`Capability.Filesystem.Authority`)
   and `readDirectoryBatch` (`Capability.System.IO`), as specified in
   `spec/30-surface/38-ffi-io.md` near line 2500. `examples/tree_mirror` is
@@ -66,7 +78,8 @@ stop and report the mismatch; do not build around it.
 
 - **AC-1.** The rows above, an empty directory, and a directory that
   needs more than one `readDirectoryBatch` call are byte-equal to GNU
-  `ls`. Name the entry count that forces a second batch.
+  `ls`. Name the entry count that forces a second batch. One more row
+  pins the no-operand divergence: the exact stderr line and exit 2.
 - **AC-2.** The missing-operand row matches GNU on the stderr line, the
   stdout listing and exit 2.
 - **AC-3.** Mutations: list dot entries; drop the second batch; list
@@ -75,6 +88,6 @@ stop and report the mismatch; do not build around it.
 
 ## Stop conditions
 
-- The directory capability cannot be reached from an interpreted example
-  program, or `DirEntry` exposes no entry name.
+- A named directory operand such as `lsd` cannot be opened from an
+  interpreted example program, or `DirEntry` exposes no entry name.
 - The tool needs a new catalog component or law.
