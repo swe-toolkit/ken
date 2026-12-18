@@ -30,7 +30,7 @@ use crate::ast::{
 };
 use crate::error::{ElabError, Span};
 use crate::resolve::{
-    self, RCtorDecl, RDecl, RDeclKind, RExplicitCtorDecl, RExpr, RInfixOperator, RMatchArm,
+    self, RCtorDecl, RDecl, RDeclKind, RExplicitCtorDecl, RExpr, RInfixOperator,
     RPatKind, RPattern, RPropIntro, RTelescopeEntry, RType,
 };
 use crate::ElabEnv;
@@ -3555,67 +3555,46 @@ fn rewrite_rtype(
 fn rewrite_rtype_inner(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    ty: RType,
+    mut ty: RType,
     kernel_head: Option<&'static str>,
 ) -> Result<RType, ElabError> {
-    Ok(match ty {
-        RType::RCon(name, span) if kernel_head == Some(name.as_str()) => RType::RCon(name, span),
+    match &mut ty {
+        RType::RCon(name, _) if kernel_head == Some(name.as_str()) => {}
         RType::RCon(name, span) => {
-            let (name, selected) = resolve_checked_ref(scope, exports, &name, &span)?;
-            match selected {
+            let (name, selected) = resolve_checked_ref(scope, exports, name, span)?;
+            let span = std::mem::take(span);
+            ty = match selected {
                 Some(id) => RType::RCheckedGlobal { name, id, span },
                 None => RType::RCon(name, span),
-            }
+            };
         }
-        RType::RCheckedGlobal { name, id, span } => RType::RCheckedGlobal { name, id, span },
-        RType::RVarTy(i, n, s) => RType::RVarTy(i, n, s),
-        RType::RPatternAliasTy(slot, name, span) => RType::RPatternAliasTy(slot, name, span),
-        RType::RUniv(l, s) => RType::RUniv(l, s),
-        RType::RPi(x, a, b, s) => RType::RPi(
-            x,
-            Box::new(rewrite_rtype(scope, exports, *a)?),
-            Box::new(rewrite_rtype(scope, exports, *b)?),
-            s,
-        ),
-        RType::RSigma(x, a, b, s) => RType::RSigma(
-            x,
-            Box::new(rewrite_rtype(scope, exports, *a)?),
-            Box::new(rewrite_rtype(scope, exports, *b)?),
-            s,
-        ),
-        RType::RArr(a, b, s) => RType::RArr(
-            Box::new(rewrite_rtype(scope, exports, *a)?),
-            Box::new(rewrite_rtype(scope, exports, *b)?),
-            s,
-        ),
-        RType::REffectArr(a, row, b, s) => RType::REffectArr(
-            Box::new(rewrite_rtype(scope, exports, *a)?),
-            row,
-            Box::new(rewrite_rtype(scope, exports, *b)?),
-            s,
-        ),
-        RType::RRefine(x, a, phi, s) => RType::RRefine(
-            x,
-            Box::new(rewrite_rtype(scope, exports, *a)?),
-            Box::new(rewrite_rexpr(scope, exports, *phi)?),
-            s,
-        ),
-        RType::RApp(f, a, s) => RType::RApp(
-            Box::new(rewrite_rtype_inner(scope, exports, *f, kernel_head)?),
-            Box::new(rewrite_rtype(scope, exports, *a)?),
-            s,
-        ),
-        RType::RTrunc(a, s) => {
-            RType::RTrunc(Box::new(rewrite_rtype(scope, exports, *a)?), s)
+        RType::RCheckedGlobal { .. }
+        | RType::RVarTy(..)
+        | RType::RPatternAliasTy(..)
+        | RType::RUniv(..) => {}
+        RType::RPi(_, a, b, _)
+        | RType::RSigma(_, a, b, _)
+        | RType::RArr(a, b, _)
+        | RType::REffectArr(a, _, b, _) => {
+            **a = rewrite_rtype(scope, exports, a.take())?;
+            **b = rewrite_rtype(scope, exports, b.take())?;
         }
+        RType::RRefine(_, a, phi, _) => {
+            **a = rewrite_rtype(scope, exports, a.take())?;
+            **phi = rewrite_rexpr(scope, exports, phi.take())?;
+        }
+        RType::RApp(f, a, _) => {
+            **f = rewrite_rtype_inner(scope, exports, f.take(), kernel_head)?;
+            **a = rewrite_rtype(scope, exports, a.take())?;
+        }
+        RType::RTrunc(a, _) => **a = rewrite_rtype(scope, exports, a.take())?,
         // Rewrite the base through the EXPRESSION rewriter, as `RRefine` does
         // with its predicate: the projected object can name an imported
         // binding, so skipping it would leave an unrewritten reference that
         // fails to resolve only in a module context.
-        RType::RProj(base, field, s) => {
-            RType::RProj(Box::new(rewrite_rexpr(scope, exports, *base)?), field, s)
-        }
-    })
+        RType::RProj(base, _, _) => **base = rewrite_rexpr(scope, exports, base.take())?,
+    }
+    Ok(ty)
 }
 
 fn rexpr_kernel_head(expr: &RExpr) -> Option<&'static str> {
@@ -3744,21 +3723,20 @@ fn rewrite_rexpr_leaf(expr: RExpr) -> Result<RExpr, ElabError> {
 fn rewrite_rexpr_inner_rcon(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RCon(name, span) = e else {
+    let RExpr::RCon(name, span) = &mut e else {
         unreachable!("rewrite_rexpr_inner_rcon dispatch")
     };
     if kernel_head == Some(name.as_str()) {
-        return Ok(RExpr::RCon(name, span));
+        return Ok(e);
     }
-    Ok({
-        let (name, selected) = resolve_checked_ref(scope, exports, &name, &span)?;
-        match selected {
-            Some(id) => RExpr::RCheckedGlobal { name, id, span },
-            None => RExpr::RCon(name, span),
-        }
+    let (name, selected) = resolve_checked_ref(scope, exports, name, span)?;
+    let span = std::mem::take(span);
+    Ok(match selected {
+        Some(id) => RExpr::RCheckedGlobal { name, id, span },
+        None => RExpr::RCon(name, span),
     })
 }
 
@@ -3766,425 +3744,357 @@ fn rewrite_rexpr_inner_rcon(
 fn rewrite_rexpr_inner_rapp(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RApp(f, a, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rapp dispatch")
-    };
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RApp(
-            Box::new(rewrite_rexpr_inner(scope, exports, *f, kernel_head)?),
-            Box::new(rewrite_rexpr(scope, exports, *a)?),
-            s,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RApp(f, a, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rapp dispatch")
+        };
+        **f = rewrite_rexpr_inner(scope, exports, f.take(), kernel_head)?;
+        **a = rewrite_rexpr(scope, exports, a.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rlam(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RLam(n, b, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rlam dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RLam(
-            n,
-            Box::new(rewrite_rexpr(scope, exports, *b)?),
-            s,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RLam(_, b, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rlam dispatch")
+        };
+        **b = rewrite_rexpr(scope, exports, b.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rlet(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RLet(x, ty, rhs, body, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rlet dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RLet(
-            x,
-            ty.map(|t| rewrite_rtype(scope, exports, t)).transpose()?,
-            Box::new(rewrite_rexpr(scope, exports, *rhs)?),
-            Box::new(rewrite_rexpr(scope, exports, *body)?),
-            s,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RLet(_, ty, rhs, body, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rlet dispatch")
+        };
+        if let Some(ty) = ty {
+            *ty = rewrite_rtype(scope, exports, ty.take())?;
+        }
+        **rhs = rewrite_rexpr(scope, exports, rhs.take())?;
+        **body = rewrite_rexpr(scope, exports, body.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rasc(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RAsc(e, t, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rasc dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RAsc(
-            Box::new(rewrite_rexpr(scope, exports, *e)?),
-            Box::new(rewrite_rtype(scope, exports, *t)?),
-            s,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RAsc(inner, t, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rasc dispatch")
+        };
+        **inner = rewrite_rexpr(scope, exports, inner.take())?;
+        **t = rewrite_rtype(scope, exports, t.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rold(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::ROld(e, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rold dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| Ok(RExpr::ROld(Box::new(rewrite_rexpr(scope, exports, *e)?), s)))?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::ROld(inner, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rold dispatch")
+        };
+        **inner = rewrite_rexpr(scope, exports, inner.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rbecomes(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RBecomes(index, name, value, span) = e else {
-        unreachable!("rewrite_rexpr_inner_rbecomes dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RBecomes(
-            index,
-            name,
-            Box::new(rewrite_rexpr(scope, exports, *value)?),
-            span,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RBecomes(_, _, value, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rbecomes dispatch")
+        };
+        **value = rewrite_rexpr(scope, exports, value.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rbinop(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RBinOp(op, l, r, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rbinop dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RBinOp(
-            op,
-            Box::new(rewrite_rexpr(scope, exports, *l)?),
-            Box::new(rewrite_rexpr(scope, exports, *r)?),
-            s,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RBinOp(_, l, r, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rbinop dispatch")
+        };
+        **l = rewrite_rexpr(scope, exports, l.take())?;
+        **r = rewrite_rexpr(scope, exports, r.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rstandardop(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RStandardOp { op, lhs, rhs, span } = e else {
-        unreachable!("rewrite_rexpr_inner_rstandardop dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RStandardOp {
-            op,
-            lhs: Box::new(rewrite_rexpr(scope, exports, *lhs)?),
-            rhs: Box::new(rewrite_rexpr(scope, exports, *rhs)?),
-            span,
-        })
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RStandardOp { lhs, rhs, .. } = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rstandardop dispatch")
+        };
+        **lhs = rewrite_rexpr(scope, exports, lhs.take())?;
+        **rhs = rewrite_rexpr(scope, exports, rhs.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rinfixspine(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RInfixSpine {
-        operands,
-        operators,
-        span,
-    } = e
-    else {
-        unreachable!("rewrite_rexpr_inner_rinfixspine dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RInfixSpine {
-            operands: operands
-                .into_iter()
-                .map(|operand| rewrite_rexpr(scope, exports, operand))
-                .collect::<Result<Vec<_>, _>>()?,
-            operators: operators
-                .into_iter()
-                .map(|operator| match operator {
-                    RInfixOperator::Builtin(op, span) => Ok(RInfixOperator::Builtin(op, span)),
-                    RInfixOperator::User(name, span) => {
-                        let (name, selected) = resolve_checked_ref(scope, exports, &name, &span)?;
-                        Ok(match selected {
-                            Some(id) => RInfixOperator::CheckedUser(name, id, span),
-                            None => RInfixOperator::User(name, span),
-                        })
-                    }
-                    RInfixOperator::CheckedUser(name, id, span) => {
-                        Ok(RInfixOperator::CheckedUser(name, id, span))
-                    }
-                })
-                .collect::<Result<Vec<_>, ElabError>>()?,
-            span,
-        })
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RInfixSpine {
+            operands,
+            operators,
+            span: _,
+        } = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rinfixspine dispatch")
+        };
+        for operand in operands.iter_mut() {
+            *operand = rewrite_rexpr(scope, exports, operand.take())?;
+        }
+        for operator in operators.iter_mut() {
+            if let RInfixOperator::User(name, span) = operator {
+                let (name, selected) = resolve_checked_ref(scope, exports, name, span)?;
+                let span = std::mem::take(span);
+                *operator = match selected {
+                    Some(id) => RInfixOperator::CheckedUser(name, id, span),
+                    None => RInfixOperator::User(name, span),
+                };
+            }
+        }
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rmatch(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RMatch {
-        scrut,
-        equation,
-        arms,
-        span,
-    } = e
-    else {
-        unreachable!("rewrite_rexpr_inner_rmatch dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        let scrut = Box::new(rewrite_rexpr(scope, exports, *scrut)?);
+    rewrite_rexpr_arm(move || {
+        let RExpr::RMatch { scrut, arms, .. } = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rmatch dispatch")
+        };
+        **scrut = rewrite_rexpr(scope, exports, scrut.take())?;
         // Keep recursive match descent free of per-arm iterator frames. The
         // iterator/Result collection adds a chain of adapter frames
         // for every nested source match; a finite checked program must not
         // become unresolvable merely because the prelude gained declarations.
-        let mut rewritten_arms = Vec::with_capacity(arms.len());
-        for arm in arms {
-            rewritten_arms.push(RMatchArm {
-                pat: rewrite_rpattern(scope, exports, arm.pat)?,
-                guard: arm
-                    .guard
-                    .map(|guard| rewrite_rexpr(scope, exports, guard))
-                    .transpose()?,
-                body: rewrite_rexpr(scope, exports, arm.body)?,
-                span: arm.span,
-                scope_width: arm.scope_width,
-            });
+        for arm in arms.iter_mut() {
+            arm.pat = rewrite_rpattern(scope, exports, arm.pat.take())?;
+            if let Some(guard) = &mut arm.guard {
+                *guard = rewrite_rexpr(scope, exports, guard.take())?;
+            }
+            arm.body = rewrite_rexpr(scope, exports, arm.body.take())?;
         }
-        let arms = rewritten_arms;
-        Ok(RExpr::RMatch {
-            scrut,
-            equation,
-            arms,
-            span,
-        })
-    })?)
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rif(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RIf {
-        condition,
-        then_branch,
-        else_branch,
-        span,
-    } = e
-    else {
-        unreachable!("rewrite_rexpr_inner_rif dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RIf {
-            condition: Box::new(rewrite_rexpr(scope, exports, *condition)?),
-            then_branch: Box::new(rewrite_rexpr(scope, exports, *then_branch)?),
-            else_branch: Box::new(rewrite_rexpr(scope, exports, *else_branch)?),
-            span,
-        })
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RIf {
+            condition,
+            then_branch,
+            else_branch,
+            span: _,
+        } = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rif dispatch")
+        };
+        **condition = rewrite_rexpr(scope, exports, condition.take())?;
+        **then_branch = rewrite_rexpr(scope, exports, then_branch.take())?;
+        **else_branch = rewrite_rexpr(scope, exports, else_branch.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rpair(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RPair(components, span) = e else {
-        unreachable!("rewrite_rexpr_inner_rpair dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RPair(
-            components
-                .into_iter()
-                .map(|component| rewrite_rexpr(scope, exports, component))
-                .collect::<Result<Vec<_>, _>>()?,
-            span,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RPair(components, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rpair dispatch")
+        };
+        for component in components.iter_mut() {
+            *component = rewrite_rexpr(scope, exports, component.take())?;
+        }
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rrecord(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RRecord { base, fields, span } = e else {
-        unreachable!("rewrite_rexpr_inner_rrecord dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RRecord {
-            base: base
-                .map(|base| rewrite_rexpr(scope, exports, *base).map(Box::new))
-                .transpose()?,
-            fields: fields
-                .into_iter()
-                .map(|(name, value, name_span)| {
-                    Ok((name, rewrite_rexpr(scope, exports, value)?, name_span))
-                })
-                .collect::<Result<Vec<_>, ElabError>>()?,
-            span,
-        })
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RRecord { base, fields, .. } = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rrecord dispatch")
+        };
+        if let Some(base) = base {
+            **base = rewrite_rexpr(scope, exports, base.take())?;
+        }
+        for (_, value, _) in fields.iter_mut() {
+            *value = rewrite_rexpr(scope, exports, value.take())?;
+        }
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rposproj(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RPosProj(e, index, span) = e else {
-        unreachable!("rewrite_rexpr_inner_rposproj dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RPosProj(
-            Box::new(rewrite_rexpr(scope, exports, *e)?),
-            index,
-            span,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RPosProj(inner, _, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rposproj dispatch")
+        };
+        **inner = rewrite_rexpr(scope, exports, inner.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rproj(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RProj(e, field, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rproj dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RProj(
-            Box::new(rewrite_rexpr(scope, exports, *e)?),
-            field,
-            s,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RProj(inner, _, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rproj dispatch")
+        };
+        **inner = rewrite_rexpr(scope, exports, inner.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rpi(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RPi(x, a, b, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rpi dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RPi(
-            x,
-            Box::new(rewrite_rtype(scope, exports, *a)?),
-            Box::new(rewrite_rexpr(scope, exports, *b)?),
-            s,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RPi(_, a, b, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rpi dispatch")
+        };
+        **a = rewrite_rtype(scope, exports, a.take())?;
+        **b = rewrite_rexpr(scope, exports, b.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rsigma(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RSigma(x, a, b, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rsigma dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RSigma(
-            x,
-            Box::new(rewrite_rtype(scope, exports, *a)?),
-            Box::new(rewrite_rexpr(scope, exports, *b)?),
-            s,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RSigma(_, a, b, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rsigma dispatch")
+        };
+        **a = rewrite_rtype(scope, exports, a.take())?;
+        **b = rewrite_rexpr(scope, exports, b.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rarrow(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RArrow(a, b, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rarrow dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RArrow(
-            Box::new(rewrite_rexpr(scope, exports, *a)?),
-            Box::new(rewrite_rexpr(scope, exports, *b)?),
-            s,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RArrow(a, b, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rarrow dispatch")
+        };
+        **a = rewrite_rexpr(scope, exports, a.take())?;
+        **b = rewrite_rexpr(scope, exports, b.take())?;
+        Ok(e)
+    })
 }
 
 #[inline(never)]
@@ -4198,88 +4108,69 @@ fn rewrite_rexpr_inner_rattachedproofref(
         subject,
         proof_name,
         span,
-    } = e
+    } = &e
     else {
         unreachable!("rewrite_rexpr_inner_rattachedproofref dispatch")
     };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        let (name, selected) = resolve_attached_ref(scope, exports, &subject, &proof_name, &span)?;
+    rewrite_rexpr_arm(|| {
+        let (name, selected) = resolve_attached_ref(scope, exports, subject, proof_name, span)?;
+        let span = span.clone();
         Ok(match selected {
             Some(id) => RExpr::RCheckedGlobal { name, id, span },
             None => RExpr::RCon(name, span),
         })
-    })?)
+    })
 }
 
 #[inline(never)]
 fn rewrite_rexpr_inner_rtrunc(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    e: RExpr,
+    mut e: RExpr,
     kernel_head: Option<&'static str>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RTrunc(e, s) = e else {
-        unreachable!("rewrite_rexpr_inner_rtrunc dispatch")
-    };
     let _ = &kernel_head;
-    Ok(rewrite_rexpr_arm(|| {
-        Ok(RExpr::RTrunc(
-            Box::new(rewrite_rexpr(scope, exports, *e)?),
-            s,
-        ))
-    })?)
+    rewrite_rexpr_arm(move || {
+        let RExpr::RTrunc(inner, _) = &mut e else {
+            unreachable!("rewrite_rexpr_inner_rtrunc dispatch")
+        };
+        **inner = rewrite_rexpr(scope, exports, inner.take())?;
+        Ok(e)
+    })
 }
 
 fn rewrite_rpattern(
     scope: &Scope,
     exports: &HashMap<String, HashMap<String, String>>,
-    p: RPattern,
+    mut p: RPattern,
 ) -> Result<RPattern, ElabError> {
-    let kind = match p.kind {
-        RPatKind::Wild => RPatKind::Wild,
-        RPatKind::Var(n, slot) => RPatKind::Var(n, slot),
+    match &mut p.kind {
+        RPatKind::Wild | RPatKind::Var(..) | RPatKind::CheckedCtor(..) | RPatKind::Literal(..) => {}
         RPatKind::Ctor(name, subs) => {
-            let (name, selected) = resolve_checked_ref(scope, exports, &name, &p.span)?;
-            let subs = subs
-                .into_iter()
-                .map(|s| rewrite_rpattern(scope, exports, s))
-                .collect::<Result<Vec<_>, ElabError>>()?;
-            match selected {
+            let (name, selected) = resolve_checked_ref(scope, exports, name, &p.span)?;
+            let mut subs = std::mem::take(subs);
+            for sub in &mut subs {
+                *sub = rewrite_rpattern(scope, exports, sub.take())?;
+            }
+            p.kind = match selected {
                 Some(id) => RPatKind::CheckedCtor(name, id, subs),
                 None => RPatKind::Ctor(name, subs),
+            };
+        }
+        RPatKind::Tuple(children) | RPatKind::Or(children) => {
+            for child in children {
+                *child = rewrite_rpattern(scope, exports, child.take())?;
             }
         }
-        RPatKind::CheckedCtor(name, id, subs) => RPatKind::CheckedCtor(name, id, subs),
-        RPatKind::Tuple(components) => RPatKind::Tuple(
-            components
-                .into_iter()
-                .map(|component| rewrite_rpattern(scope, exports, component))
-                .collect::<Result<Vec<_>, ElabError>>()?,
-        ),
-        RPatKind::Record(fields) => RPatKind::Record(
-            fields
-                .into_iter()
-                .map(|mut field| {
-                    field.pattern = rewrite_rpattern(scope, exports, field.pattern)?;
-                    Ok(field)
-                })
-                .collect::<Result<Vec<_>, ElabError>>()?,
-        ),
-        RPatKind::As(inner, alias, slot) => RPatKind::As(
-            Box::new(rewrite_rpattern(scope, exports, *inner)?),
-            alias,
-            slot,
-        ),
-        RPatKind::Or(alternatives) => RPatKind::Or(
-            alternatives
-                .into_iter()
-                .map(|alternative| rewrite_rpattern(scope, exports, alternative))
-                .collect::<Result<Vec<_>, ElabError>>()?,
-        ),
-        RPatKind::Literal(literal, slot) => RPatKind::Literal(literal, slot),
-    };
-    Ok(RPattern { kind, span: p.span })
+        RPatKind::Record(fields) => {
+            for field in fields {
+                field.pattern = rewrite_rpattern(scope, exports, field.pattern.take())?;
+            }
+        }
+        RPatKind::As(inner, _, _) => **inner = rewrite_rpattern(scope, exports, inner.take())?,
+    }
+    Ok(p)
 }
 
 fn rewrite_rdecl(

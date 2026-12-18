@@ -19916,185 +19916,112 @@ fn reassociate_rexpr(
 
 #[inline(never)]
 fn reassociate_rexpr_rapp(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RApp(function, argument, span) = expr else {
+    let RExpr::RApp(function, argument, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rapp dispatch")
     };
-    Ok(RExpr::RApp(
-        Box::new(reassociate_rexpr(
-            *function,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        Box::new(reassociate_rexpr(
-            *argument,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    **function = reassociate_rexpr(function.take(), globals, fixities, standard_operators)?;
+    **argument = reassociate_rexpr(argument.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rlam(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RLam(name, body, span) = expr else {
+    let RExpr::RLam(_, body, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rlam dispatch")
     };
-    Ok(RExpr::RLam(
-        name,
-        Box::new(reassociate_rexpr(
-            *body,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    **body = reassociate_rexpr(body.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rlet(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RLet(name, ty, value, body, span) = expr else {
+    let RExpr::RLet(_, ty, value, body, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rlet dispatch")
     };
-    Ok(RExpr::RLet(
-        name,
-        ty.map(|ty| reassociate_rtype(ty, globals, fixities, standard_operators))
-            .transpose()?,
-        Box::new(reassociate_rexpr(
-            *value,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        Box::new(reassociate_rexpr(
-            *body,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    if let Some(ty) = ty {
+        *ty = reassociate_rtype(ty.take(), globals, fixities, standard_operators)?;
+    }
+    **value = reassociate_rexpr(value.take(), globals, fixities, standard_operators)?;
+    **body = reassociate_rexpr(body.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rasc(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RAsc(value, ty, span) = expr else {
+    let RExpr::RAsc(value, ty, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rasc dispatch")
     };
-    Ok(RExpr::RAsc(
-        Box::new(reassociate_rexpr(
-            *value,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        Box::new(reassociate_rtype(
-            *ty,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    **value = reassociate_rexpr(value.take(), globals, fixities, standard_operators)?;
+    **ty = reassociate_rtype(ty.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rold(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::ROld(value, span) = expr else {
+    let RExpr::ROld(value, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rold dispatch")
     };
-    Ok(RExpr::ROld(
-        Box::new(reassociate_rexpr(
-            *value,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    **value = reassociate_rexpr(value.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rbecomes(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RBecomes(index, name, value, span) = expr else {
+    let RExpr::RBecomes(_, _, value, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rbecomes dispatch")
     };
-    Ok(RExpr::RBecomes(
-        index,
-        name,
-        Box::new(reassociate_rexpr(
-            *value,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    **value = reassociate_rexpr(value.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rbinop(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RBinOp(operator, lhs, rhs, span) = expr else {
+    let RExpr::RBinOp(_, lhs, rhs, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rbinop dispatch")
     };
-    Ok(RExpr::RBinOp(
-        operator,
-        Box::new(reassociate_rexpr(
-            *lhs,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        Box::new(reassociate_rexpr(
-            *rhs,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    **lhs = reassociate_rexpr(lhs.take(), globals, fixities, standard_operators)?;
+    **rhs = reassociate_rexpr(rhs.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rinfixspine(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
@@ -20103,10 +20030,11 @@ fn reassociate_rexpr_rinfixspine(
         operands,
         operators,
         ..
-    } = expr
+    } = &mut expr
     else {
         unreachable!("reassociate_rexpr_rinfixspine dispatch")
     };
+    let (operands, operators) = (std::mem::take(operands), std::mem::take(operators));
     Ok({
         let mut operands = operands
             .into_iter()
@@ -20139,52 +20067,27 @@ fn reassociate_rexpr_rinfixspine(
 
 #[inline(never)]
 fn reassociate_rexpr_rmatch(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RMatch {
-        scrut,
-        equation,
-        arms,
-        span,
-    } = expr
-    else {
+    let RExpr::RMatch { scrut, arms, .. } = &mut expr else {
         unreachable!("reassociate_rexpr_rmatch dispatch")
     };
-    Ok(RExpr::RMatch {
-        scrut: Box::new(reassociate_rexpr(
-            *scrut,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        equation,
-        arms: arms
-            .into_iter()
-            .map(|arm| {
-                Ok(RMatchArm {
-                    pat: arm.pat,
-                    guard: arm
-                        .guard
-                        .map(|guard| {
-                            reassociate_rexpr(guard, globals, fixities, standard_operators)
-                        })
-                        .transpose()?,
-                    body: reassociate_rexpr(arm.body, globals, fixities, standard_operators)?,
-                    span: arm.span,
-                    scope_width: arm.scope_width,
-                })
-            })
-            .collect::<Result<Vec<_>, ElabError>>()?,
-        span,
-    })
+    **scrut = reassociate_rexpr(scrut.take(), globals, fixities, standard_operators)?;
+    for arm in arms {
+        if let Some(guard) = &mut arm.guard {
+            *guard = reassociate_rexpr(guard.take(), globals, fixities, standard_operators)?;
+        }
+        arm.body = reassociate_rexpr(arm.body.take(), globals, fixities, standard_operators)?;
+    }
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rif(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
@@ -20193,272 +20096,161 @@ fn reassociate_rexpr_rif(
         condition,
         then_branch,
         else_branch,
-        span,
-    } = expr
+        span: _,
+    } = &mut expr
     else {
         unreachable!("reassociate_rexpr_rif dispatch")
     };
-    Ok(RExpr::RIf {
-        condition: Box::new(reassociate_rexpr(
-            *condition,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        then_branch: Box::new(reassociate_rexpr(
-            *then_branch,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        else_branch: Box::new(reassociate_rexpr(
-            *else_branch,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    })
+    **condition = reassociate_rexpr(condition.take(), globals, fixities, standard_operators)?;
+    **then_branch =
+        reassociate_rexpr(then_branch.take(), globals, fixities, standard_operators)?;
+    **else_branch =
+        reassociate_rexpr(else_branch.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rpair(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RPair(components, span) = expr else {
+    let RExpr::RPair(components, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rpair dispatch")
     };
-    Ok(RExpr::RPair(
-        components
-            .into_iter()
-            .map(|component| reassociate_rexpr(component, globals, fixities, standard_operators))
-            .collect::<Result<Vec<_>, _>>()?,
-        span,
-    ))
+    for component in components {
+        *component = reassociate_rexpr(component.take(), globals, fixities, standard_operators)?;
+    }
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rrecord(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RRecord { base, fields, span } = expr else {
+    let RExpr::RRecord { base, fields, .. } = &mut expr else {
         unreachable!("reassociate_rexpr_rrecord dispatch")
     };
-    Ok(RExpr::RRecord {
-        base: base
-            .map(|base| {
-                reassociate_rexpr(*base, globals, fixities, standard_operators).map(Box::new)
-            })
-            .transpose()?,
-        fields: fields
-            .into_iter()
-            .map(|(name, value, name_span)| {
-                Ok((
-                    name,
-                    reassociate_rexpr(value, globals, fixities, standard_operators)?,
-                    name_span,
-                ))
-            })
-            .collect::<Result<Vec<_>, ElabError>>()?,
-        span,
-    })
+    if let Some(base) = base {
+        **base = reassociate_rexpr(base.take(), globals, fixities, standard_operators)?;
+    }
+    for (_, value, _) in fields {
+        *value = reassociate_rexpr(value.take(), globals, fixities, standard_operators)?;
+    }
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rproj(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RProj(value, field, span) = expr else {
+    let RExpr::RProj(value, _, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rproj dispatch")
     };
-    Ok(RExpr::RProj(
-        Box::new(reassociate_rexpr(
-            *value,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        field,
-        span,
-    ))
+    **value = reassociate_rexpr(value.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rposproj(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RPosProj(value, index, span) = expr else {
+    let RExpr::RPosProj(value, _, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rposproj dispatch")
     };
-    Ok(RExpr::RPosProj(
-        Box::new(reassociate_rexpr(
-            *value,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        index,
-        span,
-    ))
+    **value = reassociate_rexpr(value.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rpi(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RPi(name, domain, codomain, span) = expr else {
+    let RExpr::RPi(_, domain, codomain, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rpi dispatch")
     };
-    Ok(RExpr::RPi(
-        name,
-        Box::new(reassociate_rtype(
-            *domain,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        Box::new(reassociate_rexpr(
-            *codomain,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    **domain = reassociate_rtype(domain.take(), globals, fixities, standard_operators)?;
+    **codomain = reassociate_rexpr(codomain.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rsigma(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RSigma(name, domain, codomain, span) = expr else {
+    let RExpr::RSigma(_, domain, codomain, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rsigma dispatch")
     };
-    Ok(RExpr::RSigma(
-        name,
-        Box::new(reassociate_rtype(
-            *domain,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        Box::new(reassociate_rexpr(
-            *codomain,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    **domain = reassociate_rtype(domain.take(), globals, fixities, standard_operators)?;
+    **codomain = reassociate_rexpr(codomain.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rarrow(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RArrow(domain, codomain, span) = expr else {
+    let RExpr::RArrow(domain, codomain, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rarrow dispatch")
     };
-    Ok(RExpr::RArrow(
-        Box::new(reassociate_rexpr(
-            *domain,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        Box::new(reassociate_rexpr(
-            *codomain,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    **domain = reassociate_rexpr(domain.take(), globals, fixities, standard_operators)?;
+    **codomain = reassociate_rexpr(codomain.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 #[inline(never)]
 fn reassociate_rexpr_rtrunc(
-    expr: RExpr,
+    mut expr: RExpr,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RExpr, ElabError> {
-    let RExpr::RTrunc(inner, span) = expr else {
+    let RExpr::RTrunc(inner, _) = &mut expr else {
         unreachable!("reassociate_rexpr_rtrunc dispatch")
     };
-    Ok(RExpr::RTrunc(
-        Box::new(reassociate_rexpr(
-            *inner,
-            globals,
-            fixities,
-            standard_operators,
-        )?),
-        span,
-    ))
+    **inner = reassociate_rexpr(inner.take(), globals, fixities, standard_operators)?;
+    Ok(expr)
 }
 
 fn reassociate_rtype(
-    ty: RType,
+    mut ty: RType,
     globals: &HashMap<String, GlobalId>,
     fixities: &HashMap<GlobalId, Fixity>,
     standard_operators: Option<&HashMap<StandardOperatorRole, GlobalId>>,
 ) -> Result<RType, ElabError> {
-    Ok(match ty {
-        RType::RPi(name, domain, codomain, span) => RType::RPi(
-            name,
-            Box::new(reassociate_rtype(*domain, globals, fixities, standard_operators)?),
-            Box::new(reassociate_rtype(*codomain, globals, fixities, standard_operators)?),
-            span,
-        ),
-        RType::RSigma(name, domain, codomain, span) => RType::RSigma(
-            name,
-            Box::new(reassociate_rtype(*domain, globals, fixities, standard_operators)?),
-            Box::new(reassociate_rtype(*codomain, globals, fixities, standard_operators)?),
-            span,
-        ),
-        RType::RArr(domain, codomain, span) => RType::RArr(
-            Box::new(reassociate_rtype(*domain, globals, fixities, standard_operators)?),
-            Box::new(reassociate_rtype(*codomain, globals, fixities, standard_operators)?),
-            span,
-        ),
-        RType::REffectArr(domain, row, codomain, span) => RType::REffectArr(
-            Box::new(reassociate_rtype(*domain, globals, fixities, standard_operators)?),
-            row,
-            Box::new(reassociate_rtype(*codomain, globals, fixities, standard_operators)?),
-            span,
-        ),
-        RType::RRefine(name, carrier, predicate, span) => RType::RRefine(
-            name,
-            Box::new(reassociate_rtype(*carrier, globals, fixities, standard_operators)?),
-            Box::new(reassociate_rexpr(*predicate, globals, fixities, standard_operators)?),
-            span,
-        ),
-        RType::RApp(function, argument, span) => RType::RApp(
-            Box::new(reassociate_rtype(*function, globals, fixities, standard_operators)?),
-            Box::new(reassociate_rtype(*argument, globals, fixities, standard_operators)?),
-            span,
-        ),
+    match &mut ty {
+        RType::RPi(_, first, second, _)
+        | RType::RSigma(_, first, second, _)
+        | RType::RArr(first, second, _)
+        | RType::REffectArr(first, _, second, _)
+        | RType::RApp(first, second, _) => {
+            **first = reassociate_rtype(first.take(), globals, fixities, standard_operators)?;
+            **second = reassociate_rtype(second.take(), globals, fixities, standard_operators)?;
+        }
+        RType::RRefine(_, carrier, predicate, _) => {
+            **carrier = reassociate_rtype(carrier.take(), globals, fixities, standard_operators)?;
+            **predicate =
+                reassociate_rexpr(predicate.take(), globals, fixities, standard_operators)?;
+        }
         // `‖A‖` — descend into the truncated type. This is REACHING, not
         // defensive: this per-declaration pass runs at DECLARED fixity, and its
         // `RRefine` arm reassociates the predicate (`reassociate_rexpr`). A
@@ -20471,8 +20263,8 @@ fn reassociate_rtype(
         // operators of conflicting associativity / a non-associative operator in
         // a chain) that a correct descent REJECTS. Mutation-proven by
         // `d1_annotation_trunc_mixed_precedence_predicate_reassociates_under_truncation`.
-        RType::RTrunc(inner, span) => {
-            RType::RTrunc(Box::new(reassociate_rtype(*inner, globals, fixities, standard_operators)?), span)
+        RType::RTrunc(inner, _) => {
+            **inner = reassociate_rtype(inner.take(), globals, fixities, standard_operators)?;
         }
         // `d.Query` — descend into the base through the EXPRESSION half, the
         // same split `RRefine` above makes for its predicate.
@@ -20486,13 +20278,16 @@ fn reassociate_rtype(
         // `reassociate_default_expr` was given a descending arm in the same
         // change, and the unreachability argument is the part that rots when
         // the base's shape widens. Three lines cost less than the argument.
-        RType::RProj(base, field, span) => RType::RProj(
-            Box::new(reassociate_rexpr(*base, globals, fixities, standard_operators)?),
-            field,
-            span,
-        ),
-        leaf => leaf,
-    })
+        RType::RProj(base, _, _) => {
+            **base = reassociate_rexpr(base.take(), globals, fixities, standard_operators)?;
+        }
+        RType::RUniv(..)
+        | RType::RCon(..)
+        | RType::RCheckedGlobal { .. }
+        | RType::RVarTy(..)
+        | RType::RPatternAliasTy(..) => {}
+    }
+    Ok(ty)
 }
 
 fn install_fixity_binding(
@@ -27426,21 +27221,21 @@ fn compile_record_column(
     result
 }
 
-fn expand_top_or_pattern(pattern: RPattern) -> Vec<RPattern> {
+fn expand_top_or_pattern(mut pattern: RPattern) -> Vec<RPattern> {
     let span = pattern.span.clone();
-    match pattern.kind {
-        RPatKind::Or(alternatives) => alternatives
+    match &mut pattern.kind {
+        RPatKind::Or(alternatives) => std::mem::take(alternatives)
             .into_iter()
             .flat_map(expand_top_or_pattern)
             .collect(),
-        RPatKind::As(inner, name, slot) => expand_top_or_pattern(*inner)
+        RPatKind::As(inner, name, slot) => expand_top_or_pattern(inner.take())
             .into_iter()
             .map(|alternative| RPattern {
-                kind: RPatKind::As(Box::new(alternative), name.clone(), slot),
+                kind: RPatKind::As(Box::new(alternative), name.clone(), *slot),
                 span: span.clone(),
             })
             .collect(),
-        kind => vec![RPattern { kind, span }],
+        _ => vec![pattern],
     }
 }
 
@@ -31203,9 +30998,8 @@ mod nested_lift_association_tests {
         let host_id = env.globals["Nat"];
         let host = env.env.inductive(host_id).expect("Nat declaration").clone();
         let parsed = parse_expr("match Zero { True |-> Zero }").expect("match parses");
-        let RExpr::RMatch { arms, span, .. } =
-            resolve_expr_standalone(&parsed).expect("match resolves")
-        else {
+        let resolved = resolve_expr_standalone(&parsed).expect("match resolves");
+        let RExpr::RMatch { arms, span, .. } = &resolved else {
             panic!("expected a resolved match")
         };
         let expected = Term::IndFormer {
@@ -31293,12 +31087,12 @@ mod nested_lift_association_tests {
         .expect("lifted body parses");
         let mut resolved = resolve_expr_standalone(&parsed).expect("lifted body resolves");
         for _ in 0..3 {
-            let RExpr::RLam(_, body, _) = resolved else {
+            let RExpr::RLam(_, body, _) = &mut resolved else {
                 panic!("expected three setup lambdas")
             };
-            resolved = *body;
+            resolved = body.take();
         }
-        let RExpr::RMatch { arms, span, .. } = resolved else {
+        let RExpr::RMatch { arms, span, .. } = &resolved else {
             panic!("setup lambdas must contain the lifted List match")
         };
 
@@ -31841,7 +31635,8 @@ mod nested_lift_association_tests {
         // Resolve the literal surface selector first. Its spelling is arbitrary:
         // the binding identity is index 0, not a carrier/ctor/field/motive name.
         let parsed = parse_expr("let u : Type = Type in recursive result for u").unwrap();
-        let RExpr::RLet(_, _, _, selector, _) = resolve_expr_standalone(&parsed).unwrap() else {
+        let resolved = resolve_expr_standalone(&parsed).unwrap();
+        let RExpr::RLet(_, _, _, selector, _) = &resolved else {
             panic!("expected the source selector under its ordinary let binding");
         };
         let RExpr::RRecursiveResult {
@@ -31849,7 +31644,7 @@ mod nested_lift_association_tests {
             binding_span,
             span,
             ..
-        } = &*selector
+        } = &**selector
         else {
             panic!("expected resolved recursive-result selector");
         };
@@ -31894,10 +31689,11 @@ mod nested_lift_association_tests {
 
     fn resolved_selector(source: &str) -> RExpr {
         let parsed = parse_expr(source).unwrap();
-        let RExpr::RLet(_, _, _, selector, _) = resolve_expr_standalone(&parsed).unwrap() else {
+        let mut resolved = resolve_expr_standalone(&parsed).unwrap();
+        let RExpr::RLet(_, _, _, selector, _) = &mut resolved else {
             panic!("expected selector beneath its source binding");
         };
-        *selector
+        selector.take()
     }
 
     #[test]

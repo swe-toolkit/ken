@@ -100,17 +100,17 @@ fn ac2_ac3_group_and_nested_forms_resolve_and_lower_identically() {
 
     let parsed = parse_expr(grouped).unwrap();
     let resolved = resolve_expr_standalone(&parsed).unwrap();
-    let RExpr::RLet(a, _, _, body, _) = resolved else {
+    let RExpr::RLet(a, _, _, body, _) = &resolved else {
         panic!("outer binding must lower to RLet");
     };
-    let RExpr::RLet(x, Some(ty), rhs, body, _) = *body else {
+    let RExpr::RLet(x, Some(ty), rhs, body, _) = &**body else {
         panic!("second binding must lower to nested RLet");
     };
     assert_eq!(a, "a");
     assert_eq!(x, "x");
     assert!(matches!(ty, RType::RVarTy(0, ref name, _) if name == "a"));
-    assert!(matches!(*rhs, RExpr::RCon(ref name, _) if name == "Zero"));
-    assert!(matches!(*body, RExpr::RVar(0, ref name, _) if name == "x"));
+    assert!(matches!(**rhs, RExpr::RCon(ref name, _) if name == "Zero"));
+    assert!(matches!(**body, RExpr::RVar(0, ref name, _) if name == "x"));
 
     let mut grouped_env = ElabEnv::new().unwrap();
     let mut nested_env = ElabEnv::new().unwrap();
