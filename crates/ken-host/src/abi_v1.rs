@@ -5570,6 +5570,75 @@ mod tests {
         assert_eq!(successes, 7);
     }
 
+    /// Promise class: durable invariant (POSIX: a trailing slash on a
+    /// non-directory is ENOTDIR; on a directory it changes nothing).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, FsChangeMode to
+    /// 0600 of the regular file `x` spelled `x/` or `x/.` fails with
+    /// Io(NotDirectory) and leaves its mode and bytes unchanged; of the
+    /// missing `absent/` fails with Io(NotFound) and creates nothing. Of
+    /// the directory `d/` it succeeds and sets 0750, as `d` then sets 0755.
+    /// The control, plain `x` to 0600, succeeds and sets 0600.
+    /// CLAIMED: in the native lane, change-mode through a target ending in
+    /// `/` or `.` never changes a regular file's mode.
+    /// THE GAP: an unreadable directory is refused with or without the
+    /// suffix (both open the leaf for reading); no row covers it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_change_mode_requires_a_directory_leaf_in_the_native_lane() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = trailing_slash_scope("chmod");
+        let initialized = context(&directory);
+        let mode_of = |name: &str| {
+            std::fs::symlink_metadata(directory.join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        let change = |path: &[u8], mode: u16| {
+            native_fs_row(
+                &initialized,
+                HostOpV1::FsChangeMode,
+                CanonicalRequestV1::FsChangeMode {
+                    path: path.to_vec(),
+                    mode,
+                },
+            )
+        };
+        let x_mode = mode_of("x");
+        assert_ne!(x_mode, 0o600);
+        for (path, cause) in [
+            (b"x/".as_slice(), IoErrorIdentityV1::NotDirectory),
+            (b"x/.", IoErrorIdentityV1::NotDirectory),
+            (b"absent/", IoErrorIdentityV1::NotFound),
+        ] {
+            let before = scope_bytes(&directory);
+            let outcome = change(path, 0o600);
+            eprintln!("native FsChangeMode {path:?}: {outcome:?}");
+            assert_eq!(
+                file_error_cause(&outcome),
+                Some(FileErrorCauseV1::Io(cause)),
+                "{path:?}"
+            );
+            assert_eq!(
+                scope_bytes(&directory),
+                before,
+                "{path:?} changed the scope"
+            );
+            assert_eq!(mode_of("x"), x_mode, "{path:?} changed the mode of x");
+        }
+        assert!(file_error_cause(&change(b"d/", 0o750)).is_none());
+        assert_eq!(mode_of("d"), 0o750);
+        assert!(file_error_cause(&change(b"d", 0o755)).is_none());
+        assert_eq!(mode_of("d"), 0o755);
+        assert!(file_error_cause(&change(b"x", 0o600)).is_none());
+        assert_eq!(mode_of("x"), 0o600);
+
+        unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     /// Promise class: durable invariant (a rename resolves and refuses its
     /// source before its destination, with or without a trailing slash).
     ///

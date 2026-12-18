@@ -12429,6 +12429,67 @@ mod trailing_slash_directory_leaf_tests {
         assert_eq!(successes, 7);
     }
 
+    /// Promise class: durable invariant (POSIX: a trailing slash on a
+    /// non-directory is ENOTDIR; on a directory it changes nothing).
+    ///
+    /// MEASURED: through the typed dispatcher into the interpreter's production
+    /// backend, FsChangeMode to
+    /// 0600 of the regular file `x` spelled `x/` or `x/.` fails with
+    /// Io(NotDirectory) and leaves its mode and bytes unchanged; of the
+    /// missing `absent/` fails with Io(NotFound) and creates nothing. Of
+    /// the directory `d/` it succeeds and sets 0750, as `d` then sets 0755.
+    /// The control, plain `x` to 0600, succeeds and sets 0600.
+    /// CLAIMED: in the interpreter lane, change-mode through a target ending in
+    /// `/` or `.` never changes a regular file's mode.
+    /// THE GAP: an unreadable directory is refused with or without the
+    /// suffix (both open the leaf for reading); no row covers it.
+    #[test]
+    fn trailing_slash_change_mode_requires_a_directory_leaf_in_the_interpreter_lane() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut lane = Lane::new("chmod");
+        let directory = lane.directory.clone();
+        let mode_of = |name: &str| {
+            std::fs::symlink_metadata(directory.join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        let mut change = |path: &[u8], mode: u16| {
+            lane.run(
+                ken_host::HostOpV1::FsChangeMode,
+                ken_host::CanonicalRequestV1::FsChangeMode {
+                    path: path.to_vec(),
+                    mode,
+                },
+            )
+        };
+        let x_mode = mode_of("x");
+        assert_ne!(x_mode, 0o600);
+        for (path, cause) in [
+            (b"x/".as_slice(), ken_host::IoErrorIdentityV1::NotDirectory),
+            (b"x/.", ken_host::IoErrorIdentityV1::NotDirectory),
+            (b"absent/", ken_host::IoErrorIdentityV1::NotFound),
+        ] {
+            let before = scope_bytes(&directory);
+            let outcome = change(path, 0o600);
+            eprintln!("interpreter FsChangeMode {path:?}: {outcome:?}");
+            assert_eq!(file_error_cause(&outcome), io(cause), "{path:?}");
+            assert_eq!(
+                scope_bytes(&directory),
+                before,
+                "{path:?} changed the scope"
+            );
+            assert_eq!(mode_of("x"), x_mode, "{path:?} changed the mode of x");
+        }
+        assert!(file_error_cause(&change(b"d/", 0o750)).is_none());
+        assert_eq!(mode_of("d"), 0o750);
+        assert!(file_error_cause(&change(b"d", 0o755)).is_none());
+        assert_eq!(mode_of("d"), 0o755);
+        assert!(file_error_cause(&change(b"x", 0o600)).is_none());
+        assert_eq!(mode_of("x"), 0o600);
+    }
+
     /// Promise class: durable invariant (a rename resolves and refuses its
     /// source before its destination, with or without a trailing slash).
     ///
