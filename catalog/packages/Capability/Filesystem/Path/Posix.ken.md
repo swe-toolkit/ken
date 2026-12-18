@@ -447,7 +447,7 @@ theorem path_segments_valid_tail
     (proof right for bool_and) (path_segment_valid segment) (path_segments_valid rest) valid
 
 theorem path_slash_is_slash : Eq Bool (path_byte_is_slash path_slash_byte) True =
-  (DecEq_instance_UInt8).complete path_slash_byte path_slash_byte Refl
+  (DecEq_instance_UInt8).complete path_slash_byte path_slash_byte Proved
 
 theorem path_split_leading_slash
       (rest : List UInt8) (current : List UInt8) (segments : List (List UInt8))
@@ -1559,8 +1559,8 @@ theorem path_dotdot_is_dotdot : Equal Bool (path_is_dotdot path_dotdot_segment) 
   (proof intro for bool_and)
     ((DecEq_instance_UInt8).eq path_dot_byte path_dot_byte)
     ((DecEq_instance_UInt8).eq path_dot_byte path_dot_byte)
-    ((DecEq_instance_UInt8).complete path_dot_byte path_dot_byte Refl)
-    ((DecEq_instance_UInt8).complete path_dot_byte path_dot_byte Refl)
+    ((DecEq_instance_UInt8).complete path_dot_byte path_dot_byte Proved)
+    ((DecEq_instance_UInt8).complete path_dot_byte path_dot_byte Proved)
 
 theorem path_ordered_ordinary_cons
       (ordinary_seen : Bool) (segment : List UInt8) (rest : List (List UInt8))

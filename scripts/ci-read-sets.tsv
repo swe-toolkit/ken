@@ -1064,3 +1064,4 @@ crates/ken-cli/tests/lang_strict_isolated_routes_inc3b.rs	membership:examples/ro
 crates/ken-cli/tests/lang_strict_isolated_routes_inc3b.rs	membership:examples/rosetta/rpn-calculator	ken-cli::lang_strict_isolated_routes_inc3b
 crates/ken-cli/tests/rosetta.rs	conformance/fs/fixtures/three-lines.txt	ken-cli::rosetta
 crates/ken-elaborator/tests/cat_serialization_json_members.rs	catalog/packages/	ken-elaborator::cat_serialization_json_members
+crates/ken-elaborator/tests/uint8_literal_canonical_census.rs	catalog/packages/	ken-elaborator::uint8_literal_canonical_census

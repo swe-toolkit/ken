@@ -1316,7 +1316,7 @@ mod tests {
         let Term::App(constructor, normalized_leaf) = *member else {
             panic!("expected the membership constructor applied to its proof");
         };
-        assert!(matches!(*normalized_leaf, Term::Refl(_)));
+        assert_eq!(*normalized_leaf, Term::const_(env.env.tt_id(), Vec::new()));
         let proof_constant = Term::const_(env.globals["one_refl"], vec![]);
         let expected = Term::lam(
             *domain,

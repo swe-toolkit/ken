@@ -74,15 +74,16 @@ pub use check::{
     admit_pending, admit_pending_with_companions, check, declare_deceq_certificate, declare_def,
     declare_inductive, declare_inductive_try, declare_postulate, declare_primitive,
     declare_recursive_group, env_mark, infer, raw_well_formed, recorded_eq_endpoints,
-    rollback_pending, rollback_to_mark, stage_placeholders, CompanionRefusal, CtorSpec, EnvMark,
-    InductiveSpec, PendingAdmission,
+    register_literal_operation, register_uint8_literal_carrier, rollback_pending, rollback_to_mark,
+    stage_placeholders, CompanionRefusal, CtorSpec, EnvMark, InductiveSpec, PendingAdmission,
 };
 pub use conv::{
     convert, convert_type, folded_application, level_eq, normalize, normalize_folding, whnf,
 };
 pub use env::{
     postulates_reachable, AllSupportSort, BarrierEnv, ConstructorDecl, Context, DecEqCert, Decl,
-    GlobalEnv, InductiveDecl, ParameterPolarity, PrimReduction,
+    GlobalEnv, InductiveDecl, LiteralOperation, ParameterPolarity, PrimReduction,
+    Uint8LiteralCarrier,
 };
 pub use error::{KernelError, KernelResult};
 pub use term::{GlobalId, Level, LevelVar, Term};

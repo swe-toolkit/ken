@@ -187,6 +187,21 @@ pub fn eq_reduce(env: &GlobalEnv, ctx: &Context, ty: &Term, a: &Term, b: &Term) 
         Term::Const { id, .. } if env.deceq_cert(*id).is_some() => {
             eq_at_registered_literal(env, ctx, a, b)
         }
+        // `16 §2.2`: at the registered UInt8 carrier, two recognized byte
+        // literals decide `Eq` by payload. Any other endpoint, including an
+        // out-of-range `narrow (IntLit n)`, leaves it neutral.
+        Term::Const { id, level_args }
+            if level_args.is_empty()
+                && env.uint8_literal_carrier().is_some_and(|c| c.uint8 == *id) =>
+        {
+            let (x, _) = crate::conv::uint8_literal_value(env, ctx, &whnf(env, ctx, a))?;
+            let (y, _) = crate::conv::uint8_literal_value(env, ctx, &whnf(env, ctx, b))?;
+            Some(if x == y {
+                top_term(env)
+            } else {
+                bottom_term(env)
+            })
+        }
         // Primitive types enter as global declarations (`11 §1`); K2 defines no
         // `primEq` reduction yet — `Eq` at a primitive type stays neutral.
         _ => None,
