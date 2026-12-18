@@ -3,9 +3,8 @@
 Format: [conformance case format](../../README.md).
 Spec: [protocol encoding §7][sha256].
 Frame: [SPEC-DATA-BINARY-SHA256 AC-2][frame].
-Initial AC-1 source reviewed: `252bea93c39563171fb2b46d1d207e179e31ed63`
-§73.7; withdrawn after the stack-overflow CI failure. Reconcile it
-against the respin before final review.
+Landed AC-1 source: `e37c1b99c218708caf6d21df87e240e12a38160b`,
+§73.7 and `Protocol.Encoding.Sha256`.
 
 [frame]: ../../../docs/program/issues/SPEC-DATA-BINARY-SHA256.md
 [sha256]: ../../../spec/50-stdlib/73-protocol-encoding.md#7-sha-256-over-octets
@@ -815,14 +814,9 @@ padded lengths are 64 and 128 octets. The full two-block digest rows
 exercise block chaining, but no finite set proves general compression
 or the unproved Word32 and length-field contracts.
 
-The initial AC-1 source tip cited above was withdrawn after the
-catalog-evidence-frontier stack-overflow failure. This seed is not yet
-validated against an AC-1 respin. After the new §73.7 and packages land,
-rebase this branch, refresh the contract source reference, and only then
-check the extracted fence and required mutations. No Ken check, seed
-execution, official conformance, CI, publication, or landing is claimed.
+No Ken check, seed execution, official conformance, CI, publication,
+or landing of this seed is claimed.
 
-Clean-room record: first-party AC-2 frame, the initial §73.7 from the
-cited AC-1 source, and first-principles expected-value checks recorded
-in the CV review. No implementation source, `local/refs`, Yon, or
-copyleft source was consulted for this seed.
+Clean-room record: first-party AC-2 frame, §73.7, and first-principles
+expected-value checks recorded in the CV review. No implementation source,
+`local/refs`, Yon, or copyleft source was consulted for this seed.
