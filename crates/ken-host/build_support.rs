@@ -160,6 +160,8 @@ fn registry_inventory(facts: &[(&str, u64)]) -> Result<ProducerInventory, String
             inventory.errno_kinds.insert("NotFound".to_owned());
         } else if *name == "ERRNO_EEXIST" {
             inventory.errno_kinds.insert("AlreadyExists".to_owned());
+        } else if *name == "ERRNO_ENOTDIR" {
+            inventory.errno_kinds.insert("NotADirectory".to_owned());
         } else {
             return Err(format!("unclassified manifest ABI fact: {name}"));
         }

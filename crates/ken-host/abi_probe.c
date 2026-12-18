@@ -34,6 +34,7 @@ int main(void) {
     printf("O_TRUNC=%lld\n", (long long)O_TRUNC);
     printf("O_DIRECTORY=%lld\n", (long long)O_DIRECTORY);
     printf("O_NOFOLLOW=%lld\n", (long long)O_NOFOLLOW);
+    printf("O_PATH=%lld\n", (long long)O_PATH);
     printf("O_CLOEXEC=%lld\n", (long long)O_CLOEXEC);
     printf("AT_REMOVEDIR=%lld\n", (long long)AT_REMOVEDIR);
     printf("AT_EMPTY_PATH=%lld\n", (long long)AT_EMPTY_PATH);
@@ -52,5 +53,6 @@ int main(void) {
     printf("SYS_MUNMAP=%lld\n", (long long)SYS_munmap);
     printf("ERRNO_ENOENT=%lld\n", (long long)ENOENT);
     printf("ERRNO_EEXIST=%lld\n", (long long)EEXIST);
+    printf("ERRNO_ENOTDIR=%lld\n", (long long)ENOTDIR);
     return 0;
 }

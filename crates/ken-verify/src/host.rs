@@ -11,7 +11,7 @@ use std::path::Path;
 use ken_elaborator::capabilities::{self, Cap};
 use ken_host::{CreatePolicyV1, HostOpV1};
 use ken_interp::{
-    CapabilityDenied, ConsoleStream, FsOpKind, HostCreatePolicy, HostFileMetadata,
+    CapabilityDenied, ConsoleStream, FsOpKind, FsTarget, HostCreatePolicy, HostFileMetadata,
     HostHandler, HostRead, PosixHost, Resolution, ResolveError,
 };
 use num_bigint::BigInt;
@@ -106,6 +106,17 @@ impl ExpectedFsEffect {
             }
             _ => None,
         }
+    }
+
+    /// Whether the scenario's spelling of the path resolved for `operation`
+    /// requires a directory leaf. Derived here from the expected spelling,
+    /// independently of the interpreter's splitter: a path whose final
+    /// `/`-separated piece is empty or `.` requires one. Each rename side
+    /// carries its own spelling's bit.
+    fn expected_directory_leaf(&self, operation: FsOpKind) -> bool {
+        self.resolution(operation).is_some_and(|(path, _)| {
+            matches!(path.rsplit(|byte| *byte == b'/').next(), Some([] | [b'.']))
+        })
     }
 }
 
@@ -359,10 +370,11 @@ impl HostHandler for ScriptedPosixHost {
     fn fs_resolve(
         &mut self,
         root: &capabilities::FsHandle,
-        components: &[Vec<u8>],
+        target: &FsTarget,
         op: FsOpKind,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
+        let components = &target.components;
         let expected = self.expected_fs.front().cloned();
         let mut completes_expected = true;
         if let Some(expected) = &expected {
@@ -373,10 +385,15 @@ impl HostHandler for ScriptedPosixHost {
                     .filter(|part| !part.is_empty() && *part != b".")
                     .map(ToOwned::to_owned)
                     .collect::<Vec<_>>();
-                if expected_components != components {
+                let expected_directory_leaf = expected.expected_directory_leaf(op);
+                if &expected_components != components
+                    || expected_directory_leaf != target.directory_leaf
+                {
                     self.fail_assertion(format!(
                         "interpreter FS resolution diverged: expected={expected:?}, \
-                         op={op:?}, components={components:?}"
+                         op={op:?}, components={components:?}, \
+                         directory_leaf={} (expected {expected_directory_leaf})",
+                        target.directory_leaf
                     ));
                 }
             } else {
@@ -389,7 +406,7 @@ impl HostHandler for ScriptedPosixHost {
                 "interpreter performed unplanned FS resolution: op={op:?}, components={components:?}"
             ));
         }
-        let result = self.inner.fs_resolve(root, components, op, symlink);
+        let result = self.inner.fs_resolve(root, target, op, symlink);
         match &result {
             Ok(_) if completes_expected => {
                 self.pending_fs = self.expected_fs.pop_front();
@@ -498,6 +515,10 @@ impl HostHandler for ScriptedPosixHost {
             .fs_rename_at(from_parent, from_leaf, to_parent, to_leaf)
     }
 
+    fn fs_probe_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
+        self.inner.fs_probe_directory_at(parent, leaf)
+    }
+
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()> {
         let expected = self.take_pending(HostOpV1::FsChangeMode);
         if !matches!(expected, Some(ExpectedFsEffect::ChangeMode { mode: expected, .. }) if expected == mode)
@@ -555,15 +576,17 @@ fn verify_rename_assertion(
     from_leaf: &[u8],
     to_leaf: &[u8],
 ) {
+    // The leaf a spelling names is its last component; an empty or `.`
+    // piece (a trailing `/` or `/.`) names no entry.
+    fn named_leaf(path: &[u8]) -> Option<&[u8]> {
+        path.rsplit(|byte| *byte == b'/')
+            .find(|part| !part.is_empty() && *part != b".")
+    }
     let matches = match expected {
         Some(ExpectedFsEffect::Rename {
             source,
             destination,
-        }) => {
-            source.rsplit(|byte| *byte == b'/').next() == Some(from_leaf)
-                && destination.rsplit(|byte| *byte == b'/').next()
-                    == Some(to_leaf)
-        }
+        }) => named_leaf(source) == Some(from_leaf) && named_leaf(destination) == Some(to_leaf),
         _ => false,
     };
     if !matches {
@@ -613,5 +636,111 @@ mod tests {
         let roots = TwinRealRoots::create(&[]).expect("roots");
         let mut host = ScriptedPosixHost::new_at(roots.interpreter(), AmbientScript::default());
         let _ = host.clock_wall_now();
+    }
+
+    /// Promise class: durable invariant (the scenario assertion compares the
+    /// whole resolution target, including the directory-leaf bit).
+    ///
+    /// MEASURED: with one expected FS effect, `fs_resolve` records a
+    /// divergence exactly when the interpreter's target differs from the
+    /// expected spelling in its directory-leaf bit: expected `x` with actual
+    /// `x/` and expected `x/` with actual `x` diverge; equal spellings do
+    /// not. For a rename of `d` to `moved/`, the source target matches
+    /// without the bit and diverges with it: each side carries its own.
+    /// CLAIMED: the scripted host no longer accepts `x/` where a scenario
+    /// expects `x`, or the reverse.
+    /// THE GAP: only the read and rename-source resolutions are exercised.
+    #[test]
+    fn expected_path_assertion_distinguishes_a_directory_leaf() {
+        let check = |expected: ExpectedFsEffect, actual: FsTarget, op: FsOpKind| {
+            let roots = TwinRealRoots::create(&[]).expect("roots");
+            std::fs::write(roots.interpreter().join("x"), b"keep").unwrap();
+            std::fs::create_dir(roots.interpreter().join("d")).unwrap();
+            let mut host = ScriptedPosixHost::new_scoped(
+                roots.interpreter(),
+                AmbientScript::default(),
+                capabilities::AUTH_FULL,
+                b"",
+                capabilities::RightSet::ALL,
+                capabilities::SymlinkPolicy::NoFollow,
+                vec![expected],
+            )
+            .expect("scoped host");
+            let root = host
+                .mint_fs_cap(capabilities::AUTH_FULL)
+                .scope()
+                .root
+                .clone();
+            let _ = host.fs_resolve(&root, &actual, op, capabilities::SymlinkPolicy::NoFollow);
+            host.assertion_error.clone()
+        };
+        let target = |path: &[u8]| ken_interp::fs_target_components(path).expect("in scope");
+        let read = |path: &[u8]| ExpectedFsEffect::ReadFile {
+            path: path.to_vec(),
+        };
+        for (expected, actual, diverges) in [
+            (b"x".as_slice(), b"x/".as_slice(), true),
+            (b"x/", b"x", true),
+            (b"x/.", b"x/", false),
+            (b"x", b"x", false),
+        ] {
+            let error = check(read(expected), target(actual), FsOpKind::Read);
+            assert_eq!(
+                error.is_some(),
+                diverges,
+                "expected {expected:?}, actual {actual:?}: {error:?}"
+            );
+        }
+        let rename = || ExpectedFsEffect::Rename {
+            source: b"d".to_vec(),
+            destination: b"moved/".to_vec(),
+        };
+        let carried = FsTarget {
+            components: vec![b"d".to_vec()],
+            directory_leaf: true,
+        };
+        assert_eq!(check(rename(), target(b"d"), FsOpKind::RenameSource), None);
+        assert!(check(rename(), carried, FsOpKind::RenameSource).is_some());
+
+        // A whole scripted rename of `d/` to `moved/` resolves both sides,
+        // performs the rename, and records no divergence.
+        let roots = TwinRealRoots::create(&[]).expect("roots");
+        std::fs::create_dir(roots.interpreter().join("d")).unwrap();
+        let mut host = ScriptedPosixHost::new_scoped(
+            roots.interpreter(),
+            AmbientScript::default(),
+            capabilities::AUTH_FULL,
+            b"",
+            capabilities::RightSet::ALL,
+            capabilities::SymlinkPolicy::NoFollow,
+            vec![ExpectedFsEffect::Rename {
+                source: b"d/".to_vec(),
+                destination: b"moved/".to_vec(),
+            }],
+        )
+        .expect("scoped host");
+        let root = host
+            .mint_fs_cap(capabilities::AUTH_FULL)
+            .scope()
+            .root
+            .clone();
+        let no_follow = capabilities::SymlinkPolicy::NoFollow;
+        let source = target(b"d/");
+        let destination = target(b"moved/");
+        let Ok(Resolution::Parent(from_parent, from_leaf)) =
+            host.fs_resolve(&root, &source, FsOpKind::RenameSource, no_follow)
+        else {
+            panic!("rename source resolves to its parent")
+        };
+        let Ok(Resolution::Parent(to_parent, to_leaf)) =
+            host.fs_resolve(&root, &destination, FsOpKind::RenameDestination, no_follow)
+        else {
+            panic!("rename destination resolves to its parent")
+        };
+        host.fs_rename_at(&from_parent, &from_leaf, &to_parent, &to_leaf)
+            .expect("rename d to moved");
+        assert!(roots.interpreter().join("moved").is_dir());
+        host.finish_assertions()
+            .expect("no divergence for d/ to moved/");
     }
 }

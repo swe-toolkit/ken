@@ -617,6 +617,14 @@ struct ProcessContext {
 
 struct ProcessHost;
 
+/// A resolved scoped target: the opened parent, the leaf name, and whether
+/// the target's spelling required the leaf to be a directory.
+struct ScopedLeaf {
+    parent: RootedHandle,
+    leaf: PathComponent,
+    directory_leaf: bool,
+}
+
 impl ProcessHost {
     fn reject_symlink(parent: &RootedHandle, leaf: &PathComponent) -> Result<(), FileErrorCauseV1> {
         if crate::readlink_at(parent, leaf).is_ok() {
@@ -628,15 +636,23 @@ impl ProcessHost {
         }
     }
 
-    fn components<'a>(path: &'a [u8]) -> Result<Vec<&'a [u8]>, FileErrorCauseV1> {
+    /// Split a scoped target into its named components. An empty or `.`
+    /// component names no entry and is skipped, but when the target ENDS in
+    /// one (`x/`, `x/.`) the leaf is required to be a directory, as POSIX
+    /// path resolution requires of a trailing slash. That requirement is
+    /// returned with the components, so the leaf open acts on it without
+    /// re-reading the spelling.
+    fn components<'a>(path: &'a [u8]) -> Result<(Vec<&'a [u8]>, bool), FileErrorCauseV1> {
         if path.starts_with(b"/") || path.contains(&0) {
             return Err(FileErrorCauseV1::Capability(
                 crate::CapabilityDeniedV1::ScopeEscape,
             ));
         }
         let mut out = Vec::new();
+        let mut directory_leaf = false;
         for component in path.split(|byte| *byte == b'/') {
             if component.is_empty() || component == b"." {
+                directory_leaf = true;
                 continue;
             }
             if component == b".." {
@@ -644,12 +660,13 @@ impl ProcessHost {
                     crate::CapabilityDeniedV1::ScopeEscape,
                 ));
             }
+            directory_leaf = false;
             out.push(component);
         }
         if out.is_empty() {
             return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
         }
-        Ok(out)
+        Ok((out, directory_leaf))
     }
 
     fn root(grant: &CapabilityGrantV1) -> Result<RootedHandle, FileErrorCauseV1> {
@@ -661,11 +678,8 @@ impl ProcessHost {
         }
     }
 
-    fn parent(
-        grant: &CapabilityGrantV1,
-        path: &[u8],
-    ) -> Result<(RootedHandle, PathComponent), FileErrorCauseV1> {
-        let components = Self::components(path)?;
+    fn parent(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ScopedLeaf, FileErrorCauseV1> {
+        let (components, directory_leaf) = Self::components(path)?;
         let mut current = Self::root(grant)?;
         for component in &components[..components.len() - 1] {
             let component = PathComponent::new(component).map_err(host_error)?;
@@ -675,7 +689,52 @@ impl ProcessHost {
         }
         let leaf = PathComponent::new(components[components.len() - 1]).map_err(host_error)?;
         Self::reject_symlink(&current, &leaf)?;
-        Ok((current, leaf))
+        Ok(ScopedLeaf {
+            parent: current,
+            leaf,
+            directory_leaf,
+        })
+    }
+
+    /// The leaf-open request for a target that only reads its leaf. A
+    /// directory leaf opens with `O_DIRECTORY`, so a regular file there is
+    /// `NotDirectory` and a directory takes the same path as without the
+    /// suffix.
+    fn read_request(target: &ScopedLeaf, request: OpenRequest) -> OpenRequest {
+        if target.directory_leaf {
+            OpenRequest::ReadDirectory
+        } else {
+            request
+        }
+    }
+
+    /// A parent-resolving operation (remove, rename) through a directory
+    /// leaf first probes that leaf, before it touches the entry, and
+    /// refuses only when the kernel answers ENOTDIR: the leaf exists and is
+    /// a regular file, a symlink or another non-directory. Every other
+    /// answer (a directory, readable or not, or a missing leaf) leaves the
+    /// decision to the base operation, so `d/` behaves as `d`. The
+    /// interpreter lane applies the same rule.
+    fn refuse_non_directory_leaf(target: &ScopedLeaf) -> Result<(), FileErrorCauseV1> {
+        match crate::probe_directory_at(&target.parent, &target.leaf) {
+            Err(error) if error.kind() == io::ErrorKind::NotADirectory => {
+                Err(FileErrorCauseV1::Io(IoErrorIdentityV1::NotDirectory))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// A write, append or create through a directory leaf never opens or
+    /// creates a regular file. The leaf is probed, needing no permission on
+    /// the leaf itself, only to learn the refusal: `NotDirectory` for a
+    /// regular file, the host's own error for a missing leaf or an
+    /// unsearchable parent, and `IsDirectory` for a directory, readable or
+    /// not, as opening `d/` for writing does on Linux.
+    fn directory_leaf_write_refusal(target: &ScopedLeaf) -> FileErrorCauseV1 {
+        match crate::probe_directory_at(&target.parent, &target.leaf) {
+            Ok(()) => FileErrorCauseV1::Io(IoErrorIdentityV1::IsDirectory),
+            Err(error) => host_error(error),
+        }
     }
 
     fn create_missing_file(
@@ -796,8 +855,9 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<Vec<u8>, FileErrorCauseV1> {
-        let (parent, leaf) = Self::parent(grant, path)?;
-        let handle = crate::open_at(&parent, &leaf, OpenRequest::Read).map_err(host_error)?;
+        let target = Self::parent(grant, path)?;
+        let request = Self::read_request(&target, OpenRequest::Read);
+        let handle = crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
         crate::read(&handle).map_err(host_error)
     }
 
@@ -808,7 +868,11 @@ impl HostEffectBackendV1 for ProcessHost {
         policy: CreatePolicyV1,
         bytes: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let (parent, leaf) = Self::parent(grant, path)?;
+        let target = Self::parent(grant, path)?;
+        if target.directory_leaf {
+            return Err(Self::directory_leaf_write_refusal(&target));
+        }
+        let ScopedLeaf { parent, leaf, .. } = target;
         match crate::open_at(&parent, &leaf, OpenRequest::ReadWrite) {
             Ok(handle) => match policy {
                 CreatePolicyV1::CreateNew => {
@@ -832,9 +896,12 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         bytes: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let (parent, leaf) = Self::parent(grant, path)?;
-        let handle =
-            crate::open_at(&parent, &leaf, OpenRequest::AppendOrCreate).map_err(host_error)?;
+        let target = Self::parent(grant, path)?;
+        if target.directory_leaf {
+            return Err(Self::directory_leaf_write_refusal(&target));
+        }
+        let handle = crate::open_at(&target.parent, &target.leaf, OpenRequest::AppendOrCreate)
+            .map_err(host_error)?;
         crate::append(&handle, bytes).map_err(host_error)
     }
 
@@ -843,8 +910,9 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<crate::FileMetadataV1, FileErrorCauseV1> {
-        let (parent, leaf) = Self::parent(grant, path)?;
-        let handle = crate::open_at(&parent, &leaf, OpenRequest::Read).map_err(host_error)?;
+        let target = Self::parent(grant, path)?;
+        let request = Self::read_request(&target, OpenRequest::Read);
+        let handle = crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
         crate::file_metadata_v1(&handle).map_err(host_error)
     }
 
@@ -853,7 +921,7 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<crate::ResourceHandleV1, FileErrorCauseV1> {
-        let (parent, leaf) = Self::parent(grant, path)?;
+        let ScopedLeaf { parent, leaf, .. } = Self::parent(grant, path)?;
         crate::open_resource_at_v1(&parent, &leaf, OpenRequest::ReadDirectory).map_err(host_error)
     }
 
@@ -862,7 +930,9 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let (parent, leaf) = Self::parent(grant, path)?;
+        // The leaf this creates is a directory, so `d/` already satisfies
+        // the directory-leaf rule and takes the base path.
+        let ScopedLeaf { parent, leaf, .. } = Self::parent(grant, path)?;
         crate::create_directory(&parent, &leaf).map_err(host_error)
     }
 
@@ -871,8 +941,11 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let (parent, leaf) = Self::parent(grant, path)?;
-        crate::remove(&parent, &leaf, crate::RemoveKind::File).map_err(host_error)
+        let target = Self::parent(grant, path)?;
+        if target.directory_leaf {
+            Self::refuse_non_directory_leaf(&target)?;
+        }
+        crate::remove(&target.parent, &target.leaf, crate::RemoveKind::File).map_err(host_error)
     }
 
     fn fs_remove_directory(
@@ -881,7 +954,11 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         recursive: bool,
     ) -> Result<(), FileErrorCauseV1> {
-        let (parent, leaf) = Self::parent(grant, path)?;
+        let target = Self::parent(grant, path)?;
+        if target.directory_leaf {
+            Self::refuse_non_directory_leaf(&target)?;
+        }
+        let ScopedLeaf { parent, leaf, .. } = target;
         if recursive {
             crate::remove_directory_tree(&parent, &leaf).map_err(host_error)
         } else {
@@ -895,13 +972,23 @@ impl HostEffectBackendV1 for ProcessHost {
         source: &[u8],
         destination: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let (source_parent, source_leaf) = Self::parent(grant, source)?;
-        let (destination_parent, destination_leaf) = Self::parent(grant, destination)?;
+        // Both parents resolve first, in the base order (source split and
+        // walk, then destination split and walk), as POSIX rename does. Then,
+        // when either side ends in `/` or `.`, the source must be a
+        // directory, and only ENOTDIR from the source probe refuses. A
+        // missing source (ENOENT) and a directory renamed over a
+        // non-directory (ENOTDIR) are the kernel rename's own refusals, so
+        // the destination leaf is not probed.
+        let source = Self::parent(grant, source)?;
+        let destination = Self::parent(grant, destination)?;
+        if source.directory_leaf || destination.directory_leaf {
+            Self::refuse_non_directory_leaf(&source)?;
+        }
         crate::rename(
-            &source_parent,
-            &source_leaf,
-            &destination_parent,
-            &destination_leaf,
+            &source.parent,
+            &source.leaf,
+            &destination.parent,
+            &destination.leaf,
         )
         .map_err(host_error)
     }
@@ -912,8 +999,9 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         mode: u16,
     ) -> Result<(), FileErrorCauseV1> {
-        let (parent, leaf) = Self::parent(grant, path)?;
-        let handle = crate::open_at(&parent, &leaf, OpenRequest::Read).map_err(host_error)?;
+        let target = Self::parent(grant, path)?;
+        let request = Self::read_request(&target, OpenRequest::Read);
+        let handle = crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
         crate::change_mode(&handle, mode).map_err(host_error)
     }
 
@@ -923,10 +1011,14 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         mode: crate::FsOpenModeV1,
     ) -> Result<crate::ResourceHandleV1, FileErrorCauseV1> {
-        let (parent, leaf) = Self::parent(grant, path)?;
+        let target = Self::parent(grant, path)?;
         let request = match mode {
-            crate::FsOpenModeV1::Read => OpenRequest::Read,
-            crate::FsOpenModeV1::Metadata => OpenRequest::Read,
+            crate::FsOpenModeV1::Read | crate::FsOpenModeV1::Metadata => {
+                Self::read_request(&target, OpenRequest::Read)
+            }
+            crate::FsOpenModeV1::WriteCreate(_) if target.directory_leaf => {
+                return Err(Self::directory_leaf_write_refusal(&target));
+            }
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew) => OpenRequest::CreateNew,
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate) => {
                 OpenRequest::CreateOrTruncate
@@ -935,7 +1027,7 @@ impl HostEffectBackendV1 for ProcessHost {
                 OpenRequest::CreateOrKeep
             }
         };
-        crate::open_resource_at_v1(&parent, &leaf, request).map_err(host_error)
+        crate::open_resource_at_v1(&target.parent, &target.leaf, request).map_err(host_error)
     }
 
     fn resource_map_anonymous(
@@ -5002,6 +5094,787 @@ mod tests {
         assert_eq!(present.metadata.size, 5);
         let context = unsafe { &*initialized.context.cast::<ProcessContext>() };
         assert_eq!(context.effect_trace.len(), 2);
+        unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Every entry beneath `root`, keyed by its relative path: `None` for a
+    /// directory and the exact bytes for a file. A directory the process
+    /// cannot list (mode 0300) is recorded but not descended into.
+    #[cfg(target_os = "linux")]
+    fn scope_bytes(
+        root: &std::path::Path,
+    ) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
+        fn walk(
+            root: &std::path::Path,
+            here: &std::path::Path,
+            out: &mut std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>>,
+        ) {
+            let Ok(entries) = std::fs::read_dir(here) else {
+                return;
+            };
+            for entry in entries {
+                let path = entry.unwrap().path();
+                let key = path.strip_prefix(root).unwrap().to_path_buf();
+                // An entry beneath a parent that cannot be searched (mode
+                // 0600) is recorded by name only.
+                let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                    out.insert(key, None);
+                    continue;
+                };
+                if metadata.is_dir() {
+                    out.insert(key, None);
+                    walk(root, &path, out);
+                } else {
+                    out.insert(key, Some(std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    /// Restore owner access to every directory beneath `root`, so a scope
+    /// holding a mode-0300 directory can be removed.
+    #[cfg(target_os = "linux")]
+    fn make_removable(root: &std::path::Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+                make_removable(&path);
+            }
+        }
+    }
+
+    /// A scope holding regular files `one`, `x` and `y`, a directory `d`
+    /// (with one file) and an empty directory `e`, under a fresh temporary
+    /// directory.
+    #[cfg(target_os = "linux")]
+    fn trailing_slash_scope(lane: &str) -> std::path::PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "ken-native-trailing-slash-{lane}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(directory.join("d")).unwrap();
+        std::fs::write(directory.join("d/inner"), b"inner").unwrap();
+        std::fs::write(directory.join("one"), b"one\n").unwrap();
+        std::fs::write(directory.join("x"), b"keep").unwrap();
+        std::fs::write(directory.join("y"), b"why").unwrap();
+        std::fs::create_dir(directory.join("e")).unwrap();
+        directory
+    }
+
+    /// One FS request through the typed dispatcher into this invocation's
+    /// `ProcessHost`, with its root capability.
+    #[cfg(target_os = "linux")]
+    fn native_fs_row(
+        initialized: &HostInitResultV1,
+        operation: HostOpV1,
+        request: CanonicalRequestV1,
+    ) -> CanonicalOutcomeV1 {
+        let context = unsafe { &mut *initialized.context.cast::<ProcessContext>() };
+        dispatch_host_op_v1(
+            &mut context.host,
+            &context.capabilities,
+            &context.revocation,
+            &mut context.resources,
+            operation,
+            Some(context.capability),
+            crate::ResourceInputsV1::None,
+            &request,
+        )
+        .expect("an FS row is a typed host reply")
+        .outcome
+    }
+
+    #[cfg(target_os = "linux")]
+    fn file_error_cause(outcome: &CanonicalOutcomeV1) -> Option<FileErrorCauseV1> {
+        match outcome {
+            CanonicalOutcomeV1::Error(crate::SemanticErrorV1::File(error)) => {
+                Some(error.cause.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The write, create-new and append requests for `path`, in that order.
+    #[cfg(target_os = "linux")]
+    fn trailing_slash_writes(path: &[u8]) -> [(HostOpV1, CanonicalRequestV1); 3] {
+        [
+            (
+                HostOpV1::FsWriteFile,
+                CanonicalRequestV1::FsWriteFile {
+                    path: path.to_vec(),
+                    create_policy: CreatePolicyV1::CreateOrTruncate,
+                    bytes: b"new".to_vec(),
+                },
+            ),
+            (
+                HostOpV1::FsWriteFile,
+                CanonicalRequestV1::FsWriteFile {
+                    path: path.to_vec(),
+                    create_policy: CreatePolicyV1::CreateNew,
+                    bytes: b"new".to_vec(),
+                },
+            ),
+            (
+                HostOpV1::FsAppendFile,
+                CanonicalRequestV1::FsAppendFile {
+                    path: path.to_vec(),
+                    bytes: b"new".to_vec(),
+                },
+            ),
+        ]
+    }
+
+    /// Promise class: durable invariant (POSIX path resolution: a trailing
+    /// slash on a non-directory is ENOTDIR; `IOError.NotDirectory`).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, FsReadFile
+    /// and FsMetadata of `one/` and `one/.` (a regular file) fail with
+    /// Io(NotDirectory); `d/` and `d/.` (a directory) give exactly the
+    /// outcome of `d`; `one` reads its bytes.
+    /// CLAIMED: the native lane reads a target ending in `/` or `.` only as
+    /// a directory, and the suffix changes nothing for a directory.
+    /// THE GAP: the raw wire decode before the dispatcher is not exercised
+    /// here (the existing raw rows pin it, and this repair does not touch
+    /// it); no generated artifact is run.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_read_requires_a_directory_leaf_in_the_native_lane() {
+        let directory = trailing_slash_scope("read");
+        let initialized = context(&directory);
+        let run = |operation, request| native_fs_row(&initialized, operation, request);
+        let read = |path: &[u8]| CanonicalRequestV1::FsReadFile {
+            path: path.to_vec(),
+        };
+        let metadata = |path: &[u8]| CanonicalRequestV1::FsMetadata {
+            path: path.to_vec(),
+        };
+        let not_directory = Some(FileErrorCauseV1::Io(IoErrorIdentityV1::NotDirectory));
+
+        assert_eq!(
+            run(HostOpV1::FsReadFile, read(b"one")),
+            CanonicalOutcomeV1::Success(CanonicalReplyV1::Bytes(b"one\n".to_vec()))
+        );
+        for path in [b"one/".as_slice(), b"one/."] {
+            assert_eq!(
+                file_error_cause(&run(HostOpV1::FsReadFile, read(path))),
+                not_directory,
+                "read {path:?}"
+            );
+            assert_eq!(
+                file_error_cause(&run(HostOpV1::FsMetadata, metadata(path))),
+                not_directory,
+                "metadata {path:?}"
+            );
+        }
+        let read_d = file_error_cause(&run(HostOpV1::FsReadFile, read(b"d")));
+        assert!(
+            read_d.is_some(),
+            "reading a directory is refused on the base path"
+        );
+        let metadata_d = run(HostOpV1::FsMetadata, metadata(b"d"));
+        for path in [b"d/".as_slice(), b"d/."] {
+            assert_eq!(
+                file_error_cause(&run(HostOpV1::FsReadFile, read(path))),
+                read_d
+            );
+            assert_eq!(run(HostOpV1::FsMetadata, metadata(path)), metadata_d);
+        }
+
+        unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Promise class: durable invariant for the `x/` rows (POSIX: a trailing
+    /// slash on a non-directory is ENOTDIR); normative compatibility vector
+    /// for the `absent/` and `d/` causes, which are this repair's choice and
+    /// pinned so the interpreter lane's sibling
+    /// (`ken-interp` `trailing_slash_directory_leaf_tests`) stays equal.
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, FsWriteFile
+    /// (CreateOrTruncate, CreateNew) and FsAppendFile of `x/` and `x/.` (a
+    /// regular file) fail with Io(NotDirectory), of the missing `absent/`
+    /// with Io(NotFound), and of `d/` with Io(IsDirectory); the scope's byte
+    /// state, recorded before and after each row, is identical. The same
+    /// writes of `x` and `fresh` without the suffix succeed.
+    /// CLAIMED: the native lane never opens or creates a regular file
+    /// through a target ending in `/` or `.`.
+    /// THE GAP: as for the read rows; FsOpenResource's write modes take the
+    /// same refusal but are not exercised here.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_write_and_create_never_reach_a_regular_file_in_the_native_lane() {
+        let directory = trailing_slash_scope("write");
+        let initialized = context(&directory);
+        let run = |operation, request| native_fs_row(&initialized, operation, request);
+
+        for (path, expected) in [
+            (b"x/".as_slice(), IoErrorIdentityV1::NotDirectory),
+            (b"x/.", IoErrorIdentityV1::NotDirectory),
+            (b"absent/", IoErrorIdentityV1::NotFound),
+            (b"d/", IoErrorIdentityV1::IsDirectory),
+        ] {
+            for (operation, request) in trailing_slash_writes(path) {
+                let before = scope_bytes(&directory);
+                let outcome = run(operation, request.clone());
+                let after = scope_bytes(&directory);
+                eprintln!(
+                    "native {request:?}: {outcome:?}; scope before {before:?}; after {after:?}"
+                );
+                assert_eq!(before, after, "{request:?} changed the scope");
+                assert_eq!(
+                    file_error_cause(&outcome),
+                    Some(FileErrorCauseV1::Io(expected)),
+                    "{request:?}"
+                );
+            }
+        }
+        assert_eq!(std::fs::read(directory.join("x")).unwrap(), b"keep");
+        assert!(!directory.join("absent").exists());
+
+        let unit = CanonicalOutcomeV1::Success(CanonicalReplyV1::Unit);
+        let [truncate, create_new, append] = trailing_slash_writes(b"x");
+        assert_eq!(run(truncate.0, truncate.1), unit);
+        assert_eq!(run(append.0, append.1), unit);
+        assert_eq!(std::fs::read(directory.join("x")).unwrap(), b"newnew");
+        assert_eq!(
+            file_error_cause(&run(create_new.0, create_new.1)),
+            Some(FileErrorCauseV1::Io(IoErrorIdentityV1::AlreadyExists))
+        );
+        let [_, fresh, _] = trailing_slash_writes(b"fresh");
+        assert_eq!(run(fresh.0, fresh.1), unit);
+        assert_eq!(std::fs::read(directory.join("fresh")).unwrap(), b"new");
+
+        unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A remove or rename request, named by its operation.
+    #[cfg(target_os = "linux")]
+    fn remove_file_row(path: &[u8]) -> (HostOpV1, CanonicalRequestV1) {
+        (
+            HostOpV1::FsRemoveFile,
+            CanonicalRequestV1::FsRemoveFile {
+                path: path.to_vec(),
+            },
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn remove_directory_row(path: &[u8], recursive: bool) -> (HostOpV1, CanonicalRequestV1) {
+        (
+            HostOpV1::FsRemoveDirectory,
+            CanonicalRequestV1::FsRemoveDirectory {
+                recursive,
+                path: path.to_vec(),
+            },
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn rename_row(source: &[u8], destination: &[u8]) -> (HostOpV1, CanonicalRequestV1) {
+        (
+            HostOpV1::FsRename,
+            CanonicalRequestV1::FsRename {
+                source: source.to_vec(),
+                destination: destination.to_vec(),
+            },
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn create_directory_row(path: &[u8]) -> (HostOpV1, CanonicalRequestV1) {
+        (
+            HostOpV1::FsCreateDirectory,
+            CanonicalRequestV1::FsCreateDirectory {
+                path: path.to_vec(),
+            },
+        )
+    }
+
+    /// Promise class: durable invariant (POSIX path resolution: a trailing
+    /// slash on a non-directory is ENOTDIR, for the entry a remove or
+    /// rename would touch).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, with `x`
+    /// and `y` regular files and `z` missing: FsRemoveFile of `x/` and
+    /// `x/.`, FsRemoveDirectory (plain and recursive) of `x/`, and FsRename
+    /// `x/`->`y`, `x/`->`z`, `y`->`x/` and `y`->`z/` all fail with
+    /// Io(NotDirectory); the scope's byte state, recorded before and after
+    /// each row, is identical, and `x` and `y` keep their bytes.
+    /// CLAIMED: the native lane never removes or moves a regular file
+    /// through a target ending in `/` or `.`, on either side of a rename.
+    /// THE GAP: the leaf is probed and then removed or
+    /// renamed by name, so a replacement between the two steps is not
+    /// excluded; the raw wire decode is not exercised.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_remove_and_rename_never_reach_a_regular_file_in_the_native_lane() {
+        let directory = trailing_slash_scope("remove");
+        let initialized = context(&directory);
+        for (operation, request) in [
+            remove_file_row(b"x/"),
+            remove_file_row(b"x/."),
+            remove_directory_row(b"x/", false),
+            remove_directory_row(b"x/", true),
+            rename_row(b"x/", b"y"),
+            rename_row(b"x/", b"z"),
+            rename_row(b"y", b"x/"),
+            rename_row(b"y", b"z/"),
+        ] {
+            let before = scope_bytes(&directory);
+            let outcome = native_fs_row(&initialized, operation, request.clone());
+            let after = scope_bytes(&directory);
+            eprintln!("native {request:?}: {outcome:?}; scope before {before:?}; after {after:?}");
+            assert_eq!(before, after, "{request:?} changed the scope");
+            assert_eq!(
+                file_error_cause(&outcome),
+                Some(FileErrorCauseV1::Io(IoErrorIdentityV1::NotDirectory)),
+                "{request:?}"
+            );
+        }
+        assert_eq!(std::fs::read(directory.join("x")).unwrap(), b"keep");
+        assert_eq!(std::fs::read(directory.join("y")).unwrap(), b"why");
+        assert!(!directory.join("z").exists());
+
+        unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Promise class: durable invariant (a trailing slash on a directory, or
+    /// on a directory a rename or create-directory makes, changes nothing).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, each pair
+    /// below runs on its own fresh scope (`d` a non-empty directory, `e` an
+    /// empty one, `u` an empty mode-0300 directory the process cannot open
+    /// for reading, `x` a regular file, `nd` and `moved` missing), once with
+    /// the suffix and once without. Each pair gives the same outcome (the
+    /// error cause, or the reply) and the same final scope bytes. The base
+    /// outcome is success for removing `e` and `u`, recursively removing
+    /// `d`, renaming `d` (suffix on either side) and `u` to `moved`, and
+    /// creating `nd`, so a blanket refusal of the suffix cannot pass; it is
+    /// the base refusal for removing the non-empty `d`, remove-file of `d`,
+    /// and creating the existing `x` or `d`.
+    /// CLAIMED: in the native lane, `d/` takes the base path's behaviour for
+    /// every parent-resolving operation that accepts a directory, readable
+    /// or not, and create-directory of `p/` behaves as `p`.
+    /// THE GAP: under a DAC override (root) `u` is readable and its rows do
+    /// not discriminate; the test prints the control's result.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_parent_operations_on_a_directory_match_the_base_path_in_the_native_lane() {
+        let shape = |outcome: CanonicalOutcomeV1| match outcome {
+            CanonicalOutcomeV1::Success(reply) => Ok(reply),
+            other => Err(file_error_cause(&other).expect("an FS row fails as a file error")),
+        };
+        let mut successes = 0;
+        for (suffixed, plain, base_succeeds) in [
+            (
+                remove_directory_row(b"e/", false),
+                remove_directory_row(b"e", false),
+                true,
+            ),
+            (
+                remove_directory_row(b"d/.", false),
+                remove_directory_row(b"d", false),
+                false,
+            ),
+            (
+                remove_directory_row(b"d/", true),
+                remove_directory_row(b"d", true),
+                true,
+            ),
+            (remove_file_row(b"d/"), remove_file_row(b"d"), false),
+            (
+                rename_row(b"d/", b"moved"),
+                rename_row(b"d", b"moved"),
+                true,
+            ),
+            (
+                rename_row(b"d", b"moved/"),
+                rename_row(b"d", b"moved"),
+                true,
+            ),
+            (
+                remove_directory_row(b"u/", false),
+                remove_directory_row(b"u", false),
+                true,
+            ),
+            (
+                rename_row(b"u/", b"moved"),
+                rename_row(b"u", b"moved"),
+                true,
+            ),
+            (
+                create_directory_row(b"nd/"),
+                create_directory_row(b"nd"),
+                true,
+            ),
+            (
+                create_directory_row(b"x/"),
+                create_directory_row(b"x"),
+                false,
+            ),
+            (
+                create_directory_row(b"d/"),
+                create_directory_row(b"d"),
+                false,
+            ),
+        ] {
+            let mut observed = Vec::new();
+            for (operation, request) in [suffixed, plain] {
+                let directory = trailing_slash_scope("parity");
+                let unreadable = directory.join("u");
+                std::fs::create_dir(&unreadable).unwrap();
+                std::fs::set_permissions(
+                    &unreadable,
+                    std::os::unix::fs::PermissionsExt::from_mode(0o300),
+                )
+                .unwrap();
+                eprintln!(
+                    "control: listing mode-0300 u gives {:?}",
+                    std::fs::read_dir(&unreadable)
+                        .map(|_| ())
+                        .map_err(|e| e.kind())
+                );
+                let initialized = context(&directory);
+                let outcome = native_fs_row(&initialized, operation, request.clone());
+                let after = scope_bytes(&directory);
+                eprintln!("native {request:?}: {outcome:?}; scope after {after:?}");
+                observed.push((shape(outcome), after));
+                unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+                make_removable(&directory);
+                std::fs::remove_dir_all(directory).unwrap();
+            }
+            assert_eq!(observed[0], observed[1], "suffixed and plain rows differ");
+            assert_eq!(observed[1].0.is_ok(), base_succeeds, "base outcome");
+            successes += usize::from(base_succeeds);
+        }
+        assert_eq!(successes, 7);
+    }
+
+    /// Promise class: durable invariant (POSIX: a trailing slash on a
+    /// non-directory is ENOTDIR; on a directory it changes nothing).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, FsChangeMode to
+    /// 0600 of the regular file `x` spelled `x/` or `x/.` fails with
+    /// Io(NotDirectory) and leaves its mode and bytes unchanged; of the
+    /// missing `absent/` fails with Io(NotFound) and creates nothing. Of
+    /// the directory `d/` it succeeds and sets 0750, as `d` then sets 0755.
+    /// The control, plain `x` to 0600, succeeds and sets 0600.
+    /// CLAIMED: in the native lane, change-mode through a target ending in
+    /// `/` or `.` never changes a regular file's mode.
+    /// THE GAP: an unreadable directory is refused with or without the
+    /// suffix (both open the leaf for reading); no row covers it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_change_mode_requires_a_directory_leaf_in_the_native_lane() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = trailing_slash_scope("chmod");
+        let initialized = context(&directory);
+        let mode_of = |name: &str| {
+            std::fs::symlink_metadata(directory.join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        let change = |path: &[u8], mode: u16| {
+            native_fs_row(
+                &initialized,
+                HostOpV1::FsChangeMode,
+                CanonicalRequestV1::FsChangeMode {
+                    path: path.to_vec(),
+                    mode,
+                },
+            )
+        };
+        let x_mode = mode_of("x");
+        assert_ne!(x_mode, 0o600);
+        for (path, cause) in [
+            (b"x/".as_slice(), IoErrorIdentityV1::NotDirectory),
+            (b"x/.", IoErrorIdentityV1::NotDirectory),
+            (b"absent/", IoErrorIdentityV1::NotFound),
+        ] {
+            let before = scope_bytes(&directory);
+            let outcome = change(path, 0o600);
+            eprintln!("native FsChangeMode {path:?}: {outcome:?}");
+            assert_eq!(
+                file_error_cause(&outcome),
+                Some(FileErrorCauseV1::Io(cause)),
+                "{path:?}"
+            );
+            assert_eq!(
+                scope_bytes(&directory),
+                before,
+                "{path:?} changed the scope"
+            );
+            assert_eq!(mode_of("x"), x_mode, "{path:?} changed the mode of x");
+        }
+        assert!(file_error_cause(&change(b"d/", 0o750)).is_none());
+        assert_eq!(mode_of("d"), 0o750);
+        assert!(file_error_cause(&change(b"d", 0o755)).is_none());
+        assert_eq!(mode_of("d"), 0o755);
+        assert!(file_error_cause(&change(b"x", 0o600)).is_none());
+        assert_eq!(mode_of("x"), 0o600);
+
+        unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Promise class: durable invariant (POSIX rename: both parents and the
+    /// source resolve before a trailing slash is judged, and the slash
+    /// refuses only a source that is not a directory).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, on one scope,
+    /// each refusal leaving the scope's byte state unchanged:
+    /// `nodir/a` to `../z/` or `../z`, `x` to `nodir/z/`, `x/` to
+    /// `missing/z`, `missing/a` to `z/` and the missing `absent` to `x/`
+    /// fail with Io(NotFound); `x` to `../z/` fails with
+    /// Capability(ScopeEscape); the regular file `y` to `x/` and the
+    /// directory `d` to `x/` fail with Io(NotDirectory). Last, `d` to `z/`
+    /// succeeds and moves `d`, with its contents, to `z`. These are the
+    /// answers Linux rename(2) gives for the same spellings.
+    /// CLAIMED: in the native lane, a rename resolves its source and then
+    /// its destination in the base order, and only then requires a
+    /// directory source when either side ends in `/` or `.`; the interpreter
+    /// lane's sibling pins the same rows.
+    /// THE GAP: the source is probed and then renamed by name, so a
+    /// concurrent replacement between the two is not excluded.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_rename_resolves_both_sides_before_probing_the_source_in_the_native_lane() {
+        let directory = trailing_slash_scope("order");
+        let initialized = context(&directory);
+        let before = scope_bytes(&directory);
+        let not_found = FileErrorCauseV1::Io(IoErrorIdentityV1::NotFound);
+        let not_directory = FileErrorCauseV1::Io(IoErrorIdentityV1::NotDirectory);
+        let escape = FileErrorCauseV1::Capability(crate::CapabilityDeniedV1::ScopeEscape);
+        let mut wrong = Vec::new();
+        for (source, destination, cause) in [
+            (
+                b"nodir/a".as_slice(),
+                b"../z/".as_slice(),
+                not_found.clone(),
+            ),
+            (b"nodir/a", b"../z", not_found.clone()),
+            (b"x", b"../z/", escape),
+            (b"x", b"nodir/z/", not_found.clone()),
+            (b"x/", b"missing/z", not_found.clone()),
+            (b"missing/a", b"z/", not_found.clone()),
+            (b"absent", b"x/", not_found),
+            (b"y", b"x/", not_directory.clone()),
+            (b"d", b"x/", not_directory),
+        ] {
+            let (operation, request) = rename_row(source, destination);
+            let outcome = native_fs_row(&initialized, operation, request.clone());
+            eprintln!("native order {request:?}: {outcome:?}");
+            let observed = file_error_cause(&outcome);
+            if observed != Some(cause) || scope_bytes(&directory) != before {
+                wrong.push(format!("{request:?}: {observed:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "rows off the kernel order: {wrong:#?}");
+        let (operation, request) = rename_row(b"d", b"z/");
+        let outcome = native_fs_row(&initialized, operation, request.clone());
+        eprintln!("native order {request:?}: {outcome:?}");
+        assert_eq!(file_error_cause(&outcome), None, "{request:?}");
+        assert!(!directory.join("d").exists());
+        assert_eq!(std::fs::read(directory.join("z/inner")).unwrap(), b"inner");
+        unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Promise class: durable invariant (POSIX: opening a directory for
+    /// writing is EISDIR whatever its mode; a parent that cannot be searched
+    /// is EACCES).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, with `u` an empty
+    /// directory at mode 0300 that a plain read-open refuses with
+    /// PermissionDenied (asserted first, so a run whose credentials can read
+    /// `u` fails instead of passing vacuously): FsWriteFile
+    /// (CreateOrTruncate, CreateNew), FsAppendFile, and FsOpen in each
+    /// WriteCreate policy, of `u/` and `u/.`, fail with Io(IsDirectory).
+    /// With `p` a directory at mode 0600 holding the regular file `x`, the
+    /// same writes of `p/x/` fail with Io(PermissionDenied), the
+    /// parent-search refusal. Every row leaves the scope's byte state
+    /// unchanged, and `p/x` keeps its bytes.
+    /// CLAIMED: in the native lane, a write through a directory leaf
+    /// classifies the leaf without needing permission on it, and does not
+    /// reclassify an unsearchable parent as a directory.
+    /// THE GAP: under a DAC override (root) the precondition fails, and the
+    /// test reports that rather than measuring.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_write_through_an_unreadable_directory_is_a_directory_refusal_in_the_native_lane(
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = trailing_slash_scope("unreadable");
+        let unreadable = directory.join("u");
+        std::fs::create_dir(&unreadable).unwrap();
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let unsearchable = directory.join("p");
+        std::fs::create_dir(&unsearchable).unwrap();
+        std::fs::write(unsearchable.join("x"), b"inner").unwrap();
+        std::fs::set_permissions(&unsearchable, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            std::fs::File::open(&unreadable)
+                .map(drop)
+                .map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::PermissionDenied),
+            "precondition: a plain read-open of the mode-0300 `u` must be refused"
+        );
+        let initialized = context(&directory);
+        let open_writes = |path: &[u8]| {
+            [
+                CreatePolicyV1::CreateNew,
+                CreatePolicyV1::CreateOrTruncate,
+                CreatePolicyV1::CreateOrKeep,
+            ]
+            .map(|policy| {
+                (
+                    HostOpV1::FsOpen,
+                    CanonicalRequestV1::FsOpen {
+                        path: path.to_vec(),
+                        mode: crate::FsOpenModeV1::WriteCreate(policy),
+                    },
+                )
+            })
+        };
+        let before = scope_bytes(&directory);
+        for (path, cause) in [
+            (b"u/".as_slice(), IoErrorIdentityV1::IsDirectory),
+            (b"u/.", IoErrorIdentityV1::IsDirectory),
+            (b"p/x/", IoErrorIdentityV1::PermissionDenied),
+        ] {
+            for (operation, request) in trailing_slash_writes(path)
+                .into_iter()
+                .chain(open_writes(path))
+            {
+                let outcome = native_fs_row(&initialized, operation, request.clone());
+                eprintln!("native unreadable {request:?}: {outcome:?}");
+                assert_eq!(
+                    file_error_cause(&outcome),
+                    Some(FileErrorCauseV1::Io(cause)),
+                    "{request:?}"
+                );
+                assert_eq!(
+                    scope_bytes(&directory),
+                    before,
+                    "{request:?} changed the scope"
+                );
+            }
+        }
+        unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        make_removable(&directory);
+        assert_eq!(std::fs::read(unsearchable.join("x")).unwrap(), b"inner");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Promise class: durable invariant for the `one/` and `x/` rows (POSIX:
+    /// a trailing slash on a non-directory is ENOTDIR); normative
+    /// compatibility vector for the `absent/` and `d/` causes, pinned so the
+    /// interpreter lane's sibling stays equal.
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, FsOpen in
+    /// the Read and Metadata modes of `one/` and `one/.` fails with
+    /// Io(NotDirectory), and of `d/` succeeds as `d` does. FsOpen in each
+    /// WriteCreate policy (CreateNew, CreateOrTruncate, CreateOrKeep) of
+    /// `x/` and `x/.` fails with Io(NotDirectory), of the missing `absent/`
+    /// with Io(NotFound), and of `d/` with Io(IsDirectory); the scope's byte
+    /// state, recorded before and after each row, is identical. The same
+    /// CreateOrTruncate open of `x` without the suffix succeeds and empties
+    /// `x`.
+    /// CLAIMED: the native lane's open-resource path never opens, truncates
+    /// or creates a regular file through a target ending in `/` or `.`.
+    /// THE GAP: the raw wire decode is not exercised; no bytes are written
+    /// through an acquired handle.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trailing_slash_open_never_reaches_a_regular_file_in_the_native_lane() {
+        let directory = trailing_slash_scope("open");
+        let initialized = context(&directory);
+        let open = |path: &[u8], mode| {
+            native_fs_row(
+                &initialized,
+                HostOpV1::FsOpen,
+                CanonicalRequestV1::FsOpen {
+                    path: path.to_vec(),
+                    mode,
+                },
+            )
+        };
+        let modes = [
+            crate::FsOpenModeV1::Read,
+            crate::FsOpenModeV1::Metadata,
+            crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew),
+            crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate),
+            crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep),
+        ];
+        for (path, read_cause, write_cause) in [
+            (
+                b"one/".as_slice(),
+                Some(IoErrorIdentityV1::NotDirectory),
+                IoErrorIdentityV1::NotDirectory,
+            ),
+            (
+                b"one/.",
+                Some(IoErrorIdentityV1::NotDirectory),
+                IoErrorIdentityV1::NotDirectory,
+            ),
+            (
+                b"x/",
+                Some(IoErrorIdentityV1::NotDirectory),
+                IoErrorIdentityV1::NotDirectory,
+            ),
+            (
+                b"x/.",
+                Some(IoErrorIdentityV1::NotDirectory),
+                IoErrorIdentityV1::NotDirectory,
+            ),
+            (
+                b"absent/",
+                Some(IoErrorIdentityV1::NotFound),
+                IoErrorIdentityV1::NotFound,
+            ),
+            (b"d/", None, IoErrorIdentityV1::IsDirectory),
+        ] {
+            for mode in modes {
+                let before = scope_bytes(&directory);
+                let outcome = open(path, mode);
+                let after = scope_bytes(&directory);
+                eprintln!("native FsOpen {path:?} {mode:?}: {outcome:?}");
+                assert_eq!(before, after, "FsOpen {path:?} {mode:?} changed the scope");
+                let expected = match mode {
+                    crate::FsOpenModeV1::WriteCreate(_) => Some(write_cause),
+                    _ => read_cause,
+                };
+                assert_eq!(
+                    file_error_cause(&outcome),
+                    expected.map(FileErrorCauseV1::Io),
+                    "FsOpen {path:?} {mode:?}"
+                );
+            }
+        }
+        assert!(file_error_cause(&open(b"d", crate::FsOpenModeV1::Read)).is_none());
+        assert_eq!(std::fs::read(directory.join("x")).unwrap(), b"keep");
+        assert!(!directory.join("absent").exists());
+        let truncate = crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate);
+        assert!(file_error_cause(&open(b"x", truncate)).is_none());
+        assert_eq!(std::fs::read(directory.join("x")).unwrap(), b"");
+
         unsafe { ken_host_invocation_v1_destroy(initialized.context) };
         std::fs::remove_dir_all(directory).unwrap();
     }
