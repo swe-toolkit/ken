@@ -1,0 +1,574 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readRange)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    release,
+    withBuffer,
+    withResource)
+
+import Data.Collections.Derived (reverse)
+
+import Data.Text.Visible
+  (MkVisibleMode,
+    MkVisibleStep,
+    VisibleMode,
+    VisibleState,
+    visible_finish,
+    visible_start,
+    visible_step)
+
+-- cat [-AvTEetu] FILE... writes the files in argument order, rendered as
+-- LC_ALL=C cat renders them. The options make one VisibleMode for the whole
+-- output. Each file is read through readRange one buffer at a time, and each
+-- chunk goes through visible_step from the state the chunk before left, in
+-- the same file or the previous one. visible_finish is applied once, after
+-- the last file.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match invocation no_flags (Nil Bytes) argv {
+            Usage ↦ complain (t "usage: cat [-AvTEetu] FILE...") (ExitCode.Failure 2);
+            Run flags paths ↦ cat_run cap (mode_of flags) paths
+          }
+      }
+  }
+
+-- The three switches of a VisibleMode: caret notation for non-printing
+-- bytes, caret notation for tab, and `$` before each line feed.
+data Flags = MkFlags Bool Bool Bool
+
+const no_flags : Flags = MkFlags False False False
+
+fn mode_of (flags : Flags) : VisibleMode =
+  match flags {
+    MkFlags v tab ends ↦ MkVisibleMode v tab ends
+  }
+
+fn either (a : Bool) (b : Bool) : Bool =
+  match a {
+    True ↦ True;
+    False ↦ b
+  }
+
+fn join (a : Flags) (b : Flags) : Flags =
+  match a {
+    MkFlags v tab ends ↦
+      match b {
+        MkFlags v2 tab2 ends2 ↦ MkFlags (either v v2) (either tab tab2) (either ends ends2)
+      }
+  }
+
+-- The switches one option letter sets: -A all three, -e v and E, -t v and T,
+-- -v, -T and -E one each, and -u none. Any other letter is unsupported.
+fn letter_flags (letter : UInt8) : Option Flags =
+  match is_byte letter (65 : Int) {
+    True ↦ Some Flags (MkFlags True True True);
+    False ↦
+      match is_byte letter (118 : Int) {
+        True ↦ Some Flags (MkFlags True False False);
+        False ↦
+          match is_byte letter (84 : Int) {
+            True ↦ Some Flags (MkFlags False True False);
+            False ↦
+              match is_byte letter (69 : Int) {
+                True ↦ Some Flags (MkFlags False False True);
+                False ↦
+                  match is_byte letter (101 : Int) {
+                    True ↦ Some Flags (MkFlags True False True);
+                    False ↦
+                      match is_byte letter (116 : Int) {
+                        True ↦ Some Flags (MkFlags True True False);
+                        False ↦
+                          match is_byte letter (117 : Int) {
+                            True ↦ Some Flags no_flags;
+                            False ↦ None Flags
+                          }
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+-- The letters of one cluster, left to right; the switches accumulate.
+fn cluster (flags : Flags) (letters : List UInt8) : Option Flags =
+  match letters {
+    Nil ↦ Some Flags flags;
+    Cons letter more ↦
+      match letter_flags letter {
+        None ↦ None Flags;
+        Some set ↦ cluster (join flags set) more
+      }
+  }
+
+data Argument = Operand | EndOfOptions | LongOption | ShortOptions (List UInt8)
+
+-- A dash followed by one or more bytes is an option cluster, and `--` ends
+-- the options. A lone dash and an empty argument are operands. A longer
+-- argument that starts with `--` is a long option, which is not supported.
+fn argument_kind (argument : Bytes) : Argument =
+  match bytes_to_list argument {
+    Nil ↦ Operand;
+    Cons dash rest ↦
+      match is_byte dash (45 : Int) {
+        False ↦ Operand;
+        True ↦
+          match rest {
+            Nil ↦ Operand;
+            Cons second more ↦
+              match is_byte second (45 : Int) {
+                False ↦ ShortOptions rest;
+                True ↦
+                  match more {
+                    Nil ↦ EndOfOptions;
+                    Cons _ _ ↦ LongOption
+                  }
+              }
+          }
+      }
+  }
+
+data Invocation = Usage | Run Flags (List Bytes)
+
+-- Options may come before, between or after the operands, until `--`; every
+-- argument after `--` is an operand. The operands are collected newest first
+-- in `files`. A lone dash names standard input, which is not supported, and
+-- at least one operand is required.
+fn invocation (flags : Flags) (files : List Bytes) (argv : List Bytes) : Invocation =
+  match argv {
+    Nil ↦ run flags files;
+    Cons first rest ↦
+      match argument_kind first {
+        Operand ↦
+          match is_dash first {
+            True ↦ Usage;
+            False ↦ invocation flags (Cons Bytes first files) rest
+          };
+        EndOfOptions ↦ operands flags files rest;
+        LongOption ↦ Usage;
+        ShortOptions letters ↦
+          match cluster flags letters {
+            None ↦ Usage;
+            Some next ↦ invocation next files rest
+          }
+      }
+  }
+
+fn operands (flags : Flags) (files : List Bytes) (argv : List Bytes) : Invocation =
+  match argv {
+    Nil ↦ run flags files;
+    Cons first rest ↦
+      match is_dash first {
+        True ↦ Usage;
+        False ↦ operands flags (Cons Bytes first files) rest
+      }
+  }
+
+fn run (flags : Flags) (files : List Bytes) : Invocation =
+  match files {
+    Nil ↦ Usage;
+    Cons _ _ ↦ Run flags (reverse Bytes files)
+  }
+
+fn is_dash (path : Bytes) : Bool =
+  match bytes_to_list path {
+    Nil ↦ False;
+    Cons dash rest ↦
+      match rest {
+        Cons _ _ ↦ False;
+        Nil ↦ is_byte dash (45 : Int)
+      }
+  }
+
+fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
+
+-- How one file ended, with the state its last chunk left. Rendered: every
+-- chunk was written. Unreadable: the file could not be opened, a chunk could
+-- not be taken from the buffer, or a read failed; a read failure carries the
+-- state the file started with, because readRange's failure holds no state.
+-- Unclosed: every chunk was written but the file could not be closed.
+-- Exceeded: the file is too long. WriteFailed: a write to stdout failed.
+-- Lost: the bracket failed in a way that carries no state; it does not occur
+-- while the body always closes the file and returns its outcome.
+data Outcome =
+  Rendered VisibleState
+  | Unreadable VisibleState
+  | Unclosed VisibleState
+  | Exceeded VisibleState
+  | WriteFailed
+  | Lost
+
+-- The client buffer's capacity in octets.
+const chunk_capacity : Int = 4096
+
+-- One buffer serves every file. It is released after the last file and the
+-- final write, so its release cannot lose any state; a failure to get or
+-- release it exits 1.
+proc cat_run
+      (cap : Cap APartial) (mode : VisibleMode) (paths : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result ResourceError (ResourceBracketResult Unit ExitCode))
+    ExitCode
+    (withBuffer APartial Unit ExitCode chunk_capacity (cat_buffered cap mode paths))
+    (λbuffered.
+      match buffered {
+        Ok (ResourceBracketOk code) ↦ host_pure APartial ExitCode code;
+        Ok (ResourceBracketBodyError _) ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+        Ok (ResourceBracketReleaseError _) ↦
+          complain (t "cannot release the read buffer") (ExitCode.Failure 1);
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+          complain (t "cannot release the read buffer") (ExitCode.Failure 1);
+        Err _ ↦ complain (t "cannot allocate the read buffer") (ExitCode.Failure 1)
+      })
+
+proc cat_buffered
+      (cap : Cap APartial) (mode : VisibleMode) (paths : List Bytes) (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit ExitCode)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    ExitCode
+    (ResourceBodyResult Unit ExitCode)
+    (cat_each cap buffer mode visible_start False paths)
+    (λcode.
+      host_pure APartial (ResourceBodyResult Unit ExitCode) (ResourceBodyOk Unit ExitCode code))
+
+-- Files are written in order. A file that cannot be opened, read or closed is
+-- named on stderr, the later files are still written from the state it left,
+-- and the exit is 1. A failed write stops at once with exit 3, and a Lost
+-- file stops at once with exit 1.
+proc cat_each
+      (cap : Cap APartial)
+      (buffer : BufferHandle)
+      (mode : VisibleMode)
+      (state : VisibleState)
+      (failed : Bool)
+      (paths : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match paths {
+    Nil ↦ cat_end state failed;
+    Cons path rest ↦
+      host_bind
+        APartial
+        Outcome
+        ExitCode
+        (cat_file cap buffer mode path state)
+        (λoutcome.
+          match outcome {
+            Rendered next ↦ cat_each cap buffer mode next failed rest;
+            WriteFailed ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+            Unreadable next ↦
+              cat_noted cap buffer mode next rest (bytes_concat (t "cannot read file: ") path);
+            Unclosed next ↦
+              cat_noted cap buffer mode next rest (bytes_concat (t "cannot close file: ") path);
+            Exceeded next ↦
+              cat_noted
+                cap
+                buffer
+                mode
+                next
+                rest
+                (bytes_concat (t "file exceeds the requested range: ") path);
+            Lost ↦ complain (bytes_concat (t "cannot read file: ") path) (ExitCode.Failure 1)
+          })
+  }
+
+-- Names a failed file on stderr, then writes the later files from `state`;
+-- the exit will be 1. Exits with 3 if the stderr write fails.
+proc cat_noted
+      (cap : Cap APartial)
+      (buffer : BufferHandle)
+      (mode : VisibleMode)
+      (state : VisibleState)
+      (paths : List Bytes)
+      (message : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    Bool
+    ExitCode
+    (report message)
+    (λreported.
+      match reported {
+        False ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        True ↦ cat_each cap buffer mode state True paths
+      })
+
+-- After the last file, a carriage return still held is written raw.
+proc cat_end
+      (state : VisibleState) (failed : Bool)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  host_bind
+    APartial
+    Bool
+    ExitCode
+    (put (visible_finish state))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          False ↦ ExitCode.Failure 3;
+          True ↦
+            match failed {
+              False ↦ ExitCode.Success;
+              True ↦ ExitCode.Failure 1
+            }
+        }))
+
+-- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
+const range_length : Int = 9007199254740992
+
+-- Only an open failure, which reads nothing, continues from the incoming
+-- state; the body itself always returns its outcome.
+proc cat_file
+      (cap : Cap APartial)
+      (buffer : BufferHandle)
+      (mode : VisibleMode)
+      (path : Bytes)
+      (state : VisibleState)
+    : HostIO APartial Outcome
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Outcome))
+    Outcome
+    (withResource
+      APartial
+      Unit
+      Outcome
+      cap
+      path
+      ResourceOpenMode.ResourceRead
+      (cat_read mode state buffer))
+    (λopened.
+      host_pure
+        APartial
+        Outcome
+        (match opened {
+          Err _ ↦ Unreadable state;
+          Ok bracket ↦ bracket_outcome bracket
+        }))
+
+data CatExit = CatFreezeFailed VisibleState | CatWriteFailed
+
+-- Reads the file, then closes it while its last state is still in hand, so a
+-- close failure keeps that state. The bracket then finds the file closed.
+proc cat_read
+      (mode : VisibleMode)
+      (state : VisibleState)
+      (buffer : BufferHandle)
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result (ReadRangeError CatExit) (ReadRangeEnd VisibleState))
+    (ResourceBodyResult Unit Outcome)
+    (readRange
+      APartial
+      CatExit
+      VisibleState
+      file
+      buffer
+      (0 : Int)
+      range_length
+      state
+      (cat_chunk mode buffer))
+    (λended.
+      host_bind
+        APartial
+        (Result ResourceError Unit)
+        (ResourceBodyResult Unit Outcome)
+        (release APartial file)
+        (λreleased.
+          host_pure
+            APartial
+            (ResourceBodyResult Unit Outcome)
+            (ResourceBodyOk
+              Unit
+              Outcome
+              (closed_outcome (ended_outcome state ended) released))))
+
+-- A close failure after every chunk was written is Unclosed; after any other
+-- outcome, that outcome already names the file or stops.
+fn closed_outcome (outcome : Outcome) (released : Result ResourceError Unit) : Outcome =
+  match released {
+    Ok _ ↦ outcome;
+    Err _ ↦
+      match outcome {
+        Rendered next ↦ Unclosed next;
+        Unreadable next ↦ Unreadable next;
+        Unclosed next ↦ Unclosed next;
+        Exceeded next ↦ Exceeded next;
+        WriteFailed ↦ WriteFailed;
+        Lost ↦ Lost
+      }
+  }
+
+-- One readRange step: render this chunk from the state the chunk before left,
+-- write what it emits, and pass its state on.
+proc cat_chunk
+      (mode : VisibleMode)
+      (buffer : BufferHandle)
+      (offset : Int)
+      (state : VisibleState)
+      (span : BufferSpan)
+    : HostIO APartial (Result CatExit VisibleState)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result ResourceError Bytes)
+    (Result CatExit VisibleState)
+    (freeze APartial buffer span)
+    (λfrozen.
+      match frozen {
+        Err _ ↦
+          host_pure
+            APartial
+            (Result CatExit VisibleState)
+            (Err CatExit VisibleState (CatFreezeFailed state));
+        Ok octets ↦
+          match visible_step mode state (bytes_to_list octets) {
+            MkVisibleStep emitted next ↦
+              host_bind
+                APartial
+                Bool
+                (Result CatExit VisibleState)
+                (put emitted)
+                (λwritten.
+                  host_pure
+                    APartial
+                    (Result CatExit VisibleState)
+                    (match written {
+                      False ↦ Err CatExit VisibleState CatWriteFailed;
+                      True ↦ Ok CatExit VisibleState next
+                    }))
+          }
+      })
+
+-- End of file is the only success. Complete or Short would mean the file has
+-- 2^53 octets or more; neither is reachable below that size, and both fail
+-- closed. A read failure carries no state, so the file's starting state is
+-- passed on: exact when the first read fails, and a known loss of a held
+-- carriage return after progress (see the README).
+fn ended_outcome
+      (start : VisibleState)
+      (ended : Result (ReadRangeError CatExit) (ReadRangeEnd VisibleState))
+    : Outcome =
+  match ended {
+    Ok (ReadRangeEof _ next) ↦ Rendered next;
+    Ok (ReadRangeComplete next) ↦ Exceeded next;
+    Ok (ReadRangeShort _ next) ↦ Exceeded next;
+    Err (ReadRangeFailed _) ↦ Unreadable start;
+    Err (ReadRangeStepFailed (CatFreezeFailed next)) ↦ Unreadable next;
+    Err (ReadRangeStepFailed CatWriteFailed) ↦ WriteFailed
+  }
+
+-- The body always closes the file and returns its outcome, so every arm but
+-- the first fails closed as Lost: none carries a state to continue from.
+fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
+  match bracket {
+    ResourceBracketOk outcome ↦ outcome;
+    ResourceBracketBodyError _ ↦ Lost;
+    ResourceBracketReleaseError _ ↦ Lost;
+    ResourceBracketBodyAndReleaseError _ _ ↦ Lost
+  }
+
+-- Writes `output` to stdout and says whether the write succeeded. Nothing is
+-- written for an empty output.
+proc put (output : List UInt8) : HostIO APartial Bool visits [Console] =
+  match output {
+    Nil ↦ host_pure APartial Bool True;
+    Cons _ _ ↦
+      host_bind
+        APartial
+        (Result IOError Unit)
+        Bool
+        (host_console
+          APartial
+          (Result IOError Unit)
+          (write ConsoleStream.Stdout (list_to_bytes output)))
+        (λwritten.
+          host_pure
+            APartial
+            Bool
+            (match written {
+              Err _ ↦ False;
+              Ok _ ↦ True
+            }))
+  }
+
+-- Writes one line to stderr and says whether the write succeeded.
+proc report (message : Bytes) : HostIO APartial Bool visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    Bool
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        Bool
+        (match written {
+          Err _ ↦ False;
+          Ok _ ↦ True
+        }))
+
+-- Writes one line to stderr and exits with `code`, or with 3 if the write
+-- fails.
+proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+fn t (text : String) : Bytes = bytes_encode text
