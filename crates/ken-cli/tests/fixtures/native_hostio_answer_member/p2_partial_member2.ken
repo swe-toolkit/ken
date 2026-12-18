@@ -1,0 +1,30 @@
+program capabilities FS AFull
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+proc go (fuel : Nat) (x : Int) (y : Int) (k : Int → Int → HostIO AFull ExitCode)
+  : HostIO AFull ExitCode visits [Console] =
+  match fuel {
+    Zero |-> k (add_int x (1 : Int)) (mul_int y (2 : Int));
+    Suc smaller |-> host_bind AFull (Result IOError Unit) ExitCode
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "g")))
+        (\_r. go smaller x y k)
+  }
+-- Two arguments are supplied and two are missing; each has its own weight.
+proc loop (rounds : Nat) (base : Int) (x : Int) (y : Int)
+  : HostIO AFull ExitCode visits [Console] =
+  match rounds {
+    Zero |-> host_pure AFull ExitCode
+        (ExitCode.Failure (int_to_uint8_raw
+          (add_int (mul_int (10 : Int) base) (add_int (mul_int (3 : Int) x) y))));
+    Suc rest |-> host_bind AFull (Result IOError Unit) ExitCode
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "l")))
+        (\_r. go (Suc Zero) x y (loop rest (add_int base (1 : Int))))
+  }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd |-> match arguments {
+      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Cons argv0 _rest |-> loop (Suc (Suc Zero)) (bytes_length argv0) (1 : Int) (2 : Int)
+    }
+  }
