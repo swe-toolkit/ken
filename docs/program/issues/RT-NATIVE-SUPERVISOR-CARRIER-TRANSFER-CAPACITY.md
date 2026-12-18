@@ -353,6 +353,33 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
       report, not a pass). M-stamp: make `child_occurrence` stamp
       `source_body_owner(child_origin)` instead of inheriting; report the
       red rows (all green is an expected result, not a stop).
+    - **Value-plane readers (Architect `evt_4xa9a8yspgrjg`, advancing,
+      §1b 21).** A Source record's owner and `source_body_owner` are both
+      `semantic.function_owner(origin)`, so no stamp source is independent:
+      the owner check is removed at the value readers, not re-sourced.
+      - **Change 1.** Add `source_aggregate_occurrence_of_value(origin,
+        shape)` beside `source_aggregate_occurrence_in_body` (no owner
+        check). Use it at lowering/aggregates.rs:1547-1550 (reconcile) and
+        in the `None =>` arm at :2370-2373. No stamp on `Lowered` or
+        `PendingTransferHelper`.
+      - **Change 2.** `check_raw_owner_record`,
+        `source_aggregate_occurrence_in_body`, `case_emission_status` and
+        `host_effect_seat` take `body_raw_owner: SourceBodyOwner`, not an
+        `Option`. Delete the `cfg!(test)` `Ok(())` arm and the `None` case
+        of the continuations.rs:9787 unit test. Test aggregate lookups
+        that passed `None` use `_of_value`; others pass
+        `plan.source_body_owner(origin)?`.
+      - **Each production caller the compiler lists:** (a) a source
+        aggregate read off a held value uses `_of_value`; (b) an occurrence
+        or eliminator frame in scope passes its `body_owner`; (c) neither:
+        stop, report file:line and what it holds; never derive a stamp from
+        the origin being read. The 8 `_in_body(Some(parent.body_owner), ..)`
+        sites stay as they are.
+      - **Acceptance.** All 108 rows green with zero refusals after Change
+        2 (the first run where the ken-runtime rows count). M-sibling: with
+        `substitute_sibling_child_producer` active, the sibling-certificate
+        control still refuses with "carries producer occurrence ... but the
+        planner planned"; name the row. M-cross stands. Then QA.
 
 ## Acceptance
 
@@ -444,7 +471,8 @@ contexts) is a question, not scope: record it as a measured GAP at close.
 
 ## Hard-stop inventory
 
-§1a count 18; next Research trigger at 21. The step-7f D0 return
+§1a count 19; next Research trigger at 21. Entry 21 (step-7f B value-plane
+readers, Architect `evt_4xa9a8yspgrjg`) is advancing. The step-7f D0 return
 (Architect `evt_3vt29wag8pf85`) is non-advancing, no §1b entry. Entry 20 (step-7 B/C at WIP
 4a77d4c52, Architect `evt_1tdcf6mqp0cw1`, the held ruling resumed on
 Research `evt_3sr4z1v78nwyt`) is within this count: it is not a new
@@ -578,6 +606,7 @@ after the step-4 population measurement. Entry 1 is independent.
     terminal-node membership in one global absorbing set, not on the seed's
     member or activation.
 20. B: the handler-owned drive (owner 3) lowers owner 4's eliminator case bodies through drive_response_at_source -> lower_host_carried_recursor with body_raw_owner still owner 3; no planner-named entry covers the descent. C: three fusion-local seats (core.rs:9954, 13398, 13552) root the entered body's owner at worker_body_origin while the standalone definition (units.rs:7512) roots it at continuation_origin. Keyed on which seat entered the foreign body, and which root that seat chose.
+21. B: the aggregate preflight's reconcile and aggregate_carrier_authority's no-producer arm compared a record's owner with the installed body owner; with that owner removed, no occurrence is in scope. Keyed on the emitting Function's ambient owner, read at a value with no occurrence.
 
 Predicate note (Architect `evt_3bk86vbbxn4vw`): entries 6, 7 and 8 all read
 a fact keyed where the source was written, at a site chosen by where the
@@ -592,6 +621,9 @@ required-argument bind closes it (`evt_2vcj9cka2fdff`).
 Entries 10 and 11 are one defect (`evt_4v72cbmwtwww2`): an inline entry
 into another source body's retained root does not install that body's
 owner. The census-measured `SourceBodyEntry` closes the class.
+Entry 21 shares that predicate (`evt_4xa9a8yspgrjg`): it is the last set
+of ambient readers, closed by deleting the comparison; B is the structural
+fix, no recut.
 Entries 10, 11 and 20 share one predicate (`evt_1tdcf6mqp0cw1`): the
 source-body owner is an ambient moved by hand at enumerated inline-entry
 seats, so `SourceBodyEntry` could not close the class. Step 7f writes the
