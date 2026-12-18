@@ -17,7 +17,7 @@ origin: "Operator ruling 2026-12-17: the kernel computes UInt8/Int (fork evt_6mj
 ## Objective
 
 A closed Int or UInt8 literal expression reduces in the kernel to its
-value, so `Equal UInt8 47 47` closes by refl, two occurrences of the same
+value, so `Equal UInt8 47 47` closes by `Proved`, two occurrences of the same
 UInt8 literal are convertible, distinct literals are refutable, and every
 closed instance of an arithmetic premise closes by computation. Open terms
 behave exactly as today.
@@ -73,13 +73,24 @@ stop and report the mismatch; do not build around it.
   Eq-at-UInt8 arm beside Int's Layer-2 arm.
 - Elaborator and every other UInt8 literal emission site: emit the
   canonical form.
-- Elaborator Refl sugar (Architect `evt_5phhe979c13t2`, in scope, no new
-  node): a goal of equality origin whose whnf is Top (a closed literal Eq at
-  Int or UInt8) admits Refl. Two hunks in elab.rs: the `check_refl_sugar`
-  gate admits a goal that reduced to Top (no `states_equality` conjunct;
-  `evt_54dfvng65khyq`), and `synth_refl_proof` gains a Top arm that reads
-  `stated_equality`, emits `Term::Refl`, and refuses a bare `Top`. The
-  `one_refl` fixture and omega_erasure.rs:1285 stay unchanged.
+- Refl sugar is unchanged (Architect `evt_5phhe979c13t2`, superseded by
+  `evt_5mdx5jqdysnhn`, option C). A closed literal Eq goal reduces to Top
+  and closes by `Proved`, as spec/50-stdlib/55-lawful-functors.md §3.2
+  requires; `Refl` stays refused there. elab.rs Refl handling is
+  byte-identical with base `4a015087a`.
+- Proved migration (Steward scope, in this WP for atomicity; the
+  Architect's earlier "no catalog edit" call `evt_yja009teeh0s` is
+  withdrawn). Load the patched tree over catalog/, examples/,
+  conformance/ and the crates/*/tests fixtures. Each refusal
+  `TypeMismatch "Refl expects an `Eq`-shaped goal"` at a site green at
+  base is a migration site: replace that `Refl` token with `Proved`,
+  nothing else. Known: rt_native_decision_normalization_singleton.ken:11
+  (`theorem one_refl : Equal UInt8 one one = Proved`), Path/Posix.ken.md:450,
+  Path/Name.ken.md:379, TreeMirror (census `evt_6n4vp7fv2gzhm`). The
+  omega_erasure.rs:1314 pin moves its expected leaf to
+  `Term::const_(env.env.tt_id(), Vec::new())`; its invariant is unchanged;
+  stop and post the exact term if it differs, never loosen the assert. The
+  handoff lists every edited line.
 - Must not move: interpreter and runtime evaluation (the canonical shape
   is already an identity there, eval.rs:2596, runtime primitive.rs:98);
   open-term behaviour; `trusted_base()`.
@@ -103,43 +114,48 @@ stop and report the mismatch; do not build around it.
    `Refl : Eq UInt8 k 47`.
 3. **Guards bite.** One mutation per arm guard (range bound, zero divisor,
    overflow bound, non-literal operand) reddens its named row.
-4. **Refl at a reduced literal Eq** (`evt_5phhe979c13t2`). R1: the
-   `one_refl` fixture passes both consumers, the ken-cli singleton test and
-   `runtime_normalization_empty_folds_preserves_singleton_proof`. R2:
-   `theorem t : Equal Int 1 1 = Refl` checks. R3: `Equal UInt8 1 2 = Refl`
-   is refused. R4 (Architect `evt_54dfvng65khyq`): a goal that is
-   literally `Top` refuses Refl with `ElabError::TypeMismatch` and reason
-   exactly "Refl expects an `Eq`-shaped goal". Mutation: in
-   `synth_refl_proof`'s `Top` arm, replace the `None` case
-   `None => Err(ElabError::TypeMismatch { span: span.clone(), reason:
-   "Refl expects an `Eq`-shaped goal".into() })` with
-   `None => Ok(Term::Const { id: env.tt_id(), level_args: vec![] })`.
-   R4 must go red because the goal is accepted (`tt : Top` is well-typed,
-   so the kernel cannot mask it). Record as equivalences, not criteria,
-   that the gate-conjunct mutant and the delete-the-Top-arm mutant both
-   leave R4 green. Record every result exactly.
+4. **Closed literal goals close by `Proved`** (`evt_5mdx5jqdysnhn`). R1:
+   `one_refl` (now `= Proved`) passes both consumers, the ken-cli singleton
+   test and `runtime_normalization_empty_folds_preserves_singleton_proof`.
+   R2: `theorem t : Equal Int 1 1 = Proved` checks, and `= Refl` is refused
+   with "Refl expects an `Eq`-shaped goal". R3: `Equal UInt8 1 2 = Refl` is
+   refused, and `= Proved` is also refused. R4: (a) `Equal UInt8 1 1 =
+   Proved` checks; (b) `Equal UInt8 1 1 = Refl` is refused with "Refl
+   expects an `Eq`-shaped goal"; (c) `theorem o (x : UInt8) : Equal UInt8 x
+   x = Refl` checks. Mutations: (i) re-apply the candidate-v2 elab.rs Refl
+   hunks: R4(b) and Pair rows 0/1 of `pair_floor_beta_eta_are_definitional`
+   go red; (ii) make literal emission non-computing (revert the carrier):
+   R4(a) goes red. Record every result exactly.
+5. **Examples base comparison** (merge precondition, Steward-authorized).
+   The six rosetta files that fail on the candidate (four name-resolution
+   errors for `concat`, `eq`, `list_append`; two open obligations at g252
+   in fizzbuzz and letter-frequency) are run at base `4a015087a` and on the
+   candidate; any file green at base and red on the candidate is a stop.
 
 ## Stop condition
 
 Stop and hand back if a catalog, example or conformance load that is green
-today goes red under the canonical form, if an emission site cannot be
+today goes red under the canonical form and is not a Proved migration site
+(a red site with any other error kind or reason, or one `Proved` does not
+close, is a stop), if an emission site cannot be
 moved without a new Term variant, or if any arm would need a postulate.
-Also stop if R1 still fails after the Refl patch (give the exact error),
-or if another elaborator site that matches Eq after whnf refuses a closed
-literal goal: the Architect rules that as a class, not seat by seat.
+Also stop if R1 fails (give the exact error), or if another elaborator
+site that matches Eq after whnf refuses a closed literal goal that
+`Proved` does not close: the Architect rules that as a class, not seat by
+seat.
 
 ## Hard stops
 
-§1a count 1 (Architect `evt_5phhe979c13t2`, advancing). §1b:
+§1a count 2 (Architect `evt_5mdx5jqdysnhn`, advancing). §1b:
 
 1. Refl sugar refused a goal of equality origin whose whnf is Top (closed
    literal Eq at UInt8) - keyed on the goal's whnf head, not its stated
    equality. (population: one_refl fixture; catalog Path.Posix
    path_slash_is_slash :450, Path.Name, TreeMirror)
+2. Refl-sugar Top admission collided with the spec-pinned Proved/Refl
+   discrimination (55 §3.2) at closed Bool projections - keyed on the
+   goal's whnf head with no carrier distinction. (population:
+   pair_floor_beta_eta_are_definitional rows 0/1)
 
-The stop-list item "a green catalog load goes red" fired (census
-`evt_6n4vp7fv2gzhm`: Path.Posix, Path.Name, TreeMirror). The same cause and
-the same count (Architect `evt_yja009teeh0s`): the exit is the Refl-sugar
-patch, not a catalog edit. Those three units stay byte-for-byte unchanged.
-The census reruns on the patched tree, with an executed baseline at
-`4a015087a`; a unit green at base and still red after the patch is a stop.
+Entries 1 and 2 share one cause (Refl treated as the terminal for a Top
+goal, against 55 §3.2); option C removes it.
