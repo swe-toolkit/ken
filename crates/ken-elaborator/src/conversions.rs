@@ -214,6 +214,34 @@ pub fn register_conversions(elab: &mut ElabEnv) -> Result<(), ElabError> {
             }
             elab.numeric_env.uint8_int_retract_id = retract_id;
             elab.numeric_env.uint8_retract_trusted_delta = trusted_delta;
+
+            // `16 §2.2`: `int_to_uint8_raw (IntLit n)`, 0 <= n <= 255, is the
+            // canonical UInt8 literal, and the byte rows compute on it. No
+            // declaration is added, so the trusted base is unchanged.
+            ken_kernel::register_uint8_literal_carrier(
+                &mut elab.env,
+                ty_id,
+                widen_id,
+                narrow_raw_id,
+            )
+            .map_err(|e| ElabError::Internal(format!("UInt8 literal carrier failed: {e}")))?;
+            let add_entry = elab
+                .numeric_env
+                .classify_add(&Term::const_(ty_id, vec![]))
+                .cloned()
+                .ok_or_else(|| ElabError::Internal("UInt8 addition is unregistered".into()))?;
+            let wrapping_id = add_entry.wrapping_id.ok_or_else(|| {
+                ElabError::Internal("UInt8 wrapping addition is unregistered".into())
+            })?;
+            for (id, op) in [
+                (widen_id, ken_kernel::LiteralOperation::Uint8ToInt),
+                (add_entry.op_id, ken_kernel::LiteralOperation::AddUint8),
+                (wrapping_id, ken_kernel::LiteralOperation::WrappingAddUint8),
+            ] {
+                ken_kernel::register_literal_operation(&mut elab.env, id, op).map_err(|e| {
+                    ElabError::Internal(format!("UInt8 literal operation {op:?} failed: {e}"))
+                })?;
+            }
         }
 
         // ── neg_intN (signed only): NATIVE, checked, does not demote ────────

@@ -8,7 +8,7 @@ const one : UInt8 = 1
 
 const singleton : List UInt8 = Cons UInt8 one (Nil UInt8)
 
-theorem one_refl : Equal UInt8 one one = Refl
+theorem one_refl : Equal UInt8 one one = Proved
 
 fn count (fuel : Nat) (member : list_elem UInt8 one singleton) : UInt8 =
   match fuel {

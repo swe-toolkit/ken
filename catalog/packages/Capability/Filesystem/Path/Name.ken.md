@@ -376,7 +376,7 @@ step from the test's result. `name_slash_facts` and `name_other_facts` bundle
 what a law premise says about a reversed run: every byte, and the first byte.
 
 ```ken
-theorem name_slash_bridge : Equal UInt8 name_slash_byte path_slash_byte = Refl
+theorem name_slash_bridge : Equal UInt8 name_slash_byte path_slash_byte = Proved
 
 theorem name_is_slash_complete
       (byte : UInt8) (same : Equal UInt8 byte name_slash_byte)
@@ -1509,7 +1509,7 @@ theorem name_drop_slash_head
     (name_drop_slashes rest)
     (Cons UInt8 name_slash_byte rest)
     (path_byte_is_slash name_slash_byte)
-    (name_is_slash_complete name_slash_byte Refl)
+    (name_is_slash_complete name_slash_byte Proved)
 
 theorem trailing_both
       (p : Bytes)

@@ -2110,6 +2110,163 @@ pub fn register_checked_int_lit_carrier(env: &mut GlobalEnv, id: GlobalId) -> Ke
     Ok(())
 }
 
+/// Register the checked UInt8 literal carrier (`16 §2.2`, ADR 0013 Layer 2).
+/// `uint8_id` must be an unparameterized primitive `OpaqueType` at `Type 0`;
+/// `widen_id` and `narrow_id` monomorphic primitive `Op`s of exact types
+/// `UInt8 → Int` and `Int → UInt8` at the already registered Int literal
+/// carrier. Afterwards `narrow (IntLit n)` with `0 ≤ n ≤ 255` is the
+/// canonical byte literal; `narrow` itself gains no rewrite. Once only.
+pub fn register_uint8_literal_carrier(
+    env: &mut GlobalEnv,
+    uint8_id: GlobalId,
+    widen_id: GlobalId,
+    narrow_id: GlobalId,
+) -> KernelResult<()> {
+    let refuse = |why: &str| {
+        Err(KernelError::Msg(format!(
+            "invalid UInt8 literal carrier: {why}"
+        )))
+    };
+    if env.uint8_literal_carrier().is_some() {
+        return refuse("duplicate registration");
+    }
+    let Some(int_id) = env.int_lit_type() else {
+        return refuse("Int literal carrier is not registered");
+    };
+    if !matches!(
+        env.lookup(uint8_id),
+        Some(Decl::Primitive {
+            reduction: PrimReduction::OpaqueType,
+            level_params,
+            ty: Term::Type(level),
+            ..
+        }) if level_params.is_empty() && level_eq(level, &Level::Zero)
+    ) {
+        return refuse("UInt8 must be an unparameterized opaque primitive type at Type 0");
+    }
+    let int = Term::const_(int_id, vec![]);
+    let uint8 = Term::const_(uint8_id, vec![]);
+    if !is_monomorphic_op(env, widen_id, &Term::pi(uint8.clone(), int.clone())) {
+        return refuse("widening must be a primitive operation of type UInt8 -> Int");
+    }
+    if !is_monomorphic_op(env, narrow_id, &Term::pi(int, uint8)) {
+        return refuse("narrowing must be a primitive operation of type Int -> UInt8");
+    }
+    if widen_id == narrow_id {
+        return refuse("widening and narrowing must be distinct");
+    }
+    env.install_uint8_literal_carrier(crate::env::Uint8LiteralCarrier {
+        uint8: uint8_id,
+        widen: widen_id,
+        narrow: narrow_id,
+    });
+    Ok(())
+}
+
+/// A live monomorphic primitive `Op` whose declared type is exactly `ty`.
+fn is_monomorphic_op(env: &GlobalEnv, id: GlobalId, ty: &Term) -> bool {
+    matches!(
+        env.lookup(id),
+        Some(Decl::Primitive {
+            reduction: PrimReduction::Op { .. },
+            level_params,
+            ty: declared,
+            ..
+        }) if level_params.is_empty() && declared == ty
+    )
+}
+
+/// The two constructors of an unparameterized, unindexed, two-constructor
+/// inductive whose constructors are both nullary, as a set. `None` for any
+/// other declaration.
+fn bool_shaped_constructors(env: &GlobalEnv, ind: GlobalId) -> Option<[GlobalId; 2]> {
+    let decl = env.inductive(ind)?;
+    (decl.level_params.is_empty()
+        && decl.params.is_empty()
+        && decl.indices.is_empty()
+        && decl.constructors.len() == 2
+        && decl
+            .constructors
+            .iter()
+            .all(|c| c.args.is_empty() && c.target_indices.is_empty()))
+    .then(|| [decl.constructors[0].id, decl.constructors[1].id])
+}
+
+/// Register `id` as a closed literal operation (`16 §2.2`). The declaration
+/// must be a live monomorphic primitive `Op` whose type is exactly the row's
+/// signature at the registered carriers. A Bool row's `true_id`/`false_id`
+/// must be the two distinct constructors of the row's result inductive, and
+/// agree with any truth constructor recorded for it; if none is recorded,
+/// this registration records `true_id`. WHNF dispatches by `id` alone.
+/// Duplicate registration of `id` is refused, and a refusal records nothing.
+pub fn register_literal_operation(
+    env: &mut GlobalEnv,
+    id: GlobalId,
+    op: crate::env::LiteralOperation,
+) -> KernelResult<()> {
+    use crate::env::LiteralOperation as L;
+    let refuse = |why: &str| {
+        Err(KernelError::Msg(format!(
+            "invalid literal operation: {why}"
+        )))
+    };
+    if env.literal_operation(id).is_some() {
+        return refuse("duplicate registration");
+    }
+    let Some(int_id) = env.int_lit_type() else {
+        return refuse("Int literal carrier is not registered");
+    };
+    let int = Term::const_(int_id, vec![]);
+    let binary = |a: &Term, r: Term| Term::pi(a.clone(), Term::pi(a.clone(), r));
+    let expected = match op {
+        L::AddInt | L::SubInt | L::MulInt | L::DivInt | L::ModInt => binary(&int, int.clone()),
+        L::EqInt { true_id, false_id } | L::LeqInt { true_id, false_id } => {
+            let Some(bool_ind) = env.constructor(true_id).map(|(ind, _)| ind.id) else {
+                return refuse("true_id is not a constructor");
+            };
+            let Some(ctors) = bool_shaped_constructors(env, bool_ind) else {
+                return refuse("result must be a two-constructor nullary inductive");
+            };
+            if true_id == false_id || !ctors.contains(&true_id) || !ctors.contains(&false_id) {
+                return refuse("true_id and false_id must be the two distinct constructors");
+            }
+            if env
+                .truth_constructor(bool_ind)
+                .is_some_and(|t| t != true_id)
+            {
+                return refuse("true_id disagrees with the recorded truth constructor");
+            }
+            binary(&int, Term::indformer(bool_ind, vec![]))
+        }
+        L::Uint8ToInt | L::AddUint8 | L::WrappingAddUint8 => {
+            let Some(carrier) = env.uint8_literal_carrier() else {
+                return refuse("UInt8 literal carrier is not registered");
+            };
+            let uint8 = Term::const_(carrier.uint8, vec![]);
+            if op == L::Uint8ToInt {
+                if id != carrier.widen {
+                    return refuse("only the registered UInt8 widening computes as uint8_to_int");
+                }
+                Term::pi(uint8, int)
+            } else {
+                binary(&uint8, uint8.clone())
+            }
+        }
+    };
+    if !is_monomorphic_op(env, id, &expected) {
+        return refuse("not a monomorphic primitive operation of the row's exact signature");
+    }
+    if let (Some((true_id, _)), Some(bool_ind)) = (
+        op.bool_result(),
+        op.bool_result()
+            .and_then(|(t, _)| env.constructor(t).map(|(ind, _)| ind.id)),
+    ) {
+        env.record_truth_constructor(bool_ind, true_id);
+    }
+    env.install_literal_operation(id, op);
+    Ok(())
+}
+
 /// Register a monomorphic primitive type as the String literal carrier.
 /// Prelude declarations may contain checked String literals before the List
 /// Char view is installed. The registrant's declared type must reduce to a
@@ -2320,6 +2477,17 @@ pub fn declare_deceq_certificate(
     bool_ty: GlobalId,
     bool_true: GlobalId,
 ) -> KernelResult<crate::env::DecEqCert> {
+    // One truth constructor per Bool inductive (`16 §2.2`): a certificate
+    // whose `bool_true` disagrees with a recorded literal-operation truth is
+    // refused before anything is admitted.
+    if env
+        .truth_constructor(bool_ty)
+        .is_some_and(|t| t != bool_true)
+    {
+        return Err(KernelError::Msg(
+            "decidable-equality certificate disagrees with the recorded truth constructor".into(),
+        ));
+    }
     let ty_const = Term::const_(prim_ty, vec![]);
     let bool_const = Term::indformer(bool_ty, vec![]);
     let true_const = Term::constructor(bool_true, vec![]);
@@ -2381,6 +2549,8 @@ pub fn declare_deceq_certificate(
         complete,
     };
     env.register_deceq_cert(prim_ty, cert.clone());
+    // Written only after both postulates are admitted.
+    env.record_truth_constructor(bool_ty, bool_true);
     Ok(cert)
 }
 
@@ -2497,6 +2667,14 @@ mod tests {
                 Term::pi(Term::const_(int, vec![]), bool_ty.clone()),
             ),
             PrimReduction::Op { symbol: "leq_int" },
+        )
+        .unwrap();
+        let bool_ctors = &env.inductive(bool_id).unwrap().constructors;
+        let (true_id, false_id) = (bool_ctors[0].id, bool_ctors[1].id);
+        register_literal_operation(
+            &mut env,
+            leq,
+            crate::env::LiteralOperation::LeqInt { true_id, false_id },
         )
         .unwrap();
         let predicate = Term::Elim {

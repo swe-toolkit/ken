@@ -196,6 +196,58 @@ pub struct DecEqCert {
     pub complete: GlobalId,
 }
 
+/// A closed literal operation the kernel computes (`16 §2.2`, ADR 0013
+/// Layer 2). The variant is the arm; the operation is identified by the
+/// [`GlobalId`] it is registered under, never by its symbol. Bool-returning
+/// rows carry the registered truth and falsity constructors, which are the
+/// reducts; constructor position and name select nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LiteralOperation {
+    AddInt,
+    SubInt,
+    MulInt,
+    /// Truncated quotient, only for a nonzero divisor.
+    DivInt,
+    /// Remainder of the truncated quotient, only for a nonzero divisor.
+    ModInt,
+    EqInt {
+        true_id: GlobalId,
+        false_id: GlobalId,
+    },
+    LeqInt {
+        true_id: GlobalId,
+        false_id: GlobalId,
+    },
+    /// The registered UInt8 widening (`uint8_to_int`); only the carrier's
+    /// own `widen_id` may be registered under it.
+    Uint8ToInt,
+    /// Checked byte addition: computes only when the sum is at most 255.
+    AddUint8,
+    /// Byte addition modulo 256.
+    WrappingAddUint8,
+}
+
+impl LiteralOperation {
+    /// The truth and falsity constructors of a Bool-returning row.
+    pub fn bool_result(self) -> Option<(GlobalId, GlobalId)> {
+        match self {
+            Self::EqInt { true_id, false_id } | Self::LeqInt { true_id, false_id } => {
+                Some((true_id, false_id))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The checked UInt8 literal carrier (`16 §2.2`): the canonical byte literal
+/// is `narrow (IntLit n)` with `0 <= n <= 255`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Uint8LiteralCarrier {
+    pub uint8: GlobalId,
+    pub widen: GlobalId,
+    pub narrow: GlobalId,
+}
+
 /// A constructor of an inductive family (`14 §1`).
 ///
 /// `cₖ : (Δₖ) → D Δ_p t̄ₖ`. The `args` telescope `Δₖ` and the `target_indices`
@@ -438,6 +490,17 @@ pub struct GlobalEnv {
     checked_string_carrier: Option<GlobalId>,
     checked_char_carrier: Option<GlobalId>,
     checked_literals: HashMap<GlobalId, CheckedStringLiteral>,
+    /// The checked UInt8 literal carrier, set once by
+    /// [`crate::check::register_uint8_literal_carrier`].
+    uint8_literal_carrier: Option<Uint8LiteralCarrier>,
+    /// Closed literal operations keyed by the registered operation's
+    /// identity ([`crate::check::register_literal_operation`]).
+    literal_operations: HashMap<GlobalId, LiteralOperation>,
+    /// At most one truth constructor per two-constructor Bool inductive,
+    /// keyed by the inductive's identity. Literal operations and
+    /// decidable-equality certificates must agree with it in either
+    /// registration order (`16 §2.2`).
+    truth_constructors: HashMap<GlobalId, GlobalId>,
 }
 
 // Value equality compares checked declarations and indexes, not transaction
@@ -473,6 +536,9 @@ impl PartialEq for GlobalEnv {
             checked_string_carrier,
             checked_char_carrier,
             checked_literals,
+            uint8_literal_carrier,
+            literal_operations,
+            truth_constructors,
         } = self;
         decls == &other.decls
             && by_id == &other.by_id
@@ -496,6 +562,9 @@ impl PartialEq for GlobalEnv {
             && checked_string_carrier == &other.checked_string_carrier
             && checked_char_carrier == &other.checked_char_carrier
             && checked_literals == &other.checked_literals
+            && uint8_literal_carrier == &other.uint8_literal_carrier
+            && literal_operations == &other.literal_operations
+            && truth_constructors == &other.truth_constructors
     }
 }
 
@@ -837,6 +906,25 @@ impl GlobalEnv {
         self.all_supports
             .retain(|(host, _, _), family| *host != decl.id() && *family != decl.id());
         self.checked_literals.remove(&decl.id());
+        // A removed inductive takes its constructors with it, so a literal
+        // registration naming any of them, or a truth record keyed on the
+        // inductive, must not survive to bind a reused id.
+        let removed_ctors: Vec<GlobalId> = match &decl {
+            Decl::Inductive(ind) => ind.constructors.iter().map(|c| c.id).collect(),
+            _ => Vec::new(),
+        };
+        let removed = |id: GlobalId| id == decl.id() || removed_ctors.contains(&id);
+        self.uint8_literal_carrier = self.uint8_literal_carrier.filter(|carrier| {
+            !removed(carrier.uint8) && !removed(carrier.widen) && !removed(carrier.narrow)
+        });
+        self.literal_operations.retain(|op, kind| {
+            !removed(*op)
+                && kind
+                    .bool_result()
+                    .is_none_or(|(t, f)| !removed(t) && !removed(f))
+        });
+        self.truth_constructors
+            .retain(|ind, truth| !removed(*ind) && !removed(*truth));
         self.sct_decreasing.remove(&decl.id());
         self.referrers.remove(&decl.id());
         if let Decl::Transparent { id, .. } = &decl {
@@ -1126,6 +1214,39 @@ impl GlobalEnv {
     /// rather than assume a default.
     pub fn int_lit_type(&self) -> Option<GlobalId> {
         self.int_lit_ty
+    }
+
+    /// The checked UInt8 literal carrier, if registered (`16 §2.2`).
+    pub fn uint8_literal_carrier(&self) -> Option<Uint8LiteralCarrier> {
+        self.uint8_literal_carrier
+    }
+
+    /// Only `check::register_uint8_literal_carrier` may authorize this setter.
+    pub(crate) fn install_uint8_literal_carrier(&mut self, carrier: Uint8LiteralCarrier) {
+        self.uint8_literal_carrier = Some(carrier);
+    }
+
+    /// The literal operation registered under `id`, if any. Lookup is by
+    /// identity only.
+    pub fn literal_operation(&self, id: GlobalId) -> Option<LiteralOperation> {
+        self.literal_operations.get(&id).copied()
+    }
+
+    /// Only `check::register_literal_operation` may authorize this setter.
+    pub(crate) fn install_literal_operation(&mut self, id: GlobalId, op: LiteralOperation) {
+        self.literal_operations.insert(id, op);
+    }
+
+    /// The recorded truth constructor of a Bool inductive, if any.
+    pub fn truth_constructor(&self, bool_ind: GlobalId) -> Option<GlobalId> {
+        self.truth_constructors.get(&bool_ind).copied()
+    }
+
+    /// Record `truth` for `bool_ind` if none is recorded. Callers check
+    /// agreement first and call this only after every other validation
+    /// succeeded, so a refused registration records nothing.
+    pub(crate) fn record_truth_constructor(&mut self, bool_ind: GlobalId, truth: GlobalId) {
+        self.truth_constructors.entry(bool_ind).or_insert(truth);
     }
 
     /// The registered `Unit` family, if any (`17 §2`).
