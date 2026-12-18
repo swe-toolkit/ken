@@ -149,9 +149,12 @@ fn argument_kind (argument : Bytes) : Argument =
 
 ## Operands
 
-With no operand the tool lists `.`, as GNU `ls` does. Headers are printed
-when more than one operand was given, counting the operands that turn out
-to be missing.
+With no operand the tool takes `.` as its operand, as GNU `ls` does, but
+the working directory cannot be opened as a directory, so the open fails
+and the run reports it and exits 2. The [divergences](#divergences-from-gnu-ls)
+and [authoring findings](#authoring-findings) give the cause. Headers are
+printed when more than one operand was given, counting the operands that
+turn out to be missing.
 
 Each operand is first opened as a directory with `withDirectory`. If that
 works, the operand is a directory, and its names are read at once. If the
@@ -537,7 +540,11 @@ directory that cannot be opened. NAME is quoted as GNU quotes it in
 messages: in single quotes, or in double quotes when it holds a single
 quote and none of `"`, `$`, `\`, `` ` `` and `!`. Otherwise it is in single
 quotes with each single quote written `'\''`. REASON is the C library's
-text for the error.
+text for the error, except in three `IOError` cases that print the tool's
+own text. `CapabilityDenied` and `Revoked` are Ken's refusals with no errno
+of their own, and print `Capability denied` and `Capability revoked`.
+`Other` carries an errno the tool does not map, and prints `Unrecognized
+error`.
 
 ```ken
 fn cannot_access (operand : Bytes) (cause : IOError) : Bytes =
