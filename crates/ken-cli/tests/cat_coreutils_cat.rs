@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-// A run of this tool on these fixtures took 8 to 17 s locally, checking
+// A run of this tool on these fixtures took 7 to 17 s locally, checking
 // included. Five times that absorbs a shared CI runner.
 const RUN: Duration = Duration::from_secs(120);
 
@@ -265,6 +265,22 @@ fn a_held_cr_crosses_a_chunk_boundary() {
     let mut expected = vec![b'x'; CHUNK - 1];
     expected.extend(b"^M$\n");
     prints(&[("input", &bytes)], &["-E", "input"], &expected);
+}
+
+/// A CR that is the last octet of a file's first 4096-octet read, and of the
+/// file, joins an LF that starts the next file: the state leaves readRange
+/// at end of file, passes the close, and reaches the next file's first read.
+#[test]
+fn a_held_cr_at_a_chunk_end_crosses_into_the_next_file() {
+    let mut first = vec![b'x'; CHUNK - 1];
+    first.push(b'\r');
+    let mut expected = vec![b'x'; CHUNK - 1];
+    expected.extend(b"^M$\nb$\n");
+    prints(
+        &[("a", &first), ("b", b"\nb\n")],
+        &["-E", "a", "b"],
+        &expected,
+    );
 }
 
 /// Grouped, repeated, permuted and ignored option spellings select the

@@ -40,8 +40,15 @@ change the output. The rendering of each byte is fixed by the laws
 `visible_unpaired`.
 
 - **0:** Every file was written.
-- **1:** A file could not be opened or read. Stderr names it as given, the
-  files after it are still written, and the held CR passes over it.
+- **1:** A file could not be opened, read or closed. Stderr names it as
+  given (`cannot read file: FILE` or `cannot close file: FILE`), the files
+  after it are still written, and the state it left passes on to them. A
+  file closed only after all of it was written keeps that state. Exit 1 is
+  also a failure to get or to release the one 4096-octet buffer that serves
+  every file (`cannot allocate the read buffer`, `cannot release the read
+  buffer`); it is released only after the final write. A resource failure
+  that carries no state stops at once with exit 1 rather than guess one; the
+  tool always closes each file itself, so this does not occur.
 - **2:** Invalid invocation: no file, `-`, or an unsupported option. Stderr
   is the usage line.
 - **3:** A console write failed. Nothing more is written.
@@ -61,10 +68,14 @@ It differs from GNU `cat` in these ways:
   the other example tools, where GNU prints `cat: FILE:` and the system's
   reason.
 - A failed write exits 3, where GNU exits 1.
-- If a read fails part way through a file, the next file starts from the
-  state that file started with, not the state of its last chunk read. The
-  two differ only under `-E` without `-v`, and only when a held CR was
-  released inside the failed file or a CR ends its last chunk read.
+- **Known defect, pending a catalog change.** If a read fails part way
+  through a file, the next file starts from the state that file started
+  with, not the state of its last chunk read, because `readRange`'s
+  `ReadRangeFailed` carries no state. The two differ only under `-E`
+  without `-v`, and only when a held CR was released inside the failed file
+  or a CR ends its last chunk read. A failure on the first read, as for a
+  directory, loses nothing. The fix waits on `readRange` returning the state
+  reached with its failure.
 
 **Time grows with the file (GAP).** On a 64 KiB file holding each of the 256
 octets 256 times, run locally under `-A` with the debug build of `ken` on a

@@ -24,6 +24,7 @@ import Capability.System.Resource
     ResourceBracketOk,
     ResourceBracketReleaseError,
     ResourceBracketResult,
+    release,
     withBuffer,
     withResource)
 
@@ -54,7 +55,7 @@ proc main
         MkProcessInput argv _ _ ↦
           match invocation no_flags (Nil Bytes) argv {
             Usage ↦ complain (t "usage: cat [-AvTEetu] FILE...") (ExitCode.Failure 2);
-            Run flags paths ↦ cat_each cap (mode_of flags) visible_start False paths
+            Run flags paths ↦ cat_run cap (mode_of flags) paths
           }
       }
   }
@@ -208,16 +209,67 @@ fn is_dash (path : Bytes) : Bool =
 
 fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
 
--- How one file ended. Rendered and Exceeded carry the state the file's last
--- chunk left. Unreadable carries none: the next file starts from the state
--- this one started with.
-data Outcome = Rendered VisibleState | Unreadable | Exceeded VisibleState | WriteFailed
+-- How one file ended, with the state its last chunk left. Rendered: every
+-- chunk was written. Unreadable: the file could not be opened, a chunk could
+-- not be taken from the buffer, or a read failed; a read failure carries the
+-- state the file started with, because readRange's failure holds no state.
+-- Unclosed: every chunk was written but the file could not be closed.
+-- Exceeded: the file is too long. WriteFailed: a write to stdout failed.
+-- Lost: the bracket failed in a way that carries no state; it does not occur
+-- while the body always closes the file and returns its outcome.
+data Outcome =
+  Rendered VisibleState
+  | Unreadable VisibleState
+  | Unclosed VisibleState
+  | Exceeded VisibleState
+  | WriteFailed
+  | Lost
 
--- Files are written in order. A file that cannot be read is named on stderr,
--- the later files are still written, and the exit is 1. A failed write stops
--- at once with exit 3.
+-- The client buffer's capacity in octets.
+const chunk_capacity : Int = 4096
+
+-- One buffer serves every file. It is released after the last file and the
+-- final write, so its release cannot lose any state; a failure to get or
+-- release it exits 1.
+proc cat_run
+      (cap : Cap APartial) (mode : VisibleMode) (paths : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result ResourceError (ResourceBracketResult Unit ExitCode))
+    ExitCode
+    (withBuffer APartial Unit ExitCode chunk_capacity (cat_buffered cap mode paths))
+    (λbuffered.
+      match buffered {
+        Ok (ResourceBracketOk code) ↦ host_pure APartial ExitCode code;
+        Ok (ResourceBracketBodyError _) ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+        Ok (ResourceBracketReleaseError _) ↦
+          complain (t "cannot release the read buffer") (ExitCode.Failure 1);
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+          complain (t "cannot release the read buffer") (ExitCode.Failure 1);
+        Err _ ↦ complain (t "cannot allocate the read buffer") (ExitCode.Failure 1)
+      })
+
+proc cat_buffered
+      (cap : Cap APartial) (mode : VisibleMode) (paths : List Bytes) (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit ExitCode)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    ExitCode
+    (ResourceBodyResult Unit ExitCode)
+    (cat_each cap buffer mode visible_start False paths)
+    (λcode.
+      host_pure APartial (ResourceBodyResult Unit ExitCode) (ResourceBodyOk Unit ExitCode code))
+
+-- Files are written in order. A file that cannot be opened, read or closed is
+-- named on stderr, the later files are still written from the state it left,
+-- and the exit is 1. A failed write stops at once with exit 3, and a Lost
+-- file stops at once with exit 1.
 proc cat_each
       (cap : Cap APartial)
+      (buffer : BufferHandle)
       (mode : VisibleMode)
       (state : VisibleState)
       (failed : Bool)
@@ -231,35 +283,48 @@ proc cat_each
         APartial
         Outcome
         ExitCode
-        (cat_file cap mode path state)
+        (cat_file cap buffer mode path state)
         (λoutcome.
           match outcome {
-            Rendered next ↦ cat_each cap mode next failed rest;
+            Rendered next ↦ cat_each cap buffer mode next failed rest;
             WriteFailed ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
-            Unreadable ↦
-              host_bind
-                APartial
-                Bool
-                ExitCode
-                (report (bytes_concat (t "cannot read file: ") path))
-                (λreported.
-                  match reported {
-                    False ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
-                    True ↦ cat_each cap mode state True rest
-                  });
+            Unreadable next ↦
+              cat_noted cap buffer mode next rest (bytes_concat (t "cannot read file: ") path);
+            Unclosed next ↦
+              cat_noted cap buffer mode next rest (bytes_concat (t "cannot close file: ") path);
             Exceeded next ↦
-              host_bind
-                APartial
-                Bool
-                ExitCode
-                (report (bytes_concat (t "file exceeds the requested range: ") path))
-                (λreported.
-                  match reported {
-                    False ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
-                    True ↦ cat_each cap mode next True rest
-                  })
+              cat_noted
+                cap
+                buffer
+                mode
+                next
+                rest
+                (bytes_concat (t "file exceeds the requested range: ") path);
+            Lost ↦ complain (bytes_concat (t "cannot read file: ") path) (ExitCode.Failure 1)
           })
   }
+
+-- Names a failed file on stderr, then writes the later files from `state`;
+-- the exit will be 1. Exits with 3 if the stderr write fails.
+proc cat_noted
+      (cap : Cap APartial)
+      (buffer : BufferHandle)
+      (mode : VisibleMode)
+      (state : VisibleState)
+      (paths : List Bytes)
+      (message : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    Bool
+    ExitCode
+    (report message)
+    (λreported.
+      match reported {
+        False ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        True ↦ cat_each cap buffer mode state True paths
+      })
 
 -- After the last file, a carriage return still held is written raw.
 proc cat_end
@@ -284,14 +349,17 @@ proc cat_end
             }
         }))
 
--- The client buffer's capacity in octets.
-const chunk_capacity : Int = 4096
-
 -- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
 const range_length : Int = 9007199254740992
 
+-- Only an open failure, which reads nothing, continues from the incoming
+-- state; the body itself always returns its outcome.
 proc cat_file
-      (cap : Cap APartial) (mode : VisibleMode) (path : Bytes) (state : VisibleState)
+      (cap : Cap APartial)
+      (buffer : BufferHandle)
+      (mode : VisibleMode)
+      (path : Bytes)
+      (state : VisibleState)
     : HostIO APartial Outcome
     visits [FS, Console] =
   host_bind
@@ -305,44 +373,25 @@ proc cat_file
       cap
       path
       ResourceOpenMode.ResourceRead
-      (cat_open mode state))
+      (cat_read mode state buffer))
     (λopened.
       host_pure
         APartial
         Outcome
         (match opened {
-          Err _ ↦ Unreadable;
+          Err _ ↦ Unreadable state;
           Ok bracket ↦ bracket_outcome bracket
         }))
 
-proc cat_open
-      (mode : VisibleMode) (state : VisibleState) (file : Resource ResourceKind.FsHandle)
-    : HostIO APartial (ResourceBodyResult Unit Outcome)
-    visits [FS, Console] =
-  host_bind
-    APartial
-    (Result ResourceError (ResourceBracketResult Unit Outcome))
-    (ResourceBodyResult Unit Outcome)
-    (withBuffer APartial Unit Outcome chunk_capacity (cat_read mode state file))
-    (λbuffered.
-      host_pure
-        APartial
-        (ResourceBodyResult Unit Outcome)
-        (ResourceBodyOk
-          Unit
-          Outcome
-          (match buffered {
-            Err _ ↦ Unreadable;
-            Ok bracket ↦ bracket_outcome bracket
-          })))
+data CatExit = CatFreezeFailed VisibleState | CatWriteFailed
 
-data CatExit = CatFreezeFailed | CatWriteFailed
-
+-- Reads the file, then closes it while its last state is still in hand, so a
+-- close failure keeps that state. The bracket then finds the file closed.
 proc cat_read
       (mode : VisibleMode)
       (state : VisibleState)
-      (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
+      (file : Resource ResourceKind.FsHandle)
     : HostIO APartial (ResourceBodyResult Unit Outcome)
     visits [FS, Console] =
   host_bind
@@ -360,10 +409,35 @@ proc cat_read
       state
       (cat_chunk mode buffer))
     (λended.
-      host_pure
+      host_bind
         APartial
+        (Result ResourceError Unit)
         (ResourceBodyResult Unit Outcome)
-        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
+        (release APartial file)
+        (λreleased.
+          host_pure
+            APartial
+            (ResourceBodyResult Unit Outcome)
+            (ResourceBodyOk
+              Unit
+              Outcome
+              (closed_outcome (ended_outcome state ended) released))))
+
+-- A close failure after every chunk was written is Unclosed; after any other
+-- outcome, that outcome already names the file or stops.
+fn closed_outcome (outcome : Outcome) (released : Result ResourceError Unit) : Outcome =
+  match released {
+    Ok _ ↦ outcome;
+    Err _ ↦
+      match outcome {
+        Rendered next ↦ Unclosed next;
+        Unreadable next ↦ Unreadable next;
+        Unclosed next ↦ Unclosed next;
+        Exceeded next ↦ Exceeded next;
+        WriteFailed ↦ WriteFailed;
+        Lost ↦ Lost
+      }
+  }
 
 -- One readRange step: render this chunk from the state the chunk before left,
 -- write what it emits, and pass its state on.
@@ -386,7 +460,7 @@ proc cat_chunk
           host_pure
             APartial
             (Result CatExit VisibleState)
-            (Err CatExit VisibleState CatFreezeFailed);
+            (Err CatExit VisibleState (CatFreezeFailed state));
         Ok octets ↦
           match visible_step mode state (bytes_to_list octets) {
             MkVisibleStep emitted next ↦
@@ -408,25 +482,30 @@ proc cat_chunk
 
 -- End of file is the only success. Complete or Short would mean the file has
 -- 2^53 octets or more; neither is reachable below that size, and both fail
--- closed.
+-- closed. A read failure carries no state, so the file's starting state is
+-- passed on: exact when the first read fails, and a known loss of a held
+-- carriage return after progress (see the README).
 fn ended_outcome
+      (start : VisibleState)
       (ended : Result (ReadRangeError CatExit) (ReadRangeEnd VisibleState))
     : Outcome =
   match ended {
     Ok (ReadRangeEof _ next) ↦ Rendered next;
     Ok (ReadRangeComplete next) ↦ Exceeded next;
     Ok (ReadRangeShort _ next) ↦ Exceeded next;
-    Err (ReadRangeFailed _) ↦ Unreadable;
-    Err (ReadRangeStepFailed CatFreezeFailed) ↦ Unreadable;
+    Err (ReadRangeFailed _) ↦ Unreadable start;
+    Err (ReadRangeStepFailed (CatFreezeFailed next)) ↦ Unreadable next;
     Err (ReadRangeStepFailed CatWriteFailed) ↦ WriteFailed
   }
 
+-- The body always closes the file and returns its outcome, so every arm but
+-- the first fails closed as Lost: none carries a state to continue from.
 fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
   match bracket {
     ResourceBracketOk outcome ↦ outcome;
-    ResourceBracketBodyError _ ↦ Unreadable;
-    ResourceBracketReleaseError _ ↦ Unreadable;
-    ResourceBracketBodyAndReleaseError _ _ ↦ Unreadable
+    ResourceBracketBodyError _ ↦ Lost;
+    ResourceBracketReleaseError _ ↦ Lost;
+    ResourceBracketBodyAndReleaseError _ _ ↦ Lost
   }
 
 -- Writes `output` to stdout and says whether the write succeeded. Nothing is
