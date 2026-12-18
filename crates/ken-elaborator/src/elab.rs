@@ -22760,7 +22760,38 @@ pub(crate) fn innermost_refine_pred(ty: &RType) -> Option<&RExpr> {
 /// level metas remain unsolved until the declaration body can constrain them.
 #[must_use]
 fn elab_signature(cx: &mut ElabCtx<'_>, ty: &RType, result: bool) -> Result<Term, ElabError> {
-    elab_type_in_slot(cx, ty, RefinementSlot::Signature { result })
+    let signature = elab_type_in_slot(cx, ty, RefinementSlot::Signature { result })?;
+    ensure_signature_is_a_type(cx, &signature, ty.span())?;
+    Ok(signature)
+}
+
+/// `elab_type` is a raw structural builder, so a written signature is not
+/// kind-checked until the whole declaration reaches the kernel. The body is
+/// elaborated before that, and its match compilation reads binder types as
+/// saturated families (`peel_app`). An under-applied family such as
+/// `Triple Bool` for a two-parameter `Triple` would reach it unchecked.
+/// Classify the signature once, here, the single admission route, so every
+/// downstream consumer sees only well-kinded binder types. The query is the
+/// same kernel inference the declaration check later runs.
+fn ensure_signature_is_a_type(
+    cx: &ElabCtx<'_>,
+    signature: &Term,
+    span: &Span,
+) -> Result<(), ElabError> {
+    let sort = kernel_infer_in_context_open(cx, &cx.ctx, signature).map_err(|error| match error {
+        CurrentKernelQueryError::View(error) => error,
+        CurrentKernelQueryError::Kernel(error) => ElabError::KernelRejected {
+            error,
+            span: span.clone(),
+        },
+    })?;
+    match whnf(cx.env, &cx.ctx, &sort) {
+        Term::Type(_) | Term::Omega(_) => Ok(()),
+        other => Err(ElabError::TypeMismatch {
+            span: span.clone(),
+            reason: format!("a signature must be a type, but it is classified by {other:?}"),
+        }),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
