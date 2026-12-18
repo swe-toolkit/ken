@@ -36,6 +36,8 @@ crates/ken-cli/tests/cat_coreutils_cat.rs	catalog/packages/	ken-cli::cat_coreuti
 crates/ken-cli/tests/cat_coreutils_cat.rs	examples/cat/cat.ken	ken-cli::cat_coreutils_cat
 crates/ken-cli/tests/cat_coreutils_paste.rs	catalog/packages/	ken-cli::cat_coreutils_paste
 crates/ken-cli/tests/cat_coreutils_paste.rs	examples/paste/paste.ken	ken-cli::cat_coreutils_paste
+crates/ken-cli/tests/cat_coreutils_nl.rs	catalog/packages/	ken-cli::cat_coreutils_nl
+crates/ken-cli/tests/cat_coreutils_nl.rs	examples/nl/nl.ken	ken-cli::cat_coreutils_nl
 crates/ken-cli/tests/cat_coreutils_tail.rs	catalog/packages/	ken-cli::cat_coreutils_tail
 crates/ken-cli/tests/cat_coreutils_tail.rs	examples/tail/tail.ken	ken-cli::cat_coreutils_tail
 crates/ken-cli/tests/cat_coreutils_tr.rs	catalog/packages/	ken-cli::cat_coreutils_tr
@@ -1011,6 +1013,8 @@ crates/ken-cli/tests/cat_coreutils_cat.rs	membership:examples	ken-cli::cat_coreu
 crates/ken-cli/tests/cat_coreutils_cat.rs	membership:examples/cat	ken-cli::cat_coreutils_cat
 crates/ken-cli/tests/cat_coreutils_paste.rs	membership:examples	ken-cli::cat_coreutils_paste
 crates/ken-cli/tests/cat_coreutils_paste.rs	membership:examples/paste	ken-cli::cat_coreutils_paste
+crates/ken-cli/tests/cat_coreutils_nl.rs	membership:examples	ken-cli::cat_coreutils_nl
+crates/ken-cli/tests/cat_coreutils_nl.rs	membership:examples/nl	ken-cli::cat_coreutils_nl
 crates/ken-cli/tests/cat_coreutils_tail.rs	membership:examples	ken-cli::cat_coreutils_tail
 crates/ken-cli/tests/cat_coreutils_tail.rs	membership:examples/tail	ken-cli::cat_coreutils_tail
 crates/ken-cli/tests/cat_coreutils_tr.rs	membership:examples	ken-cli::cat_coreutils_tr
