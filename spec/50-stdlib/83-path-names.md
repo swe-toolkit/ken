@@ -54,7 +54,7 @@ structural views follow from `list_bytes_roundtrip`, without an extra
 fact about conversion of a `Bytes` literal.
 
 ```ken
-const name_slash_byte : UInt8 = (47 : UInt8)
+const name_slash_byte : UInt8 = path_slash_byte
 
 const name_slash : Bytes = list_to_bytes (Cons UInt8 name_slash_byte (Nil UInt8))
 
