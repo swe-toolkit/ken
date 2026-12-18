@@ -14,9 +14,9 @@ pub use eval::{
     apply, check_fs_capability, decimal_value, drive_h, drive_h_instrumented, eval,
     fs_target_components, run_io, run_io_effect_observation, CapabilityDenied, CaptureHost,
     ClockIds, ClockTrace, ConsoleIds, ConsoleStream, ConsoleTrace, CoproductIds, Env, EvalStore,
-    EvalVal, FSIds, Fields, FsOpKind, FsTarget, FsTrace, HostCreatePolicy, HostFileKind,
-    HostFileMetadata, HostHandler, HostRead, ITreeIds, PairPart, PosixHost, Publication,
-    Resolution, ResolveError, RunIoError, SlotId, VfsNodeId, VirtualFsNode,
+    EvalVal, FSIds, Fields, FsLeafSuffix, FsOpKind, FsTarget, FsTrace, HostCreatePolicy,
+    HostFileKind, HostFileMetadata, HostHandler, HostRead, ITreeIds, PairPart, PosixHost,
+    Publication, Resolution, ResolveError, RunIoError, SlotId, VfsNodeId, VirtualFsNode,
     INTERPRETER_TARGET_ABI_MANIFEST_HASH,
 };
 pub use proof_erasure_checker::{
