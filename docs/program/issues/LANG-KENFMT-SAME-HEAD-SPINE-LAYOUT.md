@@ -112,6 +112,32 @@ lines of 92, 82 and 46 columns:
    below it. Mutation: make `packed` unconditionally true; F8 turns red.
    Restore. F9: a non-fitting `J` chain of the `Arguments.ken.md:572` shape
    renders as a spine.
+6. **Capstone exemption** (Architect `evt_7hpr6v6x77t62`, code given
+   there). `splay_violations` in `cat_kenfmt_c_capstone.rs` stays
+   independent of `layout.rs`. A line-start token is exempt from "missing +2"
+   only when four conditions hold. Condition 1: it sits exactly at the opener
+   line's column. Condition 2: it is the tail argument of its innermost open
+   group, by paren matching. Condition 3: that group's head is a conid.
+   Condition 4: the token is a `(` frame with the same head spelling, or a
+   leaf of a frame, found through the same-line parent or the line anchor.
+   The mid-arrow arm is unchanged. Controls, each verdict asserted:
+   - P (a four-frame `Cons` spine) passes.
+   - N1 (a same-head, same-arity non-tail argument at the column) rejects
+     at line 4.
+   - N2 (a `Wrap` head mismatch) rejects at line 5.
+   - N3 (a frame left of the column) rejects at line 4.
+   - N4 (a varid `cons` head) rejects.
+   - The mid-arrow and balanced controls are kept.
+
+   Mutation (QA):
+   - drop the tail clause: N1 goes green;
+   - make clause 4 always true: N2 goes green;
+   - change `==` to `<=` in clause 1: N3 goes green;
+   - drop the conid clause: N4 goes green.
+
+   Restore after each. The 45 units in 30 files that the sweep rejected
+   now pass. QA clears the 23 reformatted expected-output fixtures on the
+   candidate.
 
 ## Stop condition
 
@@ -122,7 +148,9 @@ and type outputs differ; any changed output in AC-3 is not a non-fitting
 
 ## Hard-stop inventory
 
-§1a count 2 (Architect owns the count).
+§1a count 3 (Architect owns the count). The held ruling was resolved by
+`evt_7hpr6v6x77t62` after research `evt_20vhrcf5v9bb`. That is not a new
+stop. The next trigger is 6.
 
 §1b:
 
@@ -133,6 +161,17 @@ and type outputs differ; any changed output in AC-3 is not a non-fitting
    (P2) cannot both hold in the existing Doc vocabulary; resolved by
    splitting on whether a frame carries its own non-last arguments — keyed
    on frame arity beyond the spine argument.
+3. the capstone splay oracle encodes the per-level continuation-indent
+   invariant the spine layout deliberately breaks — keyed on which
+   independent consumer holds the old layout invariant.
+
+Entries 1 and 3 share a predicate: a site outside layout.rs that
+independently holds the per-level-indent invariant and that the rulings
+did not enumerate. Closure is a sweep of every such site before the next
+ruling, not a recut (Architect `evt_7zcdrrxm59xaz`). Entry 2 is
+independent. The sweep `evt_7nrf288922n51` closed the predicate. Exactly
+one holder exists, `cat_kenfmt_c_capstone.rs:632-706`, and AC-6 migrates
+it.
 
 Checks: 3 fired: kenfmt consumers grepped across crates/*/tests (6 files
 name kenfmt or format_ken_md) plus catalog/, examples/, conformance/, CLI
