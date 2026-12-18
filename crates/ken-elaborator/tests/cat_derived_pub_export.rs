@@ -351,8 +351,8 @@ fn top_level_publication_queries() -> Vec<PublicationQuery> {
 /// complete loader-visible export surface is exactly the authorized
 /// collection operations (including list_concat and list_all), two `nth`
 /// bound proofs, five `list_append` attached
-/// proofs, three `map` proofs, `reverse::involutive`, `reverse::perm` and
-/// the `reverse_length` theorem,
+/// proofs, three `map` proofs, `reverse::involutive`, `reverse::perm`,
+/// the `reverse_length` theorem and the `concat_map_append` theorem,
 /// three generic sort operations (`Perm`, `insert`, `sort`), the attached
 /// insert laws and ten attached sort proofs, structural `is_sorted`, public
 /// `take` and its seven attached laws, public `zip`, and Ω-list membership with checked
@@ -496,6 +496,7 @@ fn derived_loader_publishes_exactly_its_authorized_export_surface() {
             "reverse::involutive".to_owned(),
             "reverse::perm".to_owned(),
             "reverse_length".to_owned(),
+            "concat_map_append".to_owned(),
         ]),
         "the roots loader must publish exactly Derived's authorized export surface: \
          collection operations, attached proofs, sort/prefix laws and membership names"
