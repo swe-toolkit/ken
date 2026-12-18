@@ -3548,7 +3548,7 @@ pub trait HostHandler {
     /// Deterministic test seam after resolution and before handle operation.
     fn fs_after_resolve(&mut self) {}
 
-    /// Resolve `target` beneath `root`. When `target.directory_leaf` holds,
+    /// Resolve `target` beneath `root`. When `target.directory_leaf()` holds,
     /// an operation that opens its leaf opens it as a directory: a regular
     /// file there is `NotADirectory`, and a write or append never opens or
     /// creates a regular file.
@@ -3898,7 +3898,7 @@ impl HostHandler for PosixHost {
         #[cfg(target_os = "linux")]
         {
             let components = &target.components;
-            let directory_leaf = target.directory_leaf;
+            let directory_leaf = target.directory_leaf();
             let writes_leaf = matches!(op, FsOpKind::Write | FsOpKind::Append);
             let capabilities::FsHandle::Posix(root) = root else {
                 return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
@@ -4715,7 +4715,7 @@ impl HostHandler for CaptureHost {
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
         self.fs_resolve_count += 1;
-        let directory_leaf = target.directory_leaf;
+        let directory_leaf = target.directory_leaf();
         let writes_leaf = matches!(op, FsOpKind::Write | FsOpKind::Append);
         let capabilities::FsHandle::Virtual(root) = root else {
             return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
@@ -5384,17 +5384,39 @@ pub fn check_fs_capability<'a>(
     ken_host::capability::check_fs_capability(cap, op, required)
 }
 
+/// What a scoped target's spelling ends in after its last named component.
+///
+/// A trailing `/` and a final `.` both require the leaf to be a directory.
+/// Only a final `.` names the leaf's own self entry rather than its entry
+/// in the parent, so the operations that create, remove or move the entry
+/// a path names refuse it. A final `.` followed by slashes (`x/./`) is
+/// still `Dot`, as the kernel takes the last component of `x/./` to be `.`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FsLeafSuffix {
+    #[default]
+    None,
+    Slash,
+    Dot,
+}
+
 /// A scoped path target split into its named components.
 ///
 /// An empty or `.` component names no entry and is not a component, but a
 /// target that ENDS in one (`x/`, `x/.`) requires its leaf to be a
 /// directory, as POSIX path resolution requires of a trailing slash.
-/// `directory_leaf` carries that requirement to the leaf's open or probe,
-/// so no consumer re-reads the spelling.
+/// `suffix` carries which ending it was to the leaf's open or probe and to
+/// the entry operations, so no consumer re-reads the spelling.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FsTarget {
     pub components: Vec<Vec<u8>>,
-    pub directory_leaf: bool,
+    pub suffix: FsLeafSuffix,
+}
+
+impl FsTarget {
+    /// Whether the spelling requires the leaf to be a directory.
+    pub fn directory_leaf(&self) -> bool {
+        self.suffix != FsLeafSuffix::None
+    }
 }
 
 pub fn fs_target_components(path: &[u8]) -> Result<FsTarget, CapabilityDenied> {
@@ -5402,10 +5424,16 @@ pub fn fs_target_components(path: &[u8]) -> Result<FsTarget, CapabilityDenied> {
         return Err(CapabilityDenied::ScopeEscape);
     }
     let mut components = Vec::new();
-    let mut directory_leaf = false;
+    let mut suffix = FsLeafSuffix::None;
     for component in path.split(|byte| *byte == b'/') {
-        if component.is_empty() || component == b"." {
-            directory_leaf = true;
+        if component.is_empty() {
+            if suffix == FsLeafSuffix::None {
+                suffix = FsLeafSuffix::Slash;
+            }
+            continue;
+        }
+        if component == b"." {
+            suffix = FsLeafSuffix::Dot;
             continue;
         }
         if component == b".." {
@@ -5414,13 +5442,10 @@ pub fn fs_target_components(path: &[u8]) -> Result<FsTarget, CapabilityDenied> {
         if component.contains(&0) {
             return Err(CapabilityDenied::ScopeEscape);
         }
-        directory_leaf = false;
+        suffix = FsLeafSuffix::None;
         components.push(component.to_vec());
     }
-    Ok(FsTarget {
-        components,
-        directory_leaf,
-    })
+    Ok(FsTarget { components, suffix })
 }
 
 /// Map a `std::io::ErrorKind` to Ken's in-language `IOError` sum (D2, D5:
@@ -5672,7 +5697,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
                 ken_host::CapabilityDeniedV1::SymlinkDenied,
             ));
         }
-        let request = if target.directory_leaf {
+        let request = if target.directory_leaf() {
             match request {
                 ken_host::OpenRequest::Read | ken_host::OpenRequest::ReadDirectory => {
                     ken_host::OpenRequest::ReadDirectory
@@ -5713,6 +5738,22 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         target: &FsTarget,
         op: FsOpKind,
     ) -> Result<Resolution<H::Handle>, ken_host::FileErrorCauseV1> {
+        // A final `.` names the leaf's self entry, which no operation that
+        // creates, removes or moves an entry can act on: `InvalidInput`,
+        // before the handler is called. `x/` still names the entry `x`.
+        if target.suffix == FsLeafSuffix::Dot
+            && matches!(
+                op,
+                FsOpKind::CreateDirectory
+                    | FsOpKind::RemoveDirectory
+                    | FsOpKind::RenameSource
+                    | FsOpKind::RenameDestination
+            )
+        {
+            return Err(ken_host::FileErrorCauseV1::Io(
+                ken_host::IoErrorIdentityV1::InvalidInput,
+            ));
+        }
         let scope = grant.capability.scope();
         let resolved = self
             .handler
@@ -5984,8 +6025,9 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         };
         // Both sides resolve first, in the base order (source split and
         // walk, then destination split and walk), as POSIX rename does; the
-        // walks probe neither leaf. Then, when either side ends in `/` or
-        // `.`, the source must be a directory, and only ENOTDIR from the
+        // walks probe neither leaf, and a side ending in a final `.` refuses
+        // before its walk. Then, when either side ends in `/`, the source
+        // must be a directory, and only ENOTDIR from the
         // source probe refuses. A missing source and a directory renamed
         // over a non-directory are the host rename's own refusals. The
         // native lane uses the same order.
@@ -6005,7 +6047,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
                 ken_host::IoErrorIdentityV1::InvalidInput,
             ));
         };
-        if source.directory_leaf || destination.directory_leaf {
+        if source.directory_leaf() || destination.directory_leaf() {
             if let Err(error) = self.handler.fs_probe_directory_at(&from_parent, &from_leaf) {
                 if error.kind() == io::ErrorKind::NotADirectory {
                     return Err(host_error_v1(error));
@@ -12385,10 +12427,11 @@ mod trailing_slash_directory_leaf_tests {
     /// Each pair gives the same outcome (the error cause, or the reply) and
     /// the same final scope bytes. The base outcome is success for removing
     /// `e` and `u`, recursively removing `d`, renaming `d` (suffix on either
-    /// side) and `u` to `moved`, and creating `nd`, so a blanket refusal of
-    /// the suffix cannot pass; it is the base refusal for removing the
-    /// non-empty `d`, remove-file of `d`, and creating the existing `x` or
-    /// `d`.
+    /// side) and `u` to `moved`, creating `nd`, and renaming `d` over the
+    /// empty `e`, so a blanket refusal of the suffix cannot pass; it is the
+    /// base refusal for removing the non-empty `d`, remove-file of `d`, and
+    /// creating the existing `x` or `d`. A final `.` is not a suffix of this
+    /// kind: the entry operations refuse it (the `final_dot` rows below).
     /// CLAIMED: in the interpreter lane, `d/` takes the base path's
     /// behaviour for every parent-resolving operation that accepts a
     /// directory, readable or not, and create-directory of `p/` behaves as
@@ -12410,7 +12453,7 @@ mod trailing_slash_directory_leaf_tests {
                 true,
             ),
             (
-                remove_directory_row(b"d/.", false),
+                remove_directory_row(b"d/", false),
                 remove_directory_row(b"d", false),
                 false,
             ),
@@ -12430,6 +12473,7 @@ mod trailing_slash_directory_leaf_tests {
                 rename_row(b"d", b"moved"),
                 true,
             ),
+            (rename_row(b"d/", b"e"), rename_row(b"d", b"e"), true),
             (
                 remove_directory_row(b"u/", false),
                 remove_directory_row(b"u", false),
@@ -12481,7 +12525,98 @@ mod trailing_slash_directory_leaf_tests {
             assert_eq!(observed[1].0.is_ok(), base_succeeds, "base outcome");
             successes += usize::from(base_succeeds);
         }
-        assert_eq!(successes, 7);
+        assert_eq!(successes, 8);
+    }
+
+    /// Promise class: durable invariant for the unchanged scope (a final `.`
+    /// names the leaf's self entry, never its entry in the parent: Linux
+    /// refuses `rmdir d/.` with EINVAL, `rename d/.` either way with EBUSY
+    /// and `mkdir new/.` with ENOENT, acting on nothing); normative
+    /// compatibility vector for the `InvalidInput` cause (spec 38's
+    /// final-dot kind, chosen by RT-FS-FINAL-DOT-ENTRY-OPERATION) and for
+    /// the two order rows.
+    ///
+    /// MEASURED: through the shared typed dispatcher into the interpreter's
+    /// production backend,
+    /// each row on its own fresh scope (`d` a directory holding `d/inner`,
+    /// `e` an empty directory, `x` and `y` regular files, `new`, `moved`
+    /// and `nodir` missing): FsRemoveDirectory of `d/.` and of the empty
+    /// `e/.`, each plain and recursive; FsRename `d/.`->`e`, `e`->`d/.`
+    /// and `d`->`e/.`; FsCreateDirectory of `new/.`; and the same with the
+    /// dot followed by a slash (remove of `d/./`, plain and recursive,
+    /// create of `new/./`, rename `d/./`->`moved`) all fail with
+    /// Io(InvalidInput). So do the other spellings the kernel takes as a
+    /// final `.`: for each of `/.//`, `//.` and `/./.` after the name,
+    /// remove of `d`, plain and recursive, rename `d`->`moved`, rename
+    /// `d`->`e`, and create of `new`, with the suffix on the named side.
+    /// For order, FsRename `nodir/a`->`e/.` fails with Io(NotFound) (the
+    /// source resolves before the destination is split) and `d/.`->`../z`
+    /// with Io(InvalidInput) (the source split refuses first). The scope's
+    /// entries and file bytes, recorded before and after each row, are
+    /// identical. Every refusal is collected, so a failing run names each
+    /// wrong row.
+    /// CLAIMED: in the interpreter lane, no create-directory, remove-directory
+    /// or rename creates, removes or moves an entry through a final `.`.
+    /// THE GAP: the rows show that the refusal leaves the scope unchanged,
+    /// not that no host call ran before it (a rename's source walk runs
+    /// before its destination is split, as the order rows show); remove-file
+    /// keeps the directory-leaf rule for `x/.` and is not an entry row here.
+    #[test]
+    fn final_dot_entry_operations_refuse_with_invalid_input_in_the_interpreter_lane() {
+        let invalid = io(ken_host::IoErrorIdentityV1::InvalidInput);
+        let mut rows = Vec::new();
+        for path in [b"d/.".as_slice(), b"e/.", b"d/./"] {
+            for recursive in [false, true] {
+                rows.push((remove_directory_row(path, recursive), invalid.clone()));
+            }
+        }
+        for (source, destination) in [
+            (b"d/.".as_slice(), b"e".as_slice()),
+            (b"e", b"d/."),
+            (b"d", b"e/."),
+            (b"d/./", b"moved"),
+            (b"d/.", b"../z"),
+        ] {
+            rows.push((rename_row(source, destination), invalid.clone()));
+        }
+        rows.push((
+            rename_row(b"nodir/a", b"e/."),
+            io(ken_host::IoErrorIdentityV1::NotFound),
+        ));
+        for path in [b"new/.".as_slice(), b"new/./"] {
+            rows.push((create_directory_row(path), invalid.clone()));
+        }
+        // The kernel's other LAST_DOT spellings: slashes after the dot, a
+        // doubled slash before it, and a dot after a dot.
+        for suffix in [b"/.//".as_slice(), b"//.", b"/./."] {
+            let path = |entry: &[u8]| [entry, suffix].concat();
+            for recursive in [false, true] {
+                rows.push((
+                    remove_directory_row(&path(b"d"), recursive),
+                    invalid.clone(),
+                ));
+            }
+            rows.push((rename_row(&path(b"d"), b"moved"), invalid.clone()));
+            rows.push((rename_row(b"d", &path(b"e")), invalid.clone()));
+            rows.push((create_directory_row(&path(b"new")), invalid.clone()));
+        }
+        let mut wrong = Vec::new();
+        for ((operation, request), expected) in rows {
+            let mut lane = Lane::new("final-dot");
+            let before = scope_bytes(&lane.directory);
+            let outcome = lane.run(operation, request.clone());
+            let after = scope_bytes(&lane.directory);
+            eprintln!(
+                "interpreter {request:?}: {outcome:?}; scope before {before:?}; after {after:?}"
+            );
+            if before != after || file_error_cause(&outcome) != expected {
+                wrong.push(format!(
+                    "{request:?}: {outcome:?}, scope changed: {}",
+                    before != after
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");
     }
 
     /// Promise class: durable invariant (POSIX: a trailing slash on a

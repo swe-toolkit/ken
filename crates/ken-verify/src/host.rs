@@ -387,13 +387,13 @@ impl HostHandler for ScriptedPosixHost {
                     .collect::<Vec<_>>();
                 let expected_directory_leaf = expected.expected_directory_leaf(op);
                 if &expected_components != components
-                    || expected_directory_leaf != target.directory_leaf
+                    || expected_directory_leaf != target.directory_leaf()
                 {
                     self.fail_assertion(format!(
                         "interpreter FS resolution diverged: expected={expected:?}, \
                          op={op:?}, components={components:?}, \
                          directory_leaf={} (expected {expected_directory_leaf})",
-                        target.directory_leaf
+                        target.directory_leaf()
                     ));
                 }
             } else {
@@ -609,6 +609,7 @@ fn stream_index(stream: ConsoleStream) -> usize {
 mod tests {
     use super::*;
     use crate::TwinRealRoots;
+    use ken_interp::FsLeafSuffix;
 
     #[test]
     fn scripted_console_is_execution_only() {
@@ -697,7 +698,7 @@ mod tests {
         };
         let carried = FsTarget {
             components: vec![b"d".to_vec()],
-            directory_leaf: true,
+            suffix: FsLeafSuffix::Slash,
         };
         assert_eq!(check(rename(), target(b"d"), FsOpKind::RenameSource), None);
         assert!(check(rename(), carried, FsOpKind::RenameSource).is_some());

@@ -617,6 +617,17 @@ struct ProcessContext {
 
 struct ProcessHost;
 
+/// What a scoped target's spelling ends in after its last named component.
+/// A trailing `/` and a final `.` both require the leaf to be a directory,
+/// but only a final `.` names the leaf's own self entry rather than its
+/// entry in the parent, so the entry-naming operations refuse it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeafSuffix {
+    None,
+    Slash,
+    Dot,
+}
+
 /// A resolved scoped target: the opened parent, the leaf name, and whether
 /// the target's spelling required the leaf to be a directory.
 struct ScopedLeaf {
@@ -639,20 +650,29 @@ impl ProcessHost {
     /// Split a scoped target into its named components. An empty or `.`
     /// component names no entry and is skipped, but when the target ENDS in
     /// one (`x/`, `x/.`) the leaf is required to be a directory, as POSIX
-    /// path resolution requires of a trailing slash. That requirement is
-    /// returned with the components, so the leaf open acts on it without
+    /// path resolution requires of a trailing slash. Which suffix it was is
+    /// returned with the components: a final `.`, with or without slashes
+    /// after it (`x/.`, `x/./`), is `Dot`, as the kernel takes the last
+    /// component of `x/./` to be `.`; any other trailing empty piece is
+    /// `Slash`. The leaf open and the entry operations act on it without
     /// re-reading the spelling.
-    fn components<'a>(path: &'a [u8]) -> Result<(Vec<&'a [u8]>, bool), FileErrorCauseV1> {
+    fn components<'a>(path: &'a [u8]) -> Result<(Vec<&'a [u8]>, LeafSuffix), FileErrorCauseV1> {
         if path.starts_with(b"/") || path.contains(&0) {
             return Err(FileErrorCauseV1::Capability(
                 crate::CapabilityDeniedV1::ScopeEscape,
             ));
         }
         let mut out = Vec::new();
-        let mut directory_leaf = false;
+        let mut suffix = LeafSuffix::None;
         for component in path.split(|byte| *byte == b'/') {
-            if component.is_empty() || component == b"." {
-                directory_leaf = true;
+            if component.is_empty() {
+                if suffix == LeafSuffix::None {
+                    suffix = LeafSuffix::Slash;
+                }
+                continue;
+            }
+            if component == b"." {
+                suffix = LeafSuffix::Dot;
                 continue;
             }
             if component == b".." {
@@ -660,13 +680,13 @@ impl ProcessHost {
                     crate::CapabilityDeniedV1::ScopeEscape,
                 ));
             }
-            directory_leaf = false;
+            suffix = LeafSuffix::None;
             out.push(component);
         }
         if out.is_empty() {
             return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
         }
-        Ok((out, directory_leaf))
+        Ok((out, suffix))
     }
 
     fn root(grant: &CapabilityGrantV1) -> Result<RootedHandle, FileErrorCauseV1> {
@@ -679,7 +699,27 @@ impl ProcessHost {
     }
 
     fn parent(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ScopedLeaf, FileErrorCauseV1> {
-        let (components, directory_leaf) = Self::components(path)?;
+        let (components, suffix) = Self::components(path)?;
+        Self::walk(grant, &components, suffix)
+    }
+
+    /// Resolve the target of an operation that creates, removes or moves
+    /// the entry its path names. A final `.` names the leaf's self entry,
+    /// which no such operation can act on, so it is `InvalidInput` here,
+    /// before any host call; `x/` still names the entry `x`.
+    fn entry(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ScopedLeaf, FileErrorCauseV1> {
+        let (components, suffix) = Self::components(path)?;
+        if suffix == LeafSuffix::Dot {
+            return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
+        }
+        Self::walk(grant, &components, suffix)
+    }
+
+    fn walk(
+        grant: &CapabilityGrantV1,
+        components: &[&[u8]],
+        suffix: LeafSuffix,
+    ) -> Result<ScopedLeaf, FileErrorCauseV1> {
         let mut current = Self::root(grant)?;
         for component in &components[..components.len() - 1] {
             let component = PathComponent::new(component).map_err(host_error)?;
@@ -692,7 +732,7 @@ impl ProcessHost {
         Ok(ScopedLeaf {
             parent: current,
             leaf,
-            directory_leaf,
+            directory_leaf: suffix != LeafSuffix::None,
         })
     }
 
@@ -932,7 +972,7 @@ impl HostEffectBackendV1 for ProcessHost {
     ) -> Result<(), FileErrorCauseV1> {
         // The leaf this creates is a directory, so `d/` already satisfies
         // the directory-leaf rule and takes the base path.
-        let ScopedLeaf { parent, leaf, .. } = Self::parent(grant, path)?;
+        let ScopedLeaf { parent, leaf, .. } = Self::entry(grant, path)?;
         crate::create_directory(&parent, &leaf).map_err(host_error)
     }
 
@@ -954,7 +994,7 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         recursive: bool,
     ) -> Result<(), FileErrorCauseV1> {
-        let target = Self::parent(grant, path)?;
+        let target = Self::entry(grant, path)?;
         if target.directory_leaf {
             Self::refuse_non_directory_leaf(&target)?;
         }
@@ -973,14 +1013,15 @@ impl HostEffectBackendV1 for ProcessHost {
         destination: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
         // Both parents resolve first, in the base order (source split and
-        // walk, then destination split and walk), as POSIX rename does. Then,
-        // when either side ends in `/` or `.`, the source must be a
-        // directory, and only ENOTDIR from the source probe refuses. A
+        // walk, then destination split and walk), as POSIX rename does; a
+        // side ending in a final `.` refuses at its split. Then, when either
+        // side ends in `/`, the source must be a directory, and only ENOTDIR
+        // from the source probe refuses. A
         // missing source (ENOENT) and a directory renamed over a
         // non-directory (ENOTDIR) are the kernel rename's own refusals, so
         // the destination leaf is not probed.
-        let source = Self::parent(grant, source)?;
-        let destination = Self::parent(grant, destination)?;
+        let source = Self::entry(grant, source)?;
+        let destination = Self::entry(grant, destination)?;
         if source.directory_leaf || destination.directory_leaf {
             Self::refuse_non_directory_leaf(&source)?;
         }
@@ -5464,9 +5505,11 @@ mod tests {
     /// error cause, or the reply) and the same final scope bytes. The base
     /// outcome is success for removing `e` and `u`, recursively removing
     /// `d`, renaming `d` (suffix on either side) and `u` to `moved`, and
-    /// creating `nd`, so a blanket refusal of the suffix cannot pass; it is
-    /// the base refusal for removing the non-empty `d`, remove-file of `d`,
-    /// and creating the existing `x` or `d`.
+    /// creating `nd`, and renaming `d` over the empty `e`, so a blanket
+    /// refusal of the suffix cannot pass; it is the base refusal for
+    /// removing the non-empty `d`, remove-file of `d`, and creating the
+    /// existing `x` or `d`. A final `.` is not a suffix of this kind: the
+    /// entry operations refuse it (the `final_dot` rows below).
     /// CLAIMED: in the native lane, `d/` takes the base path's behaviour for
     /// every parent-resolving operation that accepts a directory, readable
     /// or not, and create-directory of `p/` behaves as `p`.
@@ -5487,7 +5530,7 @@ mod tests {
                 true,
             ),
             (
-                remove_directory_row(b"d/.", false),
+                remove_directory_row(b"d/", false),
                 remove_directory_row(b"d", false),
                 false,
             ),
@@ -5507,6 +5550,7 @@ mod tests {
                 rename_row(b"d", b"moved"),
                 true,
             ),
+            (rename_row(b"d/", b"e"), rename_row(b"d", b"e"), true),
             (
                 remove_directory_row(b"u/", false),
                 remove_directory_row(b"u", false),
@@ -5562,7 +5606,99 @@ mod tests {
             assert_eq!(observed[1].0.is_ok(), base_succeeds, "base outcome");
             successes += usize::from(base_succeeds);
         }
-        assert_eq!(successes, 7);
+        assert_eq!(successes, 8);
+    }
+
+    /// Promise class: durable invariant for the unchanged scope (a final `.`
+    /// names the leaf's self entry, never its entry in the parent: Linux
+    /// refuses `rmdir d/.` with EINVAL, `rename d/.` either way with EBUSY
+    /// and `mkdir new/.` with ENOENT, acting on nothing); normative
+    /// compatibility vector for the `InvalidInput` cause (spec 38's
+    /// final-dot kind, chosen by RT-FS-FINAL-DOT-ENTRY-OPERATION) and for
+    /// the two order rows.
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`,
+    /// each row on its own fresh scope (`d` a directory holding `d/inner`,
+    /// `e` an empty directory, `x` and `y` regular files, `new`, `moved`
+    /// and `nodir` missing): FsRemoveDirectory of `d/.` and of the empty
+    /// `e/.`, each plain and recursive; FsRename `d/.`->`e`, `e`->`d/.`
+    /// and `d`->`e/.`; FsCreateDirectory of `new/.`; and the same with the
+    /// dot followed by a slash (remove of `d/./`, plain and recursive,
+    /// create of `new/./`, rename `d/./`->`moved`) all fail with
+    /// Io(InvalidInput). So do the other spellings the kernel takes as a
+    /// final `.`: for each of `/.//`, `//.` and `/./.` after the name,
+    /// remove of `d`, plain and recursive, rename `d`->`moved`, rename
+    /// `d`->`e`, and create of `new`, with the suffix on the named side.
+    /// For order, FsRename `nodir/a`->`e/.` fails with Io(NotFound) (the
+    /// source resolves before the destination is split) and `d/.`->`../z`
+    /// with Io(InvalidInput) (the source split refuses first). The scope's
+    /// entries and file bytes, recorded before and after each row, are
+    /// identical. Every refusal is collected, so a failing run names each
+    /// wrong row.
+    /// CLAIMED: in the native lane, no create-directory, remove-directory
+    /// or rename creates, removes or moves an entry through a final `.`.
+    /// THE GAP: the rows show that the refusal leaves the scope unchanged,
+    /// not that no host call ran before it (a rename's source walk runs
+    /// before its destination is split, as the order rows show); remove-file
+    /// keeps the directory-leaf rule for `x/.` and is not an entry row here.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn final_dot_entry_operations_refuse_with_invalid_input_in_the_native_lane() {
+        let invalid = Some(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
+        let mut rows = Vec::new();
+        for path in [b"d/.".as_slice(), b"e/.", b"d/./"] {
+            for recursive in [false, true] {
+                rows.push((remove_directory_row(path, recursive), invalid.clone()));
+            }
+        }
+        for (source, destination) in [
+            (b"d/.".as_slice(), b"e".as_slice()),
+            (b"e", b"d/."),
+            (b"d", b"e/."),
+            (b"d/./", b"moved"),
+            (b"d/.", b"../z"),
+        ] {
+            rows.push((rename_row(source, destination), invalid.clone()));
+        }
+        rows.push((
+            rename_row(b"nodir/a", b"e/."),
+            Some(FileErrorCauseV1::Io(IoErrorIdentityV1::NotFound)),
+        ));
+        for path in [b"new/.".as_slice(), b"new/./"] {
+            rows.push((create_directory_row(path), invalid.clone()));
+        }
+        // The kernel's other LAST_DOT spellings: slashes after the dot, a
+        // doubled slash before it, and a dot after a dot.
+        for suffix in [b"/.//".as_slice(), b"//.", b"/./."] {
+            let path = |entry: &[u8]| [entry, suffix].concat();
+            for recursive in [false, true] {
+                rows.push((
+                    remove_directory_row(&path(b"d"), recursive),
+                    invalid.clone(),
+                ));
+            }
+            rows.push((rename_row(&path(b"d"), b"moved"), invalid.clone()));
+            rows.push((rename_row(b"d", &path(b"e")), invalid.clone()));
+            rows.push((create_directory_row(&path(b"new")), invalid.clone()));
+        }
+        let mut wrong = Vec::new();
+        for ((operation, request), expected) in rows {
+            let directory = trailing_slash_scope("final-dot");
+            let initialized = context(&directory);
+            let before = scope_bytes(&directory);
+            let outcome = native_fs_row(&initialized, operation, request.clone());
+            let after = scope_bytes(&directory);
+            unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+            std::fs::remove_dir_all(directory).unwrap();
+            eprintln!("native {request:?}: {outcome:?}; scope before {before:?}; after {after:?}");
+            if before != after || file_error_cause(&outcome) != expected {
+                wrong.push(format!(
+                    "{request:?}: {outcome:?}, scope changed: {}",
+                    before != after
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");
     }
 
     /// Promise class: durable invariant (POSIX: a trailing slash on a
