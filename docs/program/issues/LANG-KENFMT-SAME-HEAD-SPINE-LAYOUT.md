@@ -56,17 +56,24 @@ the last argument of the one before, every application has the same head
 token and that token is a `conid` (spec/30-surface/31-lexical.md:587-590),
 and every application has the same argument count. Non-last arguments may
 vary, so `Suc` and `Cons Word32 <element> <rest>` chains qualify; an
-`ident`-headed chain such as `nc9_and a (nc9_and b …)` is not a spine. A
-spine that fits flat prints unchanged. One that
-does not fit lays every frame at the column of the outermost frame's `(`,
-packed fill-style (break before a frame only when it does not fit), built
-from the existing `Doc` vocabulary (`Doc::line()` in a per-separator
-`group()`). A frame whose own arguments break breaks them at spine column
-plus `INDENT_WIDTH`; the next frame starts a new line at the spine column.
-The leaf and its closing-paren run end the last frame line only when they
-fit there; otherwise they take their own line at the spine column. Greedy
-fill is normative (Q2). The required `sha256_length` output, spine at
-column 8, lines of 92, 82 and 46 columns:
+`ident`-headed chain such as `nc9_and a (nc9_and b …)` is not a spine.
+`J` is lexically a `conid` and has no exemption. A spine that does not fit
+lays its frames at the column of the outermost frame's `(`, built from the
+existing `Doc` vocabulary only (`Doc::line`, `group`, `fit_group`). Fill
+(amended, `evt_1fxmae68w2c6c`):
+
+> Frames with no arguments other than the next frame (`Suc`) are packed
+> fill-style: the line before each is its own `group()`, so a frame starts
+> a new line only when it does not fit. Frames with other arguments
+> (`Cons Word32 x`) each start a line at the spine column, flat if they
+> fit; otherwise their arguments break at spine column plus
+> `INDENT_WIDTH`. The leaf is placed like a frame, measured together with
+> its closing run. A spine that fits flat prints unchanged.
+
+Packing is decided once per chain by whether the frames carry non-last
+arguments; the equal-arity membership rule makes that uniform. Greedy fill
+is normative (Q2). The required `sha256_length` output, spine at column 8,
+lines of 92, 82 and 46 columns:
 
 ```text
     : Equal Nat
@@ -99,6 +106,12 @@ column 8, lines of 92, 82 and 46 columns:
 4. **Term and type agree (F6).** The same non-fitting `Suc` chain, once in
    a term and once in a type at the same starting column, formats
    byte-identically.
+5. **Element frames and lexical membership** (`evt_1fxmae68w2c6c`). F8: a
+   non-fitting four-element `VCons` chain renders one frame per line at the
+   spine column, with no frame head ending a line whose arguments fall
+   below it. Mutation: make `packed` unconditionally true; F8 turns red.
+   Restore. F9: a non-fitting `J` chain of the `Arguments.ken.md:572` shape
+   renders as a spine.
 
 ## Stop condition
 
@@ -109,13 +122,17 @@ and type outputs differ; any changed output in AC-3 is not a non-fitting
 
 ## Hard-stop inventory
 
-§1a count 1 (Architect owns the count).
+§1a count 2 (Architect owns the count).
 
 §1b:
 
 1. the spine rule was placed in print_application, but type-position
    chains print through grouped_token_slice; keyed on which printer path
    the chain reaches.
+2. greedy fill (P1) and next-frame-at-spine-column after a broken frame
+   (P2) cannot both hold in the existing Doc vocabulary; resolved by
+   splitting on whether a frame carries its own non-last arguments — keyed
+   on frame arity beyond the spine argument.
 
 Checks: 3 fired: kenfmt consumers grepped across crates/*/tests (6 files
 name kenfmt or format_ken_md) plus catalog/, examples/, conformance/, CLI
