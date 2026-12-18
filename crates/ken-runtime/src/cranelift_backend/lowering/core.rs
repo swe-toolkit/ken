@@ -7073,6 +7073,15 @@ impl<'a> Lowering<'a> {
         let authority = effect_authority
             .map(|(owner, unit)| EffectAuthority::bind(self, owner, unit, effect_origin))
             .transpose()?;
+        // CAPACITY step 7b census class: the effect is the row's planner-named
+        // retained occurrence, which may sit in another source body than the
+        // handler that drives it. A marked bracket's binding above installs
+        // that body's owner; an unmarked drive enters it here, the same owner,
+        // and both end before K.
+        let source_entry = match authority {
+            Some(_) => None,
+            None => Some(SourceBodyEntry::enter(self, effect_origin)?),
+        };
         let response = self.lower_process_host_effect(
             builder,
             family,
@@ -7082,6 +7091,9 @@ impl<'a> Lowering<'a> {
             effect.static_origin,
             &effect_env,
         );
+        if let Some(entry) = source_entry {
+            entry.release(self);
+        }
         if let Some(authority) = authority {
             authority.release(self);
         }
