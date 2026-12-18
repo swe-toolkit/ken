@@ -102,6 +102,87 @@ impl Doc {
     }
 }
 
+/// One application of a same-head right spine, as `spine_doc` lays it out:
+/// the opening parentheses that precede it (none for the outermost frame),
+/// its head, and its arguments other than the last, which is the next frame
+/// or, for the innermost frame, the leaf.
+struct SpineFrame {
+    open: Doc,
+    head: Doc,
+    leading: Vec<Doc>,
+}
+
+/// The shared layout of a same-head right spine. Both membership tests, the
+/// AST one in `print_application` and the token one in
+/// `token_same_head_spine`, build their frames and hand them here.
+///
+/// Every frame sits at the enclosing indent, which is the column of the
+/// outermost frame's `(` wherever that frame starts a line, rather than one
+/// `INDENT_WIDTH` deeper than its parent. A frame that does not fit flat on
+/// its line breaks its own arguments at that indent plus `INDENT_WIDTH`.
+/// Frames without arguments of their own (`Suc`) are packed fill-style:
+/// the line before each one is a group holding that frame, so it starts a
+/// new line only when it does not fit on the current one. Frames with
+/// arguments of their own (`Cons Word32 x`) each start a line, so no frame
+/// is left at a line end with its arguments below it, and none joins the
+/// last line of a frame whose arguments broke. The leaf is placed like a
+/// frame, measured with the closing run that follows it. A spine that fits
+/// flat renders exactly as the per-level layout does.
+fn spine_doc(frames: &[SpineFrame], leaf: Doc, closing: Doc) -> Doc {
+    let frame_doc = |frame: &SpineFrame| {
+        if frame.leading.is_empty() {
+            return Doc::concat([frame.open.clone(), frame.head.clone()]);
+        }
+        let mut leading = Vec::with_capacity(frame.leading.len() * 2);
+        for argument in &frame.leading {
+            leading.push(Doc::line());
+            leading.push(argument.clone());
+        }
+        Doc::concat([
+            frame.open.clone(),
+            frame.head.clone(),
+            Doc::concat(leading).nest(INDENT_WIDTH),
+        ])
+        .fit_group()
+    };
+    let Some((first, rest)) = frames.split_first() else {
+        return Doc::concat([leaf, closing]);
+    };
+    let packed = first.leading.is_empty();
+    let place = |doc: Doc| {
+        let separated = Doc::concat([Doc::line(), doc]);
+        if packed {
+            separated.group()
+        } else {
+            separated
+        }
+    };
+    let mut tail = Doc::concat([place(leaf), closing]);
+    for frame in rest.iter().rev() {
+        tail = Doc::concat([place(frame_doc(frame)), tail]);
+    }
+    Doc::concat([frame_doc(first), tail])
+}
+
+/// The tokens that can stand alone as one argument of a token-level spine
+/// frame. Anything else (an operator, a keyword, punctuation) makes the
+/// slice something other than a plain application.
+fn is_atomic_argument_token(token: &Token) -> bool {
+    matches!(
+        token,
+        Token::Ident(_)
+            | Token::ConId(_)
+            | Token::Nat(_)
+            | Token::IntLit(_)
+            | Token::FloatLit(_)
+            | Token::DecimalLit(_, _)
+            | Token::Float32Lit(_)
+            | Token::Str(_)
+            | Token::CharLit(_)
+            | Token::ByteStr(_)
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Flat,
@@ -1055,6 +1136,9 @@ impl<'a> LayoutPrinter<'a> {
         if let Some(chain) = self.sigma_chain_token_slice(indices) {
             return chain;
         }
+        if let Some(spine) = self.token_same_head_spine(indices) {
+            return spine.fit_group();
+        }
 
         let mut segments = Vec::new();
         let mut start = 0usize;
@@ -1237,6 +1321,9 @@ impl<'a> LayoutPrinter<'a> {
     fn consistent_token_slice(&self, indices: &[usize]) -> Doc {
         if let Some(chain) = self.sigma_chain_token_slice(indices) {
             return chain;
+        }
+        if let Some(spine) = self.token_same_head_spine(indices) {
+            return spine.fit_group();
         }
         let mut starts = vec![0usize];
         let mut paren_depth = 0usize;
@@ -1742,6 +1829,13 @@ impl<'a> LayoutPrinter<'a> {
     }
 
     fn print_application(&self, expr: &Expr, local_fit: bool) -> Doc {
+        if let Some(spine) = self.print_same_head_spine(expr) {
+            return if local_fit {
+                spine.fit_group()
+            } else {
+                spine.group()
+            };
+        }
         let mut arguments = Vec::new();
         let head = self.flatten_application_keeping_gap_comments(expr, &mut arguments);
         let mut continuation = Vec::new();
@@ -1757,20 +1851,33 @@ impl<'a> LayoutPrinter<'a> {
                     continuation.push(Doc::hard_line());
                 }
             }
-            let synthesized_parens = expr_needs_parens(argument, ExprContext::ApplicationArgument)
-                && !self.rendered_expr_has_outer_parens(argument);
-            let argument_doc = if synthesized_parens {
-                self.print_expr_for_synthesized_parens(argument)
-            } else {
-                self.print_expr_locally(argument)
-            };
-            continuation.push(if synthesized_parens {
-                Doc::concat([Doc::text("("), argument_doc, Doc::text(")")]).fit_group()
-            } else {
-                argument_doc
-            });
+            continuation.push(self.application_argument_doc(argument));
             previous_end = argument.span().end;
         }
+        let head_doc = self.application_head_doc(head);
+        let application = Doc::concat([head_doc, Doc::concat(continuation).nest(INDENT_WIDTH)]);
+        if local_fit {
+            application.fit_group()
+        } else {
+            application.group()
+        }
+    }
+
+    fn application_argument_doc(&self, argument: &Expr) -> Doc {
+        if self.argument_needs_synthesized_parens(argument) {
+            let argument_doc = self.print_expr_for_synthesized_parens(argument);
+            Doc::concat([Doc::text("("), argument_doc, Doc::text(")")]).fit_group()
+        } else {
+            self.print_expr_locally(argument)
+        }
+    }
+
+    fn argument_needs_synthesized_parens(&self, argument: &Expr) -> bool {
+        expr_needs_parens(argument, ExprContext::ApplicationArgument)
+            && !self.rendered_expr_has_outer_parens(argument)
+    }
+
+    fn application_head_doc(&self, head: &Expr) -> Doc {
         let head_synthesized_parens = expr_needs_parens(head, ExprContext::ApplicationHead)
             && !self.rendered_expr_has_outer_parens(head);
         let head_doc = if head_synthesized_parens {
@@ -1781,17 +1888,179 @@ impl<'a> LayoutPrinter<'a> {
         } else {
             self.print_expr(head)
         };
-        let head_doc = if head_synthesized_parens {
+        if head_synthesized_parens {
             Doc::concat([Doc::text("("), head_doc, Doc::text(")")]).fit_group()
         } else {
             head_doc
-        };
-        let application = Doc::concat([head_doc, Doc::concat(continuation).nest(INDENT_WIDTH)]);
-        if local_fit {
-            application.fit_group()
-        } else {
-            application.group()
         }
+    }
+
+    /// A same-head right spine in term position: two or more applications,
+    /// each the last argument of the one before, all with the same head
+    /// token, a `conid`, and the same argument count; the other arguments
+    /// may vary (`Suc (Suc (Suc Zero))`, `Cons Word32 a (Cons Word32 b ...)`).
+    /// A right-nested chain under one constructor is a data literal, whose
+    /// nesting carries nothing the reader needs indented; a chain under a
+    /// term name is nested evaluation and keeps the per-level layout.
+    ///
+    /// A frame with a comment in an argument gap, or whose parentheses hold
+    /// one or are doubled, ends the spine before it. With fewer than two
+    /// frames this returns `None` and the application keeps the per-level
+    /// layout. `token_same_head_spine` applies the same rule to tokens.
+    fn print_same_head_spine(&self, expr: &Expr) -> Option<Doc> {
+        let mut frames = Vec::new();
+        let mut key: Option<(String, usize)> = None;
+        let mut open = Doc::Nil;
+        let mut current = expr;
+        let mut leaf: Option<&Expr> = None;
+        loop {
+            let mut arguments = Vec::new();
+            let head = self.flatten_application_keeping_gap_comments(current, &mut arguments);
+            let Some(head_name) = self.conid_head(head) else {
+                break;
+            };
+            let frame_key = (head_name, arguments.len());
+            if key.as_ref().is_some_and(|key| *key != frame_key) {
+                break;
+            }
+            let mut previous_end = head.span().end;
+            let mut commented = false;
+            for argument in &arguments {
+                commented |= !self
+                    .comments_between(previous_end, argument.span().start)
+                    .is_empty();
+                previous_end = argument.span().end;
+            }
+            if commented {
+                break;
+            }
+            let Some((last, leading)) = arguments.split_last() else {
+                break;
+            };
+            frames.push(SpineFrame {
+                open: std::mem::replace(&mut open, Doc::text("(")),
+                head: self.application_head_doc(head),
+                leading: leading
+                    .iter()
+                    .map(|argument| self.application_argument_doc(argument))
+                    .collect(),
+            });
+            key = Some(frame_key);
+            leaf = Some(*last);
+            let next = *last;
+            let single_parens = if self.rendered_expr_has_outer_parens(next) {
+                self.source_paren_levels(next.span()).len() == 1
+                    && !self.paren_gaps_hold_comment(next.span())
+            } else {
+                self.argument_needs_synthesized_parens(next)
+            };
+            if !matches!(next, Expr::EApp(_, _, _)) || !single_parens {
+                break;
+            }
+            current = next;
+        }
+        if frames.len() < 2 {
+            return None;
+        }
+        let leaf = self.application_argument_doc(leaf.expect("a spine has a leaf"));
+        let closing = Doc::text(")".repeat(frames.len() - 1));
+        Some(spine_doc(&frames, leaf, closing))
+    }
+
+    /// The spelling of `head` when it is exactly one `conid` token.
+    fn conid_head(&self, head: &Expr) -> Option<String> {
+        match self.token_indices(head.span()).as_slice() {
+            [index] => match &self.source.tokens()[*index].kind {
+                Token::ConId(name) => Some(name.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The token-level twin of `print_same_head_spine`, for slices printed
+    /// from tokens (types, among them signature types). `indices` is an
+    /// unparenthesized application: a `conid` head followed by arguments,
+    /// each one atomic token or one balanced parenthesized range. The spine
+    /// continues into the last argument while that argument is a
+    /// parenthesized application with the same head and argument count and
+    /// no comment in any gap the spine lays out.
+    fn token_same_head_spine(&self, indices: &[usize]) -> Option<Doc> {
+        let tokens = self.source.tokens();
+        let gap_holds_comment = |left: usize, right: usize| {
+            self.has_comment_within(&Span::new(tokens[left].span.end, tokens[right].span.start))
+        };
+        let mut frames = Vec::new();
+        let mut key: Option<(String, usize)> = None;
+        let mut open = Doc::Nil;
+        let mut slice = indices;
+        let mut leaf: Option<&[usize]> = None;
+        loop {
+            let Some(Token::ConId(head_name)) = slice.first().map(|index| &tokens[*index].kind)
+            else {
+                break;
+            };
+            let mut arguments = Vec::new();
+            let mut position = 1;
+            let mut plain = true;
+            while position < slice.len() {
+                let token = &tokens[slice[position]].kind;
+                if matches!(token, Token::LParen) {
+                    let Some(close) = matching_rparen(self.source, slice, position) else {
+                        plain = false;
+                        break;
+                    };
+                    arguments.push(&slice[position..=close]);
+                    position = close + 1;
+                } else if is_atomic_argument_token(token) {
+                    arguments.push(&slice[position..=position]);
+                    position += 1;
+                } else {
+                    plain = false;
+                    break;
+                }
+            }
+            let frame_key = (head_name.clone(), arguments.len());
+            if !plain || key.as_ref().is_some_and(|key| *key != frame_key) {
+                break;
+            }
+            let mut previous = slice[0];
+            let mut commented = false;
+            for argument in &arguments {
+                commented |= gap_holds_comment(previous, argument[0]);
+                previous = argument[argument.len() - 1];
+            }
+            if commented {
+                break;
+            }
+            let Some((last, leading)) = arguments.split_last() else {
+                break;
+            };
+            frames.push(SpineFrame {
+                open: std::mem::replace(&mut open, Doc::text("(")),
+                head: self.raw_grouped_token_slice(&slice[..1]),
+                leading: leading
+                    .iter()
+                    .map(|argument| self.raw_grouped_token_slice(argument))
+                    .collect(),
+            });
+            key = Some(frame_key);
+            leaf = Some(*last);
+            let parenthesized = last.len() > 2 && matches!(tokens[last[0]].kind, Token::LParen);
+            if !parenthesized
+                || gap_holds_comment(last[0], last[1])
+                || gap_holds_comment(last[last.len() - 2], last[last.len() - 1])
+            {
+                break;
+            }
+            slice = &last[1..last.len() - 1];
+        }
+        if frames.len() < 2 {
+            return None;
+        }
+        let leaf = self.raw_grouped_token_slice(leaf.expect("a spine has a leaf"));
+        let closing = Doc::text(")".repeat(frames.len() - 1));
+        Some(spine_doc(&frames, leaf, closing))
     }
 
     fn print_arrow(&self, left: &Expr, right: &Expr) -> Doc {

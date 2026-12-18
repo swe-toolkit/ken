@@ -437,10 +437,9 @@ import Algorithm.Statistics.Exact
 import Data.Numeric.Rational (Rational, numerator, denominator)
 
 const two_atoms : List (Pair Bool Nat) =
-  Cons
-    (Pair Bool Nat)
-    (mk_pair Bool Nat True (Suc Zero))
-    (Cons (Pair Bool Nat) (mk_pair Bool Nat False (Suc Zero)) (Nil (Pair Bool Nat)))
+  Cons (Pair Bool Nat) (mk_pair Bool Nat True (Suc Zero))
+  (Cons (Pair Bool Nat) (mk_pair Bool Nat False (Suc Zero))
+  (Nil (Pair Bool Nat)))
 
 const two_atom_distribution : ExactDistribution Bool =
   MkExactDistribution Bool two_atoms (Suc Zero) Proved

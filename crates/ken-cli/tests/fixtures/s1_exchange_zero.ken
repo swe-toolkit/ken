@@ -34,15 +34,11 @@ import Data.Vector.Vector (Vec, VNil, VCons)
 
 const address4 : SocketAddress =
   socket_ipv4
-    (VCons
-      UInt8
-      (Suc (Suc (Suc Zero)))
-      (127 : UInt8)
-      (VCons
-        UInt8
-        (Suc (Suc Zero))
-        (0 : UInt8)
-        (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero (1 : UInt8) (VNil UInt8)))))
+    (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
+    (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
+    (VCons UInt8 (Suc Zero) (0 : UInt8)
+    (VCons UInt8 Zero (1 : UInt8)
+    (VNil UInt8)))))
     (0 : UInt16)
 
 fn loopback_tail (n : Nat) : Vec UInt8 (Suc n) =
@@ -54,9 +50,8 @@ fn loopback_tail (n : Nat) : Vec UInt8 (Suc n) =
 const address6 : SocketAddress =
   socket_ipv6
     (loopback_tail
-      (Suc
-        (Suc
-          (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))))))))))))
+      (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
+      Zero))))))))))))))))
     (0 : UInt16)
 
 fn select_address (selector : Bytes) (unix_path : Bytes) : Result IOError SocketAddress =

@@ -82,6 +82,49 @@ fn balanced_corpus_rejects_the_known_over_width_splay_shape() {
         "balanced control was rejected:\n{balanced}"
     );
 
+    // Same-head spine continuation (LANG-KENFMT-SAME-HEAD-SPINE-LAYOUT
+    // ruling). P: a tail frame and the leaf at the opener's column pass.
+    let spine = "const g : List Nat =\n  Cons Nat a\n  (Cons Nat b\n  (Cons Nat c\n  (Nil Nat)))\n";
+    assert!(
+        splay_violations(spine).is_empty(),
+        "P: spine continuation was rejected: {:?}",
+        splay_violations(spine)
+    );
+    // N1: a non-tail argument with the same head and arity at the column.
+    // N2: a tail at the column inside a group whose head is not the frame's.
+    // N3: a frame left of the opener line's column.
+    // N4: a varid head.
+    for (label, source, line) in [
+        (
+            "N1 non-tail",
+            "const g : List Nat =\n  Cons Nat a\n  (Cons Nat b\n  (Cons Nat c (Nil Nat))\n  d)\n",
+            4,
+        ),
+        (
+            "N2 head mismatch",
+            "const g : List Nat =\n  Cons Nat a\n  (Cons Nat b\n  (Wrap x\n  (Cons Nat c (Nil Nat))))\n",
+            5,
+        ),
+        (
+            "N3 left of column",
+            "const g : List Nat =\n  Cons Nat a\n    (Cons Nat b\n  (Cons Nat c (Nil Nat)))\n",
+            4,
+        ),
+        (
+            "N4 varid head",
+            "const g : List Nat =\n  cons a\n  (cons b\n  (cons c\n  nil))\n",
+            4,
+        ),
+    ] {
+        parse_lossless(source).expect("spine control must remain valid Ken");
+        let expected = format!("line {line}: missing +2");
+        let violations = splay_violations(source);
+        assert!(
+            violations.iter().any(|violation| violation.starts_with(&expected)),
+            "{label}: detector did not reject {expected:?}: {violations:?}"
+        );
+    }
+
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut literate = Vec::new();
     collect(&repository.join("catalog"), ".ken.md", &mut literate);
@@ -659,6 +702,50 @@ fn splay_violations(source: &str) -> Vec<String> {
             .map(|ch| if ch == '\t' { INDENT_WIDTH } else { 1 })
             .sum::<usize>()
     };
+    // Same-head spine continuation in tail position (Architect ruling,
+    // LANG-KENFMT-SAME-HEAD-SPINE-LAYOUT): a tail child of the same form may
+    // sit at its parent's column. Derived from tokens, paren matching and
+    // columns only; it does not consult the formatter's own membership.
+    let text = |index: usize| &source[tokens[index].span.start..tokens[index].span.end];
+    let line_of = |offset: usize| {
+        line_starts
+            .partition_point(|start| *start <= offset)
+            .saturating_sub(1)
+    };
+    let first_on_line = |index: usize| {
+        let line = line_of(tokens[index].span.start);
+        source[line_starts[line]..tokens[index].span.start]
+            .chars()
+            .all(char::is_whitespace)
+    };
+    let is_conid = |index: usize| text(index).chars().next().is_some_and(char::is_uppercase);
+    let is_tail_of = |index: usize, group: usize| {
+        let end = match tokens[index].kind {
+            Token::LParen => matching[index],
+            _ => Some(index),
+        };
+        matches!((end, matching[group]), (Some(end), Some(close)) if close == end + 1)
+    };
+    let spine_parent_head = |group: usize| -> Option<&str> {
+        let line = line_of(tokens[group].span.start);
+        if !first_on_line(group) {
+            let inner = matching[group]?;
+            let parent = (0..group).rev().find(|&g| {
+                matches!(tokens[g].kind, Token::LParen) && matching[g].is_some_and(|c| c > inner)
+            })?;
+            return (matching[parent]? == inner + 1 && line_of(tokens[parent].span.start) == line)
+                .then(|| text(parent + 1));
+        }
+        let column = line_indent(line);
+        let anchor = (0..group)
+            .rev()
+            .find(|&i| first_on_line(i) && line_indent(line_of(tokens[i].span.start)) <= column)?;
+        if line_indent(line_of(tokens[anchor].span.start)) != column {
+            return None;
+        }
+        let head = (anchor..group).find(|&i| !matches!(tokens[i].kind, Token::LParen))?;
+        Some(text(head))
+    };
 
     let mut violations = Vec::new();
     let mut parens: Vec<usize> = Vec::new();
@@ -681,10 +768,17 @@ fn splay_violations(source: &str) -> Vec<String> {
                     .partition_point(|line_start| *line_start <= opener.span.start)
                     .saturating_sub(1);
                 let open_indent = line_indent(open_line);
+                let spine_continuation = line_indent(line) == open_indent
+                    && is_tail_of(position, start)
+                    && is_conid(start + 1)
+                    && ((matches!(token.kind, Token::LParen)
+                        && text(position + 1) == text(start + 1))
+                        || spine_parent_head(start) == Some(text(start + 1)));
                 if line > open_line
                     && !matches!(token.kind, Token::RParen)
                     && !closes_only
                     && line_indent(line) < open_indent + INDENT_WIDTH
+                    && !spine_continuation
                 {
                     violations.push(format!(
                         "line {}: missing +2 continuation indentation inside parenthesized group",

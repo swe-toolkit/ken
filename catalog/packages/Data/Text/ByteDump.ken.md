@@ -94,10 +94,9 @@ pub fn dump_expand (entries : List DumpEntry) : Option (List DumpRow) =
   dump_expand_after (None DumpRow) entries
 
 pub fn byte_hex (byte : UInt8) : List UInt8 =
-  Cons
-    UInt8
-    (dump_glyph (div_int (uint8_to_int byte) (16 : Int)))
-    (Cons UInt8 (dump_glyph (mod_int (uint8_to_int byte) (16 : Int))) (Nil UInt8))
+  Cons UInt8 (dump_glyph (div_int (uint8_to_int byte) (16 : Int)))
+  (Cons UInt8 (dump_glyph (mod_int (uint8_to_int byte) (16 : Int)))
+  (Nil UInt8))
 
 pub fn dump_address_digits (radix : DumpRadix) (offset : Nat) : List Nat =
   dump_finish radix (dump_count_from (dump_base radix) offset (Nil Nat))
@@ -128,9 +127,8 @@ row even for empty input.
 
 ```ken
 const dump_width : Nat =
-  Suc
-    (Suc
-      (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))))))))
+  Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
+  Zero)))))))))))))))
 
 const dump_last_slot : Nat =
   Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))))))))))
@@ -424,17 +422,13 @@ fn dump_render
                       tail)))
           };
         DumpRepeat more ↦
-          Cons
-            UInt8
-            (42 : UInt8)
-            (Cons
-              UInt8
-              (10 : UInt8)
-              (dump_render
-                address
-                (dump_advance address (mul (Suc more) dump_width) state)
-                rest
-                tail))
+          Cons UInt8 (42 : UInt8)
+          (Cons UInt8 (10 : UInt8)
+          (dump_render
+            address
+            (dump_advance address (mul (Suc more) dump_width) state)
+            rest
+            tail))
       }
   }
 

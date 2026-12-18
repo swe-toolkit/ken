@@ -31,6 +31,7 @@ mod kenfmt_b3_layout;
 mod kenfmt_b4_splicing;
 mod kenfmt_let_layout;
 mod kenfmt_paren_gap_comments;
+mod kenfmt_same_head_spine;
 mod lang_fixity_decl_surface;
 mod lang_structural_result_elab;
 mod lc_acceptance;

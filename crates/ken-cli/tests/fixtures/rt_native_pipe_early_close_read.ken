@@ -82,13 +82,10 @@ proc main
           (with_stdout
             (spawn_plan
               (bytes_encode "/bin/sh")
-              (Cons
-                Bytes
-                (bytes_encode "caller-zero")
-                (Cons
-                  Bytes
-                  (bytes_encode "-c")
-                  (Cons Bytes (bytes_encode "exit 0") (Nil Bytes)))))
+              (Cons Bytes (bytes_encode "caller-zero")
+              (Cons Bytes (bytes_encode "-c")
+              (Cons Bytes (bytes_encode "exit 0")
+              (Nil Bytes)))))
             ChildPipe)
           child_body)
         (λoutcome.

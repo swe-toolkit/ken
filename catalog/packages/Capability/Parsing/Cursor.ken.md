@@ -260,9 +260,9 @@ pub fn CursorEndValid (c : Type) (el : Type) (loc : Type) (ops : CursorOps c el 
     (None el)
 
 pub fn CursorLaws (c : Type) (el : Type) (loc : Type) (ops : CursorOps c el loc) : Prop =
-  And
-    (CursorPeekHasRemaining c el loc ops)
-    (And (CursorAdvanceProgress c el loc ops) (CursorEndValid c el loc ops))
+  And (CursorPeekHasRemaining c el loc ops)
+  (And (CursorAdvanceProgress c el loc ops)
+  (CursorEndValid c el loc ops))
 
 theorem arg_remaining_shift_past_end
       (args : List Bytes)

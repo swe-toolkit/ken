@@ -51,10 +51,10 @@ fn applyStrFn (box : StrFn) (s : String) : String =
 fn mkPrefixer (p : String) : StrFn = MkStrFn (λs. concat p s)
 
 const greeters : List StrFn =
-  Cons
-    StrFn
-    (mkPrefixer "Hello, ")
-    (Cons StrFn (mkPrefixer "Bye, ") (Cons StrFn (mkPrefixer "Hey, ") (Nil StrFn)))
+  Cons StrFn (mkPrefixer "Hello, ")
+  (Cons StrFn (mkPrefixer "Bye, ")
+  (Cons StrFn (mkPrefixer "Hey, ")
+  (Nil StrFn)))
 
 const greetings : List String = map StrFn String (λbox. applyStrFn box "World") greeters
 

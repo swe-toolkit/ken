@@ -26,10 +26,10 @@ fn inorder (t : Tree) : List Char =
   }
 
 const sampleTree : Tree =
-  Node
-    (Node (Node Leaf 97 Leaf) 98 (Node Leaf 99 Leaf))
-    100
-    (Node (Node Leaf 101 Leaf) 102 (Node Leaf 103 Leaf))
+  Node (Node (Node Leaf 97 Leaf) 98 (Node Leaf 99 Leaf)) 100
+  (Node (Node Leaf 101 Leaf) 102
+  (Node Leaf 103
+  Leaf))
 
 const traversalResult : String = list_char_to_string (inorder sampleTree)
 

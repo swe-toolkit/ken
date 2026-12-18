@@ -303,10 +303,11 @@ first.
 import Core.Classes.LawfulClasses (leq_nat)
 
 const merge_join_example_first : List Nat =
-  Cons
-    Nat
-    Zero
-    (Cons Nat (Suc Zero) (Cons Nat (Suc Zero) (Cons Nat (Suc (Suc Zero)) (Nil Nat))))
+  Cons Nat Zero
+  (Cons Nat (Suc Zero)
+  (Cons Nat (Suc Zero)
+  (Cons Nat (Suc (Suc Zero))
+  (Nil Nat))))
 
 const merge_join_example_second : List Nat =
   Cons Nat (Suc Zero) (Cons Nat (Suc Zero) (Cons Nat (Suc (Suc (Suc Zero))) (Nil Nat)))
@@ -318,28 +319,14 @@ theorem merge_join_example_labels
     : Equal
         (List (Compared Nat))
         merge_join_example_rows
-        (Cons
-          (Compared Nat)
-          (FirstOnly Nat Zero)
-          (Cons
-            (Compared Nat)
-            (InBoth Nat (Suc Zero) (Suc Zero))
-            (Cons
-              (Compared Nat)
-              (InBoth Nat (Suc Zero) (Suc Zero))
-              (Cons
-                (Compared Nat)
-                (InBoth Nat (Suc Zero) (Suc Zero))
-                (Cons
-                  (Compared Nat)
-                  (InBoth Nat (Suc Zero) (Suc Zero))
-                  (Cons
-                    (Compared Nat)
-                    (FirstOnly Nat (Suc (Suc Zero)))
-                    (Cons
-                      (Compared Nat)
-                      (SecondOnly Nat (Suc (Suc (Suc Zero))))
-                      (Nil (Compared Nat))))))))) =
+        (Cons (Compared Nat) (FirstOnly Nat Zero)
+        (Cons (Compared Nat) (InBoth Nat (Suc Zero) (Suc Zero))
+        (Cons (Compared Nat) (InBoth Nat (Suc Zero) (Suc Zero))
+        (Cons (Compared Nat) (InBoth Nat (Suc Zero) (Suc Zero))
+        (Cons (Compared Nat) (InBoth Nat (Suc Zero) (Suc Zero))
+        (Cons (Compared Nat) (FirstOnly Nat (Suc (Suc Zero)))
+        (Cons (Compared Nat) (SecondOnly Nat (Suc (Suc (Suc Zero))))
+        (Nil (Compared Nat))))))))) =
   Refl
 
 theorem merge_join_example_unpaired_first

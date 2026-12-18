@@ -32,15 +32,11 @@ import Data.Vector.Vector (VNil, VCons)
 
 const address : SocketAddress =
   socket_ipv4
-    (VCons
-      UInt8
-      (Suc (Suc (Suc Zero)))
-      (127 : UInt8)
-      (VCons
-        UInt8
-        (Suc (Suc Zero))
-        (0 : UInt8)
-        (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero (1 : UInt8) (VNil UInt8)))))
+    (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
+    (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
+    (VCons UInt8 (Suc Zero) (0 : UInt8)
+    (VCons UInt8 Zero (1 : UInt8)
+    (VNil UInt8)))))
     (0 : UInt16)
 
 const failed : HostIO AFull (ResourceBodyResult Unit Unit) =

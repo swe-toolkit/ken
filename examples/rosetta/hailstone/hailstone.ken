@@ -126,37 +126,19 @@ const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
 -- step onto `acc`, so the built list is that sequence REVERSED:
 -- 1,2,4,8,16,5,10,3,6.
 const expectedReversed : List Nat =
-  Cons
+  Cons Nat (Suc Zero)
+  (Cons Nat (Suc (Suc Zero))
+  (Cons Nat (Suc (Suc (Suc (Suc Zero))))
+  (Cons Nat (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))))
+  (Cons
     Nat
-    (Suc Zero)
-    (Cons
-      Nat
-      (Suc (Suc Zero))
-      (Cons
-        Nat
-        (Suc (Suc (Suc (Suc Zero))))
-        (Cons
-          Nat
-          (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))))
-          (Cons
-            Nat
-            (Suc
-              (Suc
-                (Suc
-                  (Suc
-                    (Suc
-                      (Suc
-                        (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))))))))))))
-            (Cons
-              Nat
-              (Suc (Suc (Suc (Suc (Suc Zero)))))
-              (Cons
-                Nat
-                (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))))))
-                (Cons
-                  Nat
-                  (Suc (Suc (Suc Zero)))
-                  (Cons Nat (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))) (Nil Nat)))))))))
+    (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
+    Zero))))))))))))))))
+  (Cons Nat (Suc (Suc (Suc (Suc (Suc Zero)))))
+  (Cons Nat (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))))))
+  (Cons Nat (Suc (Suc (Suc Zero)))
+  (Cons Nat (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))
+  (Nil Nat)))))))))
 
 const finalCheck : String =
   match listEqNat

@@ -34,7 +34,6 @@ proc main
     ExitCode
     (ExitCode.Failure
       (find
-        (Cons
-          (Pair UInt8 Nat)
-          (mk_pair UInt8 Nat 99 Zero)
-          (Cons (Pair UInt8 Nat) (mk_pair UInt8 Nat 99 (Suc Zero)) (Nil (Pair UInt8 Nat))))))
+        (Cons (Pair UInt8 Nat) (mk_pair UInt8 Nat 99 Zero)
+        (Cons (Pair UInt8 Nat) (mk_pair UInt8 Nat 99 (Suc Zero))
+        (Nil (Pair UInt8 Nat))))))

@@ -68,22 +68,12 @@ both boundary singletons, and two multi-byte inputs.
 
 ```ken
 const byte_sample_lists : List (List UInt8) =
-  Cons
-    (List UInt8)
-    (Nil UInt8)
-    (Cons
-      (List UInt8)
-      (Cons UInt8 0 (Nil UInt8))
-      (Cons
-        (List UInt8)
-        (Cons UInt8 255 (Nil UInt8))
-        (Cons
-          (List UInt8)
-          (Cons UInt8 0 (Cons UInt8 255 (Nil UInt8)))
-          (Cons
-            (List UInt8)
-            (Cons UInt8 1 (Cons UInt8 127 (Cons UInt8 255 (Nil UInt8))))
-            (Nil (List UInt8))))))
+  Cons (List UInt8) (Nil UInt8)
+  (Cons (List UInt8) (Cons UInt8 0 (Nil UInt8))
+  (Cons (List UInt8) (Cons UInt8 255 (Nil UInt8))
+  (Cons (List UInt8) (Cons UInt8 0 (Cons UInt8 255 (Nil UInt8)))
+  (Cons (List UInt8) (Cons UInt8 1 (Cons UInt8 127 (Cons UInt8 255 (Nil UInt8))))
+  (Nil (List UInt8))))))
 
 const gen_byte_lists : Gen (List UInt8) = gen_from_list (List UInt8) byte_sample_lists
 
@@ -413,7 +403,8 @@ proof success_complete for check_samples
                   λv.
                     λhat.
                       all_pass (Suc i) v (property_nth_suc_cons_lift a sample rest i v hat)))
-              (J (λright _. Equal Bool right (predicate sample)) Refl hsample)
+            (J (λright _. Equal Bool right (predicate sample)) Refl
+            hsample)
         }
   }
 

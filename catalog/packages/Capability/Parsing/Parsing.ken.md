@@ -348,9 +348,9 @@ pub fn parser_from_decoder (a : Type) (decoder : Decoder ByteCursor Span a) : Pa
         }
 
 pub fn ParsedValid (s : Source) (start : Nat) (consumed : Span) (next : Nat) : Prop =
-  And
-    (ValidSpan s consumed)
-    (And (Equal Nat (span_start consumed) start) (Equal Nat (span_end consumed) next))
+  And (ValidSpan s consumed)
+  (And (Equal Nat (span_start consumed) start)
+  (Equal Nat (span_end consumed) next))
 
 pub fn FailedValid (s : Source) (err : ParseError) : Prop =
   And (Equal SourceId (error_source err) (source_id s)) (ValidSpan s (error_span err))
@@ -408,20 +408,16 @@ fn DecoderOutcomeBounded
     : Prop =
   match outcome {
     Decoded value next ↦
-      And
-        (Equal Bytes (source_bytes (byte_cursor_source next)) (source_bytes s))
-        (And
-          (LessEqNat start (byte_cursor_position next))
-          (LessEqNat (byte_cursor_position next) (source_length s)));
+      And (Equal Bytes (source_bytes (byte_cursor_source next)) (source_bytes s))
+      (And (LessEqNat start (byte_cursor_position next))
+      (LessEqNat (byte_cursor_position next) (source_length s)));
     DecoderFailed err ↦ ValidSpan s (decoder_error_location Span err)
   }
 
 pub fn ByteCursorBounded (s : Source) (start : Nat) (cur : ByteCursor) : Prop =
-  And
-    (Equal Bytes (source_bytes (byte_cursor_source cur)) (source_bytes s))
-    (And
-      (LessEqNat start (byte_cursor_position cur))
-      (LessEqNat (byte_cursor_position cur) (source_length s)))
+  And (Equal Bytes (source_bytes (byte_cursor_source cur)) (source_bytes s))
+  (And (LessEqNat start (byte_cursor_position cur))
+  (LessEqNat (byte_cursor_position cur) (source_length s)))
 
 pub fn DecoderPreservesBounded (a : Type) (decoder : Decoder ByteCursor Span a) : Prop =
   (s : Source)
@@ -1339,72 +1335,52 @@ const true_token_ascii : AllAscii true_token_text =
     116
     (Cons Int 114 (Cons Int 117 (Cons Int 101 (Nil Int))))
     (MkAsciiCode 116 Ascii116 Proved)
-    (SomeCodes
-      114
-      (Cons Int 117 (Cons Int 101 (Nil Int)))
-      (MkAsciiCode 114 Ascii114 Proved)
-      (SomeCodes
-        117
-        (Cons Int 101 (Nil Int))
-        (MkAsciiCode 117 Ascii117 Proved)
-        (SomeCodes 101 (Nil Int) (MkAsciiCode 101 Ascii101 Proved) NoCodes)))
+  (SomeCodes 114 (Cons Int 117 (Cons Int 101 (Nil Int))) (MkAsciiCode 114 Ascii114 Proved)
+  (SomeCodes 117 (Cons Int 101 (Nil Int)) (MkAsciiCode 117 Ascii117 Proved)
+  (SomeCodes 101 (Nil Int) (MkAsciiCode 101 Ascii101 Proved)
+  NoCodes)))
 
 const false_token_ascii : AllAscii false_token_text =
   SomeCodes
     102
     (Cons Int 97 (Cons Int 108 (Cons Int 115 (Cons Int 101 (Nil Int)))))
     (MkAsciiCode 102 Ascii102 Proved)
-    (SomeCodes
-      97
-      (Cons Int 108 (Cons Int 115 (Cons Int 101 (Nil Int))))
-      (MkAsciiCode 97 Ascii97 Proved)
-      (SomeCodes
-        108
-        (Cons Int 115 (Cons Int 101 (Nil Int)))
-        (MkAsciiCode 108 Ascii108 Proved)
-        (SomeCodes
-          115
-          (Cons Int 101 (Nil Int))
-          (MkAsciiCode 115 Ascii115 Proved)
-          (SomeCodes 101 (Nil Int) (MkAsciiCode 101 Ascii101 Proved) NoCodes))))
+  (SomeCodes
+    97
+    (Cons Int 108 (Cons Int 115 (Cons Int 101 (Nil Int))))
+    (MkAsciiCode 97 Ascii97 Proved)
+  (SomeCodes 108 (Cons Int 115 (Cons Int 101 (Nil Int))) (MkAsciiCode 108 Ascii108 Proved)
+  (SomeCodes 115 (Cons Int 101 (Nil Int)) (MkAsciiCode 115 Ascii115 Proved)
+  (SomeCodes 101 (Nil Int) (MkAsciiCode 101 Ascii101 Proved)
+  NoCodes))))
 
 const not_open_ascii : AllAscii not_open_text =
   SomeCodes
     40
     (Cons Int 110 (Cons Int 111 (Cons Int 116 (Cons Int 32 (Nil Int)))))
     (MkAsciiCode 40 Ascii40 Proved)
-    (SomeCodes
-      110
-      (Cons Int 111 (Cons Int 116 (Cons Int 32 (Nil Int))))
-      (MkAsciiCode 110 Ascii110 Proved)
-      (SomeCodes
-        111
-        (Cons Int 116 (Cons Int 32 (Nil Int)))
-        (MkAsciiCode 111 Ascii111 Proved)
-        (SomeCodes
-          116
-          (Cons Int 32 (Nil Int))
-          (MkAsciiCode 116 Ascii116 Proved)
-          (SomeCodes 32 (Nil Int) (MkAsciiCode 32 Ascii32 Proved) NoCodes))))
+  (SomeCodes
+    110
+    (Cons Int 111 (Cons Int 116 (Cons Int 32 (Nil Int))))
+    (MkAsciiCode 110 Ascii110 Proved)
+  (SomeCodes 111 (Cons Int 116 (Cons Int 32 (Nil Int))) (MkAsciiCode 111 Ascii111 Proved)
+  (SomeCodes 116 (Cons Int 32 (Nil Int)) (MkAsciiCode 116 Ascii116 Proved)
+  (SomeCodes 32 (Nil Int) (MkAsciiCode 32 Ascii32 Proved)
+  NoCodes))))
 
 const and_open_ascii : AllAscii and_open_text =
   SomeCodes
     40
     (Cons Int 97 (Cons Int 110 (Cons Int 100 (Cons Int 32 (Nil Int)))))
     (MkAsciiCode 40 Ascii40 Proved)
-    (SomeCodes
-      97
-      (Cons Int 110 (Cons Int 100 (Cons Int 32 (Nil Int))))
-      (MkAsciiCode 97 Ascii97 Proved)
-      (SomeCodes
-        110
-        (Cons Int 100 (Cons Int 32 (Nil Int)))
-        (MkAsciiCode 110 Ascii110 Proved)
-        (SomeCodes
-          100
-          (Cons Int 32 (Nil Int))
-          (MkAsciiCode 100 Ascii100 Proved)
-          (SomeCodes 32 (Nil Int) (MkAsciiCode 32 Ascii32 Proved) NoCodes))))
+  (SomeCodes
+    97
+    (Cons Int 110 (Cons Int 100 (Cons Int 32 (Nil Int))))
+    (MkAsciiCode 97 Ascii97 Proved)
+  (SomeCodes 110 (Cons Int 100 (Cons Int 32 (Nil Int))) (MkAsciiCode 110 Ascii110 Proved)
+  (SomeCodes 100 (Cons Int 32 (Nil Int)) (MkAsciiCode 100 Ascii100 Proved)
+  (SomeCodes 32 (Nil Int) (MkAsciiCode 32 Ascii32 Proved)
+  NoCodes))))
 
 const separator_ascii : AllAscii separator_text =
   SomeCodes 32 (Nil Int) (MkAsciiCode 32 Ascii32 Proved) NoCodes
@@ -5486,9 +5462,8 @@ fn PrintedBoolSpecAt
       (List UInt8)
       (source_suffix cur)
       (list_append UInt8 (bytes_to_list (print_bool_expr expr)) (source_suffix next)))
-    (And
-      (Equal (Syntax BoolExpr) syntax (printed_syntax cur expr))
-      (Equal ByteCursor next (printed_end cur expr)))
+  (And (Equal (Syntax BoolExpr) syntax (printed_syntax cur expr))
+  (Equal ByteCursor next (printed_end cur expr)))
 
 fn PrintedBoolSpec (cur : ByteCursor) (syntax : Syntax BoolExpr) (next : ByteCursor) : Prop =
   PrintedBoolSpecAt (erase_spans syntax) cur syntax next

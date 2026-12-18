@@ -178,10 +178,11 @@ fn visible_other_form (v : Bool) (b : UInt8) : List UInt8 =
   }
 
 fn visible_crlf_form (l : UInt8) : List UInt8 =
-  Cons
-    UInt8
-    visible_caret_mark
-    (Cons UInt8 visible_meta_mark (Cons UInt8 visible_end_mark (Cons UInt8 l (Nil UInt8))))
+  Cons UInt8 visible_caret_mark
+  (Cons UInt8 visible_meta_mark
+  (Cons UInt8 visible_end_mark
+  (Cons UInt8 l
+  (Nil UInt8))))
 
 fn visible_byte_case
       (v : Bool) (t : Bool) (e : Bool) (b : UInt8) (tab : Bool) (newline : Bool)
@@ -264,10 +265,9 @@ fn caret_is_control (b : UInt8) : Bool = leq_int (uint8_to_int b) (31 : Int)
 fn caret_is_high (b : UInt8) : Bool = leq_int (128 : Int) (uint8_to_int b)
 
 fn caret_control_form (b : UInt8) : List UInt8 =
-  Cons
-    UInt8
-    visible_caret_mark
-    (Cons UInt8 (int_to_uint8_raw (add_int (uint8_to_int b) (64 : Int))) (Nil UInt8))
+  Cons UInt8 visible_caret_mark
+  (Cons UInt8 (int_to_uint8_raw (add_int (uint8_to_int b) (64 : Int)))
+  (Nil UInt8))
 
 const caret_delete_form : List UInt8 =
   Cons UInt8 visible_caret_mark (Cons UInt8 (63 : UInt8) (Nil UInt8))
@@ -999,10 +999,9 @@ pub theorem visible_crlf
               (visible_byte m l)
               (Cons UInt8 visible_end_mark (Cons UInt8 l (Nil UInt8)))
               (λw.
-                Cons
-                  UInt8
-                  visible_caret_mark
-                  (Cons UInt8 visible_meta_mark (list_append UInt8 w tail)))
+                Cons UInt8 visible_caret_mark
+                (Cons UInt8 visible_meta_mark
+                (list_append UInt8 w tail)))
               (trans
                 (List UInt8)
                 (visible_byte m l)

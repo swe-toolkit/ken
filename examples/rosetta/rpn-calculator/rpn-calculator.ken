@@ -103,10 +103,11 @@ const exprOk : List RpnOp =
   Cons
     RpnOp
     (Push (3 : Int))
-    (Cons
-      RpnOp
-      (Push (4 : Int))
-      (Cons RpnOp Add (Cons RpnOp (Push (2 : Int)) (Cons RpnOp Mul (Nil RpnOp)))))
+    (Cons RpnOp (Push (4 : Int))
+    (Cons RpnOp Add
+    (Cons RpnOp (Push (2 : Int))
+    (Cons RpnOp Mul
+    (Nil RpnOp)))))
 
 -- "3 +" = stack-underflow (only one operand for a binary op) -- the
 -- discriminating failure case (Option-composition must actually reject

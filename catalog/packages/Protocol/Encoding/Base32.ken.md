@@ -542,19 +542,15 @@ fn cells
       (t8 : Octet)
       (rest : List Octet)
     : List Octet =
-  Cons
-    Octet
-    (t1)
-    (Cons
-      Octet
-      (t2)
-      (Cons
-        Octet
-        (t3)
-        (Cons
-          Octet
-          (t4)
-          (Cons Octet (t5) (Cons Octet (t6) (Cons Octet (t7) (Cons Octet (t8) (rest))))))))
+  Cons Octet (t1)
+  (Cons Octet (t2)
+  (Cons Octet (t3)
+  (Cons Octet (t4)
+  (Cons Octet (t5)
+  (Cons Octet (t6)
+  (Cons Octet (t7)
+  (Cons Octet (t8)
+  (rest))))))))
 
 fn decode_group
       (c1 : Symbol)
@@ -692,16 +688,12 @@ fn full_group
     Some ys ↦
       Some
         (List Octet)
-        (Cons
-          Octet
-          (join_1 q1 q2)
-          (Cons
-            Octet
-            (join_2 q2 q3 q4)
-            (Cons
-              Octet
-              (join_3 q4 q5)
-              (Cons Octet (join_4 q5 q6 q7) (Cons Octet (join_5 q7 q8) (ys))))))
+        (Cons Octet (join_1 q1 q2)
+        (Cons Octet (join_2 q2 q3 q4)
+        (Cons Octet (join_3 q4 q5)
+        (Cons Octet (join_4 q5 q6 q7)
+        (Cons Octet (join_5 q7 q8)
+        (ys))))))
   }
 
 fn one_octet_tail (clear : Bool) (q1 : Quintet) (q2 : Quintet) : Option (List Octet) =
@@ -727,10 +719,10 @@ fn three_octet_tail
     True ↦
       Some
         (List Octet)
-        (Cons
-          Octet
-          (join_1 q1 q2)
-          (Cons Octet (join_2 q2 q3 q4) (Cons Octet (join_3 q4 q5) (Nil Octet))))
+        (Cons Octet (join_1 q1 q2)
+        (Cons Octet (join_2 q2 q3 q4)
+        (Cons Octet (join_3 q4 q5)
+        (Nil Octet))))
   }
 
 fn four_octet_tail
@@ -748,13 +740,11 @@ fn four_octet_tail
     True ↦
       Some
         (List Octet)
-        (Cons
-          Octet
-          (join_1 q1 q2)
-          (Cons
-            Octet
-            (join_2 q2 q3 q4)
-            (Cons Octet (join_3 q4 q5) (Cons Octet (join_4 q5 q6 q7) (Nil Octet)))))
+        (Cons Octet (join_1 q1 q2)
+        (Cons Octet (join_2 q2 q3 q4)
+        (Cons Octet (join_3 q4 q5)
+        (Cons Octet (join_4 q5 q6 q7)
+        (Nil Octet)))))
   }
 ```
 
@@ -1876,10 +1866,10 @@ theorem three_octet_respelled
       → Equal
         (List Octet)
         (base32_encode
-          (Cons
-            Octet
-            (join_1 q1 q2)
-            (Cons Octet (join_2 q2 q3 q4) (Cons Octet (join_3 q4 q5) (Nil Octet)))))
+          (Cons Octet (join_1 q1 q2)
+          (Cons Octet (join_2 q2 q3 q4)
+          (Cons Octet (join_3 q4 q5)
+          (Nil Octet)))))
         (cells
           (alphabet q1)
           (alphabet q2)
@@ -1922,13 +1912,11 @@ theorem four_octet_respelled
       → Equal
         (List Octet)
         (base32_encode
-          (Cons
-            Octet
-            (join_1 q1 q2)
-            (Cons
-              Octet
-              (join_2 q2 q3 q4)
-              (Cons Octet (join_3 q4 q5) (Cons Octet (join_4 q5 q6 q7) (Nil Octet))))))
+          (Cons Octet (join_1 q1 q2)
+          (Cons Octet (join_2 q2 q3 q4)
+          (Cons Octet (join_3 q4 q5)
+          (Cons Octet (join_4 q5 q6 q7)
+          (Nil Octet))))))
         (cells
           (alphabet q1)
           (alphabet q2)
@@ -1986,16 +1974,12 @@ theorem full_group_respelled
     : Equal
         (List Octet)
         (base32_encode
-          (Cons
-            Octet
-            (join_1 q1 q2)
-            (Cons
-              Octet
-              (join_2 q2 q3 q4)
-              (Cons
-                Octet
-                (join_3 q4 q5)
-                (Cons Octet (join_4 q5 q6 q7) (Cons Octet (join_5 q7 q8) (ys)))))))
+          (Cons Octet (join_1 q1 q2)
+          (Cons Octet (join_2 q2 q3 q4)
+          (Cons Octet (join_3 q4 q5)
+          (Cons Octet (join_4 q5 q6 q7)
+          (Cons Octet (join_5 q7 q8)
+          (ys)))))))
         (cells
           (alphabet q1)
           (alphabet q2)
@@ -2143,10 +2127,10 @@ theorem three_octet_case
     True ↦
       λok accepted.
         respell_bridge
-          (Cons
-            Octet
-            (join_1 q1 q2)
-            (Cons Octet (join_2 q2 q3 q4) (Cons Octet (join_3 q4 q5) (Nil Octet))))
+          (Cons Octet (join_1 q1 q2)
+          (Cons Octet (join_2 q2 q3 q4)
+          (Cons Octet (join_3 q4 q5)
+          (Nil Octet))))
           xs
           (cells
             (alphabet q1)
@@ -2195,13 +2179,11 @@ theorem four_octet_case
     True ↦
       λok accepted.
         respell_bridge
-          (Cons
-            Octet
-            (join_1 q1 q2)
-            (Cons
-              Octet
-              (join_2 q2 q3 q4)
-              (Cons Octet (join_3 q4 q5) (Cons Octet (join_4 q5 q6 q7) (Nil Octet)))))
+          (Cons Octet (join_1 q1 q2)
+          (Cons Octet (join_2 q2 q3 q4)
+          (Cons Octet (join_3 q4 q5)
+          (Cons Octet (join_4 q5 q6 q7)
+          (Nil Octet)))))
           xs
           (cells
             (alphabet q1)
@@ -2284,19 +2266,12 @@ theorem group_dispatch
                                     Some ys ↦
                                       λlater_law xs accepted.
                                         respell_bridge
-                                          (Cons
-                                            Octet
-                                            (join_1 q1 q2)
-                                            (Cons
-                                              Octet
-                                              (join_2 q2 q3 q4)
-                                              (Cons
-                                                Octet
-                                                (join_3 q4 q5)
-                                                (Cons
-                                                  Octet
-                                                  (join_4 q5 q6 q7)
-                                                  (Cons Octet (join_5 q7 q8) (ys))))))
+                                          (Cons Octet (join_1 q1 q2)
+                                          (Cons Octet (join_2 q2 q3 q4)
+                                          (Cons Octet (join_3 q4 q5)
+                                          (Cons Octet (join_4 q5 q6 q7)
+                                          (Cons Octet (join_5 q7 q8)
+                                          (ys))))))
                                           xs
                                           (cells
                                             (alphabet q1)
@@ -2312,19 +2287,12 @@ theorem group_dispatch
                                           (trans
                                             (List Octet)
                                             (base32_encode
-                                              (Cons
-                                                Octet
-                                                (join_1 q1 q2)
-                                                (Cons
-                                                  Octet
-                                                  (join_2 q2 q3 q4)
-                                                  (Cons
-                                                    Octet
-                                                    (join_3 q4 q5)
-                                                    (Cons
-                                                      Octet
-                                                      (join_4 q5 q6 q7)
-                                                      (Cons Octet (join_5 q7 q8) (ys)))))))
+                                              (Cons Octet (join_1 q1 q2)
+                                              (Cons Octet (join_2 q2 q3 q4)
+                                              (Cons Octet (join_3 q4 q5)
+                                              (Cons Octet (join_4 q5 q6 q7)
+                                              (Cons Octet (join_5 q7 q8)
+                                              (ys)))))))
                                             (cells
                                               (alphabet q1)
                                               (alphabet q2)

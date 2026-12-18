@@ -3669,9 +3669,9 @@ theorem taylor_add_identity
         (add (add a (mul t (add da (mul t ra)))) (add b (mul t (add db (mul t rb)))))
         (add (add a b) (mul t (add (add da db) (mul t (add ra rb))))) =
   poly_eq_sound
-    (EAdd
-      (EAdd (EVar Zero) (EMul ring_t (EAdd ring_da (EMul ring_t ring_ra))))
-      (EAdd (EVar (Suc Zero)) (EMul ring_t (EAdd ring_db (EMul ring_t ring_rb)))))
+    (EAdd (EAdd (EVar Zero) (EMul ring_t (EAdd ring_da (EMul ring_t ring_ra))))
+    (EAdd (EVar (Suc Zero))
+    (EMul ring_t (EAdd ring_db (EMul ring_t ring_rb)))))
     (EAdd
       (EAdd (EVar Zero) (EVar (Suc Zero)))
       (EMul ring_t (EAdd (EAdd ring_da ring_db) (EMul ring_t (EAdd ring_ra ring_rb)))))
@@ -3837,9 +3837,9 @@ theorem power_rule_identity
         (EVar (Suc (Suc (Suc Zero)))))
       (EMul (EMul (EVar (Suc Zero)) (EVar (Suc (Suc (Suc Zero))))) (EVar (Suc (Suc Zero)))))
     (EMul
-      (EMul
-        (EAdd (EVar Zero) (EConst (Suc Zero)))
-        (EMul (EVar (Suc Zero)) (EVar (Suc (Suc (Suc Zero))))))
+      (EMul (EAdd (EVar Zero) (EConst (Suc Zero)))
+      (EMul (EVar (Suc Zero))
+      (EVar (Suc (Suc (Suc Zero))))))
       (EVar (Suc (Suc Zero))))
     Proved
     (ring_env c p d x Zero Zero Zero)

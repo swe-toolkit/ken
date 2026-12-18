@@ -24,19 +24,19 @@ const zero_octet : Octet = MkOctet False False False False True True False False
 const one_octet : Octet = MkOctet True False False False True True False False
 
 const ten_thousand_octets : List Octet =
-  Cons
-    Octet
-    one_octet
-    (Cons
-      Octet
-      zero_octet
-      (Cons Octet zero_octet (Cons Octet zero_octet (Cons Octet zero_octet (Nil Octet)))))
+  Cons Octet one_octet
+  (Cons Octet zero_octet
+  (Cons Octet zero_octet
+  (Cons Octet zero_octet
+  (Cons Octet zero_octet
+  (Nil Octet)))))
 
 const one_thousand_octets : List Octet =
-  Cons
-    Octet
-    one_octet
-    (Cons Octet zero_octet (Cons Octet zero_octet (Cons Octet zero_octet (Nil Octet))))
+  Cons Octet one_octet
+  (Cons Octet zero_octet
+  (Cons Octet zero_octet
+  (Cons Octet zero_octet
+  (Nil Octet))))
 
 const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
 

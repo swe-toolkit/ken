@@ -194,15 +194,11 @@ fn drop_prefix (count : Nat) (bytes : Packet) : Packet =
 
 fn loopback (octet : UInt8) (port : UInt16) : SocketAddress =
   socket_ipv4
-    (VCons
-      UInt8
-      (Suc (Suc (Suc Zero)))
-      (127 : UInt8)
-      (VCons
-        UInt8
-        (Suc (Suc Zero))
-        (0 : UInt8)
-        (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero octet (VNil UInt8)))))
+    (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
+    (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
+    (VCons UInt8 (Suc Zero) (0 : UInt8)
+    (VCons UInt8 Zero octet
+    (VNil UInt8)))))
     port
 
 fn tag_is (tag : UInt16) (number : Int) : Bool = eq_int (uint16_to_int tag) number
@@ -1019,32 +1015,20 @@ fn id_text (id : RequestId) : String = list_char_to_string (hex_bytes id)
 
 fn send_line (number : Nat) (state : ClientState) (id : RequestId) : String =
   join_words
-    (Cons
-      String
-      "send"
-      (Cons
-        String
-        (decimal_text (nat_int number))
-        (Cons
-          String
-          (decimal_text (nat_int (client_attempts state)))
-          (Cons String (id_text id) (Nil String)))))
+    (Cons String "send"
+    (Cons String (decimal_text (nat_int number))
+    (Cons String (decimal_text (nat_int (client_attempts state)))
+    (Cons String (id_text id)
+    (Nil String)))))
 
 fn accept_line (number : Nat) (route : String) (ordinal : Nat) (id : RequestId) : String =
   join_words
-    (Cons
-      String
-      "accept"
-      (Cons
-        String
-        (decimal_text (nat_int number))
-        (Cons
-          String
-          route
-          (Cons
-            String
-            (decimal_text (nat_int ordinal))
-            (Cons String (id_text id) (Nil String))))))
+    (Cons String "accept"
+    (Cons String (decimal_text (nat_int number))
+    (Cons String route
+    (Cons String (decimal_text (nat_int ordinal))
+    (Cons String (id_text id)
+    (Nil String))))))
 
 proc report_accept
       (r : Type)
@@ -1873,10 +1857,12 @@ fn parse_drop_policy (word : Packet) : Option ProbePolicy =
   match word {
     Cons d (Cons r (Cons o (Cons p (Cons separator (Cons first rest))))) ↦
       let prefix =
-        Cons
-          UInt8
-          d
-          (Cons UInt8 r (Cons UInt8 o (Cons UInt8 p (Cons UInt8 separator (Nil UInt8)))))
+        Cons UInt8 d
+        (Cons UInt8 r
+        (Cons UInt8 o
+        (Cons UInt8 p
+        (Cons UInt8 separator
+        (Nil UInt8)))))
       in
         match bytes_deceq_eq (list_to_bytes prefix) (bytes_encode "drop ") {
           False ↦ None ProbePolicy;

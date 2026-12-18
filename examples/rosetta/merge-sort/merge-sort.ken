@@ -99,10 +99,13 @@ fn mergeSort (a : Type) (leqf : a → a → Bool) (xs : List a) : List a =
 -- cost.
 -- "dcbafe"
 const scrambled : List Char =
-  Cons
-    Char
-    100
-    (Cons Char 99 (Cons Char 98 (Cons Char 97 (Cons Char 102 (Cons Char 101 (Nil Char))))))
+  Cons Char 100
+  (Cons Char 99
+  (Cons Char 98
+  (Cons Char 97
+  (Cons Char 102
+  (Cons Char 101
+  (Nil Char))))))
 
 const sortedResult : String = list_char_to_string (mergeSort Char leqChar scrambled)
 

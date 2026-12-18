@@ -139,12 +139,12 @@ pub proof soundness for argument_slice_location
           (And (Equal Nat start start) (Equal Nat end end))
           Refl
           (and_intro (Equal Nat start start) (Equal Nat end end) Refl Refl))
-        (J
-          (λright _. Equal Bool right (leq_nat end (bytes_nat_length argument)))
-          Refl
-          hbounded))
-      (J (λright _. Equal Bool right (leq_nat start end)) Refl hordered))
-    (J (λright _. Equal (Option Bytes) right (argument_at index arguments)) Refl hargument)
+      (J (λright _. Equal Bool right (leq_nat end (bytes_nat_length argument))) Refl
+      hbounded))
+    (J (λright _. Equal Bool right (leq_nat start end)) Refl
+    hordered))
+  (J (λright _. Equal (Option Bytes) right (argument_at index arguments)) Refl
+  hargument)
 
 theorem successful_argument_from_lookup
       (index : Nat)
@@ -346,49 +346,49 @@ theorem argument_slice_location_complete_at
                     (And (Equal Nat start start) (Equal Nat end end))
                     Refl
                     (and_intro (Equal Nat start start) (Equal Nat end end) Refl Refl))
+                (J
+                  (λbounded _.
+                    Equal
+                      (Option ArgLocation)
+                      (match bounded {
+                        False ↦ None ArgLocation;
+                        True ↦ Some ArgLocation (MkArgLocation index start end)
+                      })
+                      (Some ArgLocation loc))
                   (J
-                    (λbounded _.
+                    (λordered _.
                       Equal
                         (Option ArgLocation)
-                        (match bounded {
+                        (match ordered {
                           False ↦ None ArgLocation;
-                          True ↦ Some ArgLocation (MkArgLocation index start end)
+                          True ↦
+                            match leq_nat end (bytes_nat_length argument) {
+                              False ↦ None ArgLocation;
+                              True ↦ Some ArgLocation (MkArgLocation index start end)
+                            }
                         })
                         (Some ArgLocation loc))
                     (J
-                      (λordered _.
+                      (λlookup _.
                         Equal
                           (Option ArgLocation)
-                          (match ordered {
-                            False ↦ None ArgLocation;
-                            True ↦
-                              match leq_nat end (bytes_nat_length argument) {
+                          (match lookup {
+                            None ↦ None ArgLocation;
+                            Some found ↦
+                              match leq_nat start end {
                                 False ↦ None ArgLocation;
-                                True ↦ Some ArgLocation (MkArgLocation index start end)
+                                True ↦
+                                  match leq_nat end (bytes_nat_length found) {
+                                    False ↦ None ArgLocation;
+                                    True ↦ Some ArgLocation (MkArgLocation index start end)
+                                  }
                               }
                           })
                           (Some ArgLocation loc))
-                      (J
-                        (λlookup _.
-                          Equal
-                            (Option ArgLocation)
-                            (match lookup {
-                              None ↦ None ArgLocation;
-                              Some found ↦
-                                match leq_nat start end {
-                                  False ↦ None ArgLocation;
-                                  True ↦
-                                    match leq_nat end (bytes_nat_length found) {
-                                      False ↦ None ArgLocation;
-                                      True ↦ Some ArgLocation (MkArgLocation index start end)
-                                    }
-                                }
-                            })
-                            (Some ArgLocation loc))
-                        h
-                        hargument)
-                      hordered)
-                    hbounded))
+                      h
+                      hargument)
+                    hordered)
+                hbounded))
       }
   }
 
@@ -479,7 +479,8 @@ pub proof refuses_missing_argument for argument_slice_location
         })
         (None ArgLocation))
     Proved
-    (J (λright _. Equal (Option Bytes) right (argument_at index arguments)) Refl hmissing)
+  (J (λright _. Equal (Option Bytes) right (argument_at index arguments)) Refl
+  hmissing)
 
 pub proof refuses_unordered_endpoints for argument_slice_location
       (index : Nat)
@@ -525,8 +526,10 @@ pub proof refuses_unordered_endpoints for argument_slice_location
           })
           (None ArgLocation))
       Proved
-      (J (λright _. Equal Bool right (leq_nat start end)) Refl hunordered))
-    (J (λright _. Equal (Option Bytes) right (argument_at index arguments)) Refl hargument)
+    (J (λright _. Equal Bool right (leq_nat start end)) Refl
+    hunordered))
+  (J (λright _. Equal (Option Bytes) right (argument_at index arguments)) Refl
+  hargument)
 
 pub proof refuses_out_of_bounds for argument_slice_location
       (index : Nat)
@@ -581,12 +584,12 @@ pub proof refuses_out_of_bounds for argument_slice_location
             })
             (None ArgLocation))
         Proved
-        (J
-          (λright _. Equal Bool right (leq_nat end (bytes_nat_length argument)))
-          Refl
-          hout_of_bounds))
-      (J (λright _. Equal Bool right (leq_nat start end)) Refl hordered))
-    (J (λright _. Equal (Option Bytes) right (argument_at index arguments)) Refl hargument)
+      (J (λright _. Equal Bool right (leq_nat end (bytes_nat_length argument))) Refl
+      hout_of_bounds))
+    (J (λright _. Equal Bool right (leq_nat start end)) Refl
+    hordered))
+  (J (λright _. Equal (Option Bytes) right (argument_at index arguments)) Refl
+  hargument)
 ```
 
 ## 3. Design notes

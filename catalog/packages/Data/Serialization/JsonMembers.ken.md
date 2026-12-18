@@ -1372,29 +1372,20 @@ theorem witness_accepts
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_a
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons Octet digit_one (Cons Octet brace_close (Nil Octet)))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet brace_close
+          (Nil Octet)))))))))
         (Ok
           BodyRefusal
           (List Decoded)
-          (Cons
-            Decoded
-            (Present (TextNumber (Cons Octet digit_one (Nil Octet))))
-            (Cons Decoded Absent (Nil Decoded)))) =
+          (Cons Decoded (Present (TextNumber (Cons Octet digit_one (Nil Octet))))
+          (Cons Decoded Absent
+          (Nil Decoded)))) =
   Refl
 
 -- {"b":1,"a":1}
@@ -1402,53 +1393,26 @@ theorem witness_accepts_optional
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_b
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      digit_one
-                      (Cons
-                        Octet
-                        comma
-                        (Cons
-                          Octet
-                          quote
-                          (Cons
-                            Octet
-                            letter_a
-                            (Cons
-                              Octet
-                              quote
-                              (Cons
-                                Octet
-                                colon
-                                (Cons
-                                  Octet
-                                  digit_one
-                                  (Cons Octet brace_close (Nil Octet)))))))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_b
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet comma
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet brace_close
+          (Nil Octet)))))))))))))))
         (Ok
           BodyRefusal
           (List Decoded)
-          (Cons
-            Decoded
-            (Present (TextNumber (Cons Octet digit_one (Nil Octet))))
-            (Cons
-              Decoded
-              (Present (TextNumber (Cons Octet digit_one (Nil Octet))))
-              (Nil Decoded)))) =
+          (Cons Decoded (Present (TextNumber (Cons Octet digit_one (Nil Octet))))
+          (Cons Decoded (Present (TextNumber (Cons Octet digit_one (Nil Octet))))
+          (Nil Decoded)))) =
   Refl
 
 -- {"b":1}
@@ -1456,22 +1420,14 @@ theorem witness_refuses_missing
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_b
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons Octet digit_one (Cons Octet brace_close (Nil Octet)))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_b
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet brace_close
+          (Nil Octet)))))))))
         (Err BodyRefusal (List Decoded) (MemberMissing name_a)) =
   Refl
 
@@ -1480,43 +1436,20 @@ theorem witness_refuses_duplicate
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_a
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      digit_one
-                      (Cons
-                        Octet
-                        comma
-                        (Cons
-                          Octet
-                          quote
-                          (Cons
-                            Octet
-                            letter_a
-                            (Cons
-                              Octet
-                              quote
-                              (Cons
-                                Octet
-                                colon
-                                (Cons
-                                  Octet
-                                  digit_one
-                                  (Cons Octet brace_close (Nil Octet)))))))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet comma
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet brace_close
+          (Nil Octet)))))))))))))))
         (Err BodyRefusal (List Decoded) (MemberDuplicate name_a)) =
   Refl
 
@@ -1525,43 +1458,20 @@ theorem witness_refuses_undeclared
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_a
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      digit_one
-                      (Cons
-                        Octet
-                        comma
-                        (Cons
-                          Octet
-                          quote
-                          (Cons
-                            Octet
-                            letter_x
-                            (Cons
-                              Octet
-                              quote
-                              (Cons
-                                Octet
-                                colon
-                                (Cons
-                                  Octet
-                                  digit_one
-                                  (Cons Octet brace_close (Nil Octet)))))))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet comma
+          (Cons Octet quote
+          (Cons Octet letter_x
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet brace_close
+          (Nil Octet)))))))))))))))
         (Err BodyRefusal (List Decoded) (MemberUndeclared (Cons Octet letter_x (Nil Octet)))) =
   Refl
 
@@ -1570,25 +1480,15 @@ theorem witness_refuses_wrong_shape
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_a
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      minus
-                      (Cons Octet digit_one (Cons Octet brace_close (Nil Octet))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet minus
+          (Cons Octet digit_one
+          (Cons Octet brace_close
+          (Nil Octet))))))))))
         (Err BodyRefusal (List Decoded) (MemberWrongShape name_a)) =
   Refl
 
@@ -1597,25 +1497,15 @@ theorem witness_refuses_trailing
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_a
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      digit_one
-                      (Cons Octet brace_close (Cons Octet letter_x (Nil Octet))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet brace_close
+          (Cons Octet letter_x
+          (Nil Octet))))))))))
         (Err BodyRefusal (List Decoded) BodyTrailing) =
   Proved
 
@@ -1631,13 +1521,12 @@ theorem witness_refuses_malformed
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons Octet letter_a (Cons Octet quote (Cons Octet colon (Nil Octet)))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Nil Octet)))))))
         (Err BodyRefusal (List Decoded) (BodyMalformed TextIncomplete)) =
   Proved
 
@@ -1646,13 +1535,12 @@ theorem witness_unexpected_octet
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              letter_k
-              (Cons Octet colon (Cons Octet digit_one (Cons Octet brace_close (Nil Octet)))))))
+          (Cons Octet brace_open
+          (Cons Octet letter_k
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet brace_close
+          (Nil Octet)))))))
         (Err BodyRefusal (List Decoded) (BodyMalformed (TextUnexpected letter_k))) =
   Refl
 
@@ -1661,71 +1549,33 @@ theorem witness_declaration_order
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_b
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      letter_n
-                      (Cons
-                        Octet
-                        letter_u
-                        (Cons
-                          Octet
-                          letter_l
-                          (Cons
-                            Octet
-                            letter_l
-                            (Cons
-                              Octet
-                              comma
-                              (Cons
-                                Octet
-                                quote
-                                (Cons
-                                  Octet
-                                  letter_a
-                                  (Cons
-                                    Octet
-                                    quote
-                                    (Cons
-                                      Octet
-                                      colon
-                                      (Cons
-                                        Octet
-                                        digit_zero
-                                        (Cons
-                                          Octet
-                                          brace_close
-                                          (Cons
-                                            Octet
-                                            space_octet
-                                            (Cons
-                                              Octet
-                                              tab
-                                              (Cons
-                                                Octet
-                                                lf
-                                                (Cons Octet cr (Nil Octet))))))))))))))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_b
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet letter_n
+          (Cons Octet letter_u
+          (Cons Octet letter_l
+          (Cons Octet letter_l
+          (Cons Octet comma
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_zero
+          (Cons Octet brace_close
+          (Cons Octet space_octet
+          (Cons Octet tab
+          (Cons Octet lf
+          (Cons Octet cr
+          (Nil Octet))))))))))))))))))))))
         (Ok
           BodyRefusal
           (List Decoded)
-          (Cons
-            Decoded
-            (Present (TextNumber (Cons Octet digit_zero (Nil Octet))))
-            (Cons Decoded (Present TextNull) (Nil Decoded)))) =
+          (Cons Decoded (Present (TextNumber (Cons Octet digit_zero (Nil Octet))))
+          (Cons Decoded (Present TextNull)
+          (Nil Decoded)))) =
   Refl
 
 -- {"a":1} followed by a vertical tab (0x0B)
@@ -1733,25 +1583,15 @@ theorem witness_vertical_tab_trails
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_a
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      digit_one
-                      (Cons Octet brace_close (Cons Octet vertical_tab (Nil Octet))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet brace_close
+          (Cons Octet vertical_tab
+          (Nil Octet))))))))))
         (Err BodyRefusal (List Decoded) BodyTrailing) =
   Proved
 
@@ -1769,64 +1609,26 @@ theorem witness_decoded_names_compare
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_a
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      digit_one
-                      (Cons
-                        Octet
-                        comma
-                        (Cons
-                          Octet
-                          quote
-                          (Cons
-                            Octet
-                            backslash
-                            (Cons
-                              Octet
-                              letter_u
-                              (Cons
-                                Octet
-                                digit_zero
-                                (Cons
-                                  Octet
-                                  digit_zero
-                                  (Cons
-                                    Octet
-                                    digit_six
-                                    (Cons
-                                      Octet
-                                      digit_one
-                                      (Cons
-                                        Octet
-                                        quote
-                                        (Cons
-                                          Octet
-                                          colon
-                                          (Cons
-                                            Octet
-                                            minus
-                                            (Cons
-                                              Octet
-                                              digit_one
-                                              (Cons
-                                                Octet
-                                                brace_close
-                                                (Nil Octet)))))))))))))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet comma
+          (Cons Octet quote
+          (Cons Octet backslash
+          (Cons Octet letter_u
+          (Cons Octet digit_zero
+          (Cons Octet digit_zero
+          (Cons Octet digit_six
+          (Cons Octet digit_one
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet minus
+          (Cons Octet digit_one
+          (Cons Octet brace_close
+          (Nil Octet)))))))))))))))))))))
         (Err BodyRefusal (List Decoded) (MemberDuplicate name_a)) =
   Refl
 
@@ -1835,64 +1637,26 @@ theorem witness_first_undeclared
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_y
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      digit_zero
-                      (Cons
-                        Octet
-                        comma
-                        (Cons
-                          Octet
-                          quote
-                          (Cons
-                            Octet
-                            letter_x
-                            (Cons
-                              Octet
-                              quote
-                              (Cons
-                                Octet
-                                colon
-                                (Cons
-                                  Octet
-                                  digit_one
-                                  (Cons
-                                    Octet
-                                    comma
-                                    (Cons
-                                      Octet
-                                      quote
-                                      (Cons
-                                        Octet
-                                        letter_y
-                                        (Cons
-                                          Octet
-                                          quote
-                                          (Cons
-                                            Octet
-                                            colon
-                                            (Cons
-                                              Octet
-                                              digit_two
-                                              (Cons
-                                                Octet
-                                                brace_close
-                                                (Nil Octet)))))))))))))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_y
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_zero
+          (Cons Octet comma
+          (Cons Octet quote
+          (Cons Octet letter_x
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet comma
+          (Cons Octet quote
+          (Cons Octet letter_y
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_two
+          (Cons Octet brace_close
+          (Nil Octet)))))))))))))))))))))
         (Err BodyRefusal (List Decoded) (MemberUndeclared (Cons Octet letter_y (Nil Octet)))) =
   Refl
 
@@ -1901,43 +1665,20 @@ theorem witness_declaration_order_refusal
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_b
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      digit_one
-                      (Cons
-                        Octet
-                        comma
-                        (Cons
-                          Octet
-                          quote
-                          (Cons
-                            Octet
-                            letter_b
-                            (Cons
-                              Octet
-                              quote
-                              (Cons
-                                Octet
-                                colon
-                                (Cons
-                                  Octet
-                                  digit_two
-                                  (Cons Octet brace_close (Nil Octet)))))))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_b
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet comma
+          (Cons Octet quote
+          (Cons Octet letter_b
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_two
+          (Cons Octet brace_close
+          (Nil Octet)))))))))))))))
         (Err BodyRefusal (List Decoded) (MemberMissing name_a)) =
   Refl
 
@@ -1946,25 +1687,15 @@ theorem witness_natural_refuses_negative_zero
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_a
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      minus
-                      (Cons Octet digit_zero (Cons Octet brace_close (Nil Octet))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet minus
+          (Cons Octet digit_zero
+          (Cons Octet brace_close
+          (Nil Octet))))))))))
         (Err BodyRefusal (List Decoded) (MemberWrongShape name_a)) =
   Refl
 
@@ -1973,28 +1704,16 @@ theorem witness_natural_refuses_fraction
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_a
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      digit_one
-                      (Cons
-                        Octet
-                        dot
-                        (Cons Octet digit_zero (Cons Octet brace_close (Nil Octet)))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet dot
+          (Cons Octet digit_zero
+          (Cons Octet brace_close
+          (Nil Octet)))))))))))
         (Err BodyRefusal (List Decoded) (MemberWrongShape name_a)) =
   Refl
 
@@ -2003,28 +1722,16 @@ theorem witness_natural_refuses_exponent
     : Equal Decoding
         (decode_body
           witness_specs
-          (Cons
-            Octet
-            brace_open
-            (Cons
-              Octet
-              quote
-              (Cons
-                Octet
-                letter_a
-                (Cons
-                  Octet
-                  quote
-                  (Cons
-                    Octet
-                    colon
-                    (Cons
-                      Octet
-                      digit_one
-                      (Cons
-                        Octet
-                        letter_e
-                        (Cons Octet digit_zero (Cons Octet brace_close (Nil Octet)))))))))))
+          (Cons Octet brace_open
+          (Cons Octet quote
+          (Cons Octet letter_a
+          (Cons Octet quote
+          (Cons Octet colon
+          (Cons Octet digit_one
+          (Cons Octet letter_e
+          (Cons Octet digit_zero
+          (Cons Octet brace_close
+          (Nil Octet)))))))))))
         (Err BodyRefusal (List Decoded) (MemberWrongShape name_a)) =
   Refl
 ```
@@ -3020,29 +2727,18 @@ theorem encode_witness
         (List Octet)
         (encode_body
           witness_specs
-          (Cons
-            Decoded
-            (Present (natural_value (Suc (Suc nat_ten))))
-            (Cons Decoded Absent (Nil Decoded))))
-        (Cons
-          Octet
-          brace_open
-          (Cons
-            Octet
-            quote
-            (Cons
-              Octet
-              letter_a
-              (Cons
-                Octet
-                quote
-                (Cons
-                  Octet
-                  colon
-                  (Cons
-                    Octet
-                    digit_one
-                    (Cons Octet digit_two (Cons Octet brace_close (Nil Octet))))))))) =
+          (Cons Decoded (Present (natural_value (Suc (Suc nat_ten))))
+          (Cons Decoded Absent
+          (Nil Decoded))))
+        (Cons Octet brace_open
+        (Cons Octet quote
+        (Cons Octet letter_a
+        (Cons Octet quote
+        (Cons Octet colon
+        (Cons Octet digit_one
+        (Cons Octet digit_two
+        (Cons Octet brace_close
+        (Nil Octet))))))))) =
   Refl
 ```
 
@@ -3074,10 +2770,9 @@ data Answer = Accepted JsonText JsonText | Defaulted JsonText | Refused
 
 fn decide (count : List Octet) (note : List Octet) (body : List Octet) : Answer =
   match decode_body
-    (Cons
-      MemberSpec
-      (MkMemberSpec count MemberRequired ShapeNatural)
-      (Cons MemberSpec (MkMemberSpec note MemberOptional ShapeAny) (Nil MemberSpec)))
+    (Cons MemberSpec (MkMemberSpec count MemberRequired ShapeNatural)
+    (Cons MemberSpec (MkMemberSpec note MemberOptional ShapeAny)
+    (Nil MemberSpec)))
     body {
     Ok ds ↦
       match ds {
@@ -3141,10 +2836,9 @@ fn reply
       (value : Option JsonText)
     : List Octet =
   encode_body
-    (Cons
-      MemberSpec
-      (MkMemberSpec version_name MemberOptional ShapeNatural)
-      (Cons MemberSpec (MkMemberSpec value_name MemberOptional ShapeAny) (Nil MemberSpec)))
+    (Cons MemberSpec (MkMemberSpec version_name MemberOptional ShapeNatural)
+    (Cons MemberSpec (MkMemberSpec value_name MemberOptional ShapeAny)
+    (Nil MemberSpec)))
     (Cons Decoded (Present (natural_value version)) (Cons Decoded (slot value) (Nil Decoded)))
 ```
 

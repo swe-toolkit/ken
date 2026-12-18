@@ -53,12 +53,8 @@ pub fn socket_ipv4
 pub fn socket_ipv6
       (octets : Vec
         UInt8
-        (Suc
-          (Suc
-            (Suc
-              (Suc
-                (Suc
-                  (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))))))))))
+        (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
+        Zero)))))))))))))))))
       (port : UInt16)
     : SocketAddress =
   match octets {
