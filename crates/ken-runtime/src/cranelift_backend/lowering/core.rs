@@ -16849,9 +16849,11 @@ impl<'a> Lowering<'a> {
             {
                 Ok(Some(self.static_transition_plan.child_static_origin(argument.static_origin, 0)?))
             }
-            RuntimeExpr::Closure { body, .. } => Ok(Some(
-                self.child_occurrence(argument.parent(), 0, body)?
-                    .static_origin,
+            RuntimeExpr::Closure { .. } => Ok(Some(
+                // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
+                // closure body is its own declared unit, named by origin only and never
+                // derived as an occurrence of this body.
+                self.static_transition_plan.child_static_origin(argument.static_origin, 0)?,
             )),
             RuntimeExpr::Value(_)
             | RuntimeExpr::Var(_)
@@ -19252,9 +19254,13 @@ impl<'a> Lowering<'a> {
             RuntimeExpr::Closure {
                 captures,
                 params,
-                body,
+                body: _,
             } => {
-                let body = self.child_occurrence(parent, 0, body)?;
+                // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
+                // closure body is its own declared unit, named by origin only and never
+                // derived as an occurrence of this body.
+                let body_origin =
+                    self.static_transition_plan.child_static_origin(parent.static_origin, 0)?;
                 let lowered_captures = captures
                     .iter()
                     .map(|symbol| {
@@ -19272,7 +19278,7 @@ impl<'a> Lowering<'a> {
                     captures: lowered_captures,
                     words,
                     params: params.clone(),
-                    body: body.static_origin,
+                    body: body_origin,
                     boundary_environment: None,
                     // Seed captures are ground values, never a static run.
                     worker: None,
@@ -19527,7 +19533,7 @@ impl<'a> Lowering<'a> {
             if let RuntimeExpr::Closure {
                 captures,
                 params,
-                body,
+                body: _,
             } = callee.expr
             {
                 if params.len() != args.len() {
@@ -19584,9 +19590,12 @@ impl<'a> Lowering<'a> {
                 // closure's child `0`. A `Closure`'s captures are
                 // symbols rather than expressions, so unlike the
                 // lexical form they occupy no child slots at all.
+                // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
+                // closure body is its own declared unit, named by origin only and never
+                // derived as an occurrence of this body.
                 let body = self
-                    .child_occurrence(callee.parent(), 0, body)?
-                    .static_origin;
+                    .static_transition_plan
+                    .child_static_origin(callee.static_origin, 0)?;
                 // Counted at the HANDOFF point, AFTER arity and every
                 // capture have resolved: an arity or capture refusal
                 // leaves this at zero, so the count means "this arm
@@ -20245,9 +20254,14 @@ impl<'a> Lowering<'a> {
             RuntimeExpr::Closure {
                 captures,
                 params,
-                body,
+                body: _,
             } => {
-                let body = self.child_occurrence(declaration_root.parent(), 0, body)?;
+                // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
+                // closure body is its own declared unit, named by origin only and never
+                // derived as an occurrence of this body.
+                let body_origin = self
+                    .static_transition_plan
+                    .child_static_origin(declaration_origin, 0)?;
                 let captures = captures
                     .iter()
                     .map(|capture| {
@@ -20258,7 +20272,7 @@ impl<'a> Lowering<'a> {
                             .map(LoweringOperand::Specialized)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                Some((captures, params.clone(), body.static_origin))
+                Some((captures, params.clone(), body_origin))
             }
             RuntimeExpr::LexicalClosure {
                 captures,
