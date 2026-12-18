@@ -27918,8 +27918,22 @@ fn build_ctor_buckets_once(
                 "a constructor split must receive the current column's live occurrence"
             );
             match &r.real_pats[0].kind {
-                RPatKind::Ctor(_, subs) | RPatKind::CheckedCtor(_, _, subs) => {
+                RPatKind::Ctor(name, subs) | RPatKind::CheckedCtor(name, _, subs) => {
                     if pattern_ctor_id(cx, &r.real_pats[0].kind) == Some(c0.id) {
+                        // The bucket owns the column arity: specializing with a
+                        // sub-pattern count other than the constructor's field
+                        // count misaligns every later column of this row.
+                        if subs.len() != c0.args.len() {
+                            return Err(ElabError::TypeMismatch {
+                                span: r.real_pats[0].span.clone(),
+                                reason: format!(
+                                    "constructor pattern `{name}` has {} sub-pattern(s), \
+                                     but `{name}` takes {} field(s)",
+                                    subs.len(),
+                                    c0.args.len(),
+                                ),
+                            });
+                        }
                         bucket.push(r.clone().specialize_current_column(subs.clone(), true));
                     }
                 }
