@@ -388,6 +388,31 @@ impl<'e> Level<'e> {
     }
 }
 
+/// Bind each `(type, value)` around `body`, the first outermost.
+pub(super) fn bind_all(bindings: Vec<(Term, Term)>, body: Term) -> Term {
+    bindings.into_iter().rev().fold(body, |body, (ty, val)| Term::Let {
+        ty: Box::new(ty),
+        val: Box::new(val),
+        body: Box::new(body),
+    })
+}
+
+/// Rebuild the `let` `term` and every `let` that is directly its body, in one
+/// native frame. `walk` maps each type and value, and then the body, given how
+/// many of the group's binders are above it.
+#[inline(never)]
+pub(super) fn rebuild(term: &Term, mut walk: impl FnMut(&Term, usize) -> Term) -> Term {
+    let (mut bindings, mut inner) = (Vec::new(), term);
+    while let Term::Let { ty, val, body } = inner {
+        let binders = bindings.len();
+        let ty = walk(ty, binders);
+        bindings.push((ty, walk(val, binders)));
+        inner = body;
+    }
+    let body = walk(inner, bindings.len());
+    bind_all(bindings, body)
+}
+
 /// The native stack position at which each `let` value is elaborated.
 #[cfg(test)]
 pub(super) mod stack_probe {
