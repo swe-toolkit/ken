@@ -2,9 +2,9 @@
 //! host, through `ken run`.
 //!
 //! Each row runs the tool in a fresh directory holding `exit7`, an
-//! executable script that exits 7, `lsd/b`, a file without execute
-//! permission, and `bin/hello` and `bin/nox`, scripts with and without
-//! execute permission. The stdout, stderr and exit constants are recorded
+//! executable script that exits 7, `here`, an executable script that prints
+//! `here` and its arguments, `lsd/b`, a file without execute permission, and
+//! `bin/hello` and `bin/nox`, scripts with and without execute permission. The stdout, stderr and exit constants are recorded
 //! from GNU coreutils 9.7 `env` with `LC_ALL=C` on the same argv and files,
 //! not computed from the tool, with three exceptions, each the tool's own
 //! and a divergence `env.ken.md` states: a child killed by a signal makes
@@ -48,6 +48,7 @@ fn fixture(root: &Path) {
     std::fs::create_dir(root.join("lsd")).unwrap();
     std::fs::create_dir(root.join("bin")).unwrap();
     script(&root.join("exit7"), "#!/bin/sh\nexit 7\n", true);
+    script(&root.join("here"), "#!/bin/sh\necho here \"$@\"\n", true);
     script(&root.join("lsd/b"), "", false);
     script(
         &root.join("bin/hello"),
@@ -60,11 +61,21 @@ fn fixture(root: &Path) {
 /// Runs the tool with the arguments `args` builds from the fixture root,
 /// in that root. With `environment`, the tool's environment is exactly those
 /// pairs; otherwise it inherits the test's. `full_stdout` sends stdout to
-/// `/dev/full`, so every write to it fails.
+/// `/dev/full`, so every write to it fails. Standard input is empty.
 fn run_with(
     args: impl Fn(&Path) -> Vec<String>,
     environment: Option<&[(&str, &str)]>,
     full_stdout: bool,
+) -> (Vec<String>, Ran) {
+    run_fed(args, environment, full_stdout, None)
+}
+
+/// As `run_with`, with `stdin`, when given, as the tool's standard input.
+fn run_fed(
+    args: impl Fn(&Path) -> Vec<String>,
+    environment: Option<&[(&str, &str)]>,
+    full_stdout: bool,
+    stdin: Option<&[u8]>,
 ) -> (Vec<String>, Ran) {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let root = dir.path().join("root");
@@ -91,8 +102,15 @@ fn run_with(
             command.env(key, value);
         }
     }
+    let input = match stdin {
+        Some(bytes) => {
+            std::fs::write(dir.path().join("stdin"), bytes).unwrap();
+            Stdio::from(File::open(dir.path().join("stdin")).unwrap())
+        }
+        None => Stdio::null(),
+    };
     command
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(stdout)
         .stderr(File::create(dir.path().join("stderr")).unwrap());
     let started = Instant::now();
@@ -178,6 +196,21 @@ fn the_last_assignment_to_a_name_wins_in_its_place() {
     runs(&["-i", "A=1", "B=2", "A=3"], 0, b"A=3\nB=2\n", b"");
 }
 
+/// An assignment splits at its first `=`; the value may hold more. A split at
+/// a later `=` would make `A=x=y` assign `y` to `A=x`, which prints the same
+/// line but leaves `A` unset and is not replaced by `A=z`.
+#[test]
+fn an_assignment_splits_at_its_first_equals_sign() {
+    runs(&["-i", "A=x=y", "B==1"], 0, b"A=x=y\nB==1\n", b"");
+    runs(&["-i", "A=x=y", "A=z"], 0, b"A=z\n", b"");
+    runs(
+        &["-i", "A=x=y", "/bin/sh", "-c", "printf %s \"$A\""],
+        0,
+        b"x=y",
+        b"",
+    );
+}
+
 /// The child's environment is exactly the new one: GNU `env` run as the
 /// command prints it.
 #[test]
@@ -251,6 +284,56 @@ fn a_bare_command_is_found_through_path() {
         false,
     );
     check(&args, &ran, 126, b"", b"env: 'nox': Permission denied\n");
+}
+
+/// With no PATH in the new environment the search uses `/bin:/usr/bin`,
+/// where this host's `env` is.
+#[test]
+fn a_bare_command_is_found_through_the_default_path() {
+    runs(&["-i", "A=1", "env"], 0, b"A=1\n", b"");
+}
+
+/// An empty PATH entry, leading, trailing, doubled or the whole value, means
+/// the working directory, which holds `here`.
+#[test]
+fn an_empty_path_entry_means_the_working_directory() {
+    runs(&["-i", "PATH=:", "here", "a"], 0, b"here a\n", b"");
+    runs(&["-i", "PATH=", "here"], 0, b"here\n", b"");
+    let (args, ran) = run_with(
+        |root| {
+            vec![
+                "-i".into(),
+                format!(
+                    "PATH={}::{}",
+                    root.join("none").display(),
+                    root.join("bin").display()
+                ),
+                "here".into(),
+            ]
+        },
+        None,
+        false,
+    );
+    check(&args, &ran, 0, b"here\n", b"");
+}
+
+/// The child reads the tool's standard input and writes to its standard
+/// output and error.
+#[test]
+fn the_command_inherits_the_standard_streams() {
+    let (args, ran) = run_fed(
+        fixed(&["-i", "/bin/cat"]),
+        None,
+        false,
+        Some(b"stream-probe\n"),
+    );
+    check(&args, &ran, 0, b"stream-probe\n", b"");
+    runs(
+        &["-i", "/bin/sh", "-c", "echo out; echo child-stderr >&2"],
+        0,
+        b"out\n",
+        b"child-stderr\n",
+    );
 }
 
 /// The tool's own row: GNU execs in place and dies of the signal, which a
