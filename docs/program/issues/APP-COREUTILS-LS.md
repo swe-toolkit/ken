@@ -16,8 +16,11 @@ origin: "Operator 2026-12-18: interleave coreutils across text, filesystem and p
 
 ## Objective
 
-A new tool, `examples/ls/ls.ken`, with a README in the shape of
-`examples/tac/README.md`. `ls [FILE]...` prints what GNU `ls` prints when
+A new tool, `examples/ls/ls.ken.md`: a literate program in the
+catalog's style (operator 2026-12-18), prose interleaved with `ken`
+fences. The prose explains the program and carries the usage,
+divergences and authoring findings; there is no separate README.
+`ls [FILE]...` prints what GNU `ls` prints when
 standard output is not a terminal and `LC_ALL=C` is set:
 
 - one name per line, sorted bytewise;
@@ -26,11 +29,16 @@ standard output is not a terminal and `LC_ALL=C` is set:
 
 The cycle has three purposes (operator 2026-12-18): a practical program, a
 demo, and a search for weaknesses in the language or compiler. Record each
-authoring obstacle in the README as an authoring finding, and name the
+authoring obstacle in the literate file as an authoring finding, and name the
 `crates/` or catalog cause where one is known.
 
 ## Settled inputs
 
+- **Literate entry.** `ken run`, `ken check` and the native build accept
+  a `.ken.md` whose `main` sits in a plain `ken` fence. A `main` in a
+  `ken example` fence is refused as an entrypoint
+  (`crates/ken-cli/tests/verify_example_main_not_entrypoint.rs`). The
+  catalog's `.ken.md` packages are the style model.
 - **Base.** `origin/main` `cc33ebd67`.
 - **Directory reads.** Use `withDirectory` (`Capability.Filesystem.Authority`)
   and `readDirectoryBatch` (`Capability.System.IO`), as specified in
@@ -48,7 +56,7 @@ authoring obstacle in the README as an authoring finding, and name the
   - A missing operand prints `ls: cannot access 'lsd/nope': No such file or
     directory` and exits 2. The other operands are still listed.
 - **Out of scope:** every option, including `-a`, `-l` and `-1`, and column
-  output. Any option exits 2 with the usage line, and the README lists this
+  output. Any option exits 2 with the usage line, and the literate file lists this
   as a divergence. Exercising `-l` metadata belongs to a later depth cycle.
 
 Treat anchors as perishable. If a fixed input is false on the landed base,

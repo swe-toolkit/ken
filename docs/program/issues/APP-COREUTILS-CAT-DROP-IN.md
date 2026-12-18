@@ -16,18 +16,25 @@ origin: "Operator 2026-12-18: interleave coreutils across text, filesystem and p
 
 ## Objective
 
-Close the divergences in `examples/cat/README.md` so that `cat` accepts
-GNU `cat`'s whole option surface and produces the same bytes, stderr lines
-and exit codes, with `LC_ALL=C`. Remove each closed divergence from the
-README.
+Close the divergences recorded in `examples/cat/README.md` so that `cat`
+accepts GNU `cat`'s whole option surface and produces the same bytes,
+stderr lines and exit codes, with `LC_ALL=C`. Remove each closed divergence from the
+README. Convert `examples/cat/cat.ken` and its README into one literate
+`examples/cat/cat.ken.md` in the catalog's style (operator 2026-12-18),
+and move the tests' path with it.
 
 The cycle has three purposes (operator 2026-12-18): a practical program, a
 demo, and a search for weaknesses in the language or compiler. Record each
-authoring obstacle in the README as an authoring finding, and name the
+authoring obstacle in the literate file as an authoring finding, and name the
 `crates/` or catalog cause where one is known.
 
 ## Settled inputs
 
+- **Literate entry.** `ken run`, `ken check` and the native build accept
+  a `.ken.md` whose `main` sits in a plain `ken` fence. A `main` in a
+  `ken example` fence is refused as an entrypoint
+  (`crates/ken-cli/tests/verify_example_main_not_entrypoint.rs`). The
+  catalog's `.ken.md` packages are the style model.
 - **Base.** Start after `APP-COREUTILS-CAT` lands. That WP finishes the
   `ReadRangeFailed` state migration. Do not start before it lands.
 - **Surface:**
@@ -48,7 +55,7 @@ authoring obstacle in the README as an authoring finding, and name the
     the exit is 1.
   - An unknown option exits 1.
   - A failed write exits 1.
-- **The `--help` and `--version` text** is the tool's own. The README
+- **The `--help` and `--version` text** is the tool's own. The literate file
   records this as the one remaining divergence.
 
 Treat anchors as perishable. If a fixed input is false on the landed base,

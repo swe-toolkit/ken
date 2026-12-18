@@ -16,18 +16,25 @@ origin: "Operator 2026-12-18: interleave coreutils across text, filesystem and p
 
 ## Objective
 
-A new tool, `examples/seq/seq.ken`, with a README in the shape of
-`examples/tac/README.md`. `seq [-s SEP] [-w] [FIRST [INCREMENT]] LAST`
-prints the integer sequence as GNU `seq` does with `LC_ALL=C`. FIRST and
-INCREMENT default to 1.
+A new tool, `examples/seq/seq.ken.md`: a literate program in the
+catalog's style (operator 2026-12-18), prose interleaved with `ken`
+fences. The prose explains the program and carries the usage,
+divergences and authoring findings; there is no separate README.
+`seq [-s SEP] [-w] [FIRST [INCREMENT]] LAST` prints the integer sequence as
+GNU `seq` does with `LC_ALL=C`. FIRST and INCREMENT default to 1.
 
 The cycle has three purposes (operator 2026-12-18): a practical program, a
 demo, and a search for weaknesses in the language or compiler. Record each
-authoring obstacle in the README as an authoring finding, and name the
+authoring obstacle in the literate file as an authoring finding, and name the
 `crates/` or catalog cause where one is known.
 
 ## Settled inputs
 
+- **Literate entry.** `ken run`, `ken check` and the native build accept
+  a `.ken.md` whose `main` sits in a plain `ken` fence. A `main` in a
+  `ken example` fence is refused as an entrypoint
+  (`crates/ken-cli/tests/verify_example_main_not_entrypoint.rs`). The
+  catalog's `.ken.md` packages are the style model.
 - **Base.** `origin/main` `cc33ebd67`.
 - **Measured GNU 9.7 behaviour** (`LC_ALL=C`):
   - `-w` width is the widest of the FIRST and LAST operand texts, not of
