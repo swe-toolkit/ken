@@ -346,8 +346,8 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
       `source_body_owner(continuation_origin)` and `key.consumer_owner`);
       a B1 seat that passes `expr` to lowering; a construction site that
       fits none of (a), (b), (c).
-    - **Acceptance added for B.** All 108 rows green with B2 active and
-      zero derivation refusals. M-cross: revert B1 at one seat; that row's
+    - **Acceptance added for B.** All population rows green with B2 active
+      and zero derivation refusals. M-cross: revert B1 at one seat; that row's
       binary fails with "a positional child occurrence crosses a
       source-body owner" (name the row; no red row is a population GAP to
       report, not a pass). M-stamp: make `child_occurrence` stamp
@@ -375,11 +375,19 @@ Wall 1 and VALUE-POSITION-BUILD's Changes 1-5 land with this WP.
         stop, report file:line and what it holds; never derive a stamp from
         the origin being read. The 8 `_in_body(Some(parent.body_owner), ..)`
         sites stay as they are.
-      - **Acceptance.** All 108 rows green with zero refusals after Change
-        2 (the first run where the ken-runtime rows count). M-sibling: with
+      - **Acceptance.** All population rows green with zero refusals after
+        Change 2 (the first run where the ken-runtime rows count). M-sibling: with
         `substitute_sibling_child_producer` active, the sibling-certificate
         control still refuses with "carries producer occurrence ... but the
         planner planned"; name the row. M-cross stands. Then QA.
+      - **Population (corrected, Architect `evt_6ayvxekhrtjk`).** The
+        "108" was an arithmetic error copied from the D0 report total. The
+        population is the 75 rows that report itemizes over the nine D0
+        binaries (ken-runtime 21: grafted_spine 17, recursor_fusion 4;
+        ken-cli 49 over seven binaries; ken-elaborator PX10 5), plus the
+        two CI rows the handoff names. The QA handoff also carries the
+        M-stamp result and the per-site (a)/(b)/(c) table for every
+        compiler-listed caller.
 
 ## Acceptance
 
