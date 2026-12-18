@@ -11934,6 +11934,13 @@ mod px7l_tests {
         assert_eq!(some.runtime_index(5), Some(5), "context");
     }
 
+    // Source: Architect ruling `evt_1k3jsx3kxh7xs`, answer 3: erasure refuses
+    // any short IH-bearing case that has lifted leaves, is computational, or
+    // stops past its own fields. Durable invariant. MEASURED: malformed short
+    // methods and a convoyed split keep the arity refusal; a non-computational
+    // IH case defers field 3, then its IH erased; a computational one is
+    // refused. CLAIMED: erasure opens only the shape the census accepts. GAP:
+    // views, not source; the source rows are in lang_nested_pattern_ih_census.
     #[test]
     fn arch_nest_short_methods_defer_only_at_a_nested_split_without_live_ihs() {
         let rec_family = StableSymbol::declaration("nest", &[], "Rec");
@@ -12034,11 +12041,15 @@ mod px7l_tests {
         match_uses_computational_recursive_hypothesis(view, &family("main")).map_err(lane)
     }
 
-    // Durable invariant. MEASURED: a Cons method that splits its head classifies
-    // as not computational when its IH is unread, and erasure defers the tail
-    // field's runtime slot and an erased IH; the leaf's binders then name the
-    // right slots. CLAIMED: the census and erasure read one shape. GAP: ken-cli's
-    // recursive_cons rows observe the values that depend on these slots.
+    // Source: LANG-DATAGRAM-RUNTIME-MATCH-CENSUS-CONS-BINDER AC-1 (the census
+    // and erasure classify every match alike) and Architect ruling
+    // `evt_1k3jsx3kxh7xs`: erasure defers the remaining fields by runtime slot
+    // and the IHs as erased binders with no slot. Durable invariant. MEASURED:
+    // a Cons method that splits its head classifies as not computational when
+    // its IH is unread, and erasure defers the tail field's runtime slot and an
+    // erased IH; the leaf's binders then name the right slots. CLAIMED: the
+    // census and erasure read one shape. GAP: ken-cli's recursive_cons rows
+    // observe the values that depend on these slots.
     #[test]
     fn nested_head_pattern_defers_the_tail_field_and_an_erased_ih() {
         for lifted in [false, true] {
@@ -12067,11 +12078,14 @@ mod px7l_tests {
         }
     }
 
-    // Transition sentinel: retire when erasure defers a live IH through a nested
-    // match. MEASURED: reading the IH, direct or lifted, in a nested leaf, one
-    // or two splits deep, is refused in its own lane; so is a short unread
-    // branch of a match another branch makes computational. GAP: the surface
-    // cannot write these, so they are built as views.
+    // Source: Architect ruling `evt_1k3jsx3kxh7xs`, answer 2: an IH read
+    // through a nested pattern is refused by name in `nested_pattern_ih_use`;
+    // deferring a live IH slot through the nested match is a separate design.
+    // Transition sentinel: retire it when a work package delivers that design.
+    // MEASURED: reading the IH, direct or lifted, in a nested leaf, one or two
+    // splits deep, is refused in its own lane; so is a short unread branch of a
+    // match another branch makes computational. GAP: the surface cannot write
+    // these, so they are built as views.
     #[test]
     fn nested_pattern_ih_use_is_refused_by_name() {
         for lifted in [false, true] {
@@ -12119,10 +12133,13 @@ mod px7l_tests {
         assert_eq!(classify(&sibling), Ok(true), "a full method's IH read still counts");
     }
 
-    // Durable invariant. MEASURED: a method may stop at a split of one of its
-    // own fields, never at one of its IH binders, and a deferred IH may not be
-    // the split's scrutinee. Erasure also refuses a short case that has lifted
-    // leaves. GAP: source always splits a field, so these are built as views.
+    // Source: Architect ruling `evt_1k3jsx3kxh7xs`, answer 3: erasure refuses a
+    // short IH-bearing case that stops past its own fields or has lifted
+    // leaves. Durable invariant. MEASURED: a method may stop at a split of one
+    // of its own fields, never at one of its IH binders, and a deferred IH may
+    // not be the split's scrutinee. Erasure also refuses a short case that has
+    // lifted leaves. GAP: source always splits a field, so these are built as
+    // views.
     #[test]
     fn nested_split_on_an_ih_binder_is_refused() {
         let root = family("main");

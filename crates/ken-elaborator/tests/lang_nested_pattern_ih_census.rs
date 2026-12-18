@@ -92,10 +92,14 @@ fn called_ihs(prepared: &NativeProgramPreparationV1) -> BTreeSet<(String, u64)> 
         .collect()
 }
 
-/// Promise class: durable invariant. MEASURED: a recursive function that
-/// splits its list's head in the `Cons` pattern prepares, and calls no IH.
-/// CLAIMED: the census and erasure accept the short method. THE GAP: this row
-/// does not run the program; ken-cli's nested-subpattern rows do.
+/// Source: LANG-DATAGRAM-RUNTIME-MATCH-CENSUS-CONS-BINDER AC-1, the pin: a
+/// nested-pattern `Cons` method (the AC-0 shape) that reddens at the census arm
+/// when the repair is reverted. Spec 34 §3.1: a nested pattern compiles to a
+/// nested eliminator under the method's first fields. Promise class: durable
+/// invariant. MEASURED: a recursive function that splits its list's head in the
+/// `Cons` pattern prepares, and calls no IH. CLAIMED: the census and erasure
+/// accept the short method. THE GAP: this row does not run the program;
+/// ken-cli's nested-subpattern rows do.
 #[test]
 fn unread_ih_behind_a_nested_head_pattern_prepares() {
     let prepared = prepare_value(
@@ -143,11 +147,15 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     ))
 }
 
-/// Promise class: durable invariant. MEASURED: a bind over a HostIO match with
-/// a nested pattern prepares, inside the arm of another bound computation; only
-/// that position asks the direct-style classifier about the match's arms.
-/// CLAIMED: the classifier reads a nested arm as not direct instead of failing
-/// on its arity. THE GAP: the row stops at preparation.
+/// Source: LANG-DATAGRAM-RUNTIME-MATCH-CENSUS-CONS-BINDER AC-1 (gets past the
+/// census) and Architect ruling `evt_1k3jsx3kxh7xs`: `branch_body` returns
+/// `None` only where the old peel failed, so a nested arm is read as not
+/// direct. Spec 34 §3.1 for the nested arm. Promise class: durable invariant.
+/// MEASURED: a bind over a HostIO match with a nested pattern prepares, inside
+/// the arm of another bound computation; only that position asks the
+/// direct-style classifier about the match's arms. CLAIMED: the classifier
+/// reads a nested arm as not direct instead of failing on its arity. THE GAP:
+/// the row stops at preparation.
 #[test]
 fn bind_over_a_nested_pattern_match_prepares() {
     prepare_bind_over(
@@ -157,10 +165,14 @@ fn bind_over_a_nested_pattern_match_prepares() {
     .unwrap_or_else(|error| panic!("the nested arm is only not direct: {error:?}"));
 }
 
-/// Promise class: transition sentinel, retired when the direct-style route
-/// admits a nested arm. MEASURED: a performing call in a nested arm is refused
-/// by name, where the same call in a flat arm prepares. CLAIMED: an arm read as
-/// not direct fails closed. THE GAP: one performing member.
+/// Source: Architect ruling `evt_1k3jsx3kxh7xs` (`branch_body` reads a nested
+/// arm as not direct) and spec 47 §4: a case with no lowering is refused
+/// loudly, never lowered arbitrarily. Promise class: transition sentinel.
+/// Retire it when a work package extends the direct-style route to nested arms;
+/// this row then becomes that package's positive row. MEASURED: a performing
+/// call in a nested arm is refused by name, where the same call in a flat arm
+/// prepares. CLAIMED: an arm read as not direct fails closed. THE GAP: one
+/// performing member.
 #[test]
 fn performing_call_in_a_nested_arm_under_a_bind_is_refused_by_name() {
     prepare_bind_over("Cons _ rest ↦ send rest (20 : Int)")
@@ -198,10 +210,12 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     ))
 }
 
+/// Source: LANG-DATAGRAM-RUNTIME-MATCH-CENSUS-CONS-BINDER AC-1, the pin's
+/// second row: an IH the method actually reads still classifies as used.
 /// Promise class: durable invariant. MEASURED: a fold that reads an IH in a
 /// full-arity method prepares and calls that IH. CLAIMED: accepting short
-/// methods did not stop a full one from counting as computational. THE GAP:
-/// one carrier stands for all.
+/// methods did not stop a full one from counting as computational. THE GAP: one
+/// carrier stands for all.
 #[test]
 fn ih_read_with_flat_patterns_is_still_used() {
     let prepared = fold_bag(
@@ -215,10 +229,14 @@ fn ih_read_with_flat_patterns_is_still_used() {
     );
 }
 
-/// Promise class: transition sentinel, retired when the surface admits the
-/// read. MEASURED: a match with a nested pattern cannot name an IH at all.
-/// CLAIMED: source cannot reach the native refusal `nested_pattern_ih_use`,
-/// which erasure's unit rows therefore cover. THE GAP: one spelling.
+/// Source: Architect ruling `evt_1k3jsx3kxh7xs`, answer 2: an IH read through a
+/// nested pattern is refused by name in `nested_pattern_ih_use`. Spec 34 §3.1.1
+/// sets when `recursive result for` is valid. Promise class: transition
+/// sentinel. Retire it when the surface admits this read; the row must then
+/// assert `nested_pattern_ih_use` until erasure supports the read. MEASURED: a
+/// match with a nested pattern cannot name an IH at all. CLAIMED: source cannot
+/// reach the native refusal `nested_pattern_ih_use`, which erasure's unit rows
+/// therefore cover. THE GAP: one spelling.
 #[test]
 fn surface_refuses_an_ih_read_beside_a_nested_pattern() {
     let refused = fold_bag(
@@ -237,7 +255,10 @@ fn surface_refuses_an_ih_read_beside_a_nested_pattern() {
     );
 }
 
-/// Promise class: transition sentinel, retired with the lifted-IH refusal.
+/// Source: Architect ruling `evt_1k3jsx3kxh7xs`, answer 3: a lifted IH in a
+/// short method is refused by the same rule. Spec 47 §4 (loud refusal). Promise
+/// class: transition sentinel. Retire it when native erasure realizes a lifted
+/// IH under a short method, which retires the `nested_lifted_ih_use` refusal.
 /// MEASURED: `Node` has a lifted IH for its `Bag`, and a method that splits its
 /// other field is refused although that IH is unread. CLAIMED: no source
 /// carries a lifted IH into the short-method walk. THE GAP: the walk's own

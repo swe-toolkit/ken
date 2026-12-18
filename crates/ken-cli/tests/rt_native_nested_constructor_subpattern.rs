@@ -79,11 +79,15 @@ fn nullary_split_preserves_tail_for_later_some_and_none_cases() {
     assert_value_parity("r18_nulloptail.ken", &[("abc", 8), ("ab", 5), ("abcd", 7)]);
 }
 
-/// Durable invariant. MEASURED: native and interpreter agree on a recursive
-/// function that splits its list's head in the pattern, and on one that splits
-/// the tail three deep. CLAIMED: the fields a recursive constructor's method
-/// defers reach the right runtime slots. THE GAP: every binder has its own
-/// weight in the result, but the inputs are a finite sample.
+/// Source: LANG-DATAGRAM-RUNTIME-MATCH-CENSUS-CONS-BINDER AC-1 and Architect
+/// ruling `evt_1k3jsx3kxh7xs` (erasure defers the remaining fields by runtime
+/// slot and the IHs as erased binders). Spec 34 §3.1 (nested patterns compile
+/// to nested eliminators) and 45 §4 (the interpreter is the oracle the native
+/// artifact agrees with). Durable invariant. MEASURED: native and interpreter
+/// agree on a recursive function that splits its list's head in the pattern,
+/// and on one that splits the tail three deep. CLAIMED: the fields a recursive
+/// constructor's method defers reach the right runtime slots. THE GAP: every
+/// binder has its own weight in the result, but the inputs are a finite sample.
 #[test]
 fn recursive_constructor_subpatterns_bind_head_fields_and_tail() {
     assert_parity(
@@ -99,11 +103,14 @@ fn recursive_constructor_subpatterns_bind_head_fields_and_tail() {
     );
 }
 
-/// Durable invariant. MEASURED: a performing recursive member that splits its
-/// list's head writes the same bytes, in order, natively and interpreted.
-/// CLAIMED: the deferred tail drives the recursion and each head its effects.
-/// THE GAP: a bound computation whose nested arm performs is not run here; its
-/// preparation is pinned in ken-elaborator's lang_nested_pattern_ih_census.
+/// Source: LANG-DATAGRAM-RUNTIME-MATCH-CENSUS-CONS-BINDER AC-1 and Architect
+/// ruling `evt_1k3jsx3kxh7xs`. Spec 34 §3.1, 42 §6.4 (effects run in order) and
+/// 45 §4 (native agrees with the interpreter). Durable invariant. MEASURED: a
+/// performing recursive member that splits its list's head writes the same
+/// bytes, in order, natively and interpreted. CLAIMED: the deferred tail drives
+/// the recursion and each head its effects. THE GAP: a bound computation whose
+/// nested arm performs is not run here; its preparation is pinned in
+/// ken-elaborator's lang_nested_pattern_ih_census.
 #[test]
 fn performing_member_with_a_nested_head_pattern_keeps_its_effects() {
     assert_parity(
