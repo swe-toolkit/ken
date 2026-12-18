@@ -26,7 +26,7 @@ fn admit_theorem(source: &str, name: &str) {
             j_count += 1;
             assert!(
                 matches!(&**evidence, Term::Ascript(_, recorded)
-                    if ken_kernel::recorded_eq_endpoints(&env.env, recorded).is_some()),
+                    if ken_kernel::recorded_eq_endpoints(&env.env, &ken_kernel::Context::new(), recorded).is_some()),
                 "{name}: J evidence must carry a checked Eq recording: {evidence:?}"
             );
         }

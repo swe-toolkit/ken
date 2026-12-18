@@ -60,6 +60,9 @@ extern crate self as ken_kernel;
 #[path = "tests/eliminator_shape_demand_driven.rs"]
 mod eliminator_shape_demand_driven;
 #[cfg(test)]
+#[path = "tests/let_value_checked_once.rs"]
+mod let_value_checked_once;
+#[cfg(test)]
 #[path = "tests/nested_inductives_d3b_d4.rs"]
 mod nested_inductives_d3b_d4;
 #[cfg(test)]

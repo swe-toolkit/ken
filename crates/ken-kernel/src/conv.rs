@@ -122,17 +122,17 @@ fn whnf_nested_component(
 /// taken during this reduction (at the head or in any nested head reduction).
 /// `whnf` drops the flag, so every existing caller is unaffected.
 ///
-/// `ctx` is threaded for the K2c NbE replacement (which evaluates against a
-/// context); K1's head reduction does not consult it, hence the allow.
-#[allow(clippy::only_used_in_recursion)]
+/// `ctx` must be the context `t` is scoped in: a variable reached at the head
+/// unfolds to that context's definition, so a mismatched context would read
+/// another variable's value.
 fn whnf_progress(env: &GlobalEnv, ctx: &Context, t: &Term) -> (Term, WhnfProgress) {
     whnf_progress_mode(env, ctx, t, false, false)
 }
 
 /// `defer_head_delta` applies along the function spine. In conversion-only
 /// mode a nested component is rolled back to deferred-head form if its
-/// consumer stays stuck; the public reducer still commits eager δ.
-#[allow(clippy::only_used_in_recursion)]
+/// consumer stays stuck; the public reducer still commits eager δ. Local
+/// definitions are not deferred: every mode unfolds one at the head.
 fn whnf_progress_mode(
     env: &GlobalEnv,
     ctx: &Context,
@@ -490,6 +490,12 @@ fn whnf_progress_mode(
                     WhnfProgress { iota },
                 );
             }
+            // δ-local (`17 §3.2`): a defined variable at the head unfolds to
+            // its value; an assumption is a neutral head.
+            Term::Var(i) => match ctx.unfold_definition(*i) {
+                Some(value) => cur = value,
+                None => return (cur, WhnfProgress { iota }),
+            },
             // already in weak-head normal form
             _ => return (cur, WhnfProgress { iota }),
         }
@@ -701,7 +707,7 @@ fn normalize_j_evidence(
     folds: Option<&BTreeSet<GlobalId>>,
 ) -> Term {
     if let Term::Ascript(inner, recorded) = e {
-        if let Term::Eq(a, x, y) = crate::check::eq_formation_head(env, recorded) {
+        if let Term::Eq(a, x, y) = crate::check::eq_formation_head(env, ctx, recorded) {
             return Term::Ascript(
                 Box::new(normalize_with(env, ctx, inner, folds)),
                 Box::new(Term::Eq(
