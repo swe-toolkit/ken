@@ -278,13 +278,20 @@ the same number of syntactic arguments. Non-last arguments may differ. An
 `ident` head cannot start a spine, and a change of head or arity ends the run;
 the ordinary one-argument-per-line rule still governs broken applications
 outside qualifying runs.
+A comment in the whitespace before any argument of an application, or just
+inside the parentheses that link it to the preceding application, ends the
+run before that application.
 
 Each application contributes a frame: its opening parenthesis, if present,
 its head, and its non-last arguments. The last argument of the final frame
-is the leaf. In a spine that does not fit flat, the spine column is the
-column of the outermost frame's opening parenthesis, or of its head if
-unparenthesized. Whenever a frame starts a new line it starts at that column,
-without adding an indent for each successive frame. If the frames have no
+is the leaf.
+In a spine that does not fit flat, every frame after the first that starts a
+new line starts at the spine's indentation: the indentation its enclosing
+syntax gives the spine, which is the column of the outermost frame's opening
+parenthesis, or of its head if unparenthesized, when that frame begins a
+line. No indent is added for successive frames, and no frame is aligned to a
+column reached mid-line.
+If the frames have no
 non-last arguments, pack them greedily: start a new line only if the next
 frame does not fit on the current one. Otherwise, start each frame on its own
 line; keep its non-last arguments on that line if they fit, or break them one
