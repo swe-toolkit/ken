@@ -1,5 +1,5 @@
-//! APP-COREUTILS-SEQ: `examples/seq/seq.ken` on a real host, through
-//! `ken run`.
+//! APP-COREUTILS-SEQ: the literate `examples/seq/seq.ken.md` on a real
+//! host, through `ken run`.
 //!
 //! The stdout constants are recorded from GNU coreutils 9.7 `seq` with
 //! `LC_ALL=C` on the same argv, not computed from the tool, with two
@@ -9,7 +9,7 @@
 //! increment rows compare the first stderr line GNU prints. The usage rows
 //! are the tool's own: GNU accepts floating point and exits 1 for an invalid
 //! invocation, while the tool takes integers only and exits 2 with its usage
-//! line, a divergence the README states. The exit codes follow the tac
+//! line, a divergence `seq.ken.md` states. The exit codes follow the tac
 //! scheme.
 #![cfg(target_os = "linux")]
 
@@ -25,7 +25,7 @@ const RUN: Duration = Duration::from_secs(120);
 const USAGE: &[u8] = b"usage: seq [-s SEP] [-w] [FIRST [INCREMENT]] LAST\n";
 
 fn source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/seq/seq.ken")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/seq/seq.ken.md")
 }
 
 struct Ran {
@@ -155,7 +155,7 @@ fn a_sequence_that_starts_past_last_prints_nothing() {
 
 /// The first row is GNU's. The second is the tool's own: GNU computes a
 /// negative sequence in `long double` and starts it at
-/// `-18446744073709551616`, a divergence the README states.
+/// `-18446744073709551616`, a divergence `seq.ken.md` states.
 #[test]
 fn values_past_2_to_the_64_stay_exact() {
     prints(
