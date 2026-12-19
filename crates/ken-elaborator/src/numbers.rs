@@ -623,7 +623,29 @@ pub fn register_numeric_env(
     // wired; `leq_int` completes it). ES4-classes needs it to wrap `Ord
     // Int`'s `leq` operation field (`51-lawful-classes.md §6`).
     let leq_int_id = reg_cmpop!("leq_int", int_id, bool_id);
-    let _ = leq_int_id;
+
+    // Closed Int literal computation (`16 §2.2`, ADR 0013 Layer 2): the
+    // kernel computes each of these on two `IntLit` operands, keyed by the
+    // registered identity. `div_int`/`mod_int` stay neutral at a zero
+    // divisor. Bool results are the registered constructors, which agree
+    // with the Int certificate's `bool_true` above.
+    {
+        use ken_kernel::LiteralOperation as L;
+        let (true_id, false_id) = (bool_true_id, bool_false_id);
+        for (id, op) in [
+            (add_int_id, L::AddInt),
+            (sub_int_id, L::SubInt),
+            (mul_int_id, L::MulInt),
+            (div_int_id, L::DivInt),
+            (mod_int_id, L::ModInt),
+            (eq_int_id, L::EqInt { true_id, false_id }),
+            (leq_int_id, L::LeqInt { true_id, false_id }),
+        ] {
+            ken_kernel::register_literal_operation(env, id, op).map_err(|e| {
+                ElabError::Internal(format!("Int literal operation {op:?} failed: {e}"))
+            })?;
+        }
+    }
 
     // ---- Int8 ops ----
     let add_int8_id = reg_binop!("add_int8", int8_id);

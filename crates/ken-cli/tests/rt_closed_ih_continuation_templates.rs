@@ -25,6 +25,9 @@ const LIVE: &str = include_str!("fixtures/px10_live_child.ken");
 /// D0-1-to-D0-7-attribution.txt): the retired main matches 3, 4 and (for
 /// argv/null) 6 remove precisely those keys. Survivors retain their exact
 /// base keys and escaping call IDs; the arity-zero main#5 relay survives.
+/// MEASURED (KERNEL-UINT8-INT-LITERAL-COMPUTATION): once the kernel computes
+/// closed Int arithmetic, live main#6 is decided before preparation and
+/// retires as it already does for argv/null; live keeps 1, 2 and 5.
 // The D0-23/CK-0 preparation of these fixtures passed on a stated 16 MiB
 // thread stack, an upper bound on the observed peak; the default 2 MiB test
 // stack overflowed this same preparation. Provision 16 MiB plus 8 MiB
@@ -168,5 +171,5 @@ fn null_stdout_has_surviving_checked_host_vis_ih_templates_before_process_gate()
 
 #[test]
 fn live_child_has_surviving_checked_host_vis_ih_templates_before_process_gate() {
-    assert_fixture_census("rt_closedk_live", LIVE.to_owned(), &[1, 2, 5, 6], &[3, 4], 1);
+    assert_fixture_census("rt_closedk_live", LIVE.to_owned(), &[1, 2, 5], &[3, 4, 6], 1);
 }

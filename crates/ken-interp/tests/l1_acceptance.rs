@@ -436,11 +436,11 @@ fn sec31_int_div_zero_emits_obligation() {
         .expect("NonZeroDivisor 1 has a kernel-checked proof");
 }
 
-// ── §6.1: primitive op runtime value and neutral conversion ──────────────────
+// ── §6.1: primitive op runtime value and closed kernel computation ──────────
 
-/// surface/numbers/primitive-op-runtime-value-k3-conversion-deferred
-/// The interpreter evaluates `2 + 3 : Int` to `5`, while kernel conversion
-/// keeps the primitive operation application distinct from the literal `5`.
+/// kernel/conversion/seed-conversion (closed Int literal computation, `16 §2.2`)
+/// The interpreter evaluates `2 + 3 : Int` to `5`, and kernel conversion
+/// computes the closed primitive addition to the same literal `5`.
 #[test]
 fn sec61_literal_reduces_in_kernel() {
     let mut env = ElabEnv::new().unwrap();
@@ -466,8 +466,8 @@ fn sec61_literal_reduces_in_kernel() {
         .1;
     let int_ty = Term::const_(env.numeric_env.int_id, vec![]);
     assert!(
-        !convert(&env.env, &Context::new(), &int_ty, &sum_body, &literal_body),
-        "kernel conversion must keep primitive addition neutral against literal 5"
+        convert(&env.env, &Context::new(), &int_ty, &sum_body, &literal_body),
+        "kernel conversion computes closed primitive addition to literal 5"
     );
 }
 

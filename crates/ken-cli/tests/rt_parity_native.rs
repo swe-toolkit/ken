@@ -3014,7 +3014,9 @@ fn checked_ih_fresh_result_live_routes_require_positive_classification() {
                 exact.iter().filter(|row| row.is_sealed_binder_field()).count(),
                 exact.iter().filter(|row| row.is_returned_binder_field()).count(),
             ),
-            (0, 0, 10),
+            // KERNEL-UINT8: closed Int arithmetic is kernel-computed; one route
+            // is decided before native lowering (was 10).
+            (0, 0, 9),
             "fs-write's governed routes must positively return through the host route"
         );
         let (controlled_result, suppressed) = run(Mutation::ReturnSuppressed);
@@ -4333,7 +4335,10 @@ fn assert_execute_then_resume_rekey_child() {
         // ordinary control. If only placement changed, retire the exact map in
         // that change; keep the Tail authentication, source alias, footprint,
         // ordinary remainder, and separate runtime assertions.
-        assert_eq!(segments.len(), 9, "eight authenticated capsule Tail consumptions");
+        // KERNEL-UINT8: the kernel now computes closed Int arithmetic, so one
+        // fs-write governed route is decided before native lowering and one
+        // plain Route(0) Tail segment (4 events) leaves the sequence.
+        assert_eq!(segments.len(), 8, "seven authenticated capsule Tail consumptions");
         assert_eq!(segments[0], BTreeMap::from([(Role::Route(0), 1)]),
             "capsule segment zero must equal its ordinary prefix");
         for (index, segment) in segments.iter().enumerate().skip(1) {
@@ -4341,34 +4346,34 @@ fn assert_execute_then_resume_rekey_child() {
                 (Role::Consumed, 1), (Role::Arrival(0), 1), (Role::Route(1), 1),
             ]);
             match index {
-                2 | 6 => {
+                1 | 5 => {
                     expected.insert(Role::Route(2), 1);
                     expected.insert(Role::Route(0), 1);
                 }
-                1 | 3 | 4 | 7 => {
+                2 | 3 | 6 => {
                     expected.insert(Role::Route(0), 1);
                 }
-                5 => {
+                4 => {
                     expected.insert(Role::Arrival(1), 1);
                     expected.insert(Role::Route(0), 1);
                 }
-                8 => {
+                7 => {
                     expected.insert(Role::Arrival(2), 2);
                     expected.insert(Role::Route(3), 2);
                 }
-                _ => unreachable!("exactly eight authenticated segments"),
+                _ => unreachable!("exactly seven authenticated segments"),
             }
             assert_eq!(*segment, expected,
                 "capsule segment {index} changed from its full measured multiset");
         }
         // F is the whole measured counterfactual delta, not only site A.
         for footprint in [Role::Arrival(0), Role::Route(1)] {
-            assert_eq!(non_consumed.remove(&footprint), Some(8),
+            assert_eq!(non_consumed.remove(&footprint), Some(7),
                 "capsule measured footprint member changed: {footprint:?}");
         }
         let ordinary = BTreeMap::from([
             (Role::Arrival(2), 2), (Role::Arrival(1), 1),
-            (Role::Route(2), 2), (Role::Route(0), 8), (Role::Route(3), 2),
+            (Role::Route(2), 2), (Role::Route(0), 7), (Role::Route(3), 2),
         ]);
         assert_eq!(non_consumed, ordinary,
             "all non-footprint capsule entries must equal the complete ordinary population");

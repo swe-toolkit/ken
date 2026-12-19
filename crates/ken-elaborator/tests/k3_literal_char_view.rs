@@ -410,7 +410,11 @@ fn occurrences_convert_from_values_not_literal_ids_and_other_ops_remain_neutral(
         ),
         Term::IntLit(45u32.into()),
     );
-    assert_eq!(whnf(&env.env, &Context::new(), &eq_int), eq_int);
+    // `16 §2.2`: closed `eq_int` computes to the registered truth constructor.
+    assert_eq!(
+        whnf(&env.env, &Context::new(), &eq_int),
+        Term::constructor(env.numeric_env.bool_true_id, vec![])
+    );
     let length = env.globals["char_length"];
     let app = Term::app(Term::const_(length, vec![]), get("first"));
     assert_eq!(whnf(&env.env, &Context::new(), &app), app);

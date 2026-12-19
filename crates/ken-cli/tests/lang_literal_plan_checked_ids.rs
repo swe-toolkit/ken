@@ -35,7 +35,7 @@ const EQ_INT: Case = Case {
     matching_value: "const three_u8 : UInt8 = 3",
     false_theorem: "theorem u8_five_is_one : Equal Nat (u8_plan five_u8) (Suc Zero) = Proved",
     true_theorem:
-        "theorem u8_three_is_reflexive : Equal Nat (u8_plan three_u8) (u8_plan three_u8) = Refl",
+        "theorem u8_three_is_reflexive : Equal Nat (u8_plan three_u8) (u8_plan three_u8) = Proved",
     miss_call: "const missed : Nat = u8_plan five_u8",
     hit_call: "const hit : Nat = u8_plan three_u8",
 };

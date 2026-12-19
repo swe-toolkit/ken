@@ -1,13 +1,15 @@
 //! ADR 0013 Layer 2, spec 16 §2.2: only the registered `leq_int` on two
-//! weak-head Int literals computes at kernel conversion. Promise class:
-//! durable behavioral invariant (the positive, rejection, and neutral arms).
+//! weak-head Int literals computes at kernel conversion. Registration is by
+//! identity (`register_literal_operation`); the unregistered `eq_int` and
+//! `add_int` fixtures stay neutral. Promise class: durable behavioral
+//! invariant (the positive, rejection, and neutral arms).
 
 use ken_kernel::check::register_checked_int_lit_carrier;
 use ken_kernel::env::{Context, PrimReduction};
 use ken_kernel::term::{Level, Term};
 use ken_kernel::{
-    check, declare_def, declare_inductive, declare_primitive, whnf, CtorSpec, GlobalEnv, GlobalId,
-    InductiveSpec, KernelError,
+    check, declare_def, declare_inductive, declare_primitive, register_literal_operation, whnf,
+    CtorSpec, GlobalEnv, GlobalId, InductiveSpec, KernelError, LiteralOperation,
 };
 use num_bigint::BigInt;
 
@@ -63,6 +65,15 @@ fn fixture() -> Fixture {
         PrimReduction::Op { symbol: "leq_int" },
     )
     .expect("leq_int");
+    register_literal_operation(
+        &mut env,
+        leq,
+        LiteralOperation::LeqInt {
+            true_id: true_,
+            false_id: false_,
+        },
+    )
+    .expect("register leq_int by identity");
     let eq_op = declare_primitive(
         &mut env,
         vec![],

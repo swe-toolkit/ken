@@ -177,6 +177,10 @@ fn run_plain_recursive_match_census() {
     // the region-capacity recorder, so import, fn and sig references shift
     // by three and the unit ids move 44/45 -> 47/48. No instruction, block
     // or call changes. Capacity routing is unchanged.
+    // KERNEL-UINT8-INT-LITERAL-COMPUTATION makes `ExitCode.Failure 7` the
+    // canonical `int_to_uint8_raw (IntLit 7)`, which interns one more name
+    // ahead of the tagged names: the six tag literals move by 0x15 in their
+    // name-span half; no other byte changes. Capacity routing is unchanged.
     assert_eq!(emitted_ir.trim_end_matches('\n').as_bytes(),
         PLAIN_MATCH_CAPACITY_IR.trim_end_matches('\n').as_bytes(),
         "the measured zero-S native unit IR differs from reviewed capacity routing");

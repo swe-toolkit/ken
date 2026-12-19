@@ -16,10 +16,11 @@
 //! δ-unfolding terminates because `whnf`'s δ step only ever unfolds a
 //! definition the gate has already certified.
 
-use crate::env::{Context, Decl, GlobalEnv, PrimReduction};
+use crate::env::{Context, GlobalEnv};
 use crate::inductive::{iota_reduct_in, peel_app};
 use crate::subst::{subst0, subst_levels, weaken};
 use crate::term::{GlobalId, Level, Term};
+use num_bigint::BigInt;
 use std::collections::BTreeSet;
 
 /// Decidable level equality (`12 §1`, §6.1) — the semilattice normal form.
@@ -116,6 +117,112 @@ fn whnf_nested_component(
     }
 }
 
+/// The payload of a canonical UInt8 literal (`16 §2.2`): `t` must already be
+/// in whnf and be `narrow x` at the registered carrier, with `whnf(x)` an
+/// `IntLit n` and `0 <= n <= 255`. Anything else, including an out-of-range
+/// or neutral argument, is not a byte value. Also reports `x`'s ι progress.
+pub(crate) fn uint8_literal_value(env: &GlobalEnv, ctx: &Context, t: &Term) -> Option<(u8, bool)> {
+    let carrier = env.uint8_literal_carrier()?;
+    let Term::App(head, x) = t else { return None };
+    let Term::Const { id, level_args } = head.as_ref() else {
+        return None;
+    };
+    if *id != carrier.narrow || !level_args.is_empty() {
+        return None;
+    }
+    let (x_w, progress) = whnf_progress(env, ctx, x);
+    match x_w {
+        Term::IntLit(n) => u8::try_from(&n).ok().map(|byte| (byte, progress.iota)),
+        _ => None,
+    }
+}
+
+/// The canonical UInt8 literal `narrow (IntLit n)`.
+fn uint8_literal(env: &GlobalEnv, byte: u8) -> Term {
+    let carrier = env
+        .uint8_literal_carrier()
+        .expect("a UInt8 row is registered only after its carrier");
+    Term::app(
+        Term::const_(carrier.narrow, vec![]),
+        Term::IntLit(BigInt::from(byte)),
+    )
+}
+
+/// The reduct of a fully applied registered literal operation (`16 §2.2`),
+/// with the operands' ι progress. `f_w` is the whnf of the function part and
+/// `arg` the last argument. `None` leaves the application neutral: an
+/// unregistered head, a partial or over-application, an operand that is not
+/// a canonical literal after whnf, or a failed guard (zero divisor,
+/// checked-byte overflow).
+fn literal_operation_reduct(
+    env: &GlobalEnv,
+    ctx: &Context,
+    f_w: &Term,
+    arg: &Term,
+) -> Option<(Term, bool)> {
+    use crate::env::LiteralOperation as L;
+    let registered = |head: &Term| match head {
+        Term::Const { id, level_args } if level_args.is_empty() => env.literal_operation(*id),
+        _ => None,
+    };
+    if let Some(L::Uint8ToInt) = registered(f_w) {
+        let (v_w, vp) = whnf_progress(env, ctx, arg);
+        let (byte, xp) = uint8_literal_value(env, ctx, &v_w)?;
+        return Some((Term::IntLit(BigInt::from(byte)), vp.iota || xp));
+    }
+    let Term::App(head, lhs) = f_w else {
+        return None;
+    };
+    let op = registered(head)?;
+    let (l_w, lp) = whnf_progress(env, ctx, lhs);
+    let (r_w, rp) = whnf_progress(env, ctx, arg);
+    let mut iota = lp.iota || rp.iota;
+    let reduct = match op {
+        L::Uint8ToInt => return None,
+        L::AddUint8 | L::WrappingAddUint8 => {
+            let (a, ap) = uint8_literal_value(env, ctx, &l_w)?;
+            let (b, bp) = uint8_literal_value(env, ctx, &r_w)?;
+            iota |= ap || bp;
+            let byte = match op {
+                L::AddUint8 => a.checked_add(b)?,
+                _ => a.wrapping_add(b),
+            };
+            uint8_literal(env, byte)
+        }
+        L::AddInt
+        | L::SubInt
+        | L::MulInt
+        | L::DivInt
+        | L::ModInt
+        | L::EqInt { .. }
+        | L::LeqInt { .. } => {
+            let (Term::IntLit(m), Term::IntLit(n)) = (&l_w, &r_w) else {
+                return None;
+            };
+            let zero = BigInt::from(0u8);
+            match op {
+                L::AddInt => Term::IntLit(m + n),
+                L::SubInt => Term::IntLit(m - n),
+                L::MulInt => Term::IntLit(m * n),
+                // `BigInt` `/` and `%` truncate toward zero: (-7) mod 3 = -1.
+                L::DivInt if *n != zero => Term::IntLit(m / n),
+                L::ModInt if *n != zero => Term::IntLit(m % n),
+                L::DivInt | L::ModInt => return None,
+                L::EqInt { true_id, false_id } => {
+                    Term::constructor(if m == n { true_id } else { false_id }, vec![])
+                }
+                L::LeqInt { true_id, false_id } => {
+                    Term::constructor(if m <= n { true_id } else { false_id }, vec![])
+                }
+                L::Uint8ToInt | L::AddUint8 | L::WrappingAddUint8 => {
+                    unreachable!("byte rows are dispatched above")
+                }
+            }
+        }
+    };
+    Some((reduct, iota))
+}
+
 /// The sole weak-head reducer, additionally reporting [`WhnfProgress`]. The
 /// reduced `Term` is exactly what the historical `whnf` produced; the only
 /// addition is the `iota` flag — set iff an `iota_reduct` was successfully
@@ -149,70 +256,14 @@ fn whnf_progress_mode(
                 let (f_w, fp) =
                     whnf_progress_mode(env, ctx, f, defer_head_delta, defer_stuck_nested_delta);
                 iota |= fp.iota;
-                // ADR 0013 Layer 2: the registered leq_int on two IntLit
-                // values computes by the same BigInt <= as the interpreter.
-                // The operation must have the registered Int -> Int -> Bool
-                // signature; any non-literal operand leaves the call neutral.
-                if let Term::App(op, lhs) = &f_w {
-                    if let Term::Const { id, level_args } = op.as_ref() {
-                        if level_args.is_empty() {
-                            let bool_ctors = match (env.lookup(*id), env.int_lit_type()) {
-                                (
-                                    Some(Decl::Primitive {
-                                        ty: Term::Pi(first_ty, rest),
-                                        reduction: PrimReduction::Op { symbol: "leq_int" },
-                                        ..
-                                    }),
-                                    Some(int_id),
-                                ) if first_ty.as_ref() == &Term::const_(int_id, vec![]) => {
-                                    match rest.as_ref() {
-                                        Term::Pi(second_ty, result_ty)
-                                            if second_ty.as_ref()
-                                                == &Term::const_(int_id, vec![]) =>
-                                        {
-                                            match result_ty.as_ref() {
-                                                Term::IndFormer {
-                                                    id: bool_id,
-                                                    level_args,
-                                                } if level_args.is_empty() => env
-                                                    .inductive(*bool_id)
-                                                    .filter(|ind| {
-                                                        ind.params.is_empty()
-                                                            && ind.indices.is_empty()
-                                                            && ind.constructors.len() == 2
-                                                            && ind.constructors.iter().all(|c| {
-                                                                c.args.is_empty()
-                                                                    && c.target_indices.is_empty()
-                                                            })
-                                                    })
-                                                    .map(|ind| {
-                                                        (
-                                                            ind.constructors[0].id,
-                                                            ind.constructors[1].id,
-                                                        )
-                                                    }),
-                                                _ => None,
-                                            }
-                                        }
-                                        _ => None,
-                                    }
-                                }
-                                _ => None,
-                            };
-                            if let Some((true_id, false_id)) = bool_ctors {
-                                let (lhs_w, lp) = whnf_progress(env, ctx, lhs);
-                                let (rhs_w, rp) = whnf_progress(env, ctx, a);
-                                if let (Term::IntLit(m), Term::IntLit(n)) = (&lhs_w, &rhs_w) {
-                                    iota |= lp.iota || rp.iota;
-                                    cur = Term::constructor(
-                                        if m <= n { true_id } else { false_id },
-                                        vec![],
-                                    );
-                                    continue;
-                                }
-                            }
-                        }
-                    }
+                // ADR 0013 Layer 2, `16 §2.2`: a registered literal operation
+                // computes only when every operand, after whnf in ctx, is a
+                // canonical literal and its guard holds. Dispatch is by the
+                // registered identity, never by symbol; otherwise neutral.
+                if let Some((reduct, operand_iota)) = literal_operation_reduct(env, ctx, &f_w, a) {
+                    iota |= operand_iota;
+                    cur = reduct;
+                    continue;
                 }
                 // K3: only the registered String -> List Char operation on
                 // an immutable checked String literal. No other primitive
@@ -1773,6 +1824,7 @@ fn debug_assert_deferred_fixed_point(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::env::PrimReduction;
     use crate::term::{Level, LevelVar};
 
     struct FoldingFixture {

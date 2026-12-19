@@ -1,5 +1,6 @@
 //! KERNEL-INT-DIV-MOD-NATIVE, independent Ops/evaluation slice.
-//! Promise class: durable runtime and kernel-neutrality invariants (18a §5.2).
+//! Promise class: durable runtime and kernel-computation invariants (18a §5.2,
+//! 16 §2.2: closed literals compute; a zero divisor stays neutral).
 //! Raw `/` and `%` obligations are a separately gated surface deliverable.
 
 use std::collections::BTreeSet;
@@ -37,13 +38,13 @@ fn absolute(value: &BigInt) -> BigInt {
 }
 
 #[test]
-fn registered_div_mod_are_binary_int_ops_and_kernel_neutral() {
+fn registered_div_mod_are_binary_int_ops_computed_on_nonzero_literals() {
     let elab = ElabEnv::new().expect("numeric prelude");
     let int = Term::const_(elab.globals["Int"], vec![]);
     let expected_ty = Term::pi(int.clone(), Term::pi(int.clone(), int.clone()));
     let trusted: BTreeSet<_> = elab.env.trusted_base().into_iter().collect();
     let context = Context::new();
-    for symbol in ["div_int", "mod_int"] {
+    for (symbol, quotient_or_remainder) in [("div_int", 3), ("mod_int", 1)] {
         let id = elab.globals[symbol];
         assert!(trusted.contains(&id), "registered Op {symbol} is trusted");
         assert!(
@@ -62,8 +63,14 @@ fn registered_div_mod_are_binary_int_ops_and_kernel_neutral() {
         assert_eq!(infer(&elab.env, &context, &applied).unwrap(), int);
         assert_eq!(
             whnf(&elab.env, &context, &applied),
-            applied,
-            "{symbol} must not execute in kernel conversion even on literals"
+            Term::IntLit(quotient_or_remainder.into()),
+            "{symbol} computes on two closed literals with a nonzero divisor"
+        );
+        let by_zero = call(id, 7.into(), 0.into());
+        assert_eq!(
+            whnf(&elab.env, &context, &by_zero),
+            by_zero,
+            "{symbol} stays neutral at a zero divisor"
         );
     }
     assert_eq!(

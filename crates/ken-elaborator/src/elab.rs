@@ -16065,6 +16065,19 @@ fn elab_num_lit_checked(
                             span: span.clone(),
                         });
                     }
+                    // `16 §2.2`: every UInt8 literal is the canonical
+                    // `int_to_uint8_raw (IntLit n)` the kernel computes on,
+                    // never a fresh opaque constant. The range check above
+                    // keeps `n` in 0..=255.
+                    if ty_id == nenv.uint8_id {
+                        let carrier = cx.env.uint8_literal_carrier().ok_or_else(|| {
+                            ElabError::Internal("UInt8 literal carrier is not registered".into())
+                        })?;
+                        return Ok(Term::app(
+                            Term::const_(carrier.narrow, vec![]),
+                            Term::IntLit(n.clone()),
+                        ));
+                    }
                     Some(crate::numbers::int_lit_val(n))
                 } else {
                     None
