@@ -139,3 +139,18 @@ the Architect's `1.5m` correction, and the named GNU divergences in §2.
 They do not execute a parser, establish all cases of the Completion laws,
 or assert GNU compatibility beyond the frame's stated measurements. No
 parser execution, conformance execution, CI result, or landing is claimed.
+
+## Clean-room provenance
+
+CV provenance for assembled candidate
+`df09f3a67d30a776e52930a3e8905953a978cf8c`:
+`no-reference-contact`: the CV did not consult external reference material or
+reference implementations (permissive or copyleft) while preparing or
+reviewing the seed and candidate. Expected outputs were derived from the
+candidate's §86 contract and first-principles arithmetic. Internal sources
+included Ken's issue frame (with its already-recorded GNU 9.7 observations),
+conformance README/examples, and the Architect's in-space ruling. No material
+under `local/refs/` was consulted. The frame's GNU observations were used as
+recorded input inventory; no GNU source or utility was consulted or run. No
+copyleft reference was consulted, so an originality scan is not applicable.
+This record covers CV activity, not other seats' reference contact.
