@@ -397,11 +397,11 @@ fn assert_exact_terminal_artifacts_in_census_thread(name: &'static str, source: 
     });
 }
 
-/// Runs `operation` under the grafted-spine `Exact` observation (no
+/// Runs `operation` under the terminal-only grafted-spine observation (no
 /// mutation), then checks the CAPACITY item-5 member law on what it recorded.
 fn with_exact_terminal_members<T>(name: &str, operation: impl FnOnce() -> T) -> T {
     let (result, observations, applications) = ken_runtime::with_grafted_spine_validation_mutation(
-        ken_runtime::GraftedSpineValidationMutation::Exact,
+        ken_runtime::GraftedSpineValidationMutation::TerminalsOnly,
         operation,
     );
     assert_eq!(applications, 0, "Exact applies no mutation");

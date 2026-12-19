@@ -345,6 +345,10 @@ pub(in crate::cranelift_backend) struct GraftedSpineQuery {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GraftedSpineValidationMutation {
     Exact,
+    /// Records only the terminal population (member, body, node, control
+    /// word): no validation query and no topology rendering. Applies no
+    /// mutation.
+    TerminalsOnly,
     SubstituteExpectedSource {
         /// The response owner of a specialized row; `None` names a deferred row.
         owner: Option<u32>,
@@ -436,7 +440,8 @@ fn prepare_validation_inputs(
     if let Some(mutation) = GRAFTED_SPINE_VALIDATION_MUTATION.with(std::cell::Cell::get) {
         for row in &mut inputs {
             match mutation {
-                GraftedSpineValidationMutation::Exact => {}
+                GraftedSpineValidationMutation::Exact
+                | GraftedSpineValidationMutation::TerminalsOnly => {}
                 GraftedSpineValidationMutation::SubstituteExpectedSource {
                     owner: selected_owner,
                     member: selected_member,
@@ -772,25 +777,31 @@ impl GraftedSpineControlGraph {
         {
             return;
         }
+        let terminals_only = GRAFTED_SPINE_VALIDATION_MUTATION.with(std::cell::Cell::get)
+            == Some(GraftedSpineValidationMutation::TerminalsOnly);
         // The sorted first planner row is stable across the two compilations.
         // Its expected source was already captured (and, for the second run,
         // mutated) before any emitted Function entered the graph builder.
-        let validations = validation_inputs
-            .into_iter()
-            .next()
-            .into_iter()
-            .map(
-                |row| GraftedSpineValidationObservation {
-                    owner: row.owner_ordinal(),
-                    member: row.member().observation_ordinal(),
-                    expected_source: row.expected_source().observation_ordinal(),
-                    outcome: self
-                        .query(row)
-                        .map(|_| ())
-                        .map_err(|error| error.to_string()),
-                },
-            )
-            .collect();
+        let validations = if terminals_only {
+            Vec::new()
+        } else {
+            validation_inputs
+                .into_iter()
+                .next()
+                .into_iter()
+                .map(
+                    |row| GraftedSpineValidationObservation {
+                        owner: row.owner_ordinal(),
+                        member: row.member().observation_ordinal(),
+                        expected_source: row.expected_source().observation_ordinal(),
+                        outcome: self
+                            .query(row)
+                            .map(|_| ())
+                            .map_err(|error| error.to_string()),
+                    },
+                )
+                .collect()
+        };
         let terminals = self
             .functions
             .values()
@@ -810,11 +821,14 @@ impl GraftedSpineControlGraph {
             observations
                 .borrow_mut()
                 .push(GraftedSpineActualLoweringObservation {
-                    topology: self
-                        .typed_edges()
-                        .into_iter()
-                        .map(|edge| format!("{edge:?}"))
-                        .collect(),
+                    topology: if terminals_only {
+                        Vec::new()
+                    } else {
+                        self.typed_edges()
+                            .into_iter()
+                            .map(|edge| format!("{edge:?}"))
+                            .collect()
+                    },
                     terminals,
                     validations,
                 })
