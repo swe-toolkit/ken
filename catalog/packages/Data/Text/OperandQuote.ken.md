@@ -25,40 +25,105 @@ import Core.Logic.Transport (cong, sym)
 
 import Data.Collections.Derived (list_append)
 
-const tick_byte : UInt8 = (39 : UInt8)
+pub fn quote_operand_bytes (b : Bytes) : Bytes =
+  list_to_bytes (quote_operand_list (bytes_to_list b))
 
-const backslash_byte : UInt8 = (92 : UInt8)
+pub fn quote_operand_list (xs : List UInt8) : List UInt8 =
+  Cons UInt8 tick_byte (list_append UInt8 (quote_operand_body xs) operand_tick)
 
-const tick_code : Int = (39 : Int)
+pub fn quote_operand_body (xs : List UInt8) : List UInt8 =
+  match xs {
+    Nil ↦ Nil UInt8;
+    Cons x rest ↦ list_append UInt8 (quote_operand_byte x) (quote_operand_body rest)
+  }
 
-const backslash_code : Int = (92 : Int)
+pub fn quote_operand_byte (b : UInt8) : List UInt8 =
+  byte_form
+    b
+    (operand_printable b)
+    (operand_code b tick_code)
+    (operand_code b backslash_code)
+    (operand_named b)
 
-const printable_low : Int = (32 : Int)
+fn byte_form
+      (b : UInt8) (fits : Bool) (tick : Bool) (slash : Bool) (named : Bool)
+    : List UInt8 =
+  match fits {
+    True ↦ printable_form b tick slash;
+    False ↦ unprintable_form b named
+  }
 
-const printable_high : Int = (126 : Int)
+fn printable_form (b : UInt8) (tick : Bool) (slash : Bool) : List UInt8 =
+  match tick {
+    True ↦ escape tick_byte;
+    False ↦
+      match slash {
+        True ↦ escape backslash_byte;
+        False ↦ singleton b
+      }
+  }
 
-const named_low : Int = (7 : Int)
+fn unprintable_form (b : UInt8) (named : Bool) : List UInt8 =
+  match named {
+    True ↦ escape (operand_letter b);
+    False ↦ octal_form b
+  }
 
-const named_high : Int = (13 : Int)
+fn octal_form (b : UInt8) : List UInt8 =
+  let n =
+    uint8_to_int b
+  in
+    Cons UInt8 backslash_byte
+    (Cons UInt8 (operand_digit (div_int n octal_square))
+    (Cons UInt8 (operand_digit (mod_int (div_int n octal_base) octal_base))
+    (singleton (operand_digit (mod_int n octal_base)))))
 
-const octal_base : Int = (8 : Int)
+fn operand_letter (b : UInt8) : UInt8 =
+  letter_table
+    (operand_code b (7 : Int))
+    (operand_code b (8 : Int))
+    (operand_code b (9 : Int))
+    (operand_code b (10 : Int))
+    (operand_code b (11 : Int))
+    (operand_code b (12 : Int))
 
-const octal_square : Int = (64 : Int)
+fn letter_table
+      (c0 : Bool) (c1 : Bool) (c2 : Bool) (c3 : Bool) (c4 : Bool) (c5 : Bool)
+    : UInt8 =
+  match c0 {
+    True ↦ (97 : UInt8);
+    False ↦
+      match c1 {
+        True ↦ (98 : UInt8);
+        False ↦
+          match c2 {
+            True ↦ (116 : UInt8);
+            False ↦
+              match c3 {
+                True ↦ (110 : UInt8);
+                False ↦
+                  match c4 {
+                    True ↦ (118 : UInt8);
+                    False ↦
+                      match c5 {
+                        True ↦ (102 : UInt8);
+                        False ↦ (114 : UInt8)
+                      }
+                  }
+              }
+          }
+      }
+  }
 
-fn operand_code (b : UInt8) (n : Int) : Bool = eq_int (uint8_to_int b) n
-
-fn in_interval (lo : Int) (hi : Int) (n : Int) : Bool = bool_and (leq_int lo n) (leq_int n hi)
-
-fn operand_printable (b : UInt8) : Bool =
-  in_interval printable_low printable_high (uint8_to_int b)
-
-fn operand_named (b : UInt8) : Bool = in_interval named_low named_high (uint8_to_int b)
-
-fn singleton (b : UInt8) : List UInt8 = Cons UInt8 b (Nil UInt8)
-
-fn escape (b : UInt8) : List UInt8 = Cons UInt8 backslash_byte (singleton b)
-
-const operand_tick : List UInt8 = singleton tick_byte
+fn operand_digit (n : Int) : UInt8 =
+  digit_table
+    (eq_int n (0 : Int))
+    (eq_int n (1 : Int))
+    (eq_int n (2 : Int))
+    (eq_int n (3 : Int))
+    (eq_int n (4 : Int))
+    (eq_int n (5 : Int))
+    (eq_int n (6 : Int))
 
 fn digit_table
       (c0 : Bool) (c1 : Bool) (c2 : Bool) (c3 : Bool) (c4 : Bool) (c5 : Bool) (c6 : Bool)
@@ -92,105 +157,40 @@ fn digit_table
       }
   }
 
-fn operand_digit (n : Int) : UInt8 =
-  digit_table
-    (eq_int n (0 : Int))
-    (eq_int n (1 : Int))
-    (eq_int n (2 : Int))
-    (eq_int n (3 : Int))
-    (eq_int n (4 : Int))
-    (eq_int n (5 : Int))
-    (eq_int n (6 : Int))
+fn escape (b : UInt8) : List UInt8 = Cons UInt8 backslash_byte (singleton b)
 
-fn letter_table
-      (c0 : Bool) (c1 : Bool) (c2 : Bool) (c3 : Bool) (c4 : Bool) (c5 : Bool)
-    : UInt8 =
-  match c0 {
-    True ↦ (97 : UInt8);
-    False ↦
-      match c1 {
-        True ↦ (98 : UInt8);
-        False ↦
-          match c2 {
-            True ↦ (116 : UInt8);
-            False ↦
-              match c3 {
-                True ↦ (110 : UInt8);
-                False ↦
-                  match c4 {
-                    True ↦ (118 : UInt8);
-                    False ↦
-                      match c5 {
-                        True ↦ (102 : UInt8);
-                        False ↦ (114 : UInt8)
-                      }
-                  }
-              }
-          }
-      }
-  }
+fn singleton (b : UInt8) : List UInt8 = Cons UInt8 b (Nil UInt8)
 
-fn operand_letter (b : UInt8) : UInt8 =
-  letter_table
-    (operand_code b (7 : Int))
-    (operand_code b (8 : Int))
-    (operand_code b (9 : Int))
-    (operand_code b (10 : Int))
-    (operand_code b (11 : Int))
-    (operand_code b (12 : Int))
+const operand_tick : List UInt8 = singleton tick_byte
 
-fn octal_form (b : UInt8) : List UInt8 =
-  let n =
-    uint8_to_int b
-  in
-    Cons UInt8 backslash_byte
-    (Cons UInt8 (operand_digit (div_int n octal_square))
-    (Cons UInt8 (operand_digit (mod_int (div_int n octal_base) octal_base))
-    (singleton (operand_digit (mod_int n octal_base)))))
+fn operand_printable (b : UInt8) : Bool =
+  in_interval printable_low printable_high (uint8_to_int b)
 
-fn printable_form (b : UInt8) (tick : Bool) (slash : Bool) : List UInt8 =
-  match tick {
-    True ↦ escape tick_byte;
-    False ↦
-      match slash {
-        True ↦ escape backslash_byte;
-        False ↦ singleton b
-      }
-  }
+fn operand_named (b : UInt8) : Bool = in_interval named_low named_high (uint8_to_int b)
 
-fn unprintable_form (b : UInt8) (named : Bool) : List UInt8 =
-  match named {
-    True ↦ escape (operand_letter b);
-    False ↦ octal_form b
-  }
+fn in_interval (lo : Int) (hi : Int) (n : Int) : Bool = bool_and (leq_int lo n) (leq_int n hi)
 
-fn byte_form
-      (b : UInt8) (fits : Bool) (tick : Bool) (slash : Bool) (named : Bool)
-    : List UInt8 =
-  match fits {
-    True ↦ printable_form b tick slash;
-    False ↦ unprintable_form b named
-  }
+fn operand_code (b : UInt8) (n : Int) : Bool = eq_int (uint8_to_int b) n
 
-pub fn quote_operand_byte (b : UInt8) : List UInt8 =
-  byte_form
-    b
-    (operand_printable b)
-    (operand_code b tick_code)
-    (operand_code b backslash_code)
-    (operand_named b)
+const tick_byte : UInt8 = (39 : UInt8)
 
-pub fn quote_operand_body (xs : List UInt8) : List UInt8 =
-  match xs {
-    Nil ↦ Nil UInt8;
-    Cons x rest ↦ list_append UInt8 (quote_operand_byte x) (quote_operand_body rest)
-  }
+const backslash_byte : UInt8 = (92 : UInt8)
 
-pub fn quote_operand_list (xs : List UInt8) : List UInt8 =
-  Cons UInt8 tick_byte (list_append UInt8 (quote_operand_body xs) operand_tick)
+const tick_code : Int = (39 : Int)
 
-pub fn quote_operand_bytes (b : Bytes) : Bytes =
-  list_to_bytes (quote_operand_list (bytes_to_list b))
+const backslash_code : Int = (92 : Int)
+
+const printable_low : Int = (32 : Int)
+
+const printable_high : Int = (126 : Int)
+
+const named_low : Int = (7 : Int)
+
+const named_high : Int = (13 : Int)
+
+const octal_base : Int = (8 : Int)
+
+const octal_square : Int = (64 : Int)
 ```
 
 ## Using it
