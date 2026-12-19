@@ -28,6 +28,11 @@
 //! is outside the loaded population; the emitter itself has one UInt8
 //! branch (`elab_num_lit_checked`), which the prelude and the terminal
 //! rows exercise directly.
+//!
+//! Placement: the census reads all of `catalog/packages`, and the language
+//! lane checks out only the language layer of it
+//! (`scripts/ci-strip-catalog.py`), so this binary carries the `cat_` prefix
+//! and runs in the catalog lane.
 
 use std::path::{Path, PathBuf};
 
