@@ -22758,10 +22758,17 @@ pub(crate) fn innermost_refine_pred(ty: &RType) -> Option<&RExpr> {
 /// The only admission route for a written callable signature. The raw
 /// checked core retains refined domains and codomains as subset Σ types;
 /// level metas remain unsolved until the declaration body can constrain them.
+/// `decl_span` locates a kind error: the resolver gives every binder Π of a
+/// signature its codomain's span, so `ty.span()` would point at the result.
 #[must_use]
-fn elab_signature(cx: &mut ElabCtx<'_>, ty: &RType, result: bool) -> Result<Term, ElabError> {
+fn elab_signature(
+    cx: &mut ElabCtx<'_>,
+    ty: &RType,
+    result: bool,
+    decl_span: &Span,
+) -> Result<Term, ElabError> {
     let signature = elab_type_in_slot(cx, ty, RefinementSlot::Signature { result })?;
-    ensure_signature_is_a_type(cx, &signature, ty.span())?;
+    ensure_signature_is_a_type(cx, &signature, decl_span)?;
     Ok(signature)
 }
 
@@ -22778,13 +22785,14 @@ fn ensure_signature_is_a_type(
     signature: &Term,
     span: &Span,
 ) -> Result<(), ElabError> {
-    let sort = kernel_infer_in_context_open(cx, &cx.ctx, signature).map_err(|error| match error {
-        CurrentKernelQueryError::View(error) => error,
-        CurrentKernelQueryError::Kernel(error) => ElabError::KernelRejected {
-            error,
-            span: span.clone(),
-        },
-    })?;
+    let sort =
+        kernel_infer_in_context_open(cx, &cx.ctx, signature).map_err(|error| match error {
+            CurrentKernelQueryError::View(error) => error,
+            CurrentKernelQueryError::Kernel(error) => ElabError::KernelRejected {
+                error,
+                span: span.clone(),
+            },
+        })?;
     match whnf(cx.env, &cx.ctx, &sort) {
         Term::Type(_) | Term::Omega(_) => Ok(()),
         other => Err(ElabError::TypeMismatch {
@@ -23151,7 +23159,7 @@ fn elaborate_v0(
             .with_local_dicts(local_dicts)
             .with_preconditions(preconditions, PremiseHoles::Reported);
         let (body_raw, ty_raw) = if let Some(ty) = &rdecl.ty {
-            let ty_c = elab_signature(&mut cx, ty, false)?;
+            let ty_c = elab_signature(&mut cx, ty, false, &rdecl.span)?;
             let (ty_c, changed) = returned_tree_signature(&mut cx, rdecl, ty_c)?;
             cx.returned_tree_mode = changed;
             let body_c = check_result_position(&mut cx, &rdecl.body, &ty_c, &rdecl.span, &[])?;
@@ -23273,7 +23281,7 @@ fn elaborate_recursive_view(
         let ty = rdecl.ty.as_ref().ok_or_else(|| {
             ElabError::Internal("recursive declaration requires a type annotation".into())
         })?;
-        let ty_c = elab_signature(&mut cx, ty, false)?;
+        let ty_c = elab_signature(&mut cx, ty, false, &rdecl.span)?;
         let (ty_c, returned_tree_mode) = returned_tree_signature(&mut cx, rdecl, ty_c)?;
         (cx.metas.zonk_term(&ty_c), std::mem::take(&mut cx.obligations), returned_tree_mode)
     };
@@ -23411,7 +23419,7 @@ pub(crate) fn elaborate_mutual_group(
                 rdecl.name
             ))
         })?;
-        let ty_c = elab_signature(&mut cx, ty, false)?;
+        let ty_c = elab_signature(&mut cx, ty, false, &rdecl.span)?;
         let (ty_c, changed) = returned_tree_signature(&mut cx, rdecl, ty_c)?;
         ty_cores.push(cx.metas.zonk_term(&ty_c));
         returned_modes.push(changed);
@@ -23863,7 +23871,7 @@ fn elaborate_view_with_spec(
                         "recursive declaration with spec clauses requires a type annotation".into(),
                     )
                 })?;
-                let carrier_ty = elab_signature(&mut cx, ty, literal_return)?;
+                let carrier_ty = elab_signature(&mut cx, ty, literal_return, &rdecl.span)?;
                 let (carrier_ty, changed) = returned_tree_signature(&mut cx, rdecl, carrier_ty)?;
                 let req_cores = install_requires_assumptions(
                     &mut cx,
@@ -24254,7 +24262,7 @@ fn elaborate_prop_decl(
         let mut cx = ElabCtx::new(env, globals, num_values, numeric_env, refinement_facts, rdecl.name.clone())
             .with_classes(class_env, provenance, standard_operators, *effect_rows, declaration_param_latents(rdecl.ty.as_ref(), &rdecl.body, effect_rows))
             .with_preconditions(preconditions, PremiseHoles::Refused);
-        let ty = elab_signature(&mut cx, prop_ty, false)?;
+        let ty = elab_signature(&mut cx, prop_ty, false, &rdecl.span)?;
         let ty = cx.metas.zonk_term(&ty);
         let body = top_body_for_prop_type(env, &ty, &rdecl.span)?;
         (ty, body)
@@ -24345,7 +24353,7 @@ fn elaborate_checked_theorem(
         let ty = rdecl.ty.as_ref().ok_or_else(|| {
             ElabError::Internal(format!("checked theorem '{}' has no type", rdecl.name))
         })?;
-        let ty_core = elab_signature(&mut cx, ty, false)?;
+        let ty_core = elab_signature(&mut cx, ty, false, &rdecl.span)?;
         let ty_core = cx.metas.zonk_term(&ty_core);
         ensure_omega_type(cx.env, &Context::new(), &ty_core, &rdecl.span)?;
         if let Some(subject) = attached_subject {

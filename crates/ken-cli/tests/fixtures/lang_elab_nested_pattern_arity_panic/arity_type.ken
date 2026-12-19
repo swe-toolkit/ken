@@ -1,0 +1,5 @@
+data Triple (s : Type) (f : Type) : Type where {
+  MkTriple : s → f → Triple s f
+}
+
+fn first (p : Triple Bool) : Int = (0 : Int)

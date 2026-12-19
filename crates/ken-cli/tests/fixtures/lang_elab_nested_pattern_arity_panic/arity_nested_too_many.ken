@@ -1,0 +1,11 @@
+data Triple (s : Type) (f : Type) : Type where {
+  MkTriple : Int → s → f → Triple s f;
+  Other : f → Triple s f
+}
+
+fn first (p : Result (Triple Bool Bool) Int) : Int =
+  match p {
+    Err (MkTriple _ _ _ _) ↦ (0 : Int);
+    Err (Other _) ↦ (1 : Int);
+    Ok n ↦ n
+  }
