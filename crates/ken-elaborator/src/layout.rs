@@ -1390,8 +1390,11 @@ impl<'a> LayoutPrinter<'a> {
     /// ordinary break gives a segment boundary there. Every piece after the
     /// first is a continuation, nested `INDENT_WIDTH` as in that break, so a
     /// spine that leads the slice keeps the enclosing indent and one that
-    /// follows leading tokens is nested from their line. Returns `None` when
-    /// no run is a spine, leaving the ordinary break unchanged.
+    /// follows leading tokens is nested from their line. An arrow-chain
+    /// slice, one with a depth-0 `→` after its first token, is split at
+    /// its depth-0 arrows first, one domain per line, each domain printed
+    /// by `rest`. Returns `None` when no run is a spine, leaving the
+    /// ordinary break unchanged.
     fn sub_run_spine_slice(
         &self,
         indices: &[usize],
@@ -1452,6 +1455,52 @@ impl<'a> LayoutPrinter<'a> {
         }
         if spines.is_empty() {
             return None;
+        }
+
+        // A depth-0 `→` after the first token makes the slice an arrow
+        // chain. The chain is the outer break structure: it fits flat or
+        // breaks before every top-level `→`, one domain per line
+        // (`31-lexical.md` 257-258), as the return-type ladder does. Each
+        // domain is printed by `rest` on its own, so a domain that holds
+        // the spine packs it from the domain's line.
+        let mut arrows = vec![0usize];
+        let mut paren_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        for position in 0..indices.len() {
+            match kind(position) {
+                Token::Arrow
+                    if position > 0
+                        && paren_depth == 0
+                        && bracket_depth == 0
+                        && brace_depth == 0 =>
+                {
+                    arrows.push(position)
+                }
+                Token::LParen => paren_depth += 1,
+                Token::RParen => paren_depth = paren_depth.saturating_sub(1),
+                Token::LBracket => bracket_depth += 1,
+                Token::RBracket => bracket_depth = bracket_depth.saturating_sub(1),
+                Token::LBrace => brace_depth += 1,
+                Token::RBrace => brace_depth = brace_depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if arrows.len() > 1 {
+            let head = rest(self, &indices[..arrows[1]]);
+            let mut continuation = Vec::new();
+            for (position, start) in arrows.iter().copied().enumerate().skip(1) {
+                let end = arrows.get(position + 1).copied().unwrap_or(indices.len());
+                continuation.push(self.token_boundary(
+                    indices[start - 1],
+                    indices[start],
+                    Doc::line(),
+                ));
+                continuation.push(rest(self, &indices[start..end]).fit_group());
+            }
+            return Some(
+                Doc::concat([head, Doc::concat(continuation).nest(INDENT_WIDTH)]).fit_group(),
+            );
         }
 
         // (start, end, is_spine, doc) in slice order.
