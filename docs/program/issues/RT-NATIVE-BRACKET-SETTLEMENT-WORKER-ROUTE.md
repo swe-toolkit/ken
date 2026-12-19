@@ -123,7 +123,7 @@ RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY.
   QA confirms that no other `transfer_bracket_k` consumer changes route;
   the ring runs that consumer check.
 - **AC-3.** The C4 durable row from CAPACITY item B stays green on both
-  arms. Every new test file has its `scripts/ci-read-sets.tsv` row, and
+  arms. Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row, and
   CI is green.
 
 ## Stop conditions

@@ -52,7 +52,7 @@ base, stop and report the mismatch; do not build around it.
 
 `catalog/packages/Capability/Filesystem/Path/Posix.ken.md`, plus one
 cost row in `crates/ken-elaborator/tests/cat_cc6b_path_posix_acceptance.rs`
-and its `scripts/ci-read-sets.tsv` row if the test's read set changes.
+and its `scripts/ci-read-sets.d/<test-stem>.tsv` row if the test's read set changes.
 The public names and types of the package do not change. No new trusted
 declaration, primitive or kernel change.
 

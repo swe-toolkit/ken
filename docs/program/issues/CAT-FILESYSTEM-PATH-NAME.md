@@ -52,7 +52,7 @@ Ergo WP framed after this lands.
   goes through the list view, not `Refl`.
 - **Models.** `crates/ken-elaborator/tests/cat_data_text_lines.rs` (a
   seed read verbatim through `include_str!`, with its
-  `scripts/ci-read-sets.tsv` row) and
+  `scripts/ci-read-sets.d/<test-stem>.tsv` row) and
   `cat_cc6b_path_posix_acceptance.rs`.
 
 Treat anchors as perishable. If a settled input is false on the landed
@@ -60,10 +60,10 @@ base, stop and report the mismatch; do not build around it.
 
 ## Deliverable
 
-The package and its laws, proved in Ken, with no `Axiom`.
-`trusted_base()` is unchanged as an identity set, and there is no
-primitive, kernel, surface or host change. Add one test file under
-`crates/ken-elaborator/tests/` with its `scripts/ci-read-sets.tsv` rows.
+The package and its laws, proved in Ken, with no `Axiom`. `trusted_base()` is
+unchanged as an identity set, and there is no primitive, kernel, surface or host
+change. Add one test file under `crates/ken-elaborator/tests/` with its
+`scripts/ci-read-sets.d/<test-stem>.tsv` rows.
 
 ## Acceptance
 

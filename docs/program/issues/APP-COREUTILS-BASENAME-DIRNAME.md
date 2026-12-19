@@ -68,7 +68,7 @@ Two new tools, `examples/basename/basename.ken` and
   - in `-a` mode, drop the suffix: `-s .c a.c` is red;
   - emit LF under `-z`: the `-z a/b` row is red.
 
-  Every new test file has its `scripts/ci-read-sets.tsv` row. CI is
+  Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row. CI is
   green on the exact candidate.
 
 ## Stop conditions

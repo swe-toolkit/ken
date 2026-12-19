@@ -69,7 +69,7 @@ once, all from `Protocol.Encoding.Crc32`.
   - apply `crc32_final` after every chunk instead of once;
   - print the CRC in hexadecimal;
   - stop at the first unreadable file.
-- **AC-4.** Every new test file has its `scripts/ci-read-sets.tsv` row.
+- **AC-4.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row.
   CI is green.
 
 ## Stop conditions

@@ -50,7 +50,7 @@ source that already round-trips.
   (found by reading the same printer or span arm) is fixed and pinned, or
   named with a disposition.
 - **AC-3.** The formatter corpus gates stay green, with no output change.
-  New tests have `scripts/ci-read-sets.tsv` rows. CI is green.
+  New tests have `scripts/ci-read-sets.d/<test-stem>.tsv` rows. CI is green.
 
 ## Stops
 

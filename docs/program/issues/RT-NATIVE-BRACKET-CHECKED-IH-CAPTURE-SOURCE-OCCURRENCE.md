@@ -61,7 +61,7 @@ planning/static_transition/aggregates.rs:5448 and reach `close`:
   unchanged, and the other rows in the file stay green.
 - **AC-2.** Reverting the edit reproduces the aggregates.rs:5448 string
   on all four rows.
-- **AC-3.** Every new test file has its `scripts/ci-read-sets.tsv` row,
+- **AC-3.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row,
   and CI is green.
 
 ## Stop conditions

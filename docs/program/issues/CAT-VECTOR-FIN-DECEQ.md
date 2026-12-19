@@ -39,29 +39,26 @@ Vector's trust delta at zero.
 
 ## Acceptance
 
-- **AC-0. Elaboration preflight.** Every instance head on main today is
-  closed or type-parameterised, and this one has a `Nat` index. Before
-  writing the proofs, compile a minimal instance and report whether its
-  head elaborates. If it does not, stop (see below). **Stopped
-  2026-12-15** (evt_14h1n05mtj4g0): the head is refused with K0004
-  because head variables are bound at `Type0`. Restart when
-  LANG-INSTANCE-HEAD-INDEX-SORT lands.
-- **AC-0b. Import trust, on restart.** Importing `DecEq` from
-  LawfulClasses, which declares four `ord_int_*` axioms, may move a
-  consumer's trusted-base comparison, such as
-  `lang_sibling_goal_refinement_match_frame.rs:46` ("Vector law adds no
-  trust"). This is unmeasured. Measure it before writing the proofs, and
-  stop if it moves.
-- **AC-1.** The instance is checked in Vector with zero postulates. A
-  catalog test applies `eq` to `FZero`/`FZero`, `FZero`/`FSuc` and
-  `FSuc`/`FSuc` at `n = 3`, and calls `sound` and `complete` on a
-  concrete pair.
+- **AC-0. Elaboration preflight.** Every instance head on main today is closed
+  or type-parameterised, and this one has a `Nat` index. Before writing the
+  proofs, compile a minimal instance and report whether its head elaborates. If
+  it does not, stop (see below). **Stopped 2026-12-15** (evt_14h1n05mtj4g0): the
+  head is refused with K0004 because head variables are bound at `Type0`.
+  Restart when LANG-INSTANCE-HEAD-INDEX-SORT lands.
+- **AC-0b. Import trust, on restart.** Importing `DecEq` from LawfulClasses,
+  which declares four `ord_int_*` axioms, may move a consumer's trusted-base
+  comparison, such as `lang_sibling_goal_refinement_match_frame.rs:46` ("Vector
+  law adds no trust"). This is unmeasured. Measure it before writing the proofs,
+  and stop if it moves.
+- **AC-1.** The instance is checked in Vector with zero postulates. A catalog
+  test applies `eq` to `FZero`/`FZero`, `FZero`/`FSuc` and `FSuc`/`FSuc` at
+  `n = 3`, and calls `sound` and `complete` on a concrete pair.
 - **AC-2.** Mutations, each red on a named row and green on restore:
   - `eq` returns `True` on `FZero`/`FSuc`;
-  - `eq` on `FSuc i`/`FSuc j` returns `True` without comparing `i` and `j`.
-  Each must fail to check, at `sound`, not only in a test.
-- **AC-3.** The Trust & derivation section names the instance and the
-  imports. Every new test file has its `scripts/ci-read-sets.tsv` row. CI
+  - `eq` on `FSuc i`/`FSuc j` returns `True` without comparing `i` and `j`. Each
+    must fail to check, at `sound`, not only in a test.
+- **AC-3.** The Trust & derivation section names the instance and the imports.
+  Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row. CI
   is green.
 
 ## Stop conditions

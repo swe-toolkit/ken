@@ -62,7 +62,7 @@ that elaborates today is refused.
 - **AC-2.** Restoring the recursion in each repaired walk reddens its AC-1
   row. Name each row and assertion.
 - **AC-3.** Every repository read a new test performs has its
-  `scripts/ci-read-sets.tsv` row (an empty read set owes none). CI is
+  `scripts/ci-read-sets.d/<test-stem>.tsv` row (an empty read set owes none). CI is
   green.
 
 ## Stops

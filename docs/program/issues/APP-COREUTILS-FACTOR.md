@@ -71,7 +71,7 @@ factors through `factors` from `Algorithm.Numeric.Factor`.
   - print the factors in descending order;
   - drop the space after the colon;
   - stop at the first invalid operand.
-- **AC-4.** Every new test file has its `scripts/ci-read-sets.tsv` row.
+- **AC-4.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row.
   CI is green.
 
 ## Stop conditions

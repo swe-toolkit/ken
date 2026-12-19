@@ -65,7 +65,7 @@ at N bytes through `fold_step` and `fold_finish` from `Data.Text.Fold`.
   `crates/ken-elaborator/tests/cat_data_text_fold.rs`, read the seed's
   shared block from `conformance/stdlib/text/seed-text-fold.md` by its
   heading instead of restating it, and add the seed's
-  `scripts/ci-read-sets.tsv` row for that test.
+  `scripts/ci-read-sets.d/<test-stem>.tsv` row for that test.
 
 ## Acceptance
 
@@ -82,7 +82,7 @@ at N bytes through `fold_step` and `fold_finish` from `Data.Text.Fold`.
   - pass `False` for `at_blanks` when `-s` is given;
   - default the width to 72.
 - **AC-4.** The seed follow-ups above are done, and every new test file
-  has its `scripts/ci-read-sets.tsv` row. CI is green.
+  has its `scripts/ci-read-sets.d/<test-stem>.tsv` row. CI is green.
 
 ## Stop conditions
 

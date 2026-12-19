@@ -51,26 +51,24 @@ base, stop and report the mismatch; do not build around it.
 
 ## Deliverable
 
-The package and its four laws, proved in Ken, with no `Axiom`.
-`trusted_base()` is unchanged as an identity set, and there is no
-primitive, kernel, surface or host change. Add one test file under
-`crates/ken-elaborator/tests/` with its `scripts/ci-read-sets.tsv` rows.
-`Data.Text.Expand` and `crates/ken-elaborator/tests/cat_data_text_expand.rs`
-are the models.
+The package and its four laws, proved in Ken, with no `Axiom`. `trusted_base()`
+is unchanged as an identity set, and there is no primitive, kernel, surface or
+host change. Add one test file under `crates/ken-elaborator/tests/` with its
+`scripts/ci-read-sets.d/<test-stem>.tsv` rows. `Data.Text.Expand` and
+`crates/ken-elaborator/tests/cat_data_text_expand.rs` are the models.
 
 ## Acceptance
 
-- **AC-0.** Before module authoring, compile the four law statements over
-  a skeleton `parse_duration` at the WP base, and report each as checked
-  or refused. No postulate. A refused statement is a stop.
-- **AC-1.** All four laws are kernel-checked at their stated types, and
-  the seed's rows evaluate as written. `1.5m` gives `MkDecimalSeconds 900
-  1`: a parser that scales only the integer part fails it. `00.0010s`
-  gives `MkDecimalSeconds 10 4`: a parser that drops leading fraction
-  zeros fails it.
-- **AC-2.** Mutations, each red on its named row and green on restore:
-  accepting a leading `+` reddens `duration_refuses_outside_grammar` or
-  the `+0` refusal row; accepting a lone `.` reddens the `.` refusal row.
+- **AC-0.** Before module authoring, compile the four law statements over a
+  skeleton `parse_duration` at the WP base, and report each as checked or
+  refused. No postulate. A refused statement is a stop.
+- **AC-1.** All four laws are kernel-checked at their stated types, and the
+  seed's rows evaluate as written. `1.5m` gives `MkDecimalSeconds 900 1`: a
+  parser that scales only the integer part fails it. `00.0010s` gives
+  `MkDecimalSeconds 10 4`: a parser that drops leading fraction zeros fails it.
+- **AC-2.** Mutations, each red on its named row and green on restore: accepting
+  a leading `+` reddens `duration_refuses_outside_grammar` or the `+0` refusal
+  row; accepting a lone `.` reddens the `.` refusal row.
 
 ## Stop
 

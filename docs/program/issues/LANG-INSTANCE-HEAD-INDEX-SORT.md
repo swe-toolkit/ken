@@ -52,7 +52,7 @@ whose variables sit only in `Type` positions behave as they do today.
     still checks and resolves unchanged.
 - **AC-2.** Mutation: forcing every head variable back to `Type0` turns
   the first AC-1 row red on its K0004 assertion. Restore turns it green.
-- **AC-3.** Every new test file has its `scripts/ci-read-sets.tsv` row.
+- **AC-3.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row.
   CI is green.
 
 ## Stop conditions

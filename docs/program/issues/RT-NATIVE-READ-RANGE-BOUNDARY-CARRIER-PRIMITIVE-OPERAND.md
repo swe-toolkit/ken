@@ -58,18 +58,18 @@ takes, and confirm the overflow path for `i64::MIN / -1`.
 
 ## Acceptance
 
-- **AC-1.** A fixture under `crates/ken-cli/tests/fixtures/` divides and
-  takes the remainder of a runtime `Int` (argv length), including a
-  negative dividend, and exits as the interpreter measures. Plain
-  `readRange`'s sentinel row retargets to its next first refusal, quoted
-  verbatim; the Architect expects the StaticArgumentRun text at
-  `aggregates.rs:4381` (`RT-NATIVE-CLOSURE-ARGUMENT-STATIC-RUN-ASSEMBLY`).
-- **AC-2.** A zero-divisor row aborts natively and panics in the
-  interpreter; neither yields a value. Swapping `DivInt` and `ModInt` in
-  the lowering reddens the AC-1 row. Removing `DivInt` from `ALL` restores
-  the verbatim BoundaryCarrier text on the readRange row.
-- **AC-3.** New test files have their `scripts/ci-read-sets.tsv` rows, and
-  CI is green.
+- **AC-1.** A fixture under `crates/ken-cli/tests/fixtures/` divides and takes
+  the remainder of a runtime `Int` (argv length), including a negative dividend,
+  and exits as the interpreter measures. Plain `readRange`'s sentinel row
+  retargets to its next first refusal, quoted verbatim; the Architect expects
+  the StaticArgumentRun text at `aggregates.rs:4381`
+  (`RT-NATIVE-CLOSURE-ARGUMENT-STATIC-RUN-ASSEMBLY`).
+- **AC-2.** A zero-divisor row aborts natively and panics in the interpreter;
+  neither yields a value. Swapping `DivInt` and `ModInt` in the lowering reddens
+  the AC-1 row. Removing `DivInt` from `ALL` restores the verbatim
+  BoundaryCarrier text on the readRange row.
+- **AC-3.** New test files have their `scripts/ci-read-sets.d/<test-stem>.tsv`
+  rows, and CI is green.
 
 ## Stop conditions
 

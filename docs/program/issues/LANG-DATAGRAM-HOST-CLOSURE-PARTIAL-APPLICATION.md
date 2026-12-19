@@ -95,7 +95,7 @@ a direct declaration call, and every other non-Lambda form, stays refused.
 - **Controls unchanged.** The other three exit programs keep their current
   first native refusal, and every completing native row keeps
   byte-identical output. Every new test file has its
-  `scripts/ci-read-sets.tsv` row.
+  `scripts/ci-read-sets.d/<test-stem>.tsv` row.
 
 ## Stop conditions
 

@@ -73,7 +73,7 @@ A new tool, `examples/od/od.ken`, with a README in the shape of
   - ignore `-v`: the 48-zero `-v` row is red;
   - pass `Some DumpOctal` for `-A n`: the `-A n` empty-file row is red.
 
-  Every new test file has its `scripts/ci-read-sets.tsv` row. CI is
+  Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row. CI is
   green on the exact candidate.
 
 ## Stop conditions

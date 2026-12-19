@@ -57,7 +57,7 @@ named, octal, printable and bytes_list. Injectivity is a tested fact,
 not a law: a build-side test evaluates all 256 bytes for exact spelling,
 pairwise distinctness and the prefix-free shape
 (`crates/ken-elaborator/tests/cat_data_text_operand_quote.rs` plus its
-`scripts/ci-read-sets.tsv` rows, Steward scope evt_5fxpm9xphh8hc).
+`scripts/ci-read-sets.d/<test-stem>.tsv` rows, Steward scope evt_5fxpm9xphh8hc).
 
 ## Acceptance
 

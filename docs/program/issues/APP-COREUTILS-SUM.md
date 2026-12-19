@@ -66,7 +66,7 @@ with 1024 for BSD and 512 for System V. All are from `Data.Binary.Sum`.
     observationally equivalent below 2^32 total octets, `evt_12cy32c22tn92`);
   - restart the BSD state at 0 for each chunk;
   - count 1024-byte blocks under System V.
-- **AC-4.** Every new test file has its `scripts/ci-read-sets.tsv` row.
+- **AC-4.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row.
   CI is green.
 
 ## Stop conditions

@@ -23,29 +23,27 @@ equal to the interpreter's.
 ## Settled inputs (origin/main `68959d837`)
 
 - **The refusal, verbatim (SPENT retarget).** "ObjectEmission/
-  checked_process_object: Cranelift backend failure: module operation
-  failed: compile-time response specialization is infeasible at
-  StaticOriginId(5979): a K capture has no closed static source
-  coordinate".
+  checked_process_object: Cranelift backend failure: module operation failed:
+  compile-time response specialization is infeasible at StaticOriginId(5979): a
+  K capture has no closed static source coordinate".
 - **Where it is decided.** `exact_capture_source`
   (`planning/static_transition/responses.rs:2472`), called for a
-  `ContinuationWorkerCaptureSource::Lexical` worker capture at :3346. It
-  walks the owner's environment with
-  `walk_continuation_value_environment` and refuses at :2496 when the
-  captured `Var` resolves to `ContinuationValueSourceAuthority::Open`.
-  Sibling refusals in the same function: not a `Var` alias (:2489),
-  index outside the environment (:2493), multiple sources (:2499).
-- **Where Open comes from.** `continuations.rs:3800-3875`: a target-found
-  walk, an out-of-range `Var`, and every join with an Open side. A
-  `Let`-bound host-effect result or direct declaration call is minted
-  producer-local (`RT-CONTSRC-PRODUCER-LOCAL` D2); other bound values stay
-  Open.
+  `ContinuationWorkerCaptureSource::Lexical` worker capture at :3346. It walks
+  the owner's environment with `walk_continuation_value_environment` and refuses
+  at :2496 when the captured `Var` resolves to
+  `ContinuationValueSourceAuthority::Open`. Sibling refusals in the same
+  function: not a `Var` alias (:2489), index outside the environment (:2493),
+  multiple sources (:2499).
+- **Where Open comes from.** `continuations.rs:3800-3875`: a target-found walk,
+  an out-of-range `Var`, and every join with an Open side. A `Let`-bound
+  host-effect result or direct declaration call is minted producer-local
+  (`RT-CONTSRC-PRODUCER-LOCAL` D2); other bound values stay Open.
 - **The text is formatted at** `lowering/core.rs:3381`,
-  `lowering/effects.rs:4300`, `lowering/units.rs:2769/5635/5648/10208/
-  10381/10393` and `continuations.rs:1676`. Which one fires for 5979 is an
-  M0 fact.
-- **The pin scanner forbids origin ordinals in assertions.** Rows match the
-  text around the ordinal, as SPENT's retargeted sentinel does.
+  `lowering/effects.rs:4300`,
+  `lowering/units.rs:2769/5635/5648/10208/ 10381/10393` and
+  `continuations.rs:1676`. Which one fires for 5979 is an M0 fact.
+- **The pin scanner forbids origin ordinals in assertions.** Rows match the text
+  around the ordinal, as SPENT's retargeted sentinel does.
 
 ## Order of work
 
@@ -61,14 +59,14 @@ equal to the interpreter's.
 ## Acceptance
 
 - **AC-1.** The M0 fixture builds natively and exits as the interpreter
-  measures. tree_mirror's sentinel row retargets to its next first
-  refusal, quoted verbatim, or tree_mirror builds.
-- **AC-2.** Reverting the ruled route reddens the fixture row with the
-  verbatim "no closed static source coordinate" text. A mutation that
-  binds the capture to a sibling source coordinate reddens a parity row.
-  SPENT's r13, r16 and r20 stay green.
-- **AC-3.** New test files have their `scripts/ci-read-sets.tsv` rows, and
-  CI is green.
+  measures. tree_mirror's sentinel row retargets to its next first refusal,
+  quoted verbatim, or tree_mirror builds.
+- **AC-2.** Reverting the ruled route reddens the fixture row with the verbatim
+  "no closed static source coordinate" text. A mutation that binds the capture
+  to a sibling source coordinate reddens a parity row. SPENT's r13, r16 and r20
+  stay green.
+- **AC-3.** New test files have their `scripts/ci-read-sets.d/<test-stem>.tsv`
+  rows, and CI is green.
 
 ## Stop conditions
 
