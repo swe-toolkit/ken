@@ -324,6 +324,7 @@ crates/ken-elaborator/tests/cat_data_text_fold.rs	catalog/packages/	ken-elaborat
 crates/ken-elaborator/tests/cat_data_text_fold.rs	conformance/stdlib/text/seed-text-fold.md	ken-elaborator::cat_data_text_fold
 crates/ken-elaborator/tests/cat_data_text_lines.rs	catalog/packages/	ken-elaborator::cat_data_text_lines
 crates/ken-elaborator/tests/cat_data_text_lines.rs	conformance/stdlib/text/seed-text-lines.md	ken-elaborator::cat_data_text_lines
+crates/ken-elaborator/tests/cat_data_text_operand_quote.rs	catalog/packages/	ken-elaborator::cat_data_text_operand_quote
 crates/ken-elaborator/tests/cat_data_text_translate.rs	catalog/packages/	ken-elaborator::cat_data_text_translate
 crates/ken-elaborator/tests/cat_data_text_translate.rs	conformance/stdlib/text/seed-byte-translation.md	ken-elaborator::cat_data_text_translate
 crates/ken-elaborator/tests/cat_data_text_visible_bytes.rs	catalog/packages/	ken-elaborator::cat_data_text_visible_bytes
