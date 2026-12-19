@@ -28,8 +28,10 @@ origin: "Adversary evt_4xhztznymsj87 (31-lexical vs ken fmt, mid-line spine). Ar
   the fallback at :1165-1187) then prints head plus segments.
   `print_decl_with_body` (layout.rs:868) cuts the clause slice at `=`, so
   the result type of `fn s (x : Int) : T = s x` arrives with `=` attached.
-- The AST path, `print_application` (layout.rs:1831), has the same gap
-  for an operand of an infix or other compound parent (member 6).
+- The AST path, `print_application` (layout.rs:1831), recurses into each
+  argument and already conforms (Architect `evt_2ty3jkpz1gvn5`). Member 6,
+  `x + S`, is an `EBinOp` printed from tokens (`print_span`, then
+  `grouped_token_slice`), so it is a token-path member.
 
 Treat anchors as perishable. If a fixed input is false on the landed base,
 stop and report the mismatch; do not build around it.
@@ -37,9 +39,9 @@ stop and report the mismatch; do not build around it.
 ## Scope
 
 - Changes: `crates/ken-elaborator/src/layout.rs` (the token-path
-  fallback and the AST-path operand case), formatter tests, and any
-  catalog, example or conformance file the repair re-canonicalizes.
-  Re-canonicalization is whitespace-only and lands in this WP.
+  fallback only), formatter tests, and any catalog, example or
+  conformance file the repair re-canonicalizes. Re-canonicalization is
+  whitespace-only and lands in this WP.
 - **Out of scope** (ruling carries (c) and (d)): qualified, brace or
   bracket non-last arguments, and doubled parentheses.
 - **Must not move:** `check_unit_width` and `indivisible_overflow` in

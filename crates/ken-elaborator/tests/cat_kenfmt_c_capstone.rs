@@ -148,6 +148,11 @@ fn balanced_corpus_rejects_the_known_over_width_splay_shape() {
             "axiom ax\n    :(And) (Y\n      (And\n        Q\n      (R S)))\n",
             5,
         ),
+        (
+            "N9 mid-line parenthesized frame two levels above the tail",
+            "axiom ax\n    : (And P (Wrap\n      (And Q\n      (R S))))\n",
+            4,
+        ),
     ] {
         parse_lossless(source).expect("spine control must remain valid Ken");
         let expected = format!("line {line}: missing +2");
