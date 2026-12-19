@@ -798,7 +798,9 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
 # ---------------------------------------------------------------------------
 disjoint_detail=""
 DISJOINT_GLOBAL_PATHS_RE='(^|/)(Cargo\.toml|Cargo\.lock)$|^(rust-toolchain(\.toml)?|\.cargo/|\.github/|scripts/(ci_group_selection\.py|ci-changed-paths\.py|ci_audit_exclusions\.py|ci_read_sets\.py|ci_shard_lanes\.py|ci_workspace_duration_basis\.py|ci_workspace_timings\.py|ci-z3-relevant\.py|ci-strip-catalog\.py|ci-doc-only\.py))'
-DISJOINT_SELECTOR_INVENTORIES_RE='^scripts/(ci-read-sets|ci-workspace-consumers|ci-read-audit-untraced)\.tsv$'
+# Any entry under the read-set fragment directory counts, not only *.tsv: the
+# loader refuses a misnamed fragment, so recomputing selection fails closed.
+DISJOINT_SELECTOR_INVENTORIES_RE='^scripts/(ci-read-sets|ci-workspace-consumers|ci-read-audit-untraced)\.tsv$|^scripts/ci-read-sets\.d/'
 
 selector_groups_cover() {
   python3 - "$1" "$2" <<'PY'
