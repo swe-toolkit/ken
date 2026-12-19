@@ -293,28 +293,27 @@ fn a_bare_command_is_found_through_the_default_path() {
     runs(&["-i", "A=1", "env"], 0, b"A=1\n", b"");
 }
 
-/// An empty PATH entry, leading, trailing, doubled or the whole value, means
-/// the working directory, which holds `here`.
+/// An empty PATH entry means the working directory, which holds `here`. Each
+/// PATH below has exactly one empty entry, so each position decides its own
+/// row: the whole value, leading, between two others, and trailing. The
+/// other entries name a missing directory and `bin`, which has no `here`.
 #[test]
 fn an_empty_path_entry_means_the_working_directory() {
-    runs(&["-i", "PATH=:", "here", "a"], 0, b"here a\n", b"");
-    runs(&["-i", "PATH=", "here"], 0, b"here\n", b"");
-    let (args, ran) = run_with(
-        |root| {
-            vec![
-                "-i".into(),
-                format!(
-                    "PATH={}::{}",
-                    root.join("none").display(),
-                    root.join("bin").display()
-                ),
-                "here".into(),
-            ]
-        },
-        None,
-        false,
-    );
-    check(&args, &ran, 0, b"here\n", b"");
+    runs(&["-i", "PATH=", "here", "a"], 0, b"here a\n", b"");
+    for path in [":{none}", "{none}::{bin}", "{none}:"] {
+        let (args, ran) = run_with(
+            |root| {
+                let entry = |name: &str| root.join(name).display().to_string();
+                let path = path
+                    .replace("{none}", &entry("none"))
+                    .replace("{bin}", &entry("bin"));
+                vec!["-i".into(), format!("PATH={path}"), "here".into()]
+            },
+            None,
+            false,
+        );
+        check(&args, &ran, 0, b"here\n", b"");
+    }
 }
 
 /// The child reads the tool's standard input and writes to its standard
