@@ -1604,7 +1604,6 @@ impl RecursiveInvocationTemplateCollector<'_> {
                         // a plan row, since this census also covers calls whose
                         // callee owns no oriented frame.
                         let call_local_binders = call_context
-                            .types
                             .len()
                             .saturating_sub(self.owner_parameter_depth);
                         let result_endpoint =

@@ -13496,7 +13496,7 @@ mod px7l_tests {
             arity: 1 + eta.len(),
             eta_erased_parameters: eta.to_vec(),
             local_telescope: Vec::new(),
-            result_interface: interface,
+            result_endpoint: RecursiveResultEndpoint::OwnerRelative(interface),
         };
         let term = CheckedCoreBodyTerm::Application {
             function: Box::new(CheckedCoreBodyTerm::RecursiveDeclarationCall(view)),
