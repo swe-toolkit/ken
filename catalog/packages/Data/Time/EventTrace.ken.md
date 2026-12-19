@@ -166,11 +166,9 @@ pub theorem trace_window_ordered
 pub theorem trace_window_member_sound
       (p : Type) (lo : Nat) (hi : Nat) (tr : List (Event p)) (e : Event p)
     : list_elem (Event p) e (trace_window p lo hi tr)
-      → And
-        (list_elem (Event p) e tr)
-        (And
-          (Equal Bool (leq_nat lo (event_time p e)) True)
-          (Equal Bool (lt_nat (event_time p e) hi) True)) =
+      → And (list_elem (Event p) e tr)
+        (And (Equal Bool (leq_nat lo (event_time p e)) True)
+        (Equal Bool (lt_nat (event_time p e) hi) True)) =
   λmember.
     let
       filtered_evidence =

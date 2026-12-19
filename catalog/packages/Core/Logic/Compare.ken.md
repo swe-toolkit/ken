@@ -632,31 +632,31 @@ pub proof lexicographic for list_compare
           OrdResult
           (list_compare a cmp (Cons a px xs) (Cons a py ys))
           outcome)
-        (And
-          ((x : a)
-            → (y : a)
-            → (xs : List a)
-            → (ys : List a)
-            → Equal
-            OrdResult
-            (cmp x y)
-            ord_lt
-            → Equal
-            OrdResult
-            (list_compare a cmp (Cons a x xs) (Cons a y ys))
-            ord_lt)
-          ((x : a)
-            → (y : a)
-            → (xs : List a)
-            → (ys : List a)
-            → Equal
-            OrdResult
-            (cmp x y)
-            ord_gt
-            → Equal
-            OrdResult
-            (list_compare a cmp (Cons a x xs) (Cons a y ys))
-            ord_gt)) =
+      (And
+        ((x : a)
+          → (y : a)
+          → (xs : List a)
+          → (ys : List a)
+          → Equal
+          OrdResult
+          (cmp x y)
+          ord_lt
+          → Equal
+          OrdResult
+          (list_compare a cmp (Cons a x xs) (Cons a y ys))
+          ord_lt)
+      ((x : a)
+        → (y : a)
+        → (xs : List a)
+        → (ys : List a)
+        → Equal
+        OrdResult
+        (cmp x y)
+        ord_gt
+        → Equal
+        OrdResult
+        (list_compare a cmp (Cons a x xs) (Cons a y ys))
+        ord_gt)) =
   and_intro
     ((px : a)
       → (py : a)

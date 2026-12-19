@@ -1,7 +1,7 @@
 ---
 id: LANG-KENFMT-SPINE-SUB-RUN-EXTENT
 title: "Formatter repair: a same-head spine that is not the whole printed unit (a type after `:` with a trailing `=`, an arrow codomain, a binder type, a let annotation, an infix operand) falls back to the ordinary application break instead of the spine layout"
-status: ready
+status: active
 owner: language
 size: M
 tier: T2
@@ -47,13 +47,22 @@ stop and report the mismatch; do not build around it.
 
 ## Deliverable
 
-Close the predicate, not the six sites. On the token path, wherever a
-slice falls through to the ordinary break, find each depth-0 sub-run that
-starts at a conid and continues through atomic or balanced-parenthesized
-arguments, and try `token_same_head_spine` on that sub-run. Leading tokens
-(`x :`, `→`, `×`) and trailing tokens (`=`, `{`) keep their existing
-layout around it. Apply the equivalent closure on the AST path to an
-operand of an infix or other compound parent.
+Amended per Architect `evt_2ty3jkpz1gvn5` (Steward `evt_w4venzp5j3pj`).
+
+Close the predicate, not the six sites. The repair is the depth-0 conid
+sub-run search on the token path only. It covers both token call sites of
+`token_same_head_spine`: `grouped_token_slice` (layout.rs:1139) and
+`consistent_token_slice` (:1325). Wherever a slice falls through to the
+ordinary break, find each depth-0 sub-run that starts at a conid and
+continues through atomic or balanced-parenthesized arguments, and try
+`token_same_head_spine` on that sub-run. Leading tokens (`x :`, `→`, `×`)
+and trailing tokens (`=`, `{`) keep their existing layout around it.
+
+There is no AST-path change; the earlier "plus the AST operand case" is
+withdrawn. Member 6, `x + S`, is an `EBinOp`, which is printed from tokens
+(`print_span`, then `grouped_token_slice`), so it fails on the token path
+and the token repair closes it. The AST path already reaches every
+sub-run: `print_application` recurses into each argument.
 
 First step: grep, at the WP head, every caller of `grouped_token_slice`
 and `consistent_token_slice` that receives a type-bearing slice. That
@@ -82,10 +91,23 @@ field types, requires/where clauses, lambda binder annotations, and the
    type-bearing.
 3. **Controls stay byte-identical.** The ruling's three conforming
    controls (axiom result type, term spine at line start, parenthesized
-   term spine as an argument) produce unchanged output. Name these test
-   binaries for local runs: `crates/ken-cli/tests/cat_ken_fmt.rs`,
-   `crates/ken-cli/tests/ken_fmt.rs`, and the formatter_corpus r-layer
-   tests. Everything else is CI.
+   term spine as an argument) produce unchanged output. Three AST
+   controls are added (Architect `evt_2ty3jkpz1gvn5`), one line each,
+   where S is the 18-deep `Suc (... x)`:
+   `fn a (x : Nat) : Nat = f x (S)`, `fn b (x : Nat) : Nat = Pair x (S)`
+   and `fn e (x : Nat) : Nat = add x (S)`. Each formats, before and after
+   the repair, as the ruling shows for `f` (`Pair` and `add` differ only
+   in the head):
+   ```
+   fn a (x : Nat) : Nat =
+     f
+       x
+       (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc
+       x))))))))))))))))))
+   ```
+   Name these test binaries for local runs:
+   `crates/ken-cli/tests/cat_ken_fmt.rs`, `crates/ken-cli/tests/ken_fmt.rs`,
+   and the formatter_corpus r-layer tests. Everything else is CI.
 
 ## Stop condition
 
@@ -99,3 +121,6 @@ token and AST paths, plus four unmeasured type positions assigned to the
 first step. 7 fired: the pinned vector is the ruling's re-run of the
 counterexample, and it matches the axiom control's measured layout. The
 sibling sweep is AC-2.
+
+SYMPTOM INVENTORY (append one line per hard-stop; never rewrite history)
+1. capstone splay detector's same-head spine exemption found the parent frame only among first-on-line tokens; a mid-line outer head (after `: ` or `→ `) left the leaf unexempted — keyed on the parent head's line position
