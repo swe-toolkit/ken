@@ -56,8 +56,6 @@ crates/ken-cli/tests/cat_coreutils_ls.rs	catalog/packages/	ken-cli::cat_coreutil
 crates/ken-cli/tests/cat_coreutils_ls.rs	examples/ls/ls.ken.md	ken-cli::cat_coreutils_ls
 crates/ken-cli/tests/cat_coreutils_sha256sum.rs	catalog/packages/	ken-cli::cat_coreutils_sha256sum
 crates/ken-cli/tests/cat_coreutils_sha256sum.rs	examples/sha256sum/sha256sum.ken.md	ken-cli::cat_coreutils_sha256sum
-crates/ken-cli/tests/cat_coreutils_env.rs	catalog/packages/	ken-cli::cat_coreutils_env
-crates/ken-cli/tests/cat_coreutils_env.rs	examples/env/env.ken.md	ken-cli::cat_coreutils_env
 crates/ken-cli/tests/cat_file_service.rs	catalog/packages/	ken-cli::cat_file_service
 crates/ken-cli/tests/cat_file_service.rs	examples/file_service/file_service.ken	ken-cli::cat_file_service
 crates/ken-cli/tests/cat_ken_fmt.rs	catalog/	ken-cli::cat_ken_fmt
@@ -1044,8 +1042,6 @@ crates/ken-cli/tests/cat_coreutils_ls.rs	membership:examples	ken-cli::cat_coreut
 crates/ken-cli/tests/cat_coreutils_ls.rs	membership:examples/ls	ken-cli::cat_coreutils_ls
 crates/ken-cli/tests/cat_coreutils_sha256sum.rs	membership:examples	ken-cli::cat_coreutils_sha256sum
 crates/ken-cli/tests/cat_coreutils_sha256sum.rs	membership:examples/sha256sum	ken-cli::cat_coreutils_sha256sum
-crates/ken-cli/tests/cat_coreutils_env.rs	membership:examples	ken-cli::cat_coreutils_env
-crates/ken-cli/tests/cat_coreutils_env.rs	membership:examples/env	ken-cli::cat_coreutils_env
 crates/ken-cli/tests/cat_file_service.rs	membership:examples	ken-cli::cat_file_service
 crates/ken-cli/tests/cat_file_service.rs	membership:examples/file_service	ken-cli::cat_file_service
 crates/ken-cli/tests/cat_kv_service_memory.rs	membership:examples	ken-cli::cat_kv_service_memory
