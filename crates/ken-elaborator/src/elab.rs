@@ -2038,6 +2038,7 @@ fn prepare_let_rhs(
     match ty_opt {
         Some(ty) => {
             let ty_core = elab_type_in_slot(cx, ty, RefinementSlot::Outermost)?;
+            ensure_written_type_is_a_type(cx, &ty_core, &ty.span())?;
             let rhs_core = check(cx, rhs, &ty_core, span)?;
             Ok((rhs_core, ty_core))
         }
@@ -2350,8 +2351,13 @@ fn prepare_performed_let_rhs(
     {
         return Ok(None);
     }
-    let annotation = ty_opt.as_ref()
-        .map(|ty| elab_type_in_slot(cx, ty, RefinementSlot::Outermost))
+    let annotation = ty_opt
+        .as_ref()
+        .map(|ty| {
+            let core = elab_type_in_slot(cx, ty, RefinementSlot::Outermost)?;
+            ensure_written_type_is_a_type(cx, &core, &ty.span())?;
+            Ok::<Term, ElabError>(core)
+        })
         .transpose()?;
     let snapshot = annotation.as_ref().map(|_| refinement_snapshot::Snapshot::capture(cx));
     let (mut rhs_core, mut rhs_ty) = infer(cx, rhs)?;
@@ -14676,6 +14682,7 @@ fn infer_ascription(
     _span: &Span,
 ) -> Result<(Term, Term), ElabError> {
     let ty_core = elab_type_in_slot(cx, ty, RefinementSlot::Outermost)?;
+    ensure_written_type_is_a_type(cx, &ty_core, &ty.span())?;
     let e_core = check(cx, e, &ty_core, e.span())?;
     Ok(ascribed_inference(e_core, ty_core))
 }
@@ -22768,7 +22775,7 @@ fn elab_signature(
     decl_span: &Span,
 ) -> Result<Term, ElabError> {
     let signature = elab_type_in_slot(cx, ty, RefinementSlot::Signature { result })?;
-    ensure_signature_is_a_type(cx, &signature, decl_span)?;
+    ensure_written_type_is_a_type(cx, &signature, decl_span)?;
     Ok(signature)
 }
 
@@ -22777,10 +22784,13 @@ fn elab_signature(
 /// elaborated before that, and its match compilation reads binder types as
 /// saturated families (`peel_app`). An under-applied family such as
 /// `Triple Bool` for a two-parameter `Triple` would reach it unchecked.
-/// Classify the signature once, here, the single admission route, so every
-/// downstream consumer sees only well-kinded binder types. The query is the
-/// same kernel inference the declaration check later runs.
-fn ensure_signature_is_a_type(
+/// Classify the signature once, at its single admission route, so every
+/// downstream consumer sees only well-kinded binder types. A body-level
+/// written type (a `let` annotation, a performed `let` annotation, an
+/// ascription) reaches match compilation the same way and is classified at
+/// its own admission. The query is the same kernel inference the
+/// declaration check later runs.
+fn ensure_written_type_is_a_type(
     cx: &ElabCtx<'_>,
     signature: &Term,
     span: &Span,
@@ -22797,7 +22807,7 @@ fn ensure_signature_is_a_type(
         Term::Type(_) | Term::Omega(_) => Ok(()),
         other => Err(ElabError::TypeMismatch {
             span: span.clone(),
-            reason: format!("a signature must be a type, but it is classified by {other:?}"),
+            reason: format!("a written type must be a type, but it is classified by {other:?}"),
         }),
     }
 }

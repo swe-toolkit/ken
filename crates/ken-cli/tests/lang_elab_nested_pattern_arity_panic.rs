@@ -1,19 +1,22 @@
 //! LANG-ELAB-NESTED-PATTERN-ARITY-PANIC: a malformed nested constructor
-//! pattern, or a signature naming an under-applied family, is a diagnostic
-//! from `ken check`, never a panic.
+//! pattern, or a written type naming an under-applied family, is a
+//! diagnostic from `ken check`, never a panic.
 //!
 //! The four `arity_*` inputs without a suffix are the settled repros copied
-//! from the frame's scratch directory unchanged. The others are the frame's
-//! AC-3 siblings.
+//! from the frame's scratch directory unchanged. `arity_ascription` and
+//! `arity_let_annotation` are the Architect's review probes, verbatim. The
+//! others are the frame's AC-3 siblings.
 //!
 //! MEASURED: each malformed input exits 1, its stderr names the mismatch, and
 //! it carries no panic; the well-formed nested matches exit 0 with no output.
-//! CLAIMED: the elaborator rejects a constructor sub-pattern count that differs
-//! from the constructor's field count wherever the match compiler specializes
-//! a nested column, and kind-checks every written signature before the body
-//! reads its binder types. THE GAP: these are rows for one data family
-//! (`Triple`) nested under `Result`; other families and nesting depths reach
-//! the same two checks but are not separately witnessed here.
+//! CLAIMED: the elaborator rejects a constructor sub-pattern count that
+//! differs from the constructor's field count wherever the match compiler
+//! specializes a nested column, and kind-checks every written signature,
+//! `let` annotation and ascription before match compilation reads it. THE
+//! GAP: these are rows for one data family (`Triple`) nested under `Result`;
+//! other families and nesting depths reach the same checks but are not
+//! separately witnessed here, and the performed-`let` annotation site has no
+//! row of its own.
 //!
 //! Promise class: durable invariant. Exit status, the absence of a panic and
 //! the named mismatch hold for every intended extension that keeps the
@@ -108,6 +111,19 @@ fn nested_arity_error_under_ok_is_a_diagnostic() {
 #[test]
 fn under_applied_family_in_a_nested_match_return_type_is_a_diagnostic() {
     assert_rejected("arity_nested_return_type.ken", KIND_MISMATCH);
+}
+
+// Architect evt_4ev67kgbgy1jm probes A and B: body-level written types reach
+// match compilation through their own admissions, not the signature.
+
+#[test]
+fn under_applied_family_in_a_scrutinee_ascription_is_a_diagnostic() {
+    assert_rejected("arity_ascription.ken", KIND_MISMATCH);
+}
+
+#[test]
+fn under_applied_family_in_a_let_annotation_is_a_diagnostic() {
+    assert_rejected("arity_let_annotation.ken", KIND_MISMATCH);
 }
 
 #[test]
