@@ -572,14 +572,13 @@ entries are the rows in order, and the end address is the input length.
 ```ken
 pub theorem dump_verbose_shape
       (xs : List UInt8)
-    : And
-        (dump_offsets_from Zero (dump_rows xs))
-        (And
-          (Equal
-            (List DumpEntry)
-            (dump_entries True xs)
-            (map DumpRow DumpEntry DumpData (dump_rows xs)))
-          (Equal Nat (dump_end xs) (length UInt8 xs))) =
+    : And (dump_offsets_from Zero (dump_rows xs))
+      (And
+        (Equal
+          (List DumpEntry)
+          (dump_entries True xs)
+          (map DumpRow DumpEntry DumpData (dump_rows xs)))
+      (Equal Nat (dump_end xs) (length UInt8 xs))) =
   (dump_fill_offsets xs Zero dump_last_slot (Nil UInt8), (Refl, Refl))
 ```
 

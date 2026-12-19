@@ -270,11 +270,9 @@ pub theorem lookup_not_allowed
       (rest : List Octet)
       (allowed : List (List Octet))
     : Equal (Lookup t) (lookup_at t routes method target) (NotAllowed t tag rest allowed)
-      → And
-        (all_miss t routes method target)
-        (And
-          (path_first t routes target tag rest)
-          (Equal (List (List Octet)) allowed (allowed_methods t routes target))) =
+      → And (all_miss t routes method target)
+        (And (path_first t routes target tag rest)
+        (Equal (List (List Octet)) allowed (allowed_methods t routes target))) =
   λh.
     let
       fallback = first_path t (allowed_methods t routes target) routes target;

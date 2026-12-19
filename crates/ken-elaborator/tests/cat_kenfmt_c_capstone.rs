@@ -90,6 +90,19 @@ fn balanced_corpus_rejects_the_known_over_width_splay_shape() {
         "P: spine continuation was rejected: {:?}",
         splay_violations(spine)
     );
+    // P2: the outer frame's head sits mid-line after `: ` or `→ `; the tail
+    // frame and the parenthesized leaf sit at that head's column.
+    for mid in [
+        "axiom ax\n    : And P\n      (And\n        Q\n      (R S))\n",
+        "axiom ax\n    : X\n      → And P\n        (And (Q T)\n        (R S))\n",
+        "axiom ax\n    : (And P\n      (And\n        Q\n      (R S)))\n",
+    ] {
+        assert!(
+            splay_violations(mid).is_empty(),
+            "P2: mid-line spine continuation was rejected: {:?}",
+            splay_violations(mid)
+        );
+    }
     // N1: a non-tail argument with the same head and arity at the column.
     // N2: a tail at the column inside a group whose head is not the frame's.
     // N3: a frame left of the opener line's column.
@@ -113,6 +126,31 @@ fn balanced_corpus_rejects_the_known_over_width_splay_shape() {
         (
             "N4 varid head",
             "const g : List Nat =\n  cons a\n  (cons b\n  (cons c\n  nil))\n",
+            4,
+        ),
+        (
+            "N5 mid-line head mismatch",
+            "axiom ax\n    : Or P\n      (And\n        Q\n      (R S))\n",
+            5,
+        ),
+        (
+            "N6 mid-line head off column",
+            "axiom ax\n    : And P\n     (And\n       Q\n     (R S))\n",
+            5,
+        ),
+        (
+            "N7 mid-line frame closed before the tail",
+            "axiom ax\n    : (And) (Wrap P\n      (And\n        Q\n      (R S)))\n",
+            5,
+        ),
+        (
+            "N8 mid-line head in a closed sibling group",
+            "axiom ax\n    :(And) (Y\n      (And\n        Q\n      (R S)))\n",
+            5,
+        ),
+        (
+            "N9 mid-line parenthesized frame two levels above the tail",
+            "axiom ax\n    : (And P (Wrap\n      (And Q\n      (R S))))\n",
             4,
         ),
     ] {
@@ -689,6 +727,18 @@ fn splay_violations(source: &str) -> Vec<String> {
         }
     }
 
+    let mut depth = vec![0usize; tokens.len()];
+    let mut level = 0usize;
+    for (position, token) in tokens.iter().enumerate() {
+        if matches!(token.kind, Token::RParen) {
+            level = level.saturating_sub(1);
+        }
+        depth[position] = level;
+        if matches!(token.kind, Token::LParen) {
+            level += 1;
+        }
+    }
+
     let mut line_starts = vec![0usize];
     for (offset, byte) in source.bytes().enumerate() {
         if byte == b'\n' && offset + 1 < source.len() {
@@ -740,10 +790,30 @@ fn splay_violations(source: &str) -> Vec<String> {
         let anchor = (0..group)
             .rev()
             .find(|&i| first_on_line(i) && line_indent(line_of(tokens[i].span.start)) <= column)?;
-        if line_indent(line_of(tokens[anchor].span.start)) != column {
-            return None;
-        }
-        let head = (anchor..group).find(|&i| !matches!(tokens[i].kind, Token::LParen))?;
+        let anchor_line = line_of(tokens[anchor].span.start);
+        let frame = if line_indent(anchor_line) == column {
+            anchor
+        } else {
+            // Mid-line parent frame (after `: `, `→ ` or `= `): the frame
+            // starts on the anchor line at the group's column and encloses the
+            // group, either as a parenthesized frame still open at the group
+            // or as a bare head at the group's depth with no group closed
+            // below it in between.
+            (anchor..group).find(|&i| {
+                line_of(tokens[i].span.start) == anchor_line
+                    && display_width(&source[line_starts[anchor_line]..tokens[i].span.start])
+                        == column
+                    && (i..group).all(|j| depth[j] >= depth[i])
+                    && match tokens[i].kind {
+                        Token::LParen => {
+                            matching[i].is_some_and(|close| close > group)
+                                && depth[i] + 1 == depth[group]
+                        }
+                        _ => depth[i] == depth[group],
+                    }
+            })?
+        };
+        let head = (frame..group).find(|&i| !matches!(tokens[i].kind, Token::LParen))?;
         Some(text(head))
     };
 

@@ -1139,6 +1139,9 @@ impl<'a> LayoutPrinter<'a> {
         if let Some(spine) = self.token_same_head_spine(indices) {
             return spine.fit_group();
         }
+        if let Some(doc) = self.sub_run_spine_slice(indices, Self::grouped_token_slice) {
+            return doc;
+        }
 
         let mut segments = Vec::new();
         let mut start = 0usize;
@@ -1325,6 +1328,9 @@ impl<'a> LayoutPrinter<'a> {
         if let Some(spine) = self.token_same_head_spine(indices) {
             return spine.fit_group();
         }
+        if let Some(doc) = self.sub_run_spine_slice(indices, Self::consistent_token_slice) {
+            return doc;
+        }
         let mut starts = vec![0usize];
         let mut paren_depth = 0usize;
         let mut bracket_depth = 0usize;
@@ -1366,6 +1372,133 @@ impl<'a> LayoutPrinter<'a> {
             previous_end = end;
         }
         Doc::concat([head, Doc::concat(continuation).nest(INDENT_WIDTH)]).fit_group()
+    }
+
+    /// A same-head spine that is not the whole slice: the spine rule applies
+    /// at the application's extent, not at the printer's slice boundary
+    /// (Architect ruling `evt_501y993srfwbr`). A slice that is not itself a
+    /// spine is searched, at depth 0, for application runs: a `conid` that
+    /// does not continue a preceding application (it follows neither an
+    /// atomic argument nor a closing delimiter), then every atomic or
+    /// balanced parenthesized argument after it. Each run that is a spine is
+    /// laid out by `token_same_head_spine`; the tokens between runs are
+    /// printed by `rest`, the caller's own slice printer.
+    ///
+    /// The run's first frame stays on the line of the tokens before it
+    /// (`x :`, `→`, `+`), as its head did in the head segment of the ordinary
+    /// break. The tokens after it (`=`, `{`, `→`) take the separator the
+    /// ordinary break gives a segment boundary there. Every piece after the
+    /// first is a continuation, nested `INDENT_WIDTH` as in that break, so a
+    /// spine that leads the slice keeps the enclosing indent and one that
+    /// follows leading tokens is nested from their line. Returns `None` when
+    /// no run is a spine, leaving the ordinary break unchanged.
+    fn sub_run_spine_slice(
+        &self,
+        indices: &[usize],
+        rest: fn(&Self, &[usize]) -> Doc,
+    ) -> Option<Doc> {
+        let tokens = self.source.tokens();
+        let kind = |position: usize| &tokens[indices[position]].kind;
+        let mut spines: Vec<(usize, usize, Doc)> = Vec::new();
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        let mut position = 0usize;
+        while position < indices.len() {
+            let starts_run = bracket_depth == 0
+                && brace_depth == 0
+                && matches!(kind(position), Token::ConId(_))
+                && (position == 0
+                    || !(is_atomic_argument_token(kind(position - 1))
+                        || matches!(
+                            kind(position - 1),
+                            Token::RParen | Token::RBracket | Token::RBrace
+                        )));
+            if starts_run {
+                let mut end = position + 1;
+                while end < indices.len() {
+                    if matches!(kind(end), Token::LParen) {
+                        let Some(close) = matching_rparen(self.source, indices, end) else {
+                            break;
+                        };
+                        end = close + 1;
+                    } else if is_atomic_argument_token(kind(end)) {
+                        end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if (position, end) != (0, indices.len()) {
+                    if let Some(spine) = self.token_same_head_spine(&indices[position..end]) {
+                        spines.push((position, end, spine.fit_group()));
+                    }
+                }
+                position = end;
+                continue;
+            }
+            match kind(position) {
+                Token::LParen => {
+                    if let Some(close) = matching_rparen(self.source, indices, position) {
+                        position = close + 1;
+                        continue;
+                    }
+                }
+                Token::LBracket => bracket_depth += 1,
+                Token::RBracket => bracket_depth = bracket_depth.saturating_sub(1),
+                Token::LBrace => brace_depth += 1,
+                Token::RBrace => brace_depth = brace_depth.saturating_sub(1),
+                _ => {}
+            }
+            position += 1;
+        }
+        if spines.is_empty() {
+            return None;
+        }
+
+        // (start, end, is_spine, doc) in slice order.
+        let mut pieces: Vec<(usize, usize, bool, Doc)> = Vec::new();
+        let mut previous_end = 0usize;
+        for (start, end, spine) in spines {
+            if previous_end < start {
+                pieces.push((
+                    previous_end,
+                    start,
+                    false,
+                    rest(self, &indices[previous_end..start]),
+                ));
+            }
+            pieces.push((start, end, true, spine));
+            previous_end = end;
+        }
+        if previous_end < indices.len() {
+            pieces.push((
+                previous_end,
+                indices.len(),
+                false,
+                rest(self, &indices[previous_end..]),
+            ));
+        }
+
+        let mut pieces = pieces.into_iter();
+        let (_, first_end, _, first) = pieces.next().expect("a spine is a piece");
+        let mut continuation = Vec::new();
+        let mut previous_end = first_end;
+        for (start, end, is_spine, doc) in pieces {
+            let left = kind(previous_end - 1);
+            let right = kind(start);
+            let separator = if !is_spine && soft_break_between(left, right, TokenLayout::Soft) {
+                Doc::line()
+            } else {
+                token_spacing(left, right)
+            };
+            continuation.push(self.token_boundary(
+                indices[previous_end - 1],
+                indices[start],
+                separator,
+            ));
+            continuation.push(doc);
+            previous_end = end;
+        }
+        Some(Doc::concat([first, Doc::concat(continuation).nest(INDENT_WIDTH)]).fit_group())
     }
 
     fn raw_grouped_token_slice(&self, indices: &[usize]) -> Doc {
