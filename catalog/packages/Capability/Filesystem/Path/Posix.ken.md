@@ -7,6 +7,11 @@ renders back to `Bytes` only at the boundary. It never decodes through
 
 ## 1. Structured paths
 
+`path_split` makes one recursive call per byte. The slash test selects the
+next segment in progress and the finished segments, and the call continues
+from that state, so parsing makes one `path_split` call per byte of the
+operand.
+
 ```ken
 import Core.Logic.Compare (list_eq)
 
@@ -41,12 +46,18 @@ fn path_finish_segment
       list_append (List UInt8) segments (Cons (List UInt8) current (Nil (List UInt8)))
   }
 
-fn path_split_cons_result
-      (slash_result : List (List UInt8)) (ordinary_result : List (List UInt8)) (slash : Bool)
+fn path_split_next_current (current : List UInt8) (byte : UInt8) (slash : Bool) : List UInt8 =
+  match slash {
+    True ↦ Nil UInt8;
+    False ↦ list_append UInt8 current (Cons UInt8 byte (Nil UInt8))
+  }
+
+fn path_split_next_segments
+      (current : List UInt8) (segments : List (List UInt8)) (slash : Bool)
     : List (List UInt8) =
   match slash {
-    True ↦ slash_result;
-    False ↦ ordinary_result
+    True ↦ path_finish_segment current segments;
+    False ↦ segments
   }
 
 fn path_split
@@ -55,10 +66,10 @@ fn path_split
   match input {
     Nil ↦ path_finish_segment current segments;
     Cons byte rest ↦
-      path_split_cons_result
-        (path_split rest (Nil UInt8) (path_finish_segment current segments))
-        (path_split rest (list_append UInt8 current (Cons UInt8 byte (Nil UInt8))) segments)
-        (path_byte_is_slash byte)
+      path_split
+        rest
+        (path_split_next_current current byte (path_byte_is_slash byte))
+        (path_split_next_segments current segments (path_byte_is_slash byte))
   }
 
 fn path_input_is_absolute (input : List UInt8) : Bool =
@@ -204,10 +215,10 @@ theorem path_split_no_slash_cons
         True
       → Eq
         (List (List UInt8))
-        (path_split_cons_result
-          (path_split rest (Nil UInt8) (path_finish_segment current segments))
-          (path_split rest (list_append UInt8 current (Cons UInt8 byte (Nil UInt8))) segments)
-          (path_byte_is_slash byte))
+        (path_split
+          rest
+          (path_split_next_current current byte (path_byte_is_slash byte))
+          (path_split_next_segments current segments (path_byte_is_slash byte)))
         (path_finish_segment
           (list_append UInt8 (list_append UInt8 current (Cons UInt8 byte (Nil UInt8))) rest)
           segments) =
@@ -274,16 +285,10 @@ theorem path_split_append_cons_unfold
     : Eq
         (List (List UInt8))
         (path_split (list_append UInt8 (Cons UInt8 byte rest) suffix) current segments)
-        (path_split_cons_result
-          (path_split
-            (list_append UInt8 rest suffix)
-            (Nil UInt8)
-            (path_finish_segment current segments))
-          (path_split
-            (list_append UInt8 rest suffix)
-            (list_append UInt8 current (Cons UInt8 byte (Nil UInt8)))
-            segments)
-          (path_byte_is_slash byte)) =
+        (path_split
+          (list_append UInt8 rest suffix)
+          (path_split_next_current current byte (path_byte_is_slash byte))
+          (path_split_next_segments current segments (path_byte_is_slash byte))) =
   Refl
 
 theorem path_split_no_slash_prefix_cons
@@ -313,16 +318,10 @@ theorem path_split_no_slash_prefix_cons
         True
       → Eq
         (List (List UInt8))
-        (path_split_cons_result
-          (path_split
-            (list_append UInt8 rest suffix)
-            (Nil UInt8)
-            (path_finish_segment current segments))
-          (path_split
-            (list_append UInt8 rest suffix)
-            (list_append UInt8 current (Cons UInt8 byte (Nil UInt8)))
-            segments)
-          (path_byte_is_slash byte))
+        (path_split
+          (list_append UInt8 rest suffix)
+          (path_split_next_current current byte (path_byte_is_slash byte))
+          (path_split_next_segments current segments (path_byte_is_slash byte)))
         (path_split
           suffix
           (list_append UInt8 (list_append UInt8 current (Cons UInt8 byte (Nil UInt8))) rest)
@@ -361,30 +360,18 @@ theorem path_split_no_slash_prefix
         trans
           (List (List UInt8))
           (path_split (list_append UInt8 (Cons UInt8 byte rest) suffix) current segments)
-          (path_split_cons_result
-            (path_split
-              (list_append UInt8 rest suffix)
-              (Nil UInt8)
-              (path_finish_segment current segments))
-            (path_split
-              (list_append UInt8 rest suffix)
-              (list_append UInt8 current (Cons UInt8 byte (Nil UInt8)))
-              segments)
-            (path_byte_is_slash byte))
+          (path_split
+            (list_append UInt8 rest suffix)
+            (path_split_next_current current byte (path_byte_is_slash byte))
+            (path_split_next_segments current segments (path_byte_is_slash byte)))
           (path_split suffix (list_append UInt8 current (Cons UInt8 byte rest)) segments)
           (path_split_append_cons_unfold byte rest suffix current segments)
           (trans
             (List (List UInt8))
-            (path_split_cons_result
-              (path_split
-                (list_append UInt8 rest suffix)
-                (Nil UInt8)
-                (path_finish_segment current segments))
-              (path_split
-                (list_append UInt8 rest suffix)
-                (list_append UInt8 current (Cons UInt8 byte (Nil UInt8)))
-                segments)
-              (path_byte_is_slash byte))
+            (path_split
+              (list_append UInt8 rest suffix)
+              (path_split_next_current current byte (path_byte_is_slash byte))
+              (path_split_next_segments current segments (path_byte_is_slash byte)))
             (path_split
               suffix
               (list_append UInt8 (list_append UInt8 current (Cons UInt8 byte (Nil UInt8))) rest)
@@ -461,13 +448,10 @@ theorem path_split_leading_slash
     (path_byte_is_slash path_slash_byte)
     True
     (λslash.
-      path_split_cons_result
-        (path_split rest (Nil UInt8) (path_finish_segment current segments))
-        (path_split
-          rest
-          (list_append UInt8 current (Cons UInt8 path_slash_byte (Nil UInt8)))
-          segments)
-        slash)
+      path_split
+        rest
+        (path_split_next_current current path_slash_byte slash)
+        (path_split_next_segments current segments slash))
     path_slash_is_slash
 
 theorem path_append_nil_sym
@@ -1153,10 +1137,10 @@ theorem path_split_preserves_valid_cons
       → Eq Bool (path_segments_valid segments) True
       → Eq Bool
         (path_segments_valid
-          (path_split_cons_result
-            (path_split rest (Nil UInt8) (path_finish_segment current segments))
-            (path_split rest (list_append UInt8 current (Cons UInt8 byte (Nil UInt8))) segments)
-            (path_byte_is_slash byte)))
+          (path_split
+            rest
+            (path_split_next_current current byte (path_byte_is_slash byte))
+            (path_split_next_segments current segments (path_byte_is_slash byte))))
         True =
   match path_byte_is_slash byte eqn : slash_case {
     True ↦

@@ -1940,9 +1940,9 @@ Reversing once turns each into a scan from the front, structural on the list,
 and the law premises become facts about the reversed runs.
 
 **Test results as arguments.** `name_pick` and `name_choose` take the byte
-test's result as an argument, as Posix's `path_split_cons_result` does. A
-proof can then reduce a scan step from a lemma about that result, without
-matching on a computed test.
+test's result as an argument, as Posix's `path_split_next_current` and
+`path_split_next_segments` do. A proof can then reduce a scan step from a
+lemma about that result, without matching on a computed test.
 
 **The byte view, not `Refl`.** `bytes_concat` is opaque to the kernel. Every
 law passes through `bytes_concat_list_view` and the two round trips of the

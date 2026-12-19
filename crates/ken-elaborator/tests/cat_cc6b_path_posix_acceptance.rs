@@ -355,3 +355,69 @@ fn validity_rejects_the_old_counterexamples_and_accepts_dotdot() {
         }
     }
 }
+
+// The cost row's operand length: long enough that a split evaluating both
+// branches at every byte (2^256 calls) cannot finish.
+const COST_OPERAND_OCTETS: usize = 256;
+
+// The row took 8 s locally at the fixed split, loading the package included.
+// Fifteen times that absorbs a shared CI runner; the old split needs 2^256
+// calls and cannot finish inside any deadline.
+const COST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// SOURCE: CAT-FILESYSTEM-PATH-POSIX-SPLIT-COST AC-1 (Ergo QA on
+/// APP-COREUTILS-MKDIR: a 35-byte operand exceeded 240 s).
+/// MEASURED: `path_parse` under the checked interpreter on a 256-byte operand
+/// that repeats a 32-byte unit mixing single and doubled slashes, `.`, `..`,
+/// dotted names and non-UTF-8 bytes, against a deadline.
+/// CLAIMED: the parse finishes before the deadline, and its absolute flag and
+/// segment list equal splitting the operand on `/` and dropping empty pieces,
+/// the lexical contract `path_parse` keeps before normalization (durable
+/// invariant). A split that evaluates both recursive branches per byte does
+/// not finish.
+/// GAP: the deadline is wall-clock on one operand length; the row does not
+/// count calls. Appending each byte to the segment in progress costs that
+/// segment's length, so the row does not show the parse is linear in bytes,
+/// only that it is not exponential.
+#[test]
+fn parse_of_a_256_byte_mixed_operand_finishes_with_the_split_segments() {
+    let unit: &[u8] = b"/usr//./../lib/\xff\xfe/x..y/a.b/../qq";
+    let operand: Vec<u8> = unit
+        .iter()
+        .copied()
+        .cycle()
+        .take(COST_OPERAND_OCTETS)
+        .collect();
+    let expected_absolute = operand.first() == Some(&b'/');
+    let expected: Vec<Vec<u8>> = operand
+        .split(|byte| *byte == b'/')
+        .filter(|piece| !piece.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect();
+    for mixed in [&b"."[..], b"..", b"usr", b"\xff\xfe"] {
+        assert!(
+            expected.iter().any(|segment| segment == mixed),
+            "the operand must mix {mixed:?} segments in"
+        );
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let input = operand.clone();
+    std::thread::spawn(move || {
+        let env = full_env();
+        let mut store = make_store(&env);
+        let parsed = call_global(&env, &mut store, "path_parse", [EvalVal::Bytes(input)]);
+        let (absolute, segments) = path_parts(&env, &parsed);
+        let _ = sender.send((absolute, list_segments(&env, segments)));
+    });
+    let started = std::time::Instant::now();
+    let (absolute, segments) = receiver.recv_timeout(COST_DEADLINE).unwrap_or_else(|_| {
+        panic!("path_parse of {COST_OPERAND_OCTETS} octets exceeded {COST_DEADLINE:?}")
+    });
+    eprintln!(
+        "path_parse cost row: {:?} (deadline {COST_DEADLINE:?})",
+        started.elapsed()
+    );
+    assert_eq!(operand.len(), COST_OPERAND_OCTETS);
+    assert_eq!(absolute, expected_absolute);
+    assert_eq!(segments, expected);
+}
