@@ -4,7 +4,8 @@
 //!
 //! The four `arity_*` inputs without a suffix are the settled repros copied
 //! from the frame's scratch directory unchanged. `arity_ascription` and
-//! `arity_let_annotation` are the Architect's review probes, verbatim. The
+//! `arity_let_annotation` are the Architect's review probes, verbatim, and
+//! the `performed_let_annotation` pair is QA's probe pair, verbatim. The
 //! others are the frame's AC-3 siblings.
 //!
 //! MEASURED: each malformed input exits 1, its stderr names the mismatch, and
@@ -15,8 +16,8 @@
 //! `let` annotation and ascription before match compilation reads it. THE
 //! GAP: these are rows for one data family (`Triple`) nested under `Result`;
 //! other families and nesting depths reach the same checks but are not
-//! separately witnessed here, and the performed-`let` annotation site has no
-//! row of its own.
+//! separately witnessed here. The performed-`let` row pins that site's
+//! diagnostic, not a panic: without its check that input still exits 1.
 //!
 //! Promise class: durable invariant. Exit status, the absence of a panic and
 //! the named mismatch hold for every intended extension that keeps the
@@ -126,15 +127,38 @@ fn under_applied_family_in_a_let_annotation_is_a_diagnostic() {
     assert_rejected("arity_let_annotation.ken", KIND_MISMATCH);
 }
 
+// QA probe pair (evt_46je0ca4tgt74): an effectful `let` takes the performed
+// route, whose annotation has its own admission. Without that check the
+// action's result type is compared first, giving E0038 instead of K0004.
+
+#[test]
+fn under_applied_family_in_a_performed_let_annotation_is_a_kind_diagnostic() {
+    assert_rejected("arity_performed_let_annotation.ken", KIND_MISMATCH);
+}
+
+#[test]
+fn well_formed_performed_let_annotation_checks() {
+    assert_checks("performed_let_annotation_well_formed.ken");
+}
+
 #[test]
 fn well_formed_nested_matches_over_the_same_types_check() {
-    let output = check("nested_well_formed.ken");
+    assert_checks("nested_well_formed.ken");
+}
+
+/// Exit 0 with no output.
+fn assert_checks(name: &str) {
+    let output = check(name);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(0), "expected exit 0:\n{stderr}");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{name}: expected exit 0:\n{stderr}"
+    );
     assert!(
         output.stdout.is_empty(),
-        "unexpected stdout: {:?}",
+        "{name}: unexpected stdout: {:?}",
         String::from_utf8_lossy(&output.stdout)
     );
-    assert!(stderr.is_empty(), "unexpected stderr:\n{stderr}");
+    assert!(stderr.is_empty(), "{name}: unexpected stderr:\n{stderr}");
 }
