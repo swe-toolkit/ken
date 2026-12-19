@@ -1,0 +1,547 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readRange)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+import Data.Numeric.Nat.Arithmetic (add, mul)
+
+import Data.Text.Fold (FoldState, FoldStep, MkFoldStep, fold_finish, fold_start, fold_step)
+
+-- fold -b [-s] [-w N] FILE breaks FILE's lines so that no output line holds
+-- more than N bytes, 80 by default, as LC_ALL=C fold -b does; with -s it
+-- breaks after the last blank that fits. It reads FILE twice through
+-- readRange, one buffer at a time. The first read finds the longest line.
+-- The second writes each chunk's fold_step emissions before the next read,
+-- at N or at one more than the longest line, whichever is smaller; every
+-- line fits at both, so fold_fits makes the two widths print the same. The
+-- FoldState is the second read's accumulator, so a line that crosses a read
+-- boundary folds as one line; fold_chunked makes the boundaries invisible,
+-- and fold_finish writes the pending bytes once at end of file.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match invocation False False DefaultWidth (None Bytes) argv {
+            Usage ↦ complain (t "usage: fold -b [-s] [-w N] FILE") (ExitCode.Failure 2);
+            Run at_blanks width path ↦ fold_file cap at_blanks width path
+          }
+      }
+  }
+
+-- The width as given: absent, or the digits of the last -w.
+data Width = DefaultWidth | GivenWidth (List UInt8)
+
+data Invocation = Usage | Run Bool Int Bytes
+
+data Argument =
+  Operand
+  | BytesFlag
+  | BlanksFlag
+  | WidthNext
+  | WidthAttached (List UInt8)
+  | Unsupported
+
+-- Options may come in any order and repeat; the last -w wins. -b is required,
+-- because the tool has no column mode, and exactly one FILE is required. A
+-- lone `-`, `--` and every other dash argument are usage errors.
+fn invocation
+      (bytes : Bool) (blanks : Bool) (width : Width) (file : Option Bytes) (argv : List Bytes)
+    : Invocation =
+  match argv {
+    Nil ↦ settled bytes blanks width file;
+    Cons first rest ↦
+      match argument first {
+        Unsupported ↦ Usage;
+        BytesFlag ↦ invocation True blanks width file rest;
+        BlanksFlag ↦ invocation bytes True width file rest;
+        WidthAttached digits ↦ invocation bytes blanks (GivenWidth digits) file rest;
+        WidthNext ↦
+          match rest {
+            Nil ↦ Usage;
+            Cons value more ↦
+              invocation bytes blanks (GivenWidth (bytes_to_list value)) file more
+          };
+        Operand ↦
+          match file {
+            None ↦ invocation bytes blanks width (Some Bytes first) rest;
+            Some _ ↦ Usage
+          }
+      }
+  }
+
+fn settled (bytes : Bool) (blanks : Bool) (width : Width) (file : Option Bytes) : Invocation =
+  match bytes {
+    False ↦ Usage;
+    True ↦
+      match file {
+        None ↦ Usage;
+        Some path ↦
+          match width {
+            DefaultWidth ↦ Run blanks default_width path;
+            GivenWidth digits ↦ sized blanks digits path
+          }
+      }
+  }
+
+-- N is one or more decimal digits with a value of at least 1, of any size.
+fn sized (blanks : Bool) (digits : List UInt8) (path : Bytes) : Invocation =
+  match columns digits {
+    None ↦ Usage;
+    Some value ↦
+      match leq_int value (0 : Int) {
+        True ↦ Usage;
+        False ↦ Run blanks value path
+      }
+  }
+
+fn argument (raw : Bytes) : Argument =
+  match bytes_to_list raw {
+    Nil ↦ Operand;
+    Cons dash rest ↦
+      match is_byte dash (45 : Int) {
+        False ↦ Operand;
+        True ↦
+          match rest {
+            Nil ↦ Unsupported;
+            Cons letter more ↦
+              match is_byte letter (119 : Int) {
+                True ↦
+                  match more {
+                    Nil ↦ WidthNext;
+                    Cons _ _ ↦ WidthAttached more
+                  };
+                False ↦
+                  match more {
+                    Cons _ _ ↦ Unsupported;
+                    Nil ↦
+                      match is_byte letter (98 : Int) {
+                        True ↦ BytesFlag;
+                        False ↦
+                          match is_byte letter (115 : Int) {
+                            True ↦ BlanksFlag;
+                            False ↦ Unsupported
+                          }
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+-- The value of one or more decimal digits. It saturates at width_ceiling,
+-- which is longer than any line of a file readRange can read, so a larger N
+-- prints the same.
+fn columns (digits : List UInt8) : Option Int =
+  match digits {
+    Nil ↦ None Int;
+    Cons _ _ ↦ digits_value (0 : Int) digits
+  }
+
+fn digits_value (acc : Int) (digits : List UInt8) : Option Int =
+  match digits {
+    Nil ↦ Some Int acc;
+    Cons d rest ↦
+      match is_digit d {
+        False ↦ None Int;
+        True ↦
+          digits_value
+            (saturated (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int d) (48 : Int))))
+            rest
+      }
+  }
+
+fn is_digit (d : UInt8) : Bool =
+  match leq_int (48 : Int) (uint8_to_int d) {
+    False ↦ False;
+    True ↦ leq_int (uint8_to_int d) (57 : Int)
+  }
+
+-- 2^60, above the 2^53 octets of the longest file readRange reads here.
+const width_ceiling : Int = 1152921504606846976
+
+fn saturated (value : Int) : Int =
+  match leq_int value width_ceiling {
+    True ↦ value;
+    False ↦ width_ceiling
+  }
+
+const default_width : Int = 80
+
+-- The width the second read folds at: N, or one more than the longest line
+-- when that is smaller. Each line then has at most this many bytes and at
+-- most N, so fold_fits leaves it whole at both widths, and an empty line has
+-- no segments at either. The Nat is unary, one cell per byte of width, so it
+-- is built only up to that bound and never for N itself when N is larger.
+fn fold_width (requested : Int) (longest : Int) : Nat =
+  match leq_int requested longest {
+    True ↦ nat_of_int requested;
+    False ↦ nat_of_int (add_int longest (1 : Int))
+  }
+
+-- A nonnegative Int below 10^20 as a Nat, through its decimal digits.
+fn nat_of_int (n : Int) : Nat = nat_of_values Zero (decimal_values n twenty (Nil Int))
+
+fn decimal_values (n : Int) (fuel : Nat) (acc : List Int) : List Int =
+  match fuel {
+    Zero ↦ acc;
+    Suc more ↦
+      match leq_int n (9 : Int) {
+        True ↦ Cons Int n acc;
+        False ↦ decimal_values (div_int n (10 : Int)) more (Cons Int (mod_int n (10 : Int)) acc)
+      }
+  }
+
+fn nat_of_values (acc : Nat) (values : List Int) : Nat =
+  match values {
+    Nil ↦ acc;
+    Cons d rest ↦ nat_of_values (add (mul ten acc) (digit_nat d)) rest
+  }
+
+fn digit_nat (d : Int) : Nat = digit_from d (0 : Int) ten Zero
+
+-- Counts up from Zero until `value` matches `d`, at most ten steps.
+fn digit_from (d : Int) (value : Int) (fuel : Nat) (acc : Nat) : Nat =
+  match fuel {
+    Zero ↦ acc;
+    Suc rest ↦
+      match eq_int d value {
+        True ↦ acc;
+        False ↦ digit_from d (add_int value (1 : Int)) rest (Suc acc)
+      }
+  }
+
+const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
+
+const twenty : Nat = add ten ten
+
+-- The first read's accumulator: the length of the current line so far and of
+-- the longest line ended before it.
+data Lengths = MkLengths Int Int
+
+const no_lengths : Lengths = MkLengths (0 : Int) (0 : Int)
+
+fn measured (seen : Lengths) (xs : List UInt8) : Lengths =
+  match xs {
+    Nil ↦ seen;
+    Cons c rest ↦ measured (measure_byte seen c) rest
+  }
+
+fn measure_byte (seen : Lengths) (c : UInt8) : Lengths =
+  match seen {
+    MkLengths current longest ↦
+      match is_byte c (10 : Int) {
+        True ↦ MkLengths (0 : Int) (larger current longest);
+        False ↦ MkLengths (add_int current (1 : Int)) longest
+      }
+  }
+
+-- The longest line, the unterminated last one included.
+fn longest_line (seen : Lengths) : Int =
+  match seen {
+    MkLengths current longest ↦ larger current longest
+  }
+
+fn larger (a : Int) (b : Int) : Int =
+  match leq_int a b {
+    True ↦ b;
+    False ↦ a
+  }
+
+fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
+
+data FoldExit = FoldFreezeFailed ResourceError | FoldWriteFailed IOError
+
+data Outcome = Printed | Unreadable | WriteFailed | Exceeded
+
+-- The client buffer's capacity in octets.
+const chunk_capacity : Int = 4096
+
+-- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
+const range_length : Int = 9007199254740992
+
+proc fold_file
+      (cap : Cap APartial) (at_blanks : Bool) (requested : Int) (path : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Outcome))
+    ExitCode
+    (withResource
+      APartial
+      Unit
+      Outcome
+      cap
+      path
+      ResourceOpenMode.ResourceRead
+      (fold_open at_blanks requested))
+    (λopened.
+      match opened {
+        Err _ ↦ finish path Unreadable;
+        Ok bracket ↦ finish path (bracket_outcome bracket)
+      })
+
+proc fold_open
+      (at_blanks : Bool) (requested : Int) (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result ResourceError (ResourceBracketResult Unit Outcome))
+    (ResourceBodyResult Unit Outcome)
+    (withBuffer APartial Unit Outcome chunk_capacity (fold_measure at_blanks requested file))
+    (λbuffered.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk
+          Unit
+          Outcome
+          (match buffered {
+            Err _ ↦ Unreadable;
+            Ok bracket ↦ bracket_outcome bracket
+          })))
+
+-- The first read: the longest line of the file, then the second read at the
+-- width it allows.
+proc fold_measure
+      (at_blanks : Bool)
+      (requested : Int)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result (ReadRangeError FoldExit) (ReadRangeEnd Lengths))
+    (ResourceBodyResult Unit Outcome)
+    (readRange
+      APartial
+      FoldExit
+      Lengths
+      file
+      buffer
+      (0 : Int)
+      range_length
+      no_lengths
+      (measure_chunk buffer))
+    (λended.
+      match ended {
+        Ok (ReadRangeEof _ seen) ↦
+          fold_read at_blanks (fold_width requested (longest_line seen)) file buffer;
+        Ok (ReadRangeComplete _) ↦ body_outcome Exceeded;
+        Ok (ReadRangeShort _ _) ↦ body_outcome Exceeded;
+        Err (ReadRangeFailed _) ↦ body_outcome Unreadable;
+        Err (ReadRangeStepFailed (FoldFreezeFailed _)) ↦ body_outcome Unreadable;
+        Err (ReadRangeStepFailed (FoldWriteFailed _)) ↦ body_outcome WriteFailed
+      })
+
+fn body_outcome (outcome : Outcome) : HostIO APartial (ResourceBodyResult Unit Outcome) =
+  host_pure APartial (ResourceBodyResult Unit Outcome) (ResourceBodyOk Unit Outcome outcome)
+
+-- One step of the first read: measure this chunk's bytes.
+proc measure_chunk
+      (buffer : BufferHandle) (offset : Int) (seen : Lengths) (span : BufferSpan)
+    : HostIO APartial (Result FoldExit Lengths)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result ResourceError Bytes)
+    (Result FoldExit Lengths)
+    (freeze APartial buffer span)
+    (λfrozen.
+      host_pure
+        APartial
+        (Result FoldExit Lengths)
+        (match frozen {
+          Err e ↦ Err FoldExit Lengths (FoldFreezeFailed e);
+          Ok octets ↦ Ok FoldExit Lengths (measured seen (bytes_to_list octets))
+        }))
+
+-- The second read. After its last chunk, the pending bytes of the last state
+-- are written once.
+proc fold_read
+      (at_blanks : Bool)
+      (width : Nat)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result (ReadRangeError FoldExit) (ReadRangeEnd FoldState))
+    (ResourceBodyResult Unit Outcome)
+    (readRange
+      APartial
+      FoldExit
+      FoldState
+      file
+      buffer
+      (0 : Int)
+      range_length
+      fold_start
+      (fold_chunk at_blanks width buffer))
+    (λended.
+      host_bind
+        APartial
+        Outcome
+        (ResourceBodyResult Unit Outcome)
+        (ended_outcome ended)
+        (λoutcome.
+          host_pure
+            APartial
+            (ResourceBodyResult Unit Outcome)
+            (ResourceBodyOk Unit Outcome outcome)))
+
+-- One readRange step: write this chunk's emissions, then carry the state on.
+proc fold_chunk
+      (at_blanks : Bool)
+      (width : Nat)
+      (buffer : BufferHandle)
+      (offset : Int)
+      (state : FoldState)
+      (span : BufferSpan)
+    : HostIO APartial (Result FoldExit FoldState)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result ResourceError Bytes)
+    (Result FoldExit FoldState)
+    (freeze APartial buffer span)
+    (λfrozen.
+      match frozen {
+        Err e ↦
+          host_pure
+            APartial
+            (Result FoldExit FoldState)
+            (Err FoldExit FoldState (FoldFreezeFailed e));
+        Ok octets ↦
+          match fold_step at_blanks width state (bytes_to_list octets) {
+            MkFoldStep emitted next ↦
+              host_bind
+                APartial
+                (Result IOError Unit)
+                (Result FoldExit FoldState)
+                (emit emitted)
+                (λwritten.
+                  match written {
+                    Err e ↦
+                      host_pure
+                        APartial
+                        (Result FoldExit FoldState)
+                        (Err FoldExit FoldState (FoldWriteFailed e));
+                    Ok _ ↦
+                      host_pure
+                        APartial
+                        (Result FoldExit FoldState)
+                        (Ok FoldExit FoldState next)
+                  })
+          }
+      })
+
+-- Writes `bytes` to stdout; an empty list is not written.
+proc emit (bytes : List UInt8) : HostIO APartial (Result IOError Unit) visits [Console] =
+  match bytes {
+    Nil ↦ host_pure APartial (Result IOError Unit) (Ok IOError Unit MkUnit);
+    Cons _ _ ↦
+      host_console
+        APartial
+        (Result IOError Unit)
+        (write ConsoleStream.Stdout (list_to_bytes bytes))
+  }
+
+-- End of file is the only success, and writes fold_finish of the last state.
+-- Complete or Short would mean the file has 2^53 octets or more; neither is
+-- reachable below that size, and both fail closed.
+proc ended_outcome
+      (ended : Result (ReadRangeError FoldExit) (ReadRangeEnd FoldState))
+    : HostIO APartial Outcome
+    visits [Console] =
+  match ended {
+    Ok (ReadRangeEof _ last) ↦
+      host_bind
+        APartial
+        (Result IOError Unit)
+        Outcome
+        (emit (fold_finish last))
+        (λwritten.
+          host_pure
+            APartial
+            Outcome
+            (match written {
+              Err _ ↦ WriteFailed;
+              Ok _ ↦ Printed
+            }));
+    Ok (ReadRangeComplete _) ↦ host_pure APartial Outcome Exceeded;
+    Ok (ReadRangeShort _ _) ↦ host_pure APartial Outcome Exceeded;
+    Err (ReadRangeFailed _) ↦ host_pure APartial Outcome Unreadable;
+    Err (ReadRangeStepFailed (FoldFreezeFailed _)) ↦ host_pure APartial Outcome Unreadable;
+    Err (ReadRangeStepFailed (FoldWriteFailed _)) ↦ host_pure APartial Outcome WriteFailed
+  }
+
+fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
+  match bracket {
+    ResourceBracketOk outcome ↦ outcome;
+    ResourceBracketBodyError _ ↦ Unreadable;
+    ResourceBracketReleaseError _ ↦ Unreadable;
+    ResourceBracketBodyAndReleaseError _ _ ↦ Unreadable
+  }
+
+proc finish (path : Bytes) (outcome : Outcome) : HostIO APartial ExitCode visits [Console] =
+  match outcome {
+    Printed ↦ host_pure APartial ExitCode ExitCode.Success;
+    WriteFailed ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+    Unreadable ↦ complain (bytes_concat (t "cannot read file: ") path) (ExitCode.Failure 1);
+    Exceeded ↦
+      complain (bytes_concat (t "file exceeds the requested range: ") path) (ExitCode.Failure 1)
+  }
+
+-- Writes one line to stderr and exits with `code`, or with 3 if the write
+-- fails.
+proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+fn t (text : String) : Bytes = bytes_encode text

@@ -22,6 +22,8 @@ crates/ken-cli/tests/cat_coreutils_comm.rs	catalog/packages/	ken-cli::cat_coreut
 crates/ken-cli/tests/cat_coreutils_comm.rs	examples/comm/comm.ken	ken-cli::cat_coreutils_comm
 crates/ken-cli/tests/cat_coreutils_cut.rs	catalog/packages/	ken-cli::cat_coreutils_cut
 crates/ken-cli/tests/cat_coreutils_cut.rs	examples/cut/cut.ken	ken-cli::cat_coreutils_cut
+crates/ken-cli/tests/cat_coreutils_fold.rs	catalog/packages/	ken-cli::cat_coreutils_fold
+crates/ken-cli/tests/cat_coreutils_fold.rs	examples/fold/fold.ken	ken-cli::cat_coreutils_fold
 crates/ken-cli/tests/cat_coreutils_head.rs	catalog/packages/	ken-cli::cat_coreutils_head
 crates/ken-cli/tests/cat_coreutils_head.rs	examples/head/head.ken	ken-cli::cat_coreutils_head
 crates/ken-cli/tests/cat_coreutils_join.rs	catalog/packages/	ken-cli::cat_coreutils_join
@@ -317,6 +319,7 @@ crates/ken-elaborator/tests/cat_console_text_exports.rs	catalog/packages/Capabil
 crates/ken-elaborator/tests/cat_data_text_byte_dump.rs	catalog/packages/	ken-elaborator::cat_data_text_byte_dump
 crates/ken-elaborator/tests/cat_data_text_byte_dump.rs	conformance/stdlib/text/seed-byte-dump.md	ken-elaborator::cat_data_text_byte_dump
 crates/ken-elaborator/tests/cat_data_text_fold.rs	catalog/packages/	ken-elaborator::cat_data_text_fold
+crates/ken-elaborator/tests/cat_data_text_fold.rs	conformance/stdlib/text/seed-text-fold.md	ken-elaborator::cat_data_text_fold
 crates/ken-elaborator/tests/cat_data_text_lines.rs	catalog/packages/	ken-elaborator::cat_data_text_lines
 crates/ken-elaborator/tests/cat_data_text_lines.rs	conformance/stdlib/text/seed-text-lines.md	ken-elaborator::cat_data_text_lines
 crates/ken-elaborator/tests/cat_data_text_translate.rs	catalog/packages/	ken-elaborator::cat_data_text_translate
@@ -997,6 +1000,8 @@ crates/ken-cli/tests/cat_coreutils_comm.rs	membership:examples	ken-cli::cat_core
 crates/ken-cli/tests/cat_coreutils_comm.rs	membership:examples/comm	ken-cli::cat_coreutils_comm
 crates/ken-cli/tests/cat_coreutils_cut.rs	membership:examples	ken-cli::cat_coreutils_cut
 crates/ken-cli/tests/cat_coreutils_cut.rs	membership:examples/cut	ken-cli::cat_coreutils_cut
+crates/ken-cli/tests/cat_coreutils_fold.rs	membership:examples	ken-cli::cat_coreutils_fold
+crates/ken-cli/tests/cat_coreutils_fold.rs	membership:examples/fold	ken-cli::cat_coreutils_fold
 crates/ken-cli/tests/cat_coreutils_head.rs	membership:examples	ken-cli::cat_coreutils_head
 crates/ken-cli/tests/cat_coreutils_head.rs	membership:examples/head	ken-cli::cat_coreutils_head
 crates/ken-cli/tests/cat_coreutils_join.rs	membership:examples	ken-cli::cat_coreutils_join

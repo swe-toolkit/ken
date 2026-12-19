@@ -1,11 +1,12 @@
 //! Checked clients for `spec/50-stdlib/79-byte-folding.md`, the byte-width
 //! folding of `Data.Text.Fold`.
 //!
-//! The seed rows restate the Ken block of the routed seed
-//! `conformance/stdlib/text/seed-text-fold.md` verbatim, because the seed is
-//! not yet on `main`. Value rows are evaluated with the interpreter: the byte
-//! views and `uint8_to_int` are opaque to kernel conversion, so a closed
-//! `Refl` over a literal view would test that opacity instead of the rows.
+//! The seed `conformance/stdlib/text/seed-text-fold.md` is run as written:
+//! its one Ken fence, shared by its three cases, is selected by the heading
+//! of the section that holds it, never by position in the file. Value rows
+//! are evaluated with the interpreter: the byte views and `uint8_to_int` are
+//! opaque to kernel conversion, so a closed `Refl` over a literal view would
+//! test that opacity instead of the rows.
 //! The mutation controls derive every mutant from the shipped package source
 //! through the parser's declaration spans.
 
@@ -55,46 +56,11 @@ const OPERATIONS: [&str; 6] = [
     "fold_start",
 ];
 
-/// The seed's Ken block, verbatim.
-const SEED_BLOCK: &str = r#"
-import Data.Text.Fold
-  (FoldState, FoldStep, MkFoldStep, fold_start, fold_step, fold_finish, fold_list)
+const SEED: &str = include_str!("../../../conformance/stdlib/text/seed-text-fold.md");
 
-import Data.Collections.Derived (list_append)
-
-const width_four : Nat = Suc (Suc (Suc (Suc Zero)))
-
-const width_five : Nat = Suc width_four
-
-fn finish_step (step : FoldStep) : List UInt8 =
-  match step {
-    MkFoldStep emitted state ↦ list_append UInt8 emitted (fold_finish state)
-  }
-
-fn finish_split (carry : FoldState → FoldState) : List UInt8 =
-  match fold_step True width_four fold_start (bytes_to_list b"ab  c") {
-    MkFoldStep first_bytes state ↦
-      list_append
-        UInt8
-        first_bytes
-        (finish_step (fold_step True width_four (carry state) (bytes_to_list b"defgh")))
-  }
-
-const whole_fold : List UInt8 =
-  finish_step (fold_step True width_four fold_start (bytes_to_list b"ab  cdefgh"))
-
-const split_fold : List UInt8 = finish_split (λs. s)
-
-const record_fold : List UInt8 = fold_list True width_four (bytes_to_list b"ab  cdefgh")
-
-const dropped_pending_fold : List UInt8 = finish_split (λs. fold_start)
-
-const ht_fold : List UInt8 = fold_list True width_four (bytes_to_list b"ab\tcdefgh")
-
-const vt_fold : List UInt8 = fold_list True width_four (bytes_to_list b"ab\x0Bcdefgh")
-
-const leading_blank_fold : List UInt8 = fold_list True width_five (bytes_to_list b" abcdefg")
-"#;
+/// The heading of the seed section that holds the seed's one Ken fence. The
+/// fence follows the last case and serves all three.
+const SEED_FENCE_HEADING: &str = "stdlib/text/fold-leading-blank";
 
 /// Rows elaborated after the package. They pin the rules of §79.1 and §79.2
 /// that the six laws leave open.
@@ -124,6 +90,10 @@ const row_empty : List UInt8 = fold_list True four (bytes_to_list b"")
 const row_zero : List UInt8 = fold_list True Zero (bytes_to_list b"a b\n")
 
 const row_line_lf : List (List UInt8) = fold_line False two (bytes_to_list b"a\nbc")
+
+const row_line_empty_blanks : List (List UInt8) = fold_line True four (Nil UInt8)
+
+const row_line_empty_hard : List (List UInt8) = fold_line False four (Nil UInt8)
 
 const row_bytes : Bytes = fold_bytes True four b"ab cdef"
 
@@ -287,6 +257,30 @@ fn loaded() -> ElabEnv {
     env.elaborate_module_from_roots(&[root()], MODULE)
         .expect("Fold roots-loads");
     env
+}
+
+/// The single Ken fence of the seed section whose `##` heading is `heading`.
+fn fence(heading: &str) -> &'static str {
+    let marker = format!("\n## {heading}\n");
+    let start = SEED
+        .find(&marker)
+        .unwrap_or_else(|| panic!("seed has a `{heading}` section"))
+        + marker.len();
+    let section = match SEED[start..].find("\n## ") {
+        Some(end) => &SEED[start..start + end],
+        None => &SEED[start..],
+    };
+    let blocks: Vec<&'static str> = section
+        .split("\n```ken\n")
+        .skip(1)
+        .map(|part| {
+            part.split_once("\n```")
+                .expect("Ken fence has closing delimiter")
+                .0
+        })
+        .collect();
+    assert_eq!(blocks.len(), 1, "`{heading}` carries one Ken fence");
+    blocks[0]
 }
 
 fn owned(env: &ElabEnv, name: &str) -> GlobalId {
@@ -682,7 +676,8 @@ fn completion_laws_check_at_stated_types() {
     }
 }
 
-/// Source: the routed seed's Ken block (§79.5) and the frame's AC-2.
+/// Source: the seed's Ken fence (§79.5), read from the seed file, and the
+/// frame's AC-2.
 /// Promise class: normative compatibility vector: each expected byte string
 /// is the seed's answer for its input.
 /// MEASURED: the block elaborates as written after the package loads; the
@@ -695,12 +690,11 @@ fn completion_laws_check_at_stated_types() {
 /// not; a blank at offset zero is a one-byte cut.
 /// THE GAP: finite rows, not the laws; the kernel checks the laws in the
 /// package. The twin must elaborate and evaluate, so an import or evaluation
-/// failure panics instead of counting as the expected disagreement. This is
-/// an evaluation of a restated block, not an execution of the seed file.
+/// failure panics instead of counting as the expected disagreement.
 #[test]
 fn seed_rows_evaluate_and_dropped_pending_twin_disagrees() {
     let mut env = loaded();
-    env.elaborate_file(SEED_BLOCK)
+    env.elaborate_file(fence(SEED_FENCE_HEADING))
         .expect("the seed block elaborates");
     let positive = list(b"ab  \ncdef\ngh");
     assert_rows(
@@ -732,13 +726,16 @@ fn seed_rows_evaluate_and_dropped_pending_twin_disagrees() {
 /// LF or at EOF; without `at_blanks` the cut is at the width; an
 /// unterminated last line gets no EOF LF; empty lines keep their LF and empty
 /// input stays empty; width zero behaves as width one; a direct `fold_line`
-/// counts LF as a nonblank content byte; `fold_bytes` is `fold_list` through
+/// counts LF as a nonblank content byte; `fold_line` gives no segments for
+/// empty contents, with or without blanks; `fold_bytes` is `fold_list` through
 /// the byte views; HT and SP are blanks and VT and LF are not.
 /// THE GAP: finite rows, not the rules over every input. The six laws hold
 /// for any blank classifier and any cut rule that `fold_cut` matches, so
 /// these rows pin the classifier and the last-blank choice. A first-blank
-/// cut (`a \nb cde\nf`), an extra LF at an exact width, or VT as a blank is
-/// breaking.
+/// cut (`a \nb cde\nf`), an extra LF at an exact width, VT as a blank, or
+/// one empty segment for empty contents is breaking. `fold_list` joins
+/// segments, which erases an empty one, so only the direct `fold_line` rows
+/// see that last case.
 #[test]
 fn folding_rows() {
     let mut env = loaded();
@@ -758,6 +755,8 @@ fn folding_rows() {
                 "row_line_lf",
                 Row::Segments(vec![b"a\n".to_vec(), b"bc".to_vec()]),
             ),
+            ("row_line_empty_blanks", Row::Segments(Vec::new())),
+            ("row_line_empty_hard", Row::Segments(Vec::new())),
             ("row_bytes", Row::Bytes(b"ab \ncdef".to_vec())),
             ("row_ht", Row::Bool(true)),
             ("row_sp", Row::Bool(true)),
