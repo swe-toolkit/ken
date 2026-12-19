@@ -16,9 +16,10 @@ origin: "Measured product defect. Ergo QA on APP-COREUTILS-MKDIR ea1caf50f: a va
 
 ## Objective
 
-`path_parse` on an operand of n bytes does work linear in n under the
-checked interpreter, returns the same `Path` it returns today, and keeps
-every law in the package checked.
+`path_parse` on an operand of n bytes makes one `path_split` call per
+byte under the checked interpreter (ruling `evt_1vz1gm5zjg59y`), returns
+the same `Path` it returns today, and keeps every law in the package
+checked.
 
 ## Fixed inputs (main `0593d7406`)
 
