@@ -183,7 +183,6 @@ crates/ken-cli/tests/rt_native_bytes_to_list.rs	catalog/packages/	ken-cli::rt_na
 crates/ken-cli/tests/rt_native_carried_bytes_primitive_operand.rs	catalog/packages/	ken-cli::rt_native_carried_bytes_primitive_operand
 crates/ken-cli/tests/rt_native_carried_recursive_scrutinee.rs	catalog/packages/	ken-cli::rt_native_carried_recursive_scrutinee
 crates/ken-cli/tests/rt_native_carried_response_match.rs	catalog/packages/	ken-cli::rt_native_carried_response_match
-crates/ken-cli/tests/rt_interp_deceq_record_recursive_eq.rs	catalog/packages/	ken-cli::rt_interp_deceq_record_recursive_eq
 crates/ken-cli/tests/rt_native_decision_normalization_transition.rs	catalog/packages/	ken-cli::rt_native_decision_normalization_transition
 crates/ken-cli/tests/rt_native_dependent_motive_rows.rs	catalog/packages/	ken-cli::rt_native_dependent_motive_rows
 crates/ken-cli/tests/rt_native_dynamic_match_nonscalar_arms.rs	catalog/packages/	ken-cli::rt_native_dynamic_match_nonscalar_arms
