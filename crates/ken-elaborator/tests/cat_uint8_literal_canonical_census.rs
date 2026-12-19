@@ -37,7 +37,7 @@
 use std::path::{Path, PathBuf};
 
 use ken_elaborator::{ElabEnv, ElabError};
-use ken_kernel::{Decl, PrimReduction, Term};
+use ken_kernel::{declare_primitive, Decl, PrimReduction, Term};
 
 fn catalog_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")
@@ -136,6 +136,47 @@ fn prelude_and_byte_catalog_units_mint_no_opaque_byte_literal() {
         canonical > before,
         "the loaded units elaborate canonical byte literals ({before} before, {canonical} after)"
     );
+    // Positive control on the same loaded environment: the census must see
+    // an opaque UInt8 literal when one is present, so the empty result above
+    // is a finding and not a blind collector.
+    let minted = mint_opaque_byte_literal(&mut env);
+    let (opaque, _) = census(&env);
+    assert_eq!(
+        opaque,
+        vec![minted],
+        "the census finds an opaque UInt8 literal after loading {units:?}"
+    );
+}
+
+/// Admit `Primitive{Literal}` at the UInt8 carrier: the opaque byte literal
+/// shape the census must report. Returns its GlobalId.
+fn mint_opaque_byte_literal(env: &mut ElabEnv) -> ken_kernel::GlobalId {
+    let carrier = env
+        .env
+        .uint8_literal_carrier()
+        .expect("the prelude registers the UInt8 literal carrier");
+    let uint8 = Term::const_(carrier.uint8, vec![]);
+    declare_primitive(&mut env.env, vec![], uint8, PrimReduction::Literal)
+        .expect("an opaque UInt8 literal is a well-typed kernel declaration")
+}
+
+// The census detector's own controls, on the prelude alone: it reports an
+// opaque literal at the UInt8 carrier by GlobalId, and only at that carrier.
+#[test]
+fn census_reports_an_opaque_byte_literal_and_only_at_the_byte_carrier() {
+    let mut env = ElabEnv::new().expect("production prelude");
+    let int = env
+        .env
+        .int_lit_type()
+        .expect("the prelude registers the Int literal type");
+    declare_primitive(&mut env.env, vec![], Term::const_(int, vec![]), PrimReduction::Literal)
+        .expect("an opaque Int literal is a well-typed kernel declaration");
+    let (opaque, _) = census(&env);
+    assert_eq!(opaque, vec![], "a literal at Int is not a byte literal");
+    let first = mint_opaque_byte_literal(&mut env);
+    let second = mint_opaque_byte_literal(&mut env);
+    let (opaque, _) = census(&env);
+    assert_eq!(opaque, vec![first, second]);
 }
 
 /// Elaborate `decl`, require it refused with the exact Refl shape error,
