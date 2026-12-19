@@ -1,7 +1,7 @@
 ---
 id: SPEC-TEXT-DIAGNOSTIC-OPERAND-QUOTING
 title: "Coreutils clients quote file names in their diagnostics the way GNU's quote() does, and each tool writes its own quoting by hand. Contract the C-locale operand quoting as a total byte function with injectivity and printable-output laws"
-status: ready
+status: active
 owner: spec
 size: S
 tier: T1
@@ -19,10 +19,10 @@ origin: "Operator 2026-12-18: coreutils cycle across text, filesystem and proces
 Contract the function behind GNU's `quote (name)` in the C locale: a
 total function from the bytes of an operand to the bytes printed between
 `cannot create directory ` and `:` in a diagnostic, with a `Completion
-laws` list. Clients: `examples/mkdir` (APP-COREUTILS-MKDIR), and `ls`,
-whose `cannot access NAME` uses the same style. Shell-escape quoting,
-used by `sha256sum` (`'a'$'\n''b'`), is a different style and is out of
-scope.
+laws` list. The only client is `examples/mkdir` (APP-COREUTILS-MKDIR).
+Shell-escape quoting, used by `sha256sum` and by `ls`'s `cannot access
+NAME` (`"it's"`, `'a'$'\t''b'`), is a different style and is out of
+scope (Architect evt_6ej2q1dgndy3t).
 
 ## Settled inputs (main `6e91925e3`)
 
@@ -45,14 +45,19 @@ scope.
 Treat anchors as perishable. If a settled input is false on the landed
 base, stop and report the mismatch; do not build around it.
 
-## Completion laws (Architect rules the final list at AC-0)
+## Completion laws (ruled)
 
-1. `quote_wrapped`: every result begins and ends with `'`.
-2. `quote_printable`: every byte of a result lies in 0x20 to 0x7e.
-3. `quote_identity_plain`: for a printable byte other than `'` and `\`,
-   quoting the one-byte operand gives `'`, that byte, `'`.
-4. `quote_injective`: distinct operands quote to distinct results,
-   proved through an unquote that inverts quoting.
+The Architect ruled the home, names and law list at AC-0
+(evt_6ej2q1dgndy3t) and narrowed it after the AC-1 stop
+(evt_3pnanr1tkwdek). Home: `Data.Text.OperandQuote`
+(`catalog/packages/Data/Text/OperandQuote.ken.md`), chapter
+`spec/50-stdlib/86-operand-quoting.md`, prefix `quote_operand_`. Ten
+checked laws: wrapped, body_nil, body_cons, plain, tick, backslash,
+named, octal, printable and bytes_list. Injectivity is a tested fact,
+not a law: a build-side test evaluates all 256 bytes for exact spelling,
+pairwise distinctness and the prefix-free shape
+(`crates/ken-elaborator/tests/cat_data_text_operand_quote.rs` plus its
+`scripts/ci-read-sets.tsv` rows, Steward scope evt_5fxpm9xphh8hc).
 
 ## Acceptance
 
@@ -65,6 +70,14 @@ base, stop and report the mismatch; do not build around it.
   `it's` must give `'it\'s'`; shell-escape quoting gives `"it's"`. The
   row for `é` must give `'\303\251'`; a UTF-8-aware quoter passes the
   bytes through.
+
+## Symptom inventory
+
+§1a count: 1.
+
+1. a byte-code range fact needed for an abstract UInt8 (printable
+   digits; injectivity) — keyed on the kernel's opacity of UInt8 codes
+   (Architect evt_3pnanr1tkwdek).
 
 ## Stop
 

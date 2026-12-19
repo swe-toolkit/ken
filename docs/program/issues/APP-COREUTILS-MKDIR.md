@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-MKDIR
 title: "The coreutils mkdir tool does not exist. Build examples/mkdir as a literate program over create_directory so mkdir [-p] [-v] DIR... matches GNU mkdir byte for byte"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T2
@@ -72,8 +72,12 @@ name the `crates/` or catalog cause where one is known.
   and long options. Each exits 1 the way GNU does for an unknown option,
   and the literate file lists it as a divergence. Directory permission
   bits are the host's; record any difference from GNU as a divergence.
-  Absolute operands resolve under the granted capability's root. Record
-  what the tool observes; do not add a capability path.
+  `create_directory` refuses an absolute operand with
+  `CapabilityDenied`; the tool reports that refusal and lists it as a
+  divergence from GNU. The tool answers `''`, `.` and `/` itself with
+  GNU's filesystem-independent messages and records that mapping as an
+  authoring finding (Steward ruling evt_4b60panevdx6a). Do not add a
+  capability path.
 
 Treat anchors as perishable. If a fixed input is false on the landed
 base, stop and report the mismatch; do not build around it.
