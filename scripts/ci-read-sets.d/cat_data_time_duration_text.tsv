@@ -1,0 +1,2 @@
+crates/ken-elaborator/tests/cat_data_time_duration_text.rs	catalog/packages/	ken-elaborator::cat_data_time_duration_text
+crates/ken-elaborator/tests/cat_data_time_duration_text.rs	conformance/stdlib/time-and-events/seed-duration-text.md	ken-elaborator::cat_data_time_duration_text
