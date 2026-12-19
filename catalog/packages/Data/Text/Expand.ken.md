@@ -573,7 +573,7 @@ theorem newline_not_tab
     : IsTrue (bool_not (is_tab b)) =
   J
     (λx _. IsTrue (bool_not (eq_int x (9 : Int))))
-    (codes_apart (10 : Int) (9 : Int) (λe. absurd e) (eq_int (10 : Int) (9 : Int)) Refl)
+    (codes_apart (10 : Int) (9 : Int) (λe. absurd e) (eq_int (10 : Int) (9 : Int)) Proved)
     (sym Int (uint8_to_int b) (10 : Int) (int_eq_sound (uint8_to_int b) (10 : Int) newline))
 
 theorem rule_at
@@ -718,7 +718,7 @@ theorem spaces_all (k : Nat) : list_all UInt8 is_expand_sp (expand_spaces k) =
         (Both
           (is_expand_sp expand_sp)
           (list_all UInt8 is_expand_sp (expand_spaces k2))
-          Refl
+          Proved
           (spaces_all k2))
   }
 
@@ -813,7 +813,10 @@ theorem spaces_kept (k : Nat) : list_all UInt8 sp_or_not_tab (expand_spaces k) =
           (sp_or_not_tab expand_sp)
           (list_all UInt8 sp_or_not_tab (expand_spaces k2))
           (trunc_intro
-            (Inl (Equal UInt8 expand_sp expand_sp) (IsTrue (bool_not (is_tab expand_sp))) Refl))
+            (Inl
+              (Equal UInt8 expand_sp expand_sp)
+              (IsTrue (bool_not (is_tab expand_sp)))
+              Proved))
           (spaces_kept k2))
   }
 
