@@ -377,7 +377,10 @@ def trace_records(lines, *, require_closed=True):
                 if pid in pending or pid in opaque:
                     raise AuditError(f"second unfinished syscall: {line!r}")
                 opaque[pid] = line
-                queued[index] = (pid, "???", "", None, line)
+                # Name the TIDs with an exec entry still in flight. A
+                # successful exec kills every other thread of its group.
+                in_exec = ",".join(other for other, entry in pending.items() if entry[1] in EXECS)
+                queued[index] = (pid, "???", in_exec, None, line)
             else:
                 if killed[1] in opaque:
                     terminal.add(killed[1])
@@ -508,7 +511,8 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
     groups, group_exits, killed_groups, discharged = {}, collections.defaultdict(set), set(), {}
     # Opaque entries without a prior group witness, in record order. Each may
     # still be discharged by its own fatal-signal reap (see the "killed" arm).
-    undischarged = {}  # pid -> (entry line, group, group records since, signals delivered before)
+    undischarged = {}  # pid -> (entry line, group, group records since, signals delivered before, TIDs in exec)
+    reaped = set()
     delivered = collections.defaultdict(set)  # group -> signals with a delivery stop so far
     null_statx_tids = []
     first_record = True
@@ -516,9 +520,11 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
     fd_protocol = FD_PROOF_SYSCALLS <= traced
     for pid, syscall, args, result, line in trace_records(lines, require_closed=require_closed):
         try:
-            for _, pending_group, seen, _ in undischarged.values():
+            for _, pending_group, seen, *_ in undischarged.values():
                 if groups.get(pid) == pending_group:
                     seen.append((syscall, args))
+            if syscall == "exited":
+                reaped.add(pid)
             if syscall == "delivered" and (group := groups.get(pid)) is not None:
                 delivered[group].add(args)
             if syscall in {"exited", "delivered", "stopped", "opaque call"}:
@@ -535,7 +541,7 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                     # catchable signal before the entry, the entry's next
                     # record is this reap, and every group record since the
                     # entry, this one included, is a reap by the same signal.
-                    _, _, since, before = entry
+                    _, _, since, before, _ = entry
                     if (args in before and args != "SIGKILL"
                             and all(seen == ("killed", args) for seen in since)):
                         del undischarged[pid]
@@ -552,12 +558,24 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                     discharged[pid] = "unpaired"
                 else:
                     # No prior witness shows that this entry did not execute.
-                    undischarged[pid] = (line, group, [], frozenset(delivered[group]))
+                    undischarged[pid] = (line, group, [], frozenset(delivered[group]),
+                                         frozenset(filter(None, args.split(","))))
                 continue
             if syscall == "??? resumed":
                 if pid in discharged:
                     discharged[pid] = "paired"
                 continue
+            if syscall in EXECS and result == "0" and group is not None:
+                # A successful exec kills every other thread of its group
+                # before it returns, the same kill exit_group makes. Discharge
+                # an entry only if this exec was already in flight at the
+                # entry, the entry's thread is reaped before the exec returns,
+                # and every group record between them is an exit reap.
+                for other, (_, entry_group, since, _, in_exec) in list(undischarged.items()):
+                    if (entry_group == group and other != pid and pid in in_exec and other in reaped
+                            and all(seen == ("exited", "") for seen in since[:-1])):
+                        del undischarged[other]
+                        discharged[other] = "exec"
             table = fd_tables.get(pid)
             if syscall in FD_INVALIDATORS:
                 # Keep the table identity from entry to resume. A sibling may

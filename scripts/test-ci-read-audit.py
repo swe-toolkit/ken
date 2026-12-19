@@ -478,6 +478,64 @@ class ParserTests(unittest.TestCase):
             with self.subTest(label):
                 self.assert_fatal_signal_refused(records)
 
+    # Reduced from the complete raw trace of run 50456305509 (shard 4,
+    # px4b_native_production): rustup 18876 starts threads 18877-18878, then
+    # execs rustc. The exec kills its sibling threads before it returns;
+    # 18878 prints an identity-free entry and is reaped before the resume.
+    exec_entry = '18878 ???( <unfinished ...>'
+    exec_start = [
+        '18876 execve("/tmp/rustup", ["rustc"], 0x1) = 0',
+        '18876 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|'
+        'CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7fb8827ffce8, parent_tid=0x7fb8827ff990, exit_signal=0, '
+        'stack=0x7fb8825ff000, stack_size=0x1ff200, tls=0x7fb8827ff6c0} => {parent_tid=[18877]}, 88) = 18877',
+        '18876 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|'
+        'CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7fb8825fece8, parent_tid=0x7fb8825fe990, exit_signal=0, '
+        'stack=0x7fb8823fe000, stack_size=0x1ff200, tls=0x7fb8825fe6c0} => {parent_tid=[18878]}, 88) = 18878',
+    ]
+    exec_call = '18876 execve("/tmp/rustc", ["rustc"], 0x1 <unfinished ...>'
+    exec_reaps = ['18878 +++ exited with 0 +++', '18877 +++ exited with 0 +++']
+    exec_resume = '18876 <... execve resumed>)             = 0'
+    exec_end = ['18876 exit_group(0)                     = ?', '18876 +++ exited with 0 +++']
+
+    def exec_trace(self, records):
+        discharged = []
+        reads = list(trace_events(records, '/checkout', group_exit_unfinished=lambda *item: discharged.append(item)))
+        self.assertEqual([read.path for read in reads], ['/tmp/rustup', '/tmp/rustc'])
+        return discharged
+
+    def assert_exec_refused(self, records):
+        discharged = []
+        with self.assertRaises(AuditError) as error:
+            list(trace_events(records, '/checkout', group_exit_unfinished=lambda *item: discharged.append(item)))
+        self.assertEqual(str(error.exception),
+                         f'audit inconclusive (opaque record) without known group exit: {self.exec_entry!r}')
+        self.assertNotIn(('18878', 'exec'), discharged)
+
+    def test_opaque_entry_discharged_by_sibling_exec(self):
+        records = [*self.exec_start, self.exec_call, self.exec_entry, *self.exec_reaps,
+                   self.exec_resume, *self.exec_end]
+        self.assertEqual(self.exec_trace(records), [('18878', 'exec')])
+
+    def test_opaque_entry_exec_refusals(self):
+        start, call, entry, reaps, resume, end = (self.exec_start, self.exec_call, self.exec_entry,
+                                                  self.exec_reaps, self.exec_resume, self.exec_end)
+        failed = resume.replace('= 0', '= -1 ENOENT (No such file or directory)')
+        sibling_read = '18877 openat(AT_FDCWD, "/tmp/input", O_RDONLY) = 3'
+        for label, records in (
+            ('e1 exec entry after the opaque entry', [*start, entry, call, *reaps, resume, *end]),
+            ('e2 exec fails', [*start, call, entry, *reaps, failed, *end]),
+            ('e3 group record other than a reap before the exec returns',
+             [*start, call, entry, sibling_read, *reaps, resume, *end]),
+            ('e4 entry thread not reaped before the exec returns',
+             [*start, call, entry, reaps[1], resume, *end, reaps[0]]),
+            ('e5 no exec', [*start, entry, *reaps, *end]),
+        ):
+            with self.subTest(label):
+                try:
+                    self.assert_exec_refused(records)
+                except AuditError as error:  # refused earlier by the record census
+                    self.assertNotIn('exec', str(error))
+
     def test_archived_unpaired_mrc_group_exit(self):
         # Reduced from the archived local strace 6.13 MRC capture around line
         # 14997. Start at the decoded group parent; omit independent TIDs.
