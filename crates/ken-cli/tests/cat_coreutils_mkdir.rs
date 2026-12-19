@@ -264,6 +264,37 @@ fn p_walks_dot_and_dot_dot_components_and_trailing_slashes() {
     runs(&[], &[b"y//"], 0, b"", b"", &[b"file", b"y/"]);
 }
 
+/// A name of 255 bytes, the usual NAME_MAX, and a 248-byte `-p` path with
+/// `.` and `..` components. Parsing a path once cost time exponential in
+/// its length, and a 35-byte operand outran the watchdog, so this row fails
+/// by timeout if that returns.
+#[test]
+fn long_operands_are_made_within_the_watchdog() {
+    let run = |byte: u8, len: usize| vec![byte; len];
+    let (a, b, c, d) = (run(b'a', 60), run(b'b', 60), run(b'c', 60), run(b'd', 60));
+    let name = run(b'n', 255);
+    let join = |parts: &[&[u8]]| parts.concat();
+    let deep = join(&[&a, b"/./", &b, b"/../", &c, b"/", &d]);
+    let announced = |path: &[u8]| join(&[b"mkdir: created directory '", path, b"'\n"]);
+    let stdout = join(&[
+        &announced(&name),
+        &announced(&a),
+        &announced(&join(&[&a, b"/./", &b])),
+        &announced(&join(&[&a, b"/./", &b, b"/../", &c])),
+        &announced(&deep),
+    ]);
+    let tree = [
+        join(&[&a, b"/"]),
+        join(&[&a, b"/", &b, b"/"]),
+        join(&[&a, b"/", &c, b"/"]),
+        join(&[&a, b"/", &c, b"/", &d, b"/"]),
+        b"file".to_vec(),
+        join(&[&name, b"/"]),
+    ];
+    let after: Vec<&[u8]> = tree.iter().map(Vec::as_slice).collect();
+    runs(&[], &[b"-pv", &name, &deep], 0, &stdout, b"", &after);
+}
+
 #[test]
 fn the_empty_name_the_working_directory_and_the_root_are_refused() {
     runs(
