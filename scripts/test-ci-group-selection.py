@@ -346,6 +346,39 @@ class SelectionTests(unittest.TestCase):
                 reads.read_inventory(root)
         self.assert_full(self.select("crates/ken-runtime/Cargo.toml"), "global input")
 
+    def test_read_set_fragments_join_the_shared_inventory(self):
+        x = ("crates/a/tests/x.rs", "spec/x.md", "a::x")
+        y = ("crates/a/tests/y.rs", "spec/y.md", "a::y")
+        row = "\t".join
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            shared = root / reads.INVENTORY
+            shared.parent.mkdir()
+            shared.write_text(f"# header\n{row(x)}\n")
+            self.assertEqual(reads.read_inventory(root), {x[0]: {x[1:]}})
+            fragments = root / reads.FRAGMENTS
+            fragments.mkdir()
+            (fragments / "y.tsv").write_text(f"{row(y)}\n")
+            self.assertEqual(reads.read_inventory(root), {x[0]: {x[1:]}, y[0]: {y[1:]}})
+            (fragments / "z.tsv").write_text(f"{row(x)}\n")
+            with self.assertRaisesRegex(ValueError, "duplicate read-set row"):
+                reads.read_inventory(root)
+            (fragments / "z.tsv").write_text(f"{x[0]}\tcrates/a/Cargo.toml\ta::x\n")
+            with self.assertRaisesRegex(ValueError, "invalid read-set row"):
+                reads.read_inventory(root)
+            (fragments / "z.tsv").unlink()
+            (fragments / "w.txt").write_text(f"{row(x)}\n")
+            with self.assertRaisesRegex(ValueError, "not a regular .tsv file: .*w.txt"):
+                reads.read_inventory(root)
+            (fragments / "w.txt").unlink()
+            (fragments / "sub.tsv").mkdir()
+            with self.assertRaisesRegex(ValueError, "not a regular .tsv file: .*sub.tsv"):
+                reads.read_inventory(root)
+            (fragments / "sub.tsv").rmdir()
+            (fragments / "link.tsv").symlink_to(fragments / "y.tsv")
+            with self.assertRaisesRegex(ValueError, "not a regular .tsv file: .*link.tsv"):
+                reads.read_inventory(root)
+
     def test_unregistered_sources_hit_include_join_and_walk_detectors(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)

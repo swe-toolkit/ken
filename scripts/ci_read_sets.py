@@ -16,6 +16,9 @@ import re
 ROOTS = ("spec/", "conformance/", "examples/", "library/",
          "crates/ken-cli/tests/fixtures/", "catalog/")
 INVENTORY = "scripts/ci-read-sets.tsv"
+# One file per test source keeps concurrent WPs path-disjoint: a WP that adds
+# a test adds its own fragment instead of editing the shared inventory.
+FRAGMENTS = "scripts/ci-read-sets.d"
 MEMBERSHIP = "membership:"
 CENSUS_ROOTS = (*ROOTS, "crates/")
 
@@ -70,32 +73,55 @@ def artifact_declarations(inventory, targets):
             for owner, (_, _, source) in targets.items()}
 
 
+def inventory_files(root):
+    """The shared inventory, then every fragment in name order.
+
+    A fragment directory entry that is not a regular *.tsv file is an error,
+    not skipped: a misnamed fragment would otherwise drop its rows silently.
+    """
+    files = [root / INVENTORY]
+    fragments = root / FRAGMENTS
+    if fragments.exists():
+        if not fragments.is_dir() or fragments.is_symlink():
+            raise ValueError(f"read-set fragment path is not a directory: {FRAGMENTS}")
+        for entry in sorted(fragments.iterdir(), key=lambda e: e.name):
+            if entry.suffix != ".tsv" or entry.is_symlink() or not entry.is_file():
+                raise ValueError(f"read-set fragment is not a regular .tsv file: {FRAGMENTS}/{entry.name}")
+            files.append(entry)
+    return files
+
+
 def read_inventory(root):
     inventory = defaultdict(set)
     seen = set()
-    with (root / INVENTORY).open(encoding="utf-8") as handle:
-        for line in handle:
-            if not line.strip() or line.startswith("#"):
-                continue
-            source, prefix, owner = line.rstrip("\n").split("\t")
-            if prefix.startswith(MEMBERSHIP):
-                directory = prefix.removeprefix(MEMBERSHIP)
-                valid_input = (directory == "." or valid_path(directory)) and owner not in {"-", ""} and not owner.startswith("@")
-            else:
-                valid_input = (valid_path(prefix.removesuffix("/"))
-                               and any(prefix.startswith(base) for base in CENSUS_ROOTS)
-                               and Path(prefix.rstrip("/")).name != "Cargo.toml")
-            if (not valid_path(source) or not source.startswith("crates/")
-                    or not source.endswith(".rs") or not valid_input
-                    or not (owner == "-" or re.fullmatch(r"@?[\w-]+(?:::(?:bin/)?[\w-]+)?", owner))
-                    or (owner.startswith("@") and "::" in owner)):
-                raise ValueError(f"invalid read-set row: {line.rstrip()}")
-            item = (source, prefix, owner)
-            if item in seen:
-                raise ValueError(f"duplicate read-set row: {line.rstrip()}")
-            seen.add(item)
-            inventory[source].add((prefix, owner))
+    for path in inventory_files(root):
+        with path.open(encoding="utf-8") as handle:
+            read_rows(handle, inventory, seen)
     return dict(inventory)
+
+
+def read_rows(handle, inventory, seen):
+    for line in handle:
+        if not line.strip() or line.startswith("#"):
+            continue
+        source, prefix, owner = line.rstrip("\n").split("\t")
+        if prefix.startswith(MEMBERSHIP):
+            directory = prefix.removeprefix(MEMBERSHIP)
+            valid_input = (directory == "." or valid_path(directory)) and owner not in {"-", ""} and not owner.startswith("@")
+        else:
+            valid_input = (valid_path(prefix.removesuffix("/"))
+                           and any(prefix.startswith(base) for base in CENSUS_ROOTS)
+                           and Path(prefix.rstrip("/")).name != "Cargo.toml")
+        if (not valid_path(source) or not source.startswith("crates/")
+                or not source.endswith(".rs") or not valid_input
+                or not (owner == "-" or re.fullmatch(r"@?[\w-]+(?:::(?:bin/)?[\w-]+)?", owner))
+                or (owner.startswith("@") and "::" in owner)):
+            raise ValueError(f"invalid read-set row: {line.rstrip()}")
+        item = (source, prefix, owner)
+        if item in seen:
+            raise ValueError(f"duplicate read-set row: {line.rstrip()}")
+        seen.add(item)
+        inventory[source].add((prefix, owner))
 
 
 def validate_inventory(inventory, targets, closures, package_dirs):

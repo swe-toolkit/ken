@@ -221,8 +221,14 @@ if any(path.startswith("scripts/") for path in paths):
              "catalog_parts": 3}]
 else:
     inventory = Path("scripts/ci-read-sets.tsv")
+    fragment_dir = Path("scripts/ci-read-sets.d")
+    # Mirror ci_read_sets.inventory_files: a non-.tsv entry is refused.
+    if fragment_dir.is_dir() and any(e.suffix != ".tsv" for e in fragment_dir.iterdir()):
+        sys.exit("read-set fragment is not a regular .tsv file")
+    fragments = sorted(fragment_dir.glob("*.tsv"))
     try:
-        rows = [line.split("\t") for line in inventory.read_text().splitlines() if line]
+        text = inventory.read_text() + "".join(f.read_text() for f in fragments)
+        rows = [line.split("\t") for line in text.splitlines() if line]
     except FileNotFoundError:
         rows = []
         targets = None
@@ -965,7 +971,7 @@ if grep -q 'DISJOINT=no a workspace-wide build path changed: .github/workflows/c
 # observable; the classifier's own behavior remains covered by
 # test-ci-group-selection.py.
 head_ "Probe 19b -- inventory edits require tested selection coverage"
-for inventory in scripts/ci-read-sets.tsv scripts/ci-workspace-consumers.tsv scripts/ci-read-audit-untraced.tsv; do
+for inventory in scripts/ci-read-sets.tsv scripts/ci-read-sets.d/probe.tsv scripts/ci-workspace-consumers.tsv scripts/ci-read-audit-untraced.tsv; do
   if ! build_sandbox || ! advance_main_inventory "$inventory" $'other.txt\tgroup-b'; then
     bad "could not create unchanged-selection fixture (main changes $inventory)"
     continue
@@ -988,6 +994,37 @@ else
     bad "inventory-induced group change was not refused: $out"
   fi
 fi
+if ! build_sandbox || ! advance_main_inventory scripts/ci-read-sets.d/probe.tsv $'content.txt\tgroup-b'; then
+  bad "could not create fragment selected-group-change fixture"
+else
+  out="$(disjoint_case)"
+  if grep -q 'DISJOINT=no selector inventories changed CI selection: uncovered merged CI groups: cli, group-b' <<<"$out"; then
+    ok "main adds a read-set fragment row matching the candidate input: newly selected group refuses"
+  else
+    bad "fragment-induced group change was not refused: $out"
+  fi
+fi
+if ! build_sandbox || ! advance_main_inventory scripts/ci-read-sets.d/probe.README 'not a fragment'; then
+  bad "could not create misnamed-fragment fixture"
+else
+  out="$(disjoint_case)"
+  if grep -q 'DISJOINT=no could not recompute CI selection on both merge trees' <<<"$out"; then
+    ok "main adds a non-.tsv entry to the fragment directory: it is checked, not skipped"
+  else
+    bad "non-.tsv fragment entry escaped the inventory guard: $out"
+  fi
+fi
+if ! build_sandbox || ! advance_candidate_inventory scripts/ci-read-sets.d/candidate.tsv $'other.txt\tgroup-b' ||
+   ! advance_main_inventory scripts/ci-read-sets.d/landed.tsv $'landed.txt\tgroup-b'; then
+  bad "could not create sibling-fragment fixture"
+else
+  out="$(disjoint_case)"
+  if grep -q 'DISJOINT=yes .*tested CI groups cover merged tree' <<<"$out"; then
+    ok "candidate and main each add their own fragment: no shared path, merges without retest"
+  else
+    bad "sibling fragments refused: $out"
+  fi
+fi
 if ! build_sandbox || ! rename_main_inventory scripts/ci-read-sets.tsv; then
   bad "could not create inventory-rename fixture"
 else
@@ -999,7 +1036,7 @@ else
   fi
 fi
 
-for inventory in scripts/ci-read-sets.tsv scripts/ci-workspace-consumers.tsv scripts/ci-read-audit-untraced.tsv; do
+for inventory in scripts/ci-read-sets.tsv scripts/ci-read-sets.d/probe.tsv scripts/ci-workspace-consumers.tsv scripts/ci-read-audit-untraced.tsv; do
   if ! build_sandbox || ! advance_candidate_inventory "$inventory" $'other.txt\tgroup-b' ||
      ! advance_main other.txt landed; then
     bad "could not create candidate-side inventory fixture ($inventory)"
