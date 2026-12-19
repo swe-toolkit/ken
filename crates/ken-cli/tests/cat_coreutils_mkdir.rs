@@ -1,0 +1,366 @@
+//! APP-COREUTILS-MKDIR: the literate `examples/mkdir/mkdir.ken.md` on a
+//! real host, through `ken run`.
+//!
+//! Each run starts in a fresh directory holding one regular file, `file`,
+//! plus any directories the row makes first. A row compares the exit code,
+//! stdout, stderr and the directory tree left behind. The expected values
+//! were recorded from GNU coreutils 9.7 `mkdir` with `LC_ALL=C` on the same
+//! argv and starting tree, not computed from the tool, with one exception:
+//! the write-error row's stderr is the tool's own, a divergence
+//! `mkdir.ken.md` states.
+#![cfg(target_os = "linux")]
+
+use std::ffi::OsStr;
+use std::fs::File;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+// A run took about 10 s locally, checking included. The watchdog is many
+// times that, to absorb a shared CI runner.
+const RUN: Duration = Duration::from_secs(240);
+
+const TRY: &[u8] = b"Try 'mkdir --help' for more information.\n";
+
+fn source() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mkdir/mkdir.ken.md")
+}
+
+struct Ran {
+    code: i32,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    tree: Vec<Vec<u8>>,
+}
+
+/// Every entry below `root`, relative to it, sorted. A directory ends in
+/// `/`.
+fn tree(root: &Path) -> Vec<Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<Vec<u8>>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let mut name = path
+                .strip_prefix(root)
+                .unwrap()
+                .as_os_str()
+                .as_bytes()
+                .to_vec();
+            if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                name.push(b'/');
+                out.push(name);
+                walk(root, &path, out);
+            } else {
+                out.push(name);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+/// Runs the tool with `args` in a fresh directory holding `file` and the
+/// directories `pre`. `full_stdout` sends stdout to `/dev/full`, so every
+/// write to it fails.
+fn run_with(pre: &[&str], args: &[&[u8]], full_stdout: bool) -> Ran {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("file"), b"x").unwrap();
+    for made in pre {
+        std::fs::create_dir_all(root.join(made)).unwrap();
+    }
+    let stdout = if full_stdout {
+        File::options().write(true).open("/dev/full").unwrap()
+    } else {
+        File::create(dir.path().join("stdout")).unwrap()
+    };
+    let started = Instant::now();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("run")
+        .arg(source())
+        .arg("--")
+        .args(args.iter().map(|arg| OsStr::from_bytes(arg)))
+        .current_dir(&root)
+        .env("LC_ALL", "C")
+        .env_remove("RUST_MIN_STACK")
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(File::create(dir.path().join("stderr")).unwrap())
+        .spawn()
+        .expect("spawn ken run");
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > RUN {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("ken run exceeded {RUN:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    eprintln!("mkdir {args:?}: {:?} (watchdog {RUN:?})", started.elapsed());
+    Ran {
+        code: status.code().expect("the tool exited with a code"),
+        stdout: if full_stdout {
+            Vec::new()
+        } else {
+            std::fs::read(dir.path().join("stdout")).unwrap()
+        },
+        stderr: std::fs::read(dir.path().join("stderr")).unwrap(),
+        tree: tree(&root),
+    }
+}
+
+/// Asserts the exit code, stdout, stderr and resulting tree of one run.
+fn runs(pre: &[&str], args: &[&[u8]], code: i32, stdout: &[u8], stderr: &[u8], after: &[&[u8]]) {
+    let ran = run_with(pre, args, false);
+    let shown = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    assert_eq!(ran.code, code, "mkdir {args:?}: {:?}", shown(&ran.stderr));
+    assert_eq!(
+        ran.stdout,
+        stdout,
+        "mkdir {args:?}: {:?}",
+        shown(&ran.stdout)
+    );
+    assert_eq!(
+        ran.stderr,
+        stderr,
+        "mkdir {args:?}: {:?}",
+        shown(&ran.stderr)
+    );
+    let mut after: Vec<Vec<u8>> = after.iter().map(|entry| entry.to_vec()).collect();
+    after.sort();
+    assert_eq!(
+        ran.tree,
+        after,
+        "mkdir {args:?}: {:?}",
+        ran.tree
+            .iter()
+            .map(|entry| shown(entry))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_new_directory_is_made_silently_and_an_existing_one_refused() {
+    runs(&[], &[b"a"], 0, b"", b"", &[b"a/", b"file"]);
+    runs(
+        &["a"],
+        &[b"a"],
+        1,
+        b"",
+        b"mkdir: cannot create directory 'a': File exists\n",
+        &[b"a/", b"file"],
+    );
+}
+
+#[test]
+fn without_p_a_missing_or_file_parent_is_refused() {
+    runs(
+        &[],
+        &[b"x/y"],
+        1,
+        b"",
+        b"mkdir: cannot create directory 'x/y': No such file or directory\n",
+        &[b"file"],
+    );
+    runs(
+        &[],
+        &[b"file/z"],
+        1,
+        b"",
+        b"mkdir: cannot create directory 'file/z': Not a directory\n",
+        &[b"file"],
+    );
+}
+
+#[test]
+fn p_makes_the_missing_parents_and_accepts_existing_ones() {
+    runs(
+        &[],
+        &[b"-p", b"x/y"],
+        0,
+        b"",
+        b"",
+        &[b"file", b"x/", b"x/y/"],
+    );
+    runs(
+        &["x/y"],
+        &[b"-p", b"x/y"],
+        0,
+        b"",
+        b"",
+        &[b"file", b"x/", b"x/y/"],
+    );
+}
+
+/// AC-2: the walk names the prefix that failed. A tool that reports the
+/// whole operand prints `'file/z'`.
+#[test]
+fn p_names_the_prefix_that_is_not_a_directory() {
+    runs(
+        &[],
+        &[b"-p", b"file/z"],
+        1,
+        b"",
+        b"mkdir: cannot create directory 'file': Not a directory\n",
+        &[b"file"],
+    );
+}
+
+/// AC-2: a failed operand does not stop the later ones. A tool that stops
+/// at the first failure leaves `b` and `c` unmade.
+#[test]
+fn a_failed_operand_does_not_stop_the_later_ones() {
+    runs(
+        &["a"],
+        &[b"a", b"b", b"c"],
+        1,
+        b"",
+        b"mkdir: cannot create directory 'a': File exists\n",
+        &[b"a/", b"b/", b"c/", b"file"],
+    );
+}
+
+#[test]
+fn pv_announces_each_directory_made() {
+    runs(
+        &[],
+        &[b"-pv", b"p/q/r"],
+        0,
+        b"mkdir: created directory 'p'\n\
+          mkdir: created directory 'p/q'\n\
+          mkdir: created directory 'p/q/r'\n",
+        b"",
+        &[b"file", b"p/", b"p/q/", b"p/q/r/"],
+    );
+}
+
+#[test]
+fn p_walks_dot_and_dot_dot_components_and_trailing_slashes() {
+    runs(
+        &[],
+        &[b"-p", b"a/./b/../c"],
+        0,
+        b"",
+        b"",
+        &[b"a/", b"a/b/", b"a/c/", b"file"],
+    );
+    runs(
+        &[],
+        &[b"-pv", b"a/./b/../c"],
+        0,
+        b"mkdir: created directory 'a'\n\
+          mkdir: created directory 'a/./b'\n\
+          mkdir: created directory 'a/./b/../c'\n",
+        b"",
+        &[b"a/", b"a/b/", b"a/c/", b"file"],
+    );
+    runs(&[], &[b"-p", b"x/"], 0, b"", b"", &[b"file", b"x/"]);
+    runs(&[], &[b"y//"], 0, b"", b"", &[b"file", b"y/"]);
+}
+
+#[test]
+fn the_empty_name_the_working_directory_and_the_root_are_refused() {
+    runs(
+        &[],
+        &[b""],
+        1,
+        b"",
+        b"mkdir: cannot create directory '': No such file or directory\n",
+        &[b"file"],
+    );
+    runs(
+        &[],
+        &[b"."],
+        1,
+        b"",
+        b"mkdir: cannot create directory '.': File exists\n",
+        &[b"file"],
+    );
+    runs(
+        &[],
+        &[b"/"],
+        1,
+        b"",
+        b"mkdir: cannot create directory '/': File exists\n",
+        &[b"file"],
+    );
+}
+
+#[test]
+fn no_operand_and_an_unknown_option_exit_1_with_the_try_line() {
+    let missing = [b"mkdir: missing operand\n".as_slice(), TRY].concat();
+    runs(&[], &[], 1, b"", &missing, &[b"file"]);
+    let invalid = [b"mkdir: invalid option -- 'x'\n".as_slice(), TRY].concat();
+    runs(&[], &[b"-x"], 1, b"", &invalid, &[b"file"]);
+    // An unknown option after an operand still ends the run before any
+    // directory is made.
+    let invalid = [b"mkdir: invalid option -- 'x'\n".as_slice(), TRY].concat();
+    runs(&[], &[b"a", b"-vx"], 1, b"", &invalid, &[b"file"]);
+}
+
+#[test]
+fn a_double_dash_ends_the_options() {
+    runs(&[], &[b"-p", b"--", b"-v"], 0, b"", b"", &[b"-v/", b"file"]);
+}
+
+/// AC-3: a failure quotes the name in the locale style. Shell-escape
+/// quoting, as `sha256sum` uses, writes `"it's/q"` and `'n'$'\n''l/q'`.
+#[test]
+fn failures_quote_the_name_in_the_locale_style() {
+    runs(
+        &[],
+        &[
+            b"it's/q",
+            b"n\nl/q",
+            b"a\\b/q",
+            b"\xc3\xa9/q",
+            b"\x01/q",
+            b"a b\"$?/q",
+        ],
+        1,
+        b"",
+        b"mkdir: cannot create directory 'it\\'s/q': No such file or directory\n\
+          mkdir: cannot create directory 'n\\nl/q': No such file or directory\n\
+          mkdir: cannot create directory 'a\\\\b/q': No such file or directory\n\
+          mkdir: cannot create directory '\\303\\251/q': No such file or directory\n\
+          mkdir: cannot create directory '\\001/q': No such file or directory\n\
+          mkdir: cannot create directory 'a b\"$?/q': No such file or directory\n",
+        &[b"file"],
+    );
+}
+
+/// A `-v` line quotes the name as a shell word, unlike a failure.
+#[test]
+fn v_lines_quote_the_name_as_a_shell_word() {
+    runs(
+        &[],
+        &[b"-v", b"n\nl", b"it's", b"\x01'x", b"a'b\"c", b"a"],
+        0,
+        b"mkdir: created directory 'n'$'\\n''l'\n\
+          mkdir: created directory \"it's\"\n\
+          mkdir: created directory ''$'\\001'\\''x'\n\
+          mkdir: created directory 'a'\\''b\"c'\n\
+          mkdir: created directory 'a'\n",
+        b"",
+        &[b"\x01'x/", b"a/", b"a'b\"c/", b"file", b"it's/", b"n\nl/"],
+    );
+}
+
+/// A failed `-v` write is reported once, at the end, after every directory
+/// is made. GNU adds `: No space left on device`; the tool does not.
+#[test]
+fn a_failed_v_write_exits_1_after_making_every_directory() {
+    let ran = run_with(&[], &[b"-v", b"a", b"b"], true);
+    assert_eq!(ran.code, 1);
+    assert_eq!(ran.stderr, b"mkdir: write error\n");
+    assert_eq!(
+        ran.tree,
+        vec![b"a/".to_vec(), b"b/".to_vec(), b"file".to_vec()]
+    );
+}
