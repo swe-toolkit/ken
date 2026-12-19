@@ -23,12 +23,13 @@ mod carried_recursor;
 pub(in crate::cranelift_backend) use carried_recursor::CarriedRecursorKey;
 mod closure;
 mod closure_arguments;
-pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFamily, ClosureArgumentScope, PlannedClosureArgumentSpecialization};
+pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, PlannedClosureArgumentSpecialization};
 #[cfg(feature = "px8-ds-test-support")]
 pub use closure_arguments::{
     with_closure_argument_owner_refusal_families,
     with_boundary_environment_owner_refusal_observations, BoundaryEnvironmentOwnerRefusalObservation,
     with_suppressed_closure_argument_continuation_reissue,
+    with_template_only_capturing_worker_consumers_ignored,
     with_aggregate_ownership_meet_root_companion,
     with_aggregate_ownership_meet_refusal_observations, AggregateOwnershipMeetRefusalObservation,
     with_static_formal_run_observations, StaticFormalRunObservation,
@@ -36,6 +37,7 @@ pub use closure_arguments::{
 };
 mod construction;
 mod continuations;
+pub(in crate::cranelift_backend) use continuations::EffectiveInstance;
 mod per_emitter_availability;
 pub(in crate::cranelift_backend) use per_emitter_availability::{
     CaptureRun, MaterializationKind, PerEmitterCaptureClaim, TransportCarriedClaim,
@@ -58,6 +60,7 @@ mod joins_traps;
 #[cfg(feature = "px8-ds-test-support")]
 pub use joins_traps::with_forced_carrier_match_joins;
 mod occurrences;
+mod owner_roles;
 mod responses;
 mod resumptions;
 pub(in crate::cranelift_backend) use resumptions::{
@@ -200,6 +203,7 @@ pub use brackets::{
 pub(in crate::cranelift_backend) use units::{
     EmittableCallKind, PredeclaredFunctionId,
 };
+pub(in crate::cranelift_backend) use owner_roles::{DefiningUnit, PhysicalOwner, SourceBodyOwner};
 
 #[allow(unused_imports)]
 pub(in crate::cranelift_backend) use continuations::{

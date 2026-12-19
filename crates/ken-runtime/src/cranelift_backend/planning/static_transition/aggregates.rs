@@ -346,6 +346,11 @@ pub(in crate::cranelift_backend) struct BoundaryClosureEnvironment {
     /// The capture words of the closure value the seat constructs under the
     /// owner ([`StaticTransitionPlan::closure_capture_words`]).
     capture_words: Vec<super::continuations::ClosureCaptureWord>,
+    /// The capturing-closure worker whose ABI `capture_words` is, derived
+    /// with them ([`StaticTransitionPlan::closure_capture_words_and_worker`]).
+    /// A closure reconstructed from this environment names it as its code.
+    /// `None` for every closure without a static capture run.
+    worker: Option<super::closure_arguments::ClosureArgumentSpecializationId>,
     record: AggregateOccurrenceId,
 }
 
@@ -368,6 +373,12 @@ impl BoundaryClosureEnvironment {
 
     pub(in crate::cranelift_backend) fn capture_words(&self) -> &[super::continuations::ClosureCaptureWord] {
         &self.capture_words
+    }
+
+    pub(in crate::cranelift_backend) fn worker(
+        &self,
+    ) -> Option<super::closure_arguments::ClosureArgumentSpecializationId> {
+        self.worker
     }
 
     pub(in crate::cranelift_backend) fn record(&self) -> AggregateOccurrenceId {
@@ -4852,7 +4863,7 @@ impl StaticTransitionPlan<'_> {
         };
         let _ = captures;
         let body_origin = self.semantic.child_origin(seat, 0)?;
-        let capture_words = self.closure_capture_words(owner, seat)?;
+        let (worker, capture_words) = self.closure_capture_words_and_worker(owner, seat)?;
         if record.shape != PlannedAggregateShape::Constructor
             || record.children.len() != capture_words.len()
             || record
@@ -4866,7 +4877,7 @@ impl StaticTransitionPlan<'_> {
                             super::continuations::ClosureCaptureWord::Occurrence(origin) => {
                                 child.origin != Some(*origin)
                             }
-                            super::continuations::ClosureCaptureWord::StaticArgumentRun(_) => {
+                            super::continuations::ClosureCaptureWord::StaticArgumentRun { .. } => {
                                 child.origin.is_some()
                             }
                         }
@@ -4882,6 +4893,7 @@ impl StaticTransitionPlan<'_> {
             body_origin,
             params: params.clone(),
             capture_words,
+            worker,
             record: record.id,
         }))
     }
@@ -5068,6 +5080,34 @@ impl StaticTransitionPlan<'_> {
             return Ok(None);
         };
         self.boundary_closure_environment(ContinuationEmissionOwner::Predeclared(owner), seat)
+    }
+
+    /// The boundary closure environment of the closure value a direct call
+    /// to `callee` returns from the closure literal at `seat`, keyed by the
+    /// emission owner the callee is lowered under
+    /// ([`StaticTransitionPlan::abi_unit_emission_owner`]), which is the
+    /// owner its emitter keys the same environment by. A closure-argument
+    /// unit emits under `ClosureArgument(S)`, where a capturing worker's
+    /// environment holds its static runs and names its worker; reading the
+    /// body's predeclared owner instead would decode another emission's
+    /// environment. Every other call keeps the predeclared owner.
+    pub(in crate::cranelift_backend) fn callee_boundary_closure_environment(
+        &self,
+        callee: Option<PredeclaredFunctionId>,
+        seat: StaticOriginId,
+    ) -> Result<Option<BoundaryClosureEnvironment>, CraneliftBackendError> {
+        if let Some(callee) = callee {
+            if let Some(descriptor) = self
+                .abi
+                .closure_argument_descriptors
+                .iter()
+                .find(|descriptor| descriptor.function == callee)
+            {
+                let owner = self.abi_unit_emission_owner(&descriptor.definition, callee)?;
+                return self.boundary_closure_environment(owner, seat);
+            }
+        }
+        self.predeclared_boundary_closure_environment(seat)
     }
 
     /// Resolve one exact two-endpoint checked-IH environment transport.
@@ -5566,13 +5606,18 @@ fn checked_ih_coordinate_run(
         };
         let word = match source {
             ContinuationWorkerCaptureSource::Lexical(sourced) => super::continuations::ClosureCaptureWord::Occurrence(*sourced),
-            ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => super::continuations::ClosureCaptureWord::StaticArgumentRun(
-                unit.worker_captures().get(*ordinal as usize)
-                    .filter(|capture| capture.ordinal() == *ordinal)
-                    .and_then(|capture| capture.run_source())
-                    .cloned()
-                    .ok_or_else(|| planner_error("a static argument run word has no issued source"))?,
-            ),
+            ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot } => {
+                super::continuations::ClosureCaptureWord::StaticArgumentRun {
+                    argument: *argument,
+                    word: *word,
+                    slot: *slot,
+                    source: unit.worker_captures().get(*ordinal as usize)
+                        .filter(|capture| capture.ordinal() == *ordinal)
+                        .and_then(|capture| capture.run_source())
+                        .cloned()
+                        .ok_or_else(|| planner_error("a static argument run word has no issued source"))?,
+                }
+            }
             ContinuationWorkerCaptureSource::Seed => return Err(planner_error(
                 "checked-IH captured environment: a capture in the ruled run has no source \
                  occurrence, so its field identity cannot be admitted from the plan",
@@ -6510,7 +6555,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
                         };
                         (Some(*sourced), aggregate_child_referent_owners(plan, &child_authority)?)
                     }
-                    super::continuations::ClosureCaptureWord::StaticArgumentRun(source) => {
+                    super::continuations::ClosureCaptureWord::StaticArgumentRun { source, .. } => {
                         if source.referent_affinity.is_empty() {
                             return Err(planner_error(
                                 "a static argument run word has no derived referent owners",
@@ -6650,7 +6695,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
                 }
                 // A run word has no source occurrence in the worker's
                 // closure; its owners are its issued source's affinity.
-                super::continuations::ClosureCaptureWord::StaticArgumentRun(source) => {
+                super::continuations::ClosureCaptureWord::StaticArgumentRun { source, .. } => {
                     if source.referent_affinity.is_empty() {
                         return Err(planner_error(
                             "a static argument run word has no derived referent owners",
@@ -6894,7 +6939,7 @@ fn checked_ih_escape_subtree_contains(
             RuntimeExpr::Match { cases, .. } => {
                 pending.push(plan.semantic.child_origin(origin, 0)?);
                 for ordinal in 0..cases.len() {
-                    match plan.case_emission_status(origin, ordinal)? {
+                    match plan.planned_case_emission(origin, ordinal)?.map(|record| record.status) {
                         Some(super::CaseEmissionStatus::Reachable) => pending
                             .push(plan.semantic.child_origin(origin, 1 + ordinal)?),
                         Some(super::CaseEmissionStatus::Eliminated) => {}
@@ -7572,7 +7617,7 @@ fn fresh_result_destination(
                     for (capture_ordinal, capture_occurrence) in
                         environment.capture_words().iter().enumerate().filter_map(|(ordinal, word)| match word {
                             super::continuations::ClosureCaptureWord::Occurrence(origin) => Some((ordinal, *origin)),
-                            super::continuations::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                            super::continuations::ClosureCaptureWord::StaticArgumentRun { .. } => None,
                         })
                     {
                         let Some(
@@ -8244,7 +8289,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn validate_checke
                 .get(capture.capture_ordinal as usize)
                 .and_then(|word| match word {
                     super::continuations::ClosureCaptureWord::Occurrence(origin) => Some(*origin),
-                    super::continuations::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                    super::continuations::ClosureCaptureWord::StaticArgumentRun { .. } => None,
                 });
             if destination_environment.seat() != capture.closure_origin
                 || destination_environment.body_origin() != capture.closure_body_origin
@@ -11085,7 +11130,7 @@ fn boundary_continuation_result_proofs(
                                 super::continuations::ClosureCaptureWord::Occurrence(origin) => {
                                     *source != ContinuationWorkerCaptureSource::Lexical(*origin)
                                 }
-                                super::continuations::ClosureCaptureWord::StaticArgumentRun(run) => {
+                                super::continuations::ClosureCaptureWord::StaticArgumentRun { source: run, .. } => {
                                     !matches!(source, ContinuationWorkerCaptureSource::StaticArgumentRun { .. })
                                         || provenance.get(position).and_then(|capture| capture.run_source())
                                             != Some(run)
@@ -11803,7 +11848,41 @@ impl<'src> StaticTransitionPlan<'src> {
     ///
     /// Absence is a loud failure for the same reason the lane's absence is: an
     /// occurrence the planner never interned is one whose meet was never taken.
-    pub(in crate::cranelift_backend) fn source_aggregate_occurrence(
+    /// CAPACITY step 7, item 3(a): the lowering read of a Source record. The
+    /// record's raw owner is provenance; it is compared with the body raw
+    /// owner of the Function being lowered. Synthesized records are keyed on
+    /// their emission owner ([`Self::synthesized_aggregate_occurrence`]).
+    pub(in crate::cranelift_backend) fn source_aggregate_occurrence_in_body(
+        &self,
+        body_raw_owner: super::owner_roles::SourceBodyOwner,
+        origin: StaticOriginId,
+        shape: PlannedAggregateShape,
+    ) -> Result<AggregateOccurrenceId, CraneliftBackendError> {
+        let id = self.source_aggregate_occurrence(origin, shape)?;
+        let record = self.aggregate_ownership.get(id.0 as usize).ok_or_else(|| {
+            planner_error("aggregate occurrence identity is outside this plan's population")
+        })?;
+        Self::check_raw_owner_record("aggregate_ownership", origin, record.owner, body_raw_owner)?;
+        Ok(id)
+    }
+
+    /// CAPACITY step 7f (B), value plane: the occurrence identity of a source
+    /// aggregate read where lowering holds a VALUE, not an occurrence. No
+    /// owner check, by design: a Source record's owner is
+    /// `semantic.function_owner(producer)`, the same function of the same
+    /// origin as `source_body_owner`, so any stamp derived for that origin
+    /// can only equal it. The one non-tautological comparand was the ambient
+    /// body owner, which B removed. A held value's authority is the producer
+    /// occurrence it carries.
+    pub(in crate::cranelift_backend) fn source_aggregate_occurrence_of_value(
+        &self,
+        origin: StaticOriginId,
+        shape: PlannedAggregateShape,
+    ) -> Result<AggregateOccurrenceId, CraneliftBackendError> {
+        self.source_aggregate_occurrence(origin, shape)
+    }
+
+    pub(in crate::cranelift_backend::planning) fn source_aggregate_occurrence(
         &self,
         origin: StaticOriginId,
         shape: PlannedAggregateShape,
@@ -12737,7 +12816,7 @@ impl<'src> StaticTransitionPlan<'src> {
         Ok(first)
     }
 
-    pub(in crate::cranelift_backend) fn recursive_residual_for_store(
+    pub(in crate::cranelift_backend::planning) fn recursive_residual_for_store(
         &self,
         owner: ContinuationEmissionOwner,
         parent: StaticOriginId,
@@ -12788,23 +12867,47 @@ impl<'src> StaticTransitionPlan<'src> {
         Ok(Some(first))
     }
 
+    /// CAPACITY step 7, item 5: `recursive_residual_dispositions` is written
+    /// per continuation context (owner, context, specialization), so it is
+    /// multi-valued at a source key, and these two readers have no instance
+    /// of their own to select by: the worker-body reader runs in the lexical
+    /// body, the binder reader at an eliminator that may sit in another
+    /// function. The view therefore admits only a key at which every
+    /// instance's record agrees on `wrapped()`; an instance-dependent answer
+    /// refuses rather than letting one instance read another's.
+    fn recursive_residual_uniform_wrapped(
+        &self,
+        key: impl std::fmt::Debug,
+        matches: impl Fn(&RecursiveResidualDisposition) -> bool,
+    ) -> Result<bool, CraneliftBackendError> {
+        let verdicts = self.recursive_residual_dispositions.iter()
+            .filter(|entry| matches(entry))
+            .map(|entry| (entry.wrapped(), entry.owner))
+            .collect::<Vec<_>>();
+        let wrapped = verdicts.iter().any(|(wrapped, _)| *wrapped);
+        if wrapped && verdicts.iter().any(|(wrapped, _)| !*wrapped) {
+            return Err(planner_error(format!(
+                "CAPACITY item 5 stop: recursive_residual_dispositions at {key:?} differ per instance: {verdicts:?}"
+            )));
+        }
+        Ok(wrapped)
+    }
+
     pub(in crate::cranelift_backend) fn recursive_residual_for_worker_body(
         &self,
         worker_body: StaticOriginId,
-    ) -> bool {
-        self.recursive_residual_dispositions.iter().any(|entry| {
-            entry.wrapped() && entry.worker_body_origin == worker_body
-        })
+    ) -> Result<bool, CraneliftBackendError> {
+        self.recursive_residual_uniform_wrapped(("worker body", worker_body),
+            |entry| entry.worker_body_origin == worker_body)
     }
 
     pub(in crate::cranelift_backend) fn recursive_residual_binder_affected(
         &self,
         constructor: super::ConstructorIdentity,
         position: usize,
-    ) -> bool {
-        self.recursive_residual_dispositions.iter().any(|entry| {
-            entry.wrapped() && entry.constructor == constructor && entry.position as usize == position
-        })
+    ) -> Result<bool, CraneliftBackendError> {
+        self.recursive_residual_uniform_wrapped(("binder", &constructor, position),
+            |entry| entry.constructor == constructor && entry.position as usize == position)
     }
 
     pub(in crate::cranelift_backend) fn aggregate_record_view(

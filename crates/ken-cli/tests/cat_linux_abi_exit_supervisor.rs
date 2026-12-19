@@ -360,20 +360,23 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
     }
 }
 
-/// Transition sentinel, retired by RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES,
-/// the WP that owns the missing fixed-width conversion primitive. MEASURED:
-/// exit 1 with the `int_to_uint16_raw` primitive refusal as the first error,
-/// and no artifact. CLAIMED: the CLI build passes the C4 planning refusal, the
-/// checked-template ledger's open (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER),
-/// and the checked recursive marker of `run_actions` template 23, which a
-/// nested `list_append` argument call no longer consumes
-/// (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT, Architect evt_76enpz9bcrwwg). THE
-/// GAP: the refusal fires while unit bodies are defined, before the generated
-/// contexts and the ledger's close run, so this row witnesses neither the
-/// per-context checked calls nor the close, the CASL lexical shift, or native
-/// parity.
+/// Transition sentinel, retired by RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE,
+/// the WP that owns the bracket settlement's placement refusal (CAPACITY's
+/// narrowed AC-1, Steward evt_6a4qwn2ta0epj). MEASURED: exit 1 with the
+/// placement refusal (brackets.rs:478) as the first error, and no artifact.
+/// CLAIMED: the CLI build passes the C4
+/// planning refusal, the checked-template ledger's open
+/// (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER), the checked recursive marker
+/// of `run_actions` template 23, which a nested `list_append` argument call no
+/// longer consumes (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT, Architect
+/// evt_76enpz9bcrwwg), and the `int_to_uint16_raw` conversion, now native
+/// (RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES), and the value-position
+/// refusal, which no longer fires (RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY).
+/// THE GAP: the refusal fires at the bracket settlement, before close, so this
+/// row witnesses neither the close, AC-2b/c/d, the CASL lexical shift, nor
+/// native parity.
 #[test]
-fn supervisor_native_build_stops_at_the_fixed_width_conversion_primitive() {
+fn supervisor_native_build_stops_at_the_bracket_settlement() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -394,9 +397,10 @@ fn supervisor_native_build_stops_at_the_fixed_width_conversion_primitive() {
     assert_eq!(
         first_error,
         concat!(
-            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
-            "unsupported runtime-IR lowering: PrimitiveCall: ",
-            "primitive int_to_uint16_raw is not in the supported native set"
+            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
+            "Cranelift backend failure: native static transition planner invariant failed; ",
+            "please report this compiler bug: a marked bracket settlement is lowered ",
+            "outside its K call's emission placement"
         )
     );
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);

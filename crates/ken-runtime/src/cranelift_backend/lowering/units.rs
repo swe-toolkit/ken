@@ -47,13 +47,86 @@ use cranelift_module::FuncId;
 /// agreement is the class of evidence that made a nine-versus-nine coincidence
 /// look like confirmation during this slice's measurement; the whole point of a
 /// bijection is the part a count cannot see.
-/// **`RT-CHECKED-IH-CAPTURED-ENV-SCHEMA` tier 1 -- admit one capture's source
-/// occurrence, or REFUSE.**
+/// The admitted field identity of one worker capture: a planner-issued source
+/// occurrence, or a closure-argument worker's static argument run word named by
+/// its specialization coordinates. Never derived from a position.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AdmittedCaptureField {
+    Occurrence(StaticOriginId),
+    StaticArgumentRun { argument: u32, word: u32, slot: u32 },
+}
+
+/// Whether two admitted field identities name the same field. The two variants
+/// are separate index spaces, so an occurrence never collides with a run word.
+/// A run word is named by its coordinate pair (argument, word). Its slot is the
+/// source capture of the argument's binding (`slot: argument.position` in
+/// `closure_capture_slots`), shared by every word of the run, so it is not part
+/// of the identity; the argument/slot law is checked separately by
+/// [`validate_run_argument_slot_law`].
+fn admitted_fields_collide(a: &AdmittedCaptureField, b: &AdmittedCaptureField) -> bool {
+    use AdmittedCaptureField::{Occurrence, StaticArgumentRun};
+    match (a, b) {
+        (Occurrence(x), Occurrence(y)) => x == y,
+        (
+            StaticArgumentRun { argument: a1, word: w1, .. },
+            StaticArgumentRun { argument: a2, word: w2, .. },
+        ) => (a1, w1) == (a2, w2),
+        _ => false,
+    }
+}
+
+/// The argument/slot law over one admitted capture list. Among run words the
+/// slot is a function of the argument (every word of one argument's run reads
+/// the same binding) and the argument is a function of the slot (two arguments
+/// never read one binding). A break in either direction means one field is read
+/// from two source captures or two fields from one, so the mapping is refused.
+fn validate_run_argument_slot_law(
+    capture_sources: &[(u32, AdmittedCaptureField)],
+) -> Result<(), CraneliftBackendError> {
+    let mut slot_of: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut argument_of: BTreeMap<u32, u32> = BTreeMap::new();
+    for (ordinal, source) in capture_sources {
+        let AdmittedCaptureField::StaticArgumentRun { argument, slot, .. } = *source else {
+            continue;
+        };
+        if let Some(previous) = slot_of.insert(argument, slot) {
+            if previous != slot {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    format!(
+                        "checked-IH captured environment: capture {ordinal} places static \
+                     argument {argument} at slot {slot}, but an earlier word of that argument \
+                     is at slot {previous}, so the argument/slot law is broken",
+                    ),
+                ));
+            }
+        }
+        if let Some(previous) = argument_of.insert(slot, argument) {
+            if previous != argument {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    format!(
+                        "checked-IH captured environment: capture {ordinal} places static \
+                     argument {argument} at slot {slot}, which static argument {previous} \
+                     already reads, so the argument/slot law is broken",
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// **`RT-CHECKED-IH-CAPTURED-ENV-SCHEMA` tier 1 -- admit one capture's field
+/// identity, or REFUSE.**
 ///
 /// `Lexical` carries the planner-issued occurrence, which is the field-identity
-/// authority. `Seed` carries none: a seed capture has no source occurrence, so
-/// there is nothing to admit and a label would have to be invented. That is the
-/// fabrication this slice exists to prevent, so it fails closed.
+/// authority. A closure-argument worker's static argument run word has no source
+/// occurrence; it is admitted by the specialization coordinates the planner
+/// issued for it, `(argument, word, slot)`. `Seed` is the only unsourced
+/// capture: it carries neither, so there is nothing to admit and a label would
+/// have to be invented. That is the fabrication this slice exists to prevent,
+/// so it fails closed.
 ///
 /// There is deliberately NO positional fallback. Falling back to "capture i gets
 /// occurrence i" would compile, would pass on any population whose ordinals
@@ -62,22 +135,24 @@ use cranelift_module::FuncId;
 fn admitted_capture_source(
     ordinal: u32,
     source: &ContinuationWorkerCaptureSource,
-) -> Result<StaticOriginId, CraneliftBackendError> {
+) -> Result<AdmittedCaptureField, CraneliftBackendError> {
     match source {
-        ContinuationWorkerCaptureSource::Lexical(origin) => Ok(*origin),
+        ContinuationWorkerCaptureSource::Lexical(origin) => {
+            Ok(AdmittedCaptureField::Occurrence(*origin))
+        }
+        ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot } => {
+            Ok(AdmittedCaptureField::StaticArgumentRun {
+                argument: *argument,
+                word: *word,
+                slot: *slot,
+            })
+        }
         ContinuationWorkerCaptureSource::Seed => Err(backend_module(
             LoweringCause::PlannerInvariant,
             format!(
                 "checked-IH captured environment: capture {ordinal} is a seed capture with no \
              source occurrence, so its field identity cannot be admitted from the plan \
              and must not be invented",
-            ),
-        )),
-        ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => Err(backend_module(
-            LoweringCause::Fragment,
-            format!(
-                "checked-IH captured environment: capture {ordinal} is a closure-argument \
-             worker's static argument run word, which has no source occurrence",
             ),
         )),
     }
@@ -99,7 +174,7 @@ fn admitted_capture_source(
 /// that the i-th `WorkerCapture` role in the envelope issued.
 fn validate_admitted_matches_role_sequence(
     envelope: &[ContinuationOrdinaryEnvelopeRole],
-    capture_sources: &[(u32, StaticOriginId)],
+    capture_sources: &[(u32, AdmittedCaptureField)],
 ) -> Result<(), CraneliftBackendError> {
     let mut index = 0usize;
     for role in envelope {
@@ -154,7 +229,7 @@ fn validate_admitted_matches_role_sequence(
 }
 
 fn validate_captured_environment_bijection(
-    capture_sources: &[(u32, StaticOriginId)],
+    capture_sources: &[(u32, AdmittedCaptureField)],
     capture_count: usize,
 ) -> Result<(), CraneliftBackendError> {
     // Unreachable from the single call site today: that loop pushes to
@@ -175,7 +250,7 @@ fn validate_captured_environment_bijection(
         ));
     }
     let mut seen_ordinals: Vec<u32> = Vec::with_capacity(capture_sources.len());
-    let mut seen_sources: Vec<StaticOriginId> = Vec::with_capacity(capture_sources.len());
+    let mut seen_sources: Vec<AdmittedCaptureField> = Vec::with_capacity(capture_sources.len());
     for (index, (ordinal, source)) in capture_sources.iter().enumerate() {
         let expected = u32::try_from(index).map_err(|_| {
             backend_module(
@@ -200,11 +275,11 @@ fn validate_captured_environment_bijection(
                 format!("checked-IH captured environment: capture ordinal {ordinal} appears twice",),
             ));
         }
-        if seen_sources.contains(source) {
+        if seen_sources.iter().any(|seen| admitted_fields_collide(seen, source)) {
             return Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 format!(
-                    "checked-IH captured environment: source occurrence {source:?} is claimed by \
+                    "checked-IH captured environment: field identity {source:?} is claimed by \
                  two captures, so the admitted mapping is not injective",
                 ),
             ));
@@ -212,7 +287,7 @@ fn validate_captured_environment_bijection(
         seen_ordinals.push(*ordinal);
         seen_sources.push(*source);
     }
-    Ok(())
+    validate_run_argument_slot_law(capture_sources)
 }
 
 /// **`RT-FNSPLIT-B2F` `AC-2` — what the compiled module ACTUALLY contains.**
@@ -1680,6 +1755,9 @@ pub(in crate::cranelift_backend) struct WorkerTargets {
     /// their own function. They share a body origin with the raw worker, so
     /// an emission selects them by its own specialization, never by origin.
     specialized: BTreeMap<PredeclaredFunctionId, ResolvedUnitTarget>,
+    /// The executable capturing-closure workers by their specialization, each
+    /// naming its entry in `specialized`. The key a closure value carries.
+    specialized_workers: BTreeMap<ClosureArgumentSpecializationId, PredeclaredFunctionId>,
     /// Template contracts of capturing-closure workers of closure-argument
     /// specializations, executable or not, by function.
     specialized_templates: BTreeMap<PredeclaredFunctionId, WorkerTemplate>,
@@ -1783,18 +1861,63 @@ impl WorkerTargets {
             .collect()
     }
 
+    /// Declare every executable capturing-closure worker into one generated
+    /// function, keyed by the worker (Architect evt_4nbwj150b7532, 3d), the
+    /// way [`Self::override_specialized_in_func`] declares one. Every function
+    /// gets every worker, as [`Self::declare_in_func`] gives it every raw
+    /// worker, because a closure value naming a worker can be called in any
+    /// emission it reaches. A worker whose body is template-only or
+    /// fusion-owned has no `Function` and is absent; an emission that
+    /// constructs one keeps `closure_argument_worker_disposition_refusal`.
+    pub(in crate::cranelift_backend) fn declare_capturing_workers_in_func<M: Module>(
+        &self,
+        plan: &StaticTransitionPlan<'_>,
+        module: &mut M,
+        func: &mut Function,
+    ) -> Result<BTreeMap<ClosureArgumentSpecializationId, DeclaredUnitCall>, CraneliftBackendError> {
+        let mut calls = BTreeMap::new();
+        for (worker, function) in &self.specialized_workers {
+            if plan.closure_argument_function(*worker)? != *function {
+                return Err(backend_module(LoweringCause::PlannerInvariant,
+                    "a capturing closure worker's declared function disagrees with its descriptor"
+                        .to_string()));
+            }
+            let target = self.specialized.get(function).ok_or_else(|| backend_module(
+                LoweringCause::PlannerInvariant,
+                "a capturing closure worker has no declared function".to_string(),
+            ))?;
+            calls.insert(*worker, DeclaredUnitCall {
+                function: module.declare_func_in_func(target.function, func),
+                frame_owner: Some(PendingVisFrameOwner::Unit(target.callee)),
+                origin: target.origin,
+                call_site_origin: target.call_site_origin,
+                header: target.header,
+                slots: target.slots.clone(),
+                offsets: target.offsets.clone(),
+                result_contract: None,
+            });
+        }
+        Ok(calls)
+    }
+
     /// Replace the raw worker of each capturing closure an emission of a
     /// closure-argument specialization constructs or receives with that
     /// specialization's worker, in this function's own tables only.
+    ///
+    /// `root` is the closure-argument root of the emission owner this body is
+    /// defined under, from [`StaticTransitionPlan::closure_argument_root_of`]:
+    /// the same emission-owner walk the planner used to give the body's
+    /// envelope W's ABI (Architect evt_1nggwfd703v4n). It is never read off
+    /// the function's definition kind.
     fn override_specialized_in_func<M: Module>(
         &self,
         plan: &StaticTransitionPlan<'_>,
-        definition: AbiUnitDefinition,
+        root: Option<ClosureArgumentSpecializationId>,
         module: &mut M,
         func: &mut Function,
         local: &mut FunctionLocalRefs,
     ) -> Result<(), CraneliftBackendError> {
-        let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = definition else {
+        let Some(specialization) = root else {
             return Ok(());
         };
         let template_only = plan.closure_argument_template_overrides(specialization)?;
@@ -1926,7 +2049,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
                 crate::cranelift_backend::planning::ClosureArgumentScope::Declaration
             ) {
                 let (offsets, frame_bytes) = unit.slot_offsets()?;
-                if frame_bytes != unit.header().frame_bytes {
+                if frame_bytes != plan.unit_abi_header(unit)?.frame_bytes {
                     return Err(backend_module(
                         LoweringCause::PlannerInvariant,
                         "worker template frame size disagrees with its slot run".to_string(),
@@ -1936,7 +2059,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
                 specialized_templates.insert(unit.function(), WorkerTemplate {
                     origin,
                     call_site_origin: origin,
-                    header: unit.header(),
+                    header: plan.unit_abi_header(unit)?,
                     slots: unit.slots().to_vec(),
                     offsets,
                 });
@@ -1944,7 +2067,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
             continue;
         }
         let (offsets, frame_bytes) = unit.slot_offsets()?;
-        if frame_bytes != unit.header().frame_bytes {
+        if frame_bytes != plan.unit_abi_header(unit)?.frame_bytes {
             return Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 "worker template frame size disagrees with its slot run".to_string(),
@@ -1957,7 +2080,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
                 WorkerTemplate {
                     origin,
                     call_site_origin: origin,
-                    header: unit.header(),
+                    header: plan.unit_abi_header(unit)?,
                     slots: unit.slots().to_vec(),
                     offsets,
                 },
@@ -1974,6 +2097,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
     }
     let mut by_origin: BTreeMap<StaticOriginId, ResolvedUnitTarget> = BTreeMap::new();
     let mut specialized = BTreeMap::new();
+    let mut specialized_workers = BTreeMap::new();
     for unit in plan.executable_units()? {
         let capturing_worker = match unit.definition() {
             AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => {
@@ -1982,9 +2106,9 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
                 {
                     continue;
                 }
-                true
+                Some(specialization)
             }
-            _ => false,
+            _ => None,
         };
         let function = bundle.function(unit.function()).ok_or_else(|| {
             backend_module(
@@ -1994,7 +2118,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
             )
         })?;
         let (offsets, frame_bytes) = unit.slot_offsets()?;
-        if frame_bytes != unit.header().frame_bytes {
+        if frame_bytes != plan.unit_abi_header(unit)?.frame_bytes {
             return Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 "worker target frame size disagrees with its slot run".to_string(),
@@ -2007,11 +2131,15 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
             origin,
             call_site_origin: origin,
             kind: EmittableCallKind::StaticBody,
-            header: unit.header(),
+            header: plan.unit_abi_header(unit)?,
             slots: unit.slots().to_vec(),
             offsets,
         };
-        if capturing_worker {
+        if let Some(worker) = capturing_worker {
+            if specialized_workers.insert(worker, unit.function()).is_some() {
+                return Err(backend_module(LoweringCause::PlannerInvariant,
+                    "two executable units claim one capturing closure worker".to_string()));
+            }
             specialized.insert(unit.function(), target);
             continue;
         }
@@ -2026,6 +2154,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
         by_origin,
         templates,
         specialized,
+        specialized_workers,
         specialized_templates,
     })
 }
@@ -2311,7 +2440,7 @@ pub(in crate::cranelift_backend) fn resolve_call_edges(
             ));
         }
         let (offsets, frame_bytes) = unit.slot_offsets()?;
-        if frame_bytes != unit.header().frame_bytes {
+        if frame_bytes != plan.unit_abi_header(unit)?.frame_bytes {
             return Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 "call edge target frame size disagrees with its slot run".to_string(),
@@ -2336,7 +2465,7 @@ pub(in crate::cranelift_backend) fn resolve_call_edges(
                     EmittableCallKind::Declaration => edge.call_site_origin(),
                 },
                 kind: edge.kind(),
-                header: unit.header(),
+                header: plan.unit_abi_header(unit)?,
                 slots: unit.slots().to_vec(),
                 offsets,
             },
@@ -3441,7 +3570,7 @@ pub(super) fn lower_continuation_selected_case_body(
     // has no source occurrence, and inventing a label for it is the exact
     // fabrication this slice exists to prevent -- so it fails closed rather than
     // taking a positional fallback.
-    let mut capture_sources: Vec<(u32, StaticOriginId)> = Vec::new();
+    let mut capture_sources: Vec<(u32, AdmittedCaptureField)> = Vec::new();
     for (position, role) in envelope.iter().enumerate() {
         if let ContinuationOrdinaryEnvelopeRole::WorkerCapture {
             ordinal, source, ..
@@ -3647,7 +3776,7 @@ pub(super) fn lower_continuation_selected_case_body(
         )
     })?;
     let body =
-        compiler.case_body_occurrence(frame_occurrence.static_origin, alternative, &case.body)?;
+        compiler.case_body_occurrence(frame_occurrence.parent(), alternative, &case.body)?;
     // The semantic case environment, through the sole binding
     // authority, in the order `continuation_case_binder_run` states:
     // the IH prefix, then ALL the constructor arguments in source
@@ -3944,11 +4073,17 @@ pub(super) fn lower_static_response_effect(
                             }
                         })
                         .collect::<Result<Vec<_>, _>>()?;
+                    // CAPACITY step 7f (B), class (c): the row's effect
+                    // environment names this operation argument's retained
+                    // root, which may sit in another source body than the
+                    // effect; the root carries that body's owner stamp.
+                    let root = compiler.retained_body_occurrence(*origin)?;
                     let lowered = compiler.lower_expr(
                         builder,
                         SourceOccurrence {
                             expr: argument,
-                            static_origin: *origin,
+                            static_origin: root.static_origin,
+                            body_owner: root.body_owner,
                         },
                         &argument_environment,
                     )?;
@@ -3965,11 +4100,15 @@ pub(super) fn lower_static_response_effect(
         effect_environment.push(LoweringEnvironmentBinding::Value(operand));
     }
 
+    // CAPACITY step 7f (B), class (c): the row's effect root carries its own
+    // source body owner.
+    let root = compiler.retained_body_occurrence(row.effect_origin())?;
     let response = compiler.lower_expr(
         builder,
         SourceOccurrence {
             expr: effect,
-            static_origin: row.effect_origin(),
+            static_origin: root.static_origin,
+            body_owner: root.body_owner,
         },
         &effect_environment,
     )?;
@@ -4424,8 +4563,11 @@ fn emit_pending_vis_owner_loop(
                 offset: region.discriminant,
                 source: PendingVisStoreSource::Cleared,
             });
-        let nested =
-            AmbientBodyAuthority::bind(compiler, row.base_owner(), row.effect_source_owner());
+        let nested = AmbientBodyAuthority::bind(
+            compiler,
+            row.base_owner(),
+            row.effect_source_owner(),
+        )?;
         let effect = lower_static_response_effect(
             compiler,
             builder,
@@ -4597,10 +4739,13 @@ fn emit_pending_vis_owner_loop(
                     compiler.function_local.pending_vis_slot_stores.push(PendingVisSlotStore {
                         inst: cleared, offset: region.discriminant, source: PendingVisStoreSource::Cleared,
                     });
+                    // CAPACITY step 7f (B), class (c): the arm Effect's
+                    // retained root carries its own source body owner.
+                    let root = compiler.retained_body_occurrence(arm.arm.route.effect_origin)?;
                     let nested = AmbientBodyAuthority::bind(
-                        compiler, initial.base_owner(), arm.arm.source_owner);
+                        compiler, initial.base_owner(), arm.arm.source_owner)?;
                     let effect = compiler.lower_expr(builder, SourceOccurrence {
-                        expr: &arm.effect, static_origin: arm.arm.route.effect_origin,
+                        expr: &arm.effect, static_origin: root.static_origin, body_owner: root.body_owner,
                     }, &effect_environment);
                     nested.release(compiler);
                     let response = effect?;
@@ -5901,10 +6046,10 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         function_local.grafted_spine_scope =
             Some(GraftedSpineFunctionScope::Response(emission.owner.id()));
         let declared_calls =
-            call_edges.declare_in_func(emission.row.operation_source_owner(), module, &mut func)?;
+            call_edges.declare_in_func(emission.row.operation_source_owner().function(), module, &mut func)?;
         function_local.unit_calls = declared_calls.static_bodies;
         call_edges.declare_retained_body_targets_in_func(
-            emission.row.operation_source_owner(),
+            emission.row.operation_source_owner().function(),
             module,
             &mut func,
             &mut function_local.unit_calls,
@@ -5912,7 +6057,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         function_local.declaration_calls = declared_calls.declarations;
         for successor in &emission.successors {
             let declared = call_edges.declare_in_func(
-                successor.row.operation_source_owner(),
+                successor.row.operation_source_owner().function(),
                 module,
                 &mut func,
             )?;
@@ -5928,7 +6073,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
                 }
             }
             call_edges.declare_retained_body_targets_in_func(
-                successor.row.operation_source_owner(),
+                successor.row.operation_source_owner().function(),
                 module,
                 &mut func,
                 &mut function_local.unit_calls,
@@ -5948,7 +6093,20 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         }
         function_local.worker_calls = worker_targets.declare_in_func(module, &mut func);
         function_local.raw_worker_calls = function_local.worker_calls.clone();
+        // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
+        // keyed by the worker a closure value names.
+        function_local.capturing_worker_calls = worker_targets.declare_capturing_workers_in_func(
+            &compiler.static_transition_plan, module, &mut func,
+        )?;
         function_local.worker_templates = worker_targets.templates().clone();
+        // Architect evt_1nggwfd703v4n: the closure-argument root of the owner
+        // this body is emitted under; the static response body is emitted under its owner's base owner (bound at its AmbientBodyAuthority below).
+        let closure_argument_root = compiler
+            .static_transition_plan
+            .closure_argument_root_of(emission.owner.base_owner())?;
+        worker_targets.override_specialized_in_func(
+            &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
+        )?;
         let expected_context_target =
             bundle.context(emission.owner.k_context()).ok_or_else(|| {
                 backend_module(
@@ -5959,7 +6117,10 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         #[cfg(feature = "px8-ds-test-support")]
         let pending_vis_owner = compiler
             .static_transition_plan
-            .selected_pending_response_at_vis(emission.row.vis_origin())?
+            .selected_pending_response_at_vis_under(
+                emission.owner.selected_caller().emission_owner(),
+                emission.row.vis_origin(),
+            )?
             .is_some();
         #[cfg(feature = "px8-ds-test-support")]
         let body_mutation = claim_static_response_owner_body_mutation(|mutation| match mutation {
@@ -6089,11 +6250,16 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
             .collect::<Result<BTreeMap<_, _>, CraneliftBackendError>>()?;
         let frame_scope = CheckedFrameFunctionScope::open(compiler)?;
         let token_scope = CheckedTokenFunctionScope::open(compiler)?;
+        // CAPACITY step 7, item 3: the body this Function lowers is the
+        // response row's effect region.
+        let body_raw_owner = compiler.static_transition_plan.source_body_owner(emission.row.effect_origin())?;
+        compiler.static_transition_plan.check_body_raw_owner(
+            body_raw_owner, emission.owner.base_owner(), emission.row.effect_source_owner(), None)?;
         let ambient = AmbientBodyAuthority::bind_body(
             compiler,
             emission.owner.base_owner(),
             emission.row.effect_source_owner(),
-        );
+        )?;
         let mut func_ctx = FunctionBuilderContext::new();
         let mut finished_body = None;
         let mut pending_finished = None;
@@ -6230,8 +6396,11 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
                             .into_iter()
                             .find(|unit| unit.function() == source_owner)
                             .expect("response EntryAbi source has an emittable owner");
-                        if source.header().parameters >= 2
-                            && source_abi_position < source.header().parameters
+                        // Raw by design: a test-support observer of the source
+                        // unit's declared entry, not emitted under any owner.
+                        let declared = source.raw_header().raw();
+                        if declared.parameters >= 2
+                            && source_abi_position < declared.parameters
                         {
                             let source_slot = source
                                 .slots()
@@ -6894,7 +7063,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
         /// continuation's own consumer. ⛔ Carried from the planner view rather
         /// than derived here; it is an existing planner fact reaching the site
         /// that needs it, not a new authority.
-        consumer_owner: PredeclaredFunctionId,
+        consumer_owner: DefiningUnit,
     }
     // `RT-WORKER-BIND` `D4` exposes its local declaration operation for a
     // separately emitted caller; a continuation function is exactly that, so
@@ -6957,7 +7126,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
                 header_parameters: unit.header().parameters,
                 header_captures: unit.header().captures,
                 frame_bytes,
-                consumer_owner: unit.consumer_owner(),
+                consumer_owner: unit.consumer_defining_unit(),
             })
         })
         .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
@@ -7161,7 +7330,20 @@ pub(super) fn stage_continuation_bodies<M: Module>(
         // rewrites `worker_calls`. This is the only point at which the raw
         // callee for a retargeted body is still in hand.
         function_local.raw_worker_calls = declared_workers.clone();
+        // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
+        // keyed by the worker a closure value names.
+        function_local.capturing_worker_calls = worker_targets.declare_capturing_workers_in_func(
+            &compiler.static_transition_plan, module, &mut func,
+        )?;
         function_local.worker_templates = worker_targets.templates().clone();
+        // Architect evt_1nggwfd703v4n: the closure-argument root of the owner
+        // this body is emitted under; the specialization body is emitted under its own specialization (bound below).
+        let closure_argument_root = compiler
+            .static_transition_plan
+            .closure_argument_root_of(ContinuationEmissionOwner::Specialization(unit.id))?;
+        worker_targets.override_specialized_in_func(
+            &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
+        )?;
         function_local.context_calls = declare_context_calls_in_func(
             module,
             &mut func,
@@ -7321,11 +7503,16 @@ pub(super) fn stage_continuation_bodies<M: Module>(
         // ambient fields. The owner is exactly the planner's identity for this
         // specialization; the unit is the owner of the source body it lowers,
         // which is the continuation's own consumer.
+        // CAPACITY step 7, item 3: a specialization lowers the selected case
+        // body of its continuation frame; its worker body is a declared callee.
+        let body_raw_owner = compiler.static_transition_plan.source_body_owner(unit.continuation_origin)?;
+        compiler.static_transition_plan.check_body_raw_owner(
+            body_raw_owner, ContinuationEmissionOwner::Specialization(unit.id), unit.consumer_owner, None)?;
         let ambient = AmbientBodyAuthority::bind_body(
             compiler,
             ContinuationEmissionOwner::Specialization(unit.id),
             unit.consumer_owner,
-        );
+        )?;
         // `D8o` — the exact body key, supplied by the pass that knows it.
         #[cfg(test)]
         crate::cranelift_backend::lowering::record_d8o_body_key(
@@ -7553,6 +7740,7 @@ pub(in crate::cranelift_backend) fn generated_context_source_environment<T>(
     raw_parameters: u32,
     raw_captures: u32,
     converts_source_parameters: bool,
+    rebuild_static_formals: impl FnOnce(&mut Vec<T>, &mut Vec<T>) -> Result<(), CraneliftBackendError>,
 ) -> Result<Vec<T>, CraneliftBackendError> {
     let raw_parameters = usize::try_from(raw_parameters).map_err(|_| {
         backend_module(
@@ -7584,6 +7772,10 @@ pub(in crate::cranelift_backend) fn generated_context_source_environment<T>(
     }
 
     let mut captures = combined_parameters.split_off(raw_parameters);
+    // A closure-argument instance's static formals, rebuilt from its ABI runs
+    // before the source conversion (the ordinary unit's order); identity for
+    // every raw instance.
+    rebuild_static_formals(&mut combined_parameters, &mut captures)?;
     if converts_source_parameters {
         combined_parameters.reverse();
     }
@@ -7604,11 +7796,16 @@ pub(in crate::cranelift_backend) fn generated_context_source_environment<T>(
 /// ⛔ **Two different questions about the raw unit, and they are decided by
 /// different authorities. Do not answer one with the other.**
 ///
-/// 1. **Descriptor, provenance and source-binding authority are RETAINED.**
-///    The raw `ClosureBody` keeps its own descriptor, its own ABI, and its
-///    status as the source binding for this body — the template lowered here
-///    *is* that body, unchanged. ⛔ Nothing about this retarget mutates,
-///    unions, or suffixes the raw descriptor.
+/// 1. **Descriptor, provenance and source-binding authority are RETAINED
+///    when the context's emission root is not a closure-argument
+///    specialization; under such a root the context's ABI is
+///    `effective_abi_header` and its template is the specialized worker's.**
+///    (Architect evt_316mna6t0xazs, Wall 3b, shape (a).) Off such a root the
+///    raw `ClosureBody` keeps its own descriptor, its own ABI, and its status
+///    as the source binding for this body — the template lowered here *is*
+///    that body, unchanged. Under such a root the body is still shared, and
+///    only its ABI is read from the instance. ⛔ Nothing about this retarget
+///    mutates, unions, or suffixes the raw descriptor.
 /// 2. **Executable `Function` declaration/definition membership is NOT
 ///    retained by default.** It is decided from the **post-retarget final
 ///    graph**, by `StaticTransitionPlan::template_only_worker_bodies`: a raw
@@ -7643,6 +7840,8 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         enclosing: ContinuationSpecializationId,
         worker_body_origin: StaticOriginId,
         raw_owner: PredeclaredFunctionId,
+        /// Step 7b: the planner-stamped defining unit of the worker body.
+        raw_defining_unit: DefiningUnit,
         /// `RT-SRCBODY-BIND-ORDER` `D2` — the RAW owner's definition arm, read
         /// from the raw owner's own descriptor rather than judged here.
         ///
@@ -7673,7 +7872,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         .static_transition_plan
         .emittable_units()?
         .into_iter()
-        .map(|unit| (unit.function(), unit.definition(), unit.header()))
+        .map(|unit| (unit.function(), unit.definition()))
         .collect::<Vec<_>>();
     let contexts = compiler
         .static_transition_plan
@@ -7685,16 +7884,26 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             // `D2` — a context whose raw owner has no descriptor is a context
             // whose body has no declared ABI, which is not a binding-order
             // question to answer conservatively.
-            let (raw_owner_definition, raw_header) = unit_authorities
+            let raw_owner_definition = unit_authorities
                 .iter()
-                .find(|(function, _, _)| *function == raw_owner)
-                .map(|(_, definition, header)| (*definition, *header))
+                .find(|(function, _)| *function == raw_owner)
+                .map(|(_, definition)| *definition)
                 .ok_or_else(|| {
                     backend_module(
                         LoweringCause::PlannerInvariant,
                         "a generated context's raw owner has no ABI descriptor".to_string(),
                     )
                 })?;
+            // Architect evt_316mna6t0xazs, Wall 3b: the raw body's ABI as
+            // this context's emission owner instantiates it. Under a
+            // closure-argument root whose scope gives the raw closure a
+            // capturing worker W, that is W's expanded header, which is the
+            // run the planner gave the context's Parameter slots. Off such a
+            // root it is the raw owner's own header.
+            let raw_header = compiler.static_transition_plan.effective_abi_header(
+                ContinuationEmissionOwner::Specialization(context.enclosing_specialization()),
+                raw_owner,
+            )?;
             let checked_ih_generated_entry_access = compiler
                 .static_transition_plan
                 .checked_ih_generated_entry_access_for_context(
@@ -7765,6 +7974,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
                 enclosing: context.enclosing_specialization(),
                 worker_body_origin: context.worker_body_origin(),
                 raw_owner,
+                raw_defining_unit: context.raw_defining_unit(),
                 raw_owner_definition,
                 raw_parameters: raw_header.parameters,
                 raw_captures: raw_header.captures,
@@ -7849,11 +8059,18 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         function_local.verifies_recorded_discharges = true;
         function_local.grafted_spine_scope =
             Some(GraftedSpineFunctionScope::ContinuationContext(context.id));
-        // The raw body's OWN call edges, declared into this function. They are
-        // the raw owner's edges because the body is the raw owner's body; what
-        // this context changes is the environment, never which callees the
-        // source names.
-        let declared_calls = call_edges.declare_in_func(context.raw_owner, module, &mut func)?;
+        // The call edges of the instance this context's emission owner makes
+        // of the raw body (Architect evt_5bkh2a1n6yjxp): the same
+        // `effective_instance` the context's ABI header comes from, so header
+        // and edges name one function. Off a closure-argument root that is the
+        // raw owner; under one whose scope gives the raw closure a capturing
+        // worker W, it is W. The context changes the environment, never which
+        // callees the source names.
+        let effective = compiler
+            .static_transition_plan
+            .effective_instance(ContinuationEmissionOwner::Specialization(context.enclosing), context.raw_owner)?;
+        let instance = effective.function();
+        let declared_calls = call_edges.declare_in_func(instance, module, &mut func)?;
         function_local.unit_calls = declared_calls.static_bodies;
         // This generated Function is owned by the enclosing specialization even
         // though it lowers the raw owner's body. Retained closures reaching that
@@ -7862,7 +8079,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         // claims before body emission; the later call lookup remains unchanged
         // and fail-closed.
         call_edges.declare_retained_body_targets_in_func(
-            context.raw_owner,
+            instance,
             module,
             &mut func,
             &mut function_local.unit_calls,
@@ -7874,7 +8091,20 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         // route must resolve from ITS OWN table in every function, or the
         // resolution silently depends on which function it runs in.
         function_local.raw_worker_calls = function_local.worker_calls.clone();
+        // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
+        // keyed by the worker a closure value names.
+        function_local.capturing_worker_calls = worker_targets.declare_capturing_workers_in_func(
+            &compiler.static_transition_plan, module, &mut func,
+        )?;
         function_local.worker_templates = worker_targets.templates().clone();
+        // Architect evt_1nggwfd703v4n: the closure-argument root of the owner
+        // this body is emitted under; the context body is emitted under its enclosing specialization.
+        let closure_argument_root = compiler
+            .static_transition_plan
+            .closure_argument_root_of(ContinuationEmissionOwner::Specialization(context.enclosing))?;
+        worker_targets.override_specialized_in_func(
+            &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
+        )?;
         function_local.context_calls = declare_context_calls_in_func(
             module,
             &mut func,
@@ -8007,7 +8237,20 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             // owner, which is the distinction the two fields exist to keep.
             // ⛔ After `open_aggregate_events`, so the observation this binding
             // writes is labelled with the Function it belongs to.
-            let ambient = AmbientBodyAuthority::bind_body(compiler, emission_owner, context.raw_owner);
+            // CAPACITY step 7, item 3: the context lowers its worker body.
+            let body_raw_owner = compiler.static_transition_plan.source_body_owner(context.worker_body_origin)?;
+            compiler.static_transition_plan.check_body_raw_owner(
+                body_raw_owner, emission_owner, context.raw_defining_unit, Some(context.raw_defining_unit))?;
+            let ambient = AmbientBodyAuthority::bind_body(compiler, emission_owner, context.raw_defining_unit)?;
+            // CAPACITY step 7b: the header's instance (from the enclosing
+            // specialization and the raw owner) and the bound body instance
+            // (from the emission owner and the defining unit) are derived
+            // independently; they must name one instance.
+            if compiler.body_instance != Some(effective) {
+                ambient.release(compiler);
+                return Err(super::backend(super::BackendFailure::PlannerInvariant(
+                    "CAPACITY 7b: body instance disagrees with its header instance".to_string())));
+            }
             // `D8o` — a generated CONTEXT body, whose owner is a Specialization
             // and whose kind is not.
             #[cfg(test)]
@@ -8086,12 +8329,21 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
                 }
             }
             let context_converts = source_body_binding_order(context.raw_owner_definition)?;
+            // The context carries the instance's ABI, so a capturing-worker
+            // instance's static formals are rebuilt here exactly as its own
+            // unit body rebuilds them (Architect evt_5rtv6fwsjc9yz).
             let env = generated_context_source_environment(
                 context_parameters,
                 context_captures,
                 context.raw_parameters,
                 context.raw_captures,
                 context_converts,
+                |parameters, captures| match effective.capturing() {
+                    Some(capturing) => reconstruct_closure_argument_static_formals(
+                        compiler, capturing, parameters, captures,
+                    ),
+                    None => Ok(()),
+                },
             )?;
             #[cfg(test)]
             let raw_parameter_count = usize::try_from(context.raw_parameters)
@@ -8411,7 +8663,9 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
     struct OwnedFusion {
         id: StaticContinuationFusionId,
         producer_owner: PredeclaredFunctionId,
-        consumer_owner: PredeclaredFunctionId,
+        /// Step 7b: the planner-stamped defining units of the region.
+        producer_unit: DefiningUnit,
+        consumer_unit: DefiningUnit,
         producer_body: StaticOriginId,
         /// `RT-LEXICAL-R3-FUSION-EMITTER` `D3` -- the CALL SITE the moved
         /// suffix's claimed IH invocation is authorized at. Deliberately kept
@@ -8466,7 +8720,8 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                 Ok(OwnedFusion {
                     id: fusion.id(),
                     producer_owner: claim.producer_owner(),
-                    consumer_owner: claim.consumer_owner(),
+                    producer_unit: claim.producer_defining_unit(),
+                    consumer_unit: claim.consumer_defining_unit(),
                     producer_body: claim.producer_body(),
                     consuming_call: claim.consuming_call(),
                     consuming_callee: claim.consuming_callee(),
@@ -8682,7 +8937,20 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         // generated function: the raw route must resolve from its own table here,
         // or resolution silently depends on which function it runs in.
         function_local.raw_worker_calls = function_local.worker_calls.clone();
+        // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
+        // keyed by the worker a closure value names.
+        function_local.capturing_worker_calls = worker_targets.declare_capturing_workers_in_func(
+            &compiler.static_transition_plan, module, &mut func,
+        )?;
         function_local.worker_templates = worker_targets.templates().clone();
+        // Architect evt_1nggwfd703v4n: the closure-argument root of the owner
+        // this body is emitted under; the fusion body is emitted under its producer's causal owner.
+        let closure_argument_root = compiler
+            .static_transition_plan
+            .closure_argument_root_of(ContinuationEmissionOwner::Predeclared(fusion.producer_owner))?;
+        worker_targets.override_specialized_in_func(
+            &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
+        )?;
         function_local.context_calls = declare_context_calls_in_func(
             module,
             &mut func,
@@ -8874,9 +9142,24 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
             // this cut**. Fusing the two lowering steps is what removed the seam
             // the switch used to sit at, so it has to be reintroduced
             // deliberately rather than restored.
+            //
+            // CAPACITY step 7b (AC-B ruling): the scope installs the source
+            // body owner of the claim's producer body root, checked against the
+            // producer's planned unit before the bind.
+            let producer_body_raw_owner =
+                compiler.static_transition_plan.source_body_owner(fusion.producer_body)?;
+            compiler.static_transition_plan.check_body_raw_owner(
+                producer_body_raw_owner,
+                causal_owner,
+                fusion.producer_unit,
+                None,
+            )?;
             let lowered = {
-                let ambient =
-                    AmbientBodyAuthority::bind(compiler, causal_owner, fusion.producer_owner);
+                let ambient = AmbientBodyAuthority::bind(
+                    compiler,
+                    causal_owner,
+                    fusion.producer_unit,
+                )?;
                 // `RT-LEXICAL-R3-FUSION-EMITTER` `D1` — arm the interior switch
                 // for the extent of THIS region's body, and no longer.
                 //
@@ -8888,7 +9171,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                 // not be handed `None` when its caller held a key.
                 let enclosing_switch = compiler
                     .fused_consumer_authority
-                    .replace((fusion.continuation_origin, fusion.consumer_owner));
+                    .replace((fusion.continuation_origin, fusion.consumer_unit));
                 let lowered = fuse_producer_through_consumer_suffix(
                     compiler,
                     &mut builder,
@@ -9234,7 +9517,7 @@ pub(super) fn define_root_adapter<M: Module>(
         )
     })?;
     let (offsets, frame_bytes) = root.slot_offsets()?;
-    if frame_bytes != root.header().frame_bytes {
+    if frame_bytes != compiler.static_transition_plan.unit_abi_header(root)?.frame_bytes {
         return Err(backend_module(
             LoweringCause::PlannerInvariant,
             "root adapter target frame size disagrees with its slot run".to_string(),
@@ -9280,7 +9563,7 @@ pub(super) fn define_root_adapter<M: Module>(
             // against the `body_origin` the unit actually lowers, so naming the
             // entry here would disagree exactly on that case.
             call_site_origin: root_origin,
-            header: root.header(),
+            header: compiler.static_transition_plan.unit_abi_header(root)?,
             slots: root.slots().to_vec(),
             offsets,
             result_contract: None,
@@ -11503,9 +11786,10 @@ pub(super) fn define_unit_bodies<M: Module>(
             let (offsets, frame_bytes) = unit.slot_offsets()?;
             Ok(OwnedUnitEmission {
                 function: unit.function(),
+                defining_unit: unit.defining_unit(),
                 body_occurrence: unit.body_occurrence(),
                 definition: unit.definition(),
-                header: unit.header(),
+                header: compiler.static_transition_plan.unit_abi_header(unit)?,
                 slots: unit.slots().to_vec(),
                 offsets,
                 frame_bytes,
@@ -11558,6 +11842,8 @@ pub(super) fn define_unit_bodies<M: Module>(
 
 struct OwnedUnitEmission {
     function: PredeclaredFunctionId,
+    /// Step 7b: the planner-stamped defining unit of this unit's own body.
+    defining_unit: DefiningUnit,
     /// The issued body occurrence this unit lowers, carried from the planner.
     body_occurrence: StaticOriginId,
     /// `RT-SRCBODY-BIND-ORDER` `D1` — carried because the ABI descriptor run
@@ -11718,7 +12004,9 @@ fn define_transfer_helper_bodies<M: Module>(
         let local = helpers.declare_in_func(module, &mut func, None);
         let caller_local = std::mem::replace(&mut compiler.function_local, local);
         compiler.open_aggregate_events(id)?;
-        let ambient = AmbientBodyAuthority::bind_body(compiler, helper.owner, helper.unit);
+        // CAPACITY step 7, item 3: a helper runs under its requesting body's
+        // authority, recorded when the helper was requested.
+        let ambient = AmbientBodyAuthority::bind_body(compiler, helper.owner, helper.unit)?;
         let mut func_ctx = FunctionBuilderContext::new();
         let emitted = {
             let mut builder = FunctionBuilder::new(&mut func, &mut func_ctx);
@@ -11736,13 +12024,64 @@ fn define_transfer_helper_bodies<M: Module>(
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
         #[cfg(feature = "px8-ds-test-support")]
-        record_transfer_helper_definition(helper.seat, &func);
+        if helper.is_transfer_template() {
+            record_transfer_helper_definition(helper.seat, &func);
+        }
         let mut ctx = module.make_context();
         std::mem::swap(&mut ctx.func, &mut func);
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
         compiler.define_finished_function(module, id, &mut ctx)?;
+    }
+    Ok(())
+}
+
+/// Rebuild a closure-argument instance's static formals from its ABI runs
+/// (Architect evt_5rtv6fwsjc9yz): one authority for the ordinary unit body and
+/// the generated context body, which both carry the instance's ABI.
+///
+/// The instance ABI ends its Capture run with each static argument's lexical
+/// capture words. Those words are split off and every planned static formal is
+/// re-inserted at its source position as a `StaticWorker`: a declaration's
+/// static formal is a parameter, a capturing closure's static slot is a
+/// capture. Positions ascend, so each insertion lands at its source position.
+/// Runs before any source binding-order conversion, because positions name
+/// source positions.
+fn reconstruct_closure_argument_static_formals(
+    compiler: &Lowering<'_>,
+    specialization: ClosureArgumentSpecializationId,
+    parameters: &mut Vec<LoweringEnvironmentBinding>,
+    captures: &mut Vec<LoweringEnvironmentBinding>,
+) -> Result<(), CraneliftBackendError> {
+    let spec = compiler.static_transition_plan.closure_argument_specialization(specialization)?.clone();
+    let mut own_capture_count = captures.len();
+    for argument in &spec.arguments {
+        own_capture_count = own_capture_count.checked_sub(argument.captures as usize)
+            .ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,
+                "closure argument slots omit required lexical captures".to_string()))?;
+    }
+    let lexical = captures.split_off(own_capture_count);
+    let mut slots = lexical.into_iter();
+    for argument in &spec.arguments {
+        let operands = slots.by_ref().take(argument.captures as usize)
+            .map(|binding| binding.value_at("a static argument capture slot").cloned())
+            .collect::<Result<Vec<_>, _>>()?;
+        let binding = compiler.construct_static_worker_binding(
+            argument.closure_origin, argument.body_origin, argument.arity,
+            argument.captures as usize, operands, StaticWorkerCallRoute::RawWorker,
+            ContinuationDischarge::DirectSpecializationCall,
+        )?;
+        let position = argument.position as usize;
+        let run = match spec.scope {
+            crate::cranelift_backend::planning::ClosureArgumentScope::Declaration => &mut *parameters,
+            crate::cranelift_backend::planning::ClosureArgumentScope::CapturingClosure { .. } => &mut *captures,
+        };
+        if position > run.len() {
+            return Err(backend_module(LoweringCause::PlannerInvariant,
+                "closure argument position is outside the source run".to_string()));
+        }
+        run.insert(position, LoweringEnvironmentBinding::StaticWorker(binding));
     }
     Ok(())
 }
@@ -11831,7 +12170,14 @@ fn define_unit_body<M: Module>(
         .abi_unit_emission_owner(&unit.definition, unit.function)?;
     function_local.grafted_spine_scope =
         Some(GraftedSpineFunctionScope::Predeclared(unit.function));
-    let declared_calls = call_edges.declare_in_func(unit.function, module, &mut func)?;
+    // The edges of the same instance `unit_abi_header` takes this unit's ABI
+    // from, so header and edges cannot drift (Architect evt_5bkh2a1n6yjxp).
+    // Raw for every unit lowered as itself.
+    let effective = compiler
+        .static_transition_plan
+        .effective_instance(emission_owner, unit.function)?;
+    let instance = effective.function();
+    let declared_calls = call_edges.declare_in_func(instance, module, &mut func)?;
     // `D3` — this ordinary Function declares its OWN `FuncRef` for every causal
     // token it owns, keyed by the four-field identity. Minted here, into this
     // `Function`; never passed across functions.
@@ -11870,11 +12216,22 @@ fn define_unit_body<M: Module>(
     // `D8o` — bound for this body's lifetime and released on exit, so no later
     // Function inherits it. ⛔ The domain is unchanged: `D5a`'s rule that an
     // ordinary predeclared unit body emits as itself.
+    // CAPACITY step 7, item 3: an ordinary unit lowers its own body occurrence.
+    let body_raw_owner = compiler.static_transition_plan.source_body_owner(unit.body_occurrence)?;
+    compiler.static_transition_plan.check_body_raw_owner(body_raw_owner, emission_owner, unit.defining_unit, None)?;
     let ambient = AmbientBodyAuthority::bind_body(
         compiler,
         emission_owner,
-        unit.function,
-    );
+        unit.defining_unit,
+    )?;
+    // CAPACITY step 7b: the header instance (from the unit's own emission
+    // owner and function) against the bound body instance (from the owner and
+    // the planner-stamped defining unit).
+    if compiler.body_instance != Some(effective) {
+        ambient.release(compiler);
+        return Err(super::backend(super::BackendFailure::PlannerInvariant(
+            "CAPACITY 7b: body instance disagrees with its header instance".to_string())));
+    }
     #[cfg(test)]
     crate::cranelift_backend::lowering::record_d8o_body_key(
         compiler.defining_function_id,
@@ -11922,11 +12279,26 @@ fn define_unit_body<M: Module>(
     // `D6b` -- an ordinary unit body performs no retarget, so the two tables
     // agree. Populated anyway, for the same reason as the context body above.
     function_local.raw_worker_calls = function_local.worker_calls.clone();
+    // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
+    // keyed by the worker a closure value names.
+    function_local.capturing_worker_calls = worker_targets.declare_capturing_workers_in_func(
+        &compiler.static_transition_plan, module, &mut func,
+    )?;
     // `D5a` checkpoint 1: the raw template contracts, beside the call targets
     // and deliberately not derived from them.
     function_local.worker_templates = worker_targets.templates().clone();
+    // The closure-argument root of this unit's emission owner: the CA
+    // function's own specialization, or the root a continuation
+    // specialization's emission chain ends in.
+    let closure_argument_root = match unit.definition {
+        AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => Some(specialization),
+        AbiUnitDefinition::ContinuationSpecialization { specialization } => compiler
+            .static_transition_plan
+            .closure_argument_root_of(ContinuationEmissionOwner::Specialization(specialization))?,
+        _ => None,
+    };
     worker_targets.override_specialized_in_func(
-        &compiler.static_transition_plan, unit.definition, module, &mut func, &mut function_local,
+        &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
     )?;
     if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition {
         for (body, target) in compiler.static_transition_plan
@@ -12172,38 +12544,7 @@ fn define_unit_body<M: Module>(
         // of the Capture run, so concatenating the two IS the descriptor order
         // — which is what the non-source arms below must keep byte-identically.
         if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition {
-            let spec = compiler.static_transition_plan.closure_argument_specialization(specialization)?.clone();
-            let mut own_capture_count = captures.len();
-            for argument in &spec.arguments {
-                own_capture_count = own_capture_count.checked_sub(argument.captures as usize)
-                    .ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,
-                        "closure argument slots omit required lexical captures".to_string()))?;
-            }
-            let lexical = captures.split_off(own_capture_count);
-            let mut slots = lexical.into_iter();
-            for argument in &spec.arguments {
-                let operands = slots.by_ref().take(argument.captures as usize)
-                    .map(|binding| binding.value_at("a static argument capture slot").cloned())
-                    .collect::<Result<Vec<_>, _>>()?;
-                let binding = compiler.construct_static_worker_binding(
-                    argument.closure_origin, argument.body_origin, argument.arity,
-                    argument.captures as usize, operands, StaticWorkerCallRoute::RawWorker,
-                    ContinuationDischarge::DirectSpecializationCall,
-                )?;
-                let position = argument.position as usize;
-                // A declaration's static formal is a parameter; a capturing
-                // closure's static slot is a capture. Positions ascend, so
-                // each insertion lands at its source position.
-                let run = match spec.scope {
-                    crate::cranelift_backend::planning::ClosureArgumentScope::Declaration => &mut parameters,
-                    crate::cranelift_backend::planning::ClosureArgumentScope::CapturingClosure { .. } => &mut captures,
-                };
-                if position > run.len() {
-                    return Err(backend_module(LoweringCause::PlannerInvariant,
-                        "closure argument position is outside the source run".to_string()));
-                }
-                run.insert(position, LoweringEnvironmentBinding::StaticWorker(binding));
-            }
+            reconstruct_closure_argument_static_formals(compiler, specialization, &mut parameters, &mut captures)?;
         }
         let converts = source_body_binding_order(unit.definition)?;
         if converts {
@@ -12632,8 +12973,10 @@ mod captured_environment_bijection {
 
     /// The admitted run measured on the checked family: nine captures, ordinals
     /// contiguous from zero, each with its own sourced occurrence.
-    fn measured_run() -> Vec<(u32, StaticOriginId)> {
-        (0..9u32).map(|i| (i, origin(703 - i))).collect()
+    fn measured_run() -> Vec<(u32, AdmittedCaptureField)> {
+        (0..9u32)
+            .map(|i| (i, AdmittedCaptureField::Occurrence(origin(703 - i))))
+            .collect()
     }
 
     #[test]
@@ -12725,9 +13068,97 @@ mod captured_environment_bijection {
                 .expect("a lexical capture carries its source occurrence");
         assert_eq!(
             admitted,
-            origin(42),
+            AdmittedCaptureField::Occurrence(origin(42)),
             "the admitted occurrence must be the plan's own, never derived from the ordinal"
         );
+    }
+
+    fn run_word(argument: u32, word: u32, slot: u32) -> AdmittedCaptureField {
+        AdmittedCaptureField::StaticArgumentRun { argument, word, slot }
+    }
+
+    /// u-run. Durable invariant: a static argument's run is admitted as one
+    /// field per word, every word at the argument's one slot.
+    ///
+    /// MEASURED: the validator's verdict on argument 0, words 0, 1 and 2, all
+    /// at slot 2, which is the run the selected_pending row issues. CLAIMED: a
+    /// run word's identity is `(argument, word)`, and sharing the argument's
+    /// slot is lawful. THE GAP: this is the validator alone; that the plan
+    /// issues this shape is measured on the row, not here.
+    #[test]
+    fn a_static_argument_run_sharing_its_slot_is_admitted() {
+        let run = vec![(0, run_word(0, 0, 2)), (1, run_word(0, 1, 2)), (2, run_word(0, 2, 2))];
+        validate_captured_environment_bijection(&run, 3)
+            .expect("the words of one static argument's run share its slot lawfully");
+    }
+
+    /// u-coord. Durable invariant: two captures naming one run word are refused
+    /// as a non-injective mapping.
+    ///
+    /// MEASURED: the verdict on two captures with the same `(argument, word)`
+    /// at different slots. CLAIMED: the coordinate pair is the run word's
+    /// identity, so it may be claimed once. THE GAP: the slots also break the
+    /// argument/slot law; the row discriminates the identity check because
+    /// injectivity is checked first and its message is asserted.
+    #[test]
+    fn two_captures_naming_one_run_word_are_refused() {
+        let run = vec![(0, run_word(0, 1, 2)), (1, run_word(0, 1, 5))];
+        let refusal = validate_captured_environment_bijection(&run, 2)
+            .expect_err("one run word may not serve two captures");
+        assert!(
+            format!("{refusal:?}").contains("not injective"),
+            "the refusal must name the injectivity failure: {refusal:?}"
+        );
+    }
+
+    /// u-slot-shared. Durable invariant: two static arguments never read one
+    /// binding.
+    ///
+    /// MEASURED: the verdict on arguments 0 and 1, word 0 each, both at slot
+    /// 2. CLAIMED: the argument is a function of the slot. THE GAP: the
+    /// planner builds slots as `argument.position`; this row checks the
+    /// validator refuses a list that breaks that law, not that the planner
+    /// cannot produce one.
+    #[test]
+    fn two_static_arguments_at_one_slot_are_refused() {
+        let run = vec![(0, run_word(0, 0, 2)), (1, run_word(1, 0, 2))];
+        let refusal = validate_captured_environment_bijection(&run, 2)
+            .expect_err("two static arguments may not read one binding");
+        let text = format!("{refusal:?}");
+        assert!(
+            text.contains("argument/slot law") && text.contains("already reads"),
+            "the refusal must name the slot already read by another argument: {text}"
+        );
+    }
+
+    /// u-slot-split. Durable invariant: one static argument reads one binding.
+    ///
+    /// MEASURED: the verdict on argument 0, word 0 at slot 2 and word 1 at
+    /// slot 3. CLAIMED: the slot is a function of the argument. THE GAP: as for
+    /// the shared-slot row, this is the validator's law, not the planner's.
+    #[test]
+    fn one_static_argument_at_two_slots_is_refused() {
+        let run = vec![(0, run_word(0, 0, 2)), (1, run_word(0, 1, 3))];
+        let refusal = validate_captured_environment_bijection(&run, 2)
+            .expect_err("one static argument may not read two bindings");
+        let text = format!("{refusal:?}");
+        assert!(
+            text.contains("argument/slot law") && text.contains("an earlier word of that argument"),
+            "the refusal must name the argument's earlier slot: {text}"
+        );
+    }
+
+    /// u-mixed. Durable invariant: an occurrence and a run word are separate
+    /// index spaces.
+    ///
+    /// MEASURED: the verdict on occurrence 3 and a run word at slot 3.
+    /// CLAIMED: equal raw numbers in the two variants never collide. THE GAP:
+    /// none beyond the validator's scope.
+    #[test]
+    fn an_occurrence_and_a_run_word_with_equal_numbers_do_not_collide() {
+        let run = vec![(0, AdmittedCaptureField::Occurrence(origin(3))), (1, run_word(0, 0, 3))];
+        validate_captured_environment_bijection(&run, 2)
+            .expect("an occurrence and a run word are separate index spaces");
     }
 }
 
@@ -12760,8 +13191,11 @@ mod admitted_matches_role_sequence {
         ]
     }
 
-    fn admitted() -> Vec<(u32, StaticOriginId)> {
-        vec![(0, origin(17)), (1, origin(4))]
+    fn admitted() -> Vec<(u32, AdmittedCaptureField)> {
+        vec![
+            (0, AdmittedCaptureField::Occurrence(origin(17))),
+            (1, AdmittedCaptureField::Occurrence(origin(4))),
+        ]
     }
 
     #[test]
@@ -12795,6 +13229,37 @@ mod admitted_matches_role_sequence {
     fn a_short_admitted_run_is_refused_against_the_roles() {
         validate_admitted_matches_role_sequence(&roles(), &admitted()[..1])
             .expect_err("fewer admitted captures than the envelope issues");
+    }
+
+    /// u-perm. Durable invariant: the admitted run words are the planner's,
+    /// field for field, in order.
+    ///
+    /// MEASURED: the role-sequence verdict when the `word` fields of two run
+    /// captures are swapped between the admitted run and the envelope.
+    /// CLAIMED: the pairwise check compares the whole run-word field, so a
+    /// permutation that keeps the list a bijection is still refused. THE GAP:
+    /// at the production call site both sides come from one function and agree
+    /// by construction, so only this permuted input exercises the check.
+    #[test]
+    fn a_run_word_permutation_is_refused() {
+        let role = |ordinal: u32, word: u32| ContinuationOrdinaryEnvelopeRole::WorkerCapture {
+            ordinal,
+            owner: PredeclaredFunctionId::for_test(1),
+            closure_origin: origin(900),
+            source: ContinuationWorkerCaptureSource::StaticArgumentRun { argument: 0, word, slot: 2 },
+            lifetime: PlannedReferentLifetime::ActivationOwned,
+        };
+        let roles = vec![role(0, 0), role(1, 1)];
+        let run_word = |word: u32| AdmittedCaptureField::StaticArgumentRun { argument: 0, word, slot: 2 };
+        let permuted = vec![(0, run_word(1)), (1, run_word(0))];
+        validate_captured_environment_bijection(&permuted, 2)
+            .expect("the permuted run still satisfies the weaker bijection predicate");
+        let refusal = validate_admitted_matches_role_sequence(&roles, &permuted)
+            .expect_err("a run-word permutation is not the planner-issued association");
+        assert!(
+            format!("{refusal:?}").contains("not the planner-issued one"),
+            "the refusal must name the association: {refusal:?}"
+        );
     }
 
     #[test]

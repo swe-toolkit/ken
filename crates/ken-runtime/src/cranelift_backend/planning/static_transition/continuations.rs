@@ -22,6 +22,7 @@ use super::abi::{
     AbiStorageOwner, AbiUnitDefinition,
 };
 use super::occurrences::{occurrence_authority, origin_of, StaticOriginId};
+use super::owner_roles::{DefiningUnit, SourceBodyOwner};
 use super::responses::StaticResponseOwnerId;
 use super::semantic_ir::{RuntimeExprShape, SemanticSourceKind};
 use super::units::{EmittableCallEdge, EmittableCallKind};
@@ -308,6 +309,11 @@ impl<'plan> ContinuationContextView<'plan> {
     }
     pub(in crate::cranelift_backend) fn raw_owner(&self) -> PredeclaredFunctionId {
         self.planned.raw_owner
+    }
+    /// Step 7b: the defining unit of the worker body this context lowers,
+    /// stamped by the planner from its raw owner.
+    pub(in crate::cranelift_backend) fn raw_defining_unit(&self) -> DefiningUnit {
+        DefiningUnit::stamp(self.planned.raw_owner)
     }
     /// `D3b` — this context's declared parameter count, so a consumer can check
     /// a capture slot against the run it actually names. ⛔ A read of existing
@@ -1217,6 +1223,7 @@ pub(in crate::cranelift_backend) enum ContinuationWorkerCaptureSource {
     StaticArgumentRun {
         argument: u32,
         word: u32,
+        slot: u32,
     },
 }
 
@@ -1710,6 +1717,11 @@ impl<'plan> ContinuationUnitView<'plan> {
     }
     pub(in crate::cranelift_backend) fn consumer_owner(&self) -> PredeclaredFunctionId {
         self.key.consumer_owner
+    }
+    /// Step 7b: the defining unit of this specialization's selected case
+    /// body, the continuation's consumer, stamped by the planner.
+    pub(in crate::cranelift_backend) fn consumer_defining_unit(&self) -> DefiningUnit {
+        DefiningUnit::stamp(self.key.consumer_owner)
     }
     pub(in crate::cranelift_backend) fn consuming_occurrence(
         &self,
@@ -3138,10 +3150,11 @@ pub(super) fn continuation_owner_entry_sources(
         .iter()
         .find(|descriptor| descriptor.function == owner)
         .ok_or_else(|| planner_error("continuation source owner has no ABI descriptor"))?;
+    // Raw by design: the raw owner's own entry-source enumeration, not emitted under any owner.
     let input_count = descriptor
-        .header
+        .raw_header.raw()
         .parameters
-        .checked_add(descriptor.header.captures)
+        .checked_add(descriptor.raw_header.raw().captures)
         .ok_or_else(|| planner_capacity_error("continuation input population exhausted"))?;
     let start = usize::try_from(descriptor.slots.start)
         .map_err(|_| planner_capacity_error("continuation ABI range exhausted"))?;
@@ -3166,7 +3179,7 @@ pub(super) fn continuation_owner_entry_sources(
             ),
             AbiSlotKind::Capture => {
                 let source_abi_position = descriptor
-                    .header
+                    .raw_header.raw()
                     .parameters
                     .checked_add(slot.ordinal)
                     .ok_or_else(|| {
@@ -3511,9 +3524,11 @@ pub(super) fn walk_continuation_value_environment(
         crate::cranelift_backend::lowering::units::generated_context_source_environment(
             abi_entry,
             Vec::new(),
-            descriptor.header.parameters,
-            descriptor.header.captures,
+            // Raw by design: a lexical walk seeded from the raw owner's exact entry run, checked above, not emitted under any owner.
+            descriptor.raw_header.raw().parameters,
+            descriptor.raw_header.raw().captures,
             converts,
+            |_, _| Ok(()),
         )?;
     walk_continuation_value_environment_impl(plan, origin, target, &lexical_entry)
 }
@@ -4956,6 +4971,85 @@ pub(super) fn current_lexical_availability(
     })
 }
 
+/// The capture run that static argument `index` of closure-argument
+/// specialization `specialization` occupies in that specialization's own
+/// entry, one member per run word, each named by the specialization's own
+/// entry coordinate. The one authority for a static formal's run words:
+/// `closure_argument_continuation_inputs` issues from it and
+/// `verify_closure_argument_entry_frame_membership` checks against it.
+pub(super) fn closure_argument_static_formal_run(
+    plan: &StaticTransitionPlan<'_>,
+    specialization: ClosureArgumentSpecializationId,
+    index: usize,
+) -> Result<Vec<ContinuationSourceSlotAuthority>, CraneliftBackendError> {
+    let record = plan.closure_argument_specialization(specialization)?;
+    let function = plan.closure_argument_function(specialization)?;
+    let descriptor = plan.abi.closure_argument_descriptors.get(specialization.0 as usize)
+        .filter(|descriptor| descriptor.function == function)
+        .ok_or_else(|| planner_error("closure argument specialization has no descriptor"))?;
+    let base = plan.abi.descriptors.get(record.original_owner.0 as usize)
+        .filter(|descriptor| descriptor.function == record.original_owner)
+        .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
+    let first = match record.scope {
+        // Raw by design: a static formal run read off the base and closure-argument descriptors, not emitted under any owner.
+        super::closure_arguments::ClosureArgumentScope::Declaration => base.raw_header.raw().captures,
+        super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
+            u32::try_from(retained)
+                .map_err(|_| planner_capacity_error("closure argument capture count exhausted"))?
+        }
+    };
+    let (starts, end) = abi::closure_argument_capture_runs(record, first)?;
+    if end != descriptor.raw_header.raw().captures {
+        return Err(planner_error(
+            "a closure argument capture run ends past its specialization's entry captures",
+        ));
+    }
+    let slots = plan.abi.slots.get(descriptor.slots.start as usize..)
+        .ok_or_else(|| planner_error("closure argument entry run is outside the ABI plane"))?;
+    let argument = record.arguments.get(index)
+        .ok_or_else(|| planner_error("a static formal run names no static argument"))?;
+    if argument.worker.is_some() {
+        return Err(planner_error(
+            "a static argument with a specialized worker has no lexical capture run to carry",
+        ));
+    }
+    let defining = occurrence_authority(plan, argument.closure_origin)?;
+    let mut run = Vec::with_capacity(argument.captures as usize);
+    for ordinal in 0..argument.captures {
+        let capture = starts[index].checked_add(ordinal)
+            .ok_or_else(|| planner_capacity_error("closure argument capture run exhausted"))?;
+        if capture >= descriptor.raw_header.raw().captures {
+            return Err(planner_error(
+                "a closure argument capture run ends past its specialization's entry captures",
+            ));
+        }
+        let position = descriptor.raw_header.raw().parameters.checked_add(capture)
+            .ok_or_else(|| planner_capacity_error("closure argument entry position exhausted"))?;
+        let slot = slots.get(position as usize).copied()
+            .filter(|slot| slot.kind == AbiSlotKind::Capture && slot.ordinal == capture)
+            .ok_or_else(|| planner_error(
+                "a closure argument capture run position is not a capture slot of its specialization",
+            ))?;
+        let child = defining.children.iter()
+            .find(|child| child.position == ordinal + 1)
+            .ok_or_else(|| planner_error(
+                "a static argument's capture run word has no lexical capture source",
+            ))?;
+        run.push(ContinuationSourceSlotAuthority {
+            coordinate: ContinuationSourceCoordinate::EntryAbi {
+                source_owner: function,
+                source_abi_position: position,
+                source: ContinuationInputSource::LexicalCapture { source_origin: child.origin },
+            },
+            carrier: slot.carrier,
+            ownership: slot.ownership,
+            storage_owner: slot.storage_owner,
+            referent_affinity: lifetime_referent_affinity(child.lifetime),
+        });
+    }
+    Ok(run)
+}
+
 /// **`D3b` re-cut — build the two consumer-specific availability views.**
 ///
 /// ⛔ The `emitter` argument names the frame that will *emit* this call, and it
@@ -5010,29 +5104,6 @@ pub(super) fn closure_argument_continuation_inputs(
             push(input.clone());
             continue;
         }
-        let record = plan.closure_argument_specialization(specialization)?;
-        let function = plan.closure_argument_function(specialization)?;
-        let descriptor = plan.abi.closure_argument_descriptors.get(specialization.0 as usize)
-            .filter(|descriptor| descriptor.function == function)
-            .ok_or_else(|| planner_error("closure argument specialization has no descriptor"))?;
-        let base = plan.abi.descriptors.get(record.original_owner.0 as usize)
-            .filter(|descriptor| descriptor.function == record.original_owner)
-            .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
-        let first = match record.scope {
-            super::closure_arguments::ClosureArgumentScope::Declaration => base.header.captures,
-            super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
-                u32::try_from(retained)
-                    .map_err(|_| planner_capacity_error("closure argument capture count exhausted"))?
-            }
-        };
-        let (starts, end) = abi::closure_argument_capture_runs(record, first)?;
-        if end != descriptor.header.captures {
-            return Err(planner_error(
-                "a closure argument capture run ends past its specialization's entry captures",
-            ));
-        }
-        let slots = plan.abi.slots.get(descriptor.slots.start as usize..)
-            .ok_or_else(|| planner_error("closure argument entry run is outside the ABI plane"))?;
         // The record keys its arguments in its own coordinate; the one lookup
         // that owns that rule answers. The error is the cross-check that it
         // agrees with `closure_argument_entry_position` having found no word.
@@ -5041,72 +5112,58 @@ pub(super) fn closure_argument_continuation_inputs(
                 "a static formal continuation input names no unique static argument",
             ));
         };
-        let argument = &record.arguments[index];
-        if argument.worker.is_some() {
-            return Err(planner_error(
-                "a static argument with a specialized worker has no lexical capture run to carry",
-            ));
-        }
-        let defining = occurrence_authority(plan, argument.closure_origin)?;
+        let run = closure_argument_static_formal_run(plan, specialization, index)?;
         #[cfg(feature = "px8-ds-test-support")]
-        let mut projected = Vec::new();
-        for ordinal in 0..argument.captures {
-            let capture = starts[index].checked_add(ordinal)
-                .ok_or_else(|| planner_capacity_error("closure argument capture run exhausted"))?;
-            if capture >= descriptor.header.captures {
-                return Err(planner_error(
-                    "a closure argument capture run ends past its specialization's entry captures",
-                ));
-            }
-            let position = descriptor.header.parameters.checked_add(capture)
-                .ok_or_else(|| planner_capacity_error("closure argument entry position exhausted"))?;
-            let slot = slots.get(position as usize).copied()
-                .filter(|slot| slot.kind == AbiSlotKind::Capture && slot.ordinal == capture)
-                .ok_or_else(|| planner_error(
-                    "a closure argument capture run position is not a capture slot of its specialization",
-                ))?;
-            let child = defining.children.iter()
-                .find(|child| child.position == ordinal + 1)
-                .ok_or_else(|| planner_error(
-                    "a static argument's capture run word has no lexical capture source",
-                ))?;
-            #[cfg(feature = "px8-ds-test-support")]
-            projected.push(position);
-            push(ContinuationSourceSlotAuthority {
-                coordinate: ContinuationSourceCoordinate::EntryAbi {
-                    source_owner: function,
-                    source_abi_position: position,
-                    source: ContinuationInputSource::LexicalCapture { source_origin: child.origin },
+        {
+            let record = plan.closure_argument_specialization(specialization)?;
+            let function = plan.closure_argument_function(specialization)?;
+            let descriptor = plan.abi.closure_argument_descriptors.get(specialization.0 as usize)
+                .filter(|descriptor| descriptor.function == function)
+                .ok_or_else(|| planner_error("closure argument specialization has no descriptor"))?;
+            let base = plan.abi.descriptors.get(record.original_owner.0 as usize)
+                .filter(|descriptor| descriptor.function == record.original_owner)
+                .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
+            let first = match record.scope {
+                // Raw by design: closure-argument continuation inputs built from the base and closure-argument descriptors, not emitted under any owner.
+                super::closure_arguments::ClosureArgumentScope::Declaration => base.raw_header.raw().captures,
+                super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
+                    u32::try_from(retained)
+                        .map_err(|_| planner_capacity_error("closure argument capture count exhausted"))?
+                }
+            };
+            let argument = &record.arguments[index];
+            let positions = run.iter()
+                .map(|member| match member.coordinate {
+                    ContinuationSourceCoordinate::EntryAbi { source_abi_position, .. } => Ok(source_abi_position),
+                    _ => Err(planner_error("a static formal run member is not an entry coordinate")),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            super::closure_arguments::record_static_formal_run(
+                super::closure_arguments::StaticFormalRunObservation {
+                    root: root.0,
+                    specialization: specialization.0,
+                    source_owner: record.original_owner.0,
+                    formal: source_abi_position,
+                    source_parameters: base.raw_header.raw().parameters,
+                    capturing_scope: matches!(
+                        record.scope,
+                        super::closure_arguments::ClosureArgumentScope::CapturingClosure { .. }
+                    ),
+                    argument_closure_origin: argument.closure_origin.0,
+                    entry_parameters: descriptor.raw_header.raw().parameters,
+                    entry_captures: descriptor.raw_header.raw().captures,
+                    argument_captures: argument.captures,
+                    first_run_ordinal: first,
+                    arguments: record.arguments.iter()
+                        .map(|argument| (argument.position, argument.captures))
+                        .collect(),
+                    positions,
                 },
-                carrier: slot.carrier,
-                ownership: slot.ownership,
-                storage_owner: slot.storage_owner,
-                referent_affinity: lifetime_referent_affinity(child.lifetime),
-            });
+            );
         }
-        #[cfg(feature = "px8-ds-test-support")]
-        super::closure_arguments::record_static_formal_run(
-            super::closure_arguments::StaticFormalRunObservation {
-                root: root.0,
-                specialization: specialization.0,
-                source_owner: record.original_owner.0,
-                formal: source_abi_position,
-                source_parameters: base.header.parameters,
-                capturing_scope: matches!(
-                    record.scope,
-                    super::closure_arguments::ClosureArgumentScope::CapturingClosure { .. }
-                ),
-                argument_closure_origin: argument.closure_origin.0,
-                entry_parameters: descriptor.header.parameters,
-                entry_captures: descriptor.header.captures,
-                argument_captures: argument.captures,
-                first_run_ordinal: first,
-                arguments: record.arguments.iter()
-                    .map(|argument| (argument.position, argument.captures))
-                    .collect(),
-                positions: projected,
-            },
-        );
+        for member in run {
+            push(member);
+        }
     }
     Ok(expanded)
 }
@@ -7049,8 +7106,16 @@ pub(in crate::cranelift_backend) enum ClosureCaptureWord {
     /// A literal capture of the seat, at its source occurrence
     /// `child_origin(seat, 1 + j)`.
     Occurrence(StaticOriginId),
-    /// A static argument's run word, as the interning expansion issued it.
-    StaticArgumentRun(ContinuationSourceSlotAuthority),
+    /// Word `word` of static argument `argument`'s run, which replaces the
+    /// literal capture `slot`, with its issued source (Architect
+    /// evt_4arqpm925jchd, 1). The coordinate `(argument, word, slot)` is
+    /// the run word's identity: it has no source occurrence.
+    StaticArgumentRun {
+        argument: u32,
+        word: u32,
+        slot: u32,
+        source: ContinuationSourceSlotAuthority,
+    },
 }
 
 /// One word of a seat's constructed closure with its derivation: a literal
@@ -7204,7 +7269,7 @@ fn closure_argument_worker_provenance(
                     ordinal,
                     owner: capture.owner,
                     closure_origin: capture.closure_origin,
-                    source: ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word },
+                    source: ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot },
                     lifetime: capture.lifetime,
                     source_capture: None,
                     run_source: Some(run),
@@ -7233,6 +7298,208 @@ fn closure_argument_emission_root(
         }
     }
     Err(planner_error("a continuation emitter chain does not terminate"))
+}
+
+/// The planned function whose identity a body has when emitted under an owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::cranelift_backend) enum EffectiveInstance {
+    Raw(PredeclaredFunctionId),
+    CapturingWorker { capturing: ClosureArgumentSpecializationId, function: PredeclaredFunctionId },
+}
+
+impl EffectiveInstance {
+    pub(in crate::cranelift_backend) fn function(self) -> PredeclaredFunctionId {
+        match self {
+            Self::Raw(function) | Self::CapturingWorker { function, .. } => function,
+        }
+    }
+
+    pub(in crate::cranelift_backend) fn capturing(self) -> Option<ClosureArgumentSpecializationId> {
+        match self {
+            Self::Raw(_) => None,
+            Self::CapturingWorker { capturing, .. } => Some(capturing),
+        }
+    }
+}
+
+impl StaticTransitionPlan<'_> {
+    /// The closure-argument root a body emitted under `owner` belongs to, by
+    /// the same emission-owner walk the planner used to give its envelope W's
+    /// ABI (`closure_argument_worker_provenance`). `None` off a CA chain.
+    pub(in crate::cranelift_backend) fn closure_argument_root_of(
+        &self,
+        owner: ContinuationEmissionOwner,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        closure_argument_emission_root(&self.continuation_specializations, owner)
+    }
+
+    /// `function`'s body as `owner` instantiates it (Wall 3b, shape (a)). The
+    /// one authority for both the ABI header and the call edges of an emitted
+    /// body (Architect evt_5bkh2a1n6yjxp).
+    ///
+    /// Off a closure-argument root the instance is the function itself. Under
+    /// a root, a closure body whose literal has a capturing worker `W` in that
+    /// root's scope is `W`: the `closure_capturing_worker` selection
+    /// `closure_argument_worker_provenance` uses to give the planner's run
+    /// `W`'s words. A closure-argument unit is already its own instance.
+    ///
+    /// `function` is a parameter because an emission owner alone does not
+    /// name the raw body: a generated context shares its enclosing
+    /// specialization's owner.
+    pub(in crate::cranelift_backend) fn effective_instance(
+        &self,
+        owner: ContinuationEmissionOwner,
+        function: PredeclaredFunctionId,
+    ) -> Result<EffectiveInstance, CraneliftBackendError> {
+        let descriptor = self.abi.descriptors.iter()
+            .chain(self.abi.closure_argument_descriptors.iter())
+            .find(|descriptor| descriptor.function == function)
+            .ok_or_else(|| planner_error("an effective instance names a function with no descriptor"))?;
+        let closure_origin = match descriptor.definition {
+            AbiUnitDefinition::ClosureBody { defining_origin, .. } => defining_origin,
+            AbiUnitDefinition::CallableDeclaration { declaration_origin, .. } => declaration_origin,
+            _ => return Ok(EffectiveInstance::Raw(function)),
+        };
+        let root = self.closure_argument_root_of(owner)?;
+        let Some(capturing) = closure_capturing_worker(self, root, closure_origin)? else {
+            return Ok(EffectiveInstance::Raw(function));
+        };
+        Ok(EffectiveInstance::CapturingWorker { capturing, function: self.closure_argument_function(capturing)? })
+    }
+
+    /// The raw source function whose body contains `origin`: the owner a
+    /// source-iterated plan record names. Body provenance, never instance
+    /// identity (CAPACITY step 7, item 3). The sole constructor of
+    /// [`SourceBodyOwner`] (step 7b).
+    pub(in crate::cranelift_backend) fn source_body_owner(
+        &self, origin: StaticOriginId,
+    ) -> Result<SourceBodyOwner, CraneliftBackendError> {
+        self.semantic.function_owner(origin)?
+            .map(SourceBodyOwner::of_semantic_owner)
+            .ok_or_else(|| planner_error("a lowered body has no function owner"))
+    }
+
+    /// CAPACITY step 7f, B2 (Architect `evt_3vt29wag8pf85`): the origin of
+    /// positional child `position` of `parent`, an occurrence stamped
+    /// `parent_owner`, refused when the planner places the child in another
+    /// source body. The child inherits the parent's stamp, so a cross-owner
+    /// child fails closed here instead of carrying a foreign stamp. A closure
+    /// body is such a child; its seats name it by
+    /// [`Self::child_static_origin`] and never derive it as an occurrence.
+    pub(in crate::cranelift_backend) fn inherited_child_static_origin(
+        &self,
+        parent: StaticOriginId,
+        parent_owner: SourceBodyOwner,
+        position: usize,
+    ) -> Result<StaticOriginId, CraneliftBackendError> {
+        let child_origin = self.child_static_origin(parent, position)?;
+        let child_owner = self.source_body_owner(child_origin)?;
+        if child_owner != parent_owner {
+            return Err(planner_error(
+                "a positional child occurrence crosses a source-body owner",
+            ));
+        }
+        Ok(child_origin)
+    }
+
+    /// CAPACITY step 7, item 3: the emission-plane cross-check of
+    /// [`Self::source_body_owner`]. The two planes are independent: the semantic
+    /// owner of the body root, against a generated context's `raw_owner`, a
+    /// capturing worker's or closure-argument unit's `original_owner`, and the
+    /// unit function otherwise. Every source present must agree; a
+    /// disagreement is the ruling's stop, never resolved by choosing a side.
+    pub(in crate::cranelift_backend) fn check_body_raw_owner(
+        &self,
+        authority: SourceBodyOwner,
+        owner: ContinuationEmissionOwner,
+        unit: DefiningUnit,
+        context_raw_owner: Option<DefiningUnit>,
+    ) -> Result<(), CraneliftBackendError> {
+        let authority = authority.function();
+        let function = unit.function();
+        let context_raw_owner = context_raw_owner.map(DefiningUnit::function);
+        let mut sources = Vec::new();
+        if let Some(raw) = context_raw_owner {
+            sources.push(("context raw_owner", raw));
+        }
+        if let EffectiveInstance::CapturingWorker { capturing, .. } = self.effective_instance(owner, function)? {
+            sources.push(("capturing worker original_owner",
+                self.closure_argument_specialization(capturing)?.original_owner));
+        }
+        let ca_unit = self.abi.closure_argument_descriptors.iter()
+            .find(|descriptor| descriptor.function == function)
+            .and_then(|descriptor| match descriptor.definition {
+                AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => Some(specialization),
+                _ => None,
+            });
+        match (ca_unit, context_raw_owner) {
+            (Some(specialization), _) => sources.push(("closure-argument unit original_owner",
+                self.closure_argument_specialization(specialization)?.original_owner)),
+            (None, None) => sources.push(("unit function", function)),
+            (None, Some(_)) => {}
+        }
+        for (source, raw) in sources {
+            if raw != authority {
+                return Err(planner_error(format!(
+                    "CAPACITY item 3 stop: body raw owner {authority:?} (semantic) disagrees with {source} {raw:?} for owner {owner:?}, function {function:?}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// CAPACITY step 7, item 3(a): a source-iterated, single-valued plan record
+    /// names a raw owner as provenance. Every lowering read compares it with
+    /// the body raw owner of the Function being lowered and refuses a
+    /// mismatch; it never selects. CAPACITY step 7f (B), Architect
+    /// `evt_4xa9a8yspgrjg`: the owner is required, the reading occurrence's
+    /// stamp. A read "outside any lowered body" cannot be expressed; a value
+    /// read with no occurrence uses the value lookup, which has no owner check.
+    pub(in crate::cranelift_backend) fn check_raw_owner_record(
+        table: &str,
+        key: impl std::fmt::Debug,
+        record_owner: Option<PredeclaredFunctionId>,
+        body_raw_owner: SourceBodyOwner,
+    ) -> Result<(), CraneliftBackendError> {
+        let body = body_raw_owner.function();
+        if record_owner != Some(body) {
+            return Err(planner_error(format!(
+                "CAPACITY item 3 stop: the {table} record at {key:?} names raw owner {record_owner:?}, \
+                 but the body being lowered is {body:?}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The ABI header of [`Self::effective_instance`].
+    pub(in crate::cranelift_backend) fn effective_abi_header(
+        &self,
+        owner: ContinuationEmissionOwner,
+        function: PredeclaredFunctionId,
+    ) -> Result<AbiFrameHeader, CraneliftBackendError> {
+        match self.effective_instance(owner, function)? {
+            EffectiveInstance::Raw(function) => self.abi.descriptors.iter()
+                .chain(self.abi.closure_argument_descriptors.iter())
+                .find(|descriptor| descriptor.function == function)
+                .map(|descriptor| descriptor.raw_header.raw())
+                .ok_or_else(|| planner_error("an effective ABI header names a function with no descriptor")),
+            EffectiveInstance::CapturingWorker { capturing, function } => self.abi
+                .closure_argument_descriptors.get(capturing.0 as usize)
+                .filter(|descriptor| descriptor.function == function)
+                .map(|descriptor| descriptor.raw_header.raw())
+                .ok_or_else(|| planner_error("a capturing worker selected for an instance ABI has no descriptor")),
+        }
+    }
+
+    /// The ABI of an emittable unit lowered as itself, under its own emission
+    /// owner ([`Self::abi_unit_emission_owner`]).
+    pub(in crate::cranelift_backend) fn unit_abi_header(
+        &self,
+        unit: super::units::EmittableUnit<'_>,
+    ) -> Result<AbiFrameHeader, CraneliftBackendError> {
+        let owner = self.abi_unit_emission_owner(&unit.definition(), unit.function())?;
+        self.effective_abi_header(owner, unit.function())
+    }
 }
 
 pub(super) fn build_continuation_specialization_plan(
@@ -7865,7 +8132,8 @@ pub(super) fn generated_context_parameter_members(
             "a generated context's raw owner is not the closure its worker was built from",
         ));
     }
-    if descriptor.header.parameters != worker.declared_arity {
+    // Raw by design: which raw captures a context's worker keeps, enumerated over the raw owner, not emitted under any owner.
+    if descriptor.raw_header.raw().parameters != worker.declared_arity {
         return Err(planner_error(
             "a generated context's parameter run and its raw owner's entry run disagree in shape",
         ));
@@ -7946,7 +8214,7 @@ pub(super) fn generated_context_parameter_members(
     }
     // The raw captures the worker does not keep are exactly its capturing
     // worker's static slots; a source-shaped worker keeps every one.
-    let dropped = (0..descriptor.header.captures)
+    let dropped = (0..descriptor.raw_header.raw().captures)
         .filter(|capture| !kept.contains(capture))
         .collect::<BTreeSet<_>>();
     let statics = match worker.capturing_worker {
@@ -9491,6 +9759,30 @@ pub(in crate::cranelift_backend) mod tests {
     use super::*;
     #[allow(unused_imports)]
     use crate::{RuntimeComputationalMatchCase, RuntimeMatchCase, RuntimeTrap, RuntimeTrapCode, RuntimeValue};
+
+    // CAPACITY step 7, item 3(a): the provenance check on a source-iterated,
+    // single-valued raw-owner record. Promise class: durable invariant -- a
+    // record whose raw owner is the lowered body's is admitted, any other
+    // refuses, and the check never selects among records.
+    // MEASURED: the check's verdict on synthetic owners, including a record
+    // with no owner. CLAIMED: every occurrence-keyed lowering read of
+    // case_emissions, host_effect_seats and Source aggregate_ownership passes
+    // through it with the reading occurrence's stamp, which the signature
+    // requires (CAPACITY step 7f B, Architect `evt_4xa9a8yspgrjg`). GAP: the
+    // two value-plane aggregate reads use the value lookup and are not
+    // checked here by design; their authority is the producer occurrence.
+    #[test]
+    fn raw_owner_record_admits_the_lowered_body_owner_and_refuses_another() {
+        let p = |n| super::super::units::PredeclaredFunctionId(n);
+        let body = |n| super::super::owner_roles::SourceBodyOwner::for_test(p(n));
+        StaticTransitionPlan::check_raw_owner_record("table", 7, Some(p(40)), body(40)).unwrap();
+        let error = StaticTransitionPlan::check_raw_owner_record("table", 7, Some(p(40)), body(82))
+            .unwrap_err();
+        assert!(error.to_string().contains("names raw owner Some(PredeclaredFunctionId(40))"), "{error}");
+        let error = StaticTransitionPlan::check_raw_owner_record("table", 7, None, body(82))
+            .unwrap_err();
+        assert!(error.to_string().contains("but the body being lowered is"), "{error}");
+    }
 
     pub(in crate::cranelift_backend) fn statically_unselected_if_fixture() -> RuntimeExpr {
         let ret = |value: i64| RuntimeExpr::Construct {

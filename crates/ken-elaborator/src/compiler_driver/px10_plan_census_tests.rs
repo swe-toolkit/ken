@@ -238,7 +238,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 
 #[test]
 fn px10_argv_alternative_writer_fixture_emits_binder_field_artifacts() {
-    assert_artifacts_in_census_thread("px10_answer_argv", ARGV_ENV_PIPE);
+    assert_exact_terminal_artifacts_in_census_thread("px10_answer_argv", ARGV_ENV_PIPE);
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn assert_returning_binder_fields(
 ) {
     in_census_thread(name, move || {
         let ((), observed) = ken_runtime::with_carried_binder_field_observation(|| {
-            assert_binder_field_artifacts(name, source);
+            with_exact_terminal_members(name, || assert_binder_field_artifacts(name, source));
         });
         assert!(observed.seals.is_empty(), "{name}: {observed:?}");
         assert_eq!(observed.returns, [ken_runtime::CarriedBinderFieldSite {
@@ -393,6 +393,68 @@ fn assert_artifacts_in_census_thread(name: &'static str, source: &'static str) {
     in_census_thread(name, move || assert_binder_field_artifacts(name, source));
 }
 
+fn assert_exact_terminal_artifacts_in_census_thread(name: &'static str, source: &'static str) {
+    in_census_thread(name, move || {
+        with_exact_terminal_members(name, || assert_binder_field_artifacts(name, source))
+    });
+}
+
+/// Runs `operation` under the terminal-only grafted-spine observation (no
+/// mutation), then checks the CAPACITY item-5 member law on what it recorded.
+fn with_exact_terminal_members<T>(name: &str, operation: impl FnOnce() -> T) -> T {
+    let (result, observations, applications) = ken_runtime::with_grafted_spine_validation_mutation(
+        ken_runtime::GraftedSpineValidationMutation::TerminalsOnly,
+        operation,
+    );
+    assert_eq!(applications, 0, "Exact applies no mutation");
+    assert_each_terminal_member_at_one_effect(name, &observations);
+    result
+}
+
+/// CAPACITY item 5, AC-4 (revised): the item-5 member filter, observed.
+/// A terminal's `body` is the effect origin it was lowered at, and its
+/// member is a response row's Vis. Each row is keyed at one effect, so a
+/// member observed at two effects means some body offered a row at an
+/// effect the row is not keyed at.
+///
+/// Promise class: durable invariant. MEASURED: on the five item-5 rows each
+/// observed member sits at exactly one effect (Architect evt_5g9c3sbtxddf4,
+/// step 1); dropping the body-row effect filter makes the owner row's Vis
+/// appear at a second effect. CLAIMED: no body offers a specialized row at
+/// an effect the row is not keyed at. THE GAP: only the terminals of these
+/// compilations are observed, and a member offered at a second effect that
+/// no terminal records would not be seen.
+fn assert_each_terminal_member_at_one_effect(
+    name: &str,
+    observations: &[ken_runtime::GraftedSpineActualLoweringObservation],
+) {
+    assert!(
+        !observations.is_empty(),
+        "{name}: no grafted-spine graph was observed"
+    );
+    for observation in observations {
+        assert!(
+            !observation.terminals.is_empty(),
+            "{name}: no grafted-spine terminal was observed"
+        );
+        let mut effects = std::collections::BTreeMap::<u32, std::collections::BTreeSet<u32>>::new();
+        for terminal in &observation.terminals {
+            effects
+                .entry(terminal.member)
+                .or_default()
+                .insert(terminal.body);
+        }
+        let split = effects
+            .iter()
+            .filter(|(_, bodies)| bodies.len() > 1)
+            .collect::<Vec<_>>();
+        assert!(
+            split.is_empty(),
+            "{name}: a terminal member is observed at more than one effect: {split:?}"
+        );
+    }
+}
+
 fn in_census_thread(name: &str, run: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .name(name.to_owned())
@@ -524,12 +586,20 @@ fn px10_g_erasure_live_emits_binder_field_artifacts() {
 
 #[test]
 fn px10_g_erasure_null_emits_binder_field_artifacts() {
-    assert_null_stdout_artifacts("px10_g_erasure_null");
+    let null = null_stdout_source();
+    in_census_thread("px10_g_erasure_null", move || {
+        with_exact_terminal_members("px10_g_erasure_null", || {
+            assert_binder_field_artifacts("px10_g_erasure_null", &null)
+        })
+    });
 }
 
 #[test]
 fn px10_relay_argv_fixture_emits_binder_field_artifacts() {
-    assert_artifacts_in_census_thread("px10_census_relay_argv_env_pipe", ARGV_ENV_PIPE);
+    assert_exact_terminal_artifacts_in_census_thread(
+        "px10_census_relay_argv_env_pipe",
+        ARGV_ENV_PIPE,
+    );
 }
 
 #[test]
@@ -543,12 +613,16 @@ fn px10_null_stdout_return_clause_fixture_emits_binder_field_artifacts() {
 }
 
 fn assert_null_stdout_artifacts(name: &'static str) {
+    let null = null_stdout_source();
+    in_census_thread(name, move || assert_binder_field_artifacts(name, &null));
+}
+
+fn null_stdout_source() -> String {
     let body = ARGV_ENV_PIPE.replacen("        ChildPipe)", "        ChildNull)", 1);
     assert_ne!(body, ARGV_ENV_PIPE, "the stdout disposition moved");
-    let null = body.replacen(
+    body.replacen(
         "import Capability.Process.Child (ChildPipe,",
         "import Capability.Process.Child (ChildNull,",
         1,
-    );
-    in_census_thread(name, move || assert_binder_field_artifacts(name, &null));
+    )
 }

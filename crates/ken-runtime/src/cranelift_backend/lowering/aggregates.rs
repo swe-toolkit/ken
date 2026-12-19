@@ -698,6 +698,22 @@ pub(super) enum SynthesizedArgument {
         coordinate: ContinuationSourceCoordinate,
         value: LoweringOperand,
     },
+    /// The `ordinal`-th word of a boundary closure environment that is a
+    /// static capture's run word, with the run coordinate the emitter's splice
+    /// put there (Architect evt_4arqpm925jchd, 3).
+    ///
+    /// ⛔ Deliberately NOT [`Self::WorkerCaptureOperand`]. A run word has no
+    /// source occurrence, so the occurrence that variant's reconcile compares
+    /// does not exist for it; its identity is the coordinate
+    /// `(argument, word, slot)`, compared against the plan's own run.
+    WorkerRunWord {
+        seat: StaticOriginId,
+        ordinal: u32,
+        argument: u32,
+        word: u32,
+        slot: u32,
+        value: LoweringOperand,
+    },
 }
 
 /// The phase-bearing source that authorized a site-bound projection.
@@ -723,7 +739,9 @@ impl SynthesizedArgument {
             Self::Scalar(value) | Self::Nested(value) | Self::Dynamic(value) => Ok(value),
             Self::SiteOperand { value, .. }
             | Self::HostResponseReferent { value, .. } => Ok(value),
-            Self::WorkerCaptureOperand { .. } | Self::CheckedIhEntryInput { .. } => Err(unsupported(LoweringCause::PlannerInvariant,
+            Self::WorkerCaptureOperand { .. }
+            | Self::CheckedIhEntryInput { .. }
+            | Self::WorkerRunWord { .. } => Err(unsupported(LoweringCause::PlannerInvariant,
                 "CheckedIhCapturedEnvironment",
                 "a checked-IH capture operand reached an ordinary synthesized constructor; \
                  the checked-IH environment emitter must consume its provenance directly",
@@ -738,7 +756,9 @@ impl SynthesizedArgument {
             }
             Self::SiteOperand { value, .. }
             | Self::HostResponseReferent { value, .. } => lowered_value_kind(value),
-            Self::WorkerCaptureOperand { value, .. } | Self::CheckedIhEntryInput { value, .. } => match value {
+            Self::WorkerCaptureOperand { value, .. }
+            | Self::CheckedIhEntryInput { value, .. }
+            | Self::WorkerRunWord { value, .. } => match value {
                 LoweringOperand::Specialized(value) => lowered_value_kind(value),
                 LoweringOperand::Carried(_) => "carried boundary word",
                 LoweringOperand::Residual(_) => "private recursive residual",
@@ -950,9 +970,11 @@ impl<'a> Lowering<'a> {
             match value {
                 Lowered::Closure {
                     captures,
+                    words: _,
                     params,
                     body,
                     boundary_environment: Some(record),
+                    worker,
                 } => {
                     let environment = self
                         .static_transition_plan
@@ -965,6 +987,7 @@ impl<'a> Lowering<'a> {
                     })?;
                     if environment.owner() != owner
                         || environment.body_origin() != *body
+                        || environment.worker() != *worker
                         || environment.params() != params
                         || environment.capture_words().len() != captures.len()
                     {
@@ -1005,7 +1028,7 @@ impl<'a> Lowering<'a> {
                                     .iter()
                                     .map(|word| match word {
                                         crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => origin.observation_ordinal(),
-                                        crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => u32::MAX,
+                                        crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun { .. } => u32::MAX,
                                     })
                                     .collect(),
                                 capture_phases: captures
@@ -1521,9 +1544,12 @@ impl<'a> Lowering<'a> {
                 if !position_is_producer {
                     continue;
                 }
+                // CAPACITY step 7f (B), Architect `evt_4xa9a8yspgrjg`: a held
+                // value, read with no occurrence; its authority is the producer
+                // occurrence pinned by identity below.
                 let expected = self
                     .static_transition_plan
-                    .source_aggregate_occurrence(child_origin, child_shape)?;
+                    .source_aggregate_occurrence_of_value(child_origin, child_shape)?;
                 // ⭐ The child must carry the occurrence the planner planned AT
                 // THAT POSITION -- not merely some record of the same shape, and
                 // not the same producer's record reached from elsewhere in the
@@ -2208,14 +2234,17 @@ impl<'a> Lowering<'a> {
                 // buy three lines and spend the whole closure property.
                 Lowered::Closure {
                     captures,
+                    words,
                     params,
                     body,
                     boundary_environment: Some(record),
+                    worker,
                 } => {
                     let environment = self
                         .static_transition_plan
                         .boundary_closure_environment_by_record(*record)?;
                     if environment.body_origin() != *body
+                        || environment.worker() != *worker
                         || environment.params() != params
                         || environment.capture_words().len() != captures.len()
                     {
@@ -2224,7 +2253,7 @@ impl<'a> Lowering<'a> {
                             "a represented boundary closure changed after unit-result preflight",
                         ));
                     }
-                    self.emit_boundary_closure_environment(builder, &environment, captures)
+                    self.emit_boundary_closure_environment(builder, &environment, captures, words)
                 }
                 Lowered::Closure {
                     boundary_environment: None,
@@ -2340,9 +2369,11 @@ impl<'a> Lowering<'a> {
                 // occurrence in the program. `source_aggregate_occurrence` then
                 // fails closed unless the transfer coordinate genuinely is a
                 // producer, which for those is the rig that built them.
+                // CAPACITY step 7f (B), Architect `evt_4xa9a8yspgrjg`: the
+                // value lookup, no owner check.
                 None => self
                     .static_transition_plan
-                    .source_aggregate_occurrence(origin, shape)?,
+                    .source_aggregate_occurrence_of_value(origin, shape)?,
             };
             Ok((occurrence, class))
         }
@@ -4060,7 +4091,7 @@ impl<'a> Lowering<'a> {
                                     .and_then(|environment| {
                                         match environment.capture_words().get(*declared_ordinal as usize)? {
                                             crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => Some(*origin),
-                                            crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                                            crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun { .. } => None,
                                         }
                                     })
                                     .ok_or_else(|| {
@@ -4082,6 +4113,64 @@ impl<'a> Lowering<'a> {
                                 }
                             };
                             *origin == planned
+                        }
+                    }
+                    // ⛔ THE RUN-WORD ARM (Architect evt_4arqpm925jchd, 3). Beside
+                    // the occurrence arm, which is unchanged. The same three
+                    // sources meet: the DECLARED model contributes the
+                    // position, the EMITTER's splice the run coordinate it put
+                    // there, and the PLAN's ruled run the coordinate that
+                    // belongs there. An occurrence word against a run word, or
+                    // the reverse, still falls to the disjoint-forms refusal.
+                    (
+                        SynthesizedAggregateNode::WorkerCaptureOperand(declared_ordinal),
+                        SynthesizedArgument::WorkerRunWord {
+                            seat: bound,
+                            ordinal,
+                            argument,
+                            word,
+                            slot,
+                            ..
+                        },
+                    ) => {
+                        if *bound != seat || ordinal != declared_ordinal {
+                            false
+                        } else {
+                            match path.root_kind() {
+                                SynthesizedAggregateRoot::BoundaryClosureEnvironment => {
+                                    let environment = self
+                                        .static_transition_plan
+                                        .boundary_closure_environment(owner, seat)?
+                                        .ok_or_else(|| {
+                                            unsupported(LoweringCause::PlannerInvariant,
+                                                "BoundaryClosureEnvironment",
+                                                "a boundary closure run word has no planned environment",
+                                            )
+                                        })?;
+                                    matches!(
+                                        environment.capture_words().get(*declared_ordinal as usize),
+                                        Some(crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun {
+                                            argument: planned_argument,
+                                            word: planned_word,
+                                            slot: planned_slot,
+                                            ..
+                                        }) if (planned_argument, planned_word, planned_slot)
+                                            == (argument, word, slot)
+                                    )
+                                }
+                                SynthesizedAggregateRoot::CheckedIhCapturedEnvironment
+                                | SynthesizedAggregateRoot::HostResultError
+                                | SynthesizedAggregateRoot::HostResultOk
+                                | SynthesizedAggregateRoot::UnitBoundaryEnvironment
+                                | SynthesizedAggregateRoot::RecursivePositionResidual
+                                | SynthesizedAggregateRoot::PrimitiveResult
+                                | SynthesizedAggregateRoot::KContextUnitAnswerRet => {
+                                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                                        "BoundaryClosureEnvironment",
+                                        "a static argument run word reached a root with no run-word law",
+                                    ));
+                                }
+                            }
                         }
                     }
                     (
@@ -4329,6 +4418,7 @@ impl<'a> Lowering<'a> {
             builder: &mut FunctionBuilder<'_>,
             environment: &BoundaryClosureEnvironment,
             captures: &[LoweringOperand],
+            words: &[SplicedCaptureWord],
         ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
             let owner = self.defining_emission_owner.ok_or_else(|| {
                 unsupported(LoweringCause::PlannerInvariant,
@@ -4360,6 +4450,7 @@ impl<'a> Lowering<'a> {
             })?;
             if declared.len() != captures.len()
                 || environment.capture_words().len() != captures.len()
+                || words.len() != captures.len()
             {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
                     "BoundaryClosureEnvironment",
@@ -4368,34 +4459,65 @@ impl<'a> Lowering<'a> {
             }
 
             let mut arguments = Vec::with_capacity(captures.len());
-            for (position, (word, value)) in environment
+            // The occurrence each argument transfers a specialized value at.
+            let mut transfer_origins = Vec::with_capacity(captures.len());
+            for (position, ((word, value), spliced)) in environment
                 .capture_words()
                 .iter()
                 .zip(captures.iter().cloned())
+                .zip(words.iter().copied())
                 .enumerate()
             {
-                // A closure-argument worker's run word: native lowering emits
-                // no unit a closure-argument specialization roots yet.
-                let origin = match word {
-                    crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => *origin,
-                    crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => {
-                        return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
-                            "a boundary closure environment holds a closure-argument worker's static argument run word, which native lowering does not assemble",
-                        ));
-                    }
-                };
                 let ordinal = u32::try_from(position).map_err(|_| {
                     unsupported(LoweringCause::Capacity,
                         "BoundaryClosureEnvironment",
                         "a boundary closure capture ordinal exceeds the positional identity space",
                     )
                 })?;
-                arguments.push(SynthesizedArgument::WorkerCaptureOperand {
-                    seat,
-                    ordinal,
-                    origin,
-                    value,
-                });
+                match word {
+                    crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => {
+                        transfer_origins.push(*origin);
+                        arguments.push(SynthesizedArgument::WorkerCaptureOperand {
+                            seat,
+                            ordinal,
+                            origin: *origin,
+                            value,
+                        });
+                    }
+                    // A static capture's run word (Architect evt_4arqpm925jchd,
+                    // 4): the splice must have put the same coordinate here.
+                    crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun {
+                        argument, word, slot, ..
+                    } => {
+                        let SplicedCaptureWord::Run {
+                            argument: spliced_argument,
+                            word: spliced_word,
+                            slot: spliced_slot,
+                            origin,
+                        } = spliced
+                        else {
+                            return Err(unsupported(LoweringCause::PlannerInvariant,
+                                "BoundaryClosureEnvironment",
+                                "a boundary closure run word disagrees with its splice",
+                            ));
+                        };
+                        if (spliced_argument, spliced_word, spliced_slot) != (*argument, *word, *slot) {
+                            return Err(unsupported(LoweringCause::PlannerInvariant,
+                                "BoundaryClosureEnvironment",
+                                "a boundary closure run word disagrees with its splice",
+                            ));
+                        }
+                        transfer_origins.push(origin);
+                        arguments.push(SynthesizedArgument::WorkerRunWord {
+                            seat,
+                            ordinal,
+                            argument: *argument,
+                            word: *word,
+                            slot: *slot,
+                            value,
+                        });
+                    }
+                }
             }
             let path = SynthesizedAggregatePath::root(
                 SynthesizedAggregateRoot::BoundaryClosureEnvironment,
@@ -4411,7 +4533,8 @@ impl<'a> Lowering<'a> {
 
             // The complete environment is screened before its parent exists.
             for argument in &arguments {
-                let SynthesizedArgument::WorkerCaptureOperand { value, .. } = argument else {
+                let (SynthesizedArgument::WorkerCaptureOperand { value, .. }
+                | SynthesizedArgument::WorkerRunWord { value, .. }) = argument else {
                     unreachable!("this emitter constructs only positional capture arguments")
                 };
                 let specialized = match value {
@@ -4440,7 +4563,8 @@ impl<'a> Lowering<'a> {
             // slot. Decode R at this K destination before parent allocation.
             let mut decoded = vec![None; arguments.len()];
             for (position, argument) in arguments.iter().enumerate() {
-                let SynthesizedArgument::WorkerCaptureOperand { value, .. } = argument else {
+                let (SynthesizedArgument::WorkerCaptureOperand { value, .. }
+                | SynthesizedArgument::WorkerRunWord { value, .. }) = argument else {
                     unreachable!("this emitter constructs only positional capture arguments")
                 };
                 if let LoweringOperand::Residual(residual) = value {
@@ -4457,8 +4581,9 @@ impl<'a> Lowering<'a> {
                 class,
                 arguments.len(),
             )?;
-            for (position, argument) in arguments.into_iter().enumerate() {
-                let SynthesizedArgument::WorkerCaptureOperand { origin, value, .. } = argument else {
+            for (position, (argument, origin)) in arguments.into_iter().zip(transfer_origins).enumerate() {
+                let (SynthesizedArgument::WorkerCaptureOperand { value, .. }
+                | SynthesizedArgument::WorkerRunWord { value, .. }) = argument else {
                     unreachable!("this emitter constructs only positional capture arguments")
                 };
                 let child = match value {
@@ -6167,7 +6292,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         // unusable: the plan can answer at exactly this origin, and the template
         // is refused anyway because it does not carry the answer itself.
         let wrap_occurrence = plan
-            .source_aggregate_occurrence(construct_origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_of_value(construct_origin, PlannedAggregateShape::Constructor)
             .expect("the planned `Construct` has an ownership record at its own origin");
         let mut compiler = bare_carrier_test_lowering(&seed_env, plan);
 
@@ -6570,7 +6695,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, construct_origin) = planned_root_occurrence(&construct);
         let wrap_occurrence = plan
-            .source_aggregate_occurrence(construct_origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_of_value(construct_origin, PlannedAggregateShape::Constructor)
             .expect("the planned `Construct` has an ownership record at its own origin");
         let wrap_identity = plan
             .constructor_symbol_identity(construct_origin)
@@ -6743,7 +6868,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, construct_origin) = planned_root_occurrence(&fixture);
         let wrap_occurrence = plan
-            .source_aggregate_occurrence(construct_origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_of_value(construct_origin, PlannedAggregateShape::Constructor)
             .expect("the planned `Construct` has an ownership record at its own origin");
         assert_eq!(
             plan.aggregate_record_view(wrap_occurrence)
@@ -6832,7 +6957,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, origin) = planned_root_occurrence(&fixture);
         let occurrence = plan
-            .source_aggregate_occurrence(origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_of_value(origin, PlannedAggregateShape::Constructor)
             .expect("source Construct has an ownership record");
         let owners = plan.aggregate_record_view(occurrence).unwrap().children()[0]
             .owners
@@ -6912,7 +7037,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         };
         let (plan, origin) = planned_root_occurrence(&fixture);
         let occurrence = plan
-            .source_aggregate_occurrence(origin, PlannedAggregateShape::Constructor)
+            .source_aggregate_occurrence_of_value(origin, PlannedAggregateShape::Constructor)
             .expect("source Construct has an ownership record");
         let record = plan.aggregate_record_view(occurrence).unwrap();
         let [left, right] = record.children() else {
@@ -7039,8 +7164,31 @@ pub(in crate::cranelift_backend) struct TransferHelperState {
 
 struct TransferHelperCaller {
     function: UserFuncName,
-    index: BTreeMap<(ContinuationEmissionOwner, PredeclaredFunctionId, StaticOriginId, String), usize>,
+    index: BTreeMap<(ContinuationEmissionOwner, DefiningUnit, StaticOriginId, String), usize>,
+    /// Residual-decode helpers, keyed on the static identity of one bound
+    /// decode: the defining emission owner, the bound context and the
+    /// residual's issued slot. No SSA value or word content enters the key.
+    decode_index: Vec<(ResidualDecodeHelperKey, usize)>,
     pending: Vec<PendingTransferHelper>,
+}
+
+/// The static key of one outlined residual decode (Architect
+/// evt_5rhk2hg7skec7, arm C).
+type ResidualDecodeHelperKey =
+    (ContinuationEmissionOwner, ContinuationContextId, super::residual::RecursiveCarrierSlotKey);
+
+/// What a helper's body emits.
+enum TransferHelperBody {
+    /// A run-time-selected transfer template, rebuilt on the leaf parameters.
+    Template(Lowered),
+    /// The bound residual decode of `call_declared_context`: the variant
+    /// assertion, the forwarded child's validation, and the worker and
+    /// context capture reads, written to the caller's stack slot in that
+    /// order.
+    ResidualDecode {
+        slot: super::residual::RecursiveCarrierSlotKey,
+        disposition: RecursiveResidualDisposition,
+    },
 }
 
 /// One helper requested by the caller being lowered. Its body is emitted
@@ -7048,12 +7196,19 @@ struct TransferHelperCaller {
 pub(in crate::cranelift_backend) struct PendingTransferHelper {
     pub(in crate::cranelift_backend) seat: StaticOriginId,
     pub(in crate::cranelift_backend) owner: ContinuationEmissionOwner,
-    pub(in crate::cranelift_backend) unit: PredeclaredFunctionId,
+    pub(in crate::cranelift_backend) unit: DefiningUnit,
     pub(in crate::cranelift_backend) signature: cranelift_codegen::ir::Signature,
     pub(in crate::cranelift_backend) placeholder: u32,
     name: cranelift_codegen::ir::UserExternalNameRef,
     callee: FuncRef,
-    template: Lowered,
+    body: TransferHelperBody,
+}
+
+impl PendingTransferHelper {
+    /// True for a transfer-template helper, false for a residual decode.
+    pub(in crate::cranelift_backend) fn is_transfer_template(&self) -> bool {
+        matches!(self.body, TransferHelperBody::Template(_))
+    }
 }
 
 /// True iff the template holds a run-time selection anywhere.
@@ -7351,6 +7506,7 @@ impl<'a> Lowering<'a> {
             self.transfer_helpers.caller = Some(TransferHelperCaller {
                 function,
                 index: BTreeMap::new(),
+                decode_index: Vec::new(),
                 pending: Vec::new(),
             });
         }
@@ -7451,7 +7607,7 @@ impl<'a> Lowering<'a> {
                         placeholder,
                         name,
                         callee,
-                        template: value.clone(),
+                        body: TransferHelperBody::Template(value.clone()),
                     });
                     caller.index.insert(key, caller.pending.len() - 1);
                     callee
@@ -7546,9 +7702,17 @@ impl<'a> Lowering<'a> {
             self.function_local.native_int_arena = Some(native_int_arena);
             self.function_local.boundary_arena = Some(boundary_arena);
             self.function_local.services_pointer = Some(services);
+            let template = match &helper.body {
+                TransferHelperBody::Template(template) => template,
+                TransferHelperBody::ResidualDecode { slot, disposition } => {
+                    return self.emit_residual_decode_helper_tail(
+                        builder, out, parameters[2], *slot, disposition,
+                    );
+                }
+            };
             let mut leaves = parameters[2..].iter().copied();
             let mut tags = Vec::new();
-            let template = rebuild_transfer_template(&helper.template, &mut leaves, &mut tags)?;
+            let template = rebuild_transfer_template(template, &mut leaves, &mut tags)?;
             if leaves.next().is_some() {
                 return Err(backend_module(LoweringCause::PlannerInvariant,
                     "a transfer helper has more leaf parameters than its template".to_string()));
@@ -7564,5 +7728,178 @@ impl<'a> Lowering<'a> {
             let zero = builder.ins().iconst(types::I64, 0);
             builder.ins().return_(&[zero]);
             Ok(())
+        }
+
+        /// The residual-decode helper's body after the services prologue:
+        /// the unchanged decode over the residual parameter, every word stored
+        /// to the out slot in worker-then-context order, then status 0. Every
+        /// `require_i64` failure inside returns -1, as it does inline.
+        fn emit_residual_decode_helper_tail(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            out: cranelift_codegen::ir::Value,
+            word: cranelift_codegen::ir::Value,
+            slot: super::residual::RecursiveCarrierSlotKey,
+            disposition: &RecursiveResidualDisposition,
+        ) -> Result<(), CraneliftBackendError> {
+            let residual = super::residual::CarriedResidualWord::issue(word, slot);
+            self.transfer_helpers.emitting_helper = true;
+            let decoded = self.decode_recursive_residual(builder, residual, disposition);
+            self.transfer_helpers.emitting_helper = false;
+            let (_forwarded, worker, context) = decoded?;
+            for (index, operand) in worker.iter().chain(context.iter()).enumerate() {
+                let LoweringOperand::Carried(carried) = operand else {
+                    return Err(backend_module(LoweringCause::PlannerInvariant,
+                        "a residual decode produced a capture that is not a carried word".to_string()));
+                };
+                let offset = i32::try_from(index * 8).map_err(|_| backend_module(
+                    LoweringCause::Capacity,
+                    "a residual decode helper's capture run exceeds its slot".to_string(),
+                ))?;
+                builder.ins().store(MemFlags::trusted(), carried.word, out, offset);
+            }
+            let zero = builder.ins().iconst(types::I64, 0);
+            builder.ins().return_(&[zero]);
+            Ok(())
+        }
+
+        /// Arm C (Architect evt_5rhk2hg7skec7): the bound residual decode of
+        /// `call_declared_context`, emitted as one call to a per-(owner,
+        /// context, slot) helper. `None` keeps the decode inline; every such
+        /// decline is logged under test support, by the AGG gate that fired.
+        pub(super) fn emit_outlined_residual_decode(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            residual: super::residual::CarriedResidualWord,
+            disposition: &RecursiveResidualDisposition,
+            context: ContinuationContextId,
+        ) -> Result<Option<(Vec<LoweringOperand>, Vec<LoweringOperand>)>, CraneliftBackendError> {
+            let decline = |this: &Self, builder: &FunctionBuilder<'_>, gate: &str| {
+                #[cfg(any(test, feature = "px8-ds-test-support"))]
+                record_residual_decode_helper(format_args!(
+                    "decline gate={gate} function={} owner={:?} context={context:?} slot={:?}",
+                    builder.func.name, this.defining_emission_owner, residual.slot(),
+                ));
+                #[cfg(not(any(test, feature = "px8-ds-test-support")))]
+                let _ = (this, builder, gate);
+            };
+            if self.transfer_helpers.emitting_helper {
+                decline(self, builder, "emitting_helper");
+                return Ok(None);
+            }
+            let Some(caller) = self.transfer_helpers.caller.as_ref() else {
+                decline(self, builder, "caller");
+                return Ok(None);
+            };
+            if builder.func.name != caller.function {
+                decline(self, builder, "name");
+                return Ok(None);
+            }
+            let Some(services) = self.function_local.services_pointer else {
+                decline(self, builder, "services");
+                return Ok(None);
+            };
+            let (Some(owner), Some(unit)) = (self.defining_emission_owner, self.defining_unit) else {
+                decline(self, builder, "owner/unit");
+                return Ok(None);
+            };
+            let worker_count = disposition.worker_captures as usize;
+            let context_count = disposition.context_captures as usize;
+            let words = worker_count + context_count;
+            let bytes = u32::try_from(words.max(1) * 8).map_err(|_| backend_module(
+                LoweringCause::Capacity,
+                "a residual decode helper's capture run exceeds its slot".to_string(),
+            ))?;
+            let pointer = builder.func.dfg.value_type(services);
+            let key: ResidualDecodeHelperKey = (owner, context, residual.slot());
+            let state = &mut self.transfer_helpers;
+            let caller = state.caller.as_mut().expect("checked above");
+            let existing = caller
+                .decode_index
+                .iter()
+                .find(|(candidate, _)| *candidate == key)
+                .map(|(_, index)| *index);
+            #[cfg(any(test, feature = "px8-ds-test-support"))]
+            record_residual_decode_helper(format_args!(
+                "key function={} owner={owner:?} context={context:?} slot={:?} words={words} reuse={} residual={:?}",
+                builder.func.name, residual.slot(), existing.is_some(), residual.word(),
+            ));
+            let callee = match existing {
+                Some(index) => caller.pending[index].callee,
+                None => {
+                    let mut signature =
+                        cranelift_codegen::ir::Signature::new(builder.func.signature.call_conv);
+                    signature.params.push(AbiParam::new(pointer));
+                    signature.params.push(AbiParam::new(pointer));
+                    signature.params.push(AbiParam::new(types::I64));
+                    signature.returns.push(AbiParam::new(types::I64));
+                    let placeholder = state.next_placeholder;
+                    state.next_placeholder += 1;
+                    let name = builder.func.declare_imported_user_function(
+                        cranelift_codegen::ir::UserExternalName {
+                            namespace: TRANSFER_HELPER_PLACEHOLDER_NAMESPACE,
+                            index: placeholder,
+                        },
+                    );
+                    let sig_ref = builder.func.import_signature(signature.clone());
+                    let callee = builder.func.import_function(cranelift_codegen::ir::ExtFuncData {
+                        name: cranelift_codegen::ir::ExternalName::User(name),
+                        signature: sig_ref,
+                        colocated: true,
+                    });
+                    caller.pending.push(PendingTransferHelper {
+                        seat: disposition.parent,
+                        owner,
+                        unit,
+                        signature,
+                        placeholder,
+                        name,
+                        callee,
+                        body: TransferHelperBody::ResidualDecode {
+                            slot: residual.slot(),
+                            disposition: disposition.clone(),
+                        },
+                    });
+                    caller.decode_index.push((key, caller.pending.len() - 1));
+                    callee
+                }
+            };
+            let slot = builder.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                bytes,
+                3,
+            ));
+            let out = builder.ins().stack_addr(pointer, slot, 0);
+            let call = builder.ins().call(callee, &[services, out, residual.word()]);
+            let status = builder.inst_results(call)[0];
+            // The same guard shape the transfer helper's call site uses, so
+            // the finished-Result proof certifies it as a nonzero terminal.
+            let failed_status = builder.ins().icmp_imm(
+                cranelift_codegen::ir::condcodes::IntCC::NotEqual,
+                status,
+                0,
+            );
+            let done = builder.create_block();
+            let failed = builder.create_block();
+            builder.ins().brif(failed_status, failed, &[], done, &[]);
+            builder.switch_to_block(failed);
+            // The helper returns -1 exactly where the inline decode would
+            // have returned -1 from this function, so this function returns
+            // the status it got.
+            builder.ins().return_(&[status]);
+            self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
+            builder.switch_to_block(done);
+            let mut load = |index: usize| -> Result<LoweringOperand, CraneliftBackendError> {
+                let offset = i32::try_from(index * 8).map_err(|_| backend_module(
+                    LoweringCause::Capacity,
+                    "a residual decode helper's capture run exceeds its slot".to_string(),
+                ))?;
+                Ok(LoweringOperand::Carried(CarriedBoundaryWord {
+                    word: builder.ins().stack_load(types::I64, slot, offset),
+                }))
+            };
+            let worker = (0..worker_count).map(&mut load).collect::<Result<Vec<_>, _>>()?;
+            let context_words = (worker_count..words).map(&mut load).collect::<Result<Vec<_>, _>>()?;
+            Ok(Some((worker, context_words)))
         }
 }

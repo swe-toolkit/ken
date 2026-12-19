@@ -178,17 +178,19 @@ fn r16_replacement_inside_capturing_closure_refuses() {
     );
 }
 
-// Durable refusal. A capturing closure over a static formal built in value
-// position, here the inner closure of a curried static argument, refuses by
-// name: only a binder takes the static capture splice, and a closure value
-// cannot carry the static formal's capture run. Retired when a closure value
-// can name its specialization worker and carry the run across a boundary; that
-// extension turns this row into a parity row with exit 25.
+// Durable parity. A capturing closure over a static formal built in value
+// position, here the inner closure of a curried static argument, is built by
+// one emission and called by another: the outer closure's specialized worker
+// returns it, and `run`'s emission applies it. The value names its capturing
+// worker and carries the static formal's run across the boundary, so the
+// receiving emission calls that worker without an override of its own.
+// MEASURED: native status and both streams equal the interpreter's (exit 25).
+// CLAIMED: the closure crosses the unit boundary as the worker's environment,
+// static run included, and the receiver dispatches to that worker. THE GAP:
+// status equality cannot by itself tell which worker ran; the AC-2 mutations
+// (splice reverted, worker forced to None, run order reversed) are what tie
+// the result to the run and the worker identity.
 #[test]
-fn r19_value_position_capture_of_a_static_formal_refuses() {
-    check_row(
-        "r19_value_position_capture.ken",
-        25,
-        Some("ClosureArgument: a closure capturing a static closure argument is not admitted"),
-    );
+fn r19_value_position_capture_matches_interpreter() {
+    check_row("r19_value_position_capture.ken", 25, None);
 }

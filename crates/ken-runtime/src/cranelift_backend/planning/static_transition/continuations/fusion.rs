@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[allow(unused_imports)]
 use super::*;
 use super::super::{planner_capacity_error, planner_error, StaticTransitionPlan, StaticOriginId};
+use super::super::owner_roles::DefiningUnit;
 use crate::RuntimeExpr;
 
 /// **`D3` — one exact call edge a fusion composes, with the coordinates the
@@ -770,6 +771,16 @@ impl FusionRegionClaim {
 
     pub(in crate::cranelift_backend) fn consumer_owner(&self) -> PredeclaredFunctionId {
         self.consumer_owner
+    }
+
+    /// Step 7b: the region's producer as the defining unit of its body.
+    pub(in crate::cranelift_backend) fn producer_defining_unit(&self) -> DefiningUnit {
+        DefiningUnit::stamp(self.producer_owner)
+    }
+
+    /// Step 7b: the region's consumer as a defining unit.
+    pub(in crate::cranelift_backend) fn consumer_defining_unit(&self) -> DefiningUnit {
+        DefiningUnit::stamp(self.consumer_owner)
     }
 
     pub(in crate::cranelift_backend) fn redirect(&self) -> EmittableCallEdge {
@@ -2653,7 +2664,14 @@ impl<'src> super::StaticTransitionPlan<'src> {
             // run is a new ABI disposition: it refuses before fusion-ABI
             // installation rather than being folded into the ordinary
             // parameter run or the continuation-capture suffix.
-            let producer_captures = producer.header.captures;
+            // Wall 3b: the producer body as its causal owner instantiates it.
+            // A Predeclared owner has no closure-argument root, so this is
+            // the producer's own header.
+            let producer_header = self.effective_abi_header(
+                ContinuationEmissionOwner::Predeclared(producer.function),
+                producer.function,
+            )?;
+            let producer_captures = producer_header.captures;
             #[cfg(test)]
             let producer_captures = if FUSION_PRODUCER_CAPTURE_MUTATION.with(Cell::get)
                 == FusionProducerCaptureMutation::ForceNonEmptyAfterSelection
@@ -2673,7 +2691,7 @@ impl<'src> super::StaticTransitionPlan<'src> {
             }
             projections.push(abi::PlannedStaticContinuationFusionAbi {
                 id,
-                producer_parameters: producer.header.parameters,
+                producer_parameters: producer_header.parameters,
                 continuation_inputs: &key.continuation_inputs,
             });
         }

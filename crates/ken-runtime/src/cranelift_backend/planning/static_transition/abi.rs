@@ -510,6 +510,35 @@ pub(super) struct AbiDescriptorShape {
     pub(super) slots: Vec<AbiSlot>,
 }
 
+/// A descriptor's own header: the ABI of the function's definition.
+///
+/// Architect evt_316mna6t0xazs, Wall 3b. A body emitted under a
+/// closure-argument root takes its ABI from
+/// [`StaticTransitionPlan::effective_abi_header`], not from this. The newtype
+/// has no `Deref`, so every read is a visible `raw()` call that the census
+/// classifies as either migrated or raw by design.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(transparent)]
+pub(in crate::cranelift_backend) struct RawAbiHeader(AbiFrameHeader);
+
+impl RawAbiHeader {
+    pub(super) fn new(header: AbiFrameHeader) -> Self {
+        Self(header)
+    }
+
+    /// The definition's header. Each caller states why the raw header is
+    /// the right one at its site.
+    pub(in crate::cranelift_backend) fn raw(&self) -> AbiFrameHeader {
+        self.0
+    }
+
+    /// Test fixtures that corrupt a descriptor on purpose.
+    #[cfg(test)]
+    pub(super) fn raw_mut(&mut self) -> &mut AbiFrameHeader {
+        &mut self.0
+    }
+}
+
 /// One function unit's complete representation contract.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(C)]
@@ -524,7 +553,7 @@ pub(super) struct AbiDescriptor {
     /// something before itself.
     pub(super) body_occurrence: StaticOriginId,
     pub(super) definition: AbiUnitDefinition,
-    pub(super) header: AbiFrameHeader,
+    pub(super) raw_header: RawAbiHeader,
     /// This descriptor's dense run in `AbiPlane::slots`, laid out in kind order:
     /// parameters, captures, result, control, trap, store.
     pub(super) slots: DenseRange,
@@ -748,7 +777,8 @@ impl AbiPlane {
         Ok(AbiDescriptorShape {
             definition_is_closure_body,
             provenance,
-            header: descriptor.header,
+            // Raw by design: a test-only shape projection of the descriptor, not emitted under any owner.
+            header: descriptor.raw_header.raw(),
             slots: slots.to_vec(),
         })
     }
@@ -1027,10 +1057,11 @@ pub(super) fn install_closure_argument_abi(
                 {
                     return Err(planner_error("closure argument source ABI names the wrong declaration"));
                 }
-                let parameters = base.header.parameters.checked_sub(u32::try_from(record.arguments.len())
+                // Raw by design: a closure-argument descriptor built from its base declaration, not emitted under any owner.
+                let parameters = base.raw_header.raw().parameters.checked_sub(u32::try_from(record.arguments.len())
                     .map_err(|_| planner_capacity_error("closure argument count exhausted"))?)
                     .ok_or_else(|| planner_error("closure argument count exceeds declaration arity"))?;
-                let own_captures = base.header.captures;
+                let own_captures = base.raw_header.raw().captures;
                 let (_, captures) = closure_argument_capture_runs(record, own_captures)?;
                 slots.extend((0..parameters).map(|ordinal| slot(AbiSlotKind::Parameter, AbiCarrier::ValueWord, ordinal)));
                 slots.extend(slot_slice(&abi.slots, base.slots)?.iter().copied().filter(|slot| slot.kind == AbiSlotKind::Capture));
@@ -1048,7 +1079,7 @@ pub(super) fn install_closure_argument_abi(
                     return Err(planner_error("capturing closure worker source ABI names the wrong closure"));
                 }
                 let static_slots = record.arguments.iter().map(|argument| argument.position).collect::<Vec<_>>();
-                let parameters = base.header.parameters;
+                let parameters = base.raw_header.raw().parameters;
                 let base_slots = slot_slice(&abi.slots, base.slots)?;
                 slots.extend(base_slots.iter().copied().filter(|slot| slot.kind == AbiSlotKind::Parameter));
                 let mut ordinal = 0u32;
@@ -1060,7 +1091,7 @@ pub(super) fn install_closure_argument_abi(
                     ordinal += 1;
                 }
                 if ordinal as usize != retained
-                    || base.header.captures.checked_sub(u32::try_from(static_slots.len())
+                    || base.raw_header.raw().captures.checked_sub(u32::try_from(static_slots.len())
                         .map_err(|_| planner_capacity_error("closure argument count exhausted"))?) != Some(ordinal)
                 {
                     return Err(planner_error("capturing closure worker retained captures disagree with its source ABI"));
@@ -1078,7 +1109,7 @@ pub(super) fn install_closure_argument_abi(
             planned_node: base.planned_node,
             body_occurrence: base.body_occurrence,
             definition: AbiUnitDefinition::ClosureArgumentSpecialization { specialization: record.id },
-            header: frame_header(&slots, parameters, captures)?,
+            raw_header: RawAbiHeader::new(frame_header(&slots, parameters, captures)?),
             slots: DenseRange {
                 start: u32::try_from(start).map_err(|_| planner_capacity_error("closure argument ABI slot index exhausted"))?,
                 len: u32::try_from(slots.len()).map_err(|_| planner_capacity_error("closure argument ABI slot range exhausted"))?,
@@ -1112,7 +1143,7 @@ fn append_descriptor(
         planned_node,
         body_occurrence,
         definition,
-        header,
+        raw_header: RawAbiHeader::new(header),
         slots,
     });
     Ok(())
@@ -2914,18 +2945,19 @@ impl AbiPlane {
             }
 
             let (parameters, captures) = declared_arity(plane, sources, definitions[ordinal])?;
-            if descriptor.header.parameters != parameters {
+            // Raw by design: descriptor validation against its re-derivation, not emitted under any owner.
+            if descriptor.raw_header.raw().parameters != parameters {
                 return Err(planner_error(
                     "abi descriptor parameter count is not its origin's declared arity",
                 ));
             }
             // `D5` — missing capture slots, and extra capture slots, each named.
-            if descriptor.header.captures < captures {
+            if descriptor.raw_header.raw().captures < captures {
                 return Err(planner_error(
                     "abi descriptor is missing a declared capture slot",
                 ));
             }
-            if descriptor.header.captures > captures {
+            if descriptor.raw_header.raw().captures > captures {
                 return Err(planner_error(
                     "abi descriptor declares a capture slot its origin does not have",
                 ));
@@ -2957,7 +2989,7 @@ impl AbiPlane {
 
             // The header is derived from the slots, so it must agree with them.
             let derived = frame_header(slots, parameters, captures)?;
-            if descriptor.header != derived {
+            if descriptor.raw_header.raw() != derived {
                 return Err(planner_error(
                     "abi frame header is not derived from its own slot run",
                 ));
@@ -2988,8 +3020,8 @@ impl AbiPlane {
                 || descriptor.planned_node != worker.planned_node
                 || descriptor.body_occurrence != worker.body_occurrence
                 || descriptor.definition != expected_definition
-                || descriptor.header.parameters != worker.parameters
-                || descriptor.header.captures != worker.captures
+                || descriptor.raw_header.raw().parameters != worker.parameters
+                || descriptor.raw_header.raw().captures != worker.captures
             {
                 return Err(planner_error(
                     "retained checked-IH worker descriptor disagrees with its compiler-owned obligation",
@@ -3002,7 +3034,7 @@ impl AbiPlane {
                 worker.captures,
                 expected_definition,
             )?;
-            if descriptor.header
+            if descriptor.raw_header.raw()
                 != frame_header(slots, worker.parameters, worker.captures)?
             {
                 return Err(planner_error(
@@ -3121,13 +3153,14 @@ impl AbiPlane {
 
             // ⭐ The independent axis: the caller-side capture count against the
             // callee's declared capture slots.
-            if descriptor.header.captures != signature.captures {
+            // Raw by design: boundary-layout validation of the callee descriptor, not emitted under any owner.
+            if descriptor.raw_header.raw().captures != signature.captures {
                 return Err(planner_error(
                     "boundary signature and callee descriptor disagree on the transferred capture \
                      count",
                 ));
             }
-            if descriptor.header.parameters != signature.parameters {
+            if descriptor.raw_header.raw().parameters != signature.parameters {
                 return Err(planner_error(
                     "boundary signature and callee descriptor disagree on the transferred \
                      parameter count",

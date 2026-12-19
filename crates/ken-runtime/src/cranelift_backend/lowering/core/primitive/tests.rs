@@ -49,7 +49,14 @@ fn malformed_primitive_arity_is_a_planner_invariant_at_each_guard() {
                         partiality: RuntimePartiality::Total,
                     },
                     &[],
-                    StaticOriginId::for_test(0),
+                    // CAPACITY B: an explicit test stamp; the arity guard
+                    // refuses before the occurrence is read.
+                    SourceParent {
+                        static_origin: StaticOriginId::for_test(0),
+                        body_owner: SourceBodyOwner::for_test(
+                            crate::cranelift_backend::planning::PredeclaredFunctionId::for_test(0),
+                        ),
+                    },
                     &[],
                 )
                 .map(|_| ()),
@@ -64,7 +71,14 @@ fn malformed_primitive_arity_is_a_planner_invariant_at_each_guard() {
                         partiality: RuntimePartiality::Total,
                     },
                     &[],
-                    StaticOriginId::for_test(0),
+                    // CAPACITY B: an explicit test stamp; the arity guard
+                    // refuses before the occurrence is read.
+                    SourceParent {
+                        static_origin: StaticOriginId::for_test(0),
+                        body_owner: SourceBodyOwner::for_test(
+                            crate::cranelift_backend::planning::PredeclaredFunctionId::for_test(0),
+                        ),
+                    },
                     &[],
                 )
                 .map(|_| ()),

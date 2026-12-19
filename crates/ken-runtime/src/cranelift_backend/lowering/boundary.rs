@@ -1409,7 +1409,7 @@ mod tests {
     // `RT-BACKEND-SPLIT-CLOSURE` (item 18) -- needed by the relocated
     // `refusal_pins_rehomed_computational_match_without_selector_exclusion`
     // below; not otherwise ambient in this module.
-    use crate::cranelift_backend::lowering::core::tests::inert_test_static_origin;
+    use crate::cranelift_backend::lowering::core::tests::{inert_test_body_owner, inert_test_static_origin};
     use crate::UnsupportedLowering;
 
     // Retired under `TEST-SOURCE-TEXT-ORACLE-RETIRE` AC-0 item 2:
@@ -1440,9 +1440,11 @@ mod tests {
     fn c1_closure(origin: StaticOriginId) -> Lowered {
         Lowered::Closure {
             captures: Vec::new(),
+            words: Vec::new(),
             params: Vec::new(),
             body: origin,
             boundary_environment: None,
+            worker: None,
         }
     }
 
@@ -2749,6 +2751,7 @@ mod tests {
                     },
                     outer_env: Vec::new(),
                     static_origin: inert_test_static_origin(),
+                    body_owner: inert_test_body_owner(),
                     provenance: RecursorFrameProvenance(44),
                     role: RecursorLayerRole::SelectsOccurrence { origin },
                     checked_frame_id: None,

@@ -208,9 +208,10 @@ impl<'a> Lowering<'a> {
             builder: &mut FunctionBuilder<'_>,
             worker: &StaticWorkerBinding,
             args: &[RuntimeExpr],
-            static_origin: StaticOriginId,
+            parent: SourceParent,
             env: &[LoweringEnvironmentBinding],
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let static_origin = parent.static_origin;
             // Explicit arguments in source order: argument `i` is child `1 + i` of
             // the `Call` occurrence, the callee being child `0`.
             //
@@ -234,7 +235,7 @@ impl<'a> Lowering<'a> {
                 .iter()
                 .enumerate()
                 .map(|(position, argument)| {
-                    let argument = self.child_occurrence(static_origin, 1 + position, argument)?;
+                    let argument = self.child_occurrence(parent, 1 + position, argument)?;
                     visited.push(argument.static_origin);
                     self.lower_expr(builder, argument, env)
                 })
@@ -862,7 +863,8 @@ impl<'a> Lowering<'a> {
                 | Some(RecursiveUnitBodySelection::ResidualExact { body, .. }) => body,
                 _ => return Ok(None),
             };
-            let Some(context) = self.static_transition_plan.carried_invocation_context(
+            let Some(context) = self.static_transition_plan.carried_invocation_context_in(
+                self.defining_emission_owner,
                 coordinates.continuation_origin,
                 coordinates.recursive_position,
                 body,
@@ -1182,7 +1184,8 @@ impl<'a> Lowering<'a> {
                 coordinates
             });
             let context = match coordinates {
-                Some(coordinates) => self.static_transition_plan.carried_invocation_context(
+                Some(coordinates) => self.static_transition_plan.carried_invocation_context_in(
+                    self.defining_emission_owner,
                     coordinates.continuation_origin,
                     coordinates.recursive_position,
                     body_origin,
@@ -1396,8 +1399,19 @@ impl<'a> Lowering<'a> {
                         "RecursiveResidual",
                         "a bound generated context needs its carried recursive-position residual",
                     ))?;
-                    let (_forwarded, worker, context) =
-                        self.decode_recursive_residual(builder, base, &disposition)?;
+                    // Arm C (Architect evt_5rhk2hg7skec7): one call to the
+                    // per-(owner, context, slot) decode helper; inline only
+                    // where an AGG gate declines.
+                    let (worker, context) = match self.emit_outlined_residual_decode(
+                        builder, base, &disposition, context,
+                    )? {
+                        Some(decoded) => decoded,
+                        None => {
+                            let (_forwarded, worker, context) =
+                                self.decode_recursive_residual(builder, base, &disposition)?;
+                            (worker, context)
+                        }
+                    };
                     // Both complete runs have independent cardinalities. A wrapped
                     // value reads every Capture from the word, never from a frame.
                     if worker.len() != disposition.worker_captures as usize
@@ -1537,7 +1551,7 @@ impl<'a> Lowering<'a> {
                 if capture.ordinal as usize != index {
                     return Err(refuse("a bracket K capture is out of declared order"));
                 }
-                let slot = self.resolve_direct_emission_claim(
+                let destination = self.resolve_direct_emission_claim(
                     &capture.requested_source_slot(),
                     ContinuationAvailabilityViews {
                         direct_emission: Some(claim), context_capture: None,
@@ -1545,19 +1559,19 @@ impl<'a> Lowering<'a> {
                     owner,
                     seat,
                 )?;
-                let lexical = matches!(claim, ContinuationEnvironmentClaim::CurrentLexical { .. });
-                if slots.insert((lexical, slot), capture.coordinate)
+                #[cfg(feature = "px8-ds-test-support")]
+                self.record_direct_emission_census("bracket", claim, destination);
+                if slots.insert(destination, capture.coordinate)
                     .is_some_and(|seen| seen != capture.coordinate)
                 {
                     return Err(refuse("two bracket K coordinates claim one slot in the same environment"));
                 }
-                let operand = if lexical {
-                    env.get(slot as usize)
+                let operand = match destination {
+                    CheckedIhTransportInputDestination::LexicalEnvironment(slot) => env.get(slot as usize)
                         .ok_or_else(|| refuse("a bracket K capture lies outside S's lexical environment"))?
-                        .value_at("a bracket settlement K capture")?
-                } else {
-                    self.function_local.defining_abi_operands.get(slot as usize)
-                        .ok_or_else(|| refuse("a bracket K capture lies outside S's entry frame"))?
+                        .value_at("a bracket settlement K capture")?,
+                    CheckedIhTransportInputDestination::EntryFrame(slot) => self.function_local.defining_abi_operands.get(slot as usize)
+                        .ok_or_else(|| refuse("a bracket K capture lies outside S's entry frame"))?,
                 };
                 inputs.push(operand.clone());
             }
@@ -1722,8 +1736,10 @@ impl<'a> Lowering<'a> {
                     LoweringEnvironmentBinding::StaticWorker(worker)
                         if worker.closure_origin == planned.closure_origin
                             && worker.body_origin == planned.body_origin => worker.captures,
+                    // A closure naming a capturing worker carries that
+                    // worker's ABI, not the body's source captures.
                     LoweringEnvironmentBinding::Value(LoweringOperand::Specialized(Lowered::Closure {
-                        body, captures, boundary_environment: None, ..
+                        body, captures, boundary_environment: None, worker: None, ..
                     })) if body == planned.body_origin => captures,
                     _ => return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
                         "the lowered closure binding does not match the planner-resolved closure origin")),
@@ -1904,7 +1920,7 @@ impl<'a> Lowering<'a> {
             // The declared call record against the plan's immutable descriptor:
             // header, the whole slot run (carrier, ownership, storage owner,
             // width/alignment, kind and ordinal), and the offsets.
-            if unit.header() != declared.header {
+            if self.static_transition_plan.unit_abi_header(unit)? != declared.header {
                 return Err(backend(BackendFailure::PlannerInvariant(
                     "declaration call record header disagrees with its validated descriptor"
                         .to_string(),
@@ -2152,6 +2168,36 @@ impl<'a> Lowering<'a> {
             let environment = self
                 .static_transition_plan
                 .boundary_closure_environment_by_record(environment_record)?;
+            Self::check_boundary_closure_inputs(&environment, body, inputs)?;
+            let target = self
+                .function_local
+                .worker_calls
+                .get(&body)
+                .cloned()
+                .ok_or_else(|| {
+                    unsupported(LoweringCause::PlannerInvariant,
+                        "BoundaryClosureEnvironment",
+                        "the statically selected boundary closure body has no declared target in this function",
+                    )
+                })?;
+            self.call_declared_unit_target(
+                builder,
+                target,
+                inputs,
+                None,
+                #[cfg(test)]
+                None,
+            )
+            .map(|(operand, _)| operand)
+        }
+
+        /// The descriptor's body and parameter-plus-capture arity against the
+        /// inputs a call on a reconstructed boundary closure assembled.
+        fn check_boundary_closure_inputs(
+            environment: &BoundaryClosureEnvironment,
+            body: StaticOriginId,
+            inputs: &[LoweringOperand],
+        ) -> Result<(), CraneliftBackendError> {
             if environment.body_origin() != body {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
                     "BoundaryClosureEnvironment",
@@ -2177,17 +2223,53 @@ impl<'a> Lowering<'a> {
                     ),
                 ));
             }
+            Ok(())
+        }
+
+        /// Call a closure value that names its capturing-closure worker
+        /// (Architect evt_4nbwj150b7532, 3d). The target is this function's
+        /// `capturing_worker_calls[worker]` and nothing else: a miss is a
+        /// planner invariant and never falls back to the body-keyed tables,
+        /// which in an emission without an override for this body name the
+        /// raw worker. A closure reconstructed from a boundary environment is
+        /// checked against that descriptor first.
+        fn call_capturing_worker_closure(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            boundary_environment: Option<AggregateOccurrenceId>,
+            worker: ClosureArgumentSpecializationId,
+            body: StaticOriginId,
+            inputs: &[LoweringOperand],
+        ) -> Result<LoweringOperand, CraneliftBackendError> {
+            if let Some(record) = boundary_environment {
+                let environment = self
+                    .static_transition_plan
+                    .boundary_closure_environment_by_record(record)?;
+                Self::check_boundary_closure_inputs(&environment, body, inputs)?;
+                if environment.worker() != Some(worker) {
+                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                        "BoundaryClosureEnvironment",
+                        "a reconstructed boundary closure disagrees with its compile-time worker identity",
+                    ));
+                }
+            }
             let target = self
                 .function_local
-                .worker_calls
-                .get(&body)
+                .capturing_worker_calls
+                .get(&worker)
                 .cloned()
                 .ok_or_else(|| {
                     unsupported(LoweringCause::PlannerInvariant,
-                        "BoundaryClosureEnvironment",
-                        "the statically selected boundary closure body has no declared target in this function",
+                        "ClosureArgument",
+                        "a closure value names a capturing closure worker with no declared target in this function",
                     )
                 })?;
+            if target.origin != body {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "ClosureArgument",
+                    "a closure value's capturing closure worker executes another body",
+                ));
+            }
             self.call_declared_unit_target(
                 builder,
                 target,
@@ -2208,9 +2290,19 @@ impl<'a> Lowering<'a> {
             &mut self,
             builder: &mut FunctionBuilder<'_>,
             boundary_environment: Option<AggregateOccurrenceId>,
+            worker: Option<ClosureArgumentSpecializationId>,
             body: StaticOriginId,
             inputs: &[LoweringOperand],
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            if let Some(worker) = worker {
+                return self.call_capturing_worker_closure(
+                    builder,
+                    boundary_environment,
+                    worker,
+                    body,
+                    inputs,
+                );
+            }
             match boundary_environment {
                 Some(environment) => {
                     self.call_boundary_closure_environment(builder, environment, body, inputs)
@@ -2223,6 +2315,22 @@ impl<'a> Lowering<'a> {
                     None,
                 ),
             }
+        }
+
+        /// An invoker that lowers the body in place, or through a
+        /// recursive-position unit, has no route for a capturing-closure
+        /// worker: the value's captures are the worker's ABI, not the body's.
+        /// It refuses rather than reaching the body.
+        pub(super) fn refuse_unrouted_closure_worker(
+            worker: Option<ClosureArgumentSpecializationId>,
+        ) -> Result<(), CraneliftBackendError> {
+            if worker.is_some() {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "ClosureArgument",
+                    "a closure naming a capturing closure worker reached an invoker with no worker route",
+                ));
+            }
+            Ok(())
         }
 
         /// An invoker that lowers the body in place, or through a
@@ -2245,9 +2353,20 @@ impl<'a> Lowering<'a> {
             source: StaticOriginId,
             operation: impl FnOnce(&mut Self) -> Result<T, CraneliftBackendError>,
         ) -> Result<T, CraneliftBackendError> {
-            let prior = self.function_local.grafted_spine_call_source.replace(source);
+            self.with_grafted_spine_call_attribution(source, GraftedSpineEntryKind::Dispatch, operation)
+        }
+
+        pub(super) fn with_grafted_spine_call_attribution<T>(
+            &mut self,
+            source: StaticOriginId,
+            kind: GraftedSpineEntryKind,
+            operation: impl FnOnce(&mut Self) -> Result<T, CraneliftBackendError>,
+        ) -> Result<T, CraneliftBackendError> {
+            let prior_source = self.function_local.grafted_spine_call_source.replace(source);
+            let prior_kind = std::mem::replace(&mut self.function_local.grafted_spine_call_kind, kind);
             let result = operation(self);
-            self.function_local.grafted_spine_call_source = prior;
+            self.function_local.grafted_spine_call_source = prior_source;
+            self.function_local.grafted_spine_call_kind = prior_kind;
             result
         }
 
@@ -2604,9 +2723,16 @@ impl<'a> Lowering<'a> {
             // Compile-time result identity, resolved before the call. The callee
             // returns only its positional environment word; no code tag crosses
             // in the frame and no runtime lookup selects the body.
+            // Keyed by the callee's own emission owner: a closure-argument
+            // capturing worker returns the environment its own emission
+            // built, with its static runs and its worker.
+            let boundary_callee = match target.frame_owner {
+                Some(PendingVisFrameOwner::Unit(callee)) => Some(callee),
+                _ => None,
+            };
             let boundary_closure = self
                 .static_transition_plan
-                .predeclared_boundary_closure_environment(target.origin)?;
+                .callee_boundary_closure_environment(boundary_callee, target.origin)?;
             let pending_region = self.pending_vis_record_protocol.as_ref()
                 .zip(target.frame_owner)
                 .map(|(protocol, frame)|
@@ -2856,6 +2982,7 @@ impl<'a> Lowering<'a> {
                 PendingGraftedSpineCall::new(
                     call,
                     self.function_local.grafted_spine_call_source,
+                    self.function_local.grafted_spine_call_kind,
                 ),
             );
             let [unit_status] = builder.inst_results(call) else {
@@ -3100,12 +3227,38 @@ impl<'a> Lowering<'a> {
                             .map(LoweringOperand::Carried)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                // The words are the descriptor's: a run word keeps its
+                // coordinate, at the occurrence of the capture it replaces.
+                let words = environment
+                    .capture_words()
+                    .iter()
+                    .map(|word| match word {
+                        crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => {
+                            Ok(SplicedCaptureWord::Literal { origin: *origin })
+                        }
+                        crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun {
+                            argument, word, slot, ..
+                        } => Ok(SplicedCaptureWord::Run {
+                            argument: *argument,
+                            word: *word,
+                            slot: *slot,
+                            origin: self.static_transition_plan.child_static_origin(
+                                environment.seat(),
+                                1 + *slot as usize,
+                            )?,
+                        }),
+                    })
+                    .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
                 return Ok((
                     LoweringOperand::Specialized(Lowered::Closure {
                         captures,
+                        words,
                         params: environment.params().to_vec(),
                         body: environment.body_origin(),
                         boundary_environment: Some(environment.record()),
+                        // The code identity rides on the descriptor, so the
+                        // receiving emission needs no override entry for it.
+                        worker: environment.worker(),
                     }),
                     call,
                 ));

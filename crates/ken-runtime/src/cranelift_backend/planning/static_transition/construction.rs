@@ -2601,7 +2601,8 @@ mod tests {
             .map(|unit| {
                 (
                     unit.definition(),
-                    (unit.header().parameters, unit.header().captures),
+                    // Raw by design: a test projection of declared descriptors, not emitted under any owner.
+                    (unit.raw_header().raw().parameters, unit.raw_header().raw().captures),
                 )
             })
             .collect()
@@ -2821,7 +2822,8 @@ mod tests {
                     plan.declaration_call_target_class(edge.call_site_origin())
                         .expect("a planned declaration call records its target class"),
                     unit.definition(),
-                    (unit.header().parameters, unit.header().captures),
+                    // Raw by design: a test projection of declared descriptors, not emitted under any owner.
+                    (unit.raw_header().raw().parameters, unit.raw_header().raw().captures),
                 )
             })
             .collect::<Vec<_>>();

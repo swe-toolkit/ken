@@ -13,7 +13,7 @@ use super::surface::{backend, unsupported, BackendFailure, CraneliftBackendError
 use crate::{RuntimeDeclaration, RuntimeDeclarationKind, RuntimeExpr, RuntimeProgram};
 
 mod static_transition;
-pub(in crate::cranelift_backend) use static_transition::{peel_checked_bracket_operation, ClosureArgumentOwnerFamily, ClosureArgumentScope, PlannedClosureArgumentSpecialization};
+pub(in crate::cranelift_backend) use static_transition::{peel_checked_bracket_operation, ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, PlannedClosureArgumentSpecialization};
 
 #[cfg(feature = "px8-ds-test-support")]
 pub use static_transition::{
@@ -55,6 +55,7 @@ pub use static_transition::{
     with_closure_argument_owner_refusal_families,
     with_boundary_environment_owner_refusal_observations, BoundaryEnvironmentOwnerRefusalObservation,
     with_suppressed_closure_argument_continuation_reissue,
+    with_template_only_capturing_worker_consumers_ignored,
     with_aggregate_ownership_meet_root_companion,
     with_aggregate_ownership_meet_refusal_observations, AggregateOwnershipMeetRefusalObservation,
     with_static_formal_run_observations, StaticFormalRunObservation,
@@ -264,7 +265,8 @@ pub(super) use static_transition::{
 pub(super) use static_transition::{
     AbiCaptureProvenance, AbiCarrier, AbiFrameHeader, AbiOwnership, AbiProcessParameter,
     AbiRootIngress, AbiSlot, AbiSlotKind, AbiStorageOwner, AbiUnitDefinition,
-    expected_capture_slot, EmittableCallKind, PredeclaredFunctionId,
+    expected_capture_slot, EmittableCallKind, PredeclaredFunctionId, DefiningUnit, EffectiveInstance,
+    PhysicalOwner, SourceBodyOwner,
 };
 
 pub(super) fn native_join_plan_for_program(
