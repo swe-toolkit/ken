@@ -45,10 +45,10 @@ base, stop and report the mismatch; do not build around it.
 
 ## Deliverable
 
-The package and its laws, proved in Ken, with no `Axiom`. `trusted_base()`
-is unchanged as an identity set, and there is no primitive, kernel,
-surface or host change. Add one test file under
-`crates/ken-elaborator/tests/` with its `scripts/ci-read-sets.tsv` rows.
+The package and its laws, proved in Ken, with no `Axiom`. `trusted_base()` is
+unchanged as an identity set, and there is no primitive, kernel, surface or host
+change. Add one test file under `crates/ken-elaborator/tests/` with its
+`scripts/ci-read-sets.d/<test-stem>.tsv` rows.
 
 ## Acceptance
 

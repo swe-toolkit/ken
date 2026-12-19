@@ -36,7 +36,7 @@ loads or returns its ordinary diagnostic, and never aborts.
 - **AC-2.** Restoring each recursion reddens its row. Name each row and
   assertion.
 - **AC-3.** Every repository read a new test performs has its
-  `scripts/ci-read-sets.tsv` row. CI is green.
+  `scripts/ci-read-sets.d/<test-stem>.tsv` row. CI is green.
 
 ## Stops
 

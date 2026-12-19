@@ -24,22 +24,23 @@ A native program that passes a carried (argv-derived) `Int` offset to
 
 - **The refusal.** `NativePrimitive::IntToUint64Raw` routes
   `OperandRoute::SpecializedOnly` (`lowering/core/primitive.rs:133`, table
-  `:202`). That route goes to `specialized_operands_at(&lowered_args, "a
-  primitive-call operand")` (`:455`, defined `lowering/mod.rs:5809`), whose
-  `specialized_ref_at` refuses a carried boundary word with the
-  BoundaryCarrier text. CAPACITY B's QA hit it with a carried-Int fixture
-  and moved the fixture to a frame-local Int (`evt_5nx1c4bp897v3`).
+  `:202`). That route goes to
+  `specialized_operands_at(&lowered_args, "a primitive-call operand")` (`:455`,
+  defined `lowering/mod.rs:5809`), whose `specialized_ref_at` refuses a carried
+  boundary word with the BoundaryCarrier text. CAPACITY B's QA hit it with a
+  carried-Int fixture and moved the fixture to a frame-local Int
+  (`evt_5nx1c4bp897v3`).
 - **Why SpecializedOnly.** The row
   `int_to_uint64_raw_preserves_the_exact_big_native_int`
-  (`lowering/core/primitive/tests.rs`) shows the operand can be a big Int,
-  which a scalar word cannot carry. Routing it `Scalar(ScalarOperand::Int)`
-  like the 16- and 32-bit siblings CAPACITY B added would lose that case.
+  (`lowering/core/primitive/tests.rs`) shows the operand can be a big Int, which
+  a scalar word cannot carry. Routing it `Scalar(ScalarOperand::Int)` like the
+  16- and 32-bit siblings CAPACITY B added would lose that case.
 - **The contract.** `spec/10-kernel/18a-primitive-registry.md:613-614`:
   `int_to_*_raw` is the unchecked raw floor under the derived, range-checked
-  `intToIntN`; the interpreter arm (`ken-interp/src/eval.rs:2596`) returns
-  its argument unchanged.
-- **Today's failure is closed.** A carried offset to `readAt` is a build
-  error, not a miscompile (Architect, same post).
+  `intToIntN`; the interpreter arm (`ken-interp/src/eval.rs:2596`) returns its
+  argument unchanged.
+- **Today's failure is closed.** A carried offset to `readAt` is a build error,
+  not a miscompile (Architect, same post).
 
 ## Deliverable
 
@@ -51,13 +52,13 @@ case still takes the exact path.
 
 ## Acceptance
 
-- **AC-1.** A fixture under `crates/ken-cli/tests/fixtures/` reads a file
-  at an offset parsed from argv through `readAt`, and its native output is
-  byte-equal to the interpreter's. The existing big-Int row stays green.
-- **AC-2.** Restoring `SpecializedOnly` for `IntToUint64Raw` reddens the
-  AC-1 row with the BoundaryCarrier text, quoted.
-- **AC-3.** New test files have their `scripts/ci-read-sets.tsv` rows, and
-  CI is green.
+- **AC-1.** A fixture under `crates/ken-cli/tests/fixtures/` reads a file at an
+  offset parsed from argv through `readAt`, and its native output is byte-equal
+  to the interpreter's. The existing big-Int row stays green.
+- **AC-2.** Restoring `SpecializedOnly` for `IntToUint64Raw` reddens the AC-1
+  row with the BoundaryCarrier text, quoted.
+- **AC-3.** New test files have their `scripts/ci-read-sets.d/<test-stem>.tsv`
+  rows, and CI is green.
 
 ## Stop conditions
 

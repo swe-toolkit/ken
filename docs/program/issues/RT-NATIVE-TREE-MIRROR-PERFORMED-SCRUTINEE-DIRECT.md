@@ -50,7 +50,7 @@ rules the refusal lawful and names the repair that does.
   refuse unless AC-0 rules them in scope.
 - **AC-2.** Reverting the repair returns the repro row to
   `performed_call_scrutinee_not_direct`; restoring turns it green.
-- **AC-3.** Every new test file has its `scripts/ci-read-sets.tsv` row;
+- **AC-3.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row;
   the named suites pass; CI is green.
 
 ## Stop conditions

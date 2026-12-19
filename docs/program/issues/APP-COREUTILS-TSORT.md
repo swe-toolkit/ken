@@ -98,7 +98,7 @@ test.
   - exit 0 when the input contains a loop;
   - enqueue a successor before its last predecessor is printed. This must
     go red as the internal-error exit, not as a wrong order.
-- **AC-4.** Every new test file has its `scripts/ci-read-sets.tsv` row.
+- **AC-4.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row.
   CI is green.
 
 ## Stop conditions

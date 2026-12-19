@@ -71,7 +71,7 @@ through `expand_step` from `Data.Text.Expand` (spec §80).
 - **AC-3.** Mutations, each red on a named row and green on restore:
   - reset the carried `ExpandState` to `expand_start` at each chunk;
   - ignore `-i`.
-  Every new test file has its `scripts/ci-read-sets.tsv` row. CI is
+  Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row. CI is
   green on the exact candidate.
 
 ## Stop conditions

@@ -79,26 +79,25 @@ named residual in the handoff, framed separately; it is not a stack defect.
   drop on the default thread; one row per chain kind at length 65536; one row
   for the error-path drop. Each row is red at `bb0ba8fc9` with a named stack
   overflow. Temporal prefix chains and nested modules have rows. The nested
-  match-guard row runs at 16384 (baseline aborts at parse 176, drop 10889);
-  one debug run at 65536 is recorded in the handoff with its result and wall
-  time. One moved form (`old` or lambda) at **65537** parses with no depth
-  error on the same thread; a shared counter would redden it. The 24-level
-  nested refinement completes, and the 14, 16 and 18-level timings are
-  reported before and after. The handoff includes `env -u RUST_MIN_STACK
-  scripts/ken-cargo test -p ken-elaborator --no-run`, green: one compile-only
-  check, approved by the language leader.
+  match-guard row runs at 16384 (baseline aborts at parse 176, drop 10889); one
+  debug run at 65536 is recorded in the handoff with its result and wall time.
+  One moved form (`old` or lambda) at **65537** parses with no depth error on
+  the same thread; a shared counter would redden it. The 24-level nested
+  refinement completes, and the 14, 16 and 18-level timings are reported before
+  and after. The handoff includes
+  `env -u RUST_MIN_STACK scripts/ken-cargo test -p ken-elaborator --no-run`,
+  green: one compile-only check, approved by the language leader.
 - **AC-2.** Restoring per-level recursion for each form, and recursive drop,
   reddens its AC-1 row. Name each row and assertion. The six moved
-  `lang_elab_native_stack_depth.rs` rows keep their C0023 claim on a form
-  that still recurses, or each gets a stated disposition. The handoff
-  carries a before/after table of the million-deep rows in that file at
-  the build head: path, outcome, wall time. A `check`, `run` or
-  `native-build` row still at C0023 stays (that is
-  `LANG-RESOLVE-ELAB-NESTING-DEPTH`). A row that moves from overflow to a
-  parse gets a source that still exercises its path, or a disposition the
-  Steward signs at handoff; no row becomes a multi-minute run.
-- **AC-3.** Every new test has its `scripts/ci-read-sets.tsv` row. CI is
-  green.
+  `lang_elab_native_stack_depth.rs` rows keep their C0023 claim on a form that
+  still recurses, or each gets a stated disposition. The handoff carries a
+  before/after table of the million-deep rows in that file at the build head:
+  path, outcome, wall time. A `check`, `run` or `native-build` row still at
+  C0023 stays (that is `LANG-RESOLVE-ELAB-NESTING-DEPTH`). A row that moves from
+  overflow to a parse gets a source that still exercises its path, or a
+  disposition the Steward signs at handoff; no row becomes a multi-minute run.
+- **AC-3.** Every new test has its `scripts/ci-read-sets.d/<test-stem>.tsv` row.
+  CI is green.
 
 ## Stops
 

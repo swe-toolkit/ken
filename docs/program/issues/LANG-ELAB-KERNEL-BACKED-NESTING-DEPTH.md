@@ -58,7 +58,7 @@ and peak memory grows no faster than linearly in depth.
 - **AC-2.** A memory row at two depths shows linear growth, red at the
   AC-0 base. Restoring each repaired recursion reddens its AC-1 row.
 - **AC-3.** Every repository read a new test performs has its
-  `scripts/ci-read-sets.tsv` row. CI is green.
+  `scripts/ci-read-sets.d/<test-stem>.tsv` row. CI is green.
 
 ## Stops
 

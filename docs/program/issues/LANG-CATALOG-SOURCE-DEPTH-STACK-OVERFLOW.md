@@ -99,7 +99,7 @@ each bound value is checked once. This unblocks SHA256 AC-1, whose
 - **AC-2b.** Restoring the recursion in `rewrite_rexpr`'s `RLet` arm
   reddens AC-1. Name the row and assertion.
 - **AC-3.** Every repository read a new test performs has its
-  `scripts/ci-read-sets.tsv` row. CI is green.
+  `scripts/ci-read-sets.d/<test-stem>.tsv` row. CI is green.
 
 ## Stops
 

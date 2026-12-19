@@ -77,7 +77,7 @@ base, stop and report the mismatch.
 The package and its laws, proved in Ken, with no new `Axiom` (only the
 existing `ord_int_trans` of item 5). `trusted_base()` is unchanged as an
 identity set; no primitive, kernel, surface or host change. One test file under `crates/ken-elaborator/tests/` with its
-`scripts/ci-read-sets.tsv` rows, and the Derived export with a row that
+`scripts/ci-read-sets.d/<test-stem>.tsv` rows, and the Derived export with a row that
 imports `concat_map_append` from outside Derived.
 
 ## Acceptance

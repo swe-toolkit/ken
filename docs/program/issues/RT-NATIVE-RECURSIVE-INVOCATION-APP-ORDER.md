@@ -109,7 +109,7 @@ template refuses; plan-free routes do not consume templates.
   return the owner's first seed instead of the `(owner, node_id)`
   lookup turns the constructor row red, and (iii) a per-slot ordinal
   IH lookup turns row (i) red. All restore green. Every new test file
-  has its `scripts/ci-read-sets.tsv` row. CI is green.
+  has its `scripts/ci-read-sets.d/<test-stem>.tsv` row. CI is green.
 
 ## Stop conditions
 

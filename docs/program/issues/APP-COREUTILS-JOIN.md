@@ -25,7 +25,7 @@ sorted files on their first field, using `merge_join` from
 
 - **Release.** Release when CAT-SORTING-MERGE-JOIN `87316f409` (routed)
   lands. Stack on NL if NL has not landed by then and both add
-  `scripts/ci-read-sets.tsv` rows.
+  `scripts/ci-read-sets.d/<test-stem>.tsv` rows.
 - **Model.** `examples/comm/comm.ken` is the model. It reads two files,
   cuts them with `lines`, orders keys with `bytes_ord_leq`, and walks
   them with `sorted_compare`. Join replaces the walk with `merge_join`
@@ -77,7 +77,7 @@ sorted files on their first field, using `merge_join` from
   - pair equal-key runs one for one, not as a cross product;
   - drop `-a1`'s unpaired rows;
   - key on field 2.
-- **AC-4.** Every new test file has its `scripts/ci-read-sets.tsv` row,
+- **AC-4.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row,
   and CI is green.
 
 ## Stop conditions

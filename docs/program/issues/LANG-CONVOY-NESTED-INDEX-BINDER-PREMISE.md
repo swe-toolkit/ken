@@ -64,7 +64,7 @@ and the user sees a raw kernel `TypeMismatch`.
   assertion. A wrong-argument mutation of the `feq_sound` binder form is
   refused with a user error, not Internal and not accepted. The existing
   `LANG-CONVOY-*` and `LANG-INDEX-CONVOY-*` rows stay green; CI is green
-  with `scripts/ci-read-sets.tsv` rows for new tests.
+  with `scripts/ci-read-sets.d/<test-stem>.tsv` rows for new tests.
 
 ## Stops
 

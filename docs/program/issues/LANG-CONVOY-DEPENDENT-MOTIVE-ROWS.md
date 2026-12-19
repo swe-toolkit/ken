@@ -46,7 +46,7 @@ base, stop and report the mismatch; do not build around it.
 - **AC-1.** decision_min (the landed frame's row, exit 12), p1 and p3 as
   native rows with exec equal to `ken run`; p4 as a refusal row naming
   `unsupported_dependent_motive`. Each new test file has its
-  `scripts/ci-read-sets.tsv` row.
+  `scripts/ci-read-sets.d/<test-stem>.tsv` row.
 - **AC-2.** Revert the body-view arm: decision_min and p1 go red. Revert
   the erased-field arm: p3 goes red. Name the row and assertion each
   time, then restore byte-identically.

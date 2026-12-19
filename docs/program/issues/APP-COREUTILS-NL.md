@@ -23,7 +23,7 @@ its files as one stream, as GNU `nl` does with its default options.
 ## Settled inputs
 
 - **Base.** Stack on the PASTE exact tip `2d9fa2369` (routed), because
-  PASTE and this tool both add `scripts/ci-read-sets.tsv` rows.
+  PASTE and this tool both add `scripts/ci-read-sets.d/<test-stem>.tsv` rows.
 - **Records.** Records are cut with `lines`, as `examples/tac` cuts
   them. Every output line ends with exactly one LF.
 - **Number text.** Use `render_decimal` from
@@ -62,7 +62,7 @@ its files as one stream, as GNU `nl` does with its default options.
   write 3.
 - **AC-3.** Mutations: number empty lines, and restart the counter at
   each file. Each must fail a named row and pass when restored.
-- **AC-4.** Every new test file has its `scripts/ci-read-sets.tsv`
+- **AC-4.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv`
   row, and CI is green.
 
 ## Stop conditions

@@ -64,7 +64,7 @@ lowering refuses every place it arrives.
 - **AC-2.** Restoring any one site's refusal reddens that site's row with
   its own text. A mutation that swaps two run-word slots reddens a row.
   SPENT's r13, r16 and r20 stay green.
-- **AC-3.** Every new test file has its `scripts/ci-read-sets.tsv` row,
+- **AC-3.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row,
   and CI is green.
 
 ## Stop conditions

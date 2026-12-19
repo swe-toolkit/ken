@@ -74,7 +74,7 @@ Shape 1 stays byte-identical.
   - a `Completed` binder of a `Nonblocking` match that does not
     scrutinize the acquire's Ok binder, which is not a region key.
 - **AC-2.** Each touched package target passes by name. Every new test
-  file has its `scripts/ci-read-sets.tsv` row. CI is green.
+  file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row. CI is green.
 
 ## Stop conditions
 

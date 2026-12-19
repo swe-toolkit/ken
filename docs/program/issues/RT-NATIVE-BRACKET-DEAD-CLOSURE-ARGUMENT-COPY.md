@@ -54,7 +54,7 @@ WORKER-ROUTE no longer delivers.
 - **AC-2.** The mutation that lowers the raw copy again reproduces the
   brackets.rs:478 refusal on line_service. bracket_rows and
   one_specialization stay green.
-- **AC-3.** Every new test file has its `scripts/ci-read-sets.tsv` row,
+- **AC-3.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row,
   and CI is green.
 
 ## Stop conditions

@@ -55,18 +55,18 @@ the ruling sets out.
 
 The rows are those in the ruling. In summary:
 
-- **Parity.** Each of the seven forms at depth 40 builds the same tree as
-  the recursive parser.
-- **AC-1.** Each of the seven forms at 4x its measured threshold (200 or
-  more; 220 for grouping around a user operator) parses at the default
-  test-thread stack with `RUST_MIN_STACK` unset.
-- **AC-2.** Restoring the per-level `parse_expr` recursion at the
-  parenthesis site reddens the AC-1 rows. Name the row and assertion.
-- **Bound.** 65537-deep grouping gives the E0001 on the test thread; 65536
-  is accepted through `ken check` on the worker. Report the deepest
-  grouping whose tree drops at the 2 MiB debug test stack.
-- **AC-3.** Every new test has its `scripts/ci-read-sets.tsv` row. CI is
-  green.
+- **Parity.** Each of the seven forms at depth 40 builds the same tree as the
+  recursive parser.
+- **AC-1.** Each of the seven forms at 4x its measured threshold (200 or more;
+  220 for grouping around a user operator) parses at the default test-thread
+  stack with `RUST_MIN_STACK` unset.
+- **AC-2.** Restoring the per-level `parse_expr` recursion at the parenthesis
+  site reddens the AC-1 rows. Name the row and assertion.
+- **Bound.** 65537-deep grouping gives the E0001 on the test thread; 65536 is
+  accepted through `ken check` on the worker. Report the deepest grouping whose
+  tree drops at the 2 MiB debug test stack.
+- **AC-3.** Every new test has its `scripts/ci-read-sets.d/<test-stem>.tsv` row.
+  CI is green.
 
 ## Stops
 

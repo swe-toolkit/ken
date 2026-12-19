@@ -49,7 +49,7 @@ The codec and its laws in the package file, proved in Ken, with no
 `Axiom`. `trusted_base()` is unchanged as an identity set, and there is
 no primitive, kernel, surface or host change. Add one test file under
 `crates/ken-elaborator/tests/`, shaped like the merge-join test, with its
-`scripts/ci-read-sets.tsv` rows.
+`scripts/ci-read-sets.d/<test-stem>.tsv` rows.
 
 ## Acceptance
 

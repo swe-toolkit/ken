@@ -72,7 +72,7 @@ comparable to the same program without them (81 MiB), not 3.5 GiB.
   beta rung. The CLI pin is not AC-2's discriminator: it stays green under
   that revert. If the Architect rules the folding rung redundant at
   exact-tip review, it comes out and AC-2 lapses with it.
-- **AC-3.** Every new test file has its `scripts/ci-read-sets.tsv` row.
+- **AC-3.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row.
   CI is green.
 
 ## Stop conditions
