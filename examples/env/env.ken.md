@@ -90,8 +90,12 @@ proc main
             Parsed found rest ↦
               match found {
                 MkOptions ignore names ↦
-                  match operands (unset_all names (starting ignore input)) rest {
-                    MkOperands env command ↦ env_run cap env command
+                  match unset_refusal ignore names {
+                    Some bad ↦ complain (cannot_unset bad) (125 : UInt8);
+                    None ↦
+                      match operands (unset_all names (starting ignore input)) rest {
+                        MkOperands env command ↦ env_run cap env command
+                      }
                   }
               }
           }
@@ -189,14 +193,16 @@ fn removing (name : Bytes) (found : Options) : Options =
 
 ## The environment
 
-The starting environment is `process_environment`'s ordered list of raw
-pairs, or empty with `-i`. The `-u` names are removed from it, every entry
-of each name. Then the operands are read: each one holding `=` is an
-assignment, split at its first `=`, and the first one without `=` is
-COMMAND, with the rest its arguments. An assignment replaces the value of
-the first entry with that name, where it stands, or adds the pair at the
-end, as the C library's `setenv` does, so the last assignment to a name
-wins.
+The starting environment is `process_environment`'s ordered list of raw pairs,
+or empty with `-i`. The `-u` names are removed from it, every entry of each
+name. A `-u` name that is empty or holds `=` is refused as the C library's
+`unsetenv` refuses it: the first such name, in the order given, ends the run
+with `env: cannot unset 'NAME': Invalid argument` and exit 125. With `-i`
+nothing is unset, so nothing is refused. Then the operands are read: each one
+holding `=` is an assignment, split at its first `=`, and the first one without
+`=` is COMMAND, with the rest its arguments. An assignment replaces the value
+of the first entry with that name, where it stands, or adds the pair at the
+end, as the C library's `setenv` does, so the last assignment to a name wins.
 
 ```ken
 data Operands = MkOperands Env (List Bytes)
@@ -224,6 +230,31 @@ fn unset (name : Bytes) (env : Env) : Env =
             False ↦ Cons (Prod Bytes Bytes) entry (unset name rest)
           }
       }
+  }
+
+-- The first -u name, in argument order, that the C library's unsetenv
+-- refuses: an empty name or one holding `=`. With -i nothing is unset, so
+-- nothing is refused. `names` holds the -u names last first.
+fn unset_refusal (ignore : Bool) (names : List Bytes) : Option Bytes =
+  match ignore {
+    True ↦ None Bytes;
+    False ↦ first_refused (reverse Bytes names)
+  }
+
+fn first_refused (names : List Bytes) : Option Bytes =
+  match names {
+    Nil ↦ None Bytes;
+    Cons name rest ↦
+      match refused_name (bytes_to_list name) {
+        True ↦ Some Bytes name;
+        False ↦ first_refused rest
+      }
+  }
+
+fn refused_name (octets : List UInt8) : Bool =
+  match octets {
+    Nil ↦ True;
+    Cons _ _ ↦ any_byte is_equals octets
   }
 
 fn operands (env : Env) (arguments : List Bytes) : Operands =
@@ -560,6 +591,9 @@ does not map, which prints `Unrecognized error`.
 fn cannot_run (name : Bytes) (reason : Bytes) : Bytes =
   bytes_concat (t "env: ") (bytes_concat (quoted name) (bytes_concat (t ": ") reason))
 
+fn cannot_unset (name : Bytes) : Bytes =
+  bytes_concat (t "env: cannot unset ") (bytes_concat (quoted name) (t ": Invalid argument"))
+
 fn quoted (name : Bytes) : Bytes =
   list_to_bytes (Cons UInt8 (39 : UInt8) (escaped (bytes_to_list name)))
 
@@ -644,6 +678,8 @@ fn any_byte (p : UInt8 → Bool) (octets : List UInt8) : Bool =
 
 fn is_slash (octet : UInt8) : Bool = is_byte octet (47 : Int)
 
+fn is_equals (octet : UInt8) : Bool = is_byte octet (61 : Int)
+
 fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
 
 fn t (text : String) : Bytes = bytes_encode text
@@ -656,8 +692,9 @@ The codes are GNU's:
 - **0:** The environment was printed, or COMMAND exited 0.
 - **The child's status:** COMMAND exited with a nonzero code, which `env`
   passes on, or was killed by signal N, and `env` exits 128 + N.
-- **125:** An option `env` does not support, `-u` with no NAME, a failed
-  write of the environment, or a child that could not be waited for.
+- **125:** An option `env` does not support, `-u` with no NAME, a `-u` NAME
+  that is empty or holds `=`, a failed write of the environment, or a child
+  that could not be waited for.
 - **126:** COMMAND was found but could not be run, such as a file without
   execute permission or a directory.
 - **127:** COMMAND was not found.

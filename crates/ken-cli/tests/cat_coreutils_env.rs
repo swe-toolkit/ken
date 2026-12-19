@@ -190,6 +190,27 @@ fn unset_removes_a_name_before_the_assignments() {
     runs(&["-i", "-u", "A", "A=1", "B=2"], 0, b"A=1\nB=2\n", b"");
 }
 
+/// GNU `env` refuses to unset an empty name or one holding `=`: the first
+/// such name in argument order ends the run with exit 125. With `-i`
+/// nothing is unset, so nothing is refused.
+#[test]
+fn a_name_unsetenv_refuses_exits_125() {
+    runs(
+        &["-u", "A", "-u", "B=1", "-u", "C=2", "true"],
+        125,
+        b"",
+        b"env: cannot unset 'B=1': Invalid argument\n",
+    );
+    runs(
+        &["-u", "", "true"],
+        125,
+        b"",
+        b"env: cannot unset '': Invalid argument\n",
+    );
+    runs(&["-i", "-u", "A=B"], 0, b"", b"");
+    runs(&["-u", "B=1", "-i"], 0, b"", b"");
+}
+
 #[test]
 fn the_last_assignment_to_a_name_wins_in_its_place() {
     runs(&["-i", "A=1", "A=2"], 0, b"A=2\n", b"");
