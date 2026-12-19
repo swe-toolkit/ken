@@ -264,11 +264,46 @@ whose grouping would otherwise be unclear are parenthesized; the canonical form
 carries exactly the precedence-required and mandatory-clarity parentheses
 above; any other parenthesis is removed.
 
-A flat application stays on one line if it fits. Otherwise its head remains on
-the first line and each syntactic argument occupies one continuation line,
-indented one level. Compound arguments nest relative to their enclosing syntax,
-not a coincidental visual column. A projection or attached-proof selector stays
-with its head when possible; arguments to the selected term break instead.
+A flat application stays on one line if it fits. Otherwise, except for the
+spine layout below, its head remains on the first line and each syntactic
+argument starts on its own continuation line, indented one level. Compound
+arguments nest relative to their enclosing syntax, not a coincidental visual
+column. A projection or attached-proof selector stays with its head when
+possible; arguments to the selected term break instead.
+
+A **same-head spine** is a maximal run of two or more applications, in term or
+type position, linked through the last argument of each preceding application.
+Every application in the run has the same single `conid` head token (§2) and
+the same number of syntactic arguments. Non-last arguments may differ. An
+`ident` head cannot start a spine, and a change of head or arity ends the run;
+the ordinary one-argument-per-line rule still governs broken applications
+outside qualifying runs.
+A comment in the whitespace before any argument of an application, or just
+inside the parentheses that link it to the preceding application, ends the
+run before that application.
+
+Each application contributes a frame: its opening parenthesis, if present,
+its head, and its non-last arguments. The last argument of the final frame
+is the leaf.
+In a spine that does not fit flat, every frame after the first that starts a
+new line starts at the spine's indentation: the indentation its enclosing
+syntax gives the spine, which is the column of the outermost frame's opening
+parenthesis, or of its head if unparenthesized, when that frame begins a
+line. No indent is added for successive frames, and no frame is aligned to a
+column reached mid-line.
+If the frames have no
+non-last arguments, pack them greedily: start a new line only if the next
+frame does not fit on the current one. Otherwise, start each frame on its own
+line; keep its non-last arguments on that line if they fit, or break them one
+indentation level deeper. Place the leaf by the same rule, measuring it
+with the closing parentheses that follow it. For example:
+
+```text
+const xs : List String =
+  Cons String "first element with a long label"
+  (Cons String "second element with a long label"
+  (Nil String))
+```
 
 ### Lambdas and branching expressions
 
