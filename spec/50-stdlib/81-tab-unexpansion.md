@@ -40,23 +40,33 @@ the number `h` of held SPs, and whether the previous input byte was a blank
 (`p`). Held bytes are all SP by construction; no HT is held. A step returns
 its emissions in order and the complete next state.
 
-Let `n` be the effective spacing: one if `tab_size` is `Zero`, otherwise
-`tab_size`. A stop is a column divisible by `n`, including column zero.
-Given `e = MkExpandState c l`, always advance that component by taking the
-state from `expand_byte False tab_size e b`, regardless of `all` or `b`.
-Write `c'` for its returned column. Eligibility for conversion uses the
-*incoming* flag: `bool_or all l`. After a nonblank, including BS, `l` is
-false until LF restores it. A held single means `h = 1` and `c` is a stop.
+Let `n = expand_width tab_size`. Always advance the §80 component by
+taking the state `e'` from `expand_byte False tab_size e b`, regardless
+of `all` or `b`. Eligibility uses the incoming flag:
+`bool_or all (expand_leading e)`. From the start, a nonblank other than LF
+clears that flag, and LF restores it. A held single means `h = 1` and
+`expand_on_stop e` is true. The current byte reaches a stop when
+`expand_on_stop e'` is true: this is the flag the next byte reads as
+its incoming stop test.
+
+Every §80 component reachable from `unexpand_start` at fixed spacing
+is coherent. On these states the §80 bridge identifies the cache test
+with divisibility of `expand_column` by `n`, including at column zero
+and when `tab_size` is `Zero` (effective width one). The byte rule reads
+the cache, not the column or a divisibility witness. The dispatch costs
+O(1) apart from the §80 step and emitting bytes; in particular neither
+stop test walks the column.
 
 Apply rule (a) as a prefix when it applies, then exactly one of (b)–(e):
 
 1. **(a) Held single followed by an eligible blank.** Emit `unexpand_ht`
    for the held SP, set `h` to zero and `p` to true, then process the
    current byte by (b) or (c). This prefix does not advance `e` again.
-2. **(b) Eligible SP.** If `c'` is a stop and `p` is true, emit
-   `unexpand_ht` and set `h` to zero. If `c'` is a stop and `p` is false,
-   hold the single SP (`h = 1`). Otherwise increment `h`. In the latter
-   two cases this rule emits nothing. Set `p` to true in all three cases.
+2. **(b) Eligible SP.** If `expand_on_stop e'` and `p` are true, emit
+   `unexpand_ht` and set `h` to zero. If `expand_on_stop e'` is true and
+   `p` is false, hold the single SP (`h = 1`). Otherwise increment `h`.
+   In the latter two cases this rule emits nothing. Set `p` to true in
+   all three cases.
 3. **(c) Eligible HT.** Emit the input byte `b`, not `unexpand_ht`.
    This absorbs all the currently held SPs, so set `h` to zero and `p`
    to true. After (a), there are no SPs left to absorb.
@@ -118,21 +128,13 @@ All eight laws below require checked bodies without adding to the exact
 trusted identity set. In particular, the classifier hypotheses of L1 are
 client premises, not package facts or new trusted declarations.
 
-The following helpers are private. `on_stop tab_size c` tests for divisibility
-by the effective spacing. `column_after` projects the actual §80 result;
-L5 names this column `c_prime`. The predicates mirror the byte dispatch.
-`l5_emissions` observes the two-byte step without finishing it.
-`l6_emissions` describes its named HT bytes without testing those constants.
+The following helpers are private. The predicates mirror the byte
+dispatch. `held_single` reads the incoming §80 state's cache; its test
+is the same for every `tab_size`. `l5_emissions` observes the two-byte
+step without finishing it. `l6_emissions` describes its named HT bytes
+without testing those constants.
 
 ```ken
-fn effective_spacing (tab_size : Nat) : Nat =
-  match tab_size {
-    Zero ↦ Suc Zero;
-    Suc k ↦ Suc k
-  }
-
-fn on_stop (tab_size : Nat) (c : Nat) : Bool
-
 fn is_one (h : Nat) : Bool =
   match h {
     Zero ↦ False;
@@ -142,8 +144,8 @@ fn is_one (h : Nat) : Bool =
     }
   }
 
-fn held_single (tab_size : Nat) (c : Nat) (h : Nat) : Bool =
-  bool_and (is_one h) (on_stop tab_size c)
+fn held_single (tab_size : Nat) (e : ExpandState) (h : Nat) : Bool =
+  bool_and (is_one h) (expand_on_stop e)
 
 fn input_sp (b : UInt8) : Bool = uint8_deceq_eq b expand_sp
 
@@ -153,14 +155,6 @@ fn next_expand (step : ExpandStep) : ExpandState =
   match step {
     MkExpandStep emitted s ↦ s
   }
-
-fn column (e : ExpandState) : Nat =
-  match e {
-    MkExpandState c l ↦ c
-  }
-
-fn column_after (tab_size : Nat) (e : ExpandState) (b : UInt8) : Nat =
-  column (next_expand (expand_byte False tab_size e b))
 
 fn unexpand_emissions (step : UnexpandStep) : List UInt8 =
   match step {
@@ -185,10 +179,9 @@ fn unexpand_join_steps (all : Bool) (tab_size : Nat) (s : UnexpandState)
     }
   }
 
-fn l5_emissions (all : Bool) (tab_size : Nat) (c : Nat) (l : Bool)
+fn l5_emissions (all : Bool) (tab_size : Nat) (e : ExpandState)
       (sp : UInt8) (b : UInt8) : List UInt8 =
-  unexpand_emissions (unexpand_step all tab_size
-    (MkUnexpandState (MkExpandState c l) Zero False)
+  unexpand_emissions (unexpand_step all tab_size (MkUnexpandState e Zero False)
     (Cons UInt8 sp (Cons UInt8 b (Nil UInt8))))
 
 fn starts_with_unexpand_ht (xs : List UInt8) : Omega =
@@ -231,55 +224,56 @@ pub theorem unexpand_chunked (all : Bool) (tab_size : Nat) (s : UnexpandState)
 pub theorem unexpand_bounded (all : Bool) (tab_size : Nat) (xs : List UInt8)
     : IsTrue (leq_nat
         (unexpand_held (unexpand_step all tab_size unexpand_start xs))
-        (effective_spacing tab_size))
+        (expand_width tab_size))
 
-pub theorem unexpand_single_blank (all : Bool) (tab_size : Nat) (c : Nat) (l : Bool)
-      (b : UInt8) (following : UInt8) (c_prime : Nat)
+pub theorem unexpand_single_blank (all : Bool) (tab_size : Nat) (e : ExpandState)
+      (b : UInt8) (following : UInt8)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
-      (eligible : IsTrue (bool_or all l))
-      (advanced : Equal Nat (column_after tab_size (MkExpandState c l) b) c_prime)
-      (stop : IsTrue (on_stop tab_size c_prime))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (stop : IsTrue (expand_on_stop (next_expand (expand_byte False tab_size e b))))
     : And
         ((nonblank : IsTrue (bool_not (input_blank following))) →
-          Equal (List UInt8) (l5_emissions all tab_size c l b following)
+          Equal (List UInt8) (l5_emissions all tab_size e b following)
             (Cons UInt8 expand_sp (Cons UInt8 following (Nil UInt8))))
         ((blank : IsTrue (input_blank following)) →
-          (first : Equal ExpandStep
-            (expand_byte False tab_size (MkExpandState c l) b)
-            (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l))) →
-          starts_with_unexpand_ht (l5_emissions all tab_size c l b following))
+          (kept : Equal Bool
+            (expand_leading (next_expand (expand_byte False tab_size e b)))
+            (expand_leading e)) →
+          starts_with_unexpand_ht (l5_emissions all tab_size e b following))
 
-pub theorem unexpand_converts (all : Bool) (tab_size : Nat) (c : Nat) (l : Bool)
+pub theorem unexpand_converts (all : Bool) (tab_size : Nat) (e : ExpandState)
       (h : Nat) (b : UInt8)
       (sp_input : IsTrue (input_sp b))
-      (eligible : IsTrue (bool_or all l))
-      (stop : IsTrue (on_stop tab_size (column_after tab_size (MkExpandState c l) b)))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (stop : IsTrue (expand_on_stop (next_expand (expand_byte False tab_size e b))))
     : And
         (Equal (List UInt8)
-          (unexpand_emissions (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h True) b))
-          (l6_emissions (held_single tab_size c h)))
+          (unexpand_emissions (unexpand_byte all tab_size (MkUnexpandState e h True) b))
+          (l6_emissions (held_single tab_size e h)))
         (Equal Nat
-          (unexpand_held (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h True) b))
+          (unexpand_held (unexpand_byte all tab_size (MkUnexpandState e h True) b))
           Zero)
 
-pub theorem unexpand_tab_absorbs (all : Bool) (tab_size : Nat) (c : Nat) (l : Bool)
+pub theorem unexpand_tab_absorbs (all : Bool) (tab_size : Nat) (e : ExpandState)
       (h : Nat) (p : Bool) (b : UInt8)
       (not_sp : IsTrue (bool_not (input_sp b)))
       (tab : IsTrue (is_tab b))
-      (eligible : IsTrue (bool_or all l))
-      (not_single : IsTrue (bool_not (held_single tab_size c h)))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (not_single : IsTrue (bool_not (held_single tab_size e h)))
     : And
         (Equal (List UInt8)
-          (unexpand_emissions (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h p) b))
+          (unexpand_emissions (unexpand_byte all tab_size (MkUnexpandState e h p) b))
           (Cons UInt8 b (Nil UInt8)))
         (Equal Nat
-          (unexpand_held (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h p) b))
+          (unexpand_held (unexpand_byte all tab_size (MkUnexpandState e h p) b))
           Zero)
 
-pub theorem unexpand_leading_scope (tab_size : Nat) (c : Nat)
-      (h : Nat) (p : Bool) (b : UInt8) (blank : IsTrue (input_blank b))
+pub theorem unexpand_leading_scope (tab_size : Nat) (e : ExpandState)
+      (h : Nat) (p : Bool) (b : UInt8)
+      (not_leading : Equal Bool (expand_leading e) False)
+      (blank : IsTrue (input_blank b))
     : Equal (List UInt8)
-        (unexpand_emissions (unexpand_byte False tab_size (MkUnexpandState (MkExpandState c False) h p) b))
+        (unexpand_emissions (unexpand_byte False tab_size (MkUnexpandState e h p) b))
         (Cons UInt8 b (Nil UInt8))
 ```
 
@@ -300,9 +294,9 @@ pub theorem unexpand_leading_scope (tab_size : Nat) (c : Nat)
   on any prefix from `unexpand_start`. Only SPs may be held, by construction.
 - **L5 — single blank.** When `h = 0` and `p` is false, an eligible SP
   reaching a stop stays an SP before a nonblank. Before a blank, the
-  two-byte step begins with `unexpand_ht` when `first` gives the actual
-  returned §80 step with the incoming leading flag preserved. This premise
-  names the carried eligibility, not a classifier fact about a literal. EOF
+  two-byte step begins with `unexpand_ht` when `kept` equates the leading
+  flags of the returned and incoming §80 states. It names the carried
+  eligibility, not the whole returned step or a column equation. EOF
   preserves the SP via `unexpand_finish`; LF takes the nonblank arm.
 - **L6 — conversion.** When `p` is true and an eligible SP reaches a stop,
   exactly one `unexpand_ht` is emitted for the current run. In an incoming
@@ -312,6 +306,16 @@ pub theorem unexpand_leading_scope (tab_size : Nat) (c : Nat)
   SPs after an eligible HT outside the held-single case.
 - **L8 — leading scope.** Without all-blank conversion, a client sees
   blanks after the first nonblank copied. L2 supplies the reset at LF.
+
+L2 and L3 are structural equalities for any carried state. L5–L8
+state the dispatch on the cache for any state without a coherence
+premise; L8 describes a false leading flag through its accessor.
+L1 and L4 start at `unexpand_start`. Their proofs lift
+`expand_preserves_coherence` to `expand_step` by induction on the input
+list, use `expand_start_coherent`, and transfer the resulting fact to
+the carried §80 component via L2. `expand_on_stop_divides` and
+`expand_divides_on_stop` then justify the column-based stop and bound
+arguments without exposing the countdown definition.
 
 For the round-trip induction, compare the expansion of emitted bytes
 followed by the held SPs with the expansion of the consumed input. A run
@@ -326,32 +330,27 @@ this argument. L2–L8 do not require facts about the value of an emitted
 literal: they use input classifications, structural equalities and
 bounds, or equalities to the named bytes.
 
-The following private composition lemma discharges L5's `first` for either
-incoming leading flag. `other` is §80's `expand_other` specialized at
-`initial = False` and the input `b`, with the two negative LF and BS
-premises already supplied from L1 by transport along `uint8_deceq_sound`.
-Only `not_converted` remains to be supplied. Given `sp_not_tab` and
-`sp_blank` from L1, transport both to `b`. `converts False l` reduces to
-`True` for every `l`; a case split on the input tab test gives
-`not_converted` from the negative tab test. Apply `other` and split on
-`l`: at `False` the returned flag reduces to `False`; at `True` rewrite
-`is_blank b` by the transported `sp_blank`. In both cases the returned
-flag is `l`. The column is `Suc c`. The lemma introduces no literal
-premise into L5.
+The following private composition lemma supplies L5's `kept`. Eliminate
+`e` in the proof to obtain its three fields. Transport the closed SP
+classifier hypotheses from L1 to `b` using `uint8_deceq_sound`.
+With `initial = False`, the negative tab test implies no conversion;
+the negative LF and BS tests select §80's `expand_other`. Use `cong`
+through the composition of `next_expand` and `expand_leading` to read
+that law's returned flag. With incoming `False` the flag stays `False`;
+with incoming `True` the transported `sp_blank` makes it `True`. The
+lemma needs neither coherence nor a type spelling the returned cache.
+Its classifier premises come from L1, not from L5.
 
 ```ken
-theorem first_space_preserves (tab_size : Nat) (c : Nat) (l : Bool) (b : UInt8)
+theorem first_space_preserves (tab_size : Nat) (e : ExpandState) (b : UInt8)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
-      (other : IsTrue (bool_not (bool_and (is_tab b) True)) →
-        Equal ExpandStep
-          (expand_byte False tab_size (MkExpandState c l) b)
-          (MkExpandStep (Cons UInt8 b (Nil UInt8))
-            (MkExpandState (Suc c) (bool_and l (is_blank b)))))
+      (sp_not_newline : IsTrue (bool_not (is_newline expand_sp)))
+      (sp_not_backspace : IsTrue (bool_not (is_backspace expand_sp)))
       (sp_not_tab : IsTrue (bool_not (is_tab expand_sp)))
       (sp_blank : IsTrue (is_blank expand_sp))
-    : Equal ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) l))
+    : Equal Bool
+        (expand_leading (next_expand (expand_byte False tab_size e b)))
+        (expand_leading e)
 ```
 
 ## 4. Worked observations and refused twins
@@ -400,10 +399,13 @@ parse or checker error. They are not claims of conformance execution.
 ## 5. Reuse and trust
 
 Reuse §80's `ExpandState`, `expand_start`, `expand_sp`, classifiers and
-expand operations. `next_expand` is a local projection of the exported
-`MkExpandStep`, not an import of §80's private helper. Use
+expand operations. Read leading eligibility with `expand_leading` and
+stops with `expand_on_stop`; reuse `expand_width` for the bound and the
+§80 coherence laws for the proofs. `next_expand` is a local projection
+of the exported `MkExpandStep`, not an import of §80's private helper. Use
 [§77](77-text-lines.md) `is_newline` and [§79](79-byte-folding.md) `is_blank`
 for the L1 premises. Use `list_append` from `Data.Collections.Derived`,
 `And` from `Core.Logic.Conjunction`, and `IsTrue`, `leq_nat`, `bool_and`,
-`bool_not`, and `bool_or` from `Core.Classes.LawfulClasses`. There is no
-change to §80 or to the kernel, primitives, host, or `trusted_base()`.
+`bool_not`, and `bool_or` from `Core.Classes.LawfulClasses`. Neither
+package requires a change to the kernel, primitives, host, or
+`trusted_base()`.
