@@ -1268,3 +1268,205 @@ fn the_synthetic_entrypoint_consumes_the_authority_it_is_given() {
          builder-parameter threading had"
     );
 }
+
+// ---- RT-IR-EVALUATOR-CALL-ARGUMENT-ORDER: `AC-1` ---------------------------
+//
+// Erasure and Cranelift bind a call so that `Var(0)` is the LAST argument and
+// the captures follow the parameters in declaration order
+// (`lowering/units.rs` `define_unit_body`: `reverse(params) ++ captures`). The
+// runtime-IR evaluator must bind the same way, or its agreement with native
+// on a multi-parameter call is agreement on the wrong value. Each row runs the
+// evaluator and native on one program and requires agreement; the expected
+// value is native's, never a hand-written constant. Each row also shows from
+// native alone that its body separates the orders it is about, so agreement
+// is evidence rather than a coincidence of a symmetric body.
+
+fn call_order_int(value: i64) -> RuntimeExpr {
+    RuntimeExpr::Value(RuntimeValue::Int(value.into()))
+}
+
+/// `digits[0]*1000 + digits[1]*100 + digits[2]*10 + digits[3]`: injective on
+/// single-digit operands, so a swap of any two positions changes the result.
+fn call_order_place_value(digits: [RuntimeExpr; 4]) -> RuntimeExpr {
+    let [thousands, hundreds, tens, units] = digits;
+    let scaled = |digit: RuntimeExpr, scale: i64| {
+        total_primitive("mul_int", vec![digit, call_order_int(scale)])
+    };
+    total_primitive(
+        "add_int",
+        vec![
+            total_primitive(
+                "add_int",
+                vec![scaled(thousands, 1000), scaled(hundreds, 100)],
+            ),
+            total_primitive("add_int", vec![scaled(tens, 10), units]),
+        ],
+    )
+}
+
+/// A program whose example runs `main`, with `helpers` beside it. The example's
+/// recorded observation is a placeholder: the runtime-IR/native comparison
+/// compares the two lanes with each other and does not consult it.
+fn call_order_program(
+    name: &str,
+    main_body: RuntimeExpr,
+    helpers: Vec<(String, RuntimeExpr)>,
+) -> RuntimeProgram {
+    let main = format!("decl:fixture::CallOrder::{name}");
+    let declaration = |symbol: String, body: RuntimeExpr| RuntimeDeclaration {
+        symbol,
+        kind: RuntimeDeclarationKind::Transparent { body },
+        metadata: RuntimeSymbolMetadata {
+            lowerability: Some(RuntimeLowerabilityStatus::Supported),
+            ..RuntimeSymbolMetadata::empty()
+        },
+    };
+    let mut declarations = vec![declaration(main.clone(), main_body)];
+    declarations.extend(
+        helpers
+            .into_iter()
+            .map(|(symbol, body)| declaration(symbol, body)),
+    );
+    let mut metadata = RuntimeMetadata::default();
+    for declaration in &declarations {
+        metadata
+            .lowerability
+            .insert(declaration.symbol.clone(), RuntimeLowerabilityStatus::Supported);
+    }
+    RuntimeProgram {
+        package_identity: format!("module:fixture::call-order::{name}"),
+        core_semantic_hash: 0x0c11,
+        artifact_hash: 0x0c12,
+        erased_core: ErasedExecutableCore {
+            symbols: declarations
+                .iter()
+                .map(|declaration| declaration.symbol.clone())
+                .collect(),
+            metadata,
+        },
+        declarations,
+        examples: vec![RuntimeExample {
+            name: format!("call-order-{name}"),
+            checked_core_shape: "fixture call".to_string(),
+            ir: RuntimeExpr::DeclarationRef { symbol: main },
+            observation: RuntimeObservation::Returned(RuntimeGroundValue::Int((0).into())),
+        }],
+    }
+}
+
+/// Evaluator and native on the same program.
+fn call_order_lanes(program: &RuntimeProgram) -> (RuntimeObservation, NativeRuntimeIrComparisonReport) {
+    let run_report = evaluate_runtime_ir_example(
+        program,
+        &program.examples[0],
+        &RuntimeIrSeedEnvironment::empty(),
+    )
+    .expect("runtime-IR evaluator runs the call-order program");
+    let evaluated = run_report.observation.observation.clone();
+    let report = run_synthetic_runtime_ir_report_with_cranelift(
+        program,
+        run_report,
+        &NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile()),
+        &crate::native_process_authority::synthetic_test_legacy_authority(),
+    );
+    (evaluated, report)
+}
+
+fn call_order_native(program: &RuntimeProgram) -> RuntimeObservation {
+    call_order_lanes(program)
+        .1
+        .native
+        .expect("native side ran")
+        .observation
+}
+
+/// The evaluator agrees with native, and native returned a value.
+fn assert_call_order_agreement(program: &RuntimeProgram) -> RuntimeObservation {
+    let (evaluated, report) = call_order_lanes(program);
+    assert_eq!(
+        report.verdict,
+        NativeRuntimeIrComparisonVerdict::RuntimeIrNativeAgreement {
+            stage: NativeDifferentialStage::RuntimeIrNativeCompare,
+        },
+        "evaluator and native disagree on {}",
+        program.package_identity
+    );
+    let native = report.native.expect("native side ran");
+    assert!(
+        matches!(native.observation, RuntimeObservation::Returned(_)),
+        "native did not return a value: {:?}",
+        native.observation
+    );
+    assert_eq!(evaluated, native.observation);
+    assert_eq!(native.trust.fidelity, NativeFidelity::F1RuntimeIrEvaluatorAgreement);
+    native.observation
+}
+
+/// A plain two-parameter declaration, `f p0 p1 = place_value(p0, p1, 0, 0)`,
+/// applied as `f 1 2` through a `DeclarationRef`.
+fn two_parameter_declaration_program(name: &str, args: [i64; 2]) -> RuntimeProgram {
+    let callee = format!("decl:fixture::CallOrder::{name}_f");
+    // Native binding: `Var(0)` = p1 (the last parameter), `Var(1)` = p0.
+    let body = RuntimeExpr::LexicalClosure {
+        captures: Vec::new(),
+        params: vec!["p0".to_string(), "p1".to_string()],
+        body: Box::new(call_order_place_value([
+            RuntimeExpr::Var(1),
+            RuntimeExpr::Var(0),
+            call_order_int(0),
+            call_order_int(0),
+        ])),
+    };
+    let main = RuntimeExpr::Call {
+        callee: Box::new(RuntimeExpr::DeclarationRef {
+            symbol: callee.clone(),
+        }),
+        args: args.iter().copied().map(call_order_int).collect(),
+    };
+    call_order_program(name, main, vec![(callee, body)])
+}
+
+#[test]
+fn call_order_two_parameter_declaration_evaluator_matches_native() {
+    let program = two_parameter_declaration_program("declaration", [1, 2]);
+    let agreed = assert_call_order_agreement(&program);
+    // Native alone: exchanging the arguments changes the result, so the row
+    // separates the two parameter orders.
+    let exchanged = two_parameter_declaration_program("declaration_exchanged", [2, 1]);
+    assert_ne!(agreed, call_order_native(&exchanged));
+}
+
+/// A closure with captures `[c0, c1]` and params `[p0, p1]`, applied to two
+/// distinct arguments, whose body observes all four positions injectively:
+/// `place_value(p0, p1, c0, c1)`.
+fn two_capture_closure_program(name: &str, captures: [i64; 2], args: [i64; 2]) -> RuntimeProgram {
+    // Native binding: `Var(0)` = p1, `Var(1)` = p0, `Var(2)` = c0, `Var(3)` = c1.
+    let closure = RuntimeExpr::LexicalClosure {
+        captures: captures.iter().copied().map(call_order_int).collect(),
+        params: vec!["p0".to_string(), "p1".to_string()],
+        body: Box::new(call_order_place_value([
+            RuntimeExpr::Var(1),
+            RuntimeExpr::Var(0),
+            RuntimeExpr::Var(2),
+            RuntimeExpr::Var(3),
+        ])),
+    };
+    let main = RuntimeExpr::Call {
+        callee: Box::new(closure),
+        args: args.iter().copied().map(call_order_int).collect(),
+    };
+    call_order_program(name, main, Vec::new())
+}
+
+#[test]
+fn call_order_two_capture_closure_evaluator_matches_native() {
+    let program = two_capture_closure_program("closure", [3, 4], [1, 2]);
+    let agreed = assert_call_order_agreement(&program);
+    // Native alone: exchanging the arguments, or exchanging the captures,
+    // each changes the result, so the row separates both orders.
+    let exchanged_args = two_capture_closure_program("closure_exchanged_args", [3, 4], [2, 1]);
+    let exchanged_captures =
+        two_capture_closure_program("closure_exchanged_captures", [4, 3], [1, 2]);
+    assert_ne!(agreed, call_order_native(&exchanged_args));
+    assert_ne!(agreed, call_order_native(&exchanged_captures));
+}

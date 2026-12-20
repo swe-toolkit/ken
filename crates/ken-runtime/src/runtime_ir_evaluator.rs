@@ -1402,10 +1402,17 @@ impl<'a> RuntimeIrEvaluatorState<'a> {
                         ),
                     ));
                 }
+                // The arguments are evaluated left to right, as before, so a
+                // trapping argument still stops at the first trap. They are
+                // then bound in the convention erasure and Cranelift share:
+                // `Var(0)` is the LAST argument (`params` reversed), and the
+                // captures follow in declaration order, unreversed
+                // (`lowering/units.rs` `define_unit_body`).
                 let mut call_env = match self.eval_value_args(args, env)? {
                     Ok(args) => args,
                     Err(trap) => return Ok(RuntimeIrOutcome::Trap(trap)),
                 };
+                call_env.reverse();
                 call_env.extend(captures);
                 call_env.extend_from_slice(env);
                 self.eval_expr(&body, &call_env)
