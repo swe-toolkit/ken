@@ -79,6 +79,14 @@ intermediate with the old providers is published (#6273, `55cf28c9a`).
   constructs `MkExpandState`; no byte arm in §80 or §81 calls a function of
   the column. Every existing §80 and §81 output row still derives (CV).
 - **AC-5.** Whole-workspace CI green on the exact candidate (publisher path).
+- **AC-6 (Steward `evt_52dv6bs8hmk79`).** Unexpand matches GNU at width one.
+  GNU 9.7 starts each line, and restarts after LF, as if the previous byte
+  were a blank; the landed §81 and package start with it false (Adversary
+  `evt_p2vrjp83ejqt`: 280 of 776 differ at `-t 1`, none at 2, 3, 4 or 8).
+  §81, seed and package start it true, and spec seed and package test carry
+  `.x` at `-t 1` giving `Tx` in both modes, plus `LF SP` at end of input
+  giving `LF HT`. If the proofs make this disproportionate, §81's client
+  refuses `-t 1` instead, with CV approval; no silent divergence.
 
 ## Stop
 
