@@ -67,18 +67,22 @@ wins:
 ## Acceptance
 
 - **AC-0.** Done: `evt_14t256ans2vy2` (callee `server_datagrams`, formal 4).
-- **AC-1.** A unit test: `HostIO AFull X` and a `const` alias of it classify
-  at arity 0, `Nat -> HostIO AFull X` does not. Rows in
+- **AC-1.** A unit test: `HostIO AFull X` and a `const` alias of it classify at
+  arity 0, `Nat -> HostIO AFull X` does not. Rows in
   `rt_native_nonroot_hostio_effect_answer`, each with native and interpreter
   parity on exit and stdout and each red at 8c894a83f with
-  `host_computation_argument`: t2 `rep2` (two uses through pass-through,
-  `rrww`, exit 3); j1 and l1 flipped (empty stdout, exit 5); h1, h2, h3
-  flipped (`rw`, `w`, `w`, exit 3). h6, j5 and i1 unchanged. The datagram row
-  moves past `idle_events`; report the next refusal or the artifact hashes,
-  and the datagram closure's capture representations. A t2 structural pin:
-  both forces are a zero-argument Call on Var, the self-call argument is a
-  bare Var, main's argument is one empty-params LexicalClosure. An escape pin
-  (ruling `evt_4wx4mrb9ksb9x`, amendment `evt_6w90sj5h5gsr`): fixture
+  `host_computation_argument`: t2 `rep2` (two uses through pass-through, `rrww`,
+  exit 3); j1 and l1 flipped (empty stdout, exit 5); h1, h2, h3 flipped (`rw`,
+  `w`, `w`, exit 3). h6 becomes native/interpreter parity at exit 7, stdout `r`;
+  j1 and l1 reach exit 5 with empty stdout on both engines through the Q1
+  dead-position placeholder; j5 exit 5; i1 unchanged (amendment 3, Architect
+  `evt_6tffx8kzxd8x9`). A unit test: the placeholder `Record{fields: []}` at a
+  dead thunk position reaches the declared unit with no N0001. The datagram row
+  moves past `idle_events`; report the next refusal or the artifact hashes, and
+  the datagram closure's capture representations. A t2 structural pin: both
+  forces are a zero-argument Call on Var, the self-call argument is a bare Var,
+  main's argument is one empty-params LexicalClosure. An escape pin (ruling
+  `evt_4wx4mrb9ksb9x`, amendment `evt_6w90sj5h5gsr`): fixture
   `x1_rept_box_field_escape.ken`, verbatim from the ruling (sha256
   ba86f88e2d3b16ea1fcac34358c079d26c564ad172813cbb01f617e45d0bcbbd), a row in
   `hostio_refusal_rows`: native-build exit 1 with `[host_thunk_formal_escape]`
@@ -86,6 +90,7 @@ wins:
   over examples/, crates/*/tests fixtures and conformance/ of programs that
   native-build today with such a formal: none newly refuses.
 - **AC-2.** Reverting R2 reddens t2, j1, l1 and h1-h3, each by name.
+  Reverting R1/R2 or the Q1 liveness rule reddens h6.
   With the R3 walk disabled, x1 stops producing `[host_thunk_formal_escape]`;
   report what it produces. A build that runs with parity at `rw`/3 is handed
   back, not fixed.
@@ -100,4 +105,13 @@ Hand back if:
 - it needs a kernel change, a new HostIO primitive, or a `catalog/` edit;
 - the performed-bind route cannot take the R2 shape;
 - the backend refuses a zero-argument indirect Call to a host closure;
-- any capture is move-only.
+- any capture is move-only;
+- the plan reaches `host_thunk_body_oriented_match`, or `oriented_segment_split`
+  from a non-thunk template: advancing hand-back with the message; never lower
+  under the caller's frame.
+
+## §1b hard-stop inventory
+
+1. "a deferred HostIO argument whose formal is never forced, or whose body is
+   a separate activation, was planned as if forced within the caller's
+   activation — keyed on where the thunk runs." (§1a 0 -> 1, advancing.)
