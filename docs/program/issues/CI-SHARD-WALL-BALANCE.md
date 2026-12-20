@@ -80,18 +80,35 @@ Respin on base e6b2c8559:
 - **AC-1 held-out.** The regenerated `held-out-report.json` shows the raw
   arm at or under 1.25 on both 50574794826 and 50576612358 at K = 1 and
   K = 1.777. If any cell exceeds 1.25, stop and report. Do not tune.
-- **AC-1 candidate run.** On the candidate's own CI run, the slowest shard
-  job wall (unnormalized) is at most 1.25 times the median, and
+- **AC-1 candidate run.** On the candidate's own CI run, divide each
+  shard's test-phase wall by that job's runner speed v, measured as the
+  median realized/basis ratio over the shard's tests. The slowest
+  normalized wall is at most 1.25 times the median. This checks the plan
+  against the real test set on the candidate tree (new and drifted tests
+  show up as within-shard deviation). Load balance itself is the held-out
+  arm's job, because v shares the basis with the planner. The unnormalized
+  job-wall ratio is reported in AC-2, not gated: no static plan observes v
+  (Architect `evt_63fsp8cy8z3w8`; Steward ruling 2026-12-20).
   `scripts/check-ci-shard-union.py` stays green, so every test still runs
   exactly once. The run's refresh-due warning names neither the supervisor
   nor the network-service native-build identity. QA lists by name any
   refresh-due test that landed after 50599092850.
+- **AC-1 speed stability (read-only).** Runs R: 50599092850, 50574794826,
+  50576612358 and the candidate run. T: tests with a passed record in all
+  four. r(t) is the median over R of seconds(t); s(j, run) is the median
+  over tests of T on shard j of seconds(t, run) / r(t). If Spearman rho of
+  s(., candidate) against s(., 50599092850) by shard index (n = 13) is
+  at least 0.643 (one-sided alpha 0.01), speed is stable per shard and a
+  static speed term is possible again: stop and report instead of merging.
+  QA posts the 13 s values per run, |T|, and all six pairwise rhos as data
+  (Architect `evt_24y9t17pt23d3`).
 - **AC-1 residue.** scripts/, .github/ and crates/*/tests have no consumer
   of the removed names and no 50114545035 hit beyond the historical
   CI-DURATION-BASIS-REFRESH citation.
 - **AC-2.** Before/after table in the handoff: full-run wall and slowest
   shard wall for the two held-out runs against the candidate's run. The
-  45-minute raw full-run wall is reported, not gated.
+  45-minute raw full-run wall and the candidate's unnormalized job-wall
+  ratio are reported, not gated.
 
 ## Stop
 
@@ -105,3 +122,7 @@ Respin on base e6b2c8559:
    multi-source mean the live planner does not have (it reads one pinned
    basis, run 50114545035) — keyed on the number of sources behind each live
    weight."
+2. (Architect, verbatim) "unnormalized candidate-run job-wall ratio gated
+   against a static plan whose shards meet runner speeds drawn after the
+   plan is fixed -- keyed on per-job runner speed, which no static plan
+   observes." (`evt_63fsp8cy8z3w8`)
