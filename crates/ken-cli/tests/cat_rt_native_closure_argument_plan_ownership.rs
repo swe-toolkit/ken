@@ -25,8 +25,17 @@
 //! (Architect evt_4ypsry4skvbt1). RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT keys a
 //! pending checked recursive marker on its own call's reference (Architect
 //! evt_76enpz9bcrwwg), which moves both past the transplant refusal; both then
-//! stop at the missing `int_to_uint16_raw` primitive while unit bodies are
-//! defined.
+//! stopped at the missing `int_to_uint16_raw` primitive while unit bodies are
+//! defined. RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES adds the fixed-width
+//! conversions, and both then stop at the value-position refusal in the same
+//! unit body, which RT-NATIVE-STATIC-CLOSURE-VALUE-POSITION-BUILD owns.
+//! RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY moves them past it to the
+//! bracket settlement, the present first boundary of its narrowed AC-1
+//! (Steward evt_6a4qwn2ta0epj): line_service and supervisor stop at the
+//! placement refusal (brackets.rs:478), the bracket fixtures at the
+//! worker-route refusal (bracket_emission.rs:152).
+//! RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns both. The selected-pending
+//! fixture now builds and runs natively.
 
 #![cfg(target_os = "linux")]
 
@@ -172,6 +181,19 @@ fn build_source_with(
     suppress_reissue: bool,
     meet_companion: Option<bool>,
 ) -> Observed {
+    build_source_observed(example, source, suppress_reissue, meet_companion, false)
+}
+
+/// As `build_source_with`; `drop_capturing_workers` runs the build with the
+/// template-only decision ignoring the capturing-worker class of its census,
+/// on the build's own thread.
+fn build_source_observed(
+    example: &str,
+    source: &str,
+    suppress_reissue: bool,
+    meet_companion: Option<bool>,
+    drop_capturing_workers: bool,
+) -> Observed {
     let roots = [repository().join("catalog/packages")];
     let artifacts = tempfile::tempdir().unwrap();
     std::thread::scope(|scope| {
@@ -186,14 +208,19 @@ fn build_source_with(
                         ken_runtime::with_static_formal_run_observations(|| {
                             ken_runtime::with_closure_argument_response_row_observations(|| {
                                 ken_runtime::with_closure_argument_owner_refusal_families(|| {
-                                    ken_cli::build_native_program_with_roots(
+                                    let build = || ken_cli::build_native_program_with_roots(
                                         source,
                                         ken_cli::SourceFormat::Ken,
                                         &roots,
                                         "native-program",
                                         artifacts.path(),
                                         profile(),
-                                    )
+                                    );
+                                    if drop_capturing_workers {
+                                        ken_runtime::with_template_only_capturing_worker_consumers_ignored(build)
+                                    } else {
+                                        build()
+                                    }
                                 })
                             })
                         })
@@ -389,45 +416,46 @@ fn closure_argument_owner(owner: &str) -> Option<u32> {
         .ok()
 }
 
-/// The missing fixed-width conversion primitive refusal, which line_service
-/// and supervisor reach once a pending checked recursive marker is consumed
-/// only by its own call (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT, Architect
-/// evt_76enpz9bcrwwg). It is raised while unit bodies are defined, before any
-/// generated context is lowered and before the ledger closes; the successor
-/// RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES owns it.
-fn fixed_width_conversion_primitive_refusal() -> Next {
-    Next::Exact {
-        code: "N0001",
-        refusal: concat!(
-            "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
-            "PrimitiveCall: primitive int_to_uint16_raw is not in the supported ",
-            "native set"
-        )
-        .into(),
-    }
+/// The bracket settlement's placement refusal (brackets.rs:478), the present
+/// first boundary of line_service and supervisor under CAPACITY's narrowed
+/// AC-1 (Steward evt_6a4qwn2ta0epj). Every region filed at the marked S is
+/// placed at a continuation specialization, and the closure-argument
+/// emission lowering S matches none of them.
+/// RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns the next move.
+const BRACKET_PLACEMENT_REFUSAL: &str = concat!(
+    "ObjectEmission/checked_process_object: Cranelift backend failure: native static ",
+    "transition planner invariant failed; please report this compiler bug: a marked ",
+    "bracket settlement is lowered outside its K call's emission placement"
+);
+
+/// The bracket settlement's worker-route refusal (bracket_emission.rs:152),
+/// the present first boundary of the bracket fixtures under the same
+/// narrowing: a handler-owned response K entered through its capturing
+/// worker reaches a settlement planned for K's body layout.
+/// RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns the next move.
+const BRACKET_WORKER_ROUTE_REFUSAL: &str = concat!(
+    "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
+    "StaticResponseDeferred: a worker-entered response K reached a bracket settlement ",
+    "planned for its body layout"
+);
+
+/// line_service's and supervisor's transition boundary.
+fn bracket_settlement_placement_refusal() -> Next {
+    Next::Exact { code: "N0003", refusal: BRACKET_PLACEMENT_REFUSAL.to_string() }
 }
 
-/// The refusal VALUE-POSITION-BUILD owns (Architect evt_4hvek1mkz8mft): a
-/// closure-argument unit body lowers a closure that captures a static closure
-/// argument.
-const VALUE_POSITION_REFUSAL: &str = "a closure capturing a static closure argument is not admitted";
-
-/// Transition pin; VALUE-POSITION-BUILD owns the next move (Architect
-/// evt_4hvek1mkz8mft). The build moved past pending-call admission and the
-/// C4 worker disposition refusal into a closure-argument unit body, and stops
-/// at the value-position refusal, as the one-specialization row does.
-fn assert_value_position_refusal(label: &str, observed: &Observed) {
+/// Transition pin; RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns the next
+/// move. The build moves past pending-call admission, the C4 worker
+/// disposition refusal and the value-position refusal, and stops at the
+/// bracket settlement's worker-route refusal.
+fn assert_bracket_worker_route_refusal(label: &str, observed: &Observed) {
     assert!(
         !observed.refusal.contains(WORKER_TEMPLATE_REFUSAL),
         "{label}: regressed to the C4 refusal: {}",
         observed.refusal
     );
-    assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
-    assert_eq!(
-        observed.refusal,
-        format!("{CLOSURE_ARGUMENT_REFUSAL_PREFIX}{VALUE_POSITION_REFUSAL}"),
-        "{label}"
-    );
+    assert_eq!(observed.code, "N0003", "{label}: {}", observed.refusal);
+    assert_eq!(observed.refusal, BRACKET_WORKER_ROUTE_REFUSAL, "{label}");
 }
 
 /// Every pending-call admission the build issued, grouped by producer, split
@@ -503,10 +531,9 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
     }
 }
 
-// Transition sentinel, retired by RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES,
-// the WP that owns the missing fixed-width conversion primitive, as on
-// supervisor. MEASURED: the refusal, its
-// code, the absence of the C4 refusal and the plan families recorded while
+// Transition sentinel, retired by RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE,
+// the WP that owns the bracket settlement's placement refusal, as on
+// supervisor. MEASURED: the refusal, its code, the absence of the C4 refusal and the plan families recorded while
 // line_service builds, with and without the continuation re-issue, the entry
 // positions each static formal `next` projects to, and the pending-call
 // admissions. CLAIMED: the continuation, response and aggregate families are
@@ -520,38 +547,41 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
 // opens with templates 32 and 33 of template-only body 4001 represented once
 // per generated context (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER), and each
 // `serve_loop` marker is consumed by its own call, not a nested argument call
-// (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT). The static formal crosses as its
-// capture run. The admission assertions are a durable invariant, labelled at
-// `assert_admitted_per_specialization`. THE GAP: the primitive refusal fires
-// while unit bodies are defined, before any generated context is lowered and
-// before the ledger closes, so neither the per-context checked calls, the
-// close, nor native lowering of the specializations is exercised here; and
-// the refusal alone cannot tell a marker consumed by its own call from one
-// that was never pending.
+// (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT), the fixed-width conversions
+// lower natively (RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES), and the
+// value-position refusal no longer fires
+// (RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY). The static formal crosses
+// as its capture run. The admission assertions are a durable invariant,
+// labelled at `assert_admitted_per_specialization`. THE GAP: the refusal
+// fires at the bracket settlement, before close, so the row witnesses neither
+// the close, AC-2b/c/d, nor native parity; and the refusal alone cannot tell
+// a marker consumed by its own call from one that was never pending.
 #[test]
 fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
-    let observed = assert_moved("line_service", fixed_width_conversion_primitive_refusal());
+    let observed = assert_moved("line_service", bracket_settlement_placement_refusal());
     assert_not_applicable_per_specialization("line_service", &observed);
 }
 
-// Transition sentinel, retired by RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES,
-// the WP that owns the missing fixed-width conversion primitive. MEASURED: no
-// prior family or C4 refusal; exact N0001 `int_to_uint16_raw` primitive
-// refusal. CLAIMED: the producer alternative sets and the covered
-// template-only overrides pass planning, the checked recursive template
-// ledger opens with template 24 of template-only body 3237 represented once
-// per generated context (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER), and the
-// `run_actions` template 23 marker is consumed by its own call, not the nested
-// `list_append` argument call (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT). THE
-// GAP: the refusal fires while unit bodies are defined, before any generated
-// context is lowered and before the ledger closes; this does not exercise the
-// per-context checked calls, the close, native unit lowering, or prove which
+// Transition sentinel, retired by RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE,
+// the WP that owns the bracket settlement's placement refusal. MEASURED: no
+// prior family or C4 refusal; exact N0003 placement refusal. CLAIMED: the producer
+// alternative sets and the covered template-only overrides pass planning, the
+// checked recursive template ledger opens with template 24 of template-only
+// body 3237 represented once per generated context
+// (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER), the `run_actions` template 23
+// marker is consumed by its own call, not the nested `list_append` argument
+// call (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT), and the fixed-width
+// conversions lower natively (RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES),
+// and the value-position refusal no longer fires
+// (RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY). THE GAP: the refusal
+// fires at the bracket settlement, before close, so the row witnesses
+// neither the close, AC-2b/c/d, nor native parity; it does not prove which
 // worker template a lowering consumer would read, and the refusal alone
 // cannot tell a marker consumed by its own call from one that was never
 // pending.
 #[test]
 fn supervisor_refusal_moves_past_producer_alternative_sets() {
-    assert_moved("supervisor", fixed_width_conversion_primitive_refusal());
+    assert_moved("supervisor", bracket_settlement_placement_refusal());
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and
@@ -719,7 +749,9 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 
 // Durable invariant (Architect evt_107hv7m9hgg21 AC-1, evt_1pjp65wb03zc4).
 // MEASURED: the pending-call admissions issued for TWO_SPECIALIZATION_SELECTED_PENDING,
-// the closure-argument families recorded and the refusal. CLAIMED: the
+// the closure-argument families recorded, that the native build succeeds, and
+// the artifact's exit status, stdout and stderr against the interpreter's run
+// of the same source (CAPACITY AC-1d, Steward evt_6a4qwn2ta0epj). CLAIMED: the
 // selected pending call in `delayed` is admitted ValidatedResponseOwner once
 // per closure-argument copy, under its own `ClosureArgument(S)` owner and
 // never under the replaced declaration's raw owner: each copy finds its own
@@ -728,18 +760,20 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 // copies agree on the owner-free route, its source provenance and the
 // (arm, body) of every leaf. The owner validator
 // admits each witness, so no closure-argument family refuses. Two copies,
-// because the source passes two different closures. The refusal assertion is
-// a transition pin; VALUE-POSITION-BUILD owns the next move (Architect
-// evt_4hvek1mkz8mft): the build passes C4 and stops at the value-position
-// refusal inside a closure-argument unit body. THE GAP: the refusal precedes
-// the emitter's per-owner reads (`pending_result_validated_owner`,
-// `owner_fed_match_population`), so this row does not exercise them. The CASL
-// m4 window recorded zero shifts before the value-position refusal.
+// because the source passes two different closures. Both copies then lower
+// and run, and the program's observable result is the interpreter's. THE
+// GAP: the row does not observe bracket settlement multi-id entries. "0
+// multi-id settlements" is not claimed here: it transfers to
+// RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE (Steward evt_4pcj1qrcyhqwd). The
+// interpreter's console
+// streams are non-terminal, as the artifact's piped streams are, so both take
+// the same arm of `main`; the other arm is not run.
 #[test]
 fn selected_pending_call_is_validated_once_per_closure_argument_specialization() {
     let label = "two-specialization selected pending";
-    let observed = build_source(label, TWO_SPECIALIZATION_SELECTED_PENDING, false);
-    assert_value_position_refusal(label, &observed);
+    let run = build_and_run_source(label, TWO_SPECIALIZATION_SELECTED_PENDING);
+    assert_native_matches_interpreter(label, &run);
+    let observed = &run.observed;
     assert!(
         observed.families.is_empty(),
         "{label}: a closure-argument owner family refused: {:?}",
@@ -796,6 +830,98 @@ fn selected_pending_call_is_validated_once_per_closure_argument_specialization()
     }
 }
 
+/// A source that builds natively: the admissions and refused families
+/// observed while building it, its artifact's run, and the interpreter's run
+/// of the same source.
+struct NativeRun {
+    observed: Observed,
+    native_status: Option<i32>,
+    native_stdout: Vec<u8>,
+    native_stderr: Vec<u8>,
+    interpreted: ken_runtime::EffectObservation,
+}
+
+/// Build `example` in process as `build_source` does, but require the build
+/// to succeed; then run the artifact, and the interpreter on the same source.
+fn build_and_run_source(example: &str, source: &str) -> NativeRun {
+    let roots = [repository().join("catalog/packages")];
+    let artifacts = tempfile::tempdir().unwrap();
+    std::thread::scope(|scope| {
+        // The same 256 MiB stack `build_source_observed` supplies.
+        std::thread::Builder::new()
+            .stack_size(256 * 1024 * 1024)
+            .spawn_scoped(scope, || {
+                let ((built, families), admissions) =
+                    ken_runtime::with_selected_pending_call_admissions(|| {
+                        ken_runtime::with_closure_argument_owner_refusal_families(|| {
+                            ken_cli::build_native_program_with_roots(
+                                source,
+                                ken_cli::SourceFormat::Ken,
+                                &roots,
+                                "native-program",
+                                artifacts.path(),
+                                profile(),
+                            )
+                        })
+                    });
+                let compiled = built
+                    .unwrap_or_else(|error| panic!("{example}: the native build refused: {error}"));
+                let process = std::process::Command::new(&compiled.artifact.executable_path)
+                    .arg("native-program")
+                    .current_dir(artifacts.path())
+                    .output()
+                    .unwrap_or_else(|error| panic!("{example}: native run: {error:?}"));
+                let mut host = ken_interp::CaptureHost::new(Vec::new());
+                let interpreted = ken_cli::run_program_effect_observation(
+                    source,
+                    ken_cli::SourceFormat::Ken,
+                    &roots,
+                    &[b"native-program".to_vec()],
+                    &[],
+                    artifacts.path().as_os_str().as_encoded_bytes(),
+                    &mut host,
+                )
+                .unwrap_or_else(|error| panic!("{example}: interpreter run: {error:?}"));
+                NativeRun {
+                    observed: Observed {
+                        refusal: String::new(),
+                        code: String::new(),
+                        families,
+                        runs: Vec::new(),
+                        rows: Vec::new(),
+                        meet_refusals: Vec::new(),
+                        environment_refusals: Vec::new(),
+                        template_only_overrides: Vec::new(),
+                        admissions,
+                    },
+                    native_status: process.status.code(),
+                    native_stdout: process.stdout,
+                    native_stderr: process.stderr,
+                    interpreted,
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    })
+}
+
+/// The artifact's observable result is the interpreter's.
+fn assert_native_matches_interpreter(label: &str, run: &NativeRun) {
+    assert_eq!(run.interpreted.terminal_error, None, "{label}: interpreter terminal error");
+    assert_eq!(run.native_status, Some(run.interpreted.exit_status), "{label}: exit status");
+    assert_eq!(
+        String::from_utf8_lossy(&run.native_stdout),
+        String::from_utf8_lossy(&run.interpreted.stdout),
+        "{label}: stdout"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.native_stderr),
+        String::from_utf8_lossy(&run.interpreted.stderr),
+        "{label}: stderr"
+    );
+}
+
 fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentResponseRowObservation> {
     observed.rows.iter().filter(|row| row.family == family).collect()
 }
@@ -803,19 +929,18 @@ fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentR
 fn assert_issued_per_specialization(family: &str) {
     let label = "two-specialization bracket";
     let issued = build_source(label, TWO_SPECIALIZATION_BRACKET, false);
-    // Transition pin; VALUE-POSITION-BUILD owns the next move (Architect
-    // evt_4hvek1mkz8mft). MEASURED: the refusal, its code, the absence of the
-    // C4 refusal and the families recorded on the two-specialization fixture.
+    // Transition pin; RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns the next
+    // move. MEASURED: the refusal, its code, the absence of the C4 refusal and
+    // the families recorded on the two-specialization fixture.
     // CLAIMED: the boundary environment issuer and the result-proof builder
     // admit a closure-argument specialization's capture words per (owner,
     // seat), closure-argument units are lowered under their own owner,
     // pending-call admission is issued per copy, and C4 admits the covered
-    // template-only overrides, so no closure-argument family refuses and the
-    // build reaches the value-position refusal in a unit body. THE GAP: the
-    // text is the only discriminator between this and other ClosureArgument
-    // N0001 refusals. The CASL m4 window recorded zero shifts before the
-    // value-position refusal.
-    assert_value_position_refusal(label, &issued);
+    // template-only overrides, so no closure-argument family refuses, and the
+    // build moves past the value-position refusal to the bracket settlement's
+    // worker-route refusal. THE GAP: the text is the only discriminator
+    // between this and other StaticResponseDeferred N0003 refusals.
+    assert_bracket_worker_route_refusal(label, &issued);
     assert!(
         issued.families.is_empty(),
         "{label}: a closure-argument owner family refused first: {:?}",
@@ -864,7 +989,7 @@ fn assert_issued_per_specialization(family: &str) {
 // demand, and the owner law's verdict on each. CLAIMED: every such row is
 // rooted at its own specialization with its own identity, the replaced
 // declaration is provenance only, and the owner validator admits it. THE
-// GAP: the build still refuses later, at the value-position refusal, so the rows
+// GAP: the build still refuses later, at the bracket settlement, so the rows
 // are observed at installation rather than in an emitted artifact. The
 // first-family assertion inside is a transition pin, labelled there.
 #[test]
@@ -932,8 +1057,8 @@ fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
 // that root with the same arena answer. CLAIMED: the guard refuses only when
 // per-owner verdicts disagree; two owners under one root that agree fold as
 // before, so no meet refusal is raised and the build refuses later, at the
-// value-position refusal VALUE-POSITION-BUILD owns (Architect
-// evt_4hvek1mkz8mft), with no family. A guard that refused on any same-root pair would
+// bracket settlement's worker-route refusal
+// RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns, with no family. A guard that refused on any same-root pair would
 // refuse here. THE GAP: the agreeing pair is supplied by test support, at the
 // same guarded sites where the opposite-answer row shows the companion
 // reaches the guard.
@@ -951,20 +1076,26 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
         "{label}: a closure-argument owner family refused under the agreeing companion: {:?}",
         agreeing.families
     );
-    assert_value_position_refusal(label, &agreeing);
+    assert_bracket_worker_route_refusal(label, &agreeing);
 }
 
-// Transition sentinel; VALUE-POSITION-BUILD owns the next move (Architect
-// evt_4hvek1mkz8mft). MEASURED: the first code/text, absence of the C4 refusal,
-// and no refused owner family or boundary environment read. CLAIMED: the
-// single-copy fixture moves past owner validation and C4 and enters
-// define_unit_body for its CA unit. The diagnostic probe located the refusal
-// at lower_expr's LexicalClosure arm (core.rs:18699 on the C4 base), passing
-// closure origin 1032 to refuse_unspliced_capturing_worker. THE GAP: the test
-// itself pins the text, not its producer. The map readback pins carriage only:
-// it does not show later consumption of either template or native parity.
-// The CASL m4 window recorded zero shifts before the value-position refusal;
-// entry into define_unit_body alone does not reach the lexical claim consumer.
+// Transition sentinel, retired by RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE,
+// which takes this fixture into its population (transferred, Steward
+// evt_6a4qwn2ta0epj). MEASURED: the first code/text, absence of the C4
+// refusal, and no refused owner family or boundary environment read.
+// CLAIMED: the single-copy fixture moves past owner validation, C4 and the
+// value-position refusal, and stops at the bracket settlement's worker-route
+// refusal, byte-identical to the two-specialization fixture's. THE GAP: the
+// test itself pins the text, not its producer, and this fixture is outside
+// the 21-region 7e D0 census, so its region placement is unmeasured.
+// The template-only override count is 0: that is the CAPACITY 7d consumer
+// census outcome, which keeps both bodies executable (Architect
+// evt_7wj1gq3jm7v0n items 1 and 2; Steward evt_2cxjmfq2399xy). The earlier
+// count of 2 predates 7d. A fallback of the worker disposition to template-only
+// gives 2 again, so the count separates the 7d arm from that regression.
+// RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns any change to it, and records 0
+// as its starting value. With no override, no template carriage is observed
+// here.
 #[test]
 fn one_specialization_bracket_moves_past_worker_disposition() {
     let label = "one-specialization bracket";
@@ -973,12 +1104,8 @@ fn one_specialization_bracket_moves_past_worker_disposition() {
         !observed.refusal.contains(WORKER_TEMPLATE_REFUSAL),
         "{label}: regressed to the C4 refusal: {}", observed.refusal
     );
-    assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
-    assert_eq!(
-        observed.refusal,
-        format!("{CLOSURE_ARGUMENT_REFUSAL_PREFIX}a closure capturing a static closure argument is not admitted"),
-        "{label}"
-    );
+    assert_eq!(observed.code, "N0003", "{label}: {}", observed.refusal);
+    assert_eq!(observed.refusal, BRACKET_WORKER_ROUTE_REFUSAL, "{label}");
     assert!(
         observed.families.is_empty(),
         "{label}: a closure-argument owner family refused first: {:?}",
@@ -991,11 +1118,10 @@ fn one_specialization_bracket_moves_past_worker_disposition() {
     );
     assert_eq!(
         observed.template_only_overrides.len(),
-        2,
-        "{label}: both measured D0 template-only bodies must reach override setup: {:?}",
+        0,
+        "{label}: the 7d census keeps both bodies executable, so none is a template-only override: {:?}",
         observed.template_only_overrides
     );
-    assert_specialized_template_carriage(label, &observed.template_only_overrides);
 }
 
 /// `run_actions` takes a static closure argument `next`, is called with two
@@ -1098,52 +1224,107 @@ const UNCOVERED_TEMPLATE_REFUSAL: &str = concat!(
     "compose with that yet"
 );
 
-// Durable invariant (the C4 coverage relation, Architect evt_1ex0p5wjccphz),
-// observed through its refusal; it changes only with that ruling. MEASURED:
-// the code and refusal of the SAME_SCOPE_SIBLING_TEMPLATE build, the families
-// and boundary environment reads refused, and the post-override recorder.
-// CLAIMED: a template-only body selected only under a capturing
-// specialization's own root covers that specialization alone. It does not
-// cover the declaration copy that encloses it (coverage runs from the
-// enclosing copy to its capturing closures, never back), nor a sibling
-// capturing specialization of the same copy, whose scope context is the same
-// but whose root is neither its own nor that copy's. Both are overrides of
-// the bracket body and its continuation here, so the planning-side validator
-// refuses them, before override setup and with no owner family refused. A
-// relation that admitted any root sharing the queried specialization's scope
-// context covers both and passes C4. Retention of the narrow rule's two
-// covering roots is observed elsewhere: the enclosing copy's root on
-// line_service (the m-root mutation reddens it) and a declaration copy's own
-// root on the two-specialization fixtures. THE GAP: the refusal names
-// neither the specialization nor the body, so this row cannot tell which
-// uncovered pair the validator met first: the declaration copy's or the
-// sibling's. A diagnostic probe measured the population: eight uncovered
-// pairs, both template bodies under each of the two declaration copies and
-// the two sibling copies, while each of the two bracketing specializations
-// covers both bodies under its own root.
+// Durable invariant (the C4 coverage relation, Architect evt_1ex0p5wjccphz,
+// retargeted under evt_7wj1gq3jm7v0n), observed through refusals; it changes
+// only with those rulings. MEASURED: the code, refusal and refused families of
+// the SAME_SCOPE_SIBLING_TEMPLATE build when the template-only decision
+// ignores the capturing-worker class of the worker-body census, and the
+// refusal of the unmutated build. CLAIMED: the sibling template body is run by
+// a capturing closure worker, so the census keeps it executable; a plan that
+// nonetheless treats it as template-only disagrees with that census and
+// refuses at planning time by name, with no owner family refused, before the
+// C4 coverage validator or override setup can run. Unmutated, the build
+// raises neither the C4 coverage refusal nor the agreement refusal. The C4
+// validator (closure_argument_worker_disposition_refusal) and the coverage
+// relation stay in place as backstops. THE GAP: C4 is unreachable while class
+// (iv) is never superseded.
 #[test]
 fn template_selected_under_a_capturing_sibling_covers_neither_its_scope_nor_a_sibling() {
     let label = "same-scope sibling template";
+    let mutated = build_source_observed(label, SAME_SCOPE_SIBLING_TEMPLATE, false, None, true);
+    assert_eq!(mutated.code, "N0003", "{label}: {}", mutated.refusal);
+    assert_eq!(mutated.refusal, TEMPLATE_ONLY_CENSUS_DISAGREEMENT, "{label}");
+    assert!(
+        mutated.families.is_empty(),
+        "{label}: a closure-argument owner family refused first: {:?}",
+        mutated.families
+    );
     let observed = build_source(label, SAME_SCOPE_SIBLING_TEMPLATE, false);
-    assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
-    assert_eq!(
+    assert_ne!(
         observed.refusal,
         format!("{CLOSURE_ARGUMENT_REFUSAL_PREFIX}{UNCOVERED_TEMPLATE_REFUSAL}"),
-        "{label}"
+        "{label}: the C4 coverage refusal fired, so the census classified the sibling body template-only"
     );
-    assert!(
-        observed.families.is_empty(),
-        "{label}: a closure-argument owner family refused first: {:?}",
-        observed.families
+    assert_ne!(
+        observed.refusal, TEMPLATE_ONLY_CENSUS_DISAGREEMENT,
+        "{label}: the census disagreement refusal fired without the mutation"
     );
-    assert!(
-        observed.environment_refusals.is_empty(),
-        "{label}: a boundary environment read refused first: {:?}",
-        observed.environment_refusals
-    );
-    assert!(
-        observed.template_only_overrides.is_empty(),
-        "{label}: override setup ran, so the validator admitted an uncovered template: {:?}",
-        observed.template_only_overrides
+}
+
+/// The CAPACITY step 7d planning-time agreement refusal, as rendered at
+/// object emission.
+const TEMPLATE_ONLY_CENSUS_DISAGREEMENT: &str = concat!(
+    "ObjectEmission/checked_process_object: Cranelift backend failure: native static ",
+    "transition planner invariant failed; please report this compiler bug: ",
+    "a template-only worker body has a consumer no generated context supersedes"
+);
+
+/// Build `source` on the CLI's 256 MiB elaboration stack and return the
+/// refusal's code and text. With `drop_capturing_workers`, the template-only
+/// decision ignores the capturing-worker class of its census on this thread.
+fn census_refusal(label: &str, source: &str, drop_capturing_workers: bool) -> (String, String) {
+    let roots = [repository().join("catalog/packages")];
+    let artifacts = tempfile::tempdir().unwrap();
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024 * 1024)
+            .spawn_scoped(scope, || {
+                let build = || {
+                    ken_cli::build_native_program_with_roots(
+                        source,
+                        ken_cli::SourceFormat::Ken,
+                        &roots,
+                        "native-program",
+                        artifacts.path(),
+                        profile(),
+                    )
+                };
+                let built = if drop_capturing_workers {
+                    ken_runtime::with_template_only_capturing_worker_consumers_ignored(build)
+                } else {
+                    build()
+                };
+                let error = match built {
+                    Ok(_) => panic!("{label}: the native build was expected to refuse"),
+                    Err(error) => error,
+                };
+                (error.code().as_str().to_owned(), error.to_string())
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    })
+}
+
+// Durable invariant (guard control, CAPACITY step 7d). MEASURED: the refusal
+// of the two-specialization bracket fixture when the template-only decision
+// ignores the capturing-worker class of the worker-body census, and the
+// refusal without that mutation. CLAIMED: a worker body that a capturing
+// closure worker runs has a consumer no generated context supersedes, so a
+// plan that treats it as template-only disagrees with its census and refuses
+// at planning time by name; the unmutated plan keeps the body executable and
+// never raises that refusal. THE GAP: the disagreeing classification is
+// supplied by test support; no unmutated plan disagrees with its census,
+// because the census decides the classification.
+#[test]
+fn template_only_worker_body_disagreeing_with_its_census_refuses_at_planning() {
+    let label = "two-specialization bracket";
+    let (code, refusal) = census_refusal(label, TWO_SPECIALIZATION_BRACKET, true);
+    assert_eq!(code, "N0003", "{label}: {refusal}");
+    assert_eq!(refusal, TEMPLATE_ONLY_CENSUS_DISAGREEMENT, "{label}");
+    let (_, unmutated) = census_refusal(label, TWO_SPECIALIZATION_BRACKET, false);
+    assert_ne!(
+        unmutated, TEMPLATE_ONLY_CENSUS_DISAGREEMENT,
+        "{label}: the census disagreement refusal fired without the mutation"
     );
 }

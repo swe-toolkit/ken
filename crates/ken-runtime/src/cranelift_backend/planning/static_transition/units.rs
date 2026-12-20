@@ -129,7 +129,7 @@ pub(in crate::cranelift_backend) struct EmittableUnit<'plan> {
     /// This unit's scheduling entry — the axis a CALL names.
     planned_node: StaticNodeId,
     definition: AbiUnitDefinition,
-    header: AbiFrameHeader,
+    raw_header: super::abi::RawAbiHeader,
     slots: &'plan [AbiSlot],
 }
 
@@ -139,6 +139,12 @@ impl<'plan> EmittableUnit<'plan> {
     /// cannot fabricate one or do arithmetic on it.
     pub(in crate::cranelift_backend) fn function(self) -> PredeclaredFunctionId {
         self.function
+    }
+
+    /// Step 7b: this unit as the defining unit of its own body, stamped by
+    /// the planner.
+    pub(in crate::cranelift_backend) fn defining_unit(self) -> super::owner_roles::DefiningUnit {
+        super::owner_roles::DefiningUnit::stamp(self.function)
     }
 
     /// The occurrence origin of this unit's body, for
@@ -167,10 +173,12 @@ impl<'plan> EmittableUnit<'plan> {
         self.definition
     }
 
-    /// The declared activation-frame header. ⚠ `frame_bytes` is derived from
-    /// the slot run by `B2R`; do not recompute it from [`Self::slots`].
-    pub(in crate::cranelift_backend) fn header(self) -> AbiFrameHeader {
-        self.header
+    /// The declared activation-frame header of this unit's definition. ⚠
+    /// `frame_bytes` is derived from the slot run by `B2R`; do not recompute
+    /// it from [`Self::slots`]. A body emitted under a closure-argument root
+    /// reads [`StaticTransitionPlan::effective_abi_header`] instead.
+    pub(in crate::cranelift_backend) fn raw_header(self) -> super::abi::RawAbiHeader {
+        self.raw_header
     }
 
     /// This unit's declared slots, in `B2R`'s layout order: parameters,
@@ -529,7 +537,7 @@ impl StaticTransitionPlan<'_> {
             body_occurrence: descriptor.body_occurrence,
             planned_node: descriptor.planned_node,
             definition: descriptor.definition,
-            header: descriptor.header,
+            raw_header: descriptor.raw_header,
             slots,
         })
     }
@@ -1167,22 +1175,23 @@ mod tests {
             .expect_err("the mutation must reach its rejecting arm")
         };
 
+        // Raw by design: a test fixture corrupting a descriptor, not emitted under any owner.
         let closure_unit = base
             .descriptors
             .iter()
-            .position(|d| d.header.captures == 1)
+            .position(|d| d.raw_header.raw().captures == 1)
             .expect("the fixture must have a unit with exactly one capture");
 
         let mut measured = Vec::new();
 
         // D5 class 1 -- a MISSING capture slot.
         let mut missing = base.clone();
-        missing.descriptors[closure_unit].header.captures = 0;
+        missing.descriptors[closure_unit].raw_header.raw_mut().captures = 0;
         measured.push(("missing capture slot", check(&missing)));
 
         // D5 class 2 -- an EXTRA capture slot.
         let mut extra = base.clone();
-        extra.descriptors[closure_unit].header.captures = 2;
+        extra.descriptors[closure_unit].raw_header.raw_mut().captures = 2;
         measured.push(("extra capture slot", check(&extra)));
 
         // D5 class 3 -- an implicit caller-environment TAIL.

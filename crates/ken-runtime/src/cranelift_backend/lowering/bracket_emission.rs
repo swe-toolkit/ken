@@ -12,7 +12,7 @@ use super::core::ContinuationDirectEmissionSeat;
 use super::{
     BracketSettlement, BracketSettlementMode, Lowering, LoweringEnvironmentBinding, LoweringOperand,
 };
-use crate::cranelift_backend::surface::{backend_module, CraneliftBackendError, LoweringCause};
+use crate::cranelift_backend::surface::{backend_module, unsupported, CraneliftBackendError, LoweringCause};
 use crate::RuntimeExpr;
 
 impl Lowering<'_> {
@@ -138,12 +138,21 @@ impl Lowering<'_> {
             Some((row.base_owner(), row.effect_source_owner())),
         );
         let unclaimed = self.bracket_effect_claim.take().is_some();
-        let settled = settled?;
+        let (body, entry, k_env) = settled?;
         if unclaimed {
             return Err(Self::bracket_error(
                 "an InPlace S effect claim was not consumed by its effect",
             ));
         }
+        // CAPACITY step 7b (Architect evt_182n74qc05pzk): no worker route is
+        // ruled for a bracket settlement.
+        if matches!(entry, super::core::ResponseKEntry::Worker { .. }) {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "StaticResponseDeferred",
+                "a worker-entered response K reached a bracket settlement planned for its body layout",
+            ));
+        }
+        let settled = (body, k_env);
         self.bracket_ledger
             .consume_outcome_merge(region.id(), region.outcome_merge())?;
         self.bracket_ledger
@@ -192,7 +201,8 @@ impl Lowering<'_> {
         use cranelift_codegen::ir::{ExternalName, InstructionData};
         use std::collections::{BTreeMap, BTreeSet};
 
-        let pairs: Vec<_> = self.bracket_view.regions()
+        // The regions this Function's emission instance lowers (step 7).
+        let pairs: Vec<_> = self.bracket_view.regions_at(Some(emission_owner))
             .filter_map(BracketSettlement::k_transfer_pair).collect();
         let pending = std::mem::take(&mut self.function_local.pending_k_transfer_discharges);
         let carried = std::mem::take(&mut self.function_local.carried_invocation_emissions);
@@ -205,8 +215,8 @@ impl Lowering<'_> {
         }).collect::<Result<BTreeSet<_>, _>>()?;
         let mut carried_insts = BTreeSet::new();
         for (record, inst) in &carried {
-            if self.static_transition_plan.carried_invocation_context(
-                record.continuation_origin, record.recursive_position, record.body_origin,
+            if self.static_transition_plan.carried_invocation_context_in(
+                Some(emission_owner), record.continuation_origin, record.recursive_position, record.body_origin,
             )? != Some(record.context) {
                 return Err(Self::bracket_error("a carried-invocation context call does not resolve to its planner binding"));
             }
@@ -273,7 +283,7 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    fn bracket_error(message: &str) -> CraneliftBackendError {
+    pub(super) fn bracket_error(message: &str) -> CraneliftBackendError {
         backend_module(LoweringCause::PlannerInvariant, message.to_string())
     }
 }

@@ -31,6 +31,7 @@ use super::closure_arguments::ClosureArgumentSpecializationId;
 use super::continuations::ContinuationSourceSlotAuthority;
 use super::occurrences::{occurrence_authority, StaticOriginId};
 use super::semantic_ir::ConstructorIdentity;
+use super::owner_roles::DefiningUnit;
 use super::{
     occurrence_subtree_contains, peel_checked_bracket_operation, planner_capacity_error, planner_error,
     CheckedIhEnvironmentTransport, CraneliftBackendError, StaticTransitionPlan,
@@ -165,8 +166,8 @@ pub(in crate::cranelift_backend) struct StaticResponseContextDemand {
     effect_origin: StaticOriginId,
     operation_root_origin: StaticOriginId,
     selected_operation_origin: StaticOriginId,
-    effect_source_owner: super::units::PredeclaredFunctionId,
-    operation_source_owner: super::units::PredeclaredFunctionId,
+    effect_source_owner: DefiningUnit,
+    operation_source_owner: DefiningUnit,
     effect_environment: Vec<StaticResponseEffectInput>,
     vis_origin: StaticOriginId,
     operation: HostOpV1,
@@ -203,15 +204,13 @@ impl StaticResponseContextDemand {
         self.effect_origin
     }
 
-    pub(in crate::cranelift_backend) fn effect_source_owner(
-        &self,
-    ) -> super::units::PredeclaredFunctionId {
+    /// The defining unit of the row's host effect (step 7b role).
+    pub(in crate::cranelift_backend) fn effect_source_owner(&self) -> DefiningUnit {
         self.effect_source_owner
     }
 
-    pub(in crate::cranelift_backend) fn operation_source_owner(
-        &self,
-    ) -> super::units::PredeclaredFunctionId {
+    /// The defining unit of the row's selected operation (step 7b role).
+    pub(in crate::cranelift_backend) fn operation_source_owner(&self) -> DefiningUnit {
         self.operation_source_owner
     }
 
@@ -680,8 +679,8 @@ pub(in crate::cranelift_backend) struct StaticResponseContinuation {
     response_origin: StaticOriginId,
     effect_origin: StaticOriginId,
     operation_root_origin: StaticOriginId,
-    effect_source_owner: super::units::PredeclaredFunctionId,
-    operation_source_owner: super::units::PredeclaredFunctionId,
+    effect_source_owner: DefiningUnit,
+    operation_source_owner: DefiningUnit,
     effect_environment: Vec<StaticResponseEffectInput>,
     vis_origin: StaticOriginId,
     operation: HostOpV1,
@@ -717,15 +716,13 @@ impl StaticResponseContinuation {
         self.effect_origin
     }
 
-    pub(in crate::cranelift_backend) fn effect_source_owner(
-        &self,
-    ) -> super::units::PredeclaredFunctionId {
+    /// The defining unit of the row's host effect (step 7b role).
+    pub(in crate::cranelift_backend) fn effect_source_owner(&self) -> DefiningUnit {
         self.effect_source_owner
     }
 
-    pub(in crate::cranelift_backend) fn operation_source_owner(
-        &self,
-    ) -> super::units::PredeclaredFunctionId {
+    /// The defining unit of the row's selected operation (step 7b role).
+    pub(in crate::cranelift_backend) fn operation_source_owner(&self) -> DefiningUnit {
         self.operation_source_owner
     }
 
@@ -949,6 +946,11 @@ impl StaticResponseOwnerId {
 
     pub(in crate::cranelift_backend) fn ordinal(self) -> u32 {
         self.0
+    }
+
+    #[cfg(test)]
+    pub(in crate::cranelift_backend) fn for_test(ordinal: u32) -> Self {
+        Self(ordinal)
     }
 }
 
@@ -1435,7 +1437,8 @@ pub(in crate::cranelift_backend) struct RelayHostResponseArm {
     pub(in crate::cranelift_backend) constructor_tag: u64,
     pub(in crate::cranelift_backend) pattern_fields: usize,
     pub(in crate::cranelift_backend) case_body: StaticOriginId,
-    pub(in crate::cranelift_backend) source_owner: super::units::PredeclaredFunctionId,
+    /// Step 7b: the defining unit of the arm's Effect, stamped by the planner.
+    pub(in crate::cranelift_backend) source_owner: DefiningUnit,
     pub(in crate::cranelift_backend) route: HostResponseRoute,
     pub(in crate::cranelift_backend) field_binders: Vec<u32>,
 }
@@ -2025,7 +2028,8 @@ impl StaticTransitionPlan<'_> {
                 }
                 Ok(RelayHostResponseArm {
                     constructor: constructor.clone(), constructor_tag,
-                    pattern_fields: case.binders, case_body, source_owner,
+                    pattern_fields: case.binders, case_body,
+                    source_owner: DefiningUnit::stamp(source_owner),
                     route: *route, field_binders,
                 })
             }).collect::<Result<Vec<_>, CraneliftBackendError>>()?;
@@ -3389,16 +3393,17 @@ impl StaticTransitionPlan<'_> {
             .ok_or_else(|| planner_error(
                 "a response K worker body has no predeclared source owner",
             ))?;
-        let effect_source_owner = self.semantic.function_owner(route.effect_origin)?
+        // Step 7b: the planner stamps the row's defining units here.
+        let effect_source_owner = DefiningUnit::stamp(self.semantic.function_owner(route.effect_origin)?
             .ok_or_else(|| planner_error(
                 "a static response effect has no predeclared source owner",
-            ))?;
-        let operation_source_owner = self.semantic.function_owner(selected_operation_origin)?
+            ))?);
+        let operation_source_owner = DefiningUnit::stamp(self.semantic.function_owner(selected_operation_origin)?
             .ok_or_else(|| planner_error(
                 "a selected response operation has no predeclared source owner",
-            ))?;
+            ))?);
         let effect_environment = match static_response_effect_environment(
-            self, base_owner, effect_source_owner, route.effect_origin, selected_operation_origin,
+            self, base_owner, effect_source_owner.function(), route.effect_origin, selected_operation_origin,
             &captures, &continuation_inputs,
         )? {
             Ok(environment) => environment,
@@ -4855,7 +4860,7 @@ impl StaticTransitionPlan<'_> {
         self.static_response_feasibility_ledger_filtered(None)
     }
 
-    pub(in crate::cranelift_backend) fn is_static_response_effect(
+    pub(in crate::cranelift_backend::planning) fn is_static_response_effect(
         &self,
         effect_origin: StaticOriginId,
     ) -> bool {
@@ -4864,7 +4869,7 @@ impl StaticTransitionPlan<'_> {
             .any(|row| row.effect_origin() == effect_origin)
     }
 
-    pub(in crate::cranelift_backend) fn is_static_response_operation_root(
+    pub(in crate::cranelift_backend::planning) fn is_static_response_operation_root(
         &self,
         origin: StaticOriginId,
     ) -> bool {
@@ -4896,6 +4901,10 @@ impl StaticTransitionPlan<'_> {
     /// population does, `None` when the origin is not a response operation root.
     /// Consumed by the lowering production site as a TOTAL match (§7): adding a
     /// `ResponseDisposition` variant reddens the build there.
+    /// Source classification, not an instance view (CAPACITY step 7, item-5
+    /// ruling): rows are written per K unit (`base_owner`), never per the
+    /// instance lowering this origin. Instance selection is the exact-identity
+    /// readers' job (placeholder license, relay drive, selected caller).
     pub(in crate::cranelift_backend) fn response_disposition_at_operation_root(
         &self,
         origin: StaticOriginId,
@@ -5296,7 +5305,7 @@ impl StaticTransitionPlan<'_> {
     /// body is contained by every other candidate K body. That fallback handler
     /// must also contain a unit-less P1. Selection is by structural ownership,
     /// never by specialization ordinal, origin proximity, or runtime state.
-    pub(in crate::cranelift_backend) fn deferred_response_handler_owner(
+    pub(in crate::cranelift_backend::planning) fn deferred_response_handler_owner(
         &self,
         row: &DeferredResponseRow,
     ) -> Result<Option<ContinuationEmissionOwner>, CraneliftBackendError> {
@@ -5703,6 +5712,10 @@ impl StaticTransitionPlan<'_> {
     /// A response-bearing `Vis` whose operation has been assigned a response
     /// owner. Used when a non-owner function tries to transfer its raw lexical
     /// continuation: that is an owner-boundary violation, not a generic closure.
+    /// Source classification, not an instance view (CAPACITY step 7, item-5
+    /// ruling): rows are written per K unit (`base_owner`), never per the
+    /// instance lowering this origin. Instance selection is the exact-identity
+    /// readers' job (placeholder license, relay drive, selected caller).
     pub(in crate::cranelift_backend) fn specialized_response_at_vis(
         &self,
         vis_origin: StaticOriginId,
@@ -5714,6 +5727,10 @@ impl StaticTransitionPlan<'_> {
     /// The classify verdict for a response `Vis` keyed by its host-effect origin
     /// (the effects production seat), same contract as
     /// [`Self::response_disposition_at_operation_root`].
+    /// Source classification, not an instance view (CAPACITY step 7, item-5
+    /// ruling): rows are written per K unit (`base_owner`), never per the
+    /// instance lowering this origin. Instance selection is the exact-identity
+    /// readers' job (placeholder license, relay drive, selected caller).
     pub(in crate::cranelift_backend) fn response_disposition_at_effect(
         &self,
         effect_origin: StaticOriginId,
@@ -6017,7 +6034,7 @@ impl StaticTransitionPlan<'_> {
         Ok(Some(row.k_ret_identity()))
     }
 
-    pub(in crate::cranelift_backend) fn checked_ih_static_response_return_boundary(
+    pub(in crate::cranelift_backend::planning) fn checked_ih_static_response_return_boundary(
         &self,
         selected_caller: &ContinuationCallIdentity,
     ) -> Result<Option<Vec<CheckedIhStaticResponseReturnBoundary>>, CraneliftBackendError> {

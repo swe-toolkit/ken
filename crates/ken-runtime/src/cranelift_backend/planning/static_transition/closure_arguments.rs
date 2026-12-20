@@ -7,6 +7,7 @@ use super::{
     planner_capacity_error, planner_error,
 };
 use super::abi::AbiCaptureProvenance;
+use super::continuations::EffectiveInstance;
 use super::continuations::BodyEmissionDisposition;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -92,6 +93,8 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static SUPPRESS_CONTINUATION_REISSUE: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+    static IGNORE_TEMPLATE_ONLY_CAPTURING_WORKERS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
     static AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION: std::cell::Cell<Option<bool>> =
         const { std::cell::Cell::new(None) };
     static AGGREGATE_OWNERSHIP_MEET_REFUSALS:
@@ -175,6 +178,29 @@ pub fn with_closure_argument_owner_refusal_families<T>(
     let result = operation();
     let families = OWNER_REFUSALS.with(|slot| slot.borrow_mut().take().expect("owner refusal window"));
     (result, families)
+}
+
+/// CAPACITY step 7d mutation: inside `operation`, the template-only decision
+/// ignores the capturing-worker class of its census. The census itself, and
+/// the planning-time agreement check that reads it, are unchanged.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_template_only_capturing_worker_consumers_ignored<T>(operation: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            IGNORE_TEMPLATE_ONLY_CAPTURING_WORKERS.with(|flag| flag.set(false));
+        }
+    }
+    IGNORE_TEMPLATE_ONLY_CAPTURING_WORKERS.with(|flag| {
+        assert!(!flag.replace(true), "template-only census mutations cannot nest");
+    });
+    let _restore = Restore;
+    operation()
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn template_only_capturing_worker_consumers_ignored() -> bool {
+    IGNORE_TEMPLATE_ONLY_CAPTURING_WORKERS.with(std::cell::Cell::get)
 }
 
 /// Revert control: inside `operation`, the continuation fixed point issues a
@@ -1101,7 +1127,7 @@ impl StaticTransitionPlan<'_> {
     /// Declaration and CapturingClosure scopes, in identity order. This is the
     /// only enumerator of replacements; every re-issuing family and the owner
     /// validator read it, and nothing else.
-    pub(in crate::cranelift_backend) fn closure_argument_replacements(
+    pub(in crate::cranelift_backend::planning) fn closure_argument_replacements(
         &self,
         owner: PredeclaredFunctionId,
     ) -> Vec<ClosureArgumentSpecializationId> {
@@ -1355,7 +1381,7 @@ impl StaticTransitionPlan<'_> {
         &self,
         record: &super::responses::StaticResponseContinuation,
     ) -> Result<Option<PredeclaredFunctionId>, CraneliftBackendError> {
-        let provenance = [record.effect_source_owner(), record.operation_source_owner()];
+        let provenance = [record.effect_source_owner().function(), record.operation_source_owner().function()];
         self.reissued_record_refusal(record.base_owner(), &provenance)
     }
 
@@ -1384,8 +1410,8 @@ impl StaticTransitionPlan<'_> {
                 root_replaced_owner,
                 root_is_replaced_declaration: matches!(root,
                     ContinuationEmissionOwner::Predeclared(owner) if excluded.contains(&owner)),
-                effect_source_owner: record.effect_source_owner().0,
-                operation_source_owner: record.operation_source_owner().0,
+                effect_source_owner: record.effect_source_owner().function().0,
+                operation_source_owner: record.operation_source_owner().function().0,
                 owner_refusal: self.response_row_refusal(record)?.map(|owner| owner.0),
             });
         }
@@ -1622,16 +1648,34 @@ impl StaticTransitionPlan<'_> {
         owner: ContinuationEmissionOwner,
         seat: StaticOriginId,
     ) -> Result<Vec<super::continuations::ClosureCaptureWord>, CraneliftBackendError> {
+        Ok(self.closure_capture_words_and_worker(owner, seat)?.1)
+    }
+
+    /// [`Self::closure_capture_words`] together with the capturing worker
+    /// whose ABI they are, from the one root and `workers` branch, so the
+    /// words and the worker a boundary environment records cannot disagree
+    /// (Architect evt_4nbwj150b7532, 3c). `None` exactly when the words are
+    /// the literal captures.
+    pub(in crate::cranelift_backend) fn closure_capture_words_and_worker(
+        &self,
+        owner: ContinuationEmissionOwner,
+        seat: StaticOriginId,
+    ) -> Result<
+        (Option<ClosureArgumentSpecializationId>, Vec<super::continuations::ClosureCaptureWord>),
+        CraneliftBackendError,
+    > {
         use super::continuations::{ClosureCaptureSlot, ClosureCaptureWord};
         let root = match self.continuation_emission_root(owner)? {
             ContinuationEmissionOwner::ClosureArgument(root) => Some(root),
             _ => None,
         };
-        let (_, slots) = super::continuations::closure_capture_slots(self, root, seat)?;
-        Ok(slots.into_iter().map(|slot| match slot {
+        let (worker, slots) = super::continuations::closure_capture_slots(self, root, seat)?;
+        Ok((worker, slots.into_iter().map(|slot| match slot {
             ClosureCaptureSlot::Literal { origin, .. } => ClosureCaptureWord::Occurrence(origin),
-            ClosureCaptureSlot::Run { source, .. } => ClosureCaptureWord::StaticArgumentRun(source),
-        }).collect())
+            ClosureCaptureSlot::Run { argument, word, slot, source } => {
+                ClosureCaptureWord::StaticArgumentRun { argument, word, slot, source }
+            }
+        }).collect()))
     }
 
     /// The named refusal for a reader of a worker capture list that has no
@@ -1660,7 +1704,7 @@ impl StaticTransitionPlan<'_> {
     /// original owner `O`, and `closure_argument_static_index(S, p)` names a
     /// static argument. Static-ness is read from the specialization record,
     /// never from whether a W ordinal exists.
-    pub(in crate::cranelift_backend) fn static_slot_specialization(
+    pub(in crate::cranelift_backend::planning) fn static_slot_specialization(
         &self,
         emission: ContinuationEmissionOwner,
         coordinate: super::continuations::ContinuationSourceCoordinate,
@@ -1753,7 +1797,8 @@ impl StaticTransitionPlan<'_> {
         let key = match record.scope {
             ClosureArgumentScope::Declaration => source_position,
             ClosureArgumentScope::CapturingClosure { .. } => {
-                match source_position.checked_sub(base.header.parameters) {
+                // Raw by design: a closure-argument coordinate in its base declaration, not emitted under any owner.
+                match source_position.checked_sub(base.raw_header.raw().parameters) {
                     Some(capture) => capture,
                     // A capturing closure's own parameters are never static.
                     None => return Ok(None),
@@ -1780,8 +1825,9 @@ impl StaticTransitionPlan<'_> {
         let base = self.abi.descriptors.get(record.original_owner.0 as usize)
             .filter(|descriptor| descriptor.function == record.original_owner)
             .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
-        let parameters = base.header.parameters;
-        let inputs = parameters.checked_add(base.header.captures)
+        // Raw by design: a closure-argument entry position in its base declaration, not emitted under any owner.
+        let parameters = base.raw_header.raw().parameters;
+        let inputs = parameters.checked_add(base.raw_header.raw().captures)
             .ok_or_else(|| planner_capacity_error("closure argument entry run exhausted"))?;
         if source_position >= inputs {
             return Err(planner_error("a closure argument entry position is outside its source run"));
@@ -1971,7 +2017,7 @@ impl StaticTransitionPlan<'_> {
     /// The workers a call of a static formal can reach: that formal's argument
     /// worker in every specialization of its declaration. `None` when the
     /// callee is not a static formal.
-    pub(in crate::cranelift_backend) fn static_formal_call_targets(
+    pub(in crate::cranelift_backend::planning) fn static_formal_call_targets(
         &self,
         callee: StaticOriginId,
     ) -> Result<Option<BTreeSet<PredeclaredFunctionId>>, CraneliftBackendError> {
@@ -1996,7 +2042,7 @@ impl StaticTransitionPlan<'_> {
     /// The workers a curried call `p a… b…` reaches when `callee` is the
     /// inner application `p a…` of a static formal whose argument body is a
     /// lexical closure: that inner closure's worker in every specialization.
-    pub(in crate::cranelift_backend) fn static_formal_curried_call_targets(
+    pub(in crate::cranelift_backend::planning) fn static_formal_curried_call_targets(
         &self,
         callee: StaticOriginId,
     ) -> Result<Option<BTreeSet<PredeclaredFunctionId>>, CraneliftBackendError> {
@@ -2041,6 +2087,42 @@ impl StaticTransitionPlan<'_> {
         coordinate: super::ContinuationSourceCoordinate,
         declared_slot: u32,
     ) -> Result<(), CraneliftBackendError> {
+        // A static formal's run word: the coordinate names `id`'s own entry,
+        // as the projection's run-word arm issued it (continuations.rs, the
+        // `source_owner == function` arm). Membership is that run, from its
+        // one authority; never a numeric agreement.
+        if let super::ContinuationSourceCoordinate::EntryAbi { source_owner, source_abi_position, .. } = coordinate {
+            if source_owner == self.closure_argument_function(id)? {
+                let record = self.closure_argument_specialization(id)?;
+                let mut found = None;
+                for (index, argument) in record.arguments.iter().enumerate() {
+                    if argument.worker.is_some() || argument.captures == 0 {
+                        continue;
+                    }
+                    let run = super::continuations::closure_argument_static_formal_run(self, id, index)?;
+                    if run.iter().any(|member| member.coordinate == coordinate)
+                        && found.replace(index).is_some()
+                    {
+                        return Err(planner_error(
+                            "a closure-argument entry coordinate is a word of two static argument runs",
+                        ));
+                    }
+                }
+                if found.is_none() {
+                    return Err(planner_error(
+                        "a closure-argument entry frame declares no static-argument run word for \
+                         this specialization-owned coordinate",
+                    ));
+                }
+                if source_abi_position != declared_slot {
+                    return Err(planner_error(
+                        "an entry-frame claim's declared slot is not the position at which that \
+                         closure-argument frame declares the run word",
+                    ));
+                }
+                return Ok(());
+            }
+        }
         let original_owner = self.closure_argument_specialization(id)?.original_owner;
         let source_position = super::continuations::predeclared_entry_frame_slot(self, original_owner, coordinate)?
             .ok_or_else(|| planner_error(
@@ -2169,11 +2251,24 @@ impl StaticTransitionPlan<'_> {
     /// capturing-closure worker of its own specialization.
     pub(in crate::cranelift_backend) fn constructs_capturing_worker(
         &self,
-        function: PredeclaredFunctionId,
+        instance: EffectiveInstance,
         closure_origin: StaticOriginId,
     ) -> Result<bool, CraneliftBackendError> {
-        Ok(self.closure_argument_scope_of(function)?.is_some_and(|context| {
-            self.closure_arguments.workers.contains_key(&(context, closure_origin))
+        Ok(self.capturing_worker_of(instance, closure_origin)?.is_some())
+    }
+
+    /// The capturing-closure worker the emission `function` constructs at
+    /// `closure_origin`, the single authority for that fact (Architect
+    /// evt_4nbwj150b7532, 3a). A closure value built there names this worker
+    /// as its code, so an emission that receives the value calls it without
+    /// an override entry of its own.
+    pub(in crate::cranelift_backend) fn capturing_worker_of(
+        &self,
+        instance: EffectiveInstance,
+        closure_origin: StaticOriginId,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        Ok(self.closure_argument_scope_of(instance.function())?.and_then(|context| {
+            self.closure_arguments.workers.get(&(context, closure_origin)).copied()
         }))
     }
 
@@ -2379,8 +2474,9 @@ mod static_index_tests {
             .position(|(index, descriptor)| descriptor.function.0 as usize == index)
             .expect("the witness has an indexed source descriptor");
         let owner = plan.abi.descriptors[index].function;
-        plan.abi.descriptors[index].header.parameters = 2;
-        plan.abi.descriptors[index].header.captures = 2;
+        // Raw by design: a test fixture corrupting a descriptor, not emitted under any owner.
+        plan.abi.descriptors[index].raw_header.raw_mut().parameters = 2;
+        plan.abi.descriptors[index].raw_header.raw_mut().captures = 2;
         let parameters = 2;
         let (_, declaration_origin) = plan.declaration_occurrences.iter().next()
             .map(|(symbol, origin)| (symbol.clone(), *origin))

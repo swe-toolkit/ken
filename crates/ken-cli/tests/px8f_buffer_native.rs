@@ -928,11 +928,20 @@ const WRITE_ALL_CLASSIFIER_STACK_BYTES: usize =
 /// MEASURED: two actual compilations of the same PX8-F source differ in exactly
 /// one planner-derived expected-source validation input. Their typed graph
 /// topology and independently observed terminal population are equal, while the
-/// selected query changes from the reached duplicate-terminal refusal to the
-/// missing-seed refusal.
+/// selected query changes from Ok to the missing-seed refusal. The selected
+/// validation is the sorted-first specialized row (response owner 0, entered by
+/// a value-returning checked-IH transport call attributed to its construct).
 /// CLAIMED: a D0 expected source is an input to validation, never an input to
-/// graph construction or terminal observation.
-/// THE GAP: this does not decide placement or execute the later D0/D1/D2 repair.
+/// graph construction or terminal observation; and the selected owner's actual
+/// entry is attributed and validates. CAPACITY (Architect PX8-F rulings,
+/// Steward evt_5wwzm7489jp88): recording that entry as a dispatch instead turns
+/// the same baseline into the can_exit refusal, so the Ok is the entry-kind law
+/// and not a blind instrument.
+/// THE GAP: only the selected validation is asserted. Response owner 1's row
+/// refuses because its continuation context enters owner 0, whose terminal
+/// joins its reach; seed-relative reachability, member absorption and the abort
+/// record are a separate instrument node. This does not decide placement or
+/// execute the later D0/D1/D2 repair.
 #[test]
 fn grafted_spine_expected_source_changes_validation_not_actual_lowering_graph() {
     std::thread::Builder::new()
@@ -971,19 +980,18 @@ fn grafted_spine_expected_source_changes_validation_not_actual_lowering_graph() 
                     exact.validations
                 );
             };
-            let exact_refusal = selected
-                .outcome
-                .as_ref()
-                .expect_err("the current raw terminal population remains duplicated");
             assert!(
-                exact_refusal.contains("independently observed terminals instead of one")
-                    && !exact_refusal.contains("no actual seed edge"),
-                "the baseline validation must reach past source selection: {exact_refusal}"
+                selected.owner.is_some(),
+                "the selected validation must be a specialized response-owner row: {selected:?}"
             );
+            if let Err(exact_refusal) = &selected.outcome {
+                panic!("the selected baseline validation must be Ok: {exact_refusal}");
+            }
             let replacement = u32::MAX;
             assert_ne!(selected.expected_source, replacement);
 
             let mutation = ken_runtime::GraftedSpineValidationMutation::SubstituteExpectedSource {
+                owner: selected.owner,
                 member: selected.member,
                 original: selected.expected_source,
                 replacement,
@@ -1023,10 +1031,12 @@ fn grafted_spine_expected_source_changes_validation_not_actual_lowering_graph() 
             assert_eq!(mutated.validations.len(), exact.validations.len());
             let mut changed = 0usize;
             for (before, after) in exact.validations.iter().zip(&mutated.validations) {
-                if before.member == selected.member
+                if before.owner == selected.owner
+                    && before.member == selected.member
                     && before.expected_source == selected.expected_source
                 {
                     changed += 1;
+                    assert_eq!(after.owner, before.owner);
                     assert_eq!(after.member, before.member);
                     assert_eq!(after.expected_source, replacement);
                     let error = after
@@ -1036,13 +1046,12 @@ fn grafted_spine_expected_source_changes_validation_not_actual_lowering_graph() 
                     assert!(error.contains("no actual seed edge"), "{error}");
                     eprintln!(
                         "grafted-spine AC-3: member={} expected-source {} -> {}; \
-                         topology-edges={} terminals={}; exact={}; mutated={}",
+                         topology-edges={} terminals={}; exact=Ok; mutated={}",
                         before.member,
                         before.expected_source,
                         after.expected_source,
                         exact.topology.len(),
                         exact.terminals.len(),
-                        exact_refusal,
                         error,
                     );
                 } else {

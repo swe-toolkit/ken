@@ -373,38 +373,145 @@ impl BracketSettlementControlView {
         Ok(view)
     }
 
-    pub(in crate::cranelift_backend) fn regions(&self)
+    /// Every region, keyed by its own identity. Planning-private: a raw
+    /// iteration crosses emission instances (step 7, Architect
+    /// evt_5gv5rwp6m516m); lowering reads [`Self::regions_at`].
+    pub(in crate::cranelift_backend::planning) fn regions(&self)
         -> impl Iterator<Item = &BracketSettlement> { self.regions.values() }
 
+    /// One region by its identity. A `BracketSettlementId` names one instance,
+    /// so this lookup is not raw-keyed and stays visible to lowering.
     pub(in crate::cranelift_backend) fn region(&self, id: BracketSettlementId)
         -> Option<&BracketSettlement> { self.regions.get(&id) }
 
-    /// Regions whose return clause is contained in the exact body now lowered.
-    pub(in crate::cranelift_backend) fn clauses_inside(
-        &self, body: StaticOriginId,
-    ) -> impl Iterator<Item = &BracketSettlement> {
-        self.clauses_inside.get(&body).into_iter().flatten()
-            .filter_map(|id| self.regions.get(id))
+    /// Every region's identity, for the per-lowering claim ledger, which opens
+    /// one claim per region instance. Identity-keyed, never looked up by a
+    /// source origin.
+    pub(in crate::cranelift_backend) fn region_identities(&self)
+        -> impl Iterator<Item = &BracketSettlement> { self.regions.values() }
+
+    fn candidates<'v, I: IntoIterator<Item = &'v BracketSettlementId>>(&'v self, ids: Option<I>)
+        -> Result<Vec<&'v BracketSettlement>, CraneliftBackendError> {
+        ids.into_iter().flatten().map(|id| self.regions.get(id).ok_or_else(||
+            planner_error("a bracket settlement identity has no validated region")))
+            .collect()
     }
 
-    pub(in crate::cranelift_backend) fn settlement_at(
+    /// The regions emission instance `placement` lowers: those placed at it
+    /// and every inline (row-less) region.
+    pub(in crate::cranelift_backend) fn regions_at(
+        &self, placement: Option<ContinuationEmissionOwner>,
+    ) -> impl Iterator<Item = &BracketSettlement> {
+        self.regions.values().filter(move |region| {
+            bracket_region_selected(region.row.is_some(), region.k_placement, placement)
+        })
+    }
+
+    /// Regions whose return clause is contained in the exact body now lowered,
+    /// as instance `placement` sees them (step-7 item 3, clause projection per
+    /// Architect evt_40nc8pd20mt4h item 2): placed at it, or inline.
+    pub(in crate::cranelift_backend) fn clauses_inside_at(
+        &self, body: StaticOriginId, placement: Option<ContinuationEmissionOwner>,
+    ) -> Result<Vec<&BracketSettlement>, CraneliftBackendError> {
+        let candidates = self.candidates(self.clauses_inside.get(&body))?
+            .into_iter()
+            .map(|region| Ok((region,
+                region.clause_origin().ok_or_else(||
+                    planner_error("a region filed under clauses_inside has no return clause"))?,
+                region.row.is_some(), region.k_placement)))
+            .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+        project_bracket_clauses(&candidates, placement)
+    }
+
+    /// The settlement region instance `placement` lowers at `origin` (item 3).
+    pub(in crate::cranelift_backend) fn settlement_for(
         &self, origin: StaticOriginId, placement: Option<ContinuationEmissionOwner>,
     ) -> Result<Option<&BracketSettlement>, CraneliftBackendError> {
-        let Some(ids) = self.by_settlement.get(&origin) else { return Ok(None) };
-        let [id] = ids.as_slice() else {
-            return Err(planner_error("one settlement origin names two bracket instances"));
-        };
-        let region = self.regions.get(id).ok_or_else(||
-            planner_error("a bracket settlement identity has no validated region"))?;
-        // A marked S is lowered where its K call is emitted. A lowering
-        // anywhere else would claim the settlement from another code identity.
-        if region.row.is_some() && placement != region.k_placement {
-            return Err(planner_error(
-                "a marked bracket settlement is lowered outside its K call's emission placement",
-            ));
-        }
-        Ok(Some(region))
+        let candidates = self.candidates(self.by_settlement.get(&origin))?;
+        project_bracket_settlement(
+            &candidates.iter().map(|region| (*region, region.row.is_some(), region.k_placement))
+                .collect::<Vec<_>>(),
+            placement,
+        )
     }
+}
+
+/// Whether instance `placement` sees a region (Architect step-7 item 3): a
+/// placed region (one with a row) only at its own K placement; an inline
+/// region (no row, keyed by raw source origins, `k_placement = None`) at
+/// every placement, as `settlement_at` returned it before the projection.
+fn bracket_region_selected(
+    row_some: bool,
+    k_placement: Option<ContinuationEmissionOwner>,
+    placement: Option<ContinuationEmissionOwner>,
+) -> bool {
+    !row_some || k_placement == placement
+}
+
+/// The per-instance settlement projection, a pure function of the regions at
+/// one origin and the lowering's placement (Architect step-7 item 3).
+///
+/// - no candidate: `Ok(None)`;
+/// - exactly one placed-at-`placement` or inline region: that region;
+/// - two or more selected: a planner error;
+/// - an inline region coexisting with a placed one: a planner error at every
+///   placement;
+/// - none selected while placed regions exist: the placement refusal, never
+///   `Ok(None)`.
+pub(super) fn project_bracket_settlement<T: Copy>(
+    candidates: &[(T, bool, Option<ContinuationEmissionOwner>)],
+    placement: Option<ContinuationEmissionOwner>,
+) -> Result<Option<T>, CraneliftBackendError> {
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    // An inline region coexisting with a placed one at one origin refuses for
+    // every placement, not only at the placed region's own: the inline arm
+    // would otherwise be selected silently wherever the placed one is not.
+    if candidates.iter().any(|(_, row_some, _)| !*row_some)
+        && candidates.iter().any(|(_, row_some, _)| *row_some)
+    {
+        return Err(planner_error("an inline bracket region shares its settlement origin with a placed region"));
+    }
+    let mut selected = candidates.iter()
+        .filter(|(_, row_some, k_placement)| bracket_region_selected(*row_some, *k_placement, placement));
+    match (selected.next(), selected.next()) {
+        (Some(only), None) => Ok(Some(only.0)),
+        (Some(_), Some(_)) => Err(planner_error("two bracket regions share origin and placement")),
+        (None, _) => Err(planner_error(
+            "a marked bracket settlement is lowered outside its K call's emission placement",
+        )),
+    }
+}
+
+/// The per-instance `clauses_inside` projection: every region placed at
+/// `placement` or inline. Distinct return clauses in one body are lawful;
+/// one return clause seen twice at one placement, or one return clause
+/// with both an inline and a placed region, refuses.
+pub(super) fn project_bracket_clauses<T: Copy, K: Copy + Ord>(
+    candidates: &[(T, K, bool, Option<ContinuationEmissionOwner>)],
+    placement: Option<ContinuationEmissionOwner>,
+) -> Result<Vec<T>, CraneliftBackendError> {
+    let mut kinds: BTreeMap<K, (bool, bool)> = BTreeMap::new();
+    for &(_, clause, row_some, _) in candidates {
+        let entry = kinds.entry(clause).or_default();
+        if row_some { entry.1 = true } else { entry.0 = true }
+    }
+    if kinds.values().any(|&(inline, placed)| inline && placed) {
+        return Err(planner_error(
+            "an inline bracket region shares its return clause with a placed region"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut selected = Vec::new();
+    for &(region, clause, row_some, k_placement) in candidates {
+        if !bracket_region_selected(row_some, k_placement, placement) { continue; }
+        if !seen.insert(clause) {
+            return Err(planner_error(
+                "two bracket regions of one return clause are visible at one placement"));
+        }
+        selected.push(region);
+    }
+    Ok(selected)
 }
 
 #[derive(Clone, Debug)]
@@ -1162,6 +1269,86 @@ pub(super) fn validate_direct_rebuild<'src>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Step 7, item 3 (Architect, step-7 AC-0 ruling): the per-instance bracket
+    // projection as a pure function of (candidates, placement).
+    // Promise class: durable invariant -- each row states one arm of the
+    // projection table and stays green under any extension that keeps it.
+    // MEASURED: the projection's selection and refusals on synthetic
+    // candidates. CLAIMED: lowering reaches regions only through it
+    // (`settlement_for`, `clauses_inside_at`, `regions_at`; the raw accessors
+    // are planning-private). GAP: no example program on the three rows has an
+    // inline region, so the inline arm is pinned only here.
+    fn placement(n: u32) -> Option<ContinuationEmissionOwner> {
+        Some(ContinuationEmissionOwner::Predeclared(super::super::units::PredeclaredFunctionId(n)))
+    }
+
+    #[test]
+    fn bracket_projection_selects_the_region_placed_at_the_lowering_placement() {
+        let candidates = [("p2", true, placement(2)), ("p3", true, placement(3))];
+        assert_eq!(project_bracket_settlement(&candidates, placement(2)).unwrap(), Some("p2"));
+        assert_eq!(project_bracket_settlement(&candidates, placement(3)).unwrap(), Some("p3"));
+        assert_eq!(project_bracket_settlement::<&str>(&[], placement(2)).unwrap(), None);
+    }
+
+    #[test]
+    fn bracket_projection_refuses_a_placed_region_at_another_placement() {
+        let error = project_bracket_settlement(&[("p2", true, placement(2))], placement(3)).unwrap_err();
+        assert!(error.to_string().contains("lowered outside its K call's emission placement"), "{error}");
+    }
+
+    #[test]
+    fn bracket_projection_returns_an_inline_region_at_every_placement() {
+        let candidates = [("inline", false, None)];
+        for p in [None, placement(2), placement(3)] {
+            assert_eq!(project_bracket_settlement(&candidates, p).unwrap(), Some("inline"));
+        }
+    }
+
+    #[test]
+    fn bracket_projection_refuses_an_inline_region_beside_a_placed_one() {
+        let candidates = [("inline", false, None), ("p2", true, placement(2))];
+        for p in [placement(2), placement(3), None] {
+            let error = project_bracket_settlement(&candidates, p).unwrap_err();
+            assert!(error.to_string().contains("shares its settlement origin with a placed region"), "{error}");
+        }
+    }
+
+    #[test]
+    fn bracket_projection_refuses_two_regions_at_one_origin_and_placement() {
+        let candidates = [("a", true, placement(2)), ("b", true, placement(2))];
+        let error = project_bracket_settlement(&candidates, placement(2)).unwrap_err();
+        assert!(error.to_string().contains("two bracket regions share origin and placement"), "{error}");
+    }
+
+    #[test]
+    fn bracket_clause_projection_keeps_placed_at_placement_and_inline() {
+        let candidates = [("p2", 10, true, placement(2)), ("p3", 10, true, placement(3)), ("inline", 11, false, None)];
+        assert_eq!(project_bracket_clauses(&candidates, placement(2)).unwrap(), vec!["p2", "inline"]);
+        assert_eq!(project_bracket_clauses(&candidates, placement(4)).unwrap(), vec!["inline"]);
+    }
+
+    #[test]
+    fn bracket_clause_projection_returns_distinct_clauses_placed_at_one_placement() {
+        let candidates = [("a", 10, true, placement(2)), ("b", 11, true, placement(2))];
+        assert_eq!(project_bracket_clauses(&candidates, placement(2)).unwrap(), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn bracket_clause_projection_refuses_one_clause_placed_twice_at_one_placement() {
+        let candidates = [("a", 10, true, placement(2)), ("b", 10, true, placement(2))];
+        let error = project_bracket_clauses(&candidates, placement(2)).unwrap_err();
+        assert!(error.to_string().contains("two bracket regions of one return clause"), "{error}");
+    }
+
+    #[test]
+    fn bracket_clause_projection_refuses_an_inline_and_placed_region_of_one_clause() {
+        let candidates = [("inline", 10, false, None), ("p2", 10, true, placement(2))];
+        for p in [placement(2), placement(3), None] {
+            let error = project_bracket_clauses(&candidates, p).unwrap_err();
+            assert!(error.to_string().contains("shares its return clause with a placed region"), "{error}");
+        }
+    }
 
     fn template(settlement: u32) -> BracketStaticRegion {
         BracketStaticRegion {

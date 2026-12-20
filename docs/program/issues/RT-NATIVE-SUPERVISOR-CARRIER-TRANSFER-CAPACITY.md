@@ -613,6 +613,9 @@ after the step-4 population measurement. Entry 1 is independent.
 18. Nested activation's terminal charged to the outer seed: keyed on
     terminal-node membership in one global absorbing set, not on the seed's
     member or activation.
+19. item-5 terminal-member selection refuses a response-owner body lowering a
+    second specialized effect whose rows belong to other owners — keyed on
+    owner presence rather than on the effect the owner's row is keyed at
 20. B: the handler-owned drive (owner 3) lowers owner 4's eliminator case bodies through drive_response_at_source -> lower_host_carried_recursor with body_raw_owner still owner 3; no planner-named entry covers the descent. C: three fusion-local seats (core.rs:9954, 13398, 13552) root the entered body's owner at worker_body_origin while the standalone definition (units.rs:7512) roots it at continuation_origin. Keyed on which seat entered the foreign body, and which root that seat chose.
 21. B: the aggregate preflight's reconcile and aggregate_carrier_authority's no-producer arm compared a record's owner with the installed body owner; with that owner removed, no occurrence is in scope. Keyed on the emitting Function's ambient owner, read at a value with no occurrence.
 

@@ -216,8 +216,9 @@ fn d5a_the_landed_object_fixture_consumes_its_ih_marker_before_emitting_the_work
                 format!(
                     "{:?} params={} captures={}",
                     unit.function(),
-                    unit.header().parameters,
-                    unit.header().captures,
+                    // Raw by design: a test reading the declared descriptor, not emitted under any owner.
+                    unit.raw_header().raw().parameters,
+                    unit.raw_header().raw().captures,
                 )
             })
             .collect::<Vec<_>>();
@@ -973,8 +974,9 @@ fn rt_seed_two_entry_parameters_agree_with_emitted_loads_on_both_routes() {
             let entry_parameters = entries.iter().filter_map(|input| match input.coordinate {
                 ContinuationSourceCoordinate::EntryAbi {
                     source_owner, source_abi_position, ..
+                // Raw by design: a test reading the declared descriptor, not emitted under any owner.
                 } if source_owner == owner
-                    && source_abi_position < frame.header().parameters =>
+                    && source_abi_position < frame.raw_header().raw().parameters =>
                     Some((input.ordinal, source_abi_position, input)),
                 _ => None,
             }).collect::<Vec<_>>();

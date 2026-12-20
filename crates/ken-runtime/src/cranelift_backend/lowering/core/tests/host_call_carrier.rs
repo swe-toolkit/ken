@@ -567,6 +567,7 @@ fn rtfp_layer(
         default: rtfp_default(),
         outer_env: Vec::new(),
         static_origin: inert_test_static_origin(),
+        body_owner: inert_test_body_owner(),
         provenance: RecursorFrameProvenance(frame_id.unwrap_or(0)),
         role,
         checked_frame_id: frame_id,

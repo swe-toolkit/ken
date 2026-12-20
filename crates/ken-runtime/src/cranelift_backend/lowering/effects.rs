@@ -570,13 +570,14 @@ impl<'a> Lowering<'a> {
     fn claim_host_effect_seat(
         &mut self,
         group: Option<EffectSeatGroupId>,
-        effect_origin: StaticOriginId,
+        effect_origin_at: SourceParent,
         slot: EffectSeatSlot,
         operand: &LoweringOperand,
     ) -> Result<SeatClaimOutcome, CraneliftBackendError> {
+        let effect_origin = effect_origin_at.static_origin;
         let record = self
             .static_transition_plan
-            .host_effect_seat(effect_origin, slot)?;
+            .host_effect_seat(effect_origin_at.body_owner, effect_origin, slot)?;
         let observed = operand.effect_seat_phase();
         #[cfg(test)]
         let observed = match effect_seat_visit_mutation() {
@@ -4288,12 +4289,35 @@ impl<'a> Lowering<'a> {
         })
     }
 
-    fn grafted_spine_terminal_members_at_effect(
+    /// CAPACITY item 5 (R1 ruling): the one specialized row this body
+    /// dispatches, or `None` outside a response-owner body. A response-owner
+    /// body can also lower specialized sites of rows owned elsewhere -- R1
+    /// measured five, each an occurrence in no row's selected-caller set.
+    /// Those sites are not this body's row; every reader treats them as it
+    /// treats them in a non-owner body. Readers key on "the body's row is
+    /// keyed at this site", never on owner presence.
+    pub(super) fn body_response_row(
         &self,
-        effect_origin: StaticOriginId,
-    ) -> Result<Vec<StaticOriginId>, CraneliftBackendError> {
-        let specialized = self
+    ) -> Result<Option<StaticResponseContinuation>, CraneliftBackendError> {
+        let Some(owner_id) = self.function_local.static_response_owner else {
+            return Ok(None);
+        };
+        let row_id = self
             .static_transition_plan
+            .static_response_owner_specializations()?
+            .map_err(|infeasible| {
+                backend_module(LoweringCause::Fragment, format!(
+                    "compile-time response specialization is infeasible at {:?}: {}",
+                    infeasible.vis_origin(),
+                    infeasible.reason(),
+                ))
+            })?
+            .iter()
+            .find(|owner| owner.id() == owner_id)
+            .map(|owner| owner.response())
+            .ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,
+                "a response-owner identity has no planned owner specialization".to_string()))?;
+        self.static_transition_plan
             .static_response_feasibility_ledger_all()?
             .map_err(|infeasible| {
                 backend_module(LoweringCause::Fragment, format!(
@@ -4301,12 +4325,31 @@ impl<'a> Lowering<'a> {
                     infeasible.vis_origin(),
                     infeasible.reason(),
                 ))
-            })?;
-        let mut members = specialized
-            .iter()
+            })?
+            .into_iter()
+            .find(|row| row.id() == row_id)
+            .map(Some)
+            .ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,
+                "a response owner's row is absent from the feasibility ledger".to_string()))
+    }
+
+    fn grafted_spine_terminal_members_at_effect(
+        &self,
+        effect_origin: StaticOriginId,
+    ) -> Result<Vec<StaticOriginId>, CraneliftBackendError> {
+        let mut members = BTreeSet::new();
+        // CAPACITY item 5 (R1 ruling): a specialized row contributes only in
+        // the body that dispatches it, at the effect it is keyed at. That
+        // body is found by exact owner identity. Any other body -- a
+        // non-owner, or the owner of a row keyed elsewhere -- lowers this
+        // effect only for edges no owner replaces, so no specialized row is
+        // a member and nothing refuses. Deferred rows below still contribute.
+        if let Some(row) = self
+            .body_response_row()?
             .filter(|row| row.effect_origin() == effect_origin)
-            .map(StaticResponseContinuation::vis_origin)
-            .collect::<BTreeSet<_>>();
+        {
+            members.insert(row.vis_origin());
+        }
         members.extend(
             self.static_transition_plan
                 .static_response_deferred()
@@ -4332,9 +4375,10 @@ impl<'a> Lowering<'a> {
         operation: ken_host::HostOpV1,
         capability: Option<&crate::RuntimeCapabilityUse>,
         args: &[RuntimeExpr],
-        static_origin: StaticOriginId,
+        parent: SourceParent,
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let static_origin = parent.static_origin;
         // Recut §7 total match (AC-2) over the response classify verdict. No
         // catch-all: adding a ResponseDisposition variant reddens the build here.
         use crate::cranelift_backend::planning::{ResponseDisposition, StaticResponseSite};
@@ -4354,15 +4398,21 @@ impl<'a> Lowering<'a> {
                 true
             } else { false }
         } else { false };
-        match self
+        let disposition = self
             .static_transition_plan
-            .response_disposition_at_effect(static_origin)
-        {
+            .response_disposition_at_effect(static_origin);
+        // CAPACITY item 5 (R1 ruling): the owner test is "this body's row is
+        // keyed at this effect", not "this body owns some row".
+        let body_row_here = matches!(disposition, Some(ResponseDisposition::Specialized))
+            && self
+                .body_response_row()?
+                .is_some_and(|row| row.effect_origin() == static_origin);
+        match disposition {
             // A shared handler Effect is compiler control only in a function
             // whose incoming callers are all retargeted to its response owner.
             // Row existence alone does not license a deferred placeholder.
             Some(ResponseDisposition::Specialized)
-                if self.function_local.static_response_owner.is_none()
+                if !body_row_here
                     && self.function_local.driven_deferred_response_effect
                         != Some(static_origin) =>
             {
@@ -4393,8 +4443,8 @@ impl<'a> Lowering<'a> {
             }
             // Deferred (R3): the residual falls through to the ordinary host-effect
             // lowering below -- main's pre-WP path (4a088d8aa), no placeholder/owner.
-            // A Specialized effect INSIDE its owner and a non-response effect also
-            // lower normally.
+            // A Specialized effect in the body whose row is keyed here and a
+            // non-response effect also lower normally.
             Some(ResponseDisposition::Specialized)
             | Some(ResponseDisposition::Deferred)
             | None => {}
@@ -4440,7 +4490,7 @@ impl<'a> Lowering<'a> {
             .enumerate()
             .map(|(position, argument)| {
                 let argument =
-                    self.child_occurrence(static_origin, argument_base + position, argument)?;
+                    self.child_occurrence(parent, argument_base + position, argument)?;
                 self.lower_expr(builder, argument, env)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -4453,7 +4503,7 @@ impl<'a> Lowering<'a> {
         let capability_operand = match capability {
             Some(capability) => {
                 // Present ⇒ the capability value is child 0 of this occurrence.
-                let value = self.child_occurrence(static_origin, 0, &capability.value)?;
+                let value = self.child_occurrence(parent, 0, &capability.value)?;
                 Some(self.lower_expr(builder, value, env)?)
             }
             None => None,
@@ -4496,7 +4546,7 @@ impl<'a> Lowering<'a> {
             if omitted == Some(slot) {
                 return Ok(());
             }
-            match lowering.claim_host_effect_seat(group, static_origin, slot, operand)? {
+            match lowering.claim_host_effect_seat(group, parent, slot, operand)? {
                 SeatClaimOutcome::Claimed(record) => {
                     claimed.insert(slot, record);
                 }
