@@ -1,6 +1,6 @@
 ---
 id: RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY
-title: "A raw closure-argument function whose only planner StaticBody edge is emitted as a context call is still lowered, and a bracket S inside it refuses at brackets.rs:478. Stop lowering the copy with no emitted caller, so that line_service and supervisor reach close and run natively"
+title: "line_service and supervisor refuse while lowering closure-argument worker instances: the dead set is per capturing worker, not per body. Drop a worker's function from the executable units only when nothing installs it callably and no value enters it, so that both rows reach close and run natively"
 status: ready
 owner: runtime
 size: M
@@ -9,10 +9,10 @@ gate: architect
 depends_on: [RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE]
 blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
-origin: "Architect ruling evt_1rak68dtttdkf item 1 on the WORKER-ROUTE M1 return evt_5z0paefk5t1sb: Steward residual, a follow-on candidate. Steward-framed 2026-12-17."
+origin: "Architect ruling evt_1rak68dtttdkf item 1 on the WORKER-ROUTE M1 return evt_5z0paefk5t1sb: Steward residual, a follow-on candidate. Steward-framed 2026-12-17. Recut 2026-12-20 to per-worker executability: Architect evt_3vyv82gq35w69 branch 2, selected by M2 evt_4f7ezrbxggc36."
 ---
 
-# Do not lower a closure-argument copy that has no emitted caller
+# Per-worker executability for closure-argument workers
 
 ## Objective
 
@@ -37,30 +37,52 @@ WORKER-ROUTE no longer delivers.
   aggregates.rs:7618 and :7874 that no planner edge hooks, and the
   CC(4)/funcid211 pairing.
 
+## Recut (M2, WIP `74f3c1e13`, Architect `evt_3vyv82gq35w69`)
+
+- **The body-keyed cut is wrong.** The refined (iv) at `74f3c1e13`
+  superseded a worker entry that has an emitted caller. A worker W is
+  entered through `capturing_worker_calls[W]` at calls.rs:2237 (receiver
+  value) and core.rs:7078 (response K), and neither has a template
+  alternative, so installer coverage cannot supersede them. **`74f3c1e13`
+  must not land.**
+- **M2 measured** (`evt_4f7ezrbxggc36`). At the first core.rs:7114 miss, W
+  is a sibling, not the refusing worker, in both rows. In line_service,
+  instance CA(13)/F82 under CS(2) has a K at 3971 entering CA(12)/F81 (body
+  3955). In supervisor, instance CA(102)/F170 under CS(33) has a K at 3211
+  entering CA(101)/F169 (body 3179). Both refuse N0003, "a handler-owned
+  response K's worker has no declared target in this function". Later
+  misses are unmeasured.
+- **So the dead set is per worker.** `body_dispositions` is keyed by body
+  and cannot express it. The edit moves to per-worker executability: drop
+  Fw from `executable_units` only when W has no installer that installs it
+  callably and no value route. Five routes reach Fw: units.rs:1925 install,
+  calls.rs:2237 value call, core.rs:7078 response K, units.rs:397 planning
+  edge retarget, calls.rs:1209 carried invocation.
+- A scope-level `capturing_worker_of` construction test is vacuous: it holds
+  for every W (closure_arguments.rs:454, :1073).
+
 ## Order of work
 
-1. **M0 (log-only, one `scripts/ken-cargo` run of the two rows, hooks
-   restored byte-for-byte).** Measure the supervisor chain's emitted
-   callers, every call the two aggregates.rs sites emit and its target,
-   and the CC(4)/funcid211 pairing. Then report it to the Architect, who
-   rules the edit. No production edit before the ruling.
-2. Implement the ruled edit, then the close pass and native parity.
+1. **AC-0.** The Architect rules the per-worker executability predicate
+   from M2's data, naming each of the five routes it reads. No production
+   edit before the ruling.
+2. Implement it from current `origin/main`, not on `74f3c1e13`. Parts of
+   that WIP may be reused. Then do the close pass and native parity.
 
 ## Acceptance
 
 - **AC-1.** line_service and supervisor pass brackets.rs:478 and reach
   `close` (supervisor 9 keys, line_service 22), and run natively with
   output equal to the interpreter's.
-- **AC-2.** The mutation that lowers the raw copy again reproduces the
-  brackets.rs:478 refusal on line_service. bracket_rows and
+- **AC-2.** Keying the disposition by body again reproduces a refusal on
+  line_service (brackets.rs:478 or the N0003 response-K miss). Dropping a
+  worker that a value route enters fails by name. bracket_rows and
   one_specialization stay green.
 - **AC-3.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row,
   and CI is green.
 
 ## Stop conditions
 
-- M0 shows that the supervisor copy has an emitted caller: report it as
-  found. That row is not a dead copy, and the Architect rules it.
 - The edit would skip a function that some emitted call targets: stop to
   the Architect.
 - A new first refusal after brackets.rs:478: a hard stop, counted on this
