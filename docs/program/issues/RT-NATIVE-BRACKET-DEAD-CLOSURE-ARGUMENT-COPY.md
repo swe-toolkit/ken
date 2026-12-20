@@ -68,4 +68,8 @@ WORKER-ROUTE no longer delivers.
 
 ## Hard-stop inventory
 
-§1a count 0.
+§1a count 1.
+
+1. a capturing worker entered through a closure value (response K) was
+   superseded -- keyed on installer coverage, which governs body-keyed
+   dispatch only (Architect ruling `evt_3vyv82gq35w69`).
