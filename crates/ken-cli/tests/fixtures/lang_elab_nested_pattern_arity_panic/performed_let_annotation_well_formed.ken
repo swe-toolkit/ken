@@ -1,0 +1,27 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+data Triple (s : Type) (f : Type) : Type where {
+  MkTriple : Int → s → f → Triple s f;
+  Other : f → Triple s f
+}
+
+proc good (p : Result (Triple Bool Bool) Int)
+    : HostIO AFull Int visits [Console] =
+  let q : Result (Triple Bool Bool) Int =
+    host_bind
+      AFull
+      (Result IOError Unit)
+      (Result (Triple Bool Bool) Int)
+      (host_console AFull (Result IOError Unit)
+        (write ConsoleStream.Stdout (bytes_encode ";")))
+      (λ_. host_pure AFull (Result (Triple Bool Bool) Int) p)
+  in
+  host_pure AFull Int
+    (match q {
+      Err (MkTriple n _ _) ↦ n;
+      Err (Other _) ↦ (1 : Int);
+      Ok n ↦ n
+    })
