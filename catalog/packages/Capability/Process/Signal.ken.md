@@ -1664,5 +1664,9 @@ or shell syntax.
 The package defines pure functions and checked proofs using existing
 `UInt8`, `Nat`, equality, and list operations. It declares no axiom,
 primitive, or new class and does not import `Capability.Process.Child`.
-The inherited provider closure includes `Core.Classes.LawfulClasses`;
-this package adds no declaration to the trusted base.
+The inherited provider closure includes `Core.Classes.LawfulClasses` and,
+through the `Data.Text.Lines` import of `is_ascii_space`, the four axioms
+of `Data.Binary.BytesPrimitiveContracts` (`bytes_concat_list_view`,
+`bytes_encode_ascii_octets`, `bytes_decode_encode`, `ascii_bytes_utf8`).
+No declaration in this package depends on those four, and the package adds
+no declaration to the trusted base.
