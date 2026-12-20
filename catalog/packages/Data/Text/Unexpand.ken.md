@@ -65,7 +65,15 @@ flag of an expansion state.
 import Algorithm.Numeric.Gcd (Divides, MkDivides)
 
 import Core.Classes.LawfulClasses
-  (IsTrue, bool_and, bool_not, bool_or, leq_nat, uint8_deceq_eq, uint8_deceq_sound)
+  (IsTrue,
+    bool_and,
+    bool_not,
+    bool_or,
+    leq_nat,
+    or_left,
+    or_right,
+    uint8_deceq_eq,
+    uint8_deceq_sound)
 
 import Core.Logic.And (Both)
 
@@ -4377,18 +4385,6 @@ theorem one_le_spacing
   match tab_size {
     Zero ↦ Proved;
     Suc k ↦ Proved
-  }
-
-theorem or_left (x : Bool) (y : Bool) : IsTrue x → IsTrue (bool_or x y) =
-  match x {
-    True ↦ λh. Proved;
-    False ↦ λh. absurd h
-  }
-
-theorem or_right (x : Bool) (y : Bool) : IsTrue y → IsTrue (bool_or x y) =
-  match x {
-    True ↦ λh. Proved;
-    False ↦ λh. h
   }
 
 theorem or_false_right
