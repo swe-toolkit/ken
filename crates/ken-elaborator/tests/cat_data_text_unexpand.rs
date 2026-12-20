@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use ken_elaborator::parser::parse_decls;
 use ken_elaborator::{extract_ken_md, Decl as SourceDecl, ElabEnv, ElabError, NumericLitVal};
@@ -99,6 +100,18 @@ const whole_after_cr : List UInt8 = unexpand_list True eight (bytes_to_list b"a\
 
 const split_after_cr : List UInt8 = split_run True eight b"a\rb   " b"   c"
 
+const whole_held_width_one : List UInt8 = unexpand_list True one (bytes_to_list b"a  x")
+
+const split_held_width_one : List UInt8 = split_run True one b"a " b" x"
+
+const line_start_width_one : List UInt8 = unexpand_list True one (bytes_to_list b" x")
+
+const line_start_leading_only : List UInt8 = unexpand_list False one (bytes_to_list b" x")
+
+const after_lf_width_one : List UInt8 = unexpand_list True one (bytes_to_list b"\n ")
+
+const after_bs_width_one : List UInt8 = unexpand_list True one (bytes_to_list b"a\x08 x")
+
 const whole_eof : List UInt8 = unexpand_list True four (bytes_to_list b"abc ")
 
 const split_eof : List UInt8 = split_run True four b"abc " b""
@@ -139,12 +152,14 @@ const unit_split_abc_d : List UInt8 = unit_split True unit_four b"abc " b"d"
 
 const unit_width_one : List UInt8 = unexpand_list True unit_one (bytes_to_list b"  x")
 
+const unit_held_width_one : List UInt8 = unexpand_list True unit_one (bytes_to_list b"a  x")
+
 const unit_second_sp : List UInt8 =
   unit_emitted
     (unexpand_byte
       True
       unit_one
-      (unit_state (unexpand_step True unit_one unexpand_start (bytes_to_list b" ")))
+      (unit_state (unexpand_step True unit_one unexpand_start (bytes_to_list b"a ")))
       (32 : UInt8))
 
 const unit_eight_blanks : List UInt8 =
@@ -186,61 +201,62 @@ theorem client_chunked (all : Bool) (tab_size : Nat) (s : UnexpandState)
 theorem client_bounded (all : Bool) (tab_size : Nat) (xs : List UInt8)
     : IsTrue (leq_nat
         (unexpand_held (unexpand_step all tab_size unexpand_start xs))
-        (effective_spacing tab_size)) =
+        (expand_width tab_size)) =
   unexpand_bounded all tab_size xs
 
-theorem client_single_blank (all : Bool) (tab_size : Nat) (c : Nat) (l : Bool)
-      (b : UInt8) (following : UInt8) (c_prime : Nat)
+theorem client_single_blank (all : Bool) (tab_size : Nat) (e : ExpandState)
+      (b : UInt8) (following : UInt8)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
-      (eligible : IsTrue (bool_or all l))
-      (advanced : Equal Nat (column_after tab_size (MkExpandState c l) b) c_prime)
-      (stop : IsTrue (on_stop tab_size c_prime))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (stop : IsTrue (expand_on_stop (next_expand (expand_byte False tab_size e b))))
     : And
         ((nonblank : IsTrue (bool_not (input_blank following))) →
-          Equal (List UInt8) (l5_emissions all tab_size c l b following)
+          Equal (List UInt8) (l5_emissions all tab_size e b following)
             (Cons UInt8 expand_sp (Cons UInt8 following (Nil UInt8))))
         ((blank : IsTrue (input_blank following)) →
-          (first : Equal ExpandStep
-            (expand_byte False tab_size (MkExpandState c l) b)
-            (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l))) →
-          starts_with_unexpand_ht (l5_emissions all tab_size c l b following)) =
-  unexpand_single_blank all tab_size c l b following c_prime sp_input eligible advanced stop
+          (kept : Equal Bool
+            (expand_leading (next_expand (expand_byte False tab_size e b)))
+            (expand_leading e)) →
+          starts_with_unexpand_ht (l5_emissions all tab_size e b following)) =
+  unexpand_single_blank all tab_size e b following sp_input eligible stop
 
-theorem client_converts (all : Bool) (tab_size : Nat) (c : Nat) (l : Bool)
+theorem client_converts (all : Bool) (tab_size : Nat) (e : ExpandState)
       (h : Nat) (b : UInt8)
       (sp_input : IsTrue (input_sp b))
-      (eligible : IsTrue (bool_or all l))
-      (stop : IsTrue (on_stop tab_size (column_after tab_size (MkExpandState c l) b)))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (stop : IsTrue (expand_on_stop (next_expand (expand_byte False tab_size e b))))
     : And
         (Equal (List UInt8)
-          (unexpand_emissions (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h True) b))
-          (l6_emissions (held_single tab_size c h)))
+          (unexpand_emissions (unexpand_byte all tab_size (MkUnexpandState e h True) b))
+          (l6_emissions (held_single tab_size e h)))
         (Equal Nat
-          (unexpand_held (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h True) b))
+          (unexpand_held (unexpand_byte all tab_size (MkUnexpandState e h True) b))
           Zero) =
-  unexpand_converts all tab_size c l h b sp_input eligible stop
+  unexpand_converts all tab_size e h b sp_input eligible stop
 
-theorem client_tab_absorbs (all : Bool) (tab_size : Nat) (c : Nat) (l : Bool)
+theorem client_tab_absorbs (all : Bool) (tab_size : Nat) (e : ExpandState)
       (h : Nat) (p : Bool) (b : UInt8)
       (not_sp : IsTrue (bool_not (input_sp b)))
       (tab : IsTrue (is_tab b))
-      (eligible : IsTrue (bool_or all l))
-      (not_single : IsTrue (bool_not (held_single tab_size c h)))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (not_single : IsTrue (bool_not (held_single tab_size e h)))
     : And
         (Equal (List UInt8)
-          (unexpand_emissions (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h p) b))
+          (unexpand_emissions (unexpand_byte all tab_size (MkUnexpandState e h p) b))
           (Cons UInt8 b (Nil UInt8)))
         (Equal Nat
-          (unexpand_held (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h p) b))
+          (unexpand_held (unexpand_byte all tab_size (MkUnexpandState e h p) b))
           Zero) =
-  unexpand_tab_absorbs all tab_size c l h p b not_sp tab eligible not_single
+  unexpand_tab_absorbs all tab_size e h p b not_sp tab eligible not_single
 
-theorem client_leading_scope (tab_size : Nat) (c : Nat)
-      (h : Nat) (p : Bool) (b : UInt8) (blank : IsTrue (input_blank b))
+theorem client_leading_scope (tab_size : Nat) (e : ExpandState)
+      (h : Nat) (p : Bool) (b : UInt8)
+      (not_leading : Equal Bool (expand_leading e) False)
+      (blank : IsTrue (input_blank b))
     : Equal (List UInt8)
-        (unexpand_emissions (unexpand_byte False tab_size (MkUnexpandState (MkExpandState c False) h p) b))
+        (unexpand_emissions (unexpand_byte False tab_size (MkUnexpandState e h p) b))
         (Cons UInt8 b (Nil UInt8)) =
-  unexpand_leading_scope tab_size c h p b blank
+  unexpand_leading_scope tab_size e h p b not_leading blank
 "#;
 
 /// The end-of-chunk arm of `unexpand_step`, as the shipped source writes it,
@@ -687,13 +703,17 @@ fn completion_laws_check_at_stated_types() {
 /// and split into two chunks, the split falling inside a held run of SPs:
 /// after four of nine leading SPs; after the SP held single at stop four in
 /// `abc  x` and `abc \tx`; after the second SP following BS in
-/// `abcd\x08     x`; after the first SP at width one; after three SPs
-/// following CR; and, for `abc `, before an empty last chunk.
+/// `abcd\x08     x`; after the first SP at width one, from the line start
+/// and after `a`; after three SPs following CR; and, for `abc `, before an
+/// empty last chunk. The four line-start rows at width one are evaluated
+/// whole: ` x` in both modes, `\n ` and `a\x08 x`.
 /// CLAIMED: in default mode a run converts at stop eight and the remainder is
 /// flushed at a nonblank; at `-t 4` a single SP at a stop is held, converted
 /// by a following blank and kept by EOF; BS and CR move the column as
-/// expansion does; at width one the second SP emits two HTs; and the held
-/// count crosses a chunk boundary intact.
+/// expansion does; at width one an SP at the start of a line, or after LF,
+/// converts on its own in both modes, as GNU does, while an SP after a
+/// nonblank is held, also after BS returns to column zero, and the next SP
+/// emits two HTs; and the held count crosses a chunk boundary intact.
 /// THE GAP: finite rows, not the rules over every input; the kernel checks
 /// the laws in the package. A split row that differs from its whole row, or
 /// a row that differs from §81.4, is breaking.
@@ -708,11 +728,20 @@ fn worked_rows_whole_and_split_in_held_run() {
         ("single_then_tab", b"abc\t\tx"),
         ("after_bs", b"abcd\x08\t\tx"),
         ("width_one", b"\t\tx"),
+        ("held_width_one", b"a\t\tx"),
         ("after_cr", b"a\rb\t c"),
         ("eof", b"abc "),
     ] {
         rows.push((format!("whole_{row}"), list(expected)));
         rows.push((format!("split_{row}"), list(expected)));
+    }
+    for (row, expected) in [
+        ("line_start_width_one", &b"\tx"[..]),
+        ("line_start_leading_only", b"\tx"),
+        ("after_lf_width_one", b"\n\t"),
+        ("after_bs_width_one", b"a\x08 x"),
+    ] {
+        rows.push((row.to_owned(), list(expected)));
     }
     rows.push(("row_bytes".to_owned(), Row::Bytes(b"abc\t x".to_vec())));
     let rows: Vec<(&str, Row)> = rows
@@ -817,10 +846,11 @@ fn convert_single_before_nonblank_reddens_abc_d_row() {
 /// elaborates. With `with_ht` emitting nothing for a held single, it is
 /// refused in a proof, while the `unexpand_chunked` closure still checks. In
 /// proof-free units, at width one the honest step over the second SP of
-/// `  x` emits two HTs and the mutant one, and the whole rows are `\t\tx` and
-/// `\tx`.
+/// `a  x` emits two HTs and the mutant one, and the whole rows are `a\t\tx`
+/// and `a\tx`. Both give `\t\tx` for `  x`, where no SP is held.
 /// CLAIMED: the step after a held single emits the HT for the held SP
-/// before the HT for its own run.
+/// before the HT for its own run. At the start of a line no single is held,
+/// so that row cannot tell the two apart and the held row after `a` does.
 /// THE GAP: the mutant rewrites the body of `with_ht` found by name and
 /// text. A mutant step equal to the honest one is breaking.
 #[test]
@@ -843,6 +873,7 @@ fn omit_held_single_ht_reddens_width_one_step() {
         &computations(&honest),
         &[
             ("unit_second_sp", list(b"\t\t")),
+            ("unit_held_width_one", list(b"a\t\tx")),
             ("unit_width_one", list(b"\t\tx")),
         ],
     );
@@ -850,7 +881,8 @@ fn omit_held_single_ht_reddens_width_one_step() {
         &computations(&mutant),
         &[
             ("unit_second_sp", list(b"\t")),
-            ("unit_width_one", list(b"\tx")),
+            ("unit_held_width_one", list(b"a\tx")),
+            ("unit_width_one", list(b"\t\tx")),
         ],
     );
 }
@@ -868,4 +900,83 @@ fn using_it_example_checks() {
     let mut env = loaded();
     env.execute_loaded_entry_checked_fences(MODULE)
         .expect("Unexpand checked fences execute");
+}
+
+/// The pin's input sizes: `k` SP bytes and `2k` SP bytes on one line.
+const PIN_K: usize = 200;
+
+/// Runs per size; the pin keeps the fastest of them.
+const PIN_RUNS: usize = 3;
+
+/// The pin's values, elaborated after the package and before any clock
+/// starts: `k` and `2k` SP bytes on one line at spacing four. A tab-free line
+/// exposes a stop test whose cost grows with the column.
+fn pin_rows() -> String {
+    let spaces = |count: usize| " ".repeat(count);
+    format!(
+        "import Data.Text.Unexpand (unexpand_list)\n\n\
+         const pin_four : Nat = Suc (Suc (Suc (Suc Zero)))\n\n\
+         const pin_short : List UInt8 = unexpand_list False pin_four (bytes_to_list b\"{}\")\n\n\
+         const pin_long : List UInt8 = unexpand_list False pin_four (bytes_to_list b\"{}\")\n",
+        spaces(PIN_K),
+        spaces(2 * PIN_K)
+    )
+}
+
+/// The fastest of `PIN_RUNS` evaluations of `name`, each from a fresh store
+/// built before its clock starts. Each run's output is checked after its
+/// clock stops, so the timed work is the evaluation that produced it.
+fn fastest_evaluation(env: &ElabEnv, name: &str, expected: &Row) -> Duration {
+    let id = env.globals[name];
+    let (body, ty) = match env.env.lookup(id) {
+        Some(Decl::Transparent { body, ty, .. }) => (body.clone(), ty.clone()),
+        other => panic!("`{name}` must be transparent, got {other:?}"),
+    };
+    let mut fastest = Duration::MAX;
+    for _ in 0..PIN_RUNS {
+        let mut store = make_store(env);
+        let start = Instant::now();
+        let value = eval_checked(&body, &ty, &env.env, &mut store).expect("checked body erases");
+        let elapsed = start.elapsed();
+        assert_eq!(
+            &Decoder { env }.decode(&value, expected),
+            expected,
+            "{name} evaluates to its conversion"
+        );
+        fastest = fastest.min(elapsed);
+    }
+    fastest
+}
+
+/// Source: the frame's AC-2 and §81's cost requirement that the dispatch
+/// costs constant work apart from the §80 step and emitting bytes. Promise
+/// class: durable invariant: any conversion whose per-byte cost does not grow
+/// with the column keeps it green.
+/// MEASURED: in one process, after the package and the two pin values are
+/// loaded and elaborated, the fastest of three interpreter evaluations of
+/// `k = 200` SP bytes on one line at spacing four in leading mode, and of
+/// `2k`, each give `k / 4` and `2k / 4` HTs, and the second takes less than
+/// three times the first.
+/// CLAIMED: converting a line of SPs costs time linear in its length, so
+/// neither stop test walks the column. Linear cost gives a ratio near two and
+/// a stop test that recounts the distance from the column near four.
+/// THE GAP: a ratio of wall times at one pair of sizes, not a step count;
+/// machine speed cancels, but noise on a loaded machine can widen the ratio,
+/// and the fastest of three runs is kept to damp it. A cost that grows more
+/// slowly than the column stays under three. Load and elaboration happen
+/// before either clock starts, so a fixed cost cannot dilute the ratio. A
+/// ratio of three or more is breaking.
+#[test]
+fn conversion_cost_doubles_with_space_count() {
+    let mut env = loaded();
+    env.elaborate_file(&pin_rows())
+        .expect("the pin values elaborate");
+    let short = fastest_evaluation(&env, "pin_short", &Row::List(vec![b'\t'; PIN_K / 4]));
+    let long = fastest_evaluation(&env, "pin_long", &Row::List(vec![b'\t'; PIN_K / 2]));
+    let ratio = long.as_secs_f64() / short.as_secs_f64();
+    eprintln!("unexpand pin: k={PIN_K} {short:?}, 2k {long:?}, ratio {ratio:.3}");
+    assert!(
+        ratio < 3.0,
+        "doubling the SP count multiplied the time by {ratio:.3}, not under 3"
+    );
 }

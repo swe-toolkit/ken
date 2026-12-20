@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use ken_elaborator::parser::parse_decls;
 use ken_elaborator::{extract_ken_md, Decl as SourceDecl, ElabEnv, ElabError, NumericLitVal};
@@ -22,8 +23,13 @@ const PACKAGE: &str = include_str!("../../../catalog/packages/Data/Text/Expand.k
 const SEED: &str = include_str!("../../../conformance/stdlib/text/seed-text-expand.md");
 
 /// The public operations and laws of §80 that are checked definitions.
-const PUBLIC_DEFINITIONS: [&str; 14] = [
+const PUBLIC_DEFINITIONS: [&str; 23] = [
     "expand_start",
+    "expand_column",
+    "expand_leading",
+    "expand_on_stop",
+    "expand_width",
+    "coherent",
     "expand_sp",
     "is_tab",
     "is_backspace",
@@ -37,16 +43,32 @@ const PUBLIC_DEFINITIONS: [&str; 14] = [
     "expand_stops",
     "expand_no_tab",
     "expand_chunked",
+    "expand_start_coherent",
+    "expand_preserves_coherence",
+    "expand_on_stop_divides",
+    "expand_divides_on_stop",
 ];
 
-/// The six laws, with the operations the mutation units keep.
-const LAWS: [&str; 6] = [
+/// The laws whose proofs read the tab rule's gap: the stops, the HT-free
+/// emissions, and the coherence of the tab rule's returned distance.
+const GAP_READERS: [&str; 3] = [
+    "expand_stops",
+    "expand_no_tab",
+    "expand_preserves_coherence",
+];
+
+/// The ten laws, with the operations the mutation units keep.
+const LAWS: [&str; 10] = [
     "expand_newline",
     "expand_backspace",
     "expand_other",
     "expand_stops",
     "expand_no_tab",
     "expand_chunked",
+    "expand_start_coherent",
+    "expand_preserves_coherence",
+    "expand_on_stop_divides",
+    "expand_divides_on_stop",
 ];
 const OPERATIONS: [&str; 5] = [
     "expand_start",
@@ -110,7 +132,7 @@ const unit_on_stop : List UInt8 = expand_list False unit_four (bytes_to_list b"\
 const unit_off_stop : List UInt8 = expand_list False unit_four (bytes_to_list b"a\tb")
 "#;
 
-/// Six clients, one per §80.3 law. Each type restates the law statement over
+/// Ten clients, one per §80.3 law. Each type restates the law statement over
 /// the package's own private helpers and is closed by the owned law. Each
 /// client checks only if the law's type is the stated one up to conversion.
 const LAW_CLIENTS: &str = r#"
@@ -122,40 +144,48 @@ theorem client_newline (initial : Bool) (tab_size : Nat) (s : ExpandState) (b : 
         (MkExpandStep (Cons UInt8 b (Nil UInt8)) expand_start) =
   expand_newline initial tab_size s b newline not_backspace not_tab
 
-theorem client_backspace (initial : Bool) (tab_size : Nat) (c : Nat) (l : Bool) (b : UInt8)
+theorem client_backspace (initial : Bool) (tab_size : Nat) (c : Nat) (t : Nat) (l : Bool)
+      (b : UInt8)
       (backspace : IsTrue (is_backspace b))
       (not_newline : IsTrue (bool_not (is_newline b)))
       (not_tab : IsTrue (bool_not (is_tab b)))
-    : Equal ExpandStep (expand_byte initial tab_size (MkExpandState c l) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (sub c (Suc Zero)) False)) =
-  expand_backspace initial tab_size c l b backspace not_newline not_tab
+    : Equal ExpandStep (expand_byte initial tab_size (MkExpandState c t l) b)
+        (MkExpandStep (Cons UInt8 b (Nil UInt8))
+          (MkExpandState (sub c (Suc Zero)) (back_stop (last_offset tab_size) c t) False)) =
+  expand_backspace initial tab_size c t l b backspace not_newline not_tab
 
-theorem client_other (initial : Bool) (tab_size : Nat) (c : Nat) (l : Bool) (b : UInt8)
+theorem client_other (initial : Bool) (tab_size : Nat) (c : Nat) (t : Nat) (l : Bool)
+      (b : UInt8)
       (not_newline : IsTrue (bool_not (is_newline b)))
       (not_backspace : IsTrue (bool_not (is_backspace b)))
       (not_converted : IsTrue (bool_not (bool_and (is_tab b) (converts initial l))))
-    : Equal ExpandStep (expand_byte initial tab_size (MkExpandState c l) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) (bool_and l (is_blank b)))) =
-  expand_other initial tab_size c l b not_newline not_backspace not_converted
+    : Equal ExpandStep (expand_byte initial tab_size (MkExpandState c t l) b)
+        (MkExpandStep (Cons UInt8 b (Nil UInt8))
+          (MkExpandState (Suc c) (forward_one (last_offset tab_size) t)
+            (bool_and l (is_blank b)))) =
+  expand_other initial tab_size c t l b not_newline not_backspace not_converted
 
-fn client_stops (initial : Bool) (tab_size : Nat) (c : Nat) (l : Bool) (b : UInt8)
+fn client_stops (initial : Bool) (tab_size : Nat) (c : Nat) (t : Nat) (l : Bool) (b : UInt8)
+      (valid : coherent tab_size (MkExpandState c t l))
       (positive : IsTrue (lt_nat Zero tab_size))
       (tab : IsTrue (is_tab b))
       (converted : IsTrue (converts initial l))
       (not_newline : IsTrue (bool_not (is_newline b)))
       (not_backspace : IsTrue (bool_not (is_backspace b)))
     : (spaces : list_all UInt8 is_expand_sp
-        (emissions (expand_byte initial tab_size (MkExpandState c l) b))) ×
+        (emissions (expand_byte initial tab_size (MkExpandState c t l) b))) ×
       (at_least_one : IsTrue (lt_nat Zero
-        (length UInt8 (emissions (expand_byte initial tab_size (MkExpandState c l) b))))) ×
+        (length UInt8 (emissions (expand_byte initial tab_size (MkExpandState c t l) b))))) ×
       (at_most_n : IsTrue (leq_nat
-        (length UInt8 (emissions (expand_byte initial tab_size (MkExpandState c l) b))) tab_size)) ×
+        (length UInt8 (emissions (expand_byte initial tab_size (MkExpandState c t l) b)))
+        tab_size)) ×
       (on_stop : Divides tab_size
-        (add c (length UInt8 (emissions (expand_byte initial tab_size (MkExpandState c l) b))))) ×
-      Equal ExpandState (next (expand_byte initial tab_size (MkExpandState c l) b))
+        (add c (length UInt8 (emissions (expand_byte initial tab_size (MkExpandState c t l) b))))) ×
+      Equal ExpandState (next (expand_byte initial tab_size (MkExpandState c t l) b))
         (MkExpandState
-          (add c (length UInt8 (emissions (expand_byte initial tab_size (MkExpandState c l) b)))) l) =
-  expand_stops initial tab_size c l b positive tab converted not_newline not_backspace
+          (add c (length UInt8 (emissions (expand_byte initial tab_size (MkExpandState c t l) b))))
+          Zero l) =
+  expand_stops initial tab_size c t l b valid positive tab converted not_newline not_backspace
 
 theorem client_no_tab (tab_size : Nat) (s : ExpandState) (xs : List UInt8)
     : list_all UInt8 sp_or_not_tab (emissions (expand_step False tab_size s xs)) =
@@ -167,38 +197,63 @@ theorem client_chunked (initial : Bool) (tab_size : Nat) (s : ExpandState)
         (expand_step initial tab_size s (list_append UInt8 a b))
         (expand_join_steps initial tab_size s a b) =
   expand_chunked initial tab_size s a b
+
+theorem client_start_coherent (tab_size : Nat) : coherent tab_size expand_start =
+  expand_start_coherent tab_size
+
+theorem client_preserves_coherence (initial : Bool) (tab_size : Nat) (s : ExpandState)
+      (b : UInt8) (valid : coherent tab_size s)
+    : coherent tab_size (next (expand_byte initial tab_size s b)) =
+  expand_preserves_coherence initial tab_size s b valid
+
+fn client_on_stop_divides (tab_size : Nat) (s : ExpandState) (valid : coherent tab_size s)
+      (stop : IsTrue (expand_on_stop s))
+    : Divides (expand_width tab_size) (expand_column s) =
+  expand_on_stop_divides tab_size s valid stop
+
+theorem client_divides_on_stop (tab_size : Nat) (s : ExpandState)
+      (valid : coherent tab_size s)
+      (divides : Divides (expand_width tab_size) (expand_column s))
+    : IsTrue (expand_on_stop s) =
+  expand_divides_on_stop tab_size s valid divides
 "#;
 
-/// The tab rule's new column and the ordinary rule's new column, as the
-/// shipped `tab_step` and `byte_rule` write them.
-const TAB_COLUMN: &str = "(MkExpandState (add c (stop_gap (stop_width tab_size) c)) l)";
-const OTHER_COLUMN: &str = "(MkExpandState (Suc c) (bool_and l (is_blank b)))";
-const TAB_GAP: &str = "(stop_gap (stop_width tab_size) c)";
+/// The ordinary rule's returned state and the tab rule's distance, as the
+/// shipped `byte_rule` and `tab_step` write them.
+const OTHER_STATE: &str = "(MkExpandState (Suc c) (forward_one m t) (bool_and l (is_blank b)))";
+const TAB_COLUMN: &str = "(MkExpandState (add c (tab_gap m t)) Zero l)";
+const TAB_GAP: &str = "(tab_gap m t)";
 
 /// The AC-1 modulo mutant: both forward moves store the column modulo the
-/// spacing, `n - stop_gap n c`, instead of the column itself.
-const MODULO_TAB_COLUMN: &str = "(MkExpandState
-      (sub (stop_width tab_size)
-        (stop_gap (stop_width tab_size) (add c (stop_gap (stop_width tab_size) c))))
-      l)";
-const MODULO_OTHER_COLUMN: &str = "(MkExpandState
-      (sub (stop_width tab_size) (stop_gap (stop_width tab_size) (Suc c)))
+/// spacing instead of the column itself. The cache is kept, so the residue
+/// is read off it: zero on a stop, otherwise the width less the distance.
+const MODULO_TAB_COLUMN: &str = "(MkExpandState Zero Zero l)";
+const MODULO_OTHER_STATE: &str = "(MkExpandState
+      (residue_of m (forward_one m t))
+      (forward_one m t)
       (bool_and l (is_blank b)))";
+const RESIDUE_OF: &str = "fn residue_of (m : Nat) (t : Nat) : Nat =
+  match t {
+    Zero ↦ Zero;
+    Suc u ↦ sub m u
+  }";
 
-/// The AC-1 CR mutant: CR copies as before but returns column zero.
-const CR_OTHER_COLUMN: &str = "(MkExpandState (cr_column c b) (bool_and l (is_blank b)))";
-const CR_COLUMN: &str = "fn cr_column (c : Nat) (b : UInt8) : Nat =
+/// The AC-1 CR mutant: CR copies as before but returns to column zero, and
+/// its distance is the distance from column zero.
+const CR_OTHER_STATE: &str = "(cr_state m c t l b)";
+const CR_STATE: &str = "fn cr_state (m : Nat) (c : Nat) (t : Nat) (l : Bool) (b : UInt8)
+    : ExpandState =
   match eq_int (uint8_to_int b) (13 : Int) {
-    True ↦ Zero;
-    False ↦ Suc c
+    True ↦ MkExpandState Zero Zero (bool_and l (is_blank b));
+    False ↦ MkExpandState (Suc c) (forward_one m t) (bool_and l (is_blank b))
   }";
 
 /// The AC-1 stop mutant: an HT already on a stop emits no SP.
-const STOP_GAP_ZERO: &str = "(gap_or_zero (stop_width tab_size) c)";
-const GAP_OR_ZERO: &str = "fn gap_or_zero (n : Nat) (c : Nat) : Nat =
-  match leq_nat n (stop_gap n c) {
-    True ↦ Zero;
-    False ↦ stop_gap n c
+const STOP_GAP_ZERO: &str = "(gap_or_zero m t)";
+const GAP_OR_ZERO: &str = "fn gap_or_zero (m : Nat) (t : Nat) : Nat =
+  match t {
+    Zero ↦ Zero;
+    Suc u ↦ t
   }";
 
 fn root() -> PathBuf {
@@ -535,18 +590,18 @@ fn rewrite(source: &str, name: &str, field: &str, replacement: &str, extra: &str
 /// spacing.
 fn modulo_mutant(source: &str) -> String {
     let step = rewrite(source, "tab_step", TAB_COLUMN, MODULO_TAB_COLUMN, "");
-    rewrite(&step, "byte_rule", OTHER_COLUMN, MODULO_OTHER_COLUMN, "")
+    rewrite(
+        &step,
+        "byte_rule",
+        OTHER_STATE,
+        MODULO_OTHER_STATE,
+        RESIDUE_OF,
+    )
 }
 
 /// The package source with CR returning column zero.
 fn cr_mutant(source: &str) -> String {
-    rewrite(
-        source,
-        "byte_rule",
-        OTHER_COLUMN,
-        CR_OTHER_COLUMN,
-        CR_COLUMN,
-    )
+    rewrite(source, "byte_rule", OTHER_STATE, CR_OTHER_STATE, CR_STATE)
 }
 
 /// The package source with an HT on a stop emitting no SP.
@@ -674,11 +729,11 @@ fn computations(source: &str) -> ElabEnv {
 /// durable invariant.
 /// MEASURED: loading Expand after its import closure leaves the
 /// `trusted_base()` identity set equal; every declaration the module owns is
-/// Transparent or Inductive; each public operation and each of the six laws
+/// Transparent or Inductive; each public operation and each of the ten laws
 /// is an owned Transparent declaration; the two public data types are owned
 /// and their constructors resolve under the module's name.
-/// CLAIMED: the operations and the six Completion laws, `expand_stops`
-/// included, are checked definitions that add no trusted identity and no
+/// CLAIMED: the operations and the ten laws, `expand_stops` and the four
+/// coherence laws included, are checked definitions that add no trusted identity and no
 /// `Axiom`.
 /// THE GAP: inherited provider trust is not fixed here, and neither is a
 /// declaration count; extra checked private helpers stay green. A new
@@ -729,12 +784,13 @@ fn exact_trust_and_owned_public_api() {
 }
 
 /// Source: §80.3 and the frame's AC-1. Promise class: durable invariant.
-/// MEASURED: six clients whose types restate the §80.3 law statements over
+/// MEASURED: ten clients whose types restate the §80.3 law statements over
 /// the package's own private helpers elaborate after the package source in
 /// one Strict unit, and each body cites the owned law Const.
 /// CLAIMED: each law is kernel-checked at its stated type and binder order,
-/// including `expand_stops` in the `(x : P) × Q` form with its `Divides`
-/// witness.
+/// including `expand_stops` in the `(x : P) × Q` form with its coherence
+/// premise and `Divides` witness, and the four coherence laws that relate
+/// the cached stop flag to divisibility of the column.
 /// THE GAP: a client that checked by unfolding rather than applying the law
 /// would not cite it, so the citation is asserted. The private helpers are
 /// the package's own, so this pins the statements, not the helpers'
@@ -752,6 +808,10 @@ fn completion_laws_check_at_stated_types() {
         ("client_stops", "expand_stops"),
         ("client_no_tab", "expand_no_tab"),
         ("client_chunked", "expand_chunked"),
+        ("client_start_coherent", "expand_start_coherent"),
+        ("client_preserves_coherence", "expand_preserves_coherence"),
+        ("client_on_stop_divides", "expand_on_stop_divides"),
+        ("client_divides_on_stop", "expand_divides_on_stop"),
     ] {
         cites(&env, client, env.globals[law], law);
     }
@@ -974,8 +1034,9 @@ fn cr_reset_mutant_reddens_cr_row() {
 /// class: durable invariant.
 /// MEASURED: the `expand_stops` closure, cut from the shipped source,
 /// elaborates. With an HT on a stop emitting no SP, it is refused in a proof,
-/// while the closures of the three byte laws and `expand_chunked` still
-/// check. In proof-free units the honest operation expands `\ta` at spacing
+/// while the closures of every law outside `GAP_READERS` still check: the
+/// three byte laws, `expand_chunked`, and the three coherence laws that do not
+/// step a byte. In proof-free units the honest operation expands `\ta` at spacing
 /// four to `    a` and the mutant to `a`; both expand `a\tb` to `a   b`.
 /// CLAIMED: `expand_stops` fixes at least one SP, so a tab already on a stop
 /// moves to the next stop.
@@ -992,7 +1053,7 @@ fn zero_at_stop_mutant_leaves_stops_refused() {
     );
     closure_refusal(&mutant, "expand_stops").expect("stop mutant leaves expand_stops refused");
     for law in LAWS {
-        if law != "expand_stops" && law != "expand_no_tab" {
+        if !GAP_READERS.contains(&law) {
             assert_eq!(
                 closure_refusal(&mutant, law),
                 None,
@@ -1029,4 +1090,81 @@ fn using_it_example_checks() {
     let mut env = loaded();
     env.execute_loaded_entry_checked_fences(MODULE)
         .expect("Expand checked fences execute");
+}
+
+/// The pin's input sizes: `k` HT bytes and `2k` HT bytes on one line.
+const PIN_K: usize = 200;
+
+/// Runs per size; the pin keeps the fastest of them.
+const PIN_RUNS: usize = 3;
+
+/// The pin's values, elaborated after the package and before any clock
+/// starts: `k` and `2k` HT bytes on one line at spacing four.
+fn pin_rows() -> String {
+    let tabs = |count: usize| "\\t".repeat(count);
+    format!(
+        "import Data.Text.Expand (expand_list)\n\n\
+         const pin_four : Nat = Suc (Suc (Suc (Suc Zero)))\n\n\
+         const pin_short : List UInt8 = expand_list False pin_four (bytes_to_list b\"{}\")\n\n\
+         const pin_long : List UInt8 = expand_list False pin_four (bytes_to_list b\"{}\")\n",
+        tabs(PIN_K),
+        tabs(2 * PIN_K)
+    )
+}
+
+/// The fastest of `PIN_RUNS` evaluations of `name`, each from a fresh store
+/// built before its clock starts. Each run's output is checked after its
+/// clock stops, so the timed work is the evaluation that produced it.
+fn fastest_evaluation(env: &ElabEnv, name: &str, expected: &Row) -> Duration {
+    let id = env.globals[name];
+    let (body, ty) = match env.env.lookup(id) {
+        Some(Decl::Transparent { body, ty, .. }) => (body.clone(), ty.clone()),
+        other => panic!("`{name}` must be transparent, got {other:?}"),
+    };
+    let mut fastest = Duration::MAX;
+    for _ in 0..PIN_RUNS {
+        let mut store = make_store(env);
+        let start = Instant::now();
+        let value = eval_checked(&body, &ty, &env.env, &mut store).expect("checked body erases");
+        let elapsed = start.elapsed();
+        assert_eq!(
+            &Decoder { env }.decode(&value, expected),
+            expected,
+            "{name} evaluates to its expansion"
+        );
+        fastest = fastest.min(elapsed);
+    }
+    fastest
+}
+
+/// Source: the frame's AC-2 and §80's cost requirement that a byte step
+/// costs constant work apart from emitting bytes. Promise class: durable
+/// invariant: any expansion whose per-byte cost does not grow with the column
+/// keeps it green.
+/// MEASURED: in one process, after the package and the two pin values are
+/// loaded and elaborated, the fastest of three interpreter evaluations of
+/// `k = 200` HT bytes on one line at spacing four, and of `2k`, each give
+/// `4k` and `8k` SPs, and the second takes less than three times the first.
+/// CLAIMED: expanding a line of HTs costs time linear in its length, so an
+/// HT's cost does not grow with its column. Linear cost gives a ratio near
+/// two and the quadratic recount of the stop distance near four.
+/// THE GAP: a ratio of wall times at one pair of sizes, not a step count;
+/// machine speed cancels, but noise on a loaded machine can widen the ratio,
+/// and the fastest of three runs is kept to damp it. A cost that grows more
+/// slowly than the column, such as logarithmically, stays under three. Load
+/// and elaboration happen before either clock starts, so a fixed cost cannot
+/// dilute the ratio. A ratio of three or more is breaking.
+#[test]
+fn expansion_cost_doubles_with_tab_count() {
+    let mut env = loaded();
+    env.elaborate_file(&pin_rows())
+        .expect("the pin values elaborate");
+    let short = fastest_evaluation(&env, "pin_short", &Row::List(vec![b' '; 4 * PIN_K]));
+    let long = fastest_evaluation(&env, "pin_long", &Row::List(vec![b' '; 8 * PIN_K]));
+    let ratio = long.as_secs_f64() / short.as_secs_f64();
+    eprintln!("expand pin: k={PIN_K} {short:?}, 2k {long:?}, ratio {ratio:.3}");
+    assert!(
+        ratio < 3.0,
+        "doubling the HT count multiplied the time by {ratio:.3}, not under 3"
+    );
 }
