@@ -119,10 +119,13 @@ wins:
   a fresh-thunk match has `declaration == <lifted symbol>` and control witness
   DistinguishedRoot; (c) the three census sites each map to one lifted
   declaration. t2, j1, l1, j5, c10 and h6 are unchanged by R6. An evaluator
-  row (`evt_5rvc1n0q6913r`): one non-performing lift with `runtime_depth >= 2`
-  whose body reads two different captures gives equal output on the evaluator
-  and native. If they differ, report it and do not fix it here: it would be a
-  pre-existing evaluator calling-convention defect, routed to the Steward.
+  row (`evt_5rvc1n0q6913r`, disposition `evt_10v4hg9wcy11r`): one
+  non-performing lift with `runtime_depth >= 2` whose body reads two
+  different captures gives 5 both natively and through the interpreter, and
+  the row asserts that parity. It goes red under the existing "call args not
+  reversed" mutation (native gives 2). Its test comment names the evaluator
+  result without asserting it: closure-issued args give `Failure 2`, reversed
+  args `Failure 5`, and the whole-path run fails at `rep`'s `Var(1)` binding.
   A t2 structural pin: both
   forces are a zero-argument Call on Var, the self-call argument is a bare Var,
   main's argument is one empty-params LexicalClosure. An escape pin (ruling
@@ -158,6 +161,15 @@ Hand back if:
   template 45 appears: hand it back with the template and its owner; never
   lower under the caller's frame. The 6th advancing stop on this question
   goes to Research and the Steward before a ruling.
+
+## Residuals
+
+- **Evaluator calling convention** (Architect `evt_10v4hg9wcy11r`). The
+  runtime-IR evaluator's `Call` builds `args ++ captures ++ env`
+  (`runtime_ir_evaluator.rs` 1405-1411 at `d377a70c5`), so it binds `Var(0)`
+  to the first argument; erasure and Cranelift bind it to the last. This
+  predates the WP (`rep`'s ordinary two-parameter match misbinds the same
+  way) and is not fixed here. Successor: `RT-IR-EVALUATOR-CALL-ARGUMENT-ORDER`.
 
 ## §1b hard-stop inventory
 
