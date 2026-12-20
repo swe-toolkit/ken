@@ -8,14 +8,22 @@
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 // A run took 7 to 10 s locally, one run at a time, checking included; the
 // longest is 1001. About twelve times the longest absorbs a shared CI runner
 // running these tests side by side.
 const RUN: Duration = Duration::from_secs(120);
+
+// The frame's bound on waiting for the first line. A small operand's line took
+// about 10 s locally, nearly all of it checking the program; the operand after
+// it, 1009, does not finish in 120 s, so a run that factors it before the first
+// write cannot meet this bound.
+const FIRST_LINE: Duration = Duration::from_secs(60);
 
 const USAGE: &[u8] = b"usage: factor NUMBER...\n";
 
@@ -202,4 +210,93 @@ fn options_and_no_operands_are_usage() {
 fn a_failed_write_exits_3() {
     let ran = run(&["12"], true);
     assert_eq!(ran.code, 3, "{:?}", String::from_utf8_lossy(&ran.stderr));
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// Spawns factor with `args`, reads `stream` up to its first newline, then
+/// kills the child. Returns the line, and whether the child was still running
+/// when the line arrived. Panics if no line arrives within `FIRST_LINE`.
+fn first_line(args: &[&str], stream: Stream) -> (String, bool) {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let other = File::create(dir.path().join("other")).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    command
+        .arg("run")
+        .arg(tool())
+        .arg("--")
+        .args(args)
+        .current_dir(dir.path())
+        .env_remove("RUST_MIN_STACK")
+        .stdin(Stdio::null());
+    match stream {
+        Stream::Stdout => command.stdout(Stdio::piped()).stderr(other),
+        Stream::Stderr => command.stdout(other).stderr(Stdio::piped()),
+    };
+    let started = Instant::now();
+    let mut child = command.spawn().expect("spawn ken run");
+    let pipe: Box<dyn Read + Send> = match stream {
+        Stream::Stdout => Box::new(child.stdout.take().unwrap()),
+        Stream::Stderr => Box::new(child.stderr.take().unwrap()),
+    };
+    let (send, receive) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut line = Vec::new();
+        let read = BufReader::new(pipe).read_until(b'\n', &mut line);
+        let _ = send.send(read.map(|_| line));
+    });
+    let got = receive.recv_timeout(FIRST_LINE);
+    let running = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = reader.join();
+    eprintln!(
+        "factor {args:?} first {stream:?} line: {:?} (bound {FIRST_LINE:?})",
+        started.elapsed()
+    );
+    let other = std::fs::read(dir.path().join("other")).unwrap();
+    match got {
+        Ok(Ok(line)) => (String::from_utf8_lossy(&line).into_owned(), running),
+        Ok(Err(error)) => panic!("{args:?}: reading {stream:?}: {error}"),
+        Err(_) => panic!(
+            "{args:?}: no {stream:?} line within {FIRST_LINE:?}; other stream {:?}",
+            String::from_utf8_lossy(&other)
+        ),
+    }
+}
+
+/// AC-1, output timing. Promise class: durable invariant, with the line a
+/// normative compatibility vector (GNU's). Each operand's line is written
+/// before the next operand is factored. MEASURED: the first stdout line of
+/// `12 1009` arrives within the bound, equals GNU's line for 12, and arrives
+/// while the child is still running. CLAIMED: the line for 12 does not wait
+/// for 1009. THE GAP: the bound is wall time, so it shows the write precedes
+/// 1009's factoring only because 1009 takes far longer than the bound, as the
+/// README records; it does not show the line is flushed by any one instant.
+#[test]
+fn a_line_is_written_before_the_next_operand_is_factored() {
+    assert_eq!(line(12), "12: 2 2 3\n");
+    let (got, running) = first_line(&["12", "1009"], Stream::Stdout);
+    assert_eq!(got, "12: 2 2 3\n");
+    assert!(
+        running,
+        "the child had finished before the first line arrived"
+    );
+}
+
+/// AC-1, output timing for a message. Promise class: durable invariant, with
+/// the message a normative compatibility vector (GNU 9.7's). An invalid
+/// operand's message is written before the next operand is factored.
+/// MEASURED: the first stderr line of `x 1009` arrives within the bound, is
+/// GNU's message for `x`, and arrives while the child is still running.
+/// CLAIMED and THE GAP as for the stdout row.
+#[test]
+fn a_message_is_written_before_the_next_operand_is_factored() {
+    let (got, running) = first_line(&["x", "1009"], Stream::Stderr);
+    assert_eq!(got, invalid("x"));
+    assert!(running, "the child had finished before the message arrived");
 }
