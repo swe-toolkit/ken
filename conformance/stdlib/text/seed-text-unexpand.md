@@ -4,7 +4,8 @@ Format: [conformance case format](../../README.md).
 Spec: [§81](../../../spec/50-stdlib/81-tab-unexpansion.md).
 Frames: SPEC-DATA-TEXT-UNEXPAND AC-2 (Architect rulings
 `evt_5pq16e7zad62m`, `evt_5brh5fwtgqhw8`, `evt_5xwvgn8mr23ze`, and
-`evt_3xddygwwnw8zw`) and CAT-DATA-TEXT-EXPAND-TAB-COST AC-3/AC-4.
+`evt_3xddygwwnw8zw`) and CAT-DATA-TEXT-EXPAND-TAB-COST AC-3/AC-4/AC-6
+(line-start ruling `evt_5f3p9ccedzhx3`).
 
 These are authored byte expectations, not execution results. `.` in the
 spec's worked rows denotes SP, `T` denotes HT, `B` denotes BS, `R` denotes
@@ -132,21 +133,40 @@ strings use exact escapes. No CLI parsing or I/O is in scope.
   `omit_held_single_ht`, `flush_held_single_as_sp`, and
   `ht_does_not_absorb`.
 - promise: normative compatibility vectors with named refused twins.
-- given: at `-t 1`, evaluate `b"  x"`; at default width eight,
-  evaluate `b"        x\n"` and `b"  \tx\n"`.
-- expect: `b"  x"` becomes `b"\t\tx"`; eight leading blanks before
-  `x` become `b"\tx\n"`; two blanks before an input HT become
-  `b"\tx\n"`.
+- given: at `-t 1`, evaluate `b"  x"` and `b"a  x"`; at default width
+  eight, evaluate `b"        x\n"` and `b"  \tx\n"`.
+- expect: `b"  x"` becomes `b"\t\tx"` by converting each SP at its stop.
+  After `a`, the first SP is held and the second emits both HTs, giving
+  `b"a\t\tx"`. Eight leading blanks before `x` become `b"\tx\n"`;
+  two blanks before an input HT also become `b"\tx\n"`.
 - refused twins: holding through the width-one stop yields `b"  x"`;
-  identity on the eight-blank row yields `b"        x\n"`; omitting
-  the held-single HT on `b"  x"` yields `b"\tx"`; flushing that held
-  SP as SP yields `b" \tx"`; failing to absorb pending blanks before
-  the HT yields `b"  \tx\n"`. Each output differs from its row's positive
+  identity on the eight-blank row yields `b"        x\n"`; omitting the
+  held-single HT on `b"a  x"` yields `b"a\tx"`; flushing that held SP
+  as SP yields `b"a \tx"`; failing to absorb pending blanks before the
+  HT yields `b"  \tx\n"`. Each output differs from its row's positive
   bytes.
 - why: these controls separately pin the held-count bound, actual
   conversion, both emissions in the width-one held-single case, and the
   HT absorption rule. The direct output comparison catches the
   no-absorption twin even though its expansion would be the same.
+
+## stdlib/text/unexpand-width-one-line-start
+
+- spec: §81.1 rules (b) and (e), §81.4, and AC-6.
+- promise: width-one GNU 9.7 byte parity at input start and after LF,
+  without treating BS as a line break.
+- given: at width one evaluate `b" x"` and `b"\n "` in both modes.
+  With `all = True` also evaluate `b"a\x08 x"`. The first-only rows
+  call the pure operation with `all = False`; they do not add a client
+  flag.
+- expect: both modes produce `b"\tx"` and `b"\n\t"`, respectively.
+  The BS row stays `b"a\x08 x"`.
+- refused twins: clearing the initial flag gives `b" x"`; clearing
+  the post-LF flag gives `b"\n "` at EOF; keying the flag on a return
+  to column zero instead of LF gives `b"a\x08\tx"` in all mode.
+- why: the first SP reaches a stop at width one. LF restores `p`;
+  BS clamps the column back to zero but clears `p`. The existing
+  two-leading-SP row alone does not distinguish the old start flag.
 
 ## stdlib/text/unexpand-zero-spacing
 
@@ -156,8 +176,8 @@ strings use exact escapes. No CLI parsing or I/O is in scope.
 - given: call `unexpand_list True Zero` on `b"  x"`.
 - expect: `b"\t\tx"`, the same package behavior as effective spacing
   one. This does not authorize the client to accept `-t 0`.
-- why: the state bound and held-single rule remain total at zero spacing;
-  the effective width is one.
+- why: the effective width is one, so each leading SP reaches a stop and
+  converts on its own, including at line start.
 
 Evaluate the named closed values in the reference interpreter once the
 provider is available, and compare full `List UInt8` outputs. Mutant rows
@@ -196,6 +216,20 @@ const row_14 : List UInt8 = unexpand_list True width_four (bytes_to_list b"ab\x0
 const row_15 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abcd\x08     x")
 const row_16 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc ")
 const row_17 : List UInt8 = unexpand_list True width_four (bytes_to_list b"abc \n")
+const width_one_held_single : List UInt8 =
+  unexpand_list True width_one (bytes_to_list b"a  x")
+
+const width_one_start_all : List UInt8 =
+  unexpand_list True width_one (bytes_to_list b" x")
+const width_one_start_first : List UInt8 =
+  unexpand_list False width_one (bytes_to_list b" x")
+const width_one_after_lf_all : List UInt8 =
+  unexpand_list True width_one (bytes_to_list b"\n ")
+const width_one_after_lf_first : List UInt8 =
+  unexpand_list False width_one (bytes_to_list b"\n ")
+const width_one_after_bs : List UInt8 =
+  unexpand_list True width_one (bytes_to_list b"a\x08 x")
+
 const zero_width_row : List UInt8 = unexpand_list True Zero (bytes_to_list b"  x")
 
 const rt_default_output : List UInt8 =
@@ -277,6 +311,10 @@ const after_a_cr_six_later_on_stop : Bool =
 | `row_15` | `b"abcd\x08\t\tx"` |
 | `row_16` | `b"abc "` |
 | `row_17` | `b"abc \n"` |
+| `width_one_held_single` | `b"a\t\tx"` |
+| `width_one_start_all`, `width_one_start_first` | both `b"\tx"` |
+| `width_one_after_lf_all`, `width_one_after_lf_first` | both `b"\n\t"` |
+| `width_one_after_bs` | `b"a\x08 x"` |
 | `zero_width_row` | `b"\t\tx"` |
 | `rt_default_output`, `rt_default_input` | both `b"        x\n"` |
 | `rt_bs_output`, `rt_bs_input` | both `b"abcd\x08     x"` |

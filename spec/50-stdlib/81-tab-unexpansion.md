@@ -17,7 +17,7 @@ pub const unexpand_ht : UInt8 = (9 : UInt8)
 
 pub data UnexpandState = MkUnexpandState ExpandState Nat Bool
 export MkUnexpandState
-pub const unexpand_start : UnexpandState = MkUnexpandState expand_start Zero False
+pub const unexpand_start : UnexpandState = MkUnexpandState expand_start Zero True
 
 pub data UnexpandStep = MkUnexpandStep (List UInt8) UnexpandState
 export MkUnexpandStep
@@ -36,9 +36,11 @@ The HT branch uses both outcomes. At the byte level the two tests classify
 distinct bytes.
 
 `MkUnexpandState e h p` stores the §80 state `e` for the input consumed,
-the number `h` of held SPs, and whether the previous input byte was a blank
-(`p`). Held bytes are all SP by construction; no HT is held. A step returns
-its emissions in order and the complete next state.
+the number `h` of held SPs, and a flag `p` that is true if the previous
+input byte was a blank or no byte of the current line has been consumed
+(start of input or just after LF). Held bytes are all SP by construction;
+no HT is held. A step returns its emissions in order and the complete
+next state.
 
 Let `n = expand_width tab_size`. Always advance the §80 component by
 taking the state `e'` from `expand_byte False tab_size e b`, regardless
@@ -74,16 +76,25 @@ Apply rule (a) as a prefix when it applies, then exactly one of (b)–(e):
    zero in a reachable state: the nonblank that ended eligibility flushed
    it. This rule leaves the held count unchanged.
 5. **(e) Any other byte.** Emit `h` copies of `expand_sp`, then `b`.
-   Set `h` to zero and `p` to false. The column effect comes entirely from
-   §80: BS steps back with a clamp at zero, CR advances one, and LF resets.
-   Neither BS nor CR deletes emitted bytes or reopens the leading prefix.
+   Set `h` to zero and `p` to `is_newline b` from §77. The column effect
+   comes entirely from §80: BS steps back with a clamp at zero, CR
+   advances one, and LF resets. Returning to column zero by BS does not
+   set `p`. Neither BS nor CR deletes emitted bytes or reopens the leading
+   prefix.
+
+At a line start the first SP reaches column one. At effective width one
+it reaches a stop, so the initial `p = True` makes rule (b) emit HT. At
+larger widths that SP does not reach a stop and sets `p` to true before
+the first stop is reached. This is why the initial value affects emitted
+bytes only at effective width one.
 
 From `unexpand_start`, a pending run contains only SPs since the most
 recent stop, except for a held single that has just reached a stop. Rule
 (a) resolves that exception before the next eligible blank, and any
 nonblank flushes it. Thus the reachable count is at most `n` (in fact at
-most `n − 1` for `n ≥ 2`). Width one can hold one SP. This bound concerns
-held byte count, not the magnitude of the true column.
+most `n − 1` for `n ≥ 2`). At width one an eligible SP after a non-LF
+nonblank can still be held, for example after `a` in all-blank mode.
+This bound concerns held byte count, not the magnitude of the true column.
 
 ## 2. Chunks, finish, and client boundary
 
@@ -292,11 +303,12 @@ pub theorem unexpand_leading_scope (tab_size : Nat) (e : ExpandState)
   the emissions from `unexpand_start` yields `unexpand_list`, as in §2.
 - **L4 — bound.** A client may bound the held count by the effective width
   on any prefix from `unexpand_start`. Only SPs may be held, by construction.
-- **L5 — single blank.** When `h = 0` and `p` is false, an eligible SP
-  reaching a stop stays an SP before a nonblank. Before a blank, the
-  two-byte step begins with `unexpand_ht` when `kept` equates the leading
-  flags of the returned and incoming §80 states. It names the carried
-  eligibility, not the whole returned step or a column equation. EOF
+- **L5 — single blank.** When `h = 0` and `p` is false, as after a non-LF
+  nonblank, an eligible SP reaching a stop stays an SP before a nonblank.
+  Before a blank, the two-byte step begins with `unexpand_ht` when `kept`
+  equates the leading flags of the returned and incoming §80 states. It
+  names the carried eligibility, not the whole returned step or a column
+  equation. EOF
   preserves the SP via `unexpand_finish`; LF takes the nonblank arm.
 - **L6 — conversion.** When `p` is true and an eligible SP reaches a stop,
   exactly one `unexpand_ht` is emitted for the current run. In an incoming
@@ -315,7 +327,12 @@ L1 and L4 start at `unexpand_start`. Their proofs lift
 list, use `expand_start_coherent`, and transfer the resulting fact to
 the carried §80 component via L2. `expand_on_stop_divides` and
 `expand_divides_on_stop` then justify the column-based stop and bound
-arguments without exposing the countdown definition.
+arguments without exposing the countdown definition. The start and
+post-LF states have a coherent column zero and `h = 0`, so the held-run
+condition is vacuous even though `p = True`. If the next byte is SP
+at width one, its replacement HT advances the same single column; at
+larger widths the SP is held. This adds no classifier premise to L1 or
+new held-count case to L4.
 
 For the round-trip induction, compare the expansion of emitted bytes
 followed by the held SPs with the expansion of the consumed input. A run
@@ -357,7 +374,8 @@ theorem first_space_preserves (tab_size : Nat) (e : ExpandState) (b : UInt8)
 
 The rows below are byte observations from GNU coreutils 9.7 under
 `LC_ALL=C` and follow from §1. `.` denotes SP, `T` HT, `B` BS, `R` CR,
-and `/` LF. Width is eight in the two modes without `-t`.
+and `/` LF. Width is eight in the two client modes without `-t`. The
+pure first-only row sets `all = False`; it does not add a client option.
 
 | Options | Input | Output | Derivation |
 |---|---|---|---|
@@ -368,8 +386,13 @@ and `/` LF. Width is eight in the two modes without `-t`.
 | `-t 4` | `abc.d` | `abc.d` | SP reaches 4 alone; `d` flushes it. |
 | `-t 4` | `abc..x` | `abcT.x` | First SP is held at 4; next SP converts it, then is held at 5. |
 | `-t 4` | `abc.Tx` | `abcTTx` | Held single converts to the first HT; the input HT reaches 8. |
-| `-t 1` | `a.b` | `a.b` | SP reaches 2 alone; `b` flushes it. |
-| `-t 1` | `..x` | `TTx` | Second SP converts the held single and itself in that step. |
+| `-t 1` | `a.b` | `a.b` | SP reaches 2 after a nonblank; `b` flushes it. |
+| `-t 1` | `.x` | `Tx` | The first SP reaches a stop with the line-start flag set. |
+| Pure, width one, `all = False` | `.x` | `Tx` | The first SP is eligible in leading-only mode too. |
+| `-t 1` | `/.` | `/T` | LF resets the flag, so the last SP converts before EOF. |
+| `-t 1` | `aB.x` | `aB.x` | BS returns to column zero without setting the flag. |
+| `-t 1` | `..x` | `TTx` | Each SP converts on its own; `p` is true from the start. |
+| `-t 1` | `a..x` | `aTTx` | The SP after `a` is held; the second SP emits both HTs. |
 | default | `..Tx/` | `Tx/` | The HT absorbs two SPs and goes to 8. |
 | `-t 4` | `.......Tx/` | `TTx/` | Convert at 4; the HT absorbs the next three SPs and goes to 8. |
 | `-a` | `aRb......c` | `aRbT.c` | CR advances 1 to 2; `b` reaches 3; five SPs reach 8, one remains. |
@@ -391,8 +414,10 @@ parse or checker error. They are not claims of conformance execution.
 | L5 | `convert_single_before_nonblank` | `abc.d` becomes `abcTd` instead of staying unchanged. |
 | L5 | `never_convert_held_single` | `abc..x` becomes `abc..x` rather than `abcT.x`; the step over the two blanks lacks the initial HT. |
 | L6 | `identity` | In `........x/`, the eighth SP is copied instead of emitting the required HT. L1 alone would accept identity. |
-| L6 | `omit_held_single_ht` | At width one on `..x`, the second SP's step emits only `[HT]` instead of `[HT, HT]`. |
+| L6 | `omit_held_single_ht` | At width one in all mode on `a..x`, the second SP's step emits only `[HT]` instead of `[HT, HT]`. |
 | L6 | `flush_held_single_as_sp` | The same step emits `[SP, HT]` instead of `[HT, HT]`. |
+| Line start | `clear_line_start` | At width one, a false start flag gives `.x` instead of `Tx`; a false post-LF flag gives `/.` instead of `/T`. |
+| Line start | `set_at_column_zero` | At width one in all mode, setting the flag when BS returns to zero gives `aBTx` instead of `aB.x`. |
 | L7 | `ht_does_not_absorb` | `..Tx/` keeps both SPs before the input HT. Its expansion still agrees, but the eligible HT step must emit only `[b]`. |
 | L8 | `always_all` | Without options, `....a.......b/` becomes `....aT....b/` instead of staying unchanged. |
 
