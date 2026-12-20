@@ -1,0 +1,4 @@
+crates/ken-cli/tests/cat_coreutils_tsort.rs	catalog/packages/	ken-cli::cat_coreutils_tsort
+crates/ken-cli/tests/cat_coreutils_tsort.rs	examples/tsort/tsort.ken	ken-cli::cat_coreutils_tsort
+crates/ken-cli/tests/cat_coreutils_tsort.rs	membership:examples	ken-cli::cat_coreutils_tsort
+crates/ken-cli/tests/cat_coreutils_tsort.rs	membership:examples/tsort	ken-cli::cat_coreutils_tsort
