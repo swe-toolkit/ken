@@ -42,21 +42,53 @@ weakened.
   either flips with a stated reason or keeps the refusal because its argument
   stays unsound to defer.
 
+## Design ruling
+
+The Architect's AC-0 ruling `evt_1z4wm257zemm4` governs; amendment of record
+`evt_nd57njgpbmr3`. Base origin/main 8c894a83f. Summary only, the ruling text
+wins:
+
+- **R1.** The arity-0 HostIO formal set of an admitted recursive member comes
+  from its checked signature alone (`thunk_host_formals`), kept apart from
+  `member_host_arguments`, with no stack guard, and applies at every call
+  site (`lower_emitted_member_call`, the recursive-spine and direct-spine host
+  paths, computational-IH invocations, the root). A convention argument is a
+  bare-Var pass-through or a fresh zero-param LexicalClosure over
+  `lower_checked_host_computation`; anything else refuses
+  `host_thunk_argument_unlowered`. `saturates` is not reused at arity 0.
+- **R2.** Force by binder identity at the host-computation result and at the
+  performed-bind scrutinee, each as a zero-argument Call on Var.
+- **R3.** One pre-walk of the owner's checked body; any other occurrence
+  refuses `host_thunk_formal_escape` with its checked path.
+- **R4.** No memoization. Uncapturable carried operands refuse
+  `host_thunk_carried_capture`; move-only captures refuse
+  `host_thunk_owned_capture`.
+
 ## Acceptance
 
-- **AC-0.** At the build head (HOST-CLOSURE landed or stacked), log the exact
-  checked path, callee, formal and argument for the `idle_events` refusal, and
-  for each of the five pinned rows. Classify each one: the callee uses the
-  formal exactly once in tail position, or uses it zero times, many times, or
-  under a binder. Bring the classification and a lowering proposal to the
-  Architect before building. The design ruling sets AC-1's shape.
-- **AC-1.** The datagram row moves past `idle_events`. Report the next refusal,
-  or the artifact hashes if the build completes. A fixture where the callee runs
-  the argument zero times, and one where it runs it twice, gives the same native
-  and interpreter output streams. A test is red at the base with
-  `host_computation_argument`.
-- **AC-2.** Reverting the lowering reddens the AC-1 rows, and each of the five
-  pinned rows is accounted for. Name each row and assertion.
+- **AC-0.** Done: `evt_14t256ans2vy2` (callee `server_datagrams`, formal 4).
+- **AC-1.** A unit test: `HostIO AFull X` and a `const` alias of it classify
+  at arity 0, `Nat -> HostIO AFull X` does not. Rows in
+  `rt_native_nonroot_hostio_effect_answer`, each with native and interpreter
+  parity on exit and stdout and each red at 8c894a83f with
+  `host_computation_argument`: t2 `rep2` (two uses through pass-through,
+  `rrww`, exit 3); j1 and l1 flipped (empty stdout, exit 5); h1, h2, h3
+  flipped (`rw`, `w`, `w`, exit 3). h6, j5 and i1 unchanged. The datagram row
+  moves past `idle_events`; report the next refusal or the artifact hashes,
+  and the datagram closure's capture representations. A t2 structural pin:
+  both forces are a zero-argument Call on Var, the self-call argument is a
+  bare Var, main's argument is one empty-params LexicalClosure. An escape pin
+  (ruling `evt_4wx4mrb9ksb9x`, amendment `evt_6w90sj5h5gsr`): fixture
+  `x1_rept_box_field_escape.ken`, verbatim from the ruling (sha256
+  ba86f88e2d3b16ea1fcac34358c079d26c564ad172813cbb01f617e45d0bcbbd), a row in
+  `hostio_refusal_rows`: native-build exit 1 with `[host_thunk_formal_escape]`
+  and no artifact, interpreter `rw` exit 3; report the checked path. A census
+  over examples/, crates/*/tests fixtures and conformance/ of programs that
+  native-build today with such a formal: none newly refuses.
+- **AC-2.** Reverting R2 reddens t2, j1, l1 and h1-h3, each by name.
+  With the R3 walk disabled, x1 stops producing `[host_thunk_formal_escape]`;
+  report what it produces. A build that runs with parity at `rw`/3 is handed
+  back, not fixed.
 - **AC-3.** Every new test has its `scripts/ci-read-sets.d/<test-stem>.tsv` row.
   CI is green.
 
@@ -65,10 +97,7 @@ weakened.
 Hand back if:
 - the fix performs the argument at the call site in any case where the
   interpreter would not (the zero-use fixture must not perform);
-- it needs a kernel change, a new HostIO primitive, or a `catalog/` edit.
-
-Checks: 4 fired: the obligation is the measured E0079 line at
-`a417d3312`; the argument path is unmeasured, so AC-0 logs it before any
-design. 8 fired: "the build gets past `idle_events`" is also what a
-deleted guard produces, so AC-1 requires zero-use and two-use stream
-parity, and the first stop forbids eager performance.
+- it needs a kernel change, a new HostIO primitive, or a `catalog/` edit;
+- the performed-bind route cannot take the R2 shape;
+- the backend refuses a zero-argument indirect Call to a host closure;
+- any capture is move-only.
