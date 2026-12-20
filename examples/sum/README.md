@@ -13,7 +13,8 @@ is printed even for a single file.
 - **BSD**, the default and `-r`: the checksum zero-padded to five digits, a
   space, the count of 1024-octet blocks right-aligned in five columns, a space
   and the name. `abc` and a line feed give `08288     1 a.txt`.
-- **System V**, `-s` and `--sysv`: the checksum, the count of 512-octet
+- **System V**, `-s` and `--sysv`, which may be shortened to `--s`, `--sy`
+  or `--sys` as in GNU: the checksum, the count of 512-octet
   blocks and the name, separated by single spaces. The same file gives
   `304 1 a.txt`.
 
@@ -39,9 +40,12 @@ is kept beside the state and gives the block count at the end.
 
 - **0:** Every file was summed.
 - **1:** A file could not be opened or read. Stderr names it, as
-  `sum: FILE: REASON`, and the files after it are still summed.
+  `sum: FILE: REASON`, and the files after it are still summed. `FILE` is
+  quoted as GNU quotes it, by `shell_escape_bytes` from
+  `Data.Text.ShellEscape`: bare when it needs no quotes, as `a.txt`, and
+  otherwise quoted, as `'a:b'` and `"it's"`.
 - **2:** Invalid invocation: no file, or an option other than `-r`, `-s` and
-  `--sysv`. Stderr shows `usage: sum [-r|-s] FILE...`.
+  `--sysv` or its abbreviations. Stderr shows `usage: sum [-r|-s] FILE...`.
 - **3:** A console write failed.
 
 Options may be clustered (`-rs`), may come after the files, and may repeat;

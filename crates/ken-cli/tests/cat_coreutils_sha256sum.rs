@@ -51,10 +51,15 @@ fn fixture(root: &Path) {
 /// Runs the tool with `args` in a fresh fixture directory. `full_stdout`
 /// sends stdout to `/dev/full`, so every write to it fails.
 fn run_with(args: &[&str], full_stdout: bool) -> Ran {
+    run_in(args, full_stdout, fixture)
+}
+
+/// Runs the tool with `args` in a fresh directory that `setup` fills.
+fn run_in(args: &[&str], full_stdout: bool, setup: fn(&Path)) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let root = dir.path().join("root");
     std::fs::create_dir(&root).unwrap();
-    fixture(&root);
+    setup(&root);
     let stdout = if full_stdout {
         File::options().write(true).open("/dev/full").unwrap()
     } else {
@@ -100,9 +105,13 @@ fn run_with(args: &[&str], full_stdout: bool) -> Ran {
     }
 }
 
-/// Asserts the exit code, stdout and stderr of one run.
+/// Asserts the exit code, stdout and stderr of one run in the fixture.
 fn runs(args: &[&str], code: i32, stdout: &[u8], stderr: &[u8]) {
-    let ran = run_with(args, false);
+    check(&run_with(args, false), args, code, stdout, stderr);
+}
+
+/// Asserts the exit code, stdout and stderr of `ran`.
+fn check(ran: &Ran, args: &[&str], code: i32, stdout: &[u8], stderr: &[u8]) {
     assert_eq!(
         ran.code,
         code,
@@ -178,6 +187,51 @@ fn unreadable_files_are_named_as_gnu_quotes_them() {
           sha256sum: '#y': No such file or directory\n\
           sha256sum: a~: No such file or directory\n",
     );
+}
+
+/// Runs `sha256sum -- NAME` in an empty directory, so that NAME does not
+/// exist (the fixture holds a file `abc`), and asserts GNU 9.7's line for
+/// it, `NAME` spelled `quoted`.
+fn missing(name: &str, quoted: &[u8]) {
+    let mut stderr = b"sha256sum: ".to_vec();
+    stderr.extend_from_slice(quoted);
+    stderr.extend_from_slice(b": No such file or directory\n");
+    let args = ["--", name];
+    check(&run_in(&args, false, |_| {}), &args, 1, b"", &stderr);
+}
+
+// APP-COREUTILS-DIAGNOSTICS-ONTO-SHELL-ESCAPE AC-1. Promise class for each
+// `missing_*` row below: normative compatibility vector. The spelling is
+// what GNU coreutils 9.7 `sha256sum -- NAME` printed with `LC_ALL=C`, and
+// GNU's spelling is the contract. sha256sum quotes only a name that needs
+// it. A change to the quoting rule turns a row red; a change elsewhere in the
+// tool does not.
+
+#[test]
+fn missing_abc_is_bare() {
+    missing("abc", b"abc");
+}
+
+#[test]
+fn missing_a_hash_is_bare() {
+    missing("a#", b"a#");
+}
+
+#[test]
+fn missing_a_colon_b_is_single_quoted() {
+    missing("a:b", b"'a:b'");
+}
+
+#[test]
+fn missing_its_is_double_quoted() {
+    missing("it's", b"\"it's\"");
+}
+
+/// `(` is not safe inside double quotes, so the single quote is escaped
+/// inside single quotes instead.
+#[test]
+fn missing_x_quote_paren_escapes_the_quote_in_single_quotes() {
+    missing("x'(", b"'x'\\''('");
 }
 
 /// GNU accepts `--` before the FILEs; `-x` after it is a FILE.

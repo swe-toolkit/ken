@@ -29,11 +29,11 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (bytes_deceq_eq)
-
 import Data.Binary.Sum (bsd_sum_from, sum_blocks, sysv_finish, sysv_total_from)
 
 import Data.Collections.Derived (reverse)
+
+import Data.Text.ShellEscape (shell_escape_bytes)
 
 -- sum [-r|-s] FILE... prints `CHECKSUM BLOCKS FILE` for each operand, in
 -- order. BSD (the default and -r) zero-pads the checksum to five digits and
@@ -83,22 +83,50 @@ fn invocation (algorithm : Algorithm) (files : List Bytes) (argv : List Bytes) :
       }
   }
 
--- `--sysv` is System V. Any other argument that starts with a dash is a
--- cluster of r and s letters, or unsupported; a lone dash is unsupported.
+-- `--sysv`, or any shorter prefix of it after the two dashes (`--s`,
+-- `--sy`, `--sys`), is System V, as GNU accepts an unambiguous abbreviation
+-- of a long option. Any other argument that starts with two dashes, `--`
+-- itself included, is unsupported. An argument that starts with one dash is
+-- a cluster of r and s letters, or unsupported; a lone dash is unsupported.
 fn argument (raw : Bytes) : Argument =
-  match bytes_deceq_eq raw (t "--sysv") {
-    True ↦ Choose Algorithm.SysV;
-    False ↦
-      match bytes_to_list raw {
-        Nil ↦ Operand;
-        Cons dash letters ↦
-          match eq_int (uint8_to_int dash) (45 : Int) {
-            False ↦ Operand;
-            True ↦
-              match letters {
-                Nil ↦ Unsupported;
-                Cons _ _ ↦ cluster Algorithm.Bsd letters
+  match bytes_to_list raw {
+    Nil ↦ Operand;
+    Cons dash letters ↦
+      match eq_int (uint8_to_int dash) (45 : Int) {
+        False ↦ Operand;
+        True ↦
+          match letters {
+            Nil ↦ Unsupported;
+            Cons second name ↦
+              match eq_int (uint8_to_int second) (45 : Int) {
+                True ↦ long_option name;
+                False ↦ cluster Algorithm.Bsd letters
               }
+          }
+      }
+  }
+
+-- The name after `--`: a nonempty prefix of `sysv` chooses System V.
+fn long_option (name : List UInt8) : Argument =
+  match name {
+    Nil ↦ Unsupported;
+    Cons _ _ ↦
+      match prefix_of name (bytes_to_list (t "sysv")) {
+        True ↦ Choose Algorithm.SysV;
+        False ↦ Unsupported
+      }
+  }
+
+fn prefix_of (short : List UInt8) (long : List UInt8) : Bool =
+  match short {
+    Nil ↦ True;
+    Cons first rest ↦
+      match long {
+        Nil ↦ False;
+        Cons other others ↦
+          match eq_int (uint8_to_int first) (uint8_to_int other) {
+            True ↦ prefix_of rest others;
+            False ↦ False
           }
       }
   }
@@ -146,13 +174,17 @@ proc sum_each
               warn
                 (bytes_concat
                   (t "sum: ")
-                  (bytes_concat path (bytes_concat (t ": ") (reason_text reason))))
+                  (bytes_concat
+                    (shell_escape_bytes path)
+                    (bytes_concat (t ": ") (reason_text reason))))
                 (sum_each cap algorithm True rest);
             Exceeded ↦
               warn
                 (bytes_concat
                   (t "sum: ")
-                  (bytes_concat path (t ": file exceeds the requested range")))
+                  (bytes_concat
+                    (shell_escape_bytes path)
+                    (t ": file exceeds the requested range")))
                 (sum_each cap algorithm True rest);
             Summed state size ↦
               report (line algorithm state size path) (sum_each cap algorithm failed rest)

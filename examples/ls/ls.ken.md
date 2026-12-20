@@ -67,6 +67,8 @@ import Data.Collections.Derived (list_append, reverse)
 
 import Data.Numeric.Nat.Arithmetic (mul)
 
+import Data.Text.ShellEscape (shell_escape_body, shell_escape_double)
+
 proc main
       (input : ProcessInput) (caps : ProgramCaps APartial)
     : HostIO APartial ExitCode
@@ -294,7 +296,7 @@ fn settled (operand : Bytes) (bracket : ResourceBracketResult Bytes (List Bytes)
     ResourceBracketOk names ↦ Listed operand (merge_sort Bytes bytes_ord_leq names);
     ResourceBracketBodyError message ↦ Unlisted operand message;
     ResourceBracketReleaseError _ ↦
-      Unlisted operand (bytes_concat (t "ls: cannot close directory ") (quoted operand));
+      Unlisted operand (bytes_concat (t "ls: cannot close directory ") (shown operand));
     ResourceBracketBodyAndReleaseError message _ ↦ Unlisted operand message
   }
 
@@ -354,7 +356,7 @@ proc read_names
         (ResourceBodyErr
           Bytes
           (List Bytes)
-          (bytes_concat (t "ls: directory exceeds the batch bound: ") (quoted operand)));
+          (bytes_concat (t "ls: directory exceeds the batch bound: ") (shown operand)));
     Suc remaining ↦
       host_bind
         APartial
@@ -370,7 +372,7 @@ proc read_names
                 (ResourceBodyErr
                   Bytes
                   (List Bytes)
-                  (bytes_concat (t "ls: reading directory ") (quoted operand)));
+                  (bytes_concat (t "ls: reading directory ") (shown operand)));
             Ok progress ↦
               match progress {
                 DirectoryProgress.DirectoryEntries entries ↦
@@ -542,10 +544,14 @@ proc say_error (message : Bytes) : HostIO APartial Unit visits [Console] =
 
 The messages are GNU's: `ls: cannot access NAME: REASON` for an operand
 that does not exist, and `ls: cannot open directory NAME: REASON` for a
-directory that cannot be opened. NAME is quoted as GNU quotes it in
-messages: in single quotes, or in double quotes when it holds a single
-quote and none of `"`, `$`, `\`, `` ` `` and `!`. Otherwise it is in single
-quotes with each single quote written `'\''`. REASON is the C library's
+directory that cannot be opened. NAME is always quoted, as GNU quotes it in
+messages, from the public parts of `Data.Text.ShellEscape`. It goes in
+double quotes when `shell_escape_double` holds: it has a single quote, and
+every octet is a letter, a digit, a space, a single quote or one of
+`%+,-./:@]_`. Otherwise it goes in single quotes, written by
+`shell_escape_body`: each single quote as `'\''`, and each run of control
+octets as `$'...'` with C escapes. Every other message that names an
+operand quotes it the same way. REASON is the C library's
 text for the error, except in three `IOError` cases that print the tool's
 own text. `CapabilityDenied` and `Revoked` are Ken's refusals with no errno
 of their own, and print `Capability denied` and `Capability revoked`.
@@ -556,76 +562,29 @@ error`.
 fn cannot_access (operand : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     (t "ls: cannot access ")
-    (bytes_concat (quoted operand) (bytes_concat (t ": ") (reason cause)))
+    (bytes_concat (shown operand) (bytes_concat (t ": ") (reason cause)))
 
 fn cannot_open (operand : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     (t "ls: cannot open directory ")
-    (bytes_concat (quoted operand) (bytes_concat (t ": ") (reason cause)))
+    (bytes_concat (shown operand) (bytes_concat (t ": ") (reason cause)))
 
-fn quoted (name : Bytes) : Bytes =
+-- GNU's spelling for a name in a message, which always quotes: the name in
+-- double quotes when `shell_escape_double` holds, otherwise in single quotes
+-- with the body `shell_escape_body` writes.
+fn shown (name : Bytes) : Bytes =
   let octets =
     bytes_to_list name
   in
-    match any_byte is_single_quote octets {
-      False ↦ list_to_bytes (Cons UInt8 (39 : UInt8) (single_quoted octets));
-      True ↦
-        match any_byte is_shell_special octets {
-          False ↦
-            list_to_bytes
-              (Cons
-                UInt8
-                (34 : UInt8)
-                (list_append UInt8 octets (Cons UInt8 (34 : UInt8) (Nil UInt8))));
-          True ↦ list_to_bytes (Cons UInt8 (39 : UInt8) (single_quoted octets))
-        }
-    }
-
--- The octets, each single quote written as '\'', then the closing quote.
-fn single_quoted (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Cons UInt8 (39 : UInt8) (Nil UInt8);
-    Cons octet rest ↦
-      match is_single_quote octet {
+    list_to_bytes
+      (match shell_escape_double octets {
         True ↦
-          Cons UInt8 (39 : UInt8)
-          (Cons UInt8 (92 : UInt8)
-          (Cons UInt8 (39 : UInt8)
-          (Cons UInt8 (39 : UInt8)
-          (single_quoted rest))));
-        False ↦ Cons UInt8 octet (single_quoted rest)
-      }
-  }
-
-fn any_byte (p : UInt8 → Bool) (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons octet rest ↦
-      match p octet {
-        True ↦ True;
-        False ↦ any_byte p rest
-      }
-  }
-
-fn is_single_quote (octet : UInt8) : Bool = is_byte octet (39 : Int)
-
-fn is_shell_special (octet : UInt8) : Bool =
-  match is_byte octet (34 : Int) {
-    True ↦ True;
-    False ↦
-      match is_byte octet (36 : Int) {
-        True ↦ True;
-        False ↦
-          match is_byte octet (92 : Int) {
-            True ↦ True;
-            False ↦
-              match is_byte octet (96 : Int) {
-                True ↦ True;
-                False ↦ is_byte octet (33 : Int)
-              }
-          }
-      }
-  }
+          Cons
+            UInt8
+            (34 : UInt8)
+            (list_append UInt8 octets (Cons UInt8 (34 : UInt8) (Nil UInt8)));
+        False ↦ Cons UInt8 (39 : UInt8) (shell_escape_body False octets)
+      })
 
 fn reason (cause : IOError) : Bytes =
   match cause {
@@ -690,9 +649,7 @@ proc write_failed : HostIO APartial ExitCode visits [Console] =
   options, exits 2 with the usage line, where GNU accepts them. There is no
   column output; the tool prints what GNU prints when stdout is not a
   terminal.
-- **Messages.** A name that needs more than quotes, such as one holding a
-  control character, is printed as it is inside the quotes, where GNU
-  escapes it. A failed write prints `ls: write error` without the C
+- **Messages.** A failed write prints `ls: write error` without the C
   library's reason. A directory that fails part way through reading prints
   `ls: reading directory NAME` and nothing of its listing.
 

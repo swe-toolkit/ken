@@ -216,6 +216,78 @@ fn missing_names_are_quoted_as_gnu_quotes_them() {
     }
 }
 
+/// Runs `ls -- NAME` on a name that does not exist and asserts GNU 9.7's
+/// line for it, `NAME` spelled `quoted`.
+fn missing(name: &str, quoted: &[u8]) {
+    let mut stderr = b"ls: cannot access ".to_vec();
+    stderr.extend_from_slice(quoted);
+    stderr.extend_from_slice(b": No such file or directory\n");
+    let args = ["--", name];
+    check(&run(&args), &args, 2, b"", &stderr);
+}
+
+// APP-COREUTILS-DIAGNOSTICS-ONTO-SHELL-ESCAPE AC-1. Promise class for each
+// `missing_*` row below: normative compatibility vector. The spelling is
+// what GNU coreutils 9.7 `ls -- NAME` printed with `LC_ALL=C`, and GNU's
+// spelling is the contract. ls always quotes, so a name `sha256sum` prints
+// bare still gets quotes here. A change to the quoting rule turns a row red;
+// a change elsewhere in the tool does not.
+
+#[test]
+fn missing_abc_is_single_quoted() {
+    missing("abc", b"'abc'");
+}
+
+#[test]
+fn missing_a_hash_is_single_quoted() {
+    missing("a#", b"'a#'");
+}
+
+#[test]
+fn missing_a_colon_b_is_single_quoted() {
+    missing("a:b", b"'a:b'");
+}
+
+#[test]
+fn missing_its_is_double_quoted() {
+    missing("it's", b"\"it's\"");
+}
+
+/// `(` is not safe inside double quotes, so the single quote is escaped
+/// inside single quotes instead.
+#[test]
+fn missing_x_quote_paren_escapes_the_quote_in_single_quotes() {
+    missing("x'(", b"'x'\\''('");
+}
+
+/// A control octet is written as a `$'...'` run, as GNU writes it.
+#[test]
+fn missing_name_with_a_newline_writes_a_dollar_run() {
+    missing("a\nb", b"'a'$'\\n''b'");
+}
+
+/// The tool's own row, since GNU follows the link (`ls.ken.md`,
+/// divergences). It shows that the `cannot open directory` message quotes
+/// with the same rule as `cannot access`: `sl` is a name `sha256sum` would
+/// print bare. Promise class: durable invariant; the reason text is the
+/// tool's, the quoting GNU's.
+#[test]
+fn an_unopenable_directory_name_is_quoted_the_same_way() {
+    let args = ["sl"];
+    let ran = run_in(
+        &args,
+        |root| std::os::unix::fs::symlink("lsd/d", root.join("sl")).unwrap(),
+        false,
+    );
+    check(
+        &ran,
+        &args,
+        2,
+        b"",
+        b"ls: cannot open directory 'sl': Capability denied\n",
+    );
+}
+
 /// RT-FS-AUTHORITY-ROOT-OPEN AC-4 row 1: with no operand the tool lists
 /// the working directory, which holds `e` and `lsd`.
 #[test]
