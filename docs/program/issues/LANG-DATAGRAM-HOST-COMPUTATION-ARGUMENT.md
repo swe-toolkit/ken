@@ -63,6 +63,18 @@ wins:
 - **R4.** No memoization. Uncapturable carried operands refuse
   `host_thunk_carried_capture`; move-only captures refuse
   `host_thunk_owned_capture`.
+- **R5, respin** (Architect `evt_rm2xr6zjj1kz` on `ecd88fb83`, which still
+  stopped at `idle_events`: a pure record-projection match at formal 3 inside
+  the thunk body). Where `lower_thunk_argument` builds a fresh closure,
+  arguments of the body's declaration-headed application spine at a
+  non-HostIO formal that hold a computational match are lowered at the
+  construction site in the caller's activation and appended to the closure's
+  captures; the body reads hoisted value k as `Var(runtime_depth + k)`,
+  substituted by node identity through `NativeLoweringPlanCollector`. Kept as
+  refusals: a match under an inner Lambda or Let, inside a HostIO-formal
+  argument, or under a non-declaration head. The Q1 placeholder is
+  `erased_constructor_field()` (`Bool(false)`); `Record{fields: []}` is
+  refused by the carrier with N0003.
 
 ## Acceptance
 
@@ -77,9 +89,17 @@ wins:
   j1 and l1 reach exit 5 with empty stdout on both engines through the Q1
   dead-position placeholder; j5 exit 5; i1 unchanged (amendment 3, Architect
   `evt_6tffx8kzxd8x9`). A unit test: the placeholder `Record{fields: []}` at a
-  dead thunk position reaches the declared unit with no N0001. The datagram row
-  moves past `idle_events`; report the next refusal or the artifact hashes, and
-  the datagram closure's capture representations. A t2 structural pin: both
+  dead thunk position reaches the declared unit with no N0001 (as built: the
+  `erased_constructor_field()` placeholder). `c10_match_scrutinee` becomes
+  native/interpreter parity, as h6 did (`evt_rm2xr6zjj1kz`). The datagram row
+  moves past `idle_events` at the tip, with zero-use and two-use stream parity;
+  report the next refusal or the artifact hashes, and the datagram closure's
+  capture representations. New host_thunk_tests rows (R5): (a) a recursive call
+  in a thunk body with a record-projection match at a pure formal shows
+  interpreter/native parity; (b) the same match under an inner lambda still
+  refuses `host_thunk_body_oriented_match`; (c) disabling the hoist turns (a)
+  red with that refusal. t2, j1, l1, j5, c10 and h6 are unchanged by R5.
+  A t2 structural pin: both
   forces are a zero-argument Call on Var, the self-call argument is a bare Var,
   main's argument is one empty-params LexicalClosure. An escape pin (ruling
   `evt_4wx4mrb9ksb9x`, amendment `evt_6w90sj5h5gsr`): fixture
@@ -89,7 +109,9 @@ wins:
   and no artifact, interpreter `rw` exit 3; report the checked path. A census
   over examples/, crates/*/tests fixtures and conformance/ of programs that
   native-build today with such a formal: none newly refuses.
-- **AC-2.** Reverting R2 reddens t2, j1, l1 and h1-h3, each by name.
+- **AC-2.** In two halves (`evt_rm2xr6zjj1kz`): disabling Q1 reddens j1, l1
+  and j5; a full R2 revert reddens the live rows and the t2 force-count pin,
+  each by name.
   Reverting R1/R2 or the Q1 liveness rule reddens h6.
   With the R3 walk disabled, x1 stops producing `[host_thunk_formal_escape]`;
   report what it produces. A build that runs with parity at `rw`/3 is handed
@@ -106,12 +128,20 @@ Hand back if:
 - the performed-bind route cannot take the R2 shape;
 - the backend refuses a zero-argument indirect Call to a host closure;
 - any capture is move-only;
-- the plan reaches `host_thunk_body_oriented_match`, or `oriented_segment_split`
-  from a non-thunk template: advancing hand-back with the message; never lower
-  under the caller's frame.
+- after the R5 hoist, the plan still reaches `host_thunk_body_oriented_match`,
+  or `oriented_segment_split` from a non-thunk template: advancing hand-back
+  with the message; never lower under the caller's frame. The 3rd advancing
+  stop on this question goes to Research and the Steward before a ruling;
+- an argument on the hoisted spine is lowered through a function that does not
+  hold the collector: report the function and line; add no global or second
+  channel.
 
 ## §1b hard-stop inventory
 
 1. "a deferred HostIO argument whose formal is never forced, or whose body is
    a separate activation, was planned as if forced within the caller's
    activation — keyed on where the thunk runs." (§1a 0 -> 1, advancing.)
+2. "a pure argument computed inside a deferred thunk body was framed as an
+   activation of the caller (an oriented frame owned by the caller in a fresh
+   segment); keyed on where the thunk runs." (§1a 1 -> 2, advancing;
+   `evt_rm2xr6zjj1kz`. Shares entry 1's key; below the predicate trigger.)
