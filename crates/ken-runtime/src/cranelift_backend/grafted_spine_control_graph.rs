@@ -1949,6 +1949,98 @@ mod tests {
         assert_eq!(query.terminal, node(scope(1), 4));
     }
 
+    // RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY AC-2 N6 (Steward
+    // amendment evt_2rvs861en1z34). Promise class: durable invariant -- a
+    // non-seed call carries the caller's facts only on its call-to-return-
+    // site edge, so an M terminal inside a non-seed callee settles no fact
+    // of the calling seed.
+    // MEASURED: a synthetic deferred row with two seeds at one source. The
+    // first enters `scope(1)`, which settles at its own M terminal and then
+    // makes a non-seed call to `scope(2)`. The second enters `scope(2)`
+    // directly, and `scope(2)` holds the row's other M terminal. CLAIMED:
+    // the row is Ok, each terminal killed by its own seed; a law that let
+    // the first seed's facts flow into the non-seed callee reaches
+    // `scope(2)`'s terminal with only Zero and refuses by double settlement.
+    // THE GAP: synthetic graph; on PX8-F the only non-seed callee reached
+    // from a seed holds no terminal of that seed's member, so this edge rule
+    // is inert there.
+    #[test]
+    fn a_non_seed_callee_does_not_receive_the_callers_facts() {
+        let caller = scope(0);
+        let first = scope(1);
+        let second = scope(2);
+        let call_return = |call| GraftedSpineNodeKind::CallReturn {
+            call: GraftedSpineLocalNodeId(call),
+        };
+        let call = |caller, source, local: u32, target| GraftedSpineCall {
+            caller,
+            source,
+            kind: GraftedSpineEntryKind::Dispatch,
+            call: GraftedSpineLocalNodeId(local),
+            return_site: GraftedSpineLocalNodeId(local + 1),
+            target,
+        };
+        let terminal = |scope, local| GraftedSpineTerminal {
+            member: origin(1092),
+            body: origin(1076),
+            scope,
+            node: node(scope, local),
+            control_word: None,
+        };
+        let mut caller_fn = function(
+            caller,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::CallerLocalCall),
+                (2, call_return(1)),
+                (3, GraftedSpineNodeKind::CallerLocalCall),
+                (4, call_return(3)),
+                (5, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (2, 3), (4, 5)],
+            0,
+            5,
+        );
+        caller_fn.calls.push(call(caller, Some(origin(328)), 1, first));
+        caller_fn.calls.push(call(caller, Some(origin(328)), 3, second));
+        let mut first_fn = function(
+            first,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::TerminalDispatch),
+                (2, GraftedSpineNodeKind::CallerLocalCall),
+                (3, call_return(2)),
+                (4, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (1, 2), (3, 4)],
+            0,
+            4,
+        );
+        first_fn.calls.push(call(first, None, 2, second));
+        first_fn.terminals.push(terminal(first, 1));
+        let mut second_fn = function(
+            second,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::TerminalDispatch),
+                (2, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (1, 2)],
+            0,
+            2,
+        );
+        second_fn.terminals.push(terminal(second, 1));
+        let graph = GraftedSpineControlGraph {
+            functions: BTreeMap::from([
+                (caller, caller_fn),
+                (first, first_fn),
+                (second, second_fn),
+            ]),
+        };
+        let query = graph.query(deferred(1092, 328)).unwrap();
+        assert_eq!(query.seeds.len(), 2);
+    }
+
     // RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY AC-2 N5. Promise
     // class: durable invariant -- reaching an M terminal after Unsettled(M)
     // was killed on the same path is the double-settlement error.
