@@ -188,7 +188,9 @@ fn argument (raw : Bytes) : Argument =
   }
 
 -- COLS is one or more decimal digits. The value saturates at column_ceiling,
--- which no encoded line of a readable file reaches.
+-- which no encoded line of a readable file reaches, so any larger COLS prints
+-- one line ended by LF. GNU instead treats a COLS above 2^63 - 1 as 0; see the
+-- divergences.
 fn columns (digits : List UInt8) : Option Int =
   match digits {
     Nil ↦ None Int;
@@ -569,6 +571,12 @@ Each was measured against GNU `base64` 9.7 with `LC_ALL=C`.
   FILE. This tool exits 2 with its usage line for each. For an extra
   operand, a missing COLS and an invalid COLS GNU exits 1 with its own
   message, and this tool exits 2 with the usage line, keeping head's scheme.
+- **COLS spelling and overflow.** GNU reads COLS as a signed decimal: it
+  accepts leading blanks and a sign, so `-w +5`, `-w ' 5'` and `-w -0` work,
+  and a COLS above 2^63 - 1 is treated as 0, one line with no LF. This tool
+  accepts only decimal digits, exits 2 with its usage line for the others,
+  and saturates a large COLS, so `-w 9223372036854775808` prints one line
+  ended by LF.
 - **Write errors.** GNU prints `base64: write error: REASON` and exits 1.
   This tool prints `base64: write error` and exits 3, head's code for a
   failed write.
