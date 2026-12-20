@@ -69,8 +69,10 @@ are Ok.
   and the existing graph unit tests stay green and unmodified, except the
   owner-1 expectation the law changes.
 - **AC-2, mutations.** Each reddens the named row, then is reverted:
-  - N1, foreign terminals absorb again: owner 1 returns to "reaches
-    terminals {Response(0) L378, Response(1) L217}".
+  - N1, drop the member/scope terminal-selection rule: the synthetic row
+    `another_members_terminal_is_identity_and_control_continues` refuses by
+    double settlement. Owner 1 reporting "reaches terminals {Response(0)
+    L378, Response(1) L217}" (N1') is diagnostic only, not a reddening row.
   - N2, P3 as Dispatch: owners 0 and 1 report unsettled at the caller exit.
   - N3, drop the Abort-record disjunct: a new synthetic row, a Dispatch
     seed whose callee's only exit is a status-0 Return carrying an Abort
@@ -80,6 +82,9 @@ are Ok.
     the outer settles after the inner returns; refuses unsettled when the
     outer only exits normally after the inner settles.
   - N5, synthetic double settlement: refuses.
+  - N6, let caller facts flow into a non-seed callee alone: reddens owner 1,
+    or else a synthetic row with a non-seed call whose callee holds an M
+    terminal. (Amendment of record evt_2rvs861en1z34.)
 
 ## Stop conditions
 
