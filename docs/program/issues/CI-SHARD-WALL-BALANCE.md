@@ -43,21 +43,46 @@ wall time (first job start to last job end) is about 45 minutes.
   under it." No change to job count beyond the cap, and no test removed,
   skipped or weakened.
 
+## Design ruling (Architect evt_7b7ge2nexe2vw, adopted evt_34ff3qps774ya)
+
+The missed term is per-runner speed (AC-0, evt_3ps7qx90j2y8r). The planner
+keeps its single pinned basis, run 50114545035. New evidence
+`docs/program/evidence/ci-workspace-run-50114545035/job-steps.tsv` records
+the 13 build-step durations. Each shard's speed factor is
+f[s] = (build[s] / lane-median build)^K, and a basis weight is
+d / f[source shard]. K is one named constant, fit offline on the two
+held-out runs; the handoff reports K = 1 and the fitted K.
+
 ## Acceptance
 
-- **AC-0.** From the phase timings of runs 50574794826 and 50576612358,
-  attribute each shard's wall to its phases. Name the term the planner
-  misses. Post the table in the WP thread before changing the planner.
-- **AC-1.** The planner charges that term. On the candidate's own CI
-  run, the slowest shard's job wall is at most 1.25 times the median
-  shard wall. The realized-arm roster check
-  (`scripts/check-ci-shard-union.py`) stays green, so every test still
+- **AC-0.** Done: phase table posted, missed term named (evt_3ps7qx90j2y8r).
+- **AC-1.** Held-out arms (amendment 3, evt_js1fte2tpxyn). For each of runs
+  50574794826 and 50576612358, ratio = max_s(T_s / f_s) / median_s(T_s /
+  f_s), where f_s uses that run's effective lanes and the committed K, and
+  T_s is the realized test sum of the re-plan from the raw basis (raw arm)
+  or the corrected basis (corrected arm). Pass: the corrected arm is at most
+  1.25 on both runs, and on each run the raw arm exceeds the corrected arm by
+  more than 0.03. Reference at K = 1.777: raw 1.259 / 1.240, corrected
+  1.135 / 1.089.
+- **AC-1 candidate run.** On the candidate's own CI run, the build-normalized
+  slowest shard is at most 1.25 times the median. The realized-arm roster
+  check (`scripts/check-ci-shard-union.py`) stays green, so every test still
   runs exactly once.
 - **AC-2.** Before/after table in the handoff: full-run wall and slowest
-  shard wall for the two runs above against the candidate's run.
+  shard wall for the two held-out runs against the candidate's run. The
+  45-minute raw full-run wall is reported, not gated.
 
 ## Stop
 
-Hand back with the AC-0 table if even walls need more jobs than the cap
-allows, or if the spread comes from one test long enough that no
-assignment balances it (that test then needs its own split WP).
+- If the raw and corrected arms fall within 0.03 of each other, hand back
+  with the table.
+- Hand back with the AC-0 table if even walls need more jobs than the cap
+  allows, or if the spread comes from one test long enough that no
+  assignment balances it (that test then needs its own split WP).
+
+## §1b hard-stop inventory
+
+1. (Architect, verbatim) "speed normalization planned against a
+   multi-source mean the live planner does not have (it reads one pinned
+   basis, run 50114545035) — keyed on the number of sources behind each live
+   weight."

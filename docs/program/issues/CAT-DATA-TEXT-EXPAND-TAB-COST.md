@@ -6,7 +6,7 @@ owner: foundation
 size: M
 tier: T2
 gate: architect
-depends_on: [SPEC-DATA-TEXT-EXPAND-TAB-COST, CAT-DATA-TEXT-UNEXPAND]
+depends_on: [SPEC-DATA-TEXT-EXPAND-TAB-COST, CAT-DATA-TEXT-UNEXPAND, SPEC-DATA-TEXT-UNEXPAND-TAB-COST]
 blocks: []
 github: null
 origin: "Adversary finding evt_55aax5c5y58ta (Expand, 1000 tabs: 582 s). Architect ruling evt_1qsmq4m2jk0fz (also finds UNEXPAND Theta(c) per byte at Unexpand:298); pin form evt_7khq03b87xy18, evt_6zjcccjfsvec4; timed-window caution evt_5ee24ks4nt9s2. Steward-framed 2026-12-20."
@@ -22,7 +22,8 @@ breaks Unexpand's construction of `ExpandState`.
 
 ## Settled inputs
 
-- §80 as amended by `SPEC-DATA-TEXT-EXPAND-TAB-COST`. It is the contract.
+- §80 as amended by `SPEC-DATA-TEXT-EXPAND-TAB-COST`, and §81 as amended by
+  `SPEC-DATA-TEXT-UNEXPAND-TAB-COST`. They are the contract.
 - Architect `evt_1qsmq4m2jk0fz`: the declarations, the five obligations (each
   an induction on `c` or `k`, checked by hand), and the instruction to keep
   `stop_gap`, `GapSpec` and `gap_spec` as the proof-side spec. Obligation 1
