@@ -16,8 +16,9 @@ origin: "Operator 2026-12-11: verified coreutils. Client of CAT-DATA-BINARY-BASE
 
 ## Objective
 
-A new tool, `examples/base64/base64.ken`, with a README in the shape of
-`examples/tr/README.md`. `base64 [-d] [-w COLS] FILE` encodes FILE, or
+A new tool, `examples/base64/base64.ken.md`, a literate file that is the tool's
+only document; there is no separate README (Steward `evt_22jcyhzyvt09g`,
+operator 2026-12-18 literate direction). `base64 [-d] [-w COLS] FILE` encodes FILE, or
 decodes it with `-d`, through `base64_encode` and `base64_decode` from
 `Protocol.Encoding.Base64`.
 
@@ -29,7 +30,7 @@ decodes it with `-d`, through `base64_encode` and `base64_decode` from
   `System.IO.readRange` from the filesystem grant root, and its test
   `crates/ken-cli/tests/cat_coreutils_tr.rs` for the harness. There is no
   standard input; FILE is required.
-- **Proved properties.** The README names the laws behind the output:
+- **Proved properties.** The literate file names the laws behind the output:
   - `base64_decode_encode`: decoding the encoding returns the input;
   - `base64_encode_decode`: any accepted text is the encoding of what it decodes
     to, so the decoder is strict;
@@ -46,7 +47,7 @@ decodes it with `-d`, through `base64_encode` and `base64_decode` from
   - Invalid input (`TW=u`, `TWF`, `TW Fu`, and `TWF=` with nonzero fill bits)
     prints `base64: invalid input` and exits 1.
   - A missing file prints `base64: NAME: No such file or directory` and exits 1.
-- **Divergences.** The README records each:
+- **Divergences.** The literate file records each:
   - GNU writes the octets decoded before the first invalid symbol (`TWF=` prints
     `Ma`, `TW=u` prints `M`). The strict decoder accepts or refuses the whole
     input, so the tool prints nothing for invalid input.
