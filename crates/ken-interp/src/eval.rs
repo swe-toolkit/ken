@@ -3907,15 +3907,16 @@ impl HostHandler for PosixHost {
                 // The target names the grant's root. A read-only target
                 // reopens the held root read-only with `O_DIRECTORY`, as the
                 // native lane does, so it resolves no path component and
-                // shares no offset with the held handle. An entry operation
-                // receives the root as `Existing` and refuses it, needing a
-                // parent and leaf.
+                // shares no offset with the held handle. Every other
+                // operation on the root (write, append, change-mode, create,
+                // remove, rename and the rest) is InvalidInput, as in the
+                // native lane: the root is no entry it can act on.
                 if matches!(op, FsOpKind::Read | FsOpKind::Metadata | FsOpKind::Enumerate) {
                     return ken_host::reopen_directory_v1(root)
                         .map(Resolution::Existing)
                         .map_err(|error| ResolveError::Io(error.into_io_error()));
                 }
-                return Ok(Resolution::Existing(root.clone()));
+                return Err(ResolveError::Io(io::Error::from(io::ErrorKind::InvalidInput)));
             }
             let mut stack = vec![root.clone()];
             let mut pending = components.to_vec();
@@ -12874,8 +12875,10 @@ mod trailing_slash_directory_leaf_tests {
     /// - FsOpenDirectory of each spelling acquires a handle whose batches
     ///   list exactly the scope's entries `d`, `e`, `one`, `x`, `y`.
     /// - FsOpen Read and Metadata of each spelling acquire a handle.
-    /// - Removing, creating, renaming to or from, and opening for write each
-    ///   spelling is Io(InvalidInput), and the scope's bytes are unchanged.
+    /// - Removing, creating, renaming to or from, opening for write,
+    ///   changing the mode of, writing and appending to each spelling is
+    ///   Io(InvalidInput), and the scope's bytes and the root's mode are
+    ///   unchanged.
     fn root_target_rows(
         directory: &Path,
         dispatch: &mut dyn FnMut(
@@ -12888,7 +12891,7 @@ mod trailing_slash_directory_leaf_tests {
             CanonicalOutcomeV1, CanonicalReplyV1, CanonicalRequestV1, FsNodeKindV1, HostOpV1,
             ResourceInputsV1,
         };
-        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let inode = std::fs::metadata(directory).unwrap().ino();
         let entry = |name: &[u8], kind| ken_host::DirEntryV1 {
             name: name.to_vec(),
@@ -12982,6 +12985,11 @@ mod trailing_slash_directory_leaf_tests {
             }
         }
         let invalid = io(ken_host::IoErrorIdentityV1::InvalidInput);
+        // `scope_bytes` records no permissions, so the root's mode is
+        // compared on its own: a change-mode that reached the root would
+        // otherwise leave the bytes equal.
+        let root_mode = || std::fs::metadata(directory).unwrap().permissions().mode();
+        let mode_before = root_mode();
         let before = scope_bytes(directory);
         for path in ROOT_SPELLINGS {
             let mut rows = vec![
@@ -13039,6 +13047,28 @@ mod trailing_slash_directory_leaf_tests {
                     },
                 ));
             }
+            rows.push((
+                HostOpV1::FsChangeMode,
+                CanonicalRequestV1::FsChangeMode {
+                    path: path.to_vec(),
+                    mode: 0o700,
+                },
+            ));
+            rows.push((
+                HostOpV1::FsWriteFile,
+                CanonicalRequestV1::FsWriteFile {
+                    path: path.to_vec(),
+                    create_policy: ken_host::CreatePolicyV1::CreateOrTruncate,
+                    bytes: b"z".to_vec(),
+                },
+            ));
+            rows.push((
+                HostOpV1::FsAppendFile,
+                CanonicalRequestV1::FsAppendFile {
+                    path: path.to_vec(),
+                    bytes: b"z".to_vec(),
+                },
+            ));
             for (operation, request) in rows {
                 let outcome = dispatch(operation, ResourceInputsV1::None, request.clone()).outcome;
                 if file_error_cause(&outcome) != invalid {
@@ -13049,6 +13079,12 @@ mod trailing_slash_directory_leaf_tests {
         let after = scope_bytes(directory);
         if before != after {
             wrong.push(format!("an entry row changed the scope: {before:?} -> {after:?}"));
+        }
+        let mode_after = root_mode();
+        if mode_before != mode_after {
+            wrong.push(format!(
+                "an entry row changed the root's mode: {mode_before:o} -> {mode_after:o}"
+            ));
         }
         wrong
     }
@@ -13062,12 +13098,13 @@ mod trailing_slash_directory_leaf_tests {
     /// grant, every `root_target_rows` row holds for the spellings `""`,
     /// `.`, `./` and `././`: metadata is the scope's own directory, a
     /// directory open lists exactly its entries, a read-only open acquires
-    /// a handle, and every remove, create, rename and write open is
-    /// Io(InvalidInput) with the scope unchanged.
+    /// a handle, and every remove, create, rename, write open, change-mode,
+    /// write and append is Io(InvalidInput) with the scope's bytes and the
+    /// root's mode unchanged.
     /// CLAIMED: the interpreter lane resolves a target with no named
     /// component to the grant's root for read-only operations only.
-    /// THE GAP: no Ken program is evaluated; FsReadFile, FsWriteFile,
-    /// FsAppendFile and FsChangeMode on the root are not rows.
+    /// THE GAP: no Ken program is evaluated; FsReadFile on the root is not
+    /// a row.
     #[test]
     fn root_target_reads_the_grant_root_and_refuses_entry_operations_in_the_interpreter_lane() {
         let mut lane = Lane::new("root-target");

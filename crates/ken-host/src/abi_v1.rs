@@ -5521,15 +5521,17 @@ mod tests {
     /// - FsOpenDirectory of each spelling acquires a handle whose batches
     ///   list exactly the scope's entries `d`, `e`, `one`, `x`, `y`.
     /// - FsOpen Read and Metadata of each spelling acquire a handle.
-    /// - Removing, creating, renaming to or from, and opening for write each
-    ///   spelling is Io(InvalidInput), and the scope's bytes are unchanged.
+    /// - Removing, creating, renaming to or from, opening for write,
+    ///   changing the mode of, writing and appending to each spelling is
+    ///   Io(InvalidInput), and the scope's bytes and the root's mode are
+    ///   unchanged.
     #[cfg(target_os = "linux")]
     fn root_target_rows(
         directory: &std::path::Path,
         dispatch: &mut dyn FnMut(HostOpV1, crate::ResourceInputsV1, CanonicalRequestV1) -> crate::HostDispatchReplyV1,
     ) -> Vec<String> {
         use crate::{FsNodeKindV1, ResourceInputsV1};
-        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let inode = std::fs::metadata(directory).unwrap().ino();
         let entry = |name: &[u8], kind| crate::DirEntryV1 {
             name: name.to_vec(),
@@ -5623,6 +5625,11 @@ mod tests {
             }
         }
         let invalid = Some(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
+        // `scope_bytes` records no permissions, so the root's mode is
+        // compared on its own: a change-mode that reached the root would
+        // otherwise leave the bytes equal.
+        let root_mode = || std::fs::metadata(directory).unwrap().permissions().mode();
+        let mode_before = root_mode();
         let before = scope_bytes(directory);
         for path in ROOT_SPELLINGS {
             let mut rows = vec![
@@ -5651,6 +5658,28 @@ mod tests {
                     },
                 ));
             }
+            rows.push((
+                HostOpV1::FsChangeMode,
+                CanonicalRequestV1::FsChangeMode {
+                    path: path.to_vec(),
+                    mode: 0o700,
+                },
+            ));
+            rows.push((
+                HostOpV1::FsWriteFile,
+                CanonicalRequestV1::FsWriteFile {
+                    path: path.to_vec(),
+                    create_policy: CreatePolicyV1::CreateOrTruncate,
+                    bytes: b"z".to_vec(),
+                },
+            ));
+            rows.push((
+                HostOpV1::FsAppendFile,
+                CanonicalRequestV1::FsAppendFile {
+                    path: path.to_vec(),
+                    bytes: b"z".to_vec(),
+                },
+            ));
             for (operation, request) in rows {
                 let outcome = dispatch(operation, ResourceInputsV1::None, request.clone()).outcome;
                 if file_error_cause(&outcome) != invalid {
@@ -5661,6 +5690,12 @@ mod tests {
         let after = scope_bytes(directory);
         if before != after {
             wrong.push(format!("an entry row changed the scope: {before:?} -> {after:?}"));
+        }
+        let mode_after = root_mode();
+        if mode_before != mode_after {
+            wrong.push(format!(
+                "an entry row changed the root's mode: {mode_before:o} -> {mode_after:o}"
+            ));
         }
         wrong
     }
@@ -5673,13 +5708,13 @@ mod tests {
     /// full-authority root grant, every `root_target_rows` row holds for the
     /// spellings `""`, `.`, `./` and `././`: metadata is the scope's own
     /// directory, a directory open lists exactly its entries, a read-only
-    /// open acquires a handle, and every remove, create, rename and write
-    /// open is Io(InvalidInput) with the scope unchanged.
+    /// open acquires a handle, and every remove, create, rename, write
+    /// open, change-mode, write and append is Io(InvalidInput) with the
+    /// scope's bytes and the root's mode unchanged.
     /// CLAIMED: the native lane resolves a target with no named component
     /// to the grant's root for read-only operations only.
     /// THE GAP: the raw wire decode before the dispatcher and a generated
-    /// artifact are not exercised; FsReadFile, FsWriteFile, FsAppendFile and
-    /// FsChangeMode on the root are not rows.
+    /// artifact are not exercised; FsReadFile on the root is not a row.
     #[cfg(target_os = "linux")]
     #[test]
     fn root_target_reads_the_grant_root_and_refuses_entry_operations_in_the_native_lane() {
