@@ -1,0 +1,185 @@
+# 89. Human-readable size scaling
+
+> Draft contract. Checked package laws and conformance are separate gates.
+
+`Data.Text.HumanSize`, in `catalog/packages/Data/Text/HumanSize.ken.md`,
+scales a nonnegative count and renders the result as C-locale ASCII bytes.
+Its input domain is `0 ≤ n < 2^64`. The operation rounds toward positive
+infinity using exact natural-number arithmetic. It does not approximate
+through floating point.
+
+This is the scaling operation for a future `numfmt --to` client and for
+human-readable `ls` and `du` sizes. It does not parse a count or suffix,
+implement `--from`, select fields, pad output, add a newline, or perform I/O.
+
+## 1. Representation and arithmetic
+
+```ken
+pub data HumanScale = HumanSi | HumanIec | HumanIecI
+export HumanSi, HumanIec, HumanIecI
+
+pub data HumanSize = HumanExact Nat | HumanTenths Nat Nat | HumanWhole Nat Nat
+export HumanExact, HumanTenths, HumanWhole
+
+pub fn human_base (s : HumanScale) : Nat
+pub fn human_unit_power (s : HumanScale) (k : Nat) : Nat
+pub fn human_size_of (s : HumanScale) (n : Nat) : HumanSize
+pub fn human_tenths (s : HumanScale) (h : HumanSize) : Nat
+pub fn human_step (s : HumanScale) (h : HumanSize) : Nat
+pub fn human_render (s : HumanScale) (h : HumanSize) : Bytes
+pub fn human_size (s : HumanScale) (n : Nat) : Bytes =
+  human_render s (human_size_of s n)
+```
+
+For scale `s`, let `B = human_base s`: 1000 for `HumanSi`, and 1024
+for both IEC scales. Let `P(k) = human_unit_power s k = B^k`, with
+`P(0) = 1`. The last `Nat` in a scaled result is the unit number `k`.
+`HumanExact n` is unscaled. `HumanTenths t k` represents `t/10` units
+as one decimal place, and `HumanWhole w k` represents `w` units as an
+integer. The two IEC modes differ only in the rendered suffix.
+
+For a positive divisor `d`, `ceil(x/d)` is the least natural number `q`
+with `x ≤ q·d`. It is not rounding to the nearest integer. Choose the
+representation as follows:
+
+1. If `n < B`, return `HumanExact n`.
+2. Otherwise start at `k = 1`. While `k < 6` and `(B−1)·P(k) < n`,
+   advance to `k+1`. This is the carry into the next unit: the whole
+   coefficient rounded up at `k` would reach `B` or greater. Apply the
+   precision selection at the **final** unit, not at the old unit.
+3. Set `t = ceil(10·n/P(k))`. If `t ≤ 99`, return `HumanTenths t k`.
+   Otherwise return `HumanWhole (ceil(n/P(k))) k`. The whole route
+   rounds the original `n`, not a previously rounded coefficient.
+
+For example, with `HumanSi`, `1100` gives `1.1k`, `1101` gives `1.2k`,
+and `9950` gives `10k`. With `HumanIec`, `1047552` gives `1023K` but
+`1047553` gives `1.0M`. Exact powers enter their new unit as `1.0`.
+
+Unit six is E. It is reached **inside** the domain (for example, `n = B^6`),
+but its coefficient does not saturate there. Outside the domain scaling
+remains total: unit selection stops at six even if a `HumanWhole`
+coefficient reaches `B` or greater. This does not add Z, Y, R, or Q.
+There is no promised compatibility or exact decimal rendering outside
+this domain.
+
+To compare either kind of result without parsing bytes, use integer
+tenths of the original count's unit:
+
+| Representation | `human_tenths s h` | `human_step s h` |
+| --- | --- | --- |
+| `HumanExact n` | `10·n` | `10` |
+| `HumanTenths t k` | `t·P(k)` | `P(k)` |
+| `HumanWhole w k` | `10·w·P(k)` | `10·P(k)` |
+
+`human_step` is the spacing between adjacent coefficients at the returned
+precision and unit; it is not the next output across a unit boundary.
+
+## 2. Rendering
+
+Let `human_digits n` be the ASCII bytes of `render_decimal` applied to
+the nonnegative integer represented by `n`. Use the existing renderer
+from `Capability.Parsing.Numeric`, not a second decimal renderer. All
+coefficients that require decimal rendering in the input domain are
+below 1024, within the renderer's documented `10^16` bound. Its checked
+digit law is not a read-back or injectivity law.
+
+For `k` from one through six, `human_suffix s k` selects these bytes:
+
+| Scale | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `HumanSi` | `k` | `M` | `G` | `T` | `P` | `E` |
+| `HumanIec` | `K` | `M` | `G` | `T` | `P` | `E` |
+| `HumanIecI` | `Ki` | `Mi` | `Gi` | `Ti` | `Pi` | `Ei` |
+
+There is no suffix for `HumanExact`. In the equations below `q10 t`
+and `r10 t` are the natural quotient and remainder by ten; on selected
+`HumanTenths` values each renders as one digit. `human_join` concatenates
+bytes in written order. The private constant `human_point` is `b"."`.
+Render with no spaces. Only suffix indices from one to six have
+compatibility meaning.
+
+## 3. Completion laws
+
+The package must furnish checked bodies for the eight declarations below.
+`ten_times x = 10·x` and `prior_power s k = (B−1)·P(k−1)` (for positive
+`k`) are private arithmetic names in the statements. `in_units k` is
+`IsTrue (bool_and (leq_nat one k) (leq_nat k six))`. `and` is propositional
+conjunction.
+
+`carry_facts s n h` is `Bottom` for `HumanExact`. For `HumanTenths t k`,
+it requires `in_units k`, `10 ≤ t ≤ 99`, and `k = 1` or
+`prior_power s k < n`. For `HumanWhole w k`, it requires `in_units k`,
+`10 ≤ w`, `w < B` or `k = 6`, and the same lower-unit exclusion. The
+numeric tests are `IsTrue` of the corresponding Boolean comparison.
+`precision_facts s n h` is `Top` for `HumanExact`; for `HumanTenths t k`
+it is `IsTrue (leq_nat (ten_times n) (mul ninety_nine (human_unit_power s k)))`;
+for `HumanWhole w k` the comparison is the strict converse.
+`domain_facts s h` is `Top` for `HumanExact`, `in_units k` for
+`HumanTenths t k`, and `and (in_units k) (IsTrue (lt_nat w (human_base s)))`
+for `HumanWhole w k`. `domain_end` denotes `2^64`.
+
+```ken
+pub theorem human_below_base (s : HumanScale) (n : Nat)
+      (small : IsTrue (lt_nat n (human_base s)))
+    : Equal HumanSize (human_size_of s n) (HumanExact n)
+
+pub theorem human_round_up (s : HumanScale) (n : Nat)
+    : IsTrue (leq_nat (ten_times n) (human_tenths s (human_size_of s n)))
+
+pub theorem human_within_step (s : HumanScale) (n : Nat)
+    : IsTrue (lt_nat (human_tenths s (human_size_of s n))
+        (add (ten_times n) (human_step s (human_size_of s n))))
+
+pub theorem human_monotone (s : HumanScale) (n : Nat) (m : Nat)
+      (ordered : IsTrue (leq_nat n m))
+    : IsTrue (leq_nat
+        (human_tenths s (human_size_of s n))
+        (human_tenths s (human_size_of s m)))
+
+pub theorem human_carry_unit (s : HumanScale) (n : Nat)
+      (scaled : IsTrue (leq_nat (human_base s) n))
+    : carry_facts s n (human_size_of s n)
+
+pub theorem human_precision (s : HumanScale) (n : Nat)
+    : precision_facts s n (human_size_of s n)
+
+pub theorem human_domain_unit (s : HumanScale) (n : Nat)
+      (bounded : IsTrue (lt_nat n domain_end))
+    : domain_facts s (human_size_of s n)
+
+pub theorem human_render_equations (s : HumanScale) (n : Nat) (t : Nat) (w : Nat) (k : Nat)
+    : and (Equal Bytes (human_render s (HumanExact n)) (human_digits n))
+        (and
+          (Equal Bytes (human_render s (HumanTenths t k))
+            (human_join (human_digits (q10 t))
+              (human_join human_point (human_join (human_digits (r10 t)) (human_suffix s k)))))
+          (Equal Bytes (human_render s (HumanWhole w k))
+            (human_join (human_digits w) (human_suffix s k))))
+```
+
+L1 `human_below_base` gives identity before the first unit. L2
+`human_round_up` and L3 `human_within_step` pin the exact ceiling of the
+numeric display value. L4 `human_monotone` lets a client preserve order
+when displaying counts. L5 `human_carry_unit` fixes the post-carry unit
+and the coefficient's form; L6 `human_precision` fixes the one-decimal
+threshold. Together L2, L3, L5 and L6 determine the scaled representation.
+L7 `human_domain_unit` rules out saturated coefficients **including at E**
+for in-domain clients. L8 `human_render_equations` relates each named
+representation to its byte spelling. It is not a parse/render theorem.
+
+The quotient, remainder, ceiling and exponentiation helpers are private.
+Reuse the existing natural arithmetic and order operations and their
+proofs. No new primitive, class, kernel rule or trusted identity is part
+of this contract.
+
+## 4. Compatibility boundary
+
+The in-domain contract is exact ceiling. GNU coreutils 9.7 `numfmt`
+`--to=iec` and `--to=iec-i` can produce a lower tenth at E near exact
+rounding boundaries. The error is not reproduced. The two GNU callers
+are not interchangeable oracles: `ls -lh` and `du -h --apparent-size`
+agreed with exact ceiling on the measured file-size cases at issue.
+Record the ruled `numfmt` divergences by value in the build-side test,
+not as conformance seed requirements. In particular, neither a large
+count's printed bytes nor finite comparisons establish the Completion
+laws.
