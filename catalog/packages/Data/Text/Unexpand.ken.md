@@ -58,14 +58,18 @@ with nothing held.
 
 `unexpand_ht` is ASCII HT, `0x09`. The SP byte is `expand_sp` from
 `Data.Text.Expand`; there is no second SP constant. A blank is SP or HT.
-`held_spaces h` is `h` copies of `expand_sp`, and `leading` reads the leading
-flag of an expansion state.
+
+`unexpand_step` runs the byte rules over a chunk, joins their emissions in
+order and returns the final state. `unexpand_finish` flushes the held SPs.
+`unexpand_list` steps from `unexpand_start` and appends the finish once, and
+`unexpand_bytes` is the same operation on `Bytes`.
 
 ```ken
 import Algorithm.Numeric.Gcd (Divides, MkDivides)
 
 import Core.Classes.LawfulClasses
   (IsTrue,
+    and_true,
     bool_and,
     bool_not,
     bool_or,
@@ -123,15 +127,48 @@ pub data UnexpandStep = MkUnexpandStep (List UInt8) UnexpandState
 
 export MkUnexpandStep
 
-fn held_spaces (h : Nat) : List UInt8 =
-  match h {
-    Zero ↦ Nil UInt8;
-    Suc k ↦ Cons UInt8 expand_sp (held_spaces k)
+pub fn unexpand_step
+      (all : Bool) (tab_size : Nat) (s : UnexpandState) (xs : List UInt8)
+    : UnexpandStep =
+  match xs {
+    Nil ↦ MkUnexpandStep (Nil UInt8) s;
+    Cons b rest ↦
+      match unexpand_byte all tab_size s b {
+        MkUnexpandStep e1 s1 ↦
+          match unexpand_step all tab_size s1 rest {
+            MkUnexpandStep e2 s2 ↦ MkUnexpandStep (list_append UInt8 e1 e2) s2
+          }
+      }
   }
 
-fn leading (e : ExpandState) : Bool =
-  match e {
-    MkExpandState c l ↦ l
+pub fn unexpand_finish (s : UnexpandState) : List UInt8 =
+  match s {
+    MkUnexpandState e h p ↦ held_spaces h
+  }
+
+pub fn unexpand_list (all : Bool) (tab_size : Nat) (xs : List UInt8) : List UInt8 =
+  match unexpand_step all tab_size unexpand_start xs {
+    MkUnexpandStep emitted s ↦ list_append UInt8 emitted (unexpand_finish s)
+  }
+
+pub fn unexpand_bytes (all : Bool) (tab_size : Nat) (b : Bytes) : Bytes =
+  list_to_bytes (unexpand_list all tab_size (bytes_to_list b))
+
+pub fn unexpand_byte
+      (all : Bool) (tab_size : Nat) (s : UnexpandState) (b : UInt8)
+    : UnexpandStep =
+  match s {
+    MkUnexpandState e h p ↦
+      unexpand_rule
+        b
+        (next_expand (expand_byte False tab_size e b))
+        h
+        p
+        (input_sp b)
+        (is_tab b)
+        (bool_or all (leading e))
+        (held_single tab_size (column e) h)
+        (on_stop tab_size (column_after tab_size e b))
   }
 ```
 
@@ -169,87 +206,10 @@ comes first, and only a byte that is not SP is tested for HT.
 - **Any other byte.** The held SPs are flushed as SPs, then the byte is
   copied. The count returns to zero and the previous byte is nonblank.
 
+`held_spaces h` is `h` copies of `expand_sp`, and `leading` reads the leading
+flag of an expansion state.
+
 ```ken
-fn effective_spacing (tab_size : Nat) : Nat =
-  match tab_size {
-    Zero ↦ Suc Zero;
-    Suc k ↦ Suc k
-  }
-
-fn distance_after (n : Nat) (g : Nat) : Nat =
-  match g {
-    Zero ↦ n;
-    Suc g1 ↦
-      match g1 {
-        Zero ↦ n;
-        Suc g2 ↦ g1
-      }
-  }
-
-fn stop_distance (n : Nat) (c : Nat) : Nat =
-  match c {
-    Zero ↦ n;
-    Suc c2 ↦ distance_after n (stop_distance n c2)
-  }
-
-fn on_stop (tab_size : Nat) (c : Nat) : Bool =
-  match c {
-    Zero ↦ True;
-    Suc c2 ↦ is_one (stop_distance (effective_spacing tab_size) c2)
-  }
-
-fn is_one (h : Nat) : Bool =
-  match h {
-    Zero ↦ False;
-    Suc k ↦
-      match k {
-        Zero ↦ True;
-        Suc rest ↦ False
-      }
-  }
-
-fn held_single (tab_size : Nat) (c : Nat) (h : Nat) : Bool =
-  bool_and (is_one h) (on_stop tab_size c)
-
-fn input_sp (b : UInt8) : Bool = uint8_deceq_eq b expand_sp
-
-fn input_blank (b : UInt8) : Bool = bool_or (input_sp b) (is_tab b)
-
-fn next_expand (step : ExpandStep) : ExpandState =
-  match step {
-    MkExpandStep emitted s ↦ s
-  }
-
-fn column (e : ExpandState) : Nat =
-  match e {
-    MkExpandState c l ↦ c
-  }
-
-fn column_after (tab_size : Nat) (e : ExpandState) (b : UInt8) : Nat =
-  column (next_expand (expand_byte False tab_size e b))
-
-fn with_ht (step : UnexpandStep) : UnexpandStep =
-  match step {
-    MkUnexpandStep emitted s ↦ MkUnexpandStep (Cons UInt8 unexpand_ht emitted) s
-  }
-
-fn space_rule (next : ExpandState) (h : Nat) (p : Bool) (stop : Bool) : UnexpandStep =
-  match stop {
-    True ↦
-      match p {
-        True ↦
-          MkUnexpandStep (Cons UInt8 unexpand_ht (Nil UInt8)) (MkUnexpandState next Zero True);
-        False ↦ MkUnexpandStep (Nil UInt8) (MkUnexpandState next (Suc Zero) True)
-      };
-    False ↦ MkUnexpandStep (Nil UInt8) (MkUnexpandState next (Suc h) True)
-  }
-
-fn absorb (b : UInt8) (next : ExpandState) : UnexpandStep =
-  MkUnexpandStep (Cons UInt8 b (Nil UInt8)) (MkUnexpandState next Zero True)
-
-fn copy_blank (b : UInt8) (next : ExpandState) (h : Nat) : UnexpandStep =
-  MkUnexpandStep (Cons UInt8 b (Nil UInt8)) (MkUnexpandState next h True)
-
 fn unexpand_rule
       (b : UInt8)
       (next : ExpandState)
@@ -289,58 +249,96 @@ fn unexpand_rule
       }
   }
 
-pub fn unexpand_byte
-      (all : Bool) (tab_size : Nat) (s : UnexpandState) (b : UInt8)
-    : UnexpandStep =
-  match s {
-    MkUnexpandState e h p ↦
-      unexpand_rule
-        b
-        (next_expand (expand_byte False tab_size e b))
-        h
-        p
-        (input_sp b)
-        (is_tab b)
-        (bool_or all (leading e))
-        (held_single tab_size (column e) h)
-        (on_stop tab_size (column_after tab_size e b))
+fn space_rule (next : ExpandState) (h : Nat) (p : Bool) (stop : Bool) : UnexpandStep =
+  match stop {
+    True ↦
+      match p {
+        True ↦
+          MkUnexpandStep (Cons UInt8 unexpand_ht (Nil UInt8)) (MkUnexpandState next Zero True);
+        False ↦ MkUnexpandStep (Nil UInt8) (MkUnexpandState next (Suc Zero) True)
+      };
+    False ↦ MkUnexpandStep (Nil UInt8) (MkUnexpandState next (Suc h) True)
   }
-```
 
-### Chunks and the end of input
+fn absorb (b : UInt8) (next : ExpandState) : UnexpandStep =
+  MkUnexpandStep (Cons UInt8 b (Nil UInt8)) (MkUnexpandState next Zero True)
 
-`unexpand_step` runs the byte rules over a chunk, joins their emissions in
-order and returns the final state. `unexpand_finish` flushes the held SPs.
-`unexpand_list` steps from `unexpand_start` and appends the finish once, and
-`unexpand_bytes` is the same operation on `Bytes`.
+fn copy_blank (b : UInt8) (next : ExpandState) (h : Nat) : UnexpandStep =
+  MkUnexpandStep (Cons UInt8 b (Nil UInt8)) (MkUnexpandState next h True)
 
-```ken
-pub fn unexpand_step
-      (all : Bool) (tab_size : Nat) (s : UnexpandState) (xs : List UInt8)
-    : UnexpandStep =
-  match xs {
-    Nil ↦ MkUnexpandStep (Nil UInt8) s;
-    Cons b rest ↦
-      match unexpand_byte all tab_size s b {
-        MkUnexpandStep e1 s1 ↦
-          match unexpand_step all tab_size s1 rest {
-            MkUnexpandStep e2 s2 ↦ MkUnexpandStep (list_append UInt8 e1 e2) s2
-          }
+fn with_ht (step : UnexpandStep) : UnexpandStep =
+  match step {
+    MkUnexpandStep emitted s ↦ MkUnexpandStep (Cons UInt8 unexpand_ht emitted) s
+  }
+
+fn column_after (tab_size : Nat) (e : ExpandState) (b : UInt8) : Nat =
+  column (next_expand (expand_byte False tab_size e b))
+
+fn column (e : ExpandState) : Nat =
+  match e {
+    MkExpandState c l ↦ c
+  }
+
+fn next_expand (step : ExpandStep) : ExpandState =
+  match step {
+    MkExpandStep emitted s ↦ s
+  }
+
+fn input_blank (b : UInt8) : Bool = bool_or (input_sp b) (is_tab b)
+
+fn input_sp (b : UInt8) : Bool = uint8_deceq_eq b expand_sp
+
+fn held_single (tab_size : Nat) (c : Nat) (h : Nat) : Bool =
+  bool_and (is_one h) (on_stop tab_size c)
+
+fn on_stop (tab_size : Nat) (c : Nat) : Bool =
+  match c {
+    Zero ↦ True;
+    Suc c2 ↦ is_one (stop_distance (effective_spacing tab_size) c2)
+  }
+
+fn stop_distance (n : Nat) (c : Nat) : Nat =
+  match c {
+    Zero ↦ n;
+    Suc c2 ↦ distance_after n (stop_distance n c2)
+  }
+
+fn distance_after (n : Nat) (g : Nat) : Nat =
+  match g {
+    Zero ↦ n;
+    Suc g1 ↦
+      match g1 {
+        Zero ↦ n;
+        Suc g2 ↦ g1
       }
   }
 
-pub fn unexpand_finish (s : UnexpandState) : List UInt8 =
-  match s {
-    MkUnexpandState e h p ↦ held_spaces h
+fn is_one (h : Nat) : Bool =
+  match h {
+    Zero ↦ False;
+    Suc k ↦
+      match k {
+        Zero ↦ True;
+        Suc rest ↦ False
+      }
   }
 
-pub fn unexpand_list (all : Bool) (tab_size : Nat) (xs : List UInt8) : List UInt8 =
-  match unexpand_step all tab_size unexpand_start xs {
-    MkUnexpandStep emitted s ↦ list_append UInt8 emitted (unexpand_finish s)
+fn effective_spacing (tab_size : Nat) : Nat =
+  match tab_size {
+    Zero ↦ Suc Zero;
+    Suc k ↦ Suc k
   }
 
-pub fn unexpand_bytes (all : Bool) (tab_size : Nat) (b : Bytes) : Bytes =
-  list_to_bytes (unexpand_list all tab_size (bytes_to_list b))
+fn held_spaces (h : Nat) : List UInt8 =
+  match h {
+    Zero ↦ Nil UInt8;
+    Suc k ↦ Cons UInt8 expand_sp (held_spaces k)
+  }
+
+fn leading (e : ExpandState) : Bool =
+  match e {
+    MkExpandState c l ↦ l
+  }
 ```
 
 ## Using it
@@ -1620,1006 +1618,6 @@ theorem rule_copies
   }
 ```
 
-### Stop arithmetic
-
-`distance_run` says that walking `h` columns short of the next stop leaves
-the remaining distance. `unique_distance` says the stop distance is the only
-gap between one and the spacing that lands on a multiple of the spacing. That
-links the counting definition to `expand_stops`, which states the spaces of a
-converted HT through `Divides`.
-
-```ken
-theorem lt_irrefl (x : Nat) : IsTrue (lt_nat x x) → Bottom =
-  match x {
-    Zero ↦ λh. absurd h;
-    Suc x2 ↦ lt_irrefl x2
-  }
-
-theorem lt_suc_irrefl (x : Nat) : IsTrue (lt_nat (Suc x) x) → Bottom =
-  match x {
-    Zero ↦ λh. absurd h;
-    Suc x2 ↦ lt_suc_irrefl x2
-  }
-
-theorem lt_suc_left (a : Nat) : (b : Nat) → IsTrue (lt_nat (Suc a) b) → IsTrue (lt_nat a b) =
-  λb.
-    match b {
-      Zero ↦ λh. absurd h;
-      Suc b2 ↦
-        match a {
-          Zero ↦ λh. Proved;
-          Suc a2 ↦ λh. lt_suc_left a2 b2 h
-        }
-    }
-
-theorem and_left (x : Bool) (y : Bool) : IsTrue (bool_and x y) → IsTrue x =
-  match x {
-    True ↦ λh. Proved;
-    False ↦ λh. absurd h
-  }
-
-theorem and_right (x : Bool) (y : Bool) : IsTrue (bool_and x y) → IsTrue y =
-  match x {
-    True ↦ λh. h;
-    False ↦ λh. absurd h
-  }
-
-theorem one_of_is_one (x : Nat) : IsTrue (is_one x) → Equal Nat x (Suc Zero) =
-  match x {
-    Zero ↦ λh. absurd h;
-    Suc x1 ↦
-      match x1 {
-        Zero ↦ λh. Proved;
-        Suc x2 ↦ λh. absurd h
-      }
-  }
-
-theorem one_lt
-      (x : Nat)
-    : IsTrue (lt_nat Zero x) → Equal Bool (is_one x) False → IsTrue (lt_nat (Suc Zero) x) =
-  match x {
-    Zero ↦ λpos. absurd pos;
-    Suc x1 ↦
-      match x1 {
-        Zero ↦ λpos. λnot_one. absurd not_one;
-        Suc x2 ↦ λpos. λnot_one. Proved
-      }
-  }
-
-theorem distance_positive
-      (m : Nat) (g : Nat)
-    : IsTrue (lt_nat Zero (distance_after (Suc m) g)) =
-  match g {
-    Zero ↦ Proved;
-    Suc g1 ↦
-      match g1 {
-        Zero ↦ Proved;
-        Suc g2 ↦ Proved
-      }
-  }
-
-theorem stop_distance_positive
-      (m : Nat) (c : Nat)
-    : IsTrue (lt_nat Zero (stop_distance (Suc m) c)) =
-  match c {
-    Zero ↦ Proved;
-    Suc c2 ↦ distance_positive m (stop_distance (Suc m) c2)
-  }
-
-theorem spacing_distance_positive
-      (tab_size : Nat) (c : Nat)
-    : IsTrue (lt_nat Zero (stop_distance (effective_spacing tab_size) c)) =
-  match tab_size {
-    Zero ↦ stop_distance_positive Zero c;
-    Suc k ↦ stop_distance_positive k c
-  }
-
-theorem distance_step
-      (n : Nat) (h : Nat) (d : Nat) (g : Nat)
-    : Equal Nat (add h g) d
-      → IsTrue (lt_nat (Suc h) d)
-      → Equal Nat (add (Suc h) (distance_after n g)) d =
-  match g {
-    Zero ↦
-      λsum.
-        λlt.
-          absurd (lt_suc_irrefl h (J (λx _. IsTrue (lt_nat (Suc h) x)) lt (sym Nat h d sum)));
-    Suc g1 ↦
-      match g1 {
-        Zero ↦
-          λsum.
-            λlt.
-              absurd
-                (lt_irrefl
-                  (Suc h)
-                  (J (λx _. IsTrue (lt_nat (Suc h) x)) lt (sym Nat (Suc h) d sum)));
-        Suc g2 ↦
-          λsum.
-            λlt.
-              trans
-                Nat
-                (add (Suc h) (Suc g2))
-                (Suc (Suc (add h g2)))
-                d
-                (cong
-                  Nat
-                  Nat
-                  (add (Suc h) g2)
-                  (Suc (add h g2))
-                  Suc
-                  ((proof suc_l for add) h g2))
-                sum
-      }
-  }
-
-theorem distance_run
-      (n : Nat) (ca : Nat) (h : Nat)
-    : IsTrue (lt_nat h (stop_distance n ca))
-      → Equal Nat (add h (stop_distance n (add ca h))) (stop_distance n ca) =
-  match h {
-    Zero ↦ λlt. (proof zero_l for add) (stop_distance n ca);
-    Suc h2 ↦
-      λlt.
-        distance_step
-          n
-          h2
-          (stop_distance n ca)
-          (stop_distance n (add ca h2))
-          (distance_run n ca h2 (lt_suc_left h2 (stop_distance n ca) lt))
-          lt
-  }
-
-theorem distance_grows
-      (n : Nat)
-      (ca : Nat)
-      (h : Nat)
-      (run : IsTrue (lt_nat h (stop_distance n ca)))
-      (open : Equal Bool (is_one (stop_distance n (add ca h))) False)
-    : IsTrue (lt_nat (Suc h) (stop_distance n ca)) =
-  grows_by
-    h
-    (stop_distance n ca)
-    (stop_distance n (add ca h))
-    (distance_run n ca h run)
-    run
-    open
-
-theorem grows_by
-      (h : Nat) (d : Nat) (g : Nat)
-    : Equal Nat (add h g) d
-      → IsTrue (lt_nat h d)
-      → Equal Bool (is_one g) False
-      → IsTrue (lt_nat (Suc h) d) =
-  match g {
-    Zero ↦
-      λsum.
-        λrun. λopen. absurd (lt_irrefl h (J (λx _. IsTrue (lt_nat h x)) run (sym Nat h d sum)));
-    Suc g1 ↦
-      match g1 {
-        Zero ↦ λsum. λrun. λopen. absurd open;
-        Suc g2 ↦ λsum. λrun. λopen. J (λx _. IsTrue (lt_nat (Suc h) x)) (lt_suc_add h g2) sum
-      }
-  }
-
-theorem lt_suc_add (h : Nat) (g2 : Nat) : IsTrue (lt_nat (Suc h) (add h (Suc (Suc g2)))) =
-  match g2 {
-    Zero ↦ (proof self_suc for lt_nat) (Suc h);
-    Suc g3 ↦ lt_suc_add_step h g3 (lt_suc_add h g3)
-  }
-
-theorem lt_suc_add_step
-      (h : Nat) (g3 : Nat)
-    : IsTrue (lt_nat (Suc h) (add h (Suc (Suc g3))))
-      → IsTrue (lt_nat (Suc h) (add h (Suc (Suc (Suc g3))))) =
-  λprev. lt_to_suc (Suc h) (add h (Suc (Suc g3))) prev
-
-theorem lt_to_suc (a : Nat) : (b : Nat) → IsTrue (lt_nat a b) → IsTrue (lt_nat a (Suc b)) =
-  λb.
-    match b {
-      Zero ↦ λh. absurd h;
-      Suc b2 ↦
-        match a {
-          Zero ↦ λh. Proved;
-          Suc a2 ↦ λh. lt_to_suc a2 b2 h
-        }
-    }
-
-theorem bounded_sum_zero (x : Nat) (n : Nat) : IsTrue (leq_nat (add x n) n) → Equal Nat x Zero =
-  match n {
-    Zero ↦
-      match x {
-        Zero ↦ λh. Proved;
-        Suc x2 ↦ λh. absurd h
-      };
-    Suc n2 ↦ λh. bounded_sum_zero x n2 h
-  }
-
-theorem only_multiple
-      (m : Nat) (k : Nat) (q : Nat)
-    : Equal Nat (add Zero k) (mul (Suc m) q)
-      → IsTrue (lt_nat Zero k)
-      → IsTrue (leq_nat k (Suc m))
-      → Equal Nat k (Suc m) =
-  match q {
-    Zero ↦
-      λeq.
-        λpos.
-          λbound.
-            absurd
-              (J
-                (λx _. IsTrue (lt_nat Zero x))
-                pos
-                (trans
-                  Nat
-                  k
-                  (add Zero k)
-                  Zero
-                  (sym Nat (add Zero k) k ((proof zero_l for add) k))
-                  eq));
-    Suc q2 ↦
-      λeq.
-        λpos.
-          λbound.
-            only_multiple_suc
-              m
-              k
-              (mul (Suc m) q2)
-              (trans
-                Nat
-                k
-                (add Zero k)
-                (add (mul (Suc m) q2) (Suc m))
-                (sym Nat (add Zero k) k ((proof zero_l for add) k))
-                eq)
-              bound
-  }
-
-theorem only_multiple_suc
-      (m : Nat)
-      (k : Nat)
-      (lower : Nat)
-      (k_is : Equal Nat k (add lower (Suc m)))
-      (bound : IsTrue (leq_nat k (Suc m)))
-    : Equal Nat k (Suc m) =
-  trans
-    Nat
-    k
-    (add lower (Suc m))
-    (Suc m)
-    k_is
-    (trans
-      Nat
-      (add lower (Suc m))
-      (add Zero (Suc m))
-      (Suc m)
-      (cong
-        Nat
-        Nat
-        lower
-        Zero
-        (λx. add x (Suc m))
-        (bounded_sum_zero lower (Suc m) (J (λx _. IsTrue (leq_nat x (Suc m))) bound k_is)))
-      ((proof zero_l for add) (Suc m)))
-
-fn cancel_multiple
-      (m : Nat) (c2 : Nat) (q : Nat)
-    : Equal Nat (add (Suc c2) (Suc m)) (mul (Suc m) q) → Divides (Suc m) (Suc c2) =
-  match q {
-    Zero ↦ λeq. absurd eq;
-    Suc q2 ↦
-      λeq. MkDivides (Suc m) (Suc c2) q2 (add_cancel_r (Suc c2) (mul (Suc m) q2) (Suc m) eq)
-  }
-
-theorem after_suc
-      (n : Nat) (k : Nat)
-    : IsTrue (lt_nat Zero k) → Equal Nat k (distance_after n (Suc k)) =
-  match k {
-    Zero ↦ λpos. absurd pos;
-    Suc k2 ↦ λpos. Refl
-  }
-
-theorem distance_case
-      (m : Nat)
-      (c2 : Nat)
-      (k : Nat)
-      (ih : (j : Nat)
-        → IsTrue
-        (lt_nat Zero j)
-        → IsTrue
-        (leq_nat j (Suc m))
-        → Divides
-        (Suc m)
-        (add c2 j)
-        → Equal
-        Nat
-        j
-        (stop_distance (Suc m) c2))
-      (pos : IsTrue (lt_nat Zero k))
-      (bound : IsTrue (leq_nat k (Suc m)))
-      (div : Divides (Suc m) (add (Suc c2) k))
-    : (below : Bool)
-      → Equal Bool (lt_nat k (Suc m)) below
-      → Equal Nat k (distance_after (Suc m) (stop_distance (Suc m) c2)) =
-  λbelow.
-    match below {
-      True ↦
-        λlt.
-          J
-            (λx _. Equal Nat k (distance_after (Suc m) x))
-            (after_suc (Suc m) k pos)
-            (ih
-              (Suc k)
-              Proved
-              ((proof to_leq_suc for lt_nat) k (Suc m) lt)
-              (J (λx _. Divides (Suc m) x) div ((proof suc_l for add) c2 k)));
-      False ↦
-        λnot_lt.
-          full_gap
-            m
-            c2
-            k
-            ih
-            ((proof antisym for leq_nat)
-              k
-              (Suc m)
-              bound
-              ((proof false_reverse_leq for lt_nat) k (Suc m) not_lt))
-            div
-    }
-
-theorem full_gap
-      (m : Nat)
-      (c2 : Nat)
-      (k : Nat)
-      (ih : (j : Nat)
-        → IsTrue
-        (lt_nat Zero j)
-        → IsTrue
-        (leq_nat j (Suc m))
-        → Divides
-        (Suc m)
-        (add c2 j)
-        → Equal
-        Nat
-        j
-        (stop_distance (Suc m) c2))
-      (full : Equal Nat k (Suc m))
-      (div : Divides (Suc m) (add (Suc c2) k))
-    : Equal Nat k (distance_after (Suc m) (stop_distance (Suc m) c2)) =
-  J
-    (λx _. Equal Nat k (distance_after (Suc m) x))
-    full
-    (ih
-      (Suc Zero)
-      Proved
-      Proved
-      (match J (λx _.Divides (Suc m) (add (Suc c2) x)) div full {
-        MkDivides q eq ↦ cancel_multiple m c2 q eq
-      }))
-
-theorem unique_distance
-      (m : Nat) (c : Nat)
-    : (k : Nat)
-      → IsTrue (lt_nat Zero k)
-      → IsTrue (leq_nat k (Suc m))
-      → Divides (Suc m) (add c k)
-      → Equal Nat k (stop_distance (Suc m) c) =
-  match c {
-    Zero ↦
-      λk.
-        λpos.
-          λbound.
-            λdiv.
-              match div {
-                MkDivides q eq ↦ only_multiple m k q eq pos bound
-              };
-    Suc c2 ↦
-      λk.
-        λpos.
-          λbound.
-            λdiv.
-              distance_case m c2 k (unique_distance m c2) pos bound div (lt_nat k (Suc m)) Refl
-  }
-```
-
-### Expanding a held run
-
-`Classifiers` collects the seven premises of the round trip. With them,
-`sp_input_step` expands an SP input as one SP, and `ht_step` expands an HT as
-the SPs of the stop distance. `ht_as_spaces` follows: expanding an HT from a
-column equals expanding the SPs that reach the same stop. `ext_prefix` and
-`ext_append` compare expansions of lists with a common part.
-
-```ken
-data Classifiers : Type where {
-  MkClassifiers :
-    IsTrue (is_tab unexpand_ht)
-    → IsTrue (bool_not (is_newline unexpand_ht))
-    → IsTrue (bool_not (is_backspace unexpand_ht))
-    → IsTrue (bool_not (is_newline expand_sp))
-    → IsTrue (bool_not (is_backspace expand_sp))
-    → IsTrue (bool_not (is_tab expand_sp))
-    → IsTrue (is_blank expand_sp)
-    → Classifiers
-}
-
-theorem ht_tab_of (f : Classifiers) : IsTrue (is_tab unexpand_ht) =
-  match f {
-    MkClassifiers a b c d e g k ↦ a
-  }
-
-theorem ht_not_newline_of (f : Classifiers) : IsTrue (bool_not (is_newline unexpand_ht)) =
-  match f {
-    MkClassifiers a b c d e g k ↦ b
-  }
-
-theorem ht_not_backspace_of (f : Classifiers) : IsTrue (bool_not (is_backspace unexpand_ht)) =
-  match f {
-    MkClassifiers a b c d e g k ↦ c
-  }
-
-theorem sp_not_newline_of (f : Classifiers) : IsTrue (bool_not (is_newline expand_sp)) =
-  match f {
-    MkClassifiers a b c d e g k ↦ d
-  }
-
-theorem sp_not_backspace_of (f : Classifiers) : IsTrue (bool_not (is_backspace expand_sp)) =
-  match f {
-    MkClassifiers a b c d e g k ↦ e
-  }
-
-theorem sp_not_tab_of (f : Classifiers) : IsTrue (bool_not (is_tab expand_sp)) =
-  match f {
-    MkClassifiers a b c d e g k ↦ g
-  }
-
-theorem sp_blank_of (f : Classifiers) : IsTrue (is_blank expand_sp) =
-  match f {
-    MkClassifiers a b c d e g k ↦ k
-  }
-
-theorem int_apart
-      (a : Int) (b : Int) (apart : Equal Int a b → Equal Bool True False)
-    : (v : Bool) → Equal Bool (eq_int a b) v → IsTrue (bool_not (eq_int a b)) =
-  λv.
-    match v {
-      True ↦ λe. absurd (apart (int_eq_sound a b e));
-      False ↦ λe. J (λw _. IsTrue (bool_not w)) Proved (sym Bool (eq_int a b) False e)
-    }
-
-theorem tab_not_newline
-      (b : UInt8) (tab : IsTrue (is_tab b))
-    : IsTrue (bool_not (is_newline b)) =
-  J
-    (λx _. IsTrue (bool_not (eq_int x (10 : Int))))
-    (int_apart (9 : Int) (10 : Int) (λe. absurd e) (eq_int (9 : Int) (10 : Int)) Proved)
-    (sym Int (uint8_to_int b) (9 : Int) (int_eq_sound (uint8_to_int b) (9 : Int) tab))
-
-theorem tab_not_backspace
-      (b : UInt8) (tab : IsTrue (is_tab b))
-    : IsTrue (bool_not (is_backspace b)) =
-  J
-    (λx _. IsTrue (bool_not (eq_int x (8 : Int))))
-    (int_apart (9 : Int) (8 : Int) (λe. absurd e) (eq_int (9 : Int) (8 : Int)) Proved)
-    (sym Int (uint8_to_int b) (9 : Int) (int_eq_sound (uint8_to_int b) (9 : Int) tab))
-
-theorem sp_step
-      (f : Classifiers) (tab_size : Nat) (c : Nat) (l : Bool)
-    : Equal ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) expand_sp)
-        (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) l)) =
-  trans
-    ExpandStep
-    (expand_byte False tab_size (MkExpandState c l) expand_sp)
-    (MkExpandStep
-      (Cons UInt8 expand_sp (Nil UInt8))
-      (MkExpandState (Suc c) (bool_and l (is_blank expand_sp))))
-    (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) l))
-    (expand_other
-      False
-      tab_size
-      c
-      l
-      expand_sp
-      (sp_not_newline_of f)
-      (sp_not_backspace_of f)
-      (not_and_true (is_tab expand_sp) (sp_not_tab_of f)))
-    (cong
-      Bool
-      ExpandStep
-      (bool_and l (is_blank expand_sp))
-      l
-      (λv. MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) v))
-      (and_true_right l (is_blank expand_sp) (sp_blank_of f)))
-
-theorem sp_input_step
-      (f : Classifiers)
-      (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
-      (b : UInt8)
-      (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
-    : Equal ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) l)) =
-  first_space_preserves
-    tab_size
-    c
-    l
-    b
-    sp_input
-    (expand_other
-      False
-      tab_size
-      c
-      l
-      b
-      (sp_fact (λx. bool_not (is_newline x)) b sp_input (sp_not_newline_of f))
-      (sp_fact (λx. bool_not (is_backspace x)) b sp_input (sp_not_backspace_of f)))
-    (sp_not_tab_of f)
-    (sp_blank_of f)
-
-theorem cons_both
-      (y1 : UInt8)
-      (y2 : UInt8)
-      (r1 : List UInt8)
-      (r2 : List UInt8)
-      (ey : Equal UInt8 y1 y2)
-      (er : Equal (List UInt8) r1 r2)
-    : Equal (List UInt8) (Cons UInt8 y1 r1) (Cons UInt8 y2 r2) =
-  J
-    (λy _. Equal (List UInt8) (Cons UInt8 y1 r1) (Cons UInt8 y r2))
-    (cong (List UInt8) (List UInt8) r1 r2 (Cons UInt8 y1) er)
-    ey
-
-fn is_held_space (b : UInt8) : Omega = Equal UInt8 b expand_sp
-
-theorem all_spaces
-      (xs : List UInt8)
-    : list_all UInt8 is_held_space xs → Equal (List UInt8) xs (held_spaces (length UInt8 xs)) =
-  match xs {
-    Nil ↦ λall. Proved;
-    Cons y rest ↦
-      λall.
-        elim_trunc
-          (Equal
-            (List UInt8)
-            (Cons UInt8 y rest)
-            (held_spaces (length UInt8 (Cons UInt8 y rest))))
-          (λpair.
-            match pair {
-              Both first others ↦
-                cons_both
-                  y
-                  expand_sp
-                  rest
-                  (held_spaces (length UInt8 rest))
-                  first
-                  (all_spaces rest others)
-            })
-          all
-  }
-
-theorem expand_eta
-      (st : ExpandStep)
-    : Equal ExpandStep st (MkExpandStep (expand_emissions st) (next_expand st)) =
-  match st {
-    MkExpandStep e s ↦ Refl
-  }
-
-theorem expand_parts
-      (e1 : List UInt8)
-      (e2 : List UInt8)
-      (n1 : ExpandState)
-      (n2 : ExpandState)
-      (ee : Equal (List UInt8) e1 e2)
-      (en : Equal ExpandState n1 n2)
-    : Equal ExpandStep (MkExpandStep e1 n1) (MkExpandStep e2 n2) =
-  J
-    (λe _. Equal ExpandStep (MkExpandStep e1 n1) (MkExpandStep e n2))
-    (cong ExpandState ExpandStep n1 n2 (MkExpandStep e1) en)
-    ee
-
-theorem ht_core
-      (m : Nat)
-      (c : Nat)
-      (l : Bool)
-      (t : UInt8)
-      (tab : IsTrue (is_tab t))
-      (not_newline : IsTrue (bool_not (is_newline t)))
-      (not_backspace : IsTrue (bool_not (is_backspace t)))
-    : Equal ExpandStep
-        (expand_byte False (Suc m) (MkExpandState c l) t)
-        (MkExpandStep
-          (held_spaces (stop_distance (Suc m) c))
-          (MkExpandState (add c (stop_distance (Suc m) c)) l)) =
-  let
-    stops = expand_stops False (Suc m) c l t Proved tab Proved not_newline not_backspace;
-    step = expand_byte False (Suc m) (MkExpandState c l) t;
-    width = length UInt8 (expand_emissions step);
-    gap = stop_distance (Suc m) c;
-    width_gap = unique_distance m c width stops.2.1 stops.2.2.1 stops.2.2.2.1
-  in
-    trans
-      ExpandStep
-      step
-      (MkExpandStep (expand_emissions step) (next_expand step))
-      (MkExpandStep (held_spaces gap) (MkExpandState (add c gap) l))
-      (expand_eta step)
-      (expand_parts
-        (expand_emissions step)
-        (held_spaces gap)
-        (next_expand step)
-        (MkExpandState (add c gap) l)
-        (trans
-          (List UInt8)
-          (expand_emissions step)
-          (held_spaces width)
-          (held_spaces gap)
-          (all_spaces (expand_emissions step) stops.1)
-          (cong Nat (List UInt8) width gap held_spaces width_gap))
-        (trans
-          ExpandState
-          (next_expand step)
-          (MkExpandState (add c width) l)
-          (MkExpandState (add c gap) l)
-          stops.2.2.2.2
-          (cong Nat ExpandState width gap (λx. MkExpandState (add c x) l) width_gap)))
-
-theorem ht_step
-      (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
-      (t : UInt8)
-      (tab : IsTrue (is_tab t))
-      (not_newline : IsTrue (bool_not (is_newline t)))
-      (not_backspace : IsTrue (bool_not (is_backspace t)))
-    : Equal ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) t)
-        (MkExpandStep
-          (held_spaces (stop_distance (effective_spacing tab_size) c))
-          (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l)) =
-  match tab_size {
-    Zero ↦ ht_core Zero c l t tab not_newline not_backspace;
-    Suc k ↦ ht_core k c l t tab not_newline not_backspace
-  }
-
-theorem spaces_run
-      (f : Classifiers) (tab_size : Nat) (l : Bool) (k : Nat)
-    : (c : Nat)
-      → Equal ExpandStep
-        (expand_step False tab_size (MkExpandState c l) (held_spaces k))
-        (MkExpandStep (held_spaces k) (MkExpandState (add c k) l)) =
-  match k {
-    Zero ↦ λc. Refl;
-    Suc k2 ↦
-      λc.
-        trans
-          ExpandStep
-          (expand_from
-            tab_size
-            (held_spaces k2)
-            (expand_byte False tab_size (MkExpandState c l) expand_sp))
-          (expand_glue
-            (Cons UInt8 expand_sp (Nil UInt8))
-            (expand_step False tab_size (MkExpandState (Suc c) l) (held_spaces k2)))
-          (MkExpandStep (held_spaces (Suc k2)) (MkExpandState (add c (Suc k2)) l))
-          (cong
-            ExpandStep
-            ExpandStep
-            (expand_byte False tab_size (MkExpandState c l) expand_sp)
-            (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) l))
-            (expand_from tab_size (held_spaces k2))
-            (sp_step f tab_size c l))
-          (trans
-            ExpandStep
-            (expand_glue
-              (Cons UInt8 expand_sp (Nil UInt8))
-              (expand_step False tab_size (MkExpandState (Suc c) l) (held_spaces k2)))
-            (MkExpandStep (held_spaces (Suc k2)) (MkExpandState (add (Suc c) k2) l))
-            (MkExpandStep (held_spaces (Suc k2)) (MkExpandState (add c (Suc k2)) l))
-            (cong
-              ExpandStep
-              ExpandStep
-              (expand_step False tab_size (MkExpandState (Suc c) l) (held_spaces k2))
-              (MkExpandStep (held_spaces k2) (MkExpandState (add (Suc c) k2) l))
-              (expand_glue (Cons UInt8 expand_sp (Nil UInt8)))
-              (spaces_run f tab_size l k2 (Suc c)))
-            (cong
-              Nat
-              ExpandStep
-              (add (Suc c) k2)
-              (Suc (add c k2))
-              (λx. MkExpandStep (held_spaces (Suc k2)) (MkExpandState x l))
-              ((proof suc_l for add) c k2)))
-  }
-
-theorem spaces_next
-      (f : Classifiers) (tab_size : Nat) (c : Nat) (l : Bool) (k : Nat)
-    : Equal ExpandState
-        (next_expand (expand_step False tab_size (MkExpandState c l) (held_spaces k)))
-        (MkExpandState (add c k) l) =
-  cong
-    ExpandStep
-    ExpandState
-    (expand_step False tab_size (MkExpandState c l) (held_spaces k))
-    (MkExpandStep (held_spaces k) (MkExpandState (add c k) l))
-    next_expand
-    (spaces_run f tab_size l k c)
-
-theorem spaces_add
-      (h : Nat) (k : Nat)
-    : Equal
-        (List UInt8)
-        (list_append UInt8 (held_spaces h) (held_spaces k))
-        (held_spaces (add h k)) =
-  match h {
-    Zero ↦
-      cong
-        Nat
-        (List UInt8)
-        k
-        (add Zero k)
-        held_spaces
-        (sym Nat (add Zero k) k ((proof zero_l for add) k));
-    Suc h2 ↦
-      trans
-        (List UInt8)
-        (Cons UInt8 expand_sp (list_append UInt8 (held_spaces h2) (held_spaces k)))
-        (Cons UInt8 expand_sp (held_spaces (add h2 k)))
-        (held_spaces (add (Suc h2) k))
-        (cong
-          (List UInt8)
-          (List UInt8)
-          (list_append UInt8 (held_spaces h2) (held_spaces k))
-          (held_spaces (add h2 k))
-          (Cons UInt8 expand_sp)
-          (spaces_add h2 k))
-        (cong
-          Nat
-          (List UInt8)
-          (Suc (add h2 k))
-          (add (Suc h2) k)
-          held_spaces
-          (sym Nat (add (Suc h2) k) (Suc (add h2 k)) ((proof suc_l for add) h2 k)))
-  }
-
-theorem chunked_expand
-      (tab_size : Nat) (a : ExpandState) (u : List UInt8) (v : List UInt8)
-    : Equal ExpandStep
-        (expand_step False tab_size a (list_append UInt8 u v))
-        (expand_from tab_size v (expand_step False tab_size a u)) =
-  expand_chunked False tab_size a u v
-
-theorem from_ext
-      (tab_size : Nat) (rest1 : List UInt8) (rest2 : List UInt8) (step : ExpandStep)
-    : Equal ExpandStep
-        (expand_step False tab_size (next_expand step) rest1)
-        (expand_step False tab_size (next_expand step) rest2)
-      → Equal ExpandStep (expand_from tab_size rest1 step) (expand_from tab_size rest2 step) =
-  match step {
-    MkExpandStep e1 s1 ↦
-      λe.
-        cong
-          ExpandStep
-          ExpandStep
-          (expand_step False tab_size s1 rest1)
-          (expand_step False tab_size s1 rest2)
-          (expand_glue e1)
-          e
-  }
-
-theorem ext_append
-      (tab_size : Nat)
-      (a : ExpandState)
-      (u : List UInt8)
-      (v : List UInt8)
-      (w : List UInt8)
-      (e : Equal ExpandStep (expand_step False tab_size a u) (expand_step False tab_size a v))
-    : Equal ExpandStep
-        (expand_step False tab_size a (list_append UInt8 u w))
-        (expand_step False tab_size a (list_append UInt8 v w)) =
-  trans
-    ExpandStep
-    (expand_step False tab_size a (list_append UInt8 u w))
-    (expand_from tab_size w (expand_step False tab_size a u))
-    (expand_step False tab_size a (list_append UInt8 v w))
-    (chunked_expand tab_size a u w)
-    (trans
-      ExpandStep
-      (expand_from tab_size w (expand_step False tab_size a u))
-      (expand_from tab_size w (expand_step False tab_size a v))
-      (expand_step False tab_size a (list_append UInt8 v w))
-      (cong
-        ExpandStep
-        ExpandStep
-        (expand_step False tab_size a u)
-        (expand_step False tab_size a v)
-        (expand_from tab_size w)
-        e)
-      (sym
-        ExpandStep
-        (expand_step False tab_size a (list_append UInt8 v w))
-        (expand_from tab_size w (expand_step False tab_size a v))
-        (chunked_expand tab_size a v w)))
-
-theorem ext_prefix
-      (tab_size : Nat)
-      (a : ExpandState)
-      (u : List UInt8)
-      (rest1 : List UInt8)
-      (rest2 : List UInt8)
-      (anchor : ExpandState)
-      (reached : Equal ExpandState (next_expand (expand_step False tab_size a u)) anchor)
-      (e : Equal
-        ExpandStep
-        (expand_step False tab_size anchor rest1)
-        (expand_step False tab_size anchor rest2))
-    : Equal ExpandStep
-        (expand_step False tab_size a (list_append UInt8 u rest1))
-        (expand_step False tab_size a (list_append UInt8 u rest2)) =
-  trans
-    ExpandStep
-    (expand_step False tab_size a (list_append UInt8 u rest1))
-    (expand_from tab_size rest1 (expand_step False tab_size a u))
-    (expand_step False tab_size a (list_append UInt8 u rest2))
-    (chunked_expand tab_size a u rest1)
-    (trans
-      ExpandStep
-      (expand_from tab_size rest1 (expand_step False tab_size a u))
-      (expand_from tab_size rest2 (expand_step False tab_size a u))
-      (expand_step False tab_size a (list_append UInt8 u rest2))
-      (from_ext
-        tab_size
-        rest1
-        rest2
-        (expand_step False tab_size a u)
-        (J
-          (λx _.
-            Equal
-              ExpandStep
-              (expand_step False tab_size x rest1)
-              (expand_step False tab_size x rest2))
-          e
-          (sym ExpandState (next_expand (expand_step False tab_size a u)) anchor reached)))
-      (sym
-        ExpandStep
-        (expand_step False tab_size a (list_append UInt8 u rest2))
-        (expand_from tab_size rest2 (expand_step False tab_size a u))
-        (chunked_expand tab_size a u rest2)))
-
-theorem single_byte
-      (tab_size : Nat)
-      (a : ExpandState)
-      (b : UInt8)
-      (e1 : List UInt8)
-      (s1 : ExpandState)
-      (step : Equal ExpandStep (expand_byte False tab_size a b) (MkExpandStep e1 s1))
-    : Equal ExpandStep
-        (expand_step False tab_size a (Cons UInt8 b (Nil UInt8)))
-        (MkExpandStep e1 s1) =
-  trans
-    ExpandStep
-    (expand_from tab_size (Nil UInt8) (expand_byte False tab_size a b))
-    (MkExpandStep (list_append UInt8 e1 (Nil UInt8)) s1)
-    (MkExpandStep e1 s1)
-    (cong
-      ExpandStep
-      ExpandStep
-      (expand_byte False tab_size a b)
-      (MkExpandStep e1 s1)
-      (expand_from tab_size (Nil UInt8))
-      step)
-    (cong
-      (List UInt8)
-      ExpandStep
-      (list_append UInt8 e1 (Nil UInt8))
-      e1
-      (λx. MkExpandStep x s1)
-      ((proof right_unit for list_append) UInt8 e1))
-
-theorem tab_as_spaces
-      (f : Classifiers)
-      (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
-      (t : UInt8)
-      (k : Nat)
-      (step : Equal
-        ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) t)
-        (MkExpandStep
-          (held_spaces (stop_distance (effective_spacing tab_size) c))
-          (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l)))
-      (gap : Equal Nat (stop_distance (effective_spacing tab_size) c) k)
-    : Equal ExpandStep
-        (expand_step False tab_size (MkExpandState c l) (Cons UInt8 t (Nil UInt8)))
-        (expand_step False tab_size (MkExpandState c l) (held_spaces k)) =
-  trans
-    ExpandStep
-    (expand_step False tab_size (MkExpandState c l) (Cons UInt8 t (Nil UInt8)))
-    (MkExpandStep
-      (held_spaces (stop_distance (effective_spacing tab_size) c))
-      (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l))
-    (expand_step False tab_size (MkExpandState c l) (held_spaces k))
-    (single_byte
-      tab_size
-      (MkExpandState c l)
-      t
-      (held_spaces (stop_distance (effective_spacing tab_size) c))
-      (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l)
-      step)
-    (J
-      (λx _.
-        Equal
-          ExpandStep
-          (MkExpandStep
-            (held_spaces (stop_distance (effective_spacing tab_size) c))
-            (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l))
-          (expand_step False tab_size (MkExpandState c l) (held_spaces x)))
-      (sym
-        ExpandStep
-        (expand_step
-          False
-          tab_size
-          (MkExpandState c l)
-          (held_spaces (stop_distance (effective_spacing tab_size) c)))
-        (MkExpandStep
-          (held_spaces (stop_distance (effective_spacing tab_size) c))
-          (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l))
-        (spaces_run f tab_size l (stop_distance (effective_spacing tab_size) c) c))
-      gap)
-
-theorem ht_as_spaces
-      (f : Classifiers)
-      (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
-      (k : Nat)
-      (gap : Equal Nat (stop_distance (effective_spacing tab_size) c) k)
-    : Equal ExpandStep
-        (expand_step False tab_size (MkExpandState c l) (Cons UInt8 unexpand_ht (Nil UInt8)))
-        (expand_step False tab_size (MkExpandState c l) (held_spaces k)) =
-  tab_as_spaces
-    f
-    tab_size
-    c
-    l
-    unexpand_ht
-    k
-    (ht_step
-      tab_size
-      c
-      l
-      unexpand_ht
-      (ht_tab_of f)
-      (ht_not_newline_of f)
-      (ht_not_backspace_of f))
-    gap
-
-theorem input_tab_as_spaces
-      (f : Classifiers)
-      (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
-      (b : UInt8)
-      (k : Nat)
-      (tab : IsTrue (is_tab b))
-      (gap : Equal Nat (stop_distance (effective_spacing tab_size) c) k)
-    : Equal ExpandStep
-        (expand_step False tab_size (MkExpandState c l) (Cons UInt8 b (Nil UInt8)))
-        (expand_step False tab_size (MkExpandState c l) (held_spaces k)) =
-  tab_as_spaces
-    f
-    tab_size
-    c
-    l
-    b
-    k
-    (ht_step tab_size c l b tab (tab_not_newline b tab) (tab_not_backspace b tab))
-    gap
-```
-
 ### The round-trip invariant
 
 `canonical ca la h p` is a state whose held SPs started at the anchor column
@@ -2701,12 +1699,6 @@ theorem and_true_r (x : Bool) : IsTrue x → IsTrue (bool_and x True) =
   match x {
     True ↦ λh. Proved;
     False ↦ λh. absurd h
-  }
-
-theorem and_both (x : Bool) (y : Bool) : IsTrue x → IsTrue y → IsTrue (bool_and x y) =
-  match x {
-    True ↦ λhx. λhy. hy;
-    False ↦ λhx. absurd hx
   }
 
 theorem space_is_sp
@@ -3054,7 +2046,7 @@ theorem grow_fits
       Zero ↦ λbound. and_true_r (bool_or all la) eligible;
       Suc j ↦
         λbound.
-          and_both
+          and_true
             (bool_or all la)
             (lt_nat (Suc (Suc j)) (stop_distance (effective_spacing tab_size) ca))
             eligible
@@ -4900,7 +3892,7 @@ theorem on_more
         (bool_and
           (leq_nat (Suc h) (effective_spacing tab_size))
           (on_fits tab_size (Suc c) (Suc h))) =
-  and_both
+  and_true
     (leq_nat (Suc h) (effective_spacing tab_size))
     (on_fits tab_size (Suc c) (Suc h))
     ((proof trans for leq_nat)
@@ -4926,7 +3918,7 @@ theorem on_fits_more
       Suc j ↦
         λle.
           λopen.
-            and_both
+            and_true
               (bool_not (on_stop tab_size (Suc c)))
               (leq_nat
                 (add (Suc (Suc j)) (stop_distance (effective_spacing tab_size) (Suc c)))
@@ -5115,7 +4107,7 @@ theorem on_rule
                             λest.
                               J
                                 (λx _. IsTrue (on_ok tab_size all (MkUnexpandState x h True)))
-                                (and_both
+                                (and_true
                                   (leq_nat h (effective_spacing tab_size))
                                   (bool_or
                                     (on_fits tab_size (Suc c) h)
@@ -5228,7 +4220,7 @@ theorem tab_copy_ok
         (bool_and
           (leq_nat h (effective_spacing tab_size))
           (bool_or fits_after (bool_not (bool_or all l)))) =
-  and_both
+  and_true
     (leq_nat h (effective_spacing tab_size))
     (bool_or fits_after (bool_not (bool_or all l)))
     (and_left
@@ -5275,7 +4267,7 @@ theorem back_up
         (bool_and
           (leq_nat (Suc (Suc j)) (effective_spacing tab_size))
           (back_fits tab_size y (Suc (Suc j)))) =
-  and_both
+  and_true
     (leq_nat (Suc (Suc j)) (effective_spacing tab_size))
     (back_fits tab_size y (Suc (Suc j)))
     ((proof trans for leq_nat)
@@ -5284,7 +4276,7 @@ theorem back_up
       (effective_spacing tab_size)
       le
       (spacing_distance_bound tab_size y))
-    (and_both
+    (and_true
       (bool_not (on_stop tab_size y))
       (leq_nat (Suc (Suc j)) (stop_distance (effective_spacing tab_size) y))
       (not_of_false (on_stop tab_size y) open)
@@ -5534,7 +4526,7 @@ theorem back_rule
                             λest.
                               J
                                 (λx _. IsTrue (back_ok tab_size all (MkUnexpandState x h True)))
-                                (and_both
+                                (and_true
                                   (leq_nat h (effective_spacing tab_size))
                                   (bool_or
                                     (back_fits tab_size (sub c (Suc Zero)) h)
@@ -6006,6 +4998,1006 @@ theorem bounded_for
         (on_bound tab_size all)
         Proved
         xs
+  }
+```
+
+### Expanding a held run
+
+`Classifiers` collects the seven premises of the round trip. With them,
+`sp_input_step` expands an SP input as one SP, and `ht_step` expands an HT as
+the SPs of the stop distance. `ht_as_spaces` follows: expanding an HT from a
+column equals expanding the SPs that reach the same stop. `ext_prefix` and
+`ext_append` compare expansions of lists with a common part.
+
+```ken
+data Classifiers : Type where {
+  MkClassifiers :
+    IsTrue (is_tab unexpand_ht)
+    → IsTrue (bool_not (is_newline unexpand_ht))
+    → IsTrue (bool_not (is_backspace unexpand_ht))
+    → IsTrue (bool_not (is_newline expand_sp))
+    → IsTrue (bool_not (is_backspace expand_sp))
+    → IsTrue (bool_not (is_tab expand_sp))
+    → IsTrue (is_blank expand_sp)
+    → Classifiers
+}
+
+theorem ht_tab_of (f : Classifiers) : IsTrue (is_tab unexpand_ht) =
+  match f {
+    MkClassifiers a b c d e g k ↦ a
+  }
+
+theorem ht_not_newline_of (f : Classifiers) : IsTrue (bool_not (is_newline unexpand_ht)) =
+  match f {
+    MkClassifiers a b c d e g k ↦ b
+  }
+
+theorem ht_not_backspace_of (f : Classifiers) : IsTrue (bool_not (is_backspace unexpand_ht)) =
+  match f {
+    MkClassifiers a b c d e g k ↦ c
+  }
+
+theorem sp_not_newline_of (f : Classifiers) : IsTrue (bool_not (is_newline expand_sp)) =
+  match f {
+    MkClassifiers a b c d e g k ↦ d
+  }
+
+theorem sp_not_backspace_of (f : Classifiers) : IsTrue (bool_not (is_backspace expand_sp)) =
+  match f {
+    MkClassifiers a b c d e g k ↦ e
+  }
+
+theorem sp_not_tab_of (f : Classifiers) : IsTrue (bool_not (is_tab expand_sp)) =
+  match f {
+    MkClassifiers a b c d e g k ↦ g
+  }
+
+theorem sp_blank_of (f : Classifiers) : IsTrue (is_blank expand_sp) =
+  match f {
+    MkClassifiers a b c d e g k ↦ k
+  }
+
+theorem int_apart
+      (a : Int) (b : Int) (apart : Equal Int a b → Equal Bool True False)
+    : (v : Bool) → Equal Bool (eq_int a b) v → IsTrue (bool_not (eq_int a b)) =
+  λv.
+    match v {
+      True ↦ λe. absurd (apart (int_eq_sound a b e));
+      False ↦ λe. J (λw _. IsTrue (bool_not w)) Proved (sym Bool (eq_int a b) False e)
+    }
+
+theorem tab_not_newline
+      (b : UInt8) (tab : IsTrue (is_tab b))
+    : IsTrue (bool_not (is_newline b)) =
+  J
+    (λx _. IsTrue (bool_not (eq_int x (10 : Int))))
+    (int_apart (9 : Int) (10 : Int) (λe. absurd e) (eq_int (9 : Int) (10 : Int)) Proved)
+    (sym Int (uint8_to_int b) (9 : Int) (int_eq_sound (uint8_to_int b) (9 : Int) tab))
+
+theorem tab_not_backspace
+      (b : UInt8) (tab : IsTrue (is_tab b))
+    : IsTrue (bool_not (is_backspace b)) =
+  J
+    (λx _. IsTrue (bool_not (eq_int x (8 : Int))))
+    (int_apart (9 : Int) (8 : Int) (λe. absurd e) (eq_int (9 : Int) (8 : Int)) Proved)
+    (sym Int (uint8_to_int b) (9 : Int) (int_eq_sound (uint8_to_int b) (9 : Int) tab))
+
+theorem sp_step
+      (f : Classifiers) (tab_size : Nat) (c : Nat) (l : Bool)
+    : Equal ExpandStep
+        (expand_byte False tab_size (MkExpandState c l) expand_sp)
+        (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) l)) =
+  trans
+    ExpandStep
+    (expand_byte False tab_size (MkExpandState c l) expand_sp)
+    (MkExpandStep
+      (Cons UInt8 expand_sp (Nil UInt8))
+      (MkExpandState (Suc c) (bool_and l (is_blank expand_sp))))
+    (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) l))
+    (expand_other
+      False
+      tab_size
+      c
+      l
+      expand_sp
+      (sp_not_newline_of f)
+      (sp_not_backspace_of f)
+      (not_and_true (is_tab expand_sp) (sp_not_tab_of f)))
+    (cong
+      Bool
+      ExpandStep
+      (bool_and l (is_blank expand_sp))
+      l
+      (λv. MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) v))
+      (and_true_right l (is_blank expand_sp) (sp_blank_of f)))
+
+theorem sp_input_step
+      (f : Classifiers)
+      (tab_size : Nat)
+      (c : Nat)
+      (l : Bool)
+      (b : UInt8)
+      (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
+    : Equal ExpandStep
+        (expand_byte False tab_size (MkExpandState c l) b)
+        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) l)) =
+  first_space_preserves
+    tab_size
+    c
+    l
+    b
+    sp_input
+    (expand_other
+      False
+      tab_size
+      c
+      l
+      b
+      (sp_fact (λx. bool_not (is_newline x)) b sp_input (sp_not_newline_of f))
+      (sp_fact (λx. bool_not (is_backspace x)) b sp_input (sp_not_backspace_of f)))
+    (sp_not_tab_of f)
+    (sp_blank_of f)
+
+theorem cons_both
+      (y1 : UInt8)
+      (y2 : UInt8)
+      (r1 : List UInt8)
+      (r2 : List UInt8)
+      (ey : Equal UInt8 y1 y2)
+      (er : Equal (List UInt8) r1 r2)
+    : Equal (List UInt8) (Cons UInt8 y1 r1) (Cons UInt8 y2 r2) =
+  J
+    (λy _. Equal (List UInt8) (Cons UInt8 y1 r1) (Cons UInt8 y r2))
+    (cong (List UInt8) (List UInt8) r1 r2 (Cons UInt8 y1) er)
+    ey
+
+fn is_held_space (b : UInt8) : Omega = Equal UInt8 b expand_sp
+
+theorem all_spaces
+      (xs : List UInt8)
+    : list_all UInt8 is_held_space xs → Equal (List UInt8) xs (held_spaces (length UInt8 xs)) =
+  match xs {
+    Nil ↦ λall. Proved;
+    Cons y rest ↦
+      λall.
+        elim_trunc
+          (Equal
+            (List UInt8)
+            (Cons UInt8 y rest)
+            (held_spaces (length UInt8 (Cons UInt8 y rest))))
+          (λpair.
+            match pair {
+              Both first others ↦
+                cons_both
+                  y
+                  expand_sp
+                  rest
+                  (held_spaces (length UInt8 rest))
+                  first
+                  (all_spaces rest others)
+            })
+          all
+  }
+
+theorem expand_eta
+      (st : ExpandStep)
+    : Equal ExpandStep st (MkExpandStep (expand_emissions st) (next_expand st)) =
+  match st {
+    MkExpandStep e s ↦ Refl
+  }
+
+theorem expand_parts
+      (e1 : List UInt8)
+      (e2 : List UInt8)
+      (n1 : ExpandState)
+      (n2 : ExpandState)
+      (ee : Equal (List UInt8) e1 e2)
+      (en : Equal ExpandState n1 n2)
+    : Equal ExpandStep (MkExpandStep e1 n1) (MkExpandStep e2 n2) =
+  J
+    (λe _. Equal ExpandStep (MkExpandStep e1 n1) (MkExpandStep e n2))
+    (cong ExpandState ExpandStep n1 n2 (MkExpandStep e1) en)
+    ee
+
+theorem ht_core
+      (m : Nat)
+      (c : Nat)
+      (l : Bool)
+      (t : UInt8)
+      (tab : IsTrue (is_tab t))
+      (not_newline : IsTrue (bool_not (is_newline t)))
+      (not_backspace : IsTrue (bool_not (is_backspace t)))
+    : Equal ExpandStep
+        (expand_byte False (Suc m) (MkExpandState c l) t)
+        (MkExpandStep
+          (held_spaces (stop_distance (Suc m) c))
+          (MkExpandState (add c (stop_distance (Suc m) c)) l)) =
+  let
+    stops = expand_stops False (Suc m) c l t Proved tab Proved not_newline not_backspace;
+    step = expand_byte False (Suc m) (MkExpandState c l) t;
+    width = length UInt8 (expand_emissions step);
+    gap = stop_distance (Suc m) c;
+    width_gap = unique_distance m c width stops.2.1 stops.2.2.1 stops.2.2.2.1
+  in
+    trans
+      ExpandStep
+      step
+      (MkExpandStep (expand_emissions step) (next_expand step))
+      (MkExpandStep (held_spaces gap) (MkExpandState (add c gap) l))
+      (expand_eta step)
+      (expand_parts
+        (expand_emissions step)
+        (held_spaces gap)
+        (next_expand step)
+        (MkExpandState (add c gap) l)
+        (trans
+          (List UInt8)
+          (expand_emissions step)
+          (held_spaces width)
+          (held_spaces gap)
+          (all_spaces (expand_emissions step) stops.1)
+          (cong Nat (List UInt8) width gap held_spaces width_gap))
+        (trans
+          ExpandState
+          (next_expand step)
+          (MkExpandState (add c width) l)
+          (MkExpandState (add c gap) l)
+          stops.2.2.2.2
+          (cong Nat ExpandState width gap (λx. MkExpandState (add c x) l) width_gap)))
+
+theorem ht_step
+      (tab_size : Nat)
+      (c : Nat)
+      (l : Bool)
+      (t : UInt8)
+      (tab : IsTrue (is_tab t))
+      (not_newline : IsTrue (bool_not (is_newline t)))
+      (not_backspace : IsTrue (bool_not (is_backspace t)))
+    : Equal ExpandStep
+        (expand_byte False tab_size (MkExpandState c l) t)
+        (MkExpandStep
+          (held_spaces (stop_distance (effective_spacing tab_size) c))
+          (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l)) =
+  match tab_size {
+    Zero ↦ ht_core Zero c l t tab not_newline not_backspace;
+    Suc k ↦ ht_core k c l t tab not_newline not_backspace
+  }
+
+theorem spaces_run
+      (f : Classifiers) (tab_size : Nat) (l : Bool) (k : Nat)
+    : (c : Nat)
+      → Equal ExpandStep
+        (expand_step False tab_size (MkExpandState c l) (held_spaces k))
+        (MkExpandStep (held_spaces k) (MkExpandState (add c k) l)) =
+  match k {
+    Zero ↦ λc. Refl;
+    Suc k2 ↦
+      λc.
+        trans
+          ExpandStep
+          (expand_from
+            tab_size
+            (held_spaces k2)
+            (expand_byte False tab_size (MkExpandState c l) expand_sp))
+          (expand_glue
+            (Cons UInt8 expand_sp (Nil UInt8))
+            (expand_step False tab_size (MkExpandState (Suc c) l) (held_spaces k2)))
+          (MkExpandStep (held_spaces (Suc k2)) (MkExpandState (add c (Suc k2)) l))
+          (cong
+            ExpandStep
+            ExpandStep
+            (expand_byte False tab_size (MkExpandState c l) expand_sp)
+            (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) l))
+            (expand_from tab_size (held_spaces k2))
+            (sp_step f tab_size c l))
+          (trans
+            ExpandStep
+            (expand_glue
+              (Cons UInt8 expand_sp (Nil UInt8))
+              (expand_step False tab_size (MkExpandState (Suc c) l) (held_spaces k2)))
+            (MkExpandStep (held_spaces (Suc k2)) (MkExpandState (add (Suc c) k2) l))
+            (MkExpandStep (held_spaces (Suc k2)) (MkExpandState (add c (Suc k2)) l))
+            (cong
+              ExpandStep
+              ExpandStep
+              (expand_step False tab_size (MkExpandState (Suc c) l) (held_spaces k2))
+              (MkExpandStep (held_spaces k2) (MkExpandState (add (Suc c) k2) l))
+              (expand_glue (Cons UInt8 expand_sp (Nil UInt8)))
+              (spaces_run f tab_size l k2 (Suc c)))
+            (cong
+              Nat
+              ExpandStep
+              (add (Suc c) k2)
+              (Suc (add c k2))
+              (λx. MkExpandStep (held_spaces (Suc k2)) (MkExpandState x l))
+              ((proof suc_l for add) c k2)))
+  }
+
+theorem spaces_next
+      (f : Classifiers) (tab_size : Nat) (c : Nat) (l : Bool) (k : Nat)
+    : Equal ExpandState
+        (next_expand (expand_step False tab_size (MkExpandState c l) (held_spaces k)))
+        (MkExpandState (add c k) l) =
+  cong
+    ExpandStep
+    ExpandState
+    (expand_step False tab_size (MkExpandState c l) (held_spaces k))
+    (MkExpandStep (held_spaces k) (MkExpandState (add c k) l))
+    next_expand
+    (spaces_run f tab_size l k c)
+
+theorem spaces_add
+      (h : Nat) (k : Nat)
+    : Equal
+        (List UInt8)
+        (list_append UInt8 (held_spaces h) (held_spaces k))
+        (held_spaces (add h k)) =
+  match h {
+    Zero ↦
+      cong
+        Nat
+        (List UInt8)
+        k
+        (add Zero k)
+        held_spaces
+        (sym Nat (add Zero k) k ((proof zero_l for add) k));
+    Suc h2 ↦
+      trans
+        (List UInt8)
+        (Cons UInt8 expand_sp (list_append UInt8 (held_spaces h2) (held_spaces k)))
+        (Cons UInt8 expand_sp (held_spaces (add h2 k)))
+        (held_spaces (add (Suc h2) k))
+        (cong
+          (List UInt8)
+          (List UInt8)
+          (list_append UInt8 (held_spaces h2) (held_spaces k))
+          (held_spaces (add h2 k))
+          (Cons UInt8 expand_sp)
+          (spaces_add h2 k))
+        (cong
+          Nat
+          (List UInt8)
+          (Suc (add h2 k))
+          (add (Suc h2) k)
+          held_spaces
+          (sym Nat (add (Suc h2) k) (Suc (add h2 k)) ((proof suc_l for add) h2 k)))
+  }
+
+theorem chunked_expand
+      (tab_size : Nat) (a : ExpandState) (u : List UInt8) (v : List UInt8)
+    : Equal ExpandStep
+        (expand_step False tab_size a (list_append UInt8 u v))
+        (expand_from tab_size v (expand_step False tab_size a u)) =
+  expand_chunked False tab_size a u v
+
+theorem from_ext
+      (tab_size : Nat) (rest1 : List UInt8) (rest2 : List UInt8) (step : ExpandStep)
+    : Equal ExpandStep
+        (expand_step False tab_size (next_expand step) rest1)
+        (expand_step False tab_size (next_expand step) rest2)
+      → Equal ExpandStep (expand_from tab_size rest1 step) (expand_from tab_size rest2 step) =
+  match step {
+    MkExpandStep e1 s1 ↦
+      λe.
+        cong
+          ExpandStep
+          ExpandStep
+          (expand_step False tab_size s1 rest1)
+          (expand_step False tab_size s1 rest2)
+          (expand_glue e1)
+          e
+  }
+
+theorem ext_append
+      (tab_size : Nat)
+      (a : ExpandState)
+      (u : List UInt8)
+      (v : List UInt8)
+      (w : List UInt8)
+      (e : Equal ExpandStep (expand_step False tab_size a u) (expand_step False tab_size a v))
+    : Equal ExpandStep
+        (expand_step False tab_size a (list_append UInt8 u w))
+        (expand_step False tab_size a (list_append UInt8 v w)) =
+  trans
+    ExpandStep
+    (expand_step False tab_size a (list_append UInt8 u w))
+    (expand_from tab_size w (expand_step False tab_size a u))
+    (expand_step False tab_size a (list_append UInt8 v w))
+    (chunked_expand tab_size a u w)
+    (trans
+      ExpandStep
+      (expand_from tab_size w (expand_step False tab_size a u))
+      (expand_from tab_size w (expand_step False tab_size a v))
+      (expand_step False tab_size a (list_append UInt8 v w))
+      (cong
+        ExpandStep
+        ExpandStep
+        (expand_step False tab_size a u)
+        (expand_step False tab_size a v)
+        (expand_from tab_size w)
+        e)
+      (sym
+        ExpandStep
+        (expand_step False tab_size a (list_append UInt8 v w))
+        (expand_from tab_size w (expand_step False tab_size a v))
+        (chunked_expand tab_size a v w)))
+
+theorem ext_prefix
+      (tab_size : Nat)
+      (a : ExpandState)
+      (u : List UInt8)
+      (rest1 : List UInt8)
+      (rest2 : List UInt8)
+      (anchor : ExpandState)
+      (reached : Equal ExpandState (next_expand (expand_step False tab_size a u)) anchor)
+      (e : Equal
+        ExpandStep
+        (expand_step False tab_size anchor rest1)
+        (expand_step False tab_size anchor rest2))
+    : Equal ExpandStep
+        (expand_step False tab_size a (list_append UInt8 u rest1))
+        (expand_step False tab_size a (list_append UInt8 u rest2)) =
+  trans
+    ExpandStep
+    (expand_step False tab_size a (list_append UInt8 u rest1))
+    (expand_from tab_size rest1 (expand_step False tab_size a u))
+    (expand_step False tab_size a (list_append UInt8 u rest2))
+    (chunked_expand tab_size a u rest1)
+    (trans
+      ExpandStep
+      (expand_from tab_size rest1 (expand_step False tab_size a u))
+      (expand_from tab_size rest2 (expand_step False tab_size a u))
+      (expand_step False tab_size a (list_append UInt8 u rest2))
+      (from_ext
+        tab_size
+        rest1
+        rest2
+        (expand_step False tab_size a u)
+        (J
+          (λx _.
+            Equal
+              ExpandStep
+              (expand_step False tab_size x rest1)
+              (expand_step False tab_size x rest2))
+          e
+          (sym ExpandState (next_expand (expand_step False tab_size a u)) anchor reached)))
+      (sym
+        ExpandStep
+        (expand_step False tab_size a (list_append UInt8 u rest2))
+        (expand_from tab_size rest2 (expand_step False tab_size a u))
+        (chunked_expand tab_size a u rest2)))
+
+theorem single_byte
+      (tab_size : Nat)
+      (a : ExpandState)
+      (b : UInt8)
+      (e1 : List UInt8)
+      (s1 : ExpandState)
+      (step : Equal ExpandStep (expand_byte False tab_size a b) (MkExpandStep e1 s1))
+    : Equal ExpandStep
+        (expand_step False tab_size a (Cons UInt8 b (Nil UInt8)))
+        (MkExpandStep e1 s1) =
+  trans
+    ExpandStep
+    (expand_from tab_size (Nil UInt8) (expand_byte False tab_size a b))
+    (MkExpandStep (list_append UInt8 e1 (Nil UInt8)) s1)
+    (MkExpandStep e1 s1)
+    (cong
+      ExpandStep
+      ExpandStep
+      (expand_byte False tab_size a b)
+      (MkExpandStep e1 s1)
+      (expand_from tab_size (Nil UInt8))
+      step)
+    (cong
+      (List UInt8)
+      ExpandStep
+      (list_append UInt8 e1 (Nil UInt8))
+      e1
+      (λx. MkExpandStep x s1)
+      ((proof right_unit for list_append) UInt8 e1))
+
+theorem tab_as_spaces
+      (f : Classifiers)
+      (tab_size : Nat)
+      (c : Nat)
+      (l : Bool)
+      (t : UInt8)
+      (k : Nat)
+      (step : Equal
+        ExpandStep
+        (expand_byte False tab_size (MkExpandState c l) t)
+        (MkExpandStep
+          (held_spaces (stop_distance (effective_spacing tab_size) c))
+          (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l)))
+      (gap : Equal Nat (stop_distance (effective_spacing tab_size) c) k)
+    : Equal ExpandStep
+        (expand_step False tab_size (MkExpandState c l) (Cons UInt8 t (Nil UInt8)))
+        (expand_step False tab_size (MkExpandState c l) (held_spaces k)) =
+  trans
+    ExpandStep
+    (expand_step False tab_size (MkExpandState c l) (Cons UInt8 t (Nil UInt8)))
+    (MkExpandStep
+      (held_spaces (stop_distance (effective_spacing tab_size) c))
+      (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l))
+    (expand_step False tab_size (MkExpandState c l) (held_spaces k))
+    (single_byte
+      tab_size
+      (MkExpandState c l)
+      t
+      (held_spaces (stop_distance (effective_spacing tab_size) c))
+      (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l)
+      step)
+    (J
+      (λx _.
+        Equal
+          ExpandStep
+          (MkExpandStep
+            (held_spaces (stop_distance (effective_spacing tab_size) c))
+            (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l))
+          (expand_step False tab_size (MkExpandState c l) (held_spaces x)))
+      (sym
+        ExpandStep
+        (expand_step
+          False
+          tab_size
+          (MkExpandState c l)
+          (held_spaces (stop_distance (effective_spacing tab_size) c)))
+        (MkExpandStep
+          (held_spaces (stop_distance (effective_spacing tab_size) c))
+          (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l))
+        (spaces_run f tab_size l (stop_distance (effective_spacing tab_size) c) c))
+      gap)
+
+theorem ht_as_spaces
+      (f : Classifiers)
+      (tab_size : Nat)
+      (c : Nat)
+      (l : Bool)
+      (k : Nat)
+      (gap : Equal Nat (stop_distance (effective_spacing tab_size) c) k)
+    : Equal ExpandStep
+        (expand_step False tab_size (MkExpandState c l) (Cons UInt8 unexpand_ht (Nil UInt8)))
+        (expand_step False tab_size (MkExpandState c l) (held_spaces k)) =
+  tab_as_spaces
+    f
+    tab_size
+    c
+    l
+    unexpand_ht
+    k
+    (ht_step
+      tab_size
+      c
+      l
+      unexpand_ht
+      (ht_tab_of f)
+      (ht_not_newline_of f)
+      (ht_not_backspace_of f))
+    gap
+
+theorem input_tab_as_spaces
+      (f : Classifiers)
+      (tab_size : Nat)
+      (c : Nat)
+      (l : Bool)
+      (b : UInt8)
+      (k : Nat)
+      (tab : IsTrue (is_tab b))
+      (gap : Equal Nat (stop_distance (effective_spacing tab_size) c) k)
+    : Equal ExpandStep
+        (expand_step False tab_size (MkExpandState c l) (Cons UInt8 b (Nil UInt8)))
+        (expand_step False tab_size (MkExpandState c l) (held_spaces k)) =
+  tab_as_spaces
+    f
+    tab_size
+    c
+    l
+    b
+    k
+    (ht_step tab_size c l b tab (tab_not_newline b tab) (tab_not_backspace b tab))
+    gap
+```
+
+### Stop arithmetic
+
+`distance_run` says that walking `h` columns short of the next stop leaves
+the remaining distance. `unique_distance` says the stop distance is the only
+gap between one and the spacing that lands on a multiple of the spacing. That
+links the counting definition to `expand_stops`, which states the spaces of a
+converted HT through `Divides`.
+
+```ken
+theorem lt_irrefl (x : Nat) : IsTrue (lt_nat x x) → Bottom =
+  match x {
+    Zero ↦ λh. absurd h;
+    Suc x2 ↦ lt_irrefl x2
+  }
+
+theorem lt_suc_irrefl (x : Nat) : IsTrue (lt_nat (Suc x) x) → Bottom =
+  match x {
+    Zero ↦ λh. absurd h;
+    Suc x2 ↦ lt_suc_irrefl x2
+  }
+
+theorem lt_suc_left (a : Nat) : (b : Nat) → IsTrue (lt_nat (Suc a) b) → IsTrue (lt_nat a b) =
+  λb.
+    match b {
+      Zero ↦ λh. absurd h;
+      Suc b2 ↦
+        match a {
+          Zero ↦ λh. Proved;
+          Suc a2 ↦ λh. lt_suc_left a2 b2 h
+        }
+    }
+
+theorem and_left (x : Bool) (y : Bool) : IsTrue (bool_and x y) → IsTrue x =
+  match x {
+    True ↦ λh. Proved;
+    False ↦ λh. absurd h
+  }
+
+theorem and_right (x : Bool) (y : Bool) : IsTrue (bool_and x y) → IsTrue y =
+  match x {
+    True ↦ λh. h;
+    False ↦ λh. absurd h
+  }
+
+theorem one_of_is_one (x : Nat) : IsTrue (is_one x) → Equal Nat x (Suc Zero) =
+  match x {
+    Zero ↦ λh. absurd h;
+    Suc x1 ↦
+      match x1 {
+        Zero ↦ λh. Proved;
+        Suc x2 ↦ λh. absurd h
+      }
+  }
+
+theorem one_lt
+      (x : Nat)
+    : IsTrue (lt_nat Zero x) → Equal Bool (is_one x) False → IsTrue (lt_nat (Suc Zero) x) =
+  match x {
+    Zero ↦ λpos. absurd pos;
+    Suc x1 ↦
+      match x1 {
+        Zero ↦ λpos. λnot_one. absurd not_one;
+        Suc x2 ↦ λpos. λnot_one. Proved
+      }
+  }
+
+theorem distance_positive
+      (m : Nat) (g : Nat)
+    : IsTrue (lt_nat Zero (distance_after (Suc m) g)) =
+  match g {
+    Zero ↦ Proved;
+    Suc g1 ↦
+      match g1 {
+        Zero ↦ Proved;
+        Suc g2 ↦ Proved
+      }
+  }
+
+theorem stop_distance_positive
+      (m : Nat) (c : Nat)
+    : IsTrue (lt_nat Zero (stop_distance (Suc m) c)) =
+  match c {
+    Zero ↦ Proved;
+    Suc c2 ↦ distance_positive m (stop_distance (Suc m) c2)
+  }
+
+theorem spacing_distance_positive
+      (tab_size : Nat) (c : Nat)
+    : IsTrue (lt_nat Zero (stop_distance (effective_spacing tab_size) c)) =
+  match tab_size {
+    Zero ↦ stop_distance_positive Zero c;
+    Suc k ↦ stop_distance_positive k c
+  }
+
+theorem distance_step
+      (n : Nat) (h : Nat) (d : Nat) (g : Nat)
+    : Equal Nat (add h g) d
+      → IsTrue (lt_nat (Suc h) d)
+      → Equal Nat (add (Suc h) (distance_after n g)) d =
+  match g {
+    Zero ↦
+      λsum.
+        λlt.
+          absurd (lt_suc_irrefl h (J (λx _. IsTrue (lt_nat (Suc h) x)) lt (sym Nat h d sum)));
+    Suc g1 ↦
+      match g1 {
+        Zero ↦
+          λsum.
+            λlt.
+              absurd
+                (lt_irrefl
+                  (Suc h)
+                  (J (λx _. IsTrue (lt_nat (Suc h) x)) lt (sym Nat (Suc h) d sum)));
+        Suc g2 ↦
+          λsum.
+            λlt.
+              trans
+                Nat
+                (add (Suc h) (Suc g2))
+                (Suc (Suc (add h g2)))
+                d
+                (cong
+                  Nat
+                  Nat
+                  (add (Suc h) g2)
+                  (Suc (add h g2))
+                  Suc
+                  ((proof suc_l for add) h g2))
+                sum
+      }
+  }
+
+theorem distance_run
+      (n : Nat) (ca : Nat) (h : Nat)
+    : IsTrue (lt_nat h (stop_distance n ca))
+      → Equal Nat (add h (stop_distance n (add ca h))) (stop_distance n ca) =
+  match h {
+    Zero ↦ λlt. (proof zero_l for add) (stop_distance n ca);
+    Suc h2 ↦
+      λlt.
+        distance_step
+          n
+          h2
+          (stop_distance n ca)
+          (stop_distance n (add ca h2))
+          (distance_run n ca h2 (lt_suc_left h2 (stop_distance n ca) lt))
+          lt
+  }
+
+theorem distance_grows
+      (n : Nat)
+      (ca : Nat)
+      (h : Nat)
+      (run : IsTrue (lt_nat h (stop_distance n ca)))
+      (open : Equal Bool (is_one (stop_distance n (add ca h))) False)
+    : IsTrue (lt_nat (Suc h) (stop_distance n ca)) =
+  grows_by
+    h
+    (stop_distance n ca)
+    (stop_distance n (add ca h))
+    (distance_run n ca h run)
+    run
+    open
+
+theorem grows_by
+      (h : Nat) (d : Nat) (g : Nat)
+    : Equal Nat (add h g) d
+      → IsTrue (lt_nat h d)
+      → Equal Bool (is_one g) False
+      → IsTrue (lt_nat (Suc h) d) =
+  match g {
+    Zero ↦
+      λsum.
+        λrun. λopen. absurd (lt_irrefl h (J (λx _. IsTrue (lt_nat h x)) run (sym Nat h d sum)));
+    Suc g1 ↦
+      match g1 {
+        Zero ↦ λsum. λrun. λopen. absurd open;
+        Suc g2 ↦ λsum. λrun. λopen. J (λx _. IsTrue (lt_nat (Suc h) x)) (lt_suc_add h g2) sum
+      }
+  }
+
+theorem lt_suc_add (h : Nat) (g2 : Nat) : IsTrue (lt_nat (Suc h) (add h (Suc (Suc g2)))) =
+  match g2 {
+    Zero ↦ (proof self_suc for lt_nat) (Suc h);
+    Suc g3 ↦ lt_suc_add_step h g3 (lt_suc_add h g3)
+  }
+
+theorem lt_suc_add_step
+      (h : Nat) (g3 : Nat)
+    : IsTrue (lt_nat (Suc h) (add h (Suc (Suc g3))))
+      → IsTrue (lt_nat (Suc h) (add h (Suc (Suc (Suc g3))))) =
+  λprev. lt_to_suc (Suc h) (add h (Suc (Suc g3))) prev
+
+theorem lt_to_suc (a : Nat) : (b : Nat) → IsTrue (lt_nat a b) → IsTrue (lt_nat a (Suc b)) =
+  λb.
+    match b {
+      Zero ↦ λh. absurd h;
+      Suc b2 ↦
+        match a {
+          Zero ↦ λh. Proved;
+          Suc a2 ↦ λh. lt_to_suc a2 b2 h
+        }
+    }
+
+theorem bounded_sum_zero (x : Nat) (n : Nat) : IsTrue (leq_nat (add x n) n) → Equal Nat x Zero =
+  match n {
+    Zero ↦
+      match x {
+        Zero ↦ λh. Proved;
+        Suc x2 ↦ λh. absurd h
+      };
+    Suc n2 ↦ λh. bounded_sum_zero x n2 h
+  }
+
+theorem only_multiple
+      (m : Nat) (k : Nat) (q : Nat)
+    : Equal Nat (add Zero k) (mul (Suc m) q)
+      → IsTrue (lt_nat Zero k)
+      → IsTrue (leq_nat k (Suc m))
+      → Equal Nat k (Suc m) =
+  match q {
+    Zero ↦
+      λeq.
+        λpos.
+          λbound.
+            absurd
+              (J
+                (λx _. IsTrue (lt_nat Zero x))
+                pos
+                (trans
+                  Nat
+                  k
+                  (add Zero k)
+                  Zero
+                  (sym Nat (add Zero k) k ((proof zero_l for add) k))
+                  eq));
+    Suc q2 ↦
+      λeq.
+        λpos.
+          λbound.
+            only_multiple_suc
+              m
+              k
+              (mul (Suc m) q2)
+              (trans
+                Nat
+                k
+                (add Zero k)
+                (add (mul (Suc m) q2) (Suc m))
+                (sym Nat (add Zero k) k ((proof zero_l for add) k))
+                eq)
+              bound
+  }
+
+theorem only_multiple_suc
+      (m : Nat)
+      (k : Nat)
+      (lower : Nat)
+      (k_is : Equal Nat k (add lower (Suc m)))
+      (bound : IsTrue (leq_nat k (Suc m)))
+    : Equal Nat k (Suc m) =
+  trans
+    Nat
+    k
+    (add lower (Suc m))
+    (Suc m)
+    k_is
+    (trans
+      Nat
+      (add lower (Suc m))
+      (add Zero (Suc m))
+      (Suc m)
+      (cong
+        Nat
+        Nat
+        lower
+        Zero
+        (λx. add x (Suc m))
+        (bounded_sum_zero lower (Suc m) (J (λx _. IsTrue (leq_nat x (Suc m))) bound k_is)))
+      ((proof zero_l for add) (Suc m)))
+
+fn cancel_multiple
+      (m : Nat) (c2 : Nat) (q : Nat)
+    : Equal Nat (add (Suc c2) (Suc m)) (mul (Suc m) q) → Divides (Suc m) (Suc c2) =
+  match q {
+    Zero ↦ λeq. absurd eq;
+    Suc q2 ↦
+      λeq. MkDivides (Suc m) (Suc c2) q2 (add_cancel_r (Suc c2) (mul (Suc m) q2) (Suc m) eq)
+  }
+
+theorem after_suc
+      (n : Nat) (k : Nat)
+    : IsTrue (lt_nat Zero k) → Equal Nat k (distance_after n (Suc k)) =
+  match k {
+    Zero ↦ λpos. absurd pos;
+    Suc k2 ↦ λpos. Refl
+  }
+
+theorem distance_case
+      (m : Nat)
+      (c2 : Nat)
+      (k : Nat)
+      (ih : (j : Nat)
+        → IsTrue
+        (lt_nat Zero j)
+        → IsTrue
+        (leq_nat j (Suc m))
+        → Divides
+        (Suc m)
+        (add c2 j)
+        → Equal
+        Nat
+        j
+        (stop_distance (Suc m) c2))
+      (pos : IsTrue (lt_nat Zero k))
+      (bound : IsTrue (leq_nat k (Suc m)))
+      (div : Divides (Suc m) (add (Suc c2) k))
+    : (below : Bool)
+      → Equal Bool (lt_nat k (Suc m)) below
+      → Equal Nat k (distance_after (Suc m) (stop_distance (Suc m) c2)) =
+  λbelow.
+    match below {
+      True ↦
+        λlt.
+          J
+            (λx _. Equal Nat k (distance_after (Suc m) x))
+            (after_suc (Suc m) k pos)
+            (ih
+              (Suc k)
+              Proved
+              ((proof to_leq_suc for lt_nat) k (Suc m) lt)
+              (J (λx _. Divides (Suc m) x) div ((proof suc_l for add) c2 k)));
+      False ↦
+        λnot_lt.
+          full_gap
+            m
+            c2
+            k
+            ih
+            ((proof antisym for leq_nat)
+              k
+              (Suc m)
+              bound
+              ((proof false_reverse_leq for lt_nat) k (Suc m) not_lt))
+            div
+    }
+
+theorem full_gap
+      (m : Nat)
+      (c2 : Nat)
+      (k : Nat)
+      (ih : (j : Nat)
+        → IsTrue
+        (lt_nat Zero j)
+        → IsTrue
+        (leq_nat j (Suc m))
+        → Divides
+        (Suc m)
+        (add c2 j)
+        → Equal
+        Nat
+        j
+        (stop_distance (Suc m) c2))
+      (full : Equal Nat k (Suc m))
+      (div : Divides (Suc m) (add (Suc c2) k))
+    : Equal Nat k (distance_after (Suc m) (stop_distance (Suc m) c2)) =
+  J
+    (λx _. Equal Nat k (distance_after (Suc m) x))
+    full
+    (ih
+      (Suc Zero)
+      Proved
+      Proved
+      (match J (λx _.Divides (Suc m) (add (Suc c2) x)) div full {
+        MkDivides q eq ↦ cancel_multiple m c2 q eq
+      }))
+
+theorem unique_distance
+      (m : Nat) (c : Nat)
+    : (k : Nat)
+      → IsTrue (lt_nat Zero k)
+      → IsTrue (leq_nat k (Suc m))
+      → Divides (Suc m) (add c k)
+      → Equal Nat k (stop_distance (Suc m) c) =
+  match c {
+    Zero ↦
+      λk.
+        λpos.
+          λbound.
+            λdiv.
+              match div {
+                MkDivides q eq ↦ only_multiple m k q eq pos bound
+              };
+    Suc c2 ↦
+      λk.
+        λpos.
+          λbound.
+            λdiv.
+              distance_case m c2 k (unique_distance m c2) pos bound div (lt_nat k (Suc m)) Refl
   }
 ```
 
