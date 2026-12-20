@@ -4,7 +4,40 @@
 A program chooses its status explicitly before returning to the runner; the
 host never inspects the shape of an application result.
 
-## 1. Exit values and policy
+## 1. Reporting a failure
+
+`exit_with_message` writes `message` and a newline to standard error and
+returns `code`. If the write fails, it returns `exit_failure 3` instead, so a
+diagnostic that could not be written never reports the status of one that
+was. It is generic over `Auth`, so a program under either authority uses the
+same call.
+
+```ken
+import Capability.Console.Text (write)
+
+pub proc exit_with_message
+      (a : Auth) (message : Bytes) (code : ExitCode)
+    : HostIO a ExitCode
+    visits [Console] =
+  host_bind
+    a
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      a
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (bytes_encode "\n"))))
+    (λwritten.
+      host_pure
+        a
+        ExitCode
+        (match written {
+          Err _ ↦ exit_failure 3;
+          Ok _ ↦ code
+        }))
+```
+
+## 2. Exit values and policy
 
 `exit_success` and `exit_failure` name both ABI choices. `exit_with` applies a
 total policy supplied by the program, so every constructor of an
@@ -35,15 +68,17 @@ pub fn exit_from_result
   }
 ```
 
-## 2. Design notes
+## 3. Design notes
 
 There is no ambient conversion and no default status hidden in the runner.
 Applications may use `exit_with` for their own result carrier or
 `exit_from_result` for the common `Result` shape. Failure codes remain the
 landed `UInt8`, rather than widening to `Int` or introducing another ABI type.
 
-## 3. Trust & derivation
+## 4. Trust & derivation
 
-All four declarations are transparent checked terms over the prelude's
-`ExitCode`, `UInt8`, and `Result`. This package declares no datatype, primitive,
-postulate, opaque constant, or `Axiom`; its `trusted_base()` delta is zero.
+All five declarations are transparent checked terms over the prelude's
+`ExitCode`, `UInt8`, and `Result`; `exit_with_message` also uses `write` from
+`Capability.Console.Text`, the package's one import. This package declares no
+datatype, primitive, postulate, opaque constant, or `Axiom`; its
+`trusted_base()` delta is zero.
