@@ -636,6 +636,14 @@ struct ScopedLeaf {
     directory_leaf: bool,
 }
 
+/// The target of an operation that only reads it. A spelling with no named
+/// component (empty, `.`, `./`) names the grant's root itself; every other
+/// spelling resolves to a parent and leaf as `ScopedLeaf`.
+enum ReadTarget {
+    Root(RootedHandle),
+    Leaf(ScopedLeaf),
+}
+
 impl ProcessHost {
     fn reject_symlink(parent: &RootedHandle, leaf: &PathComponent) -> Result<(), FileErrorCauseV1> {
         if crate::readlink_at(parent, leaf).is_ok() {
@@ -655,7 +663,9 @@ impl ProcessHost {
     /// after it (`x/.`, `x/./`), is `Dot`, as the kernel takes the last
     /// component of `x/./` to be `.`; any other trailing empty piece is
     /// `Slash`. The leaf open and the entry operations act on it without
-    /// re-reading the spelling.
+    /// re-reading the spelling. A target with no named component (empty,
+    /// `.`, `./`) yields no components: it names the grant's root, which
+    /// only `read_target` accepts.
     fn components<'a>(path: &'a [u8]) -> Result<(Vec<&'a [u8]>, LeafSuffix), FileErrorCauseV1> {
         if path.starts_with(b"/") || path.contains(&0) {
             return Err(FileErrorCauseV1::Capability(
@@ -683,10 +693,18 @@ impl ProcessHost {
             suffix = LeafSuffix::None;
             out.push(component);
         }
-        if out.is_empty() {
-            return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
-        }
         Ok((out, suffix))
+    }
+
+    /// An operation that names an entry in a parent needs a named leaf. The
+    /// root is no entry of the grant, so creating, removing, renaming,
+    /// writing or changing it is `InvalidInput`, before any host call.
+    fn require_leaf(components: &[&[u8]]) -> Result<(), FileErrorCauseV1> {
+        if components.is_empty() {
+            Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput))
+        } else {
+            Ok(())
+        }
     }
 
     fn root(grant: &CapabilityGrantV1) -> Result<RootedHandle, FileErrorCauseV1> {
@@ -700,7 +718,21 @@ impl ProcessHost {
 
     fn parent(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ScopedLeaf, FileErrorCauseV1> {
         let (components, suffix) = Self::components(path)?;
+        Self::require_leaf(&components)?;
         Self::walk(grant, &components, suffix)
+    }
+
+    /// Resolve the target of an operation that only reads it (metadata,
+    /// read, read-only open, directory open). A target with no named
+    /// component is the grant's root: the held root handle, which the
+    /// operation reopens read-only with `O_DIRECTORY`. No path component is
+    /// resolved for it, so it adds no symlink exposure.
+    fn read_target(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ReadTarget, FileErrorCauseV1> {
+        let (components, suffix) = Self::components(path)?;
+        if components.is_empty() {
+            return Self::root(grant).map(ReadTarget::Root);
+        }
+        Self::walk(grant, &components, suffix).map(ReadTarget::Leaf)
     }
 
     /// Resolve the target of an operation that creates, removes or moves
@@ -709,6 +741,7 @@ impl ProcessHost {
     /// before any host call; `x/` still names the entry `x`.
     fn entry(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ScopedLeaf, FileErrorCauseV1> {
         let (components, suffix) = Self::components(path)?;
+        Self::require_leaf(&components)?;
         if suffix == LeafSuffix::Dot {
             return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
         }
@@ -895,9 +928,14 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<Vec<u8>, FileErrorCauseV1> {
-        let target = Self::parent(grant, path)?;
-        let request = Self::read_request(&target, OpenRequest::Read);
-        let handle = crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
+        let handle = match Self::read_target(grant, path)? {
+            ReadTarget::Root(root) => crate::reopen_directory_v1(&root),
+            ReadTarget::Leaf(target) => {
+                let request = Self::read_request(&target, OpenRequest::Read);
+                crate::open_at(&target.parent, &target.leaf, request)
+            }
+        }
+        .map_err(host_error)?;
         crate::read(&handle).map_err(host_error)
     }
 
@@ -950,9 +988,14 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<crate::FileMetadataV1, FileErrorCauseV1> {
-        let target = Self::parent(grant, path)?;
-        let request = Self::read_request(&target, OpenRequest::Read);
-        let handle = crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
+        let handle = match Self::read_target(grant, path)? {
+            ReadTarget::Root(root) => crate::reopen_directory_v1(&root),
+            ReadTarget::Leaf(target) => {
+                let request = Self::read_request(&target, OpenRequest::Read);
+                crate::open_at(&target.parent, &target.leaf, request)
+            }
+        }
+        .map_err(host_error)?;
         crate::file_metadata_v1(&handle).map_err(host_error)
     }
 
@@ -961,8 +1004,13 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<crate::ResourceHandleV1, FileErrorCauseV1> {
-        let ScopedLeaf { parent, leaf, .. } = Self::parent(grant, path)?;
-        crate::open_resource_at_v1(&parent, &leaf, OpenRequest::ReadDirectory).map_err(host_error)
+        match Self::read_target(grant, path)? {
+            ReadTarget::Root(root) => crate::reopen_directory_resource_v1(&root),
+            ReadTarget::Leaf(ScopedLeaf { parent, leaf, .. }) => {
+                crate::open_resource_at_v1(&parent, &leaf, OpenRequest::ReadDirectory)
+            }
+        }
+        .map_err(host_error)
     }
 
     fn fs_create_directory(
@@ -1052,7 +1100,19 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         mode: crate::FsOpenModeV1,
     ) -> Result<crate::ResourceHandleV1, FileErrorCauseV1> {
-        let target = Self::parent(grant, path)?;
+        let target = match Self::read_target(grant, path)? {
+            ReadTarget::Root(root) => {
+                return match mode {
+                    crate::FsOpenModeV1::Read | crate::FsOpenModeV1::Metadata => {
+                        crate::reopen_directory_resource_v1(&root).map_err(host_error)
+                    }
+                    crate::FsOpenModeV1::WriteCreate(_) => {
+                        Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput))
+                    }
+                };
+            }
+            ReadTarget::Leaf(target) => target,
+        };
         let request = match mode {
             crate::FsOpenModeV1::Read | crate::FsOpenModeV1::Metadata => {
                 Self::read_request(&target, OpenRequest::Read)
@@ -5443,6 +5503,209 @@ mod tests {
                 path: path.to_vec(),
             },
         )
+    }
+
+    /// The spellings of a target with no named component: each names the
+    /// grant's root.
+    #[cfg(target_os = "linux")]
+    const ROOT_SPELLINGS: [&[u8]; 4] = [b"", b".", b"./", b"././"];
+
+    /// The RT-FS-AUTHORITY-ROOT-OPEN rows for a target naming the grant's
+    /// root, run through `dispatch` in a `trailing_slash_scope`, each
+    /// compared with an oracle read from `std::fs`, not from either lane.
+    /// The interpreter lane's sibling (`ken-interp` eval.rs
+    /// `root_target_rows`) runs the same rows against the same oracle, so
+    /// equal oracles make the lanes' outputs equal. Returns every wrong row.
+    ///
+    /// - FsMetadata of each spelling is a Directory with the scope's inode.
+    /// - FsOpenDirectory of each spelling acquires a handle whose batches
+    ///   list exactly the scope's entries `d`, `e`, `one`, `x`, `y`.
+    /// - FsOpen Read and Metadata of each spelling acquire a handle.
+    /// - Removing, creating, renaming to or from, and opening for write each
+    ///   spelling is Io(InvalidInput), and the scope's bytes are unchanged.
+    #[cfg(target_os = "linux")]
+    fn root_target_rows(
+        directory: &std::path::Path,
+        dispatch: &mut dyn FnMut(HostOpV1, crate::ResourceInputsV1, CanonicalRequestV1) -> crate::HostDispatchReplyV1,
+    ) -> Vec<String> {
+        use crate::{FsNodeKindV1, ResourceInputsV1};
+        use std::os::unix::fs::MetadataExt;
+        let inode = std::fs::metadata(directory).unwrap().ino();
+        let entry = |name: &[u8], kind| crate::DirEntryV1 {
+            name: name.to_vec(),
+            kind,
+        };
+        let listing = vec![
+            entry(b"d", FsNodeKindV1::Directory),
+            entry(b"e", FsNodeKindV1::Directory),
+            entry(b"one", FsNodeKindV1::File),
+            entry(b"x", FsNodeKindV1::File),
+            entry(b"y", FsNodeKindV1::File),
+        ];
+        let mut wrong = Vec::new();
+        for path in ROOT_SPELLINGS {
+            let outcome = dispatch(
+                HostOpV1::FsMetadata,
+                ResourceInputsV1::None,
+                CanonicalRequestV1::FsMetadata {
+                    path: path.to_vec(),
+                },
+            )
+            .outcome;
+            match &outcome {
+                CanonicalOutcomeV1::Success(CanonicalReplyV1::FileMetadata(metadata))
+                    if metadata.kind == FsNodeKindV1::Directory
+                        && metadata.inode == Some(inode) => {}
+                _ => wrong.push(format!("FsMetadata {path:?}: {outcome:?}")),
+            }
+        }
+        for path in ROOT_SPELLINGS {
+            let opened = dispatch(
+                HostOpV1::FsOpenDirectory,
+                ResourceInputsV1::None,
+                CanonicalRequestV1::FsOpenDirectory {
+                    path: path.to_vec(),
+                },
+            );
+            let Some(token) = opened.resource_token else {
+                wrong.push(format!("FsOpenDirectory {path:?}: {:?}", opened.outcome));
+                continue;
+            };
+            let mut entries = Vec::new();
+            loop {
+                match dispatch(
+                    HostOpV1::FsReadDirectoryBatch,
+                    ResourceInputsV1::Target(token),
+                    CanonicalRequestV1::FsReadDirectoryBatch,
+                )
+                .outcome
+                {
+                    CanonicalOutcomeV1::Success(CanonicalReplyV1::DirectoryEntries(batch)) => {
+                        entries.extend(batch);
+                    }
+                    CanonicalOutcomeV1::Success(CanonicalReplyV1::DirectoryEnd) => break,
+                    other => {
+                        wrong.push(format!("FsReadDirectoryBatch of {path:?}: {other:?}"));
+                        break;
+                    }
+                }
+            }
+            dispatch(
+                HostOpV1::ResourceRelease,
+                ResourceInputsV1::Target(token),
+                CanonicalRequestV1::ResourceRelease,
+            );
+            entries.sort_by(|left, right| left.name.cmp(&right.name));
+            if entries != listing {
+                wrong.push(format!("FsOpenDirectory {path:?} lists {entries:?}"));
+            }
+        }
+        for path in ROOT_SPELLINGS {
+            for mode in [crate::FsOpenModeV1::Read, crate::FsOpenModeV1::Metadata] {
+                let opened = dispatch(
+                    HostOpV1::FsOpen,
+                    ResourceInputsV1::None,
+                    CanonicalRequestV1::FsOpen {
+                        path: path.to_vec(),
+                        mode,
+                    },
+                );
+                match opened.resource_token {
+                    Some(token) => {
+                        dispatch(
+                            HostOpV1::ResourceRelease,
+                            ResourceInputsV1::Target(token),
+                            CanonicalRequestV1::ResourceRelease,
+                        );
+                    }
+                    None => wrong.push(format!("FsOpen {path:?} {mode:?}: {:?}", opened.outcome)),
+                }
+            }
+        }
+        let invalid = Some(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
+        let before = scope_bytes(directory);
+        for path in ROOT_SPELLINGS {
+            let mut rows = vec![
+                (
+                    HostOpV1::FsRemoveFile,
+                    CanonicalRequestV1::FsRemoveFile {
+                        path: path.to_vec(),
+                    },
+                ),
+                remove_directory_row(path, false),
+                remove_directory_row(path, true),
+                create_directory_row(path),
+                rename_row(path, b"moved"),
+                rename_row(b"x", path),
+            ];
+            for policy in [
+                CreatePolicyV1::CreateNew,
+                CreatePolicyV1::CreateOrTruncate,
+                CreatePolicyV1::CreateOrKeep,
+            ] {
+                rows.push((
+                    HostOpV1::FsOpen,
+                    CanonicalRequestV1::FsOpen {
+                        path: path.to_vec(),
+                        mode: crate::FsOpenModeV1::WriteCreate(policy),
+                    },
+                ));
+            }
+            for (operation, request) in rows {
+                let outcome = dispatch(operation, ResourceInputsV1::None, request.clone()).outcome;
+                if file_error_cause(&outcome) != invalid {
+                    wrong.push(format!("{request:?}: {outcome:?}"));
+                }
+            }
+        }
+        let after = scope_bytes(directory);
+        if before != after {
+            wrong.push(format!("an entry row changed the scope: {before:?} -> {after:?}"));
+        }
+        wrong
+    }
+
+    /// Promise class: durable invariant (ADR 0017 §3b: a grant's root is a
+    /// directory handle for the granted subtree, so the root is inside its
+    /// own grant; RT-FS-AUTHORITY-ROOT-OPEN).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, with a
+    /// full-authority root grant, every `root_target_rows` row holds for the
+    /// spellings `""`, `.`, `./` and `././`: metadata is the scope's own
+    /// directory, a directory open lists exactly its entries, a read-only
+    /// open acquires a handle, and every remove, create, rename and write
+    /// open is Io(InvalidInput) with the scope unchanged.
+    /// CLAIMED: the native lane resolves a target with no named component
+    /// to the grant's root for read-only operations only.
+    /// THE GAP: the raw wire decode before the dispatcher and a generated
+    /// artifact are not exercised; FsReadFile, FsWriteFile, FsAppendFile and
+    /// FsChangeMode on the root are not rows.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn root_target_reads_the_grant_root_and_refuses_entry_operations_in_the_native_lane() {
+        let directory = trailing_slash_scope("root-target");
+        let initialized = context(&directory);
+        let context = unsafe { &mut *initialized.context.cast::<ProcessContext>() };
+        let wrong = root_target_rows(&directory, &mut |operation, resource, request| {
+            let capability = matches!(resource, crate::ResourceInputsV1::None)
+                .then_some(context.capability);
+            let reply = dispatch_host_op_v1(
+                &mut context.host,
+                &context.capabilities,
+                &context.revocation,
+                &mut context.resources,
+                operation,
+                capability,
+                resource,
+                &request,
+            )
+            .expect("a root row is a typed host reply");
+            eprintln!("native {request:?}: {:?}", reply.outcome);
+            reply
+        });
+        unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        std::fs::remove_dir_all(directory).unwrap();
+        assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");
     }
 
     /// Promise class: durable invariant (POSIX path resolution: a trailing

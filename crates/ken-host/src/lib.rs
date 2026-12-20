@@ -384,6 +384,27 @@ mod linux {
         .map_err(io::Error::from)
     }
 
+    /// `openat(handle, ".", O_RDONLY | O_DIRECTORY)`: the handle's own
+    /// directory, freshly opened. `.` is the handle's self entry, so no path
+    /// component is resolved and no symlink can be followed.
+    fn reopen_directory_fd(handle: &Handle) -> io::Result<OwnedFd> {
+        fs::openat(
+            &*handle.0,
+            ".",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)
+    }
+
+    pub(super) fn reopen_directory(handle: &Handle) -> io::Result<Handle> {
+        reopen_directory_fd(handle).map(|fd| Handle(Arc::new(fd)))
+    }
+
+    pub(super) fn reopen_directory_resource(handle: &Handle) -> io::Result<ResourceHandle> {
+        reopen_directory_fd(handle).map(ResourceHandle)
+    }
+
     pub(super) fn readlink_at(parent: &Handle, leaf: &PathComponent) -> io::Result<Vec<u8>> {
         fs::readlinkat(&*parent.0, leaf.as_bytes(), Vec::new())
             .map(|path| path.into_bytes())
@@ -1002,6 +1023,40 @@ pub fn open_resource_at_v1(
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (parent, leaf, request);
+        unsupported()
+    }
+}
+
+/// Reopen a held directory handle read-only with `O_DIRECTORY`, as a scoped
+/// target that names its grant's root does. No path component is resolved.
+pub fn reopen_directory_v1(handle: &RootedHandle) -> HostResult<RootedHandle> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::reopen_directory(&handle.inner)
+            .map(|inner| RootedHandle { inner })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = handle;
+        unsupported()
+    }
+}
+
+/// Reopen a held directory handle as a fresh directory resource, read-only
+/// with `O_DIRECTORY`. The resource owns its own descriptor and offset.
+pub fn reopen_directory_resource_v1(handle: &RootedHandle) -> HostResult<ResourceHandleV1> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::reopen_directory_resource(&handle.inner)
+            .map(|inner| ResourceHandleV1 { inner })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = handle;
         unsupported()
     }
 }
