@@ -573,11 +573,11 @@ pub theorem unexpand_bounded
     xs
     (classify_move
       (is_newline expand_sp)
-      Refl
+      Proved
       (is_tab expand_sp)
-      Refl
+      Proved
       (is_backspace expand_sp)
-      Refl)
+      Proved)
 ```
 
 **A single blank.** From a state with nothing held after a nonblank, an
@@ -1410,8 +1410,8 @@ theorem second_converts
                 True ↦
                   λhs.
                     match stop {
-                      True ↦ Refl;
-                      False ↦ Refl
+                      True ↦ Proved;
+                      False ↦ Proved
                     };
                 False ↦ λhs. absurd hs
               };
@@ -1425,7 +1425,7 @@ theorem second_converts
               True ↦
                 λhe.
                   match single {
-                    True ↦ λhs. Refl;
+                    True ↦ λhs. Proved;
                     False ↦ λhs. absurd hs
                   };
               False ↦ λhe. absurd he
@@ -2084,7 +2084,7 @@ theorem tab_not_newline
     : IsTrue (bool_not (is_newline b)) =
   J
     (λx _. IsTrue (bool_not (eq_int x (10 : Int))))
-    (int_apart (9 : Int) (10 : Int) (λe. absurd e) (eq_int (9 : Int) (10 : Int)) Refl)
+    (int_apart (9 : Int) (10 : Int) (λe. absurd e) (eq_int (9 : Int) (10 : Int)) Proved)
     (sym Int (uint8_to_int b) (9 : Int) (int_eq_sound (uint8_to_int b) (9 : Int) tab))
 
 theorem tab_not_backspace
@@ -2092,7 +2092,7 @@ theorem tab_not_backspace
     : IsTrue (bool_not (is_backspace b)) =
   J
     (λx _. IsTrue (bool_not (eq_int x (8 : Int))))
-    (int_apart (9 : Int) (8 : Int) (λe. absurd e) (eq_int (9 : Int) (8 : Int)) Refl)
+    (int_apart (9 : Int) (8 : Int) (λe. absurd e) (eq_int (9 : Int) (8 : Int)) Proved)
     (sym Int (uint8_to_int b) (9 : Int) (int_eq_sound (uint8_to_int b) (9 : Int) tab))
 
 theorem sp_step
@@ -4360,7 +4360,7 @@ theorem newline_not_tab
     : IsTrue (bool_not (is_tab b)) =
   J
     (λx _. IsTrue (bool_not (eq_int x (9 : Int))))
-    (int_apart (10 : Int) (9 : Int) (λe. absurd e) (eq_int (10 : Int) (9 : Int)) Refl)
+    (int_apart (10 : Int) (9 : Int) (λe. absurd e) (eq_int (10 : Int) (9 : Int)) Proved)
     (sym Int (uint8_to_int b) (10 : Int) (int_eq_sound (uint8_to_int b) (10 : Int) newline))
 
 theorem newline_not_backspace
@@ -4368,7 +4368,7 @@ theorem newline_not_backspace
     : IsTrue (bool_not (is_backspace b)) =
   J
     (λx _. IsTrue (bool_not (eq_int x (8 : Int))))
-    (int_apart (10 : Int) (8 : Int) (λe. absurd e) (eq_int (10 : Int) (8 : Int)) Refl)
+    (int_apart (10 : Int) (8 : Int) (λe. absurd e) (eq_int (10 : Int) (8 : Int)) Proved)
     (sym Int (uint8_to_int b) (10 : Int) (int_eq_sound (uint8_to_int b) (10 : Int) newline))
 
 theorem one_le_spacing
