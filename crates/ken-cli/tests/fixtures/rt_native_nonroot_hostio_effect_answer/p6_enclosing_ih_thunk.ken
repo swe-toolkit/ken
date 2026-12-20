@@ -1,0 +1,47 @@
+program capabilities FS AFull
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+data Bag (a : Type) : Type where {
+  Empty : Bag a;
+  One : a -> Bag a;
+  Join : Bag a -> Bag a -> Bag a
+}
+
+data LiftRose = LiftLeaf | LiftNode (Bag LiftRose)
+
+fn roseOf (xs : List Bytes) : LiftRose = match xs {
+  Nil |-> LiftNode (One LiftRose LiftLeaf);
+  Cons _x _xs |-> LiftLeaf
+}
+
+proc walkr (r : LiftRose) (argv0 : Bytes) : HostIO AFull ExitCode visits [Console] =
+  match r {
+    LiftLeaf |-> walk (Suc Zero) argv0;
+    LiftNode b |-> match b {
+      Empty |-> host_pure AFull ExitCode (ExitCode.Failure 41);
+      One x |-> rep (Suc Zero) (recursive result for x);
+      Join xs _ys |-> recursive result for xs
+    }
+  }
+proc walk (fuel : Nat) (argv0 : Bytes) : HostIO AFull ExitCode visits [Console] =
+  match fuel {
+    Zero |-> host_bind AFull (Result IOError Unit) ExitCode
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "w")))
+        (\r. match r { Err _e |-> host_pure AFull ExitCode (ExitCode.Failure 40); Ok _u |-> host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (sub_int (bytes_length argv0) (sub_int (bytes_length argv0) (3 : Int))))) });
+    Suc smaller |-> walk smaller argv0
+  }
+proc rep (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match n {
+    Zero |-> act;
+    Suc m |-> host_bind AFull (Result IOError Unit) ExitCode
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "r")))
+        (\_r. rep m act)
+  }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd |-> match arguments {
+      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Cons argv0 rest |-> walkr (roseOf rest) argv0
+    }
+  }

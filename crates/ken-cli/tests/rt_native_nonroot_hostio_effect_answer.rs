@@ -34,9 +34,10 @@
 //!   it. `h1`–`h3` force it once after zero or one `r`, `t2` forces it twice
 //!   through a pass-through self call, `h6` forces a pure tree once. `j1` and
 //!   `l1` never force it, so it never runs: native code passes an inert
-//!   placeholder at those dead positions. `r5a` hoists a pure match argument
-//!   of the deferred call to where the closure is built; `r5b` keeps the same
-//!   match under a lambda and is refused.
+//!   placeholder at those dead positions. A thunk body is lowered as its own
+//!   lifted declaration, called from a closure that captures the builder's
+//!   frame: `r5a` holds a computational match in a pure argument of the
+//!   deferred call, and `r5b` the same match under a lambda.
 //! - **Partial application**: `recursive_hof_accepts_partial_recursive_argument`
 //!   exercises a pure recursive closure passed to a recursive higher-order helper.
 //! - **Refusal rows**: `o1` pins N0001 for the residual where the recursive
@@ -45,6 +46,8 @@
 //!   eta spelling does not change the call in `main`. `e0_three` is the
 //!   two-parameter emission-arity control. `x1` stores the deferred formal
 //!   in a constructor field and pins E0079 `[host_thunk_formal_escape]`.
+//!   `p6` defers an enclosing frame's structural result and pins E0079
+//!   `[host_thunk_body_enclosing_ih]`.
 //!
 //! MEASURED: exact exit status and stdout for each interpreter run and each
 //! successful native run; refusal rows also check build exit status, code,
@@ -73,10 +76,12 @@
 //! deferred HostIO formal, so `h6` is a parity row.
 //! The deferred-argument rows cover zero, one and two forces, a pass-through
 //! self call, a replaced self argument and a pure or effectful argument, all
-//! through one Nat-fuel recursion. A thunk body holding a computational match
-//! with recursive hypotheses, mutual recursion through a live position and
-//! a live formal passed to another member are refused before lowering and
-//! have no row here.
+//! through one Nat-fuel recursion. A thunk body whose own nested-inductive
+//! match uses a computational IH is lifted with its frames (an erasure unit
+//! test), but its native emission stops at the backend's lifted-host seating,
+//! so it has no row here. Mutual recursion through a live position and a live formal
+//! passed to another member are refused before lowering and have no row
+//! here.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -288,9 +293,13 @@ parity_rows! {
     /// two `r`, then the walk twice.
     t2_rep2_twice_walk_zero => (3, "rrww");
     /// Promise class: durable invariant. The deferred argument is a recursive
-    /// call whose pure `Box` argument is a computational match; it is
-    /// evaluated where the thunk is built, and the box reaches 2.
+    /// call whose pure `Box` argument is a computational match; the thunk
+    /// body, match included, runs as its own lifted declaration, and the box
+    /// reaches 2.
     r5a_hoist_record_projection => (12, "rr");
+    /// Promise class: durable invariant. The same match under a lambda inside
+    /// the deferred argument runs inside the lifted declaration too.
+    r5b_match_under_lambda => (12, "rr");
 }
 
 macro_rules! hostio_refusal_rows {
@@ -307,10 +316,11 @@ hostio_refusal_rows! {
     /// Promise class: durable invariant. A HostIO thunk formal stored in a
     /// constructor field escapes the force convention and is refused.
     x1_rept_box_field_escape => ("host_thunk_formal_escape", 3, "rw");
-    /// Promise class: durable invariant. The same match under a lambda inside
-    /// the deferred argument would run in the thunk's later activation, so it
-    /// is not hoisted and is refused.
-    r5b_match_under_lambda => ("host_thunk_body_oriented_match", 12, "rr");
+    /// Promise class: durable invariant. The deferred argument is the
+    /// structural result of an enclosing nested-inductive match; a lifted
+    /// thunk body cannot reach the builder's frame, so it is refused at
+    /// erasure, never lifted. Base 8c894a83 also refuses this program.
+    p6_enclosing_ih_thunk => ("host_thunk_body_enclosing_ih", 3, "rw");
 }
 
 /// Promise class: durable invariant. The recursive helper keeps the partial

@@ -149,6 +149,13 @@ fn erase_checked_package_with_host_root(
                 refuse_performed_call_scrutinees(owner, body, &performing, &ret)?;
             }
         }
+        if let Some(plans) = native_plans.as_deref_mut() {
+            for (lifted, declaration) in plans.lifted_thunks.iter_mut() {
+                if let RuntimeDeclarationKind::Transparent { body } = &mut declaration.kind {
+                    refuse_performed_call_scrutinees(lifted, body, &performing, &ret)?;
+                }
+            }
+        }
         targets = executable.into_iter().collect();
     } else if let Some(root) = planned_root {
         let plans = native_plans.as_deref_mut().ok_or_else(|| {
@@ -193,7 +200,7 @@ fn erase_checked_package_with_host_root(
     reject_reachable_unsupported(package, &targets)?;
 
     let semantic = &package.artifact.semantic;
-    let metadata = RuntimeMetadata {
+    let mut metadata = RuntimeMetadata {
         obligations: symbol_bytes_map(&semantic.obligations),
         obligation_metadata: obligation_metadata_map(&semantic.obligation_metadata),
         assumptions: symbol_bytes_map(&semantic.assumptions),
@@ -227,6 +234,16 @@ fn erase_checked_package_with_host_root(
             declarations.push(lower_symbol_with_plans(package, &targets, target, plans)?);
         } else {
             declarations.push(lower_symbol(package, &targets, target)?);
+        }
+    }
+    if let Some(plans) = native_plans.as_deref_mut() {
+        for (lifted, declaration) in std::mem::take(&mut plans.lifted_thunks) {
+            admit_lifted_thunk_declaration(
+                &mut declarations,
+                &mut metadata.lowerability,
+                &lifted,
+                declaration,
+            )?;
         }
     }
 
@@ -590,10 +607,11 @@ fn owner_thunk_formal(
 
 /// Lower the argument at a thunk-convention position of `callee`: a bare
 /// pass-through of the caller's own convention formal, or a fresh zero-param
-/// closure whose body is the argument lowered as a host computation at its
-/// definition site. `None` when the position is not a convention position or
-/// no HostIO root is being lowered. The body does not run at the call, so it
-/// is never certified as an eager call and never memoized.
+/// closure that captures the caller's frame and calls the lifted declaration
+/// holding the argument, lowered as a host computation in its own segment
+/// (R6). `None` when the position is not a convention position or no HostIO
+/// root is being lowered. The body does not run at the call, so it is never
+/// certified as an eager call and never memoized.
 #[allow(clippy::too_many_arguments)]
 fn lower_thunk_argument(
     callee: &StableSymbol,
@@ -607,7 +625,6 @@ fn lower_thunk_argument(
     branch_remap: Option<&BranchBinderRemap>,
     path: &[u64],
     native_plans: &mut NativeLoweringPlanCollector,
-    parent_oriented_frame: Option<u64>,
 ) -> Result<Option<RuntimeExpr>, ErasureError> {
     let Some(HostThunkConvention { spine, live }) = native_plans.host_thunk_spine.clone() else {
         return Ok(None);
@@ -635,53 +652,29 @@ fn lower_thunk_argument(
         return lower_body_term_inner(argument, declarations, semantic, stack, root, context_depth, branch_remap)
             .map(Some);
     }
-    // A pure argument of the body's head call that holds a computational
-    // match is evaluated here, in the caller's activation, and read by the
-    // body from its capture slot: the thunk body itself opens no frame.
-    let hoisted = hoistable_thunk_arguments(argument, declarations, semantic, &spine.host_io)?
-        .unwrap_or_default();
-    if let Some(match_path) = first_oriented_match_excluding(argument, &hoisted) {
+    // A fresh thunk body runs as its own activation, so it is lowered as its
+    // own declaration: its plan frames open a DistinguishedRoot segment under
+    // the lifted symbol instead of filing under the caller's declaration.
+    let references = enclosing_computational_ih_references(argument, branch_remap);
+    if let Some((relative, slot_template_id)) = references.first() {
         return Err(expression_lowering_error(
             root,
-            "host_thunk_body_oriented_match",
+            "host_thunk_body_enclosing_ih",
             format!(
-                "the fresh thunk at checked path {path:?} for {callee} formal parameter {} holds a \
-                 computational (Type-motive) match at relative path {match_path:?}; a thunk body \
-                 runs as a separate activation and cannot own an oriented frame",
-                position + 1
+                "the fresh thunk at checked path {path:?} for {callee} formal parameter {} reads \
+                 the computational IH slot template {slot_template_id} of an enclosing frame at \
+                 relative path {relative:?} ({} such reference(s)); a lifted thunk body cannot \
+                 reach a frame of the declaration that builds it",
+                position + 1,
+                references.len()
             ),
         ));
     }
+    let lifted = lifted_thunk_symbol(&owner, path);
     let runtime_depth = branch_remap
         .map(|remap| remap.runtime_depth(context_depth))
         .unwrap_or(context_depth);
-    let mut captures = (0..runtime_depth)
-        .map(|index| RuntimeExpr::Var(index as u32))
-        .collect::<Vec<_>>();
-    for (index, term) in &hoisted {
-        let mut child_path = path.to_vec();
-        child_path.extend([9, *index as u64]);
-        captures.push(lower_body_term_with_plans(
-            term,
-            declarations,
-            semantic,
-            stack,
-            root,
-            context_depth,
-            branch_remap,
-            &child_path,
-            native_plans,
-            parent_oriented_frame,
-        )?);
-    }
-    let substitution = hoisted
-        .iter()
-        .enumerate()
-        .map(|(slot, (_, term))| {
-            (*term as *const CheckedCoreBodyTerm as usize, (runtime_depth + slot) as u32)
-        })
-        .collect::<Vec<_>>();
-    let enclosing = std::mem::replace(&mut native_plans.host_thunk_hoisted, substitution);
+    let enclosing = native_plans.lift_declaration.replace(lifted.clone());
     let lowered = lower_checked_host_computation(
         argument,
         declarations,
@@ -693,9 +686,10 @@ fn lower_thunk_argument(
         branch_remap,
         path,
         Some(&mut *native_plans),
-        parent_oriented_frame,
+        // The lifted body opens its own segment.
+        None,
     );
-    native_plans.host_thunk_hoisted = enclosing;
+    native_plans.lift_declaration = enclosing;
     let body = match lowered {
         Ok(body) => body,
         Err(ErasureError::ExpressionLowering { lane, reason, .. })
@@ -713,94 +707,250 @@ fn lower_thunk_argument(
         }
         Err(error) => return Err(error),
     };
+    // The body reads the caller's frame only through the lift's parameters,
+    // its Var(i) being the caller's Var(i). A deeper read would see the caller's
+    // frame on the evaluator and run out of range on Cranelift.
+    if let Some(index) = runtime_free_var_at_or_above(&body, runtime_depth as u32, 0) {
+        return Err(expression_lowering_error(
+            root,
+            "host_thunk_lift_free_variable",
+            format!(
+                "the lifted thunk {lifted} at checked path {path:?} reads free variable {index}, \
+                 at or above its {runtime_depth} lifted parameters"
+            ),
+        ));
+    }
+    // A declaration unit binds its parameters in reverse (the last argument
+    // is Var(0), as for every erased declaration call), so the frame is
+    // passed outermost-first: the lift's Var(i) is then the caller's Var(i).
+    // The closure's captures are not reversed, so its Var(i) is capture i.
+    let captures = (0..runtime_depth)
+        .map(|index| RuntimeExpr::Var(index as u32))
+        .collect::<Vec<_>>();
+    let arguments = captures.iter().rev().cloned().collect::<Vec<_>>();
+    native_plans.lifted_thunks.push((
+        lifted.clone(),
+        RuntimeDeclaration {
+            symbol: lifted.to_string(),
+            kind: RuntimeDeclarationKind::Transparent {
+                body: RuntimeExpr::Closure {
+                    captures: Vec::new(),
+                    params: (0..runtime_depth).map(|index| format!("cap{index}")).collect(),
+                    body: Box::new(body),
+                },
+            },
+            // Written by `admit_lifted_thunk_declaration`, the one writer of
+            // both lowerability planes.
+            metadata: RuntimeSymbolMetadata::empty(),
+        },
+    ));
     Ok(Some(RuntimeExpr::LexicalClosure {
         captures,
         params: Vec::new(),
-        body: Box::new(body),
+        body: Box::new(RuntimeExpr::Call {
+            callee: Box::new(RuntimeExpr::DeclarationRef {
+                symbol: lifted.to_string(),
+            }),
+            args: arguments,
+        }),
     }))
 }
 
-/// The arguments of a fresh thunk body's head declaration call to hoist:
-/// those at a non-HostIO formal that hold a computational match, and hold
-/// none under a lambda or let binder of their own. `None` when the body is
-/// not an application spine of a known declaration call.
-fn hoistable_thunk_arguments<'a>(
-    argument: &'a CheckedCoreBodyTerm,
-    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
-    semantic: &checked_core::CheckedCoreSemanticInputs,
-    host_io: &StableSymbol,
-) -> Result<Option<Vec<(usize, &'a CheckedCoreBodyTerm)>>, ErasureError> {
-    let mut arguments = Vec::new();
-    let mut head = argument;
-    while let CheckedCoreBodyTerm::Application { function, argument } = head {
-        arguments.push(argument.as_ref());
-        head = function;
+/// The symbol of the declaration lifted from the fresh thunk at checked
+/// `path` of `owner`: the owner's last component suffixed `#thunk<path>`.
+/// No source declaration can spell it, since `#` is not an identifier
+/// character; a collision from any other name source refuses at admission.
+fn lifted_thunk_symbol(owner: &StableSymbol, path: &[u64]) -> StableSymbol {
+    let mut components = owner.components.clone();
+    let suffix = path.iter().map(u64::to_string).collect::<Vec<_>>().join(".");
+    match components.last_mut() {
+        Some(last) => last.push_str(&format!("#thunk{suffix}")),
+        None => components.push(format!("#thunk{suffix}")),
     }
-    arguments.reverse();
-    let symbol = match head {
-        CheckedCoreBodyTerm::RecursiveDeclarationCall(view) => &view.symbol,
-        CheckedCoreBodyTerm::DirectDeclarationCall { symbol, .. } => symbol,
-        CheckedCoreBodyTerm::ImportedDeclarationCall(view) => &view.symbol,
-        _ => return Ok(None),
-    };
-    let Some(declaration) = declarations.get(symbol) else {
-        return Ok(None);
-    };
-    let host_formals = thunk_host_formals(semantic, symbol, declaration, host_io)?;
-    Ok(Some(
-        arguments
-            .into_iter()
-            .enumerate()
-            .filter(|(index, argument)| {
-                !host_formals.contains(index)
-                    && first_oriented_match(argument).is_some()
-                    && !oriented_match_under_binder(argument)
-            })
-            .collect(),
-    ))
+    StableSymbol::new(owner.namespace, components)
 }
 
-/// Whether `term` holds a computational match under a lambda or a let body
-/// of its own. A match's branch methods bind constructor fields and
-/// hypotheses, not a deferred computation, so their leading binders do not
-/// count.
-fn oriented_match_under_binder(term: &CheckedCoreBodyTerm) -> bool {
-    use CheckedCoreBodyTerm as T;
-    match term {
-        T::Lambda { body, .. } => first_oriented_match(body).is_some(),
-        T::Let { value, body, .. } => {
-            oriented_match_under_binder(value) || first_oriented_match(body).is_some()
-        }
-        T::Match(view) => {
-            oriented_match_under_binder(&view.scrutinee)
-                || view.branches.iter().any(|branch| {
-                    let mut method = &branch.method;
-                    while let T::Lambda { body, .. } = method {
-                        method = body;
+/// Admit one lifted thunk body as a program declaration. One status value is
+/// written to both lowerability planes the backends read -- the declaration's
+/// own entry (native admission) and the package map (the evaluator's
+/// `DeclarationRef` preflight) -- so the two cannot disagree. A symbol already
+/// present in either refuses instead of overwriting.
+fn admit_lifted_thunk_declaration(
+    declarations: &mut Vec<RuntimeDeclaration>,
+    lowerability: &mut BTreeMap<String, RuntimeLowerabilityStatus>,
+    lifted: &StableSymbol,
+    mut declaration: RuntimeDeclaration,
+) -> Result<(), ErasureError> {
+    if declarations.iter().any(|existing| existing.symbol == declaration.symbol)
+        || lowerability.contains_key(&declaration.symbol)
+    {
+        return Err(expression_lowering_error(
+            lifted,
+            "lifted_thunk_symbol_collision",
+            format!("lifted thunk symbol {} is already a program declaration", declaration.symbol),
+        ));
+    }
+    let status = RuntimeLowerabilityStatus::Supported;
+    declaration.metadata.lowerability = Some(status.clone());
+    lowerability.insert(declaration.symbol.clone(), status);
+    declarations.push(declaration);
+    Ok(())
+}
+
+/// Every Variable of `term` that resolves, through `remap`, to a
+/// computational IH slot of an enclosing frame: its relative checked path and
+/// slot template. Binders inside `term` are skipped by depth. The resolution
+/// is `BranchBinderRemap::computational_ih_slot`, the classifier the lowering
+/// uses for an IH call head.
+fn enclosing_computational_ih_references(
+    term: &CheckedCoreBodyTerm,
+    remap: Option<&BranchBinderRemap>,
+) -> Vec<(Vec<u64>, u64)> {
+    fn walk(
+        term: &CheckedCoreBodyTerm,
+        remap: &BranchBinderRemap,
+        inner: usize,
+        path: &mut Vec<u64>,
+        out: &mut Vec<(Vec<u64>, u64)>,
+    ) {
+        use CheckedCoreBodyTerm as T;
+        let mut visit = |child: &CheckedCoreBodyTerm, step: [u64; 2], inner: usize, out: &mut Vec<_>| {
+            path.extend(step);
+            walk(child, remap, inner, path, out);
+            path.truncate(path.len() - 2);
+        };
+        match term {
+            T::Variable { de_bruijn_index, .. } => {
+                if let Some(slot) = de_bruijn_index
+                    .checked_sub(inner)
+                    .and_then(|index| remap.computational_ih_slot(index))
+                {
+                    out.push((path.clone(), slot));
+                }
+            }
+            T::Lambda { body, .. } => visit(body, [7, 0], inner + 1, out),
+            T::Application { function, argument } => {
+                visit(function, [9, 0], inner, out);
+                visit(argument, [9, 1], inner, out);
+            }
+            T::Let { value, body, .. } => {
+                visit(value, [17, 0], inner, out);
+                visit(body, [18, 0], inner + 1, out);
+            }
+            T::Match(view) => {
+                visit(&view.scrutinee, [0, 0], inner, out);
+                for (index, branch) in view.branches.iter().enumerate() {
+                    visit(&branch.method, [1, index as u64], inner, out);
+                }
+            }
+            T::PrimitiveApplication(view) => {
+                for (index, argument) in view.arguments.iter().enumerate() {
+                    visit(argument, [8, index as u64], inner, out);
+                }
+            }
+            T::StructuralPair { first, second } => {
+                visit(first, [12, 0], inner, out);
+                visit(second, [12, 1], inner, out);
+            }
+            T::StructuralFirstProjection(base) | T::StructuralSecondProjection(base) => {
+                visit(base, [13, 0], inner, out)
+            }
+            T::RecordSigmaProjection(view) => visit(&view.base, [13, 1], inner, out),
+            T::RecordSigmaConstruction(view) => {
+                for (index, field) in view.fields.iter().enumerate() {
+                    if let checked_core::CheckedCoreRecordSigmaFieldValue::Runtime { value, .. } = field {
+                        visit(value, [15, index as u64], inner, out);
                     }
-                    oriented_match_under_binder(method)
+                }
+            }
+            T::DictionaryConstruction(view) => {
+                for (index, field) in view.fields.iter().enumerate() {
+                    if let checked_core::CheckedCoreDictionaryFieldValue::Runtime { value, .. } = field {
+                        visit(value, [16, index as u64], inner, out);
+                    }
+                }
+            }
+            // No runtime subterm: erased or type-level bytes, symbols, levels.
+            T::IntegerLiteral { .. }
+            | T::DirectDeclarationCall { .. }
+            | T::RecursiveDeclarationCall(_)
+            | T::ImportedDeclarationCall(_)
+            | T::PrimitiveLiteral(_)
+            | T::ConstructorReference(_)
+            | T::ErasedConstructorArgument { .. }
+            | T::CarriedTypeArgument { .. }
+            | T::ErasedOmegaSubterm
+            | T::Unreachable => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(remap) = remap {
+        walk(term, remap, 0, &mut Vec::new(), &mut out);
+    }
+    out
+}
+
+/// The first free variable of `expr` (under `cutoff` local binders) whose
+/// index is at or above `limit`. Binder structure follows
+/// `shift_runtime_vars`.
+fn runtime_free_var_at_or_above(expr: &RuntimeExpr, limit: u32, cutoff: u32) -> Option<u32> {
+    let under = |child: &RuntimeExpr, binders: u32| runtime_free_var_at_or_above(child, limit, cutoff + binders);
+    match expr {
+        RuntimeExpr::Var(index) => index
+            .checked_sub(cutoff)
+            .filter(|free| *free >= limit),
+        RuntimeExpr::Value(_)
+        | RuntimeExpr::DeclarationRef { .. }
+        | RuntimeExpr::ImportedDeclarationRef { .. }
+        | RuntimeExpr::Trap(_) => None,
+        RuntimeExpr::CheckedBracketFinalizer { body, .. }
+        | RuntimeExpr::CheckedJoinSite { body, .. }
+        | RuntimeExpr::CheckedSubcontinuationFrame { body, .. }
+        | RuntimeExpr::CheckedRecursiveInvocation { body, .. }
+        | RuntimeExpr::CheckedComputationalIHSlots { body, .. }
+        | RuntimeExpr::CheckedComputationalIHInvocation { body, .. } => under(body, 0),
+        RuntimeExpr::Let { value, body } => under(value, 0).or_else(|| under(body, 1)),
+        RuntimeExpr::If {
+            scrutinee,
+            then_expr,
+            else_expr,
+        } => under(scrutinee, 0)
+            .or_else(|| under(then_expr, 0))
+            .or_else(|| under(else_expr, 0)),
+        RuntimeExpr::PrimitiveCall { args, .. } | RuntimeExpr::Construct { args, .. } => {
+            args.iter().find_map(|arg| under(arg, 0))
+        }
+        RuntimeExpr::Match { scrutinee, cases, .. } => under(scrutinee, 0)
+            .or_else(|| cases.iter().find_map(|case| under(&case.body, case.binders as u32))),
+        RuntimeExpr::ComputationalMatch { scrutinee, cases, .. } => {
+            under(scrutinee, 0).or_else(|| {
+                cases.iter().find_map(|case| {
+                    under(
+                        &case.body,
+                        (case.argument_binders + case.recursive_positions.len()) as u32,
+                    )
                 })
+            })
         }
-        T::Application { function, argument } => {
-            oriented_match_under_binder(function) || oriented_match_under_binder(argument)
+        RuntimeExpr::Record { fields } => fields.iter().find_map(|(_, value)| under(value, 0)),
+        RuntimeExpr::Project { record, .. } => under(record, 0),
+        // A seed-capture closure's body sees only its own parameters.
+        RuntimeExpr::Closure { params, body, .. } => under(body, params.len() as u32),
+        RuntimeExpr::LexicalClosure {
+            captures,
+            params,
+            body,
+        } => captures
+            .iter()
+            .find_map(|capture| under(capture, 0))
+            .or_else(|| under(body, (params.len() + captures.len()) as u32)),
+        RuntimeExpr::Call { callee, args } => {
+            under(callee, 0).or_else(|| args.iter().find_map(|arg| under(arg, 0)))
         }
-        T::PrimitiveApplication(view) => view.arguments.iter().any(oriented_match_under_binder),
-        T::StructuralPair { first, second } => {
-            oriented_match_under_binder(first) || oriented_match_under_binder(second)
-        }
-        T::StructuralFirstProjection(base) | T::StructuralSecondProjection(base) => {
-            oriented_match_under_binder(base)
-        }
-        T::RecordSigmaProjection(view) => oriented_match_under_binder(&view.base),
-        T::RecordSigmaConstruction(view) => view.fields.iter().any(|field| {
-            matches!(field, checked_core::CheckedCoreRecordSigmaFieldValue::Runtime { value, .. }
-                if oriented_match_under_binder(value))
-        }),
-        T::DictionaryConstruction(view) => view.fields.iter().any(|field| {
-            matches!(field, checked_core::CheckedCoreDictionaryFieldValue::Runtime { value, .. }
-                if oriented_match_under_binder(value))
-        }),
-        _ => false,
+        RuntimeExpr::Effect { capability, args, .. } => capability
+            .as_ref()
+            .and_then(|capability| under(&capability.value, 0))
+            .or_else(|| args.iter().find_map(|arg| under(arg, 0))),
     }
 }
 
@@ -833,90 +983,6 @@ struct ThunkSelfArgument {
 struct ThunkFormalUses {
     occurrences: Vec<ThunkOccurrence>,
     self_arguments: Vec<ThunkSelfArgument>,
-}
-
-/// The preorder path of the first match in `term` whose view carries
-/// computational recursive hypotheses, if any.
-fn first_oriented_match(term: &CheckedCoreBodyTerm) -> Option<Vec<u64>> {
-    first_oriented_match_excluding(term, &[])
-}
-
-/// As [`first_oriented_match`], treating each `excluded` node (by identity)
-/// as a leaf: a hoisted argument is evaluated outside the thunk body.
-fn first_oriented_match_excluding(
-    term: &CheckedCoreBodyTerm,
-    excluded: &[(usize, &CheckedCoreBodyTerm)],
-) -> Option<Vec<u64>> {
-    fn walk(
-        term: &CheckedCoreBodyTerm,
-        excluded: &[(usize, &CheckedCoreBodyTerm)],
-        path: &mut Vec<u64>,
-    ) -> bool {
-        use CheckedCoreBodyTerm as T;
-        if excluded.iter().any(|(_, node)| std::ptr::eq(*node, term)) {
-            return false;
-        }
-        let visit = |child: &CheckedCoreBodyTerm, step: [u64; 2], path: &mut Vec<u64>| {
-            path.extend(step);
-            if walk(child, excluded, path) {
-                return true;
-            }
-            path.truncate(path.len() - 2);
-            false
-        };
-        match term {
-            T::Match(view) => {
-                if view.computational_recursive_hypotheses {
-                    return true;
-                }
-                if visit(&view.scrutinee, [0, 0], path) {
-                    return true;
-                }
-                view.branches
-                    .iter()
-                    .enumerate()
-                    .any(|(index, branch)| visit(&branch.method, [1, index as u64], path))
-            }
-            T::Lambda { body, .. } => visit(body, [7, 0], path),
-            T::Application { function, argument } => {
-                visit(function, [9, 0], path) || visit(argument, [9, 1], path)
-            }
-            T::Let { value, body, .. } => visit(value, [17, 0], path) || visit(body, [18, 0], path),
-            T::PrimitiveApplication(view) => view
-                .arguments
-                .iter()
-                .enumerate()
-                .any(|(index, argument)| visit(argument, [8, index as u64], path)),
-            T::StructuralPair { first, second } => {
-                visit(first, [12, 0], path) || visit(second, [12, 1], path)
-            }
-            T::StructuralFirstProjection(base) | T::StructuralSecondProjection(base) => {
-                visit(base, [13, 0], path)
-            }
-            T::RecordSigmaProjection(view) => visit(&view.base, [13, 1], path),
-            T::RecordSigmaConstruction(view) => view.fields.iter().enumerate().any(|(index, field)| {
-                matches!(field, checked_core::CheckedCoreRecordSigmaFieldValue::Runtime { value, .. }
-                    if visit(value, [15, index as u64], path))
-            }),
-            T::DictionaryConstruction(view) => view.fields.iter().enumerate().any(|(index, field)| {
-                matches!(field, checked_core::CheckedCoreDictionaryFieldValue::Runtime { value, .. }
-                    if visit(value, [16, index as u64], path))
-            }),
-            T::Variable { .. }
-            | T::IntegerLiteral { .. }
-            | T::DirectDeclarationCall { .. }
-            | T::RecursiveDeclarationCall(_)
-            | T::ImportedDeclarationCall(_)
-            | T::PrimitiveLiteral(_)
-            | T::ConstructorReference(_)
-            | T::ErasedConstructorArgument { .. }
-            | T::CarriedTypeArgument { .. }
-            | T::ErasedOmegaSubterm
-            | T::Unreachable => false,
-        }
-    }
-    let mut path = Vec::new();
-    walk(term, excluded, &mut path).then_some(path)
 }
 
 /// R3: walk an admitted recursive member's checked body once. Every
@@ -1477,7 +1543,7 @@ fn lower_emitted_member_call(
         child_path.extend([11, index as u64]);
         if let Some(thunk) = lower_thunk_argument(
             symbol, index, argument, declarations, semantic, stack, root, context_depth,
-            branch_remap, &child_path, native_plans, parent_oriented_frame,
+            branch_remap, &child_path, native_plans,
         )? {
             refuse_performing_argument(
                 root, &thunk, &child_path, native_plans.performed_members.as_ref(),
@@ -2256,8 +2322,25 @@ fn lower_host_closure(
             })
             .collect::<Vec<_>>()
     };
+    // A lifted thunk body is a declaration of its own, so the calls its
+    // thunk makes are reached through it rather than through its builder.
+    let lifted_refs = |plans: Option<&NativeLoweringPlanCollector>, from: usize| {
+        plans
+            .map(|plans| {
+                plans.lifted_thunks[from..]
+                    .iter()
+                    .flat_map(|(_, lifted)| admitted_refs(&lifted.kind))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let lifted_count = |plans: Option<&NativeLoweringPlanCollector>| {
+        plans.map_or(0, |plans| plans.lifted_thunks.len())
+    };
     let mut executable = BTreeSet::from([root.clone()]);
     let mut queue = admitted_refs(&root_kind);
+    queue.extend(lifted_refs(native_plans.as_deref(), 0));
+    let mut lifted_seen = lifted_count(native_plans.as_deref());
     let mut lowered = BTreeMap::from([(root.clone(), root_kind)]);
     let mut performing = BTreeSet::new();
     while let Some(symbol) = queue.pop() {
@@ -2300,6 +2383,8 @@ fn lower_host_closure(
             Err(error) => return Err(error),
         };
         queue.extend(admitted_refs(&declaration.kind));
+        queue.extend(lifted_refs(native_plans.as_deref(), lifted_seen));
+        lifted_seen = lifted_count(native_plans.as_deref());
         lowered.insert(symbol, declaration.kind);
     }
     Ok((lowered, executable, performing))
@@ -2673,9 +2758,14 @@ struct NativeLoweringPlanCollector {
     /// The host spine while a HostIO root is lowered. Arity-0 HostIO formals
     /// of admitted recursive members take the thunk convention only then.
     host_thunk_spine: Option<HostThunkConvention>,
-    /// While a fresh thunk body is lowered: each hoisted pure argument, by
-    /// checked node address, and the closure capture slot holding its value.
-    host_thunk_hoisted: Vec<(usize, u32)>,
+    /// While a fresh thunk body is lowered: the lifted declaration that
+    /// physically holds it. Plan rows emitted for that body name it, while
+    /// every checked lookup stays keyed on the member whose checked body the
+    /// thunk is.
+    lift_declaration: Option<StableSymbol>,
+    /// Lifted thunk bodies in lowering order, admitted to the program's
+    /// declarations after assembly by `admit_lifted_thunk_declaration`.
+    lifted_thunks: Vec<(StableSymbol, RuntimeDeclaration)>,
     joins: Option<NativeJoinPlanCollector>,
     oriented: OrientedSubcontinuationPlanCollector,
     bracket_constructor: Option<StableSymbol>,
@@ -2846,13 +2936,11 @@ fn with_host_vis_injection_mutation<R>(
 }
 
 impl NativeLoweringPlanCollector {
-    /// The capture slot of a hoisted thunk argument, by node identity.
-    fn hoisted_thunk_var(&self, term: &CheckedCoreBodyTerm) -> Option<u32> {
-        let address = term as *const CheckedCoreBodyTerm as usize;
-        self.host_thunk_hoisted
-            .iter()
-            .find(|(hoisted, _)| *hoisted == address)
-            .map(|(_, var)| *var)
+    /// The physical declaration that holds code lowered for `owner` now: the
+    /// lifted thunk declaration while a fresh thunk body is lowered, else
+    /// `owner` itself.
+    fn plan_declaration(&self, owner: &StableSymbol) -> StableSymbol {
+        self.lift_declaration.clone().unwrap_or_else(|| owner.clone())
     }
 }
 
@@ -2890,7 +2978,8 @@ impl NativeLoweringPlanCollector {
             host_scrutinee_spine: None,
             host_answer_family: None,
             host_thunk_spine: None,
-            host_thunk_hoisted: Vec::new(),
+            lift_declaration: None,
+            lifted_thunks: Vec::new(),
             joins: answer_symbols.map(NativeJoinPlanCollector::new),
             oriented: OrientedSubcontinuationPlanCollector::default(),
             bracket_constructor: None,
@@ -3234,8 +3323,12 @@ impl NativeLoweringPlanCollector {
         // The marker lives inside the synthetic lambdas, not at the partial
         // application occurrence itself. Use ordinary lambda body paths.
         path.resize(path.len() + seed.eta_erased_parameters.len(), 14);
+        // The template names the declaration that physically holds the
+        // marker; the checked lookup above stays keyed on the member.
+        let mut pending = seed.clone();
+        pending.owner = self.plan_declaration(owner);
         self.pending_recursive_calls
-            .push((seed.clone(), path.clone(), parent_frame));
+            .push((pending, path.clone(), parent_frame));
         Ok(RecursiveInvocationOccurrence {
             call_template_id: seed.call_template_id,
             path,
@@ -3367,8 +3460,17 @@ impl NativeLoweringPlanCollector {
                 }
                 let mut path = occurrence_path.to_vec();
                 path.extend([21, branch_ordinal as u64, method_binder_ordinal as u64]);
+                let mut pending = seed.clone();
+                pending.owner = self.plan_declaration(owner);
+                // A lifted-host target names the frame's physical declaration
+                // too, so its host frame is found among the lift's frames.
+                if let ken_runtime::CheckedComputationalIHSlotTarget::LiftedHost { owner: host, .. } =
+                    &mut pending.target
+                {
+                    *host = pending.owner.to_string();
+                }
                 self.pending_computational_ih_slots
-                    .push((seed.clone(), path.clone(), frame_id));
+                    .push((pending, path.clone(), frame_id));
                 branch_slots.push((seed.slot_template_id, path));
             }
             result.push(branch_slots);
@@ -3441,8 +3543,10 @@ impl NativeLoweringPlanCollector {
                 "complete emitted computational IH application arity does not fit runtime IR",
             ));
         }
+        let mut pending = seed.clone();
+        pending.owner = self.plan_declaration(owner);
         self.pending_computational_ih_calls.push((
-            seed.clone(),
+            pending,
             occurrence_path.to_vec(),
             parent_frame,
             route,
@@ -4936,9 +5040,6 @@ fn lower_host_member_argument(
     native_plans: Option<&mut NativeLoweringPlanCollector>,
     parent_oriented_frame: Option<u64>,
 ) -> Result<(RuntimeExpr, bool), ErasureError> {
-    if let Some(var) = native_plans.as_deref().and_then(|plans| plans.hoisted_thunk_var(term)) {
-        return Ok((RuntimeExpr::Var(var), false));
-    }
     if let Some(native_plans) = native_plans {
         if let Some(arity) = required_arity.filter(|arity| *arity > 1) {
             let mut candidate = term;
@@ -5086,9 +5187,6 @@ fn lower_body_term_with_plans(
     native_plans: &mut NativeLoweringPlanCollector,
     parent_oriented_frame: Option<u64>,
 ) -> Result<RuntimeExpr, ErasureError> {
-    if let Some(var) = native_plans.hoisted_thunk_var(term) {
-        return Ok(RuntimeExpr::Var(var));
-    }
     let owner = stack
         .last()
         .expect("expression lowering stack always has an owner")
@@ -5181,7 +5279,7 @@ fn lower_body_term_with_plans(
             child_path.extend([10, index as u64]);
             if let Some(thunk) = lower_thunk_argument(
                 &view.symbol, index, argument, declarations, semantic, stack, root, context_depth,
-                branch_remap, &child_path, native_plans, parent_oriented_frame,
+                branch_remap, &child_path, native_plans,
             )? {
                 args.push(thunk);
                 continue;
@@ -5252,7 +5350,7 @@ fn lower_body_term_with_plans(
                     child_path.extend([11, index as u64]);
                     if let Some(thunk) = lower_thunk_argument(
                         symbol, index, argument, declarations, semantic, stack, root, context_depth,
-                        branch_remap, &child_path, native_plans, parent_oriented_frame,
+                        branch_remap, &child_path, native_plans,
                     )? {
                         args.push(thunk);
                         continue;
@@ -5649,9 +5747,10 @@ fn lower_body_term_with_plans(
                 });
             }
             let pending = if computational {
+                let plan_owner = native_plans.plan_declaration(&owner);
                 native_plans
                     .oriented
-                    .begin_match(&owner, path, parent_oriented_frame, view)?
+                    .begin_match(&plan_owner, path, parent_oriented_frame, view)?
             } else {
                 None
             };
@@ -5779,7 +5878,8 @@ fn lower_body_term_with_plans(
                         body: Box::new(body),
                     }
                 };
-                cases.push((constructor, runtime_lifted_host_positions(view, branch_index, &owner), body));
+                let plan_owner = native_plans.plan_declaration(&owner);
+                cases.push((constructor, runtime_lifted_host_positions(view, branch_index, &plan_owner), body));
             }
             let default = RuntimeTrap {
                 code: RuntimeTrapCode::PatternMatchFailure,
@@ -6241,9 +6341,10 @@ fn lower_checked_host_computation(
             native_plans
                 .as_deref_mut()
                 .map(|plans| {
+                    let plan_owner = plans.plan_declaration(&owner);
                     plans
                         .oriented
-                        .begin_match(&owner, path, parent_oriented_frame, view)
+                        .begin_match(&plan_owner, path, parent_oriented_frame, view)
                 })
                 .transpose()?
                 .flatten()
@@ -6382,7 +6483,10 @@ fn lower_checked_host_computation(
                     body: Box::new(body),
                 }
             };
-            cases.push((constructor, runtime_lifted_host_positions(view, branch_index, &owner), body));
+            let plan_owner = native_plans
+                .as_deref()
+                .map_or_else(|| owner.clone(), |plans| plans.plan_declaration(&owner));
+            cases.push((constructor, runtime_lifted_host_positions(view, branch_index, &plan_owner), body));
         }
         let default = RuntimeTrap {
             code: RuntimeTrapCode::PatternMatchFailure,
@@ -6912,7 +7016,7 @@ fn lower_checked_host_computation(
                 if let Some(plans) = native_plans.as_deref_mut() {
                     if let Some(thunk) = lower_thunk_argument(
                         &view.symbol, argument_index, argument, declarations, semantic, stack, root,
-                        context_depth, branch_remap, &argument_path, plans, parent_oriented_frame,
+                        context_depth, branch_remap, &argument_path, plans,
                     )? {
                         refuse_performing_argument(root, &thunk, &argument_path, authority.as_ref())?;
                         return Ok(thunk);
