@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-TEXT-EXPAND-TAB-COST
 title: "§80's ExpandState makes every converted tab cost time linear in the column, Theta(k^2) per line of k tabs, and UNEXPAND inherits it on every byte. Carry the distance to the next stop in the state, state its coherence, and restate the laws against it"
-status: ready
+status: closed
 owner: spec
 size: M
 tier: T1
@@ -11,6 +11,10 @@ blocks: [CAT-DATA-TEXT-EXPAND-TAB-COST]
 github: null
 origin: "Adversary finding evt_55aax5c5y58ta on CAT-DATA-TEXT-EXPAND f827ccf1e (1000 tabs on one line: 582 s). Architect ruling evt_1qsmq4m2jk0fz, shape (a); pin correction evt_7khq03b87xy18. Steward scope call evt_3ffr47tt61fdn. Steward-framed 2026-12-20."
 ---
+
+**Folded (Steward evt_6seszfb0qbjm).** This contract ships inside the
+joint cut `CAT-DATA-TEXT-EXPAND-TAB-COST`; it has no separate candidate.
+`55cf28c9a` is withdrawn (#6273 red on constructor arity).
 
 # Carrying the tab-stop distance in §80's state
 
