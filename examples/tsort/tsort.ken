@@ -1,0 +1,1390 @@
+program capabilities FS APartial
+
+import Algorithm.Graphs.Dependency
+  (Cycle,
+    Graph,
+    MkCycle,
+    MkTopoOrder,
+    TopoOrder,
+    Walk,
+    WalkHere,
+    WalkStep,
+    all_edges_forward,
+    all_vertices,
+    before,
+    contains,
+    edge,
+    graph_from_successors,
+    graph_from_successors_sound,
+    no_duplicates,
+    ordered_vertices)
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readRange)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+import Core.Classes.LawfulClasses
+  (DecEq, DecEq_instance_Fin, bool_not, bytes_deceq_eq, bytes_ord_leq)
+
+import Core.Logic.Transport (cong)
+
+import Data.Collections.Derived
+  (concat_map,
+    filter,
+    list_elem,
+    list_elem_concat_map,
+    list_elem_filter_complete,
+    list_elem_map,
+    map,
+    sort)
+
+import Data.Collections.List (length)
+
+import Data.Finite.Finite (fin_elements, fin_elements_cover)
+
+import Data.Numeric.Nat.Arithmetic (add)
+
+import Data.Vector.Vector (Fin, FSuc, FZero)
+
+-- tsort FILE reads pairs of blank-separated tokens and prints each distinct
+-- token once, in GNU tsort's order. Tokens are numbered in order of first
+-- appearance; those numbers are the vertices, Fin n. The queue starts with
+-- the tokens that have no predecessor, in byte order, and visits a printed
+-- token's successors in reverse input order. When the queue empties early,
+-- the tool finds a loop as GNU does, reports it and removes the loop's last
+-- edge. None of that search is proved. Every loop it reports is checked as a
+-- Cycle of the input graph, and the printed order is checked as a TopoOrder
+-- of the input graph less those loops' last edges. If a check fails, the tool
+-- prints nothing and reports an internal error.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match invocation argv {
+            None ↦ complain (t "usage: tsort FILE") (ExitCode.Failure 2);
+            Some path ↦ tsort_file cap path
+          }
+      }
+  }
+
+-- Exactly one FILE. Any argument that starts with `-`, a lone `-` included,
+-- is a usage error.
+fn invocation (argv : List Bytes) : Option Bytes =
+  match argv {
+    Nil ↦ None Bytes;
+    Cons path rest ↦
+      match rest {
+        Cons _ _ ↦ None Bytes;
+        Nil ↦
+          match bytes_to_list path {
+            Nil ↦ Some Bytes path;
+            Cons first _ ↦
+              match is_byte first (45 : Int) {
+                True ↦ None Bytes;
+                False ↦ Some Bytes path
+              }
+          }
+      }
+  }
+
+proc tsort_file
+      (cap : Cap APartial) (path : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    Outcome
+    ExitCode
+    (read_file cap path)
+    (λoutcome.
+      match outcome {
+        Unreadable reason ↦ complain (bytes_concat (prefixed path) reason) (ExitCode.Failure 1);
+        Exceeded ↦
+          complain
+            (bytes_concat (prefixed path) (t "file exceeds the requested range"))
+            (ExitCode.Failure 1);
+        Whole contents ↦
+          match paired (tokens (bytes_to_list contents) (Nil UInt8) (Nil Bytes)) (Nil Edge) {
+            Odd ↦
+              complain
+                (bytes_concat (prefixed path) (t "input contains an odd number of tokens"))
+                (ExitCode.Failure 1);
+            Pairs pairs ↦ tsort_pairs path pairs
+          }
+      })
+
+-- `tsort: FILE: `, the prefix of each message about FILE.
+fn prefixed (path : Bytes) : Bytes = bytes_concat (t "tsort: ") (bytes_concat path (t ": "))
+
+-- Tokens
+-- Space, tab and LF separate tokens; every other octet, NUL included, is part
+-- of a token. `current` holds the token being read, reversed, and `found` the
+-- finished tokens, reversed.
+fn tokens (octets : List UInt8) (current : List UInt8) (found : List Bytes) : List Bytes =
+  match octets {
+    Nil ↦ backwards Bytes (flushed current found) (Nil Bytes);
+    Cons octet rest ↦
+      match is_blank octet {
+        True ↦ tokens rest (Nil UInt8) (flushed current found);
+        False ↦ tokens rest (Cons UInt8 octet current) found
+      }
+  }
+
+fn flushed (current : List UInt8) (found : List Bytes) : List Bytes =
+  match current {
+    Nil ↦ found;
+    Cons _ _ ↦ Cons Bytes (list_to_bytes (backwards UInt8 current (Nil UInt8))) found
+  }
+
+fn is_blank (octet : UInt8) : Bool =
+  match is_byte octet (32 : Int) {
+    True ↦ True;
+    False ↦
+      match is_byte octet (9 : Int) {
+        True ↦ True;
+        False ↦ is_byte octet (10 : Int)
+      }
+  }
+
+data Edge = MkEdge Bytes Bytes
+
+data Parsed = Odd | Pairs (List Edge)
+
+fn paired (words : List Bytes) (found : List Edge) : Parsed =
+  match words {
+    Nil ↦ Pairs (backwards Edge found (Nil Edge));
+    Cons first rest ↦
+      match rest {
+        Nil ↦ Odd;
+        Cons second more ↦ paired more (Cons Edge (MkEdge first second) found)
+      }
+  }
+
+-- Vertices
+-- The distinct tokens in order of first appearance. A token's position in
+-- this list is its vertex number.
+fn distinct (words : List Bytes) (seen : List Bytes) : List Bytes =
+  match words {
+    Nil ↦ backwards Bytes seen (Nil Bytes);
+    Cons word rest ↦
+      match has_name word seen {
+        True ↦ distinct rest seen;
+        False ↦ distinct rest (Cons Bytes word seen)
+      }
+  }
+
+fn has_name (word : Bytes) (names : List Bytes) : Bool =
+  match names {
+    Nil ↦ False;
+    Cons name rest ↦
+      match bytes_deceq_eq word name {
+        True ↦ True;
+        False ↦ has_name word rest
+      }
+  }
+
+fn edge_words (pairs : List Edge) (found : List Bytes) : List Bytes =
+  match pairs {
+    Nil ↦ backwards Bytes found (Nil Bytes);
+    Cons pair rest ↦
+      match pair {
+        MkEdge first second ↦ edge_words rest (Cons Bytes second (Cons Bytes first found))
+      }
+  }
+
+fn position (word : Bytes) (names : List Bytes) (at : Int) : Int =
+  match names {
+    Nil ↦ at;
+    Cons name rest ↦
+      match bytes_deceq_eq word name {
+        True ↦ at;
+        False ↦ position word rest (add_int at (1 : Int))
+      }
+  }
+
+data Arc = MkArc Int Int
+
+fn arcs (names : List Bytes) (pairs : List Edge) : List Arc =
+  match pairs {
+    Nil ↦ Nil Arc;
+    Cons pair rest ↦
+      match pair {
+        MkEdge first second ↦
+          Cons
+            Arc
+            (MkArc (position first names (0 : Int)) (position second names (0 : Int)))
+            (arcs names rest)
+      }
+  }
+
+-- 0 .. count-1, one per element of `xs`.
+fn numbered (a : Type) (xs : List a) (at : Int) : List Int =
+  match xs {
+    Nil ↦ Nil Int;
+    Cons _ rest ↦ Cons Int at (numbered a rest (add_int at (1 : Int)))
+  }
+
+-- The successors of `v` in input order. A pair `x x` adds no edge.
+fn successors_of (v : Int) (all : List Arc) : List Int =
+  match all {
+    Nil ↦ Nil Int;
+    Cons arc rest ↦
+      match arc {
+        MkArc from to ↦
+          match eq_int from v {
+            False ↦ successors_of v rest;
+            True ↦
+              match eq_int to v {
+                True ↦ successors_of v rest;
+                False ↦ Cons Int to (successors_of v rest)
+              }
+          }
+      }
+  }
+
+fn predecessor_count (v : Int) (all : List Arc) (seen : Int) : Int =
+  match all {
+    Nil ↦ seen;
+    Cons arc rest ↦
+      match arc {
+        MkArc from to ↦
+          match eq_int to v {
+            False ↦ predecessor_count v rest seen;
+            True ↦
+              match eq_int from v {
+                True ↦ predecessor_count v rest seen;
+                False ↦ predecessor_count v rest (add_int seen (1 : Int))
+              }
+          }
+      }
+  }
+
+data Named = MkNamed Bytes Int
+
+fn named_leq (left : Named) (right : Named) : Bool =
+  match left {
+    MkNamed a _ ↦
+      match right {
+        MkNamed b _ ↦ bytes_ord_leq a b
+      }
+  }
+
+fn named_vertex (entry : Named) : Int =
+  match entry {
+    MkNamed _ v ↦ v
+  }
+
+fn named (names : List Bytes) (at : Int) : List Named =
+  match names {
+    Nil ↦ Nil Named;
+    Cons name rest ↦ Cons Named (MkNamed name at) (named rest (add_int at (1 : Int)))
+  }
+
+-- The vertices in byte order of their tokens.
+fn by_name (names : List Bytes) : List Int =
+  map Named Int named_vertex (sort Named named_leq (named names (0 : Int)))
+
+-- GNU's order
+-- The queue; each vertex's remaining predecessor count, successors and
+-- whether it is printed; the printed vertices, reversed; and the loops found,
+-- reversed.
+data State =
+  MkState (List Int) (List Int) (List (List Int)) (List Bool) (List Int) (List (List Int))
+
+data Run = MkRun (List Int) (List (List Int))
+
+-- Each step prints a vertex or breaks a loop, so the vertices plus the edges,
+-- plus one, is enough fuel.
+fn gnu_order (names : List Bytes) (all : List Arc) : Option Run =
+  let
+    vertices = numbered Bytes names (0 : Int);
+    counts = map Int Int (λv. predecessor_count v all (0 : Int)) vertices;
+    sorted = by_name names
+  in
+    match run
+      (Suc (add (length Bytes names) (length Arc all)))
+      sorted
+      (MkState
+        (filter Int (λv.eq_int (at Int (0 : Int) v counts) (0 : Int)) sorted)
+        counts
+        (map Int (List Int) (λv.successors_of v all) vertices)
+        (map Int Bool (λv.False) vertices)
+        (Nil Int)
+        (Nil (List Int))) {
+      None ↦ None Run;
+      Some final ↦
+        match final {
+          MkState _ _ _ _ out loops ↦
+            Some
+              Run
+              (MkRun
+                (backwards Int out (Nil Int))
+                (backwards (List Int) loops (Nil (List Int))))
+        }
+    }
+
+fn run (fuel : Nat) (sorted : List Int) (state : State) : Option State =
+  match fuel {
+    Zero ↦ None State;
+    Suc more ↦
+      match state {
+        MkState queue counts succs done out loops ↦
+          match queue {
+            Cons head rest ↦
+              run more sorted (printed head (MkState rest counts succs done out loops));
+            Nil ↦
+              match all_true done {
+                True ↦ Some State state;
+                False ↦
+                  match broken sorted state {
+                    None ↦ None State;
+                    Some next ↦ run more sorted next
+                  }
+              }
+          }
+      }
+  }
+
+-- Print `v`, then visit its successors in reverse input order. A successor
+-- whose count reaches zero joins the end of the queue.
+fn printed (v : Int) (state : State) : State =
+  match state {
+    MkState queue counts succs done out loops ↦
+      visited
+        (backwards Int (at (List Int) (Nil Int) v succs) (Nil Int))
+        (MkState queue counts succs (put Bool v True done) (Cons Int v out) loops)
+  }
+
+fn visited (targets : List Int) (state : State) : State =
+  match targets {
+    Nil ↦ state;
+    Cons target rest ↦ visited rest (decremented target state)
+  }
+
+fn decremented (v : Int) (state : State) : State =
+  match state {
+    MkState queue counts succs done out loops ↦
+      let left =
+        sub_int (at Int (0 : Int) v counts) (1 : Int)
+      in
+        MkState
+          (match eq_int left (0 : Int) {
+            True ↦ list_snoc Int queue v;
+            False ↦ queue
+          })
+          (put Int v left counts)
+          succs
+          done
+          out
+          loops
+  }
+
+-- The loop GNU reports when the queue is empty and vertices remain. The
+-- search starts at the first unprinted vertex in byte order. From the
+-- current vertex it scans the unprinted vertices in byte order, cyclically,
+-- from just after the last vertex found, for one with the current vertex
+-- among its successors. When the found vertex is already on the chain, the
+-- loop is closed. The reported members run forward along edges; the loop's
+-- last member to its first is the edge removed.
+fn broken (sorted : List Int) (state : State) : Option State =
+  match state {
+    MkState queue counts succs done out loops ↦
+      match filter Int (λv.bool_not (at Bool True v done)) sorted {
+        Nil ↦ None State;
+        Cons start after ↦
+          match chase
+            (Suc (length Int (Cons Int start after)))
+            succs
+            (Cons Int start after)
+            after
+            (Cons Int start (Nil Int))
+            start {
+            None ↦ None State;
+            Some block ↦ Some State (cut block state)
+          }
+      }
+  }
+
+data Found = MkFound Int (List Int)
+
+-- `chain` is the walk so far, newest first; its head is the current vertex.
+fn chase
+      (fuel : Nat)
+      (succs : List (List Int))
+      (pending : List Int)
+      (after : List Int)
+      (chain : List Int)
+      (start : Int)
+    : Option (List Int) =
+  match fuel {
+    Zero ↦ None (List Int);
+    Suc more ↦
+      match chain {
+        Nil ↦ None (List Int);
+        Cons current _ ↦
+          match next_predecessor current succs after pending {
+            None ↦ None (List Int);
+            Some found ↦
+              match found {
+                MkFound v rest ↦
+                  match has_int v chain {
+                    True ↦ Some (List Int) (closed v chain start);
+                    False ↦ chase more succs pending rest (Cons Int v chain) start
+                  }
+              }
+          }
+      }
+  }
+
+fn next_predecessor
+      (current : Int) (succs : List (List Int)) (after : List Int) (pending : List Int)
+    : Option Found =
+  match scan current succs after {
+    Some found ↦ Some Found found;
+    None ↦ scan current succs pending
+  }
+
+fn scan (current : Int) (succs : List (List Int)) (candidates : List Int) : Option Found =
+  match candidates {
+    Nil ↦ None Found;
+    Cons v rest ↦
+      match has_int current (at (List Int) (Nil Int) v succs) {
+        True ↦ Some Found (MkFound v rest);
+        False ↦ scan current succs rest
+      }
+  }
+
+-- The members, forward: back at the start, the start and then the chain
+-- from newest to oldest; otherwise the chain from newest down to `v`.
+fn closed (v : Int) (chain : List Int) (start : Int) : List Int =
+  match eq_int v start {
+    True ↦ Cons Int start (without_last chain);
+    False ↦ through v chain
+  }
+
+fn without_last (xs : List Int) : List Int =
+  match xs {
+    Nil ↦ Nil Int;
+    Cons x rest ↦
+      match rest {
+        Nil ↦ Nil Int;
+        Cons _ _ ↦ Cons Int x (without_last rest)
+      }
+  }
+
+fn through (v : Int) (xs : List Int) : List Int =
+  match xs {
+    Nil ↦ Nil Int;
+    Cons x rest ↦
+      match eq_int x v {
+        True ↦ Cons Int x (Nil Int);
+        False ↦ Cons Int x (through v rest)
+      }
+  }
+
+-- Report `block` and remove one occurrence of its last-to-first edge.
+fn cut (block : List Int) (state : State) : State =
+  match state {
+    MkState queue counts succs done out loops ↦
+      let
+        first = at Int (0 : Int) (0 : Int) block;
+        last = at Int (0 : Int) (sub_int (count_int Int block (0 : Int)) (1 : Int)) block;
+        left = sub_int (at Int (0 : Int) first counts) (1 : Int)
+      in
+        MkState
+          (match eq_int left (0 : Int) {
+            True ↦ Cons Int first (Nil Int);
+            False ↦ queue
+          })
+          (put Int first left counts)
+          (put (List Int) last (drop_one first (at (List Int) (Nil Int) last succs)) succs)
+          done
+          out
+          (Cons (List Int) block loops)
+  }
+
+fn drop_one (v : Int) (xs : List Int) : List Int =
+  match xs {
+    Nil ↦ Nil Int;
+    Cons x rest ↦
+      match eq_int x v {
+        True ↦ rest;
+        False ↦ Cons Int x (drop_one v rest)
+      }
+  }
+
+-- Certificates
+-- A walk from `s` to some vertex.
+data WalkTo (n : Nat) (g : Graph (Fin n)) (s : Fin n) : Type where {
+  MkWalkTo : (t : Fin n) → Walk (Fin n) g s t → WalkTo n g s
+}
+
+-- The loop `m1 .. mk` as a Cycle: the walk m1 → .. → mk, each edge checked,
+-- closed by the checked edge mk → m1.
+fn cycle_of (n : Nat) (g : Graph (Fin n)) (block : List (Fin n)) : Option (Cycle (Fin n) g) =
+  match block {
+    Nil ↦ None (Cycle (Fin n) g);
+    Cons first rest ↦
+      match walked n g first (MkWalkTo n g first first (WalkHere (Fin n) g first)) rest {
+        None ↦ None (Cycle (Fin n) g);
+        Some walk ↦ closing n g first walk
+      }
+  }
+
+fn walked
+      (n : Nat) (g : Graph (Fin n)) (s : Fin n) (so_far : WalkTo n g s) (rest : List (Fin n))
+    : Option (WalkTo n g s) =
+  match rest {
+    Nil ↦ Some (WalkTo n g s) so_far;
+    Cons v more ↦
+      match stepped n g s so_far v {
+        None ↦ None (WalkTo n g s);
+        Some next ↦ walked n g s next more
+      }
+  }
+
+fn stepped
+      (n : Nat) (g : Graph (Fin n)) (s : Fin n) (so_far : WalkTo n g s) (v : Fin n)
+    : Option (WalkTo n g s) =
+  match so_far {
+    MkWalkTo u walk ↦ step_checked n g s u v walk (edge (Fin n) g u v) Refl
+  }
+
+fn step_checked
+      (n : Nat)
+      (g : Graph (Fin n))
+      (s : Fin n)
+      (u : Fin n)
+      (v : Fin n)
+      (walk : Walk (Fin n) g s u)
+      (b : Bool)
+    : Equal Bool (edge (Fin n) g u v) b → Option (WalkTo n g s) =
+  match b {
+    True ↦ λh. Some (WalkTo n g s) (MkWalkTo n g s v (WalkStep (Fin n) g s u v h walk));
+    False ↦ λh. None (WalkTo n g s)
+  }
+
+fn closing
+      (n : Nat) (g : Graph (Fin n)) (first : Fin n) (so_far : WalkTo n g first)
+    : Option (Cycle (Fin n) g) =
+  match so_far {
+    MkWalkTo last walk ↦ close_checked n g first last walk (edge (Fin n) g last first) Refl
+  }
+
+fn close_checked
+      (n : Nat)
+      (g : Graph (Fin n))
+      (first : Fin n)
+      (last : Fin n)
+      (walk : Walk (Fin n) g first last)
+      (b : Bool)
+    : Equal Bool (edge (Fin n) g last first) b → Option (Cycle (Fin n) g) =
+  match b {
+    True ↦ λh. Some (Cycle (Fin n) g) (MkCycle (Fin n) g last first h walk);
+    False ↦ λh. None (Cycle (Fin n) g)
+  }
+
+-- The members of a Cycle, read back from its walk: next .. s.
+fn cycle_members (n : Nat) (g : Graph (Fin n)) (cycle : Cycle (Fin n) g) : List (Fin n) =
+  match cycle {
+    MkCycle s next _ walk ↦ walk_members n g next s walk (Nil (Fin n))
+  }
+
+fn walk_members
+      (n : Nat)
+      (g : Graph (Fin n))
+      (s : Fin n)
+      (t : Fin n)
+      (walk : Walk (Fin n) g s t)
+      (later : List (Fin n))
+    : List (Fin n) =
+  match walk {
+    WalkHere ↦ Cons (Fin n) s later;
+    WalkStep u v _ rest ↦ walk_members n g s u rest (Cons (Fin n) v later)
+  }
+
+-- The checks behind a TopoOrder. Each Bool or list check is bound and
+-- matched as a value, never as the call.
+fn absent (n : Nat) (d : DecEq (Fin n)) (xs : List (Fin n)) (x : Fin n) : Bool =
+  bool_not (contains (Fin n) d x xs)
+
+fn missing (n : Nat) (d : DecEq (Fin n)) (xs : List (Fin n)) : List (Fin n) =
+  filter (Fin n) (absent n d xs) (fin_elements n)
+
+fn not_before (n : Nat) (d : DecEq (Fin n)) (xs : List (Fin n)) (x : Fin n) (y : Fin n) : Bool =
+  bool_not (before (Fin n) d x y xs)
+
+fn pair_with (n : Nat) (x : Fin n) (y : Fin n) : Pair (Fin n) (Fin n) =
+  mk_pair (Fin n) (Fin n) x y
+
+fn late_from
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (kept : Fin n → List (Fin n))
+      (xs : List (Fin n))
+      (x : Fin n)
+    : List (Pair (Fin n) (Fin n)) =
+  map
+    (Fin n)
+    (Pair (Fin n) (Fin n))
+    (pair_with n x)
+    (filter (Fin n) (not_before n d xs x) (kept x))
+
+-- Every edge x → y of `kept` with y not after x in `xs`.
+fn late
+      (n : Nat) (d : DecEq (Fin n)) (kept : Fin n → List (Fin n)) (xs : List (Fin n))
+    : List (Pair (Fin n) (Fin n)) =
+  concat_map (Fin n) (Pair (Fin n) (Fin n)) (late_from n d kept xs) (fin_elements n)
+
+fn certified
+      (n : Nat) (d : DecEq (Fin n)) (kept : Fin n → List (Fin n)) (xs : List (Fin n))
+    : Option (TopoOrder (Fin n) d (graph_from_successors (Fin n) d kept)) =
+  unique_checked n d kept xs (no_duplicates (Fin n) d xs) Refl
+
+fn unique_checked
+      (n : Nat) (d : DecEq (Fin n)) (kept : Fin n → List (Fin n)) (xs : List (Fin n)) (b : Bool)
+    : Equal Bool (no_duplicates (Fin n) d xs) b
+      → Option (TopoOrder (Fin n) d (graph_from_successors (Fin n) d kept)) =
+  match b {
+    False ↦ λh. None (TopoOrder (Fin n) d (graph_from_successors (Fin n) d kept));
+    True ↦ λunique. complete_checked n d kept xs unique (missing n d xs) Refl
+  }
+
+fn complete_checked
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (kept : Fin n → List (Fin n))
+      (xs : List (Fin n))
+      (unique : Equal Bool (no_duplicates (Fin n) d xs) True)
+      (left : List (Fin n))
+    : Equal (List (Fin n)) (missing n d xs) left
+      → Option (TopoOrder (Fin n) d (graph_from_successors (Fin n) d kept)) =
+  match left {
+    Cons _ _ ↦ λh. None (TopoOrder (Fin n) d (graph_from_successors (Fin n) d kept));
+    Nil ↦
+      λnone.
+        forward_checked n d kept xs unique (all_present n d xs none) (late n d kept xs) Refl
+  }
+
+fn forward_checked
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (kept : Fin n → List (Fin n))
+      (xs : List (Fin n))
+      (unique : Equal Bool (no_duplicates (Fin n) d xs) True)
+      (complete : all_vertices (Fin n) d xs)
+      (left : List (Pair (Fin n) (Fin n)))
+    : Equal (List (Pair (Fin n) (Fin n))) (late n d kept xs) left
+      → Option (TopoOrder (Fin n) d (graph_from_successors (Fin n) d kept)) =
+  match left {
+    Cons _ _ ↦ λh. None (TopoOrder (Fin n) d (graph_from_successors (Fin n) d kept));
+    Nil ↦
+      λnone.
+        Some
+          (TopoOrder (Fin n) d (graph_from_successors (Fin n) d kept))
+          (MkTopoOrder
+            (Fin n)
+            d
+            (graph_from_successors (Fin n) d kept)
+            xs
+            unique
+            complete
+            (all_forward n d kept xs none))
+  }
+
+-- No vertex is missing: a vertex that `xs` lacks would be in `missing`.
+theorem all_present
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (xs : List (Fin n))
+      (none : Equal (List (Fin n)) (missing n d xs) (Nil (Fin n)))
+    : all_vertices (Fin n) d xs =
+  λx. present n d xs none x (contains (Fin n) d x xs) Refl
+
+theorem present
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (xs : List (Fin n))
+      (none : Equal (List (Fin n)) (missing n d xs) (Nil (Fin n)))
+      (x : Fin n)
+      (b : Bool)
+    : Equal Bool (contains (Fin n) d x xs) b → Equal Bool (contains (Fin n) d x xs) True =
+  match b {
+    True ↦ λh. h;
+    False ↦
+      λh.
+        absurd
+          (J
+            (λl _. list_elem (Fin n) x l)
+            (list_elem_filter_complete
+              (Fin n)
+              (absent n d xs)
+              x
+              (fin_elements n)
+              (fin_elements_cover n x)
+              (cong Bool Bool (contains (Fin n) d x xs) False bool_not h))
+            none)
+  }
+
+-- Every edge is forward: an edge whose head is not after its tail would be
+-- in `late`.
+theorem all_forward
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (kept : Fin n → List (Fin n))
+      (xs : List (Fin n))
+      (none : Equal
+        (List (Pair (Fin n) (Fin n)))
+        (late n d kept xs)
+        (Nil (Pair (Fin n) (Fin n))))
+    : all_edges_forward (Fin n) d (graph_from_successors (Fin n) d kept) xs =
+  λx.
+    λy.
+      λe.
+        forward_one
+          n
+          d
+          kept
+          xs
+          none
+          x
+          y
+          (graph_from_successors_sound (Fin n) d kept x y e)
+          (before (Fin n) d x y xs)
+          Refl
+
+theorem forward_one
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (kept : Fin n → List (Fin n))
+      (xs : List (Fin n))
+      (none : Equal
+        (List (Pair (Fin n) (Fin n)))
+        (late n d kept xs)
+        (Nil (Pair (Fin n) (Fin n))))
+      (x : Fin n)
+      (y : Fin n)
+      (listed : list_elem (Fin n) y (kept x))
+      (b : Bool)
+    : Equal Bool (before (Fin n) d x y xs) b → Equal Bool (before (Fin n) d x y xs) True =
+  match b {
+    True ↦ λh. h;
+    False ↦
+      λh.
+        absurd
+          (J
+            (λl _. list_elem (Pair (Fin n) (Fin n)) (pair_with n x y) l)
+            (list_elem_concat_map
+              (Fin n)
+              (Pair (Fin n) (Fin n))
+              (late_from n d kept xs)
+              (pair_with n x y)
+              x
+              (fin_elements n)
+              (fin_elements_cover n x)
+              (list_elem_map
+                (Fin n)
+                (Pair (Fin n) (Fin n))
+                (pair_with n x)
+                y
+                (filter (Fin n) (not_before n d xs x) (kept x))
+                (list_elem_filter_complete
+                  (Fin n)
+                  (not_before n d xs x)
+                  y
+                  (kept x)
+                  listed
+                  (cong Bool Bool (before (Fin n) d x y xs) False bool_not h))))
+            none)
+  }
+
+-- Vertex tables
+fn successors (n : Nat) (table : List (List (Fin n))) (v : Fin n) : List (Fin n) =
+  at_fin (List (Fin n)) (Nil (Fin n)) n table v
+
+-- The entry of `xs` at position `i`.
+fn at_fin (a : Type) (absent_value : a) (m : Nat) (xs : List a) (i : Fin m) : a =
+  match xs {
+    Nil ↦ absent_value;
+    Cons first rest ↦
+      match i {
+        FZero _ ↦ first;
+        FSuc k j ↦ at_fin a absent_value k rest j
+      }
+  }
+
+fn fin_of (n : Nat) (vertices : List (Fin n)) (i : Int) : Option (Fin n) =
+  match vertices {
+    Nil ↦ None (Fin n);
+    Cons v rest ↦
+      match eq_int i (0 : Int) {
+        True ↦ Some (Fin n) v;
+        False ↦ fin_of n rest (sub_int i (1 : Int))
+      }
+  }
+
+fn fins_of (n : Nat) (vertices : List (Fin n)) (is : List Int) : Option (List (Fin n)) =
+  match is {
+    Nil ↦ Some (List (Fin n)) (Nil (Fin n));
+    Cons i rest ↦
+      match fin_of n vertices i {
+        None ↦ None (List (Fin n));
+        Some v ↦
+          match fins_of n vertices rest {
+            None ↦ None (List (Fin n));
+            Some vs ↦ Some (List (Fin n)) (Cons (Fin n) v vs)
+          }
+      }
+  }
+
+fn fin_blocks
+      (n : Nat) (vertices : List (Fin n)) (blocks : List (List Int))
+    : Option (List (List (Fin n))) =
+  match blocks {
+    Nil ↦ Some (List (List (Fin n))) (Nil (List (Fin n)));
+    Cons block rest ↦
+      match fins_of n vertices block {
+        None ↦ None (List (List (Fin n)));
+        Some vs ↦
+          match fin_blocks n vertices rest {
+            None ↦ None (List (List (Fin n)));
+            Some more ↦ Some (List (List (Fin n))) (Cons (List (Fin n)) vs more)
+          }
+      }
+  }
+
+fn cycles_of
+      (n : Nat) (g : Graph (Fin n)) (blocks : List (List (Fin n)))
+    : Option (List (Cycle (Fin n) g)) =
+  match blocks {
+    Nil ↦ Some (List (Cycle (Fin n) g)) (Nil (Cycle (Fin n) g));
+    Cons block rest ↦
+      match cycle_of n g block {
+        None ↦ None (List (Cycle (Fin n) g));
+        Some cycle ↦
+          match cycles_of n g rest {
+            None ↦ None (List (Cycle (Fin n) g));
+            Some more ↦ Some (List (Cycle (Fin n) g)) (Cons (Cycle (Fin n) g) cycle more)
+          }
+      }
+  }
+
+-- The input table less one occurrence of each checked Cycle's last edge.
+fn kept_table
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (g : Graph (Fin n))
+      (cycles : List (Cycle (Fin n) g))
+      (table : List (List (Fin n)))
+    : List (List (Fin n)) =
+  match cycles {
+    Nil ↦ table;
+    Cons cycle rest ↦
+      match cycle {
+        MkCycle last first _ _ ↦
+          kept_table n d g rest (without_edge n d last first table (fin_elements n))
+      }
+  }
+
+fn without_edge
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (from : Fin n)
+      (to : Fin n)
+      (table : List (List (Fin n)))
+      (vertices : List (Fin n))
+    : List (List (Fin n)) =
+  match table {
+    Nil ↦ Nil (List (Fin n));
+    Cons entry rest ↦
+      match vertices {
+        Nil ↦ table;
+        Cons v others ↦
+          match d.eq v from {
+            True ↦ Cons (List (Fin n)) (drop_vertex n d to entry) rest;
+            False ↦ Cons (List (Fin n)) entry (without_edge n d from to rest others)
+          }
+      }
+  }
+
+fn drop_vertex (n : Nat) (d : DecEq (Fin n)) (v : Fin n) (xs : List (Fin n)) : List (Fin n) =
+  match xs {
+    Nil ↦ Nil (Fin n);
+    Cons x rest ↦
+      match d.eq x v {
+        True ↦ rest;
+        False ↦ Cons (Fin n) x (drop_vertex n d v rest)
+      }
+  }
+
+-- The checked result: the loops as Cycles of the input graph, and the order
+-- as a TopoOrder of the input graph less the loops' last edges.
+data Certified (n : Nat) (d : DecEq (Fin n)) (g : Graph (Fin n)) : Type where {
+  MkCertified :
+    (kept : Fin n → List (Fin n))
+    → List (Cycle (Fin n) g)
+    → TopoOrder (Fin n) d (graph_from_successors (Fin n) d kept)
+    → Certified n d g
+}
+
+fn certify
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (table : List (List (Fin n)))
+      (order : List (Fin n))
+      (blocks : List (List (Fin n)))
+    : Option (Certified n d (graph_from_successors (Fin n) d (successors n table))) =
+  match cycles_of n (graph_from_successors (Fin n) d (successors n table)) blocks {
+    None ↦ None (Certified n d (graph_from_successors (Fin n) d (successors n table)));
+    Some cycles ↦
+      let kept =
+        successors
+          n
+          (kept_table n d (graph_from_successors (Fin n) d (successors n table)) cycles table)
+      in
+        match certified n d kept order {
+          None ↦ None (Certified n d (graph_from_successors (Fin n) d (successors n table)));
+          Some topo ↦
+            Some
+              (Certified n d (graph_from_successors (Fin n) d (successors n table)))
+              (MkCertified
+                n
+                d
+                (graph_from_successors (Fin n) d (successors n table))
+                kept
+                cycles
+                topo)
+        }
+  }
+
+-- Output
+proc tsort_pairs
+      (path : Bytes) (pairs : List Edge)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  tsort_names path (distinct (edge_words pairs (Nil Bytes)) (Nil Bytes)) pairs
+
+proc tsort_names
+      (path : Bytes) (names : List Bytes) (pairs : List Edge)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  tsort_arcs path names (arcs names pairs)
+
+proc tsort_arcs
+      (path : Bytes) (names : List Bytes) (all : List Arc)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  tsort_run path names all (gnu_order names all)
+
+proc tsort_run
+      (path : Bytes) (names : List Bytes) (all : List Arc) (outcome : Option Run)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  match outcome {
+    None ↦ uncertified;
+    Some found ↦
+      match found {
+        MkRun order blocks ↦
+          tsort_vertices
+            path
+            names
+            (length Bytes names)
+            (DecEq_instance_Fin (length Bytes names))
+            (map Int (List Int) (λv. successors_of v all) (numbered Bytes names (0 : Int)))
+            order
+            blocks
+      }
+  }
+
+proc tsort_vertices
+      (path : Bytes)
+      (names : List Bytes)
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (table : List (List Int))
+      (order : List Int)
+      (blocks : List (List Int))
+    : HostIO APartial ExitCode
+    visits [Console] =
+  match fin_blocks n (fin_elements n) table {
+    None ↦ uncertified;
+    Some fin_table ↦
+      match fins_of n (fin_elements n) order {
+        None ↦ uncertified;
+        Some fin_order ↦
+          match fin_blocks n (fin_elements n) blocks {
+            None ↦ uncertified;
+            Some fin_loops ↦
+              match certify n d fin_table fin_order fin_loops {
+                None ↦ uncertified;
+                Some checked ↦ emit path names n d fin_table checked
+              }
+          }
+      }
+  }
+
+proc uncertified : HostIO APartial ExitCode visits [Console] =
+  complain (t "tsort: internal error: order not certified") (ExitCode.Failure 1)
+
+-- The loops go to stderr, then the order to stdout. The exit status is 1
+-- exactly when there is a checked Cycle.
+proc emit
+      (path : Bytes)
+      (names : List Bytes)
+      (n : Nat)
+      (d : DecEq (Fin n))
+      (table : List (List (Fin n)))
+      (outcome : Certified n d (graph_from_successors (Fin n) d (successors n table)))
+    : HostIO APartial ExitCode
+    visits [Console] =
+  match outcome {
+    MkCertified kept cycles topo ↦
+      write_then
+        ConsoleStream.Stderr
+        (loop_report path names n (graph_from_successors (Fin n) d (successors n table)) cycles)
+        (write_then
+          ConsoleStream.Stdout
+          (lines_of
+            names
+            n
+            (ordered_vertices (Fin n) d (graph_from_successors (Fin n) d kept) topo))
+          (host_pure
+            APartial
+            ExitCode
+            (match cycles {
+              Nil ↦ ExitCode.Success;
+              Cons _ _ ↦ ExitCode.Failure 1
+            })))
+  }
+
+fn loop_report
+      (path : Bytes)
+      (names : List Bytes)
+      (n : Nat)
+      (g : Graph (Fin n))
+      (cycles : List (Cycle (Fin n) g))
+    : Bytes =
+  match cycles {
+    Nil ↦ t "";
+    Cons cycle rest ↦
+      bytes_concat
+        (bytes_concat (prefixed path) (t "input contains a loop:\n"))
+        (bytes_concat
+          (member_lines names n (cycle_members n g cycle))
+          (loop_report path names n g rest))
+  }
+
+fn member_lines (names : List Bytes) (n : Nat) (members : List (Fin n)) : Bytes =
+  match members {
+    Nil ↦ t "";
+    Cons v rest ↦
+      bytes_concat
+        (bytes_concat (t "tsort: ") (bytes_concat (at_fin Bytes (t "") n names v) (t "\n")))
+        (member_lines names n rest)
+  }
+
+fn lines_of (names : List Bytes) (n : Nat) (order : List (Fin n)) : Bytes =
+  match order {
+    Nil ↦ t "";
+    Cons v rest ↦
+      bytes_concat
+        (bytes_concat (at_fin Bytes (t "") n names v) (t "\n"))
+        (lines_of names n rest)
+  }
+
+-- Writes `text` unless it is empty, then runs `next`; exits with 3 if the
+-- write fails.
+proc write_then
+      (stream : ConsoleStream) (text : Bytes) (next : HostIO APartial ExitCode)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  match bytes_to_list text {
+    Nil ↦ next;
+    Cons _ _ ↦
+      host_bind
+        APartial
+        (Result IOError Unit)
+        ExitCode
+        (host_console APartial (Result IOError Unit) (write stream text))
+        (λwritten.
+          match written {
+            Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+            Ok _ ↦ next
+          })
+  }
+
+-- Reading
+data Outcome = Whole Bytes | Unreadable Bytes | Exceeded
+
+-- The client buffer's capacity in octets.
+const chunk_capacity : Int = 4096
+
+-- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
+const range_length : Int = 9007199254740992
+
+proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Outcome))
+    Outcome
+    (withResource APartial Unit Outcome cap path ResourceOpenMode.ResourceRead (read_open))
+    (λopened.
+      host_pure
+        APartial
+        Outcome
+        (match opened {
+          Err failure ↦ Unreadable (open_reason failure);
+          Ok bracket ↦ bracket_outcome bracket
+        }))
+
+-- GNU's wording for the common reasons a FILE cannot be opened.
+fn open_reason (failure : FileError) : Bytes =
+  match failure {
+    MkFileError _ _ kind ↦
+      match kind {
+        IOError.NotFound ↦ t "No such file or directory";
+        IOError.PermissionDenied ↦ t "Permission denied";
+        IOError.CapabilityDenied ↦ t "read error";
+        IOError.BrokenPipe ↦ t "read error";
+        IOError.Interrupted ↦ t "read error";
+        IOError.AlreadyExists ↦ t "read error";
+        IOError.InvalidInput ↦ t "read error";
+        IOError.IsDirectory ↦ t "read error: Is a directory";
+        IOError.NotDirectory ↦ t "read error";
+        IOError.NotEmpty ↦ t "read error";
+        IOError.Unsupported ↦ t "read error";
+        IOError.Revoked ↦ t "read error";
+        IOError.Other _ ↦ t "read error"
+      }
+  }
+
+proc read_open
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError (ResourceBracketResult Unit Outcome))
+    (ResourceBodyResult Unit Outcome)
+    (withBuffer APartial Unit Outcome chunk_capacity (read_whole file))
+    (λbuffered.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk
+          Unit
+          Outcome
+          (match buffered {
+            Err _ ↦ Unreadable (t "read error");
+            Ok bracket ↦ bracket_outcome bracket
+          })))
+
+proc read_whole
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    (ResourceBodyResult Unit Outcome)
+    (readRange
+      APartial
+      ResourceError
+      Bytes
+      file
+      buffer
+      (0 : Int)
+      range_length
+      (t "")
+      (read_chunk buffer))
+    (λended.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
+
+-- One readRange step: append this chunk to the octets read so far.
+proc read_chunk
+      (buffer : BufferHandle) (offset : Int) (seen : Bytes) (span : BufferSpan)
+    : HostIO APartial (Result ResourceError Bytes)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError Bytes)
+    (Result ResourceError Bytes)
+    (freeze APartial buffer span)
+    (λfrozen.
+      host_pure
+        APartial
+        (Result ResourceError Bytes)
+        (match frozen {
+          Err e ↦ Err ResourceError Bytes e;
+          Ok octets ↦ Ok ResourceError Bytes (bytes_concat seen octets)
+        }))
+
+-- End of file is the only success. Complete or Short would mean the file has
+-- 2^53 octets or more; neither is reachable below that size, and both fail
+-- closed.
+fn ended_outcome
+      (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    : Outcome =
+  match ended {
+    Ok (ReadRangeEof _ contents) ↦ Whole contents;
+    Ok (ReadRangeComplete _) ↦ Exceeded;
+    Ok (ReadRangeShort _ _) ↦ Exceeded;
+    Err (ReadRangeFailed failure) ↦ Unreadable (read_reason failure);
+    Err (ReadRangeStepFailed failure) ↦ Unreadable (read_reason failure)
+  }
+
+-- GNU's wording for a read that fails because FILE is a directory; any other
+-- failed read says `read error`.
+fn read_reason (failure : ResourceError) : Bytes =
+  match failure {
+    ResourceError.ResourceHostIO kind ↦ read_kind kind;
+    ResourceError.Closed ↦ t "read error";
+    ResourceError.MalformedResource ↦ t "read error";
+    ResourceError.RightNotHeld _ _ ↦ t "read error";
+    ResourceError.ReleaseFailed _ _ kind ↦ read_kind kind;
+    ResourceError.ResourceKindMismatch _ _ ↦ t "read error";
+    ResourceError.BufferLimit ↦ t "read error";
+    ResourceError.AllocationFailed ↦ t "read error";
+    ResourceError.InvalidOffset ↦ t "read error";
+    ResourceError.InvalidBounds ↦ t "read error";
+    ResourceError.NoProgress ↦ t "read error";
+    ResourceError.MappingLimit ↦ t "read error"
+  }
+
+fn read_kind (kind : IOError) : Bytes =
+  match kind {
+    IOError.IsDirectory ↦ t "read error: Is a directory";
+    IOError.NotFound ↦ t "read error";
+    IOError.PermissionDenied ↦ t "read error";
+    IOError.CapabilityDenied ↦ t "read error";
+    IOError.BrokenPipe ↦ t "read error";
+    IOError.Interrupted ↦ t "read error";
+    IOError.AlreadyExists ↦ t "read error";
+    IOError.InvalidInput ↦ t "read error";
+    IOError.NotDirectory ↦ t "read error";
+    IOError.NotEmpty ↦ t "read error";
+    IOError.Unsupported ↦ t "read error";
+    IOError.Revoked ↦ t "read error";
+    IOError.Other _ ↦ t "read error"
+  }
+
+fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
+  match bracket {
+    ResourceBracketOk outcome ↦ outcome;
+    ResourceBracketBodyError _ ↦ Unreadable (t "read error");
+    ResourceBracketReleaseError _ ↦ Unreadable (t "read error");
+    ResourceBracketBodyAndReleaseError _ _ ↦ Unreadable (t "read error")
+  }
+
+-- Lists
+fn backwards (a : Type) (xs : List a) (done : List a) : List a =
+  match xs {
+    Nil ↦ done;
+    Cons x rest ↦ backwards a rest (Cons a x done)
+  }
+
+fn list_snoc (a : Type) (xs : List a) (x : a) : List a =
+  match xs {
+    Nil ↦ Cons a x (Nil a);
+    Cons first rest ↦ Cons a first (list_snoc a rest x)
+  }
+
+fn at (a : Type) (absent_value : a) (i : Int) (xs : List a) : a =
+  match xs {
+    Nil ↦ absent_value;
+    Cons x rest ↦
+      match eq_int i (0 : Int) {
+        True ↦ x;
+        False ↦ at a absent_value (sub_int i (1 : Int)) rest
+      }
+  }
+
+fn put (a : Type) (i : Int) (value : a) (xs : List a) : List a =
+  match xs {
+    Nil ↦ Nil a;
+    Cons x rest ↦
+      match eq_int i (0 : Int) {
+        True ↦ Cons a value rest;
+        False ↦ Cons a x (put a (sub_int i (1 : Int)) value rest)
+      }
+  }
+
+fn count_int (a : Type) (xs : List a) (seen : Int) : Int =
+  match xs {
+    Nil ↦ seen;
+    Cons _ rest ↦ count_int a rest (add_int seen (1 : Int))
+  }
+
+fn has_int (v : Int) (xs : List Int) : Bool =
+  match xs {
+    Nil ↦ False;
+    Cons x rest ↦
+      match eq_int x v {
+        True ↦ True;
+        False ↦ has_int v rest
+      }
+  }
+
+fn all_true (xs : List Bool) : Bool =
+  match xs {
+    Nil ↦ True;
+    Cons x rest ↦
+      match x {
+        True ↦ all_true rest;
+        False ↦ False
+      }
+  }
+
+-- Writes one line to stderr and exits with `code`, or with 3 if the write
+-- fails.
+proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
+
+fn t (text : String) : Bytes = bytes_encode text
