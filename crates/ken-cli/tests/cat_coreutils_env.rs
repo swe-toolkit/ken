@@ -258,6 +258,62 @@ fn a_missing_command_exits_127() {
         b"",
         b"env: 'nosuchcmd': No such file or directory\n",
     );
+    // The search passes a PATH entry that is not a directory and ends on one
+    // that does not exist; the last error decides.
+    runs(
+        &["-i", "PATH=/etc/passwd:/nonexist", "foo"],
+        127,
+        b"",
+        b"env: 'foo': No such file or directory\n",
+    );
+}
+
+/// A path with a prefix that is not a directory fails with ENOTDIR. The C
+/// library's search moves past it as past a missing file and, with no
+/// permission refusal, reports the last path's error, so a search ending on
+/// ENOTDIR exits 126 with `Not a directory`. A permission refusal anywhere
+/// in the search wins over the last error.
+#[test]
+fn a_path_through_a_file_exits_126_not_a_directory() {
+    runs(
+        &["-i", "PATH=/etc/passwd", "foo"],
+        126,
+        b"",
+        b"env: 'foo': Not a directory\n",
+    );
+    runs(
+        &["-i", "./lsd/b/c"],
+        126,
+        b"",
+        b"env: './lsd/b/c': Not a directory\n",
+    );
+    runs(
+        &["/etc/passwd/x"],
+        126,
+        b"",
+        b"env: '/etc/passwd/x': Not a directory\n",
+    );
+    runs(
+        &["-i", "PATH=/nonexist:/etc/passwd", "foo"],
+        126,
+        b"",
+        b"env: 'foo': Not a directory\n",
+    );
+    for path in ["{lsd}:/etc/passwd", "/etc/passwd:{lsd}"] {
+        let (args, ran) = run_with(
+            |root| {
+                let lsd = root.join("lsd").display().to_string();
+                vec![
+                    "-i".into(),
+                    format!("PATH={}", path.replace("{lsd}", &lsd)),
+                    "b".into(),
+                ]
+            },
+            None,
+            false,
+        );
+        check(&args, &ran, 126, b"", b"env: 'b': Permission denied\n");
+    }
 }
 
 #[test]
@@ -379,6 +435,47 @@ fn option_spellings_match_gnu() {
         127,
         b"",
         b"env: '-u': No such file or directory\n",
+    );
+}
+
+/// A lone `-` ends the options as an operand does. After the options, one
+/// lone `-` in the next position empties the environment and is consumed;
+/// the options reach that position by ending at a `-` or at `--`. Each row
+/// that runs a command searches the default PATH, as `-i` or `-` leaves no
+/// PATH, so no row depends on the test's own PATH.
+#[test]
+fn a_lone_dash_ends_the_options_and_empties_the_environment() {
+    runs(
+        &["-", "-i"],
+        127,
+        b"",
+        b"env: '-i': No such file or directory\n",
+    );
+    runs(
+        &["-", "-"],
+        127,
+        b"",
+        b"env: '-': No such file or directory\n",
+    );
+    runs(
+        &["-", "-u", "PATH"],
+        127,
+        b"",
+        b"env: '-u': No such file or directory\n",
+    );
+    runs(&["--", "-"], 0, b"", b"");
+    runs(&["-i", "--", "-"], 0, b"", b"");
+    runs(
+        &["--", "-", "-"],
+        127,
+        b"",
+        b"env: '-': No such file or directory\n",
+    );
+    runs(
+        &["-i", "--", "-i"],
+        127,
+        b"",
+        b"env: '-i': No such file or directory\n",
     );
 }
 
