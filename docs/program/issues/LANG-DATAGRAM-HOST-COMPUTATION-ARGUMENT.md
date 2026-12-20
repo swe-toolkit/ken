@@ -63,18 +63,35 @@ wins:
 - **R4.** No memoization. Uncapturable carried operands refuse
   `host_thunk_carried_capture`; move-only captures refuse
   `host_thunk_owned_capture`.
-- **R5, respin** (Architect `evt_rm2xr6zjj1kz` on `ecd88fb83`, which still
-  stopped at `idle_events`: a pure record-projection match at formal 3 inside
-  the thunk body). Where `lower_thunk_argument` builds a fresh closure,
-  arguments of the body's declaration-headed application spine at a
-  non-HostIO formal that hold a computational match are lowered at the
-  construction site in the caller's activation and appended to the closure's
-  captures; the body reads hoisted value k as `Var(runtime_depth + k)`,
-  substituted by node identity through `NativeLoweringPlanCollector`. Kept as
-  refusals: a match under an inner Lambda or Let, inside a HostIO-formal
-  argument, or under a non-declaration head. The Q1 placeholder is
-  `erased_constructor_field()` (`Bool(false)`); `Record{fields: []}` is
-  refused by the carrier with N0003.
+- **R5 is retired** (Architect `evt_7fyantjsc070d`, HS3 on `718f3c998`).
+  The lift subsumes it, so it does not land on its own. It may come back later
+  only as an optimization, with a totality argument and a never-forced
+  control, and never as part of this closure.
+- **R6, lambda-lift** (`evt_7fyantjsc070d`). In `lower_thunk_argument`, keep
+  the early returns (the not-live placeholder and the `owner_thunk_formal`
+  pass-through). Replace the rest with a lift: the fresh thunk body becomes
+  its own `Transparent` RuntimeDeclaration with body
+  `Closure{captures: [], params: cap0..cap(runtime_depth-1)}`. The body is
+  lowered with the lifted symbol pushed on `stack` and
+  `parent_oriented_frame = None`, so it opens its own DistinguishedRoot
+  segment. The symbol is spelled `<owner>#thunk<path>`, a StableSymbol that
+  no source declaration can spell. It is collected in
+  `native_plans.lifted_thunks` and appended to `declarations` and
+  `runtime_declaration_targets` after the assembly loop. The call site
+  returns `LexicalClosure{captures: Var(0..runtime_depth), params: []}`,
+  whose body is a `Call` of `DeclarationRef(lifted)` on those Vars. Delete
+  `host_thunk_hoisted`, `hoistable_thunk_arguments`,
+  `first_oriented_match_excluding` and the `host_thunk_body_oriented_match`
+  refusal. Keep `thunk_host_formals`, the `live` set and its placeholder, the
+  pass-through, the spine convention, the census and the existing tests.
+- **D0, before any production edit** (non-advancing return, at
+  `718f3c998`): D0-1 counts lifted-body references to an enclosing frame's
+  computational IH slot or call (each becomes an extra capture); D0-2 shows
+  that the runtime and Cranelift accept a Transparent declaration with no
+  checked symbol and empty metadata, and names the point that consults
+  metadata; D0-3 confirms that `Var(i)` in a `Closure{captures: [], params}`
+  body is param `i` under the old capture index convention. It also names
+  the constructor for the lifted symbol.
 
 ## Acceptance
 
@@ -94,11 +111,11 @@ wins:
   native/interpreter parity, as h6 did (`evt_rm2xr6zjj1kz`). The datagram row
   moves past `idle_events` at the tip, with zero-use and two-use stream parity;
   report the next refusal or the artifact hashes, and the datagram closure's
-  capture representations. New host_thunk_tests rows (R5): (a) a recursive call
-  in a thunk body with a record-projection match at a pure formal shows
-  interpreter/native parity; (b) the same match under an inner lambda still
-  refuses `host_thunk_body_oriented_match`; (c) disabling the hoist turns (a)
-  red with that refusal. t2, j1, l1, j5, c10 and h6 are unchanged by R5.
+  capture representations. Lift rows (R6), none of which the unlifted body can
+  produce: (a) `finish()` seals with the third stop open; (b) every frame from
+  a fresh-thunk match has `declaration == <lifted symbol>` and control witness
+  DistinguishedRoot; (c) the three census sites each map to one lifted
+  declaration. t2, j1, l1, j5, c10 and h6 are unchanged by R6.
   A t2 structural pin: both
   forces are a zero-argument Call on Var, the self-call argument is a bare Var,
   main's argument is one empty-params LexicalClosure. An escape pin (ruling
@@ -128,13 +145,12 @@ Hand back if:
 - the performed-bind route cannot take the R2 shape;
 - the backend refuses a zero-argument indirect Call to a host closure;
 - any capture is move-only;
-- after the R5 hoist, the plan still reaches `host_thunk_body_oriented_match`,
-  or `oriented_segment_split` from a non-thunk template: advancing hand-back
-  with the message; never lower under the caller's frame. The 3rd advancing
-  stop on this question goes to Research and the Steward before a ruling;
-- an argument on the hoisted spine is lowered through a function that does not
-  hold the collector: report the function and line; add no global or second
-  channel.
+- D0 shows that a lifted body needs reindexing, or that the runtime refuses
+  an empty-metadata Transparent declaration: return with the measurement;
+- after the lift, `oriented_segment_split` remains: by construction it is not
+  a fresh-thunk site, so hand it back with the template and its owner; never
+  lower under the caller's frame. The 6th advancing stop on this question
+  goes to Research and the Steward before a ruling.
 
 ## §1b hard-stop inventory
 
@@ -145,3 +161,10 @@ Hand back if:
    activation of the caller (an oriented frame owned by the caller in a fresh
    segment); keyed on where the thunk runs." (§1a 1 -> 2, advancing;
    `evt_rm2xr6zjj1kz`. Shares entry 1's key; below the predicate trigger.)
+3. "a computational match inside a fresh thunk body was planned in the
+   caller's declaration and segment, whether hoisted to the caller (R5:
+   frames stay under parents Some(22)/Some(27)) or left in place
+   (send_stream_replies formal 3: finish() oriented_segment_split,
+   idle_events template 45) — keyed on where the thunk runs." (§1a stays at
+   3: answered after the research hold. Predicate trigger; closed by R6,
+   `evt_7fyantjsc070d`.)

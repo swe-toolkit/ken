@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-TEXT-UNEXPAND-TAB-COST
 title: "§81 builds the two-field ExpandState that §80 no longer has and tests a stop by walking the column on every byte. Move §81 onto §80's carried stop distance and give its laws a stated link to coherence"
-status: ready
+status: closed
 owner: spec
 size: S
 tier: T1
@@ -11,6 +11,10 @@ blocks: [CAT-DATA-TEXT-EXPAND-TAB-COST]
 github: null
 origin: "Architect review evt_68eg4bc1d1c90 of SPEC-DATA-TEXT-EXPAND-TAB-COST 55cf28c9a: §81 still constructs the 2-field MkExpandState and stops on on_stop (column_after ...) at :256. Steward sequencing: separate follow-up that blocks the CAT frame. Steward-framed 2026-12-20."
 ---
+
+**Folded (Steward evt_6seszfb0qbjm).** This contract ships inside the
+joint cut `CAT-DATA-TEXT-EXPAND-TAB-COST`; it has no separate candidate.
+`55cf28c9a` is withdrawn (#6273 red on constructor arity).
 
 # Moving §81 onto the carried stop distance
 

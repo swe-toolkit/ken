@@ -43,39 +43,58 @@ wall time (first job start to last job end) is about 45 minutes.
   under it." No change to job count beyond the cap, and no test removed,
   skipped or weakened.
 
-## Design ruling (Architect evt_7b7ge2nexe2vw, adopted evt_34ff3qps774ya)
+## Design ruling (Architect evt_bwqssfxxrjhe, Steward evt_7t8sm2tz24tnw)
 
-The missed term is per-runner speed (AC-0, evt_3ps7qx90j2y8r). The planner
-keeps its single pinned basis, run 50114545035. New evidence
-`docs/program/evidence/ci-workspace-run-50114545035/job-steps.tsv` records
-the 13 build-step durations. Each shard's speed factor is
-f[s] = (build[s] / lane-median build)^K, and a basis weight is
-d / f[source shard]. K is one named constant, fit offline on the two
-held-out runs; the handoff reports K = 1 and the fitted K.
+This ruling supersedes the runner-speed design (evt_7b7ge2nexe2vw) and the
+K-preserving re-pin (evt_5bjcy563nkgap). The held-out stop showed that the
+correction does not earn its place out of sample on a current basis. What
+the old basis lacked was currency: lane split 6/7 against the live 5/8, and
+no rows for the two native-build tests. The planner charges no speed term.
+
+Respin on base e6b2c8559:
+
+1. Keep deriver commit cc4abbea2 and, from 459e0c1bd, the 50599092850
+   `duration-basis.jsonl` and the removal of
+   `docs/program/evidence/ci-workspace-run-50114545035/`.
+2. `scripts/ci-duration-shard.py`, `scripts/ci_group_selection.py` and
+   `scripts/test-ci-group-selection.py` are byte-identical to e6b2c8559.
+   `scripts/ci_workspace_duration_basis.py` is e6b2c8559 plus only the
+   re-pin edits (RUN, HEAD, shard counts, hash pins, run citations). No
+   `job-steps.tsv` is committed.
+3. `scripts/test-ci-duration-shard.py` drops BuildSpeedCorrectionControls
+   and is otherwise identical to e6b2c8559.
+4. `scripts/ci-shard-wall-balance-evidence.py` stays offline. It holds its
+   own lane-relative factor, used only to normalize held-out realized
+   seconds, has no `job-steps` subcommand or corrected arm, and its
+   `report` emits the raw arm at K = 1 and K = 1.777. Nothing else imports
+   from it.
 
 ## Acceptance
 
-- **AC-0.** Done: phase table posted, missed term named (evt_3ps7qx90j2y8r).
-- **AC-1.** Held-out arms (amendment 3, evt_js1fte2tpxyn). For each of runs
-  50574794826 and 50576612358, ratio = max_s(T_s / f_s) / median_s(T_s /
-  f_s), where f_s uses that run's effective lanes and the committed K, and
-  T_s is the realized test sum of the re-plan from the raw basis (raw arm)
-  or the corrected basis (corrected arm). Pass: the corrected arm is at most
-  1.25 on both runs, and on each run the raw arm exceeds the corrected arm by
-  more than 0.03. Reference at K = 1.777: raw 1.259 / 1.240, corrected
-  1.135 / 1.089.
-- **AC-1 candidate run.** On the candidate's own CI run, the build-normalized
-  slowest shard is at most 1.25 times the median. The realized-arm roster
-  check (`scripts/check-ci-shard-union.py`) stays green, so every test still
-  runs exactly once.
+- **AC-0.** Done: phase table posted (evt_3ps7qx90j2y8r). The runner-speed
+  term it named is withdrawn.
+- **AC-1 (basis).** The planner plans from one basis pinned to run
+  50599092850, a run with the live lane split (5 language, 8 catalog) and
+  every long test measured, including both native-build identities. It
+  applies no speed correction.
+- **AC-1 held-out.** The regenerated `held-out-report.json` shows the raw
+  arm at or under 1.25 on both 50574794826 and 50576612358 at K = 1 and
+  K = 1.777. If any cell exceeds 1.25, stop and report. Do not tune.
+- **AC-1 candidate run.** On the candidate's own CI run, the slowest shard
+  job wall (unnormalized) is at most 1.25 times the median, and
+  `scripts/check-ci-shard-union.py` stays green, so every test still runs
+  exactly once. The run's refresh-due warning names neither the supervisor
+  nor the network-service native-build identity. QA lists by name any
+  refresh-due test that landed after 50599092850.
+- **AC-1 residue.** scripts/, .github/ and crates/*/tests have no consumer
+  of the removed names and no 50114545035 hit beyond the historical
+  CI-DURATION-BASIS-REFRESH citation.
 - **AC-2.** Before/after table in the handoff: full-run wall and slowest
   shard wall for the two held-out runs against the candidate's run. The
   45-minute raw full-run wall is reported, not gated.
 
 ## Stop
 
-- If the raw and corrected arms fall within 0.03 of each other, hand back
-  with the table.
 - Hand back with the AC-0 table if even walls need more jobs than the cap
   allows, or if the spread comes from one test long enough that no
   assignment balances it (that test then needs its own split WP).
