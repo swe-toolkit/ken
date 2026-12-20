@@ -32,7 +32,7 @@ value rules. The checked law declarations follow the table; the explanation
 below distinguishes their proof evidence from external observations.
 
 ```ken
-import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_or)
+import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_or, uint8_deceq_eq)
 
 import Core.Logic.And (Both)
 
@@ -49,6 +49,8 @@ import Data.Collections.List (length)
 import Data.Numeric.Nat.Arithmetic (add, mul)
 
 import Data.Numeric.Nat.Order (lt_nat, sub)
+
+import Data.Text.Lines (is_ascii_space)
 
 pub fn parse_signal (operand : List UInt8) : Option Nat = parse_folded (ascii_upper operand)
 
@@ -125,79 +127,402 @@ pub theorem parse_signal_refuses_other
     : IsTrue (other_led (ascii_upper xs)) → Equal (Option Nat) (parse_signal xs) (None Nat) =
   other_case (ascii_upper xs) (lead (ascii_upper xs))
 
-def SignalEntry = Prod (List UInt8) Nat
+fn status_decimal (xs : List UInt8) : Option Nat =
+  status_kind (ascii_upper xs) (lead (ascii_upper xs))
 
-fn named (name : List UInt8) (n : Nat) : SignalEntry = MkProd (List UInt8) Nat name n
+fn small_decimal (xs : List UInt8) : Option Nat =
+  small_kind (ascii_upper xs) (lead (ascii_upper xs))
 
-fn code_is (b : UInt8) (n : Int) : Bool = eq_int (uint8_to_int b) n
+fn digit_led (xs : List UInt8) : Bool = digit_kind (lead xs)
 
-fn same_byte (a : UInt8) (b : UInt8) : Bool = eq_int (uint8_to_int a) (uint8_to_int b)
+fn name_led (xs : List UInt8) : Bool = name_kind (lead xs)
 
-fn interval (a : Int) (b : Int) (c : Int) : Bool = bool_and (leq_int a c) (leq_int c b)
+fn other_led (xs : List UInt8) : Bool = other_kind (lead xs)
 
-fn digit_code (b : UInt8) : Bool = interval (48 : Int) (57 : Int) (uint8_to_int b)
+fn prefix_expected (folded : List UInt8) (k : SignalLead) : Option Nat =
+  match k {
+    PrefixLead rest ↦ None Nat;
+    DecimalLead ↦ small_kind folded k;
+    RtMinLead off ↦ finish (bare_route folded k);
+    RtMaxLead off ↦ finish (bare_route folded k);
+    NameLead ↦ finish (bare_route folded k);
+    OtherLead ↦ finish (bare_route folded k)
+  }
 
-fn letter_code (b : UInt8) : Bool = interval (65 : Int) (90 : Int) (uint8_to_int b)
+fn rt_signal (base : Nat) (off : List UInt8) : Option Nat =
+  finish (rt_raw base (ascii_upper off))
 
-fn space_code (b : UInt8) : Bool =
-  bool_or (code_is b (32 : Int)) (interval (9 : Int) (13 : Int) (uint8_to_int b))
+fn named_proposition (entry : SignalEntry) : Omega =
+  match entry {
+    MkProd name n ↦
+      And
+        (Equal (Option Nat) (parse_signal name) (Some Nat n))
+        (Equal (Option Nat) (parse_signal (list_append UInt8 sig_prefix name)) (Some Nat n))
+  }
 
-data Upper =
-  UpperA
-  | UpperB
-  | UpperC
-  | UpperD
-  | UpperE
-  | UpperF
-  | UpperG
-  | UpperH
-  | UpperI
-  | UpperJ
-  | UpperK
-  | UpperL
-  | UpperM
-  | UpperN
-  | UpperO
-  | UpperP
-  | UpperQ
-  | UpperR
-  | UpperS
-  | UpperT
-  | UpperU
-  | UpperV
-  | UpperW
-  | UpperX
-  | UpperY
-  | UpperZ
+fn status_kind (xs : List UInt8) (k : SignalLead) : Option Nat =
+  match digit_kind k {
+    False ↦ None Nat;
+    True ↦ finish (decimal_raw False (read_digits xs))
+  }
 
-fn upper_value (u : Upper) : UInt8 =
+fn small_kind (xs : List UInt8) (k : SignalLead) : Option Nat =
+  match digit_kind k {
+    False ↦ None Nat;
+    True ↦ finish (decimal_raw True (read_digits xs))
+  }
+
+fn digit_kind (k : SignalLead) : Bool =
+  match k {
+    PrefixLead rest ↦ False;
+    DecimalLead ↦ True;
+    RtMinLead off ↦ False;
+    RtMaxLead off ↦ False;
+    NameLead ↦ False;
+    OtherLead ↦ False
+  }
+
+fn name_kind (k : SignalLead) : Bool =
+  match k {
+    PrefixLead rest ↦ False;
+    DecimalLead ↦ False;
+    RtMinLead off ↦ False;
+    RtMaxLead off ↦ False;
+    NameLead ↦ True;
+    OtherLead ↦ False
+  }
+
+fn other_kind (k : SignalLead) : Bool =
+  match k {
+    PrefixLead rest ↦ False;
+    DecimalLead ↦ False;
+    RtMinLead off ↦ False;
+    RtMaxLead off ↦ False;
+    NameLead ↦ False;
+    OtherLead ↦ True
+  }
+
+fn parse_folded (xs : List UInt8) : Option Nat = finish (bare_route xs (lead xs))
+
+fn bare_route (xs : List UInt8) (kind : SignalLead) : Option Nat =
+  match kind {
+    PrefixLead after ↦ remainder True after (lead after);
+    DecimalLead ↦ decimal_raw False (read_digits xs);
+    RtMinLead off ↦ rt_raw num34 off;
+    RtMaxLead off ↦ rt_raw num64 off;
+    NameLead ↦ lookup_name xs signal_name_table;
+    OtherLead ↦ None Nat
+  }
+
+fn remainder (prefixed : Bool) (xs : List UInt8) (kind : SignalLead) : Option Nat =
+  match kind {
+    PrefixLead after ↦ None Nat;
+    DecimalLead ↦ decimal_raw prefixed (read_digits xs);
+    RtMinLead off ↦ rt_raw num34 off;
+    RtMaxLead off ↦ rt_raw num64 off;
+    NameLead ↦ lookup_name xs signal_name_table;
+    OtherLead ↦ None Nat
+  }
+
+fn decimal_raw (prefixed : Bool) (ds : Option (List Nat)) : Option Nat =
+  match ds {
+    None ↦ None Nat;
+    Some digits ↦
+      let small : Option Nat =
+        bounded_digits num65 Zero digits
+      in
+        match prefixed {
+          True ↦ small;
+          False ↦ prefer_small small digits
+        }
+  }
+
+fn prefer_small (small : Option Nat) (digits : List Nat) : Option Nat =
+  match small {
+    Some n ↦ Some Nat n;
+    None ↦ status_beyond_small (drop_digit_zeros digits)
+  }
+
+fn status_beyond_small (digits : List Nat) : Option Nat =
+  let count : Nat =
+    length Nat digits
+  in
+    match bool_or
+      (lt_nat count num10)
+      (bool_and (lt_nat count num11) (lex_le digits max_status)) {
+      False ↦ None Nat;
+      True ↦
+        let residue : Nat =
+          low_byte Zero digits
+        in
+          match lt_nat residue num65 {
+            True ↦ Some Nat residue;
+            False ↦
+              match lt_nat count num4 {
+                False ↦ None Nat;
+                True ↦
+                  match bounded_digits num193 Zero digits {
+                    Some n ↦ shell_status n;
+                    None ↦ None Nat
+                  }
+              }
+          }
+    }
+
+fn shell_status (n : Nat) : Option Nat =
+  choose_within (bool_and (lt_nat num127 n) (lt_nat n num193)) (sub n num128)
+
+fn low_byte (acc : Nat) (ds : List Nat) : Nat =
+  match ds {
+    Nil ↦ acc;
+    Cons d rest ↦ low_byte (reduce_low_byte num10 (decimal_shift acc d)) rest
+  }
+
+fn reduce_low_byte (fuel : Nat) (n : Nat) : Nat =
+  match fuel {
+    Zero ↦ n;
+    Suc more ↦
+      match lt_nat n num256 {
+        True ↦ n;
+        False ↦ reduce_low_byte more (sub n num256)
+      }
+  }
+
+fn drop_digit_zeros (ds : List Nat) : List Nat =
+  match ds {
+    Nil ↦ Nil Nat;
+    Cons d rest ↦
+      match d {
+        Zero ↦ drop_digit_zeros rest;
+        Suc k ↦ ds
+      }
+  }
+
+fn lex_le (ds : List Nat) (limit : List Nat) : Bool =
+  match ds {
+    Nil ↦ True;
+    Cons d rest ↦
+      match limit {
+        Nil ↦ False;
+        Cons bound more ↦
+          match lt_nat d bound {
+            True ↦ True;
+            False ↦
+              match lt_nat bound d {
+                True ↦ False;
+                False ↦ lex_le rest more
+              }
+          }
+      }
+  }
+
+fn bounded_digits (limit : Nat) (acc : Nat) (ds : List Nat) : Option Nat =
+  match ds {
+    Nil ↦ Some Nat acc;
+    Cons d rest ↦
+      let n : Nat =
+        decimal_shift acc d
+      in
+        match lt_nat n limit {
+          True ↦ bounded_digits limit n rest;
+          False ↦ None Nat
+        }
+  }
+
+fn decimal_shift (acc : Nat) (d : Nat) : Nat = add (mul acc num10) d
+
+fn read_digits (xs : List UInt8) : Option (List Nat) =
+  match xs {
+    Nil ↦ Some (List Nat) (Nil Nat);
+    Cons b rest ↦
+      match digit_code b {
+        True ↦ extend_digits (digit_number b) (read_digits rest);
+        False ↦ None (List Nat)
+      }
+  }
+
+fn extend_digits (d : Nat) (r : Option (List Nat)) : Option (List Nat) =
+  match r {
+    None ↦ None (List Nat);
+    Some ds ↦ Some (List Nat) (Cons Nat d ds)
+  }
+
+fn digit_number (b : UInt8) : Nat =
+  match code_is b (49 : Int) {
+    True ↦ num1;
+    False ↦
+      match code_is b (50 : Int) {
+        True ↦ num2;
+        False ↦
+          match code_is b (51 : Int) {
+            True ↦ num3;
+            False ↦
+              match code_is b (52 : Int) {
+                True ↦ num4;
+                False ↦
+                  match code_is b (53 : Int) {
+                    True ↦ num5;
+                    False ↦
+                      match code_is b (54 : Int) {
+                        True ↦ num6;
+                        False ↦
+                          match code_is b (55 : Int) {
+                            True ↦ num7;
+                            False ↦
+                              match code_is b (56 : Int) {
+                                True ↦ num8;
+                                False ↦
+                                  match code_is b (57 : Int) {
+                                    True ↦ num9;
+                                    False ↦ Zero
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+fn finish (out : Option Nat) : Option Nat =
+  match out {
+    None ↦ None Nat;
+    Some n ↦ choose_within (lt_nat n num65) n
+  }
+
+fn choose_within (flag : Bool) (n : Nat) : Option Nat =
+  match flag {
+    True ↦ Some Nat n;
+    False ↦ None Nat
+  }
+
+fn rt_raw (base : Nat) (off : List UInt8) : Option Nat =
+  match off {
+    Nil ↦ Some Nat base;
+    Cons b rest ↦ rt_signed base (skip_rt_space off)
+  }
+
+fn rt_signed (base : Nat) (xs : List UInt8) : Option Nat =
+  match xs {
+    Nil ↦ None Nat;
+    Cons b rest ↦
+      match code_is b (45 : Int) {
+        True ↦ rt_delta base True rest;
+        False ↦
+          match code_is b (43 : Int) {
+            True ↦ rt_delta base False rest;
+            False ↦ rt_delta base False xs
+          }
+      }
+  }
+
+fn rt_delta (base : Nat) (negative : Bool) (ds : List UInt8) : Option Nat =
+  match ds {
+    Nil ↦ None Nat;
+    Cons b rest ↦
+      match read_digits ds {
+        None ↦ None Nat;
+        Some digits ↦
+          match bounded_digits num31 Zero digits {
+            None ↦ None Nat;
+            Some offset ↦
+              let n : Nat =
+                match negative {
+                  True ↦ sub base offset;
+                  False ↦ add base offset
+                }
+              in
+                choose_within (bool_and (lt_nat num33 n) (lt_nat n num65)) n
+          }
+      }
+  }
+
+fn skip_rt_space (xs : List UInt8) : List UInt8 =
+  match xs {
+    Nil ↦ Nil UInt8;
+    Cons b rest ↦
+      match is_ascii_space b {
+        True ↦ skip_rt_space rest;
+        False ↦ xs
+      }
+  }
+
+fn lead (xs : List UInt8) : SignalLead =
+  match strip_prefix sig_prefix xs {
+    Some rest ↦ PrefixLead rest;
+    None ↦
+      match strip_prefix rt_min_prefix xs {
+        Some rest ↦ RtMinLead rest;
+        None ↦
+          match strip_prefix rt_max_prefix xs {
+            Some rest ↦ RtMaxLead rest;
+            None ↦ byte_lead xs
+          }
+      }
+  }
+
+fn byte_lead (xs : List UInt8) : SignalLead =
+  match xs {
+    Nil ↦ OtherLead;
+    Cons b rest ↦
+      match digit_code b {
+        True ↦ DecimalLead;
+        False ↦
+          match letter_code b {
+            True ↦ NameLead;
+            False ↦ OtherLead
+          }
+      }
+  }
+
+fn strip_prefix (prefix : List UInt8) (xs : List UInt8) : Option (List UInt8) =
+  match prefix {
+    Nil ↦ Some (List UInt8) xs;
+    Cons p more ↦
+      match xs {
+        Nil ↦ None (List UInt8);
+        Cons b rest ↦
+          match uint8_deceq_eq p b {
+            True ↦ strip_prefix more rest;
+            False ↦ None (List UInt8)
+          }
+      }
+  }
+
+fn lookup_name (xs : List UInt8) (entries : List SignalEntry) : Option Nat =
+  match entries {
+    Nil ↦ None Nat;
+    Cons entry rest ↦
+      match entry {
+        MkProd key n ↦
+          match list_eq UInt8 uint8_deceq_eq xs key {
+            True ↦ Some Nat n;
+            False ↦ lookup_name xs rest
+          }
+      }
+  }
+
+data SignalLead =
+  PrefixLead (List UInt8)
+  | DecimalLead
+  | RtMinLead (List UInt8)
+  | RtMaxLead (List UInt8)
+  | NameLead
+  | OtherLead
+
+fn ascii_upper (xs : List UInt8) : List UInt8 =
+  match xs {
+    Nil ↦ Nil UInt8;
+    Cons b rest ↦ Cons UInt8 (upper_byte b) (ascii_upper rest)
+  }
+
+fn upper_byte (b : UInt8) : UInt8 = choose_upper b (upper_lookup b)
+
+fn choose_upper (b : UInt8) (u : Option Upper) : UInt8 =
   match u {
-    UpperA ↦ (65 : UInt8);
-    UpperB ↦ (66 : UInt8);
-    UpperC ↦ (67 : UInt8);
-    UpperD ↦ (68 : UInt8);
-    UpperE ↦ (69 : UInt8);
-    UpperF ↦ (70 : UInt8);
-    UpperG ↦ (71 : UInt8);
-    UpperH ↦ (72 : UInt8);
-    UpperI ↦ (73 : UInt8);
-    UpperJ ↦ (74 : UInt8);
-    UpperK ↦ (75 : UInt8);
-    UpperL ↦ (76 : UInt8);
-    UpperM ↦ (77 : UInt8);
-    UpperN ↦ (78 : UInt8);
-    UpperO ↦ (79 : UInt8);
-    UpperP ↦ (80 : UInt8);
-    UpperQ ↦ (81 : UInt8);
-    UpperR ↦ (82 : UInt8);
-    UpperS ↦ (83 : UInt8);
-    UpperT ↦ (84 : UInt8);
-    UpperU ↦ (85 : UInt8);
-    UpperV ↦ (86 : UInt8);
-    UpperW ↦ (87 : UInt8);
-    UpperX ↦ (88 : UInt8);
-    UpperY ↦ (89 : UInt8);
-    UpperZ ↦ (90 : UInt8)
+    None ↦ b;
+    Some c ↦ upper_value c
   }
 
 fn upper_lookup (b : UInt8) : Option Upper =
@@ -316,403 +641,75 @@ fn upper_lookup_z (b : UInt8) : Option Upper =
     False ↦ None Upper
   }
 
-fn choose_upper (b : UInt8) (u : Option Upper) : UInt8 =
+fn upper_value (u : Upper) : UInt8 =
   match u {
-    None ↦ b;
-    Some c ↦ upper_value c
+    UpperA ↦ (65 : UInt8);
+    UpperB ↦ (66 : UInt8);
+    UpperC ↦ (67 : UInt8);
+    UpperD ↦ (68 : UInt8);
+    UpperE ↦ (69 : UInt8);
+    UpperF ↦ (70 : UInt8);
+    UpperG ↦ (71 : UInt8);
+    UpperH ↦ (72 : UInt8);
+    UpperI ↦ (73 : UInt8);
+    UpperJ ↦ (74 : UInt8);
+    UpperK ↦ (75 : UInt8);
+    UpperL ↦ (76 : UInt8);
+    UpperM ↦ (77 : UInt8);
+    UpperN ↦ (78 : UInt8);
+    UpperO ↦ (79 : UInt8);
+    UpperP ↦ (80 : UInt8);
+    UpperQ ↦ (81 : UInt8);
+    UpperR ↦ (82 : UInt8);
+    UpperS ↦ (83 : UInt8);
+    UpperT ↦ (84 : UInt8);
+    UpperU ↦ (85 : UInt8);
+    UpperV ↦ (86 : UInt8);
+    UpperW ↦ (87 : UInt8);
+    UpperX ↦ (88 : UInt8);
+    UpperY ↦ (89 : UInt8);
+    UpperZ ↦ (90 : UInt8)
   }
 
-fn upper_byte (b : UInt8) : UInt8 = choose_upper b (upper_lookup b)
+data Upper =
+  UpperA
+  | UpperB
+  | UpperC
+  | UpperD
+  | UpperE
+  | UpperF
+  | UpperG
+  | UpperH
+  | UpperI
+  | UpperJ
+  | UpperK
+  | UpperL
+  | UpperM
+  | UpperN
+  | UpperO
+  | UpperP
+  | UpperQ
+  | UpperR
+  | UpperS
+  | UpperT
+  | UpperU
+  | UpperV
+  | UpperW
+  | UpperX
+  | UpperY
+  | UpperZ
 
-fn ascii_upper (xs : List UInt8) : List UInt8 =
-  match xs {
-    Nil ↦ Nil UInt8;
-    Cons b rest ↦ Cons UInt8 (upper_byte b) (ascii_upper rest)
-  }
+fn code_is (b : UInt8) (n : Int) : Bool = eq_int (uint8_to_int b) n
 
-fn strip_prefix (prefix : List UInt8) (xs : List UInt8) : Option (List UInt8) =
-  match prefix {
-    Nil ↦ Some (List UInt8) xs;
-    Cons p more ↦
-      match xs {
-        Nil ↦ None (List UInt8);
-        Cons b rest ↦
-          match same_byte p b {
-            True ↦ strip_prefix more rest;
-            False ↦ None (List UInt8)
-          }
-      }
-  }
+fn interval (a : Int) (b : Int) (c : Int) : Bool = bool_and (leq_int a c) (leq_int c b)
 
-data SignalLead =
-  PrefixLead (List UInt8)
-  | DecimalLead
-  | RtMinLead (List UInt8)
-  | RtMaxLead (List UInt8)
-  | NameLead
-  | OtherLead
+fn digit_code (b : UInt8) : Bool = interval (48 : Int) (57 : Int) (uint8_to_int b)
 
-fn byte_lead (xs : List UInt8) : SignalLead =
-  match xs {
-    Nil ↦ OtherLead;
-    Cons b rest ↦
-      match digit_code b {
-        True ↦ DecimalLead;
-        False ↦
-          match letter_code b {
-            True ↦ NameLead;
-            False ↦ OtherLead
-          }
-      }
-  }
+fn letter_code (b : UInt8) : Bool = interval (65 : Int) (90 : Int) (uint8_to_int b)
 
-fn lead (xs : List UInt8) : SignalLead =
-  match strip_prefix sig_prefix xs {
-    Some rest ↦ PrefixLead rest;
-    None ↦
-      match strip_prefix rt_min_prefix xs {
-        Some rest ↦ RtMinLead rest;
-        None ↦
-          match strip_prefix rt_max_prefix xs {
-            Some rest ↦ RtMaxLead rest;
-            None ↦ byte_lead xs
-          }
-      }
-  }
+fn named (name : List UInt8) (n : Nat) : SignalEntry = MkProd (List UInt8) Nat name n
 
-fn lookup_name (xs : List UInt8) (entries : List SignalEntry) : Option Nat =
-  match entries {
-    Nil ↦ None Nat;
-    Cons entry rest ↦
-      match entry {
-        MkProd key n ↦
-          match list_eq UInt8 same_byte xs key {
-            True ↦ Some Nat n;
-            False ↦ lookup_name xs rest
-          }
-      }
-  }
-
-fn digit_number (b : UInt8) : Nat =
-  match code_is b (49 : Int) {
-    True ↦ num1;
-    False ↦
-      match code_is b (50 : Int) {
-        True ↦ num2;
-        False ↦
-          match code_is b (51 : Int) {
-            True ↦ num3;
-            False ↦
-              match code_is b (52 : Int) {
-                True ↦ num4;
-                False ↦
-                  match code_is b (53 : Int) {
-                    True ↦ num5;
-                    False ↦
-                      match code_is b (54 : Int) {
-                        True ↦ num6;
-                        False ↦
-                          match code_is b (55 : Int) {
-                            True ↦ num7;
-                            False ↦
-                              match code_is b (56 : Int) {
-                                True ↦ num8;
-                                False ↦
-                                  match code_is b (57 : Int) {
-                                    True ↦ num9;
-                                    False ↦ Zero
-                                  }
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-      }
-  }
-
-fn read_digits (xs : List UInt8) : Option (List Nat) =
-  match xs {
-    Nil ↦ Some (List Nat) (Nil Nat);
-    Cons b rest ↦
-      match digit_code b {
-        True ↦ extend_digits (digit_number b) (read_digits rest);
-        False ↦ None (List Nat)
-      }
-  }
-
-fn drop_digit_zeros (ds : List Nat) : List Nat =
-  match ds {
-    Nil ↦ Nil Nat;
-    Cons d rest ↦
-      match d {
-        Zero ↦ drop_digit_zeros rest;
-        Suc k ↦ ds
-      }
-  }
-
-fn lex_le (ds : List Nat) (limit : List Nat) : Bool =
-  match ds {
-    Nil ↦ True;
-    Cons d rest ↦
-      match limit {
-        Nil ↦ False;
-        Cons bound more ↦
-          match lt_nat d bound {
-            True ↦ True;
-            False ↦
-              match lt_nat bound d {
-                True ↦ False;
-                False ↦ lex_le rest more
-              }
-          }
-      }
-  }
-
-fn decimal_shift (acc : Nat) (d : Nat) : Nat = add (mul acc num10) d
-
-fn bounded_digits (limit : Nat) (acc : Nat) (ds : List Nat) : Option Nat =
-  match ds {
-    Nil ↦ Some Nat acc;
-    Cons d rest ↦
-      let n : Nat =
-        decimal_shift acc d
-      in
-        match lt_nat n limit {
-          True ↦ bounded_digits limit n rest;
-          False ↦ None Nat
-        }
-  }
-
-fn reduce_low_byte (fuel : Nat) (n : Nat) : Nat =
-  match fuel {
-    Zero ↦ n;
-    Suc more ↦
-      match lt_nat n num256 {
-        True ↦ n;
-        False ↦ reduce_low_byte more (sub n num256)
-      }
-  }
-
-fn low_byte (acc : Nat) (ds : List Nat) : Nat =
-  match ds {
-    Nil ↦ acc;
-    Cons d rest ↦ low_byte (reduce_low_byte num10 (decimal_shift acc d)) rest
-  }
-
-fn choose_within (flag : Bool) (n : Nat) : Option Nat =
-  match flag {
-    True ↦ Some Nat n;
-    False ↦ None Nat
-  }
-
-fn finish (out : Option Nat) : Option Nat =
-  match out {
-    None ↦ None Nat;
-    Some n ↦ choose_within (lt_nat n num65) n
-  }
-
-fn shell_status (n : Nat) : Option Nat =
-  choose_within (bool_and (lt_nat num127 n) (lt_nat n num193)) (sub n num128)
-
-fn status_beyond_small (digits : List Nat) : Option Nat =
-  let count : Nat =
-    length Nat digits
-  in
-    match bool_or
-      (lt_nat count num10)
-      (bool_and (lt_nat count num11) (lex_le digits max_status)) {
-      False ↦ None Nat;
-      True ↦
-        let residue : Nat =
-          low_byte Zero digits
-        in
-          match lt_nat residue num65 {
-            True ↦ Some Nat residue;
-            False ↦
-              match lt_nat count num4 {
-                False ↦ None Nat;
-                True ↦
-                  match bounded_digits num193 Zero digits {
-                    Some n ↦ shell_status n;
-                    None ↦ None Nat
-                  }
-              }
-          }
-    }
-
-fn prefer_small (small : Option Nat) (digits : List Nat) : Option Nat =
-  match small {
-    Some n ↦ Some Nat n;
-    None ↦ status_beyond_small (drop_digit_zeros digits)
-  }
-
-fn decimal_raw (prefixed : Bool) (ds : Option (List Nat)) : Option Nat =
-  match ds {
-    None ↦ None Nat;
-    Some digits ↦
-      let small : Option Nat =
-        bounded_digits num65 Zero digits
-      in
-        match prefixed {
-          True ↦ small;
-          False ↦ prefer_small small digits
-        }
-  }
-
-fn skip_rt_space (xs : List UInt8) : List UInt8 =
-  match xs {
-    Nil ↦ Nil UInt8;
-    Cons b rest ↦
-      match space_code b {
-        True ↦ skip_rt_space rest;
-        False ↦ xs
-      }
-  }
-
-fn rt_delta (base : Nat) (negative : Bool) (ds : List UInt8) : Option Nat =
-  match ds {
-    Nil ↦ None Nat;
-    Cons b rest ↦
-      match read_digits ds {
-        None ↦ None Nat;
-        Some digits ↦
-          match bounded_digits num31 Zero digits {
-            None ↦ None Nat;
-            Some offset ↦
-              let n : Nat =
-                match negative {
-                  True ↦ sub base offset;
-                  False ↦ add base offset
-                }
-              in
-                choose_within (bool_and (lt_nat num33 n) (lt_nat n num65)) n
-          }
-      }
-  }
-
-fn rt_signed (base : Nat) (xs : List UInt8) : Option Nat =
-  match xs {
-    Nil ↦ None Nat;
-    Cons b rest ↦
-      match code_is b (45 : Int) {
-        True ↦ rt_delta base True rest;
-        False ↦
-          match code_is b (43 : Int) {
-            True ↦ rt_delta base False rest;
-            False ↦ rt_delta base False xs
-          }
-      }
-  }
-
-fn rt_raw (base : Nat) (off : List UInt8) : Option Nat =
-  match off {
-    Nil ↦ Some Nat base;
-    Cons b rest ↦ rt_signed base (skip_rt_space off)
-  }
-
-fn remainder (prefixed : Bool) (xs : List UInt8) (kind : SignalLead) : Option Nat =
-  match kind {
-    PrefixLead after ↦ None Nat;
-    DecimalLead ↦ decimal_raw prefixed (read_digits xs);
-    RtMinLead off ↦ rt_raw num34 off;
-    RtMaxLead off ↦ rt_raw num64 off;
-    NameLead ↦ lookup_name xs signal_name_table;
-    OtherLead ↦ None Nat
-  }
-
-fn bare_route (xs : List UInt8) (kind : SignalLead) : Option Nat =
-  match kind {
-    PrefixLead after ↦ remainder True after (lead after);
-    DecimalLead ↦ decimal_raw False (read_digits xs);
-    RtMinLead off ↦ rt_raw num34 off;
-    RtMaxLead off ↦ rt_raw num64 off;
-    NameLead ↦ lookup_name xs signal_name_table;
-    OtherLead ↦ None Nat
-  }
-
-fn parse_folded (xs : List UInt8) : Option Nat = finish (bare_route xs (lead xs))
-
-fn status_decimal (xs : List UInt8) : Option Nat =
-  status_kind (ascii_upper xs) (lead (ascii_upper xs))
-
-fn status_kind (xs : List UInt8) (k : SignalLead) : Option Nat =
-  match digit_kind k {
-    False ↦ None Nat;
-    True ↦ finish (decimal_raw False (read_digits xs))
-  }
-
-fn small_decimal (xs : List UInt8) : Option Nat =
-  small_kind (ascii_upper xs) (lead (ascii_upper xs))
-
-fn digit_kind (k : SignalLead) : Bool =
-  match k {
-    PrefixLead rest ↦ False;
-    DecimalLead ↦ True;
-    RtMinLead off ↦ False;
-    RtMaxLead off ↦ False;
-    NameLead ↦ False;
-    OtherLead ↦ False
-  }
-
-fn digit_led (xs : List UInt8) : Bool = digit_kind (lead xs)
-
-fn name_kind (k : SignalLead) : Bool =
-  match k {
-    PrefixLead rest ↦ False;
-    DecimalLead ↦ False;
-    RtMinLead off ↦ False;
-    RtMaxLead off ↦ False;
-    NameLead ↦ True;
-    OtherLead ↦ False
-  }
-
-fn name_led (xs : List UInt8) : Bool = name_kind (lead xs)
-
-fn other_kind (k : SignalLead) : Bool =
-  match k {
-    PrefixLead rest ↦ False;
-    DecimalLead ↦ False;
-    RtMinLead off ↦ False;
-    RtMaxLead off ↦ False;
-    NameLead ↦ False;
-    OtherLead ↦ True
-  }
-
-fn other_led (xs : List UInt8) : Bool = other_kind (lead xs)
-
-fn small_kind (xs : List UInt8) (k : SignalLead) : Option Nat =
-  match digit_kind k {
-    False ↦ None Nat;
-    True ↦ finish (decimal_raw True (read_digits xs))
-  }
-
-fn prefix_expected (folded : List UInt8) (k : SignalLead) : Option Nat =
-  match k {
-    PrefixLead rest ↦ None Nat;
-    DecimalLead ↦ small_kind folded k;
-    RtMinLead off ↦ finish (bare_route folded k);
-    RtMaxLead off ↦ finish (bare_route folded k);
-    NameLead ↦ finish (bare_route folded k);
-    OtherLead ↦ finish (bare_route folded k)
-  }
-
-fn rt_signal (base : Nat) (off : List UInt8) : Option Nat =
-  finish (rt_raw base (ascii_upper off))
-
-fn named_proposition (entry : SignalEntry) : Omega =
-  match entry {
-    MkProd name n ↦
-      And
-        (Equal (Option Nat) (parse_signal name) (Some Nat n))
-        (Equal (Option Nat) (parse_signal (list_append UInt8 sig_prefix name)) (Some Nat n))
-  }
-
-fn extend_digits (d : Nat) (r : Option (List Nat)) : Option (List Nat) =
-  match r {
-    None ↦ None (List Nat);
-    Some ds ↦ Some (List Nat) (Cons Nat d ds)
-  }
+def SignalEntry = Prod (List UInt8) Nat
 
 theorem upper_literal_stable
       (x : Upper)
@@ -949,7 +946,8 @@ theorem finish_name_cons
       → lookup_unchanged xs rest
       → lookup_unchanged xs (Cons SignalEntry entry rest) =
   match entry {
-    MkProd key n ↦ finish_name_value n (list_eq UInt8 same_byte xs key) (lookup_name xs rest)
+    MkProd key n ↦
+      finish_name_value n (list_eq UInt8 uint8_deceq_eq xs key) (lookup_name xs rest)
   }
 
 theorem finish_lookup
