@@ -36,9 +36,11 @@
 //! RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY owns.
 //! RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE transfers each bracket fixture's
 //! K through its row's own context (Architect evt_730zj5tw27tme), and the
-//! fixtures then stop at the checked-IH capture refusal (aggregates.rs:5448),
-//! which RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE owns. The
-//! selected-pending fixture now builds and runs natively.
+//! fixtures then stopped at the checked-IH capture refusal (aggregates.rs:5448).
+//! RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE admits a static
+//! argument run word in a checked-IH captured environment by the plan's ruled
+//! run (Architect evt_p1cy4m6xeqyn), and both bracket fixtures now build to
+//! close. The selected-pending fixture builds and runs natively.
 
 #![cfg(target_os = "linux")]
 
@@ -148,6 +150,9 @@ fn profile() -> BoundaryResourceProfileV3 {
 }
 
 struct Observed {
+    /// Whether the native build completed, which it does only after every
+    /// close pass of lowering has run. `refusal` and `code` are empty then.
+    built: bool,
     refusal: String,
     /// The refusal's diagnostic code, which its text does not carry.
     code: String,
@@ -164,8 +169,8 @@ struct Observed {
 }
 
 /// Build `example` in process, as `ken native-build` does for an isolated
-/// source, and return the build's refusal with the families, static formal
-/// runs and response rows observed while planning it.
+/// source, and return the build's outcome (its refusal, if any) with the
+/// families, static formal runs and response rows observed while planning it.
 fn build(example: &str, suppress_reissue: bool) -> Observed {
     let path = repository().join(format!("examples/{example}/{example}.ken"));
     build_source(example, &std::fs::read_to_string(&path).unwrap(), suppress_reissue)
@@ -249,16 +254,19 @@ fn build_source_observed(
                     });
                 let ((((((built, families), rows), runs), environment_refusals), admissions), meet_refusals) =
                     observed;
-                let (refusal, code) = match built {
-                    Ok(_) => panic!("{example}: the native build was expected to refuse"),
-                    Err(error) => (error.to_string(), error.code().as_str().to_owned()),
+                let (built, refusal, code) = match built {
+                    Ok(_) => (true, String::new(), String::new()),
+                    Err(error) => {
+                        assert_eq!(
+                            std::fs::read_dir(artifacts.path()).unwrap().count(),
+                            0,
+                            "{example}: a refused build leaves no artifact"
+                        );
+                        (false, error.to_string(), error.code().as_str().to_owned())
+                    }
                 };
-                assert_eq!(
-                    std::fs::read_dir(artifacts.path()).unwrap().count(),
-                    0,
-                    "{example}: a refused build leaves no artifact"
-                );
                 Observed {
+                    built,
                     refusal,
                     code,
                     families,
@@ -431,37 +439,25 @@ const BRACKET_PLACEMENT_REFUSAL: &str = concat!(
     "bracket settlement is lowered outside its K call's emission placement"
 );
 
-/// The checked-IH capture refusal (aggregates.rs:5448), the present first
-/// boundary of the bracket fixtures once their K transfers through the row's
-/// own context (RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE, Architect
-/// evt_730zj5tw27tme): a checked-IH capture child carries no source
-/// occurrence. RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE owns
-/// the next move.
-const CHECKED_IH_CAPTURE_REFUSAL: &str = concat!(
-    "ObjectEmission/checked_process_object: Cranelift backend failure: native static ",
-    "transition planner invariant failed; please report this compiler bug: a checked-IH ",
-    "capture child carries no source occurrence, so there is nothing to reconcile the ",
-    "emitter's operand against"
-);
 
 /// line_service's and supervisor's transition boundary.
 fn bracket_settlement_placement_refusal() -> Next {
     Next::Exact { code: "N0003", refusal: BRACKET_PLACEMENT_REFUSAL.to_string() }
 }
 
-/// Transition pin; RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE
-/// owns the next move. The build moves past pending-call admission, the C4
-/// worker disposition refusal, the value-position refusal and the bracket
-/// settlement (its K transfers through the row's own context), and stops at
-/// the checked-IH capture refusal.
-fn assert_checked_ih_capture_refusal(label: &str, observed: &Observed) {
+/// The bracket fixture builds to close. The build moves past pending-call
+/// admission, the C4 worker disposition refusal, the value-position refusal,
+/// the bracket settlement (its K transfers through the row's own context) and
+/// the checked-IH captured environment, whose static argument run words are
+/// admitted by the plan's ruled run
+/// (RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE), and completes, so
+/// every close pass of lowering has run.
+fn assert_builds_to_close(label: &str, observed: &Observed) {
     assert!(
-        !observed.refusal.contains(WORKER_TEMPLATE_REFUSAL),
-        "{label}: regressed to the C4 refusal: {}",
-        observed.refusal
+        observed.built,
+        "{label}: the native build refused before close: {} {}",
+        observed.code, observed.refusal
     );
-    assert_eq!(observed.code, "N0003", "{label}: {}", observed.refusal);
-    assert_eq!(observed.refusal, CHECKED_IH_CAPTURE_REFUSAL, "{label}");
 }
 
 /// Every pending-call admission the build issued, grouped by producer, split
@@ -890,6 +886,7 @@ fn build_and_run_source(example: &str, source: &str) -> NativeRun {
                 .unwrap_or_else(|error| panic!("{example}: interpreter run: {error:?}"));
                 NativeRun {
                     observed: Observed {
+                        built: true,
                         refusal: String::new(),
                         code: String::new(),
                         families,
@@ -935,18 +932,16 @@ fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentR
 fn assert_issued_per_specialization(family: &str) {
     let label = "two-specialization bracket";
     let issued = build_source(label, TWO_SPECIALIZATION_BRACKET, false);
-    // Transition pin; RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE
-    // owns the next move. MEASURED: the refusal, its code, the absence of the C4 refusal and
-    // the families recorded on the two-specialization fixture.
-    // CLAIMED: the boundary environment issuer and the result-proof builder
-    // admit a closure-argument specialization's capture words per (owner,
-    // seat), closure-argument units are lowered under their own owner,
-    // pending-call admission is issued per copy, and C4 admits the covered
-    // template-only overrides, so no closure-argument family refuses, and the
-    // build moves past the value-position refusal and the bracket settlement
-    // to the checked-IH capture refusal. THE GAP: the text is the only
-    // discriminator between this and other planner-invariant N0003 refusals.
-    assert_checked_ih_capture_refusal(label, &issued);
+    // Durable invariant. MEASURED: the build outcome and the families recorded
+    // on the two-specialization fixture. CLAIMED: the boundary environment
+    // issuer and the result-proof builder admit a closure-argument
+    // specialization's capture words per (owner, seat), closure-argument units
+    // are lowered under their own owner, pending-call admission is issued per
+    // copy, C4 admits the covered template-only overrides, and the checked-IH
+    // captured environment admits its static argument run words, so no
+    // closure-argument family refuses and the build reaches close. THE GAP: the
+    // artifact is not run here, so native parity is not claimed.
+    assert_builds_to_close(label, &issued);
     assert!(
         issued.families.is_empty(),
         "{label}: a closure-argument owner family refused first: {:?}",
@@ -995,9 +990,8 @@ fn assert_issued_per_specialization(family: &str) {
 // demand, and the owner law's verdict on each. CLAIMED: every such row is
 // rooted at its own specialization with its own identity, the replaced
 // declaration is provenance only, and the owner validator admits it. THE
-// GAP: the build still refuses later, at the bracket settlement, so the rows
-// are observed at installation rather than in an emitted artifact. The
-// first-family assertion inside is a transition pin, labelled there.
+// GAP: the rows are observed at installation; the emitted artifact is built
+// but not run.
 #[test]
 fn response_rows_are_issued_once_per_closure_argument_specialization() {
     assert_issued_per_specialization(RESPONSE_FAMILY);
@@ -1062,10 +1056,9 @@ fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
 // owner that is not its own emission root gains a companion verdict owned by
 // that root with the same arena answer. CLAIMED: the guard refuses only when
 // per-owner verdicts disagree; two owners under one root that agree fold as
-// before, so no meet refusal is raised and the build refuses later, at the
-// checked-IH capture refusal
-// RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE owns, with no family. A guard that refused on any same-root pair would
-// refuse here. THE GAP: the agreeing pair is supplied by test support, at the
+// before, so no meet refusal is raised, no family refuses, and the build
+// reaches close. A guard that refused on any same-root pair would refuse
+// here. THE GAP: the agreeing pair is supplied by test support, at the
 // same guarded sites where the opposite-answer row shows the companion
 // reaches the guard.
 #[test]
@@ -1082,20 +1075,19 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
         "{label}: a closure-argument owner family refused under the agreeing companion: {:?}",
         agreeing.families
     );
-    assert_checked_ih_capture_refusal(label, &agreeing);
+    assert_builds_to_close(label, &agreeing);
 }
 
-// Transition sentinel, retired by
-// RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE, which takes this
-// fixture to close. MEASURED: the first code/text, absence of the C4
-// refusal, and no refused owner family or boundary environment read.
-// CLAIMED: the single-copy fixture moves past owner validation, C4, the
-// value-position refusal and the bracket settlement (its K transfers through
-// the row's own context, RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE), and
-// stops at the checked-IH capture refusal, byte-identical to the
-// two-specialization fixture's. THE GAP: the
-// test itself pins the text, not its producer, and this fixture is outside
-// the 21-region 7e D0 census, so its region placement is unmeasured.
+// Durable invariant. MEASURED: the build outcome, and no refused owner family
+// or boundary environment read. CLAIMED: the single-copy fixture moves past
+// owner validation, C4, the value-position refusal, the bracket settlement (its
+// K transfers through the row's own context,
+// RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE) and the checked-IH captured
+// environment, whose static argument run words the plan's ruled run admits
+// (RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE), and reaches close.
+// THE GAP: the artifact is not run, so native parity is not claimed, and this
+// fixture is outside the 21-region 7e D0 census, so its region placement is
+// unmeasured.
 // The template-only override count is 0: that is the CAPACITY 7d consumer
 // census outcome, which keeps both bodies executable (Architect
 // evt_7wj1gq3jm7v0n items 1 and 2; Steward evt_2cxjmfq2399xy). The earlier
@@ -1108,12 +1100,7 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
 fn one_specialization_bracket_moves_past_worker_disposition() {
     let label = "one-specialization bracket";
     let observed = build_source(label, ONE_SPECIALIZATION_BRACKET, false);
-    assert!(
-        !observed.refusal.contains(WORKER_TEMPLATE_REFUSAL),
-        "{label}: regressed to the C4 refusal: {}", observed.refusal
-    );
-    assert_eq!(observed.code, "N0003", "{label}: {}", observed.refusal);
-    assert_eq!(observed.refusal, CHECKED_IH_CAPTURE_REFUSAL, "{label}");
+    assert_builds_to_close(label, &observed);
     assert!(
         observed.families.is_empty(),
         "{label}: a closure-argument owner family refused first: {:?}",
@@ -1278,9 +1265,10 @@ const TEMPLATE_ONLY_CENSUS_DISAGREEMENT: &str = concat!(
 );
 
 /// Build `source` on the CLI's 256 MiB elaboration stack and return the
-/// refusal's code and text. With `drop_capturing_workers`, the template-only
-/// decision ignores the capturing-worker class of its census on this thread.
-fn census_refusal(label: &str, source: &str, drop_capturing_workers: bool) -> (String, String) {
+/// refusal's code and text, or `None` when the build completes. With
+/// `drop_capturing_workers`, the template-only decision ignores the
+/// capturing-worker class of its census on this thread.
+fn census_refusal(source: &str, drop_capturing_workers: bool) -> Option<(String, String)> {
     let roots = [repository().join("catalog/packages")];
     let artifacts = tempfile::tempdir().unwrap();
     std::thread::scope(|scope| {
@@ -1302,11 +1290,7 @@ fn census_refusal(label: &str, source: &str, drop_capturing_workers: bool) -> (S
                 } else {
                     build()
                 };
-                let error = match built {
-                    Ok(_) => panic!("{label}: the native build was expected to refuse"),
-                    Err(error) => error,
-                };
-                (error.code().as_str().to_owned(), error.to_string())
+                built.err().map(|error| (error.code().as_str().to_owned(), error.to_string()))
             })
             .unwrap()
             .join()
@@ -1327,12 +1311,13 @@ fn census_refusal(label: &str, source: &str, drop_capturing_workers: bool) -> (S
 #[test]
 fn template_only_worker_body_disagreeing_with_its_census_refuses_at_planning() {
     let label = "two-specialization bracket";
-    let (code, refusal) = census_refusal(label, TWO_SPECIALIZATION_BRACKET, true);
+    let (code, refusal) = census_refusal(TWO_SPECIALIZATION_BRACKET, true)
+        .unwrap_or_else(|| panic!("{label}: the mutated build was expected to refuse"));
     assert_eq!(code, "N0003", "{label}: {refusal}");
     assert_eq!(refusal, TEMPLATE_ONLY_CENSUS_DISAGREEMENT, "{label}");
-    let (_, unmutated) = census_refusal(label, TWO_SPECIALIZATION_BRACKET, false);
-    assert_ne!(
-        unmutated, TEMPLATE_ONLY_CENSUS_DISAGREEMENT,
-        "{label}: the census disagreement refusal fired without the mutation"
+    let unmutated = census_refusal(TWO_SPECIALIZATION_BRACKET, false);
+    assert!(
+        unmutated.as_ref().is_none_or(|(_, refusal)| refusal != TEMPLATE_ONLY_CENSUS_DISAGREEMENT),
+        "{label}: the census disagreement refusal fired without the mutation: {unmutated:?}"
     );
 }
