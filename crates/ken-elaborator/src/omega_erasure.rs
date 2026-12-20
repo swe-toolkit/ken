@@ -5,7 +5,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ken_kernel::subst::{subst0, subst_levels, subst_outer, subst_tel, weaken};
-use ken_kernel::{infer, whnf, Context, GlobalEnv, GlobalId, InductiveDecl, KernelError, Level, Term};
+use ken_kernel::{
+    infer, whnf, Context, Decl, GlobalEnv, GlobalId, InductiveDecl, KernelError, Level, Term,
+};
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the
 /// ascriptions the elaborator places on motives, while the kernel infers
@@ -520,19 +522,39 @@ pub fn is_omega_classified(env: &GlobalEnv, ctx: &Context, ty: &Term) -> Result<
         Err(KernelError::Msg(reason)) if reason.contains("cannot infer an introduction form") => {
             // Eliminator method types are constructed by the kernel as Π
             // telescopes whose codomain can contain an unapplied motive λ.
-            // Rung 1 contracts β-redexes only (no δ/ι/ζ), so the kernel infers
-            // the sort of a term near its checked size. Rung 2, taken on any
-            // rung-1 error, is the previous full normalization. A β-reduct
-            // has a convertible sort, so both rungs give the same Ω/Type
-            // classification; the kernel still decides the sort in both.
+            // Kernel checking reduces that codomain at use, whereas raw
+            // inference of the unreduced telescope cannot synthesize λ.
+            // Rung 1 contracts β-redexes only (no δ/ι/ζ), so the kernel
+            // first infers the sort near the checked type's size. On a rung-1
+            // error, rung 2 normalizes the already-checked type while keeping
+            // recursive transparent constants folded where unfolding is
+            // stuck. Folding only declines kernel reductions, so either rung
+            // preserves the Ω/Type classification, which the kernel decides.
             match infer_node(env, ctx, &beta_reduce(ty)) {
                 Ok(sort) => sort,
-                Err(_) => infer_node(env, ctx, &ken_kernel::normalize(env, ctx, ty))?,
+                Err(_) => {
+                    let folds = recursive_transparent_ids(env);
+                    infer_node(
+                        env,
+                        ctx,
+                        &ken_kernel::normalize_folding(env, ctx, ty, &folds),
+                    )?
+                }
             }
         }
         Err(error) => return Err(error),
     };
     Ok(matches!(whnf(env, ctx, &sort), Term::Omega(_)))
+}
+
+/// Every transparent constant on a cycle of transparent-body references.
+fn recursive_transparent_ids(env: &GlobalEnv) -> BTreeSet<GlobalId> {
+    env.decls()
+        .filter_map(|decl| match decl {
+            Decl::Transparent { id, .. } if env.is_recursive_transparent(*id) => Some(*id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Build the plan from a closed, already admitted body and its checked type.
@@ -1279,6 +1301,137 @@ fn rewrite(
 mod tests {
     use super::*;
     use crate::ElabEnv;
+
+    /// Stack for the classifier pin. MEASURED in a debug test build on a
+    /// 16 KiB grid: with the folding fallback the classification needs more
+    /// than 480 KiB and passes at 496 KiB, so 1 MiB leaves 528 KiB for
+    /// build and toolchain variation. With the fallback reverted to full
+    /// normalization the same thread overflows this stack, and 16 MiB; at
+    /// 256 MiB it exhausts an 8 GiB address-space cap instead. The size is
+    /// fixed so the outcome does not borrow the ambient `RUST_MIN_STACK`,
+    /// which `Builder::stack_size` overrides. Elaboration of the fixture is
+    /// outside the bound.
+    const CLASSIFIER_STACK: usize = 1 << 20;
+
+    /// The `eq` field type of R1's `DecEq (Fin n)` record literal and the
+    /// `sound` field type of a variant record, under the context `n : Nat`.
+    /// Projection erasure classifies a field type with the record's earlier
+    /// fields substituted; for R1 that puts the bare `eq` λ at an
+    /// application head, which β-reduction makes inferable. The variant
+    /// record's first field is the pair `(eq, n)` at `(f : eq_type) × Nat`,
+    /// and its `sound` field type reads `eq` as that field's `.1`, so the
+    /// substituted type holds `(eq, n).1`, which β leaves in place. The
+    /// kernel checks the pair at its field type and the variant record,
+    /// with R1's own `sound` value, at its Σ type.
+    fn record_field_types() -> (ElabEnv, Context, Term, Term) {
+        let source =
+            include_str!("../../ken-cli/tests/fixtures/rt_interp_deceq_record_recursive_eq.ken");
+        let mut env = ElabEnv::new().expect("checked prelude");
+        let roots =
+            [std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
+        env.elaborate_isolated_file_strict_v1(&roots, source)
+            .expect("checked R1");
+        let Decl::Transparent { body, ty, .. } = env
+            .env
+            .lookup(env.globals["vertex_eq"])
+            .expect("checked vertex_eq")
+        else {
+            panic!("vertex_eq must have a body");
+        };
+        let Term::Lam(index, record) = body else {
+            panic!("vertex_eq takes the vertex count");
+        };
+        let Term::Pair(eq, fields) = record.as_ref() else {
+            panic!("the record literal starts with its eq field");
+        };
+        let Term::Pair(sound_value, _) = fields.as_ref() else {
+            panic!("the sound field follows eq");
+        };
+        let Term::Pi(_, dictionary) = ty else {
+            panic!("vertex_eq has a Π type");
+        };
+        let mut ctx = Context::new();
+        ctx.push(index.as_ref().clone());
+        let Term::Sigma(eq_type, rest) = whnf(&env.env, &ctx, dictionary) else {
+            panic!("DecEq (Fin n) is a Σ record");
+        };
+        let Term::Sigma(sound_type, _) = *rest else {
+            panic!("the sound field follows eq");
+        };
+        let first_type = Term::sigma((*eq_type).clone(), index.as_ref().clone());
+        let first = Term::pair(eq.as_ref().clone(), Term::Var(0));
+        ken_kernel::check(&env.env, &ctx, &first, &first_type)
+            .expect("the pair checks at its field type");
+        let sound_of_first = subst0(
+            &ken_kernel::subst::shift(&sound_type, 1, 1),
+            &Term::proj1(Term::Var(0)),
+        );
+        let variant = Term::pair(first.clone(), sound_value.as_ref().clone());
+        let variant_type = Term::sigma(first_type, sound_of_first.clone());
+        ken_kernel::check(&env.env, &ctx, &variant, &variant_type)
+            .expect("the variant record checks");
+        let sound = subst0(&sound_of_first, &first);
+        (env, ctx, *eq_type, sound)
+    }
+
+    /// Durable invariant (16 §8.2, 42 §2 and §3.2; Architect ruling
+    /// evt_3f14pmyvps3mx, pin 5). MEASURED: the kernel checks the variant
+    /// record whose `sound` field type this is; kernel inference refuses
+    /// that type as an introduction form, and so does rung 1 after
+    /// β-reduction, so classification takes the folding rung; on a stated
+    /// stack that rung classifies the type as Ω and the `eq` field type as
+    /// not Ω. CLAIMED: the folding rung's reduct stops at stuck recursive
+    /// constants (`nat_same`, `fin_nat`) instead of unfolding them under
+    /// their matches. With the rung reverted to `ken_kernel::normalize`, the
+    /// classifier thread overflows this stack. THE GAP: this test builds the
+    /// variant record in core; no surface program found on this base reaches
+    /// the folding rung, because R1's own field type is inferable after β.
+    /// On this base the surface refuses a projection of an earlier field
+    /// inside a later field type in two forms: a named projection in a class
+    /// field type (`.field`: E0038), and a positional `.1` written in type
+    /// position (E0001). The same Σ written as the body of a `Type`-valued
+    /// function, where `.1` is an expression, is accepted, but its later
+    /// component is not classified through its substituted type. None of
+    /// these surface forms reaches the folding rung. A recursive
+    /// constant whose unfolding is canonical and holds a stuck self-call is
+    /// not reached here either.
+    #[test]
+    fn classifier_fallback_keeps_recursive_eq_folded_in_record_field_type() {
+        let (env, ctx, eq_type, sound) = record_field_types();
+        let refusal = infer(&env.env, &ctx, &sound).expect_err("the pair is not inferred");
+        assert!(
+            matches!(&refusal, KernelError::Msg(reason) if reason.contains("cannot infer an introduction form")),
+            "the sound field type must reach the classifier fallback, got {refusal:?}"
+        );
+        let rung1 = infer_node(&env.env, &ctx, &beta_reduce(&sound))
+            .expect_err("β leaves the projected pair");
+        assert!(
+            matches!(&rung1, KernelError::Msg(reason) if reason.contains("cannot infer an introduction form")),
+            "the witness must pass rung 1 to the folding rung, got {rung1:?}"
+        );
+        let (sound_omega, eq_omega) = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("classifier-fallback-pin".into())
+                .stack_size(CLASSIFIER_STACK)
+                .spawn_scoped(scope, || {
+                    (
+                        is_omega_classified(&env.env, &ctx, &sound),
+                        is_omega_classified(&env.env, &ctx, &eq_type),
+                    )
+                })
+                .expect("spawn classifier thread")
+                .join()
+                .expect("classifier thread returned")
+        });
+        assert!(
+            sound_omega.expect("sound field type classifies"),
+            "sound is a proof field"
+        );
+        assert!(
+            !eq_omega.expect("eq field type classifies"),
+            "eq is computational"
+        );
+    }
 
     /// Durable invariant (16 §8.2, 42 §5). On the checked `go` body under
     /// its recursion barrier, DECISION's empty-fold result agrees with full
