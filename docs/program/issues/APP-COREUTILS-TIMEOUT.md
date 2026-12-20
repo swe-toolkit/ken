@@ -24,11 +24,9 @@ client for `Capability.Process.Signal` (SIGNAL-OPERAND `3cd147b2a`) and reuses
 
 ## Base
 
-SIGNAL-OPERAND `3cd147b2a` is routed but not landed, on old main `93c739181`.
-Start from a two-parent composition of current `origin/main` and `3cd147b2a`
-whose tree equals their merge-tree, and put the tool on top. The candidate lands
-after SIGNAL-OPERAND, never before. If SIGNAL-OPERAND lands first, rebase onto
-main instead.
+Held until SIGNAL-OPERAND `3cd147b2a` lands (COORDINATION §15; ergo-leader
+`evt_60vhvvb6z6d8p`). The Steward then re-kicks it from the then-current
+`origin/main`. Do not build on the unlanded candidate.
 
 ## Settled design (Architect evt_4twgcccj7wrx5)
 
@@ -101,4 +99,4 @@ Stop on any of:
 - `readiness_register` on a `ChildProcess` does not elaborate in a client
   program;
 - `ReadinessReady` followed by `wait_child` loses the exit status;
-- the import of `Capability.Process.Signal` from the composition fails.
+- the import of `Capability.Process.Signal` fails on main.
