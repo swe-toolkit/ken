@@ -201,25 +201,13 @@ fn all_256_octets_at_spacing_four() {
     expands(&input, &["-t", "4"], &expected);
 }
 
-/// Promise class: normative compatibility vector for a divergence the README
-/// states; GNU refuses this size as "tab stop is too large". The tool
-/// accepts any positive decimal, and a file with no HT is printed unchanged
-/// at any size.
-#[test]
-fn a_file_without_tabs_is_accepted_at_any_size() {
-    expands(
-        b"a b\n\x08\rc\n",
-        &["-t", "99999999999999999999"],
-        b"a b\n\x08\rc\n",
-    );
-}
-
 /// AC-2. Promise class: normative compatibility vector; the exit code and
 /// usage line are head's scheme, and the divergences are the README's. A
 /// tab list, a second `-t`, a zero, empty, signed or non-numeric size, a
-/// missing size, an unknown or combined or long option, a lone `-`, `--`, no
-/// FILE and two FILEs each exit 2 with the usage line and print nothing on
-/// stdout.
+/// size of 2^63 or more (GNU's "tab stop is too large", leading zeros
+/// included), a missing size, an unknown or combined or long option, a lone
+/// `-`, `--`, no FILE and two FILEs each exit 2 with the usage line and
+/// print nothing on stdout.
 #[test]
 fn an_invalid_invocation_exits_2_with_the_usage_line() {
     let files: &[(&str, &[u8])] = &[("f", b"a\tb\n")];
@@ -236,6 +224,9 @@ fn an_invalid_invocation_exits_2_with_the_usage_line() {
         &["-t", "+4", "f"],
         &["-t", "x", "f"],
         &["-t", "4x", "f"],
+        &["-t", "9223372036854775808", "f"],
+        &["-t", "99999999999999999999", "f"],
+        &["-t", "009223372036854775808", "f"],
         &["f", "-t"],
         &["-q", "f"],
         &["-it4", "f"],

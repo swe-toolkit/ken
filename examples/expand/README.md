@@ -35,7 +35,8 @@ The output follows from the laws of `Data.Text.Expand` (spec §80):
 
 The option parsing and the read loop are the tool's own. The file is read
 with `System.IO.readRange` from offset 0, through a 4096-octet buffer. Each
-chunk goes through `expand_step`, and its emissions are written to stdout
+chunk goes through `expand_step` with the same `-i` and the same tab size,
+one spacing for the whole file, and its emissions are written to stdout
 before the next read. The `ExpandState` is the read's accumulator, so a line
 that crosses a read boundary is expanded as one line, and by
 `expand_chunked` the boundary cannot be seen in the output.
@@ -49,8 +50,8 @@ that crosses a read boundary is expanded as one line, and by
 
 The options may come in any order, before or after FILE. `-i` may repeat.
 `N` may be attached, as in `-t4`. It is one or more decimal digits with a
-value of at least 1, of any size, and leading zeros are allowed. Exactly one
-`FILE` is required.
+value of at least 1 and below 2^63, and leading zeros are allowed. Exactly
+one `FILE` is required.
 
 The entrypoint declares `program capabilities FS APartial`, so it can read
 with the supplied capability but cannot write files. It uses the interpreter
@@ -66,12 +67,12 @@ and makes no native parity claim.
   any unknown option. The tool exits 2 with the usage line, keeping head's
   scheme. GNU also accepts `-t +4` and an empty `-t ''`, which the tool
   refuses the same way.
-- GNU refuses sizes beyond its integer type, such as
+- GNU refuses a size of 2^63 (9223372036854775808) or more, such as
   `-t 99999999999999999999`, with "tab stop is too large" and exit 1. The
-  tool accepts any positive decimal, and prints a file with no HT
-  unchanged at any size. The size is a unary `Nat`, built only for a read
-  that holds an HT, so an HT at such a size does not finish: its spaces
-  alone would be more than the tool can write.
+  tool refuses the same sizes, leading zeros included, with exit 2 and the
+  usage line. The size is a unary `Nat`, built once for the whole file, so
+  a size below 2^63 that is too large to build does not finish, on any
+  file.
 - GNU exits 1 when stdout fails, with `expand: write error`. The tool
   exits 3 and prints nothing.
 - An empty FILE name prints `expand: '': Invalid argument`, the host's

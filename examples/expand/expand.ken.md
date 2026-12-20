@@ -66,7 +66,7 @@ import Data.Numeric.FixedWidth (intToUInt8)
 
 import Data.Numeric.Nat.Arithmetic (add, mul)
 
-import Data.Text.Expand (ExpandState, MkExpandStep, expand_start, expand_step, is_tab)
+import Data.Text.Expand (ExpandState, MkExpandStep, expand_start, expand_step)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps APartial)
@@ -78,7 +78,7 @@ proc main
         MkProcessInput argv _ _ ↦
           match invocation False (None (List UInt8)) (None Bytes) argv {
             Usage ↦ complain (t "usage: expand [-i] [-t N] FILE") (ExitCode.Failure 2);
-            Run initial size path ↦ expand_file cap initial size path
+            Run initial digits path ↦ expand_file cap initial (digits_nat Zero digits) path
           }
       }
   }
@@ -88,7 +88,9 @@ proc main
 
 The arguments are `-i`, `-t N` or `-tN`, and exactly one FILE, in any
 order. `-i` may repeat. N is one or more decimal digits with a value of at
-least 1, of any size; leading zeros are allowed. A second `-t` is a usage
+least 1 and below 2^63; leading zeros are allowed. A size of 2^63 or more
+is a usage error, as a size of 0 is; GNU refuses it too, as "tab stop is
+too large". A second `-t` is a usage
 error: to GNU it adds a second stop, and the tool takes a single spacing.
 Every other argument that begins with `-`, a lone `-` and `--` included,
 is a usage error. So is a missing FILE or a second one.
@@ -137,7 +139,11 @@ fn sized
     None ↦
       match positive digits {
         False ↦ Usage;
-        True ↦ invocation initial (Some (List UInt8) digits) file rest
+        True ↦
+          match leq_int too_large (digits_int (0 : Int) digits) {
+            True ↦ Usage;
+            False ↦ invocation initial (Some (List UInt8) digits) file rest
+          }
       }
   }
 
@@ -220,28 +226,28 @@ fn is_digit (d : UInt8) : Bool =
     False ↦ False;
     True ↦ leq_int (uint8_to_int d) (57 : Int)
   }
+
+-- The value of `digits`, which hold only decimal digits, as an Int.
+fn digits_int (acc : Int) (digits : List UInt8) : Int =
+  match digits {
+    Nil ↦ acc;
+    Cons d rest ↦
+      digits_int (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int d) (48 : Int))) rest
+  }
+
+-- 2^63, the first size GNU refuses as "tab stop is too large".
+const too_large : Int = 9223372036854775808
 ```
 
 ## The tab size
 
-`expand_step` takes the spacing as a `Nat`, which is unary: one cell for
-each column of spacing. A size such as `-t 99999999999999999999` cannot be
-built. The tool builds it only for a chunk that holds an HT, and passes
-`Zero` for every other chunk. That cannot change the output: spec §80
-rules 1, 3 and 4, proved as `expand_newline`, `expand_backspace` and
-`expand_other`, give every byte other than HT an emission and a next state
-that do not mention the spacing. So a file with no HT is accepted at any
-size and printed unchanged. A file with an HT at such a size would need
-that many spaces for its first tab, and the run does not finish.
+`expand_step` takes the spacing as a `Nat`. `main` builds it once from the
+digits, and the same `Nat` goes to every chunk, as spec §80 §2 requires of
+a streaming client: one spacing for the whole file. The `Nat` is unary, one
+cell for each column of spacing, so a size below 2^63 that is still too
+large to build does not finish, on any file.
 
 ```ken
--- The spacing for one chunk: N when the chunk holds an HT, else Zero.
-fn chunk_size (digits : List UInt8) (xs : List UInt8) : Nat =
-  match any_byte is_tab xs {
-    False ↦ Zero;
-    True ↦ digits_nat Zero digits
-  }
-
 -- The value of `digits`, which hold only decimal digits, after `acc`.
 fn digits_nat (acc : Nat) (digits : List UInt8) : Nat =
   match digits {
@@ -288,7 +294,7 @@ const chunk_capacity : Int = 4096
 const range_length : Int = 9007199254740992
 
 proc expand_file
-      (cap : Cap APartial) (initial : Bool) (size : List UInt8) (path : Bytes)
+      (cap : Cap APartial) (initial : Bool) (size : Nat) (path : Bytes)
     : HostIO APartial ExitCode
     visits [FS, Console] =
   host_bind
@@ -310,7 +316,7 @@ proc expand_file
       })
 
 proc expand_open
-      (initial : Bool) (size : List UInt8) (file : Resource ResourceKind.FsHandle)
+      (initial : Bool) (size : Nat) (file : Resource ResourceKind.FsHandle)
     : HostIO APartial (ResourceBodyResult Unit Outcome)
     visits [FS, Console] =
   host_bind
@@ -332,7 +338,7 @@ proc expand_open
 
 proc expand_read
       (initial : Bool)
-      (size : List UInt8)
+      (size : Nat)
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
     : HostIO APartial (ResourceBodyResult Unit Outcome)
@@ -360,7 +366,7 @@ proc expand_read
 -- One readRange step: write this chunk's emissions, then carry the state on.
 proc expand_chunk
       (initial : Bool)
-      (size : List UInt8)
+      (size : Nat)
       (buffer : BufferHandle)
       (offset : Int)
       (state : ExpandState)
@@ -380,10 +386,7 @@ proc expand_chunk
             (Result ExpandExit ExpandState)
             (Err ExpandExit ExpandState (ExpandFreezeFailed e));
         Ok octets ↦
-          match expand_step initial
-            (chunk_size size (bytes_to_list octets))
-            state
-            (bytes_to_list octets) {
+          match expand_step initial size state (bytes_to_list octets) {
             MkExpandStep emitted next ↦
               host_bind
                 APartial
@@ -705,9 +708,8 @@ fn t (text : String) : Bytes = bytes_encode text
 ## Authoring findings
 
 - **The spacing is unary.** `expand_step` takes the spacing as a `Nat`, so
-  a large `-t` cannot be built. The tool builds it only for chunks that
-  hold an HT, which the byte laws make exact, but a binary spacing in the
-  package would let a large size work on any file.
+  a large `-t` below 2^63 cannot be built and the run does not finish. A
+  binary spacing in the package would let any size GNU accepts work.
 - **Per-tab cost.** Each converted HT costs time linear in its column in
   the package (a known finding, its repair framed for Foundation). The
   tests keep the number of tabs small; the tool does not work around it.
