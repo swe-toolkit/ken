@@ -32,10 +32,13 @@
 //! RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY moves them past it to the
 //! bracket settlement, the present first boundary of its narrowed AC-1
 //! (Steward evt_6a4qwn2ta0epj): line_service and supervisor stop at the
-//! placement refusal (brackets.rs:478), the bracket fixtures at the
-//! worker-route refusal (bracket_emission.rs:152).
-//! RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns both. The selected-pending
-//! fixture now builds and runs natively.
+//! placement refusal (brackets.rs:478), which
+//! RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY owns.
+//! RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE transfers each bracket fixture's
+//! K through its row's own context (Architect evt_730zj5tw27tme), and the
+//! fixtures then stop at the checked-IH capture refusal (aggregates.rs:5448),
+//! which RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE owns. The
+//! selected-pending fixture now builds and runs natively.
 
 #![cfg(target_os = "linux")]
 
@@ -421,22 +424,24 @@ fn closure_argument_owner(owner: &str) -> Option<u32> {
 /// AC-1 (Steward evt_6a4qwn2ta0epj). Every region filed at the marked S is
 /// placed at a continuation specialization, and the closure-argument
 /// emission lowering S matches none of them.
-/// RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns the next move.
+/// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY owns the next move.
 const BRACKET_PLACEMENT_REFUSAL: &str = concat!(
     "ObjectEmission/checked_process_object: Cranelift backend failure: native static ",
     "transition planner invariant failed; please report this compiler bug: a marked ",
     "bracket settlement is lowered outside its K call's emission placement"
 );
 
-/// The bracket settlement's worker-route refusal (bracket_emission.rs:152),
-/// the present first boundary of the bracket fixtures under the same
-/// narrowing: a handler-owned response K entered through its capturing
-/// worker reaches a settlement planned for K's body layout.
-/// RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns the next move.
-const BRACKET_WORKER_ROUTE_REFUSAL: &str = concat!(
-    "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
-    "StaticResponseDeferred: a worker-entered response K reached a bracket settlement ",
-    "planned for its body layout"
+/// The checked-IH capture refusal (aggregates.rs:5448), the present first
+/// boundary of the bracket fixtures once their K transfers through the row's
+/// own context (RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE, Architect
+/// evt_730zj5tw27tme): a checked-IH capture child carries no source
+/// occurrence. RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE owns
+/// the next move.
+const CHECKED_IH_CAPTURE_REFUSAL: &str = concat!(
+    "ObjectEmission/checked_process_object: Cranelift backend failure: native static ",
+    "transition planner invariant failed; please report this compiler bug: a checked-IH ",
+    "capture child carries no source occurrence, so there is nothing to reconcile the ",
+    "emitter's operand against"
 );
 
 /// line_service's and supervisor's transition boundary.
@@ -444,18 +449,19 @@ fn bracket_settlement_placement_refusal() -> Next {
     Next::Exact { code: "N0003", refusal: BRACKET_PLACEMENT_REFUSAL.to_string() }
 }
 
-/// Transition pin; RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns the next
-/// move. The build moves past pending-call admission, the C4 worker
-/// disposition refusal and the value-position refusal, and stops at the
-/// bracket settlement's worker-route refusal.
-fn assert_bracket_worker_route_refusal(label: &str, observed: &Observed) {
+/// Transition pin; RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE
+/// owns the next move. The build moves past pending-call admission, the C4
+/// worker disposition refusal, the value-position refusal and the bracket
+/// settlement (its K transfers through the row's own context), and stops at
+/// the checked-IH capture refusal.
+fn assert_checked_ih_capture_refusal(label: &str, observed: &Observed) {
     assert!(
         !observed.refusal.contains(WORKER_TEMPLATE_REFUSAL),
         "{label}: regressed to the C4 refusal: {}",
         observed.refusal
     );
     assert_eq!(observed.code, "N0003", "{label}: {}", observed.refusal);
-    assert_eq!(observed.refusal, BRACKET_WORKER_ROUTE_REFUSAL, "{label}");
+    assert_eq!(observed.refusal, CHECKED_IH_CAPTURE_REFUSAL, "{label}");
 }
 
 /// Every pending-call admission the build issued, grouped by producer, split
@@ -531,7 +537,7 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
     }
 }
 
-// Transition sentinel, retired by RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE,
+// Transition sentinel, retired by RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY,
 // the WP that owns the bracket settlement's placement refusal, as on
 // supervisor. MEASURED: the refusal, its code, the absence of the C4 refusal and the plan families recorded while
 // line_service builds, with and without the continuation re-issue, the entry
@@ -562,7 +568,7 @@ fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
     assert_not_applicable_per_specialization("line_service", &observed);
 }
 
-// Transition sentinel, retired by RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE,
+// Transition sentinel, retired by RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY,
 // the WP that owns the bracket settlement's placement refusal. MEASURED: no
 // prior family or C4 refusal; exact N0003 placement refusal. CLAIMED: the producer
 // alternative sets and the covered template-only overrides pass planning, the
@@ -929,18 +935,18 @@ fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentR
 fn assert_issued_per_specialization(family: &str) {
     let label = "two-specialization bracket";
     let issued = build_source(label, TWO_SPECIALIZATION_BRACKET, false);
-    // Transition pin; RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns the next
-    // move. MEASURED: the refusal, its code, the absence of the C4 refusal and
+    // Transition pin; RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE
+    // owns the next move. MEASURED: the refusal, its code, the absence of the C4 refusal and
     // the families recorded on the two-specialization fixture.
     // CLAIMED: the boundary environment issuer and the result-proof builder
     // admit a closure-argument specialization's capture words per (owner,
     // seat), closure-argument units are lowered under their own owner,
     // pending-call admission is issued per copy, and C4 admits the covered
     // template-only overrides, so no closure-argument family refuses, and the
-    // build moves past the value-position refusal to the bracket settlement's
-    // worker-route refusal. THE GAP: the text is the only discriminator
-    // between this and other StaticResponseDeferred N0003 refusals.
-    assert_bracket_worker_route_refusal(label, &issued);
+    // build moves past the value-position refusal and the bracket settlement
+    // to the checked-IH capture refusal. THE GAP: the text is the only
+    // discriminator between this and other planner-invariant N0003 refusals.
+    assert_checked_ih_capture_refusal(label, &issued);
     assert!(
         issued.families.is_empty(),
         "{label}: a closure-argument owner family refused first: {:?}",
@@ -1057,8 +1063,8 @@ fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
 // that root with the same arena answer. CLAIMED: the guard refuses only when
 // per-owner verdicts disagree; two owners under one root that agree fold as
 // before, so no meet refusal is raised and the build refuses later, at the
-// bracket settlement's worker-route refusal
-// RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE owns, with no family. A guard that refused on any same-root pair would
+// checked-IH capture refusal
+// RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE owns, with no family. A guard that refused on any same-root pair would
 // refuse here. THE GAP: the agreeing pair is supplied by test support, at the
 // same guarded sites where the opposite-answer row shows the companion
 // reaches the guard.
@@ -1076,16 +1082,18 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
         "{label}: a closure-argument owner family refused under the agreeing companion: {:?}",
         agreeing.families
     );
-    assert_bracket_worker_route_refusal(label, &agreeing);
+    assert_checked_ih_capture_refusal(label, &agreeing);
 }
 
-// Transition sentinel, retired by RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE,
-// which takes this fixture into its population (transferred, Steward
-// evt_6a4qwn2ta0epj). MEASURED: the first code/text, absence of the C4
+// Transition sentinel, retired by
+// RT-NATIVE-BRACKET-CHECKED-IH-CAPTURE-SOURCE-OCCURRENCE, which takes this
+// fixture to close. MEASURED: the first code/text, absence of the C4
 // refusal, and no refused owner family or boundary environment read.
-// CLAIMED: the single-copy fixture moves past owner validation, C4 and the
-// value-position refusal, and stops at the bracket settlement's worker-route
-// refusal, byte-identical to the two-specialization fixture's. THE GAP: the
+// CLAIMED: the single-copy fixture moves past owner validation, C4, the
+// value-position refusal and the bracket settlement (its K transfers through
+// the row's own context, RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE), and
+// stops at the checked-IH capture refusal, byte-identical to the
+// two-specialization fixture's. THE GAP: the
 // test itself pins the text, not its producer, and this fixture is outside
 // the 21-region 7e D0 census, so its region placement is unmeasured.
 // The template-only override count is 0: that is the CAPACITY 7d consumer
@@ -1105,7 +1113,7 @@ fn one_specialization_bracket_moves_past_worker_disposition() {
         "{label}: regressed to the C4 refusal: {}", observed.refusal
     );
     assert_eq!(observed.code, "N0003", "{label}: {}", observed.refusal);
-    assert_eq!(observed.refusal, BRACKET_WORKER_ROUTE_REFUSAL, "{label}");
+    assert_eq!(observed.refusal, CHECKED_IH_CAPTURE_REFUSAL, "{label}");
     assert!(
         observed.families.is_empty(),
         "{label}: a closure-argument owner family refused first: {:?}",

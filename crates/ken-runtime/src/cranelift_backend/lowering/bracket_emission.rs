@@ -10,9 +10,10 @@ use cranelift_frontend::FunctionBuilder;
 use super::super::planning::StaticOriginId;
 use super::core::ContinuationDirectEmissionSeat;
 use super::{
-    BracketSettlement, BracketSettlementMode, Lowering, LoweringEnvironmentBinding, LoweringOperand,
+    AggregateOccurrenceId, BracketSettlement, BracketSettlementMode, ClosureArgumentSpecializationId,
+    Lowering, LoweringEnvironmentBinding, LoweringOperand,
 };
-use crate::cranelift_backend::surface::{backend_module, unsupported, CraneliftBackendError, LoweringCause};
+use crate::cranelift_backend::surface::{backend_module, CraneliftBackendError, LoweringCause};
 use crate::RuntimeExpr;
 
 impl Lowering<'_> {
@@ -70,7 +71,10 @@ impl Lowering<'_> {
         builder: &mut FunctionBuilder<'_>,
         region: &BracketSettlement,
         lowered_args: &[LoweringOperand],
-    ) -> Result<(StaticOriginId, Vec<LoweringEnvironmentBinding>), CraneliftBackendError> {
+    ) -> Result<
+        (StaticOriginId, super::core::ResponseKEntry, Vec<LoweringEnvironmentBinding>),
+        CraneliftBackendError,
+    > {
         let row = region.row().cloned().ok_or_else(|| {
             Self::bracket_error("an InPlace bracket settlement has no validated response row")
         })?;
@@ -144,20 +148,36 @@ impl Lowering<'_> {
                 "an InPlace S effect claim was not consumed by its effect",
             ));
         }
-        // CAPACITY step 7b (Architect evt_182n74qc05pzk): no worker route is
-        // ruled for a bracket settlement.
-        if matches!(entry, super::core::ResponseKEntry::Worker { .. }) {
-            return Err(unsupported(LoweringCause::PlannerInvariant,
-                "StaticResponseDeferred",
-                "a worker-entered response K reached a bracket settlement planned for its body layout",
-            ));
-        }
-        let settled = (body, k_env);
+        // A worker-entered K is returned with its entry; the caller enters W
+        // through its declared target (Architect evt_451eaeftmzhkr, B).
+        let settled = (body, entry, k_env);
         self.bracket_ledger
             .consume_outcome_merge(region.id(), region.outcome_merge())?;
         self.bracket_ledger
             .consume_resume(region.id(), region.resume())?;
         Ok(settled)
+    }
+
+    /// Enter a worker-entered bracket K through W's declared target with K's
+    /// parameter, then W's captures, as the unit-less P1 drive arm does.
+    pub(super) fn enter_bracket_k_worker(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        region: &BracketSettlement,
+        worker: ClosureArgumentSpecializationId,
+        boundary_environment: Option<AggregateOccurrenceId>,
+        body: StaticOriginId,
+        k_env: Vec<LoweringEnvironmentBinding>,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        if region.k_transfer_claims().is_some() {
+            return Err(Self::bracket_error("a worker-entered bracket K also names a context transfer"));
+        }
+        let k_inputs = k_env.into_iter().map(|binding| match binding {
+            LoweringEnvironmentBinding::Value(value) => Ok(value),
+            LoweringEnvironmentBinding::StaticWorker(_) => Err(Self::bracket_error(
+                "a worker-entered bracket K environment contains a non-value binding")),
+        }).collect::<Result<Vec<_>, _>>()?;
+        self.invoke_specialized_closure(builder, boundary_environment, Some(worker), body, &k_inputs)
     }
 
     pub(super) fn transfer_bracket_k(
