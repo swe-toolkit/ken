@@ -617,60 +617,160 @@ pub theorem unexpand_single_blank
             (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l)))
           → starts_with_unexpand_ht
           (l5_emissions all tab_size c l b following)) =
-  let
-    next = next_expand (expand_byte False tab_size (MkExpandState c l) b);
-    held = MkUnexpandState next (Suc Zero) True;
-    reached = l5_first all tab_size c l b following c_prime sp_input eligible advanced stop
+  let reached =
+    l5_first all tab_size c l b following c_prime sp_input eligible advanced stop
   in
-    (λnonblank.trans (List UInt8) (l5_emissions all tab_size c l b following) (after_held
+    (single_blank_then_nonblank all tab_size c l b following reached,
+      single_blank_then_blank all tab_size c l b following c_prime eligible stop reached)
+
+theorem single_blank_then_nonblank
+      (all : Bool)
+      (tab_size : Nat)
+      (c : Nat)
+      (l : Bool)
+      (b : UInt8)
+      (following : UInt8)
+      (reached : Equal
+        (List UInt8)
+        (l5_emissions all tab_size c l b following)
+        (after_held
+          all
+          tab_size
+          following
+          (next_expand (expand_byte False tab_size (MkExpandState c l) b))))
+      (nonblank : IsTrue (bool_not (input_blank following)))
+    : Equal
+        (List UInt8)
+        (l5_emissions all tab_size c l b following)
+        (Cons UInt8 expand_sp (Cons UInt8 following (Nil UInt8))) =
+  trans
+    (List UInt8)
+    (l5_emissions all tab_size c l b following)
+    (after_held
       all
       tab_size
       following
-      next) (Cons UInt8 expand_sp (Cons UInt8 following (Nil UInt8))) reached (cong
-      (List UInt8)
-      (List UInt8)
-      (unexpand_emissions (unexpand_byte all tab_size held following))
-      (list_append UInt8 (held_spaces (Suc Zero)) (Cons UInt8 following (Nil UInt8)))
-      (λx.list_append UInt8 (Nil UInt8) (list_append UInt8 x (Nil UInt8)))
-      (second_flushes
-        following
-        (next_expand (expand_byte False tab_size next following))
-        (Suc Zero)
-        True
-        (input_sp following)
-        (is_tab following)
-        (bool_or all (leading next))
-        (held_single tab_size (column next) (Suc Zero))
-        (on_stop tab_size (column_after tab_size next following))
-        nonblank)),
-      λblank.λfirst.J (λx _.starts_with_unexpand_ht x) (J
-        (λe _.starts_with_unexpand_ht (after_held all tab_size following e))
-        (second_converts
-          following
-          (next_expand (expand_byte False tab_size (MkExpandState c_prime l) following))
-          (input_sp following)
-          (is_tab following)
-          (bool_or all l)
-          (on_stop tab_size c_prime)
-          (on_stop tab_size (column_after tab_size (MkExpandState c_prime l) following))
-          blank
-          eligible
-          stop)
-        (sym
-          ExpandState
-          next
-          (MkExpandState c_prime l)
-          (cong
-            ExpandStep
-            ExpandState
-            (expand_byte False tab_size (MkExpandState c l) b)
-            (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l))
-            next_expand
-            first))) (sym
+      (next_expand (expand_byte False tab_size (MkExpandState c l) b)))
+    (Cons UInt8 expand_sp (Cons UInt8 following (Nil UInt8)))
+    reached
+    (held_single_flushes
+      all
+      tab_size
+      following
+      (next_expand (expand_byte False tab_size (MkExpandState c l) b))
+      nonblank)
+
+theorem held_single_flushes
+      (all : Bool)
+      (tab_size : Nat)
+      (following : UInt8)
+      (next : ExpandState)
+      (nonblank : IsTrue (bool_not (input_blank following)))
+    : Equal
+        (List UInt8)
+        (after_held all tab_size following next)
+        (Cons UInt8 expand_sp (Cons UInt8 following (Nil UInt8))) =
+  cong
+    (List UInt8)
+    (List UInt8)
+    (unexpand_emissions
+      (unexpand_byte all tab_size (MkUnexpandState next (Suc Zero) True) following))
+    (list_append UInt8 (held_spaces (Suc Zero)) (Cons UInt8 following (Nil UInt8)))
+    (λx. list_append UInt8 (Nil UInt8) (list_append UInt8 x (Nil UInt8)))
+    (second_flushes
+      following
+      (next_expand (expand_byte False tab_size next following))
+      (Suc Zero)
+      True
+      (input_sp following)
+      (is_tab following)
+      (bool_or all (leading next))
+      (held_single tab_size (column next) (Suc Zero))
+      (on_stop tab_size (column_after tab_size next following))
+      nonblank)
+
+theorem single_blank_then_blank
+      (all : Bool)
+      (tab_size : Nat)
+      (c : Nat)
+      (l : Bool)
+      (b : UInt8)
+      (following : UInt8)
+      (c_prime : Nat)
+      (eligible : IsTrue (bool_or all l))
+      (stop : IsTrue (on_stop tab_size c_prime))
+      (reached : Equal
         (List UInt8)
         (l5_emissions all tab_size c l b following)
-        (after_held all tab_size following next)
-        reached))
+        (after_held
+          all
+          tab_size
+          following
+          (next_expand (expand_byte False tab_size (MkExpandState c l) b))))
+      (blank : IsTrue (input_blank following))
+      (first : Equal
+        ExpandStep
+        (expand_byte False tab_size (MkExpandState c l) b)
+        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l)))
+    : starts_with_unexpand_ht (l5_emissions all tab_size c l b following) =
+  J
+    (λx _. starts_with_unexpand_ht x)
+    (held_single_converts all tab_size c l b following c_prime eligible stop blank first)
+    (sym
+      (List UInt8)
+      (l5_emissions all tab_size c l b following)
+      (after_held
+        all
+        tab_size
+        following
+        (next_expand (expand_byte False tab_size (MkExpandState c l) b)))
+      reached)
+
+theorem held_single_converts
+      (all : Bool)
+      (tab_size : Nat)
+      (c : Nat)
+      (l : Bool)
+      (b : UInt8)
+      (following : UInt8)
+      (c_prime : Nat)
+      (eligible : IsTrue (bool_or all l))
+      (stop : IsTrue (on_stop tab_size c_prime))
+      (blank : IsTrue (input_blank following))
+      (first : Equal
+        ExpandStep
+        (expand_byte False tab_size (MkExpandState c l) b)
+        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l)))
+    : starts_with_unexpand_ht
+        (after_held
+          all
+          tab_size
+          following
+          (next_expand (expand_byte False tab_size (MkExpandState c l) b))) =
+  J
+    (λe _. starts_with_unexpand_ht (after_held all tab_size following e))
+    (second_converts
+      following
+      (next_expand (expand_byte False tab_size (MkExpandState c_prime l) following))
+      (input_sp following)
+      (is_tab following)
+      (bool_or all l)
+      (on_stop tab_size c_prime)
+      (on_stop tab_size (column_after tab_size (MkExpandState c_prime l) following))
+      blank
+      eligible
+      stop)
+    (sym
+      ExpandState
+      (next_expand (expand_byte False tab_size (MkExpandState c l) b))
+      (MkExpandState c_prime l)
+      (cong
+        ExpandStep
+        ExpandState
+        (expand_byte False tab_size (MkExpandState c l) b)
+        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l))
+        next_expand
+        first))
 ```
 
 **Conversion.** After a blank, an eligible SP that reaches a stop emits one HT
