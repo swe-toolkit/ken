@@ -1078,8 +1078,10 @@ fn grafted_spine_expected_source_changes_validation_not_actual_lowering_graph() 
 /// unsettled refusal at the caller exit.
 /// THE GAP: only PX8-F's rows are measured. Each selected terminal lies in
 /// its own seed's callee, and no other member's terminal lies in a seed's
-/// own frames, so the member rule and the abort record are inert here; each
-/// has its own synthetic row in the graph module.
+/// own frames. So the member rule and the abort record are inert here, and
+/// each has its own synthetic row in the graph module. Owner 1 is held by the
+/// call boundary: its seed's facts never enter its continuation context, so
+/// owner 0's terminal is not on any of its paths.
 #[test]
 fn grafted_spine_every_response_owner_settles_under_the_seed_relative_law() {
     std::thread::Builder::new()
