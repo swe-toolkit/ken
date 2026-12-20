@@ -108,14 +108,21 @@ wins:
   `evt_6tffx8kzxd8x9`). A unit test: the placeholder `Record{fields: []}` at a
   dead thunk position reaches the declared unit with no N0001 (as built: the
   `erased_constructor_field()` placeholder). `c10_match_scrutinee` becomes
-  native/interpreter parity, as h6 did (`evt_rm2xr6zjj1kz`). The datagram row
-  moves past `idle_events` at the tip, with zero-use and two-use stream parity;
-  report the next refusal or the artifact hashes, and the datagram closure's
-  capture representations. Lift rows (R6), none of which the unlifted body can
-  produce: (a) `finish()` seals with the third stop open; (b) every frame from
+  native/interpreter parity, as h6 did (`evt_rm2xr6zjj1kz`). The datagram
+  row (amended, Architect `evt_5rvc1n0q6913r`): `host_computation_argument`
+  and `host_thunk_body_oriented_match` are gone from the datagram, and its next
+  refusal is reported as `oriented_segment_split`, `idle_events`, template 45
+  (successor `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT`); report the datagram
+  closure's capture representations. Lift rows (R6), none of which the
+  unlifted body can produce: (a) as amended, the same two refusal kinds are
+  gone and the next refusal is that template-45 split; (b) every frame from
   a fresh-thunk match has `declaration == <lifted symbol>` and control witness
   DistinguishedRoot; (c) the three census sites each map to one lifted
-  declaration. t2, j1, l1, j5, c10 and h6 are unchanged by R6.
+  declaration. t2, j1, l1, j5, c10 and h6 are unchanged by R6. An evaluator
+  row (`evt_5rvc1n0q6913r`): one non-performing lift with `runtime_depth >= 2`
+  whose body reads two different captures gives equal output on the evaluator
+  and native. If they differ, report it and do not fix it here: it would be a
+  pre-existing evaluator calling-convention defect, routed to the Steward.
   A t2 structural pin: both
   forces are a zero-argument Call on Var, the self-call argument is a bare Var,
   main's argument is one empty-params LexicalClosure. An escape pin (ruling
@@ -147,8 +154,8 @@ Hand back if:
 - any capture is move-only;
 - D0 shows that a lifted body needs reindexing, or that the runtime refuses
   an empty-metadata Transparent declaration: return with the measurement;
-- after the lift, `oriented_segment_split` remains: by construction it is not
-  a fresh-thunk site, so hand it back with the template and its owner; never
+- after the lift, an `oriented_segment_split` other than `idle_events`
+  template 45 appears: hand it back with the template and its owner; never
   lower under the caller's frame. The 6th advancing stop on this question
   goes to Research and the Steward before a ruling.
 
@@ -168,3 +175,15 @@ Hand back if:
    idle_events template 45) — keyed on where the thunk runs." (§1a stays at
    3: answered after the research hold. Predicate trigger; closed by R6,
    `evt_7fyantjsc070d`.)
+4. "after the lift, a recursive call template (45) targets `idle_events`,
+   whose own oriented matches open two DistinguishedRoot segments: frame 22 at
+   `[1,1,1,1,0,1,0,1,0,1,0]` and frame 23 at `[1,1,1,1,0,1,0,1,1,1,0,1,0,3]`,
+   sibling subtrees that diverge at index 8 — keyed on the callee declaration
+   having more than one root match." (§1a 3 -> 4: built ruling, new wall;
+   `evt_5rvc1n0q6913r`. Moved to the successor WP.)
+
+Correction to entry 3, appended rather than rewritten: its in-place half
+(send_stream_replies formal 3 -> split at template 45) was not a thunk
+effect. The same split at the same template appears with the thunk left in
+place and with it lifted, and in the lifted case no frame is filed under a
+lift.
