@@ -8,6 +8,8 @@
 
 #[path = "support/px10_ready_pid.rs"]
 mod px10_ready_pid;
+#[path = "support/process_blocked.rs"]
+mod process_blocked;
 
 const SMOKE: &str = include_str!("fixtures/px10_child_wait_smoke.ken");
 const ARGV_ENV_PIPE: &str = include_str!("fixtures/px10_argv_env_pipe.ken");
@@ -810,7 +812,8 @@ impl Drop for HeldChild {
 
 /// Promise class: durable invariant. MEASURED: after verified non-CLOEXEC fd
 /// 9 and independently verified spawning-thread signal actions/mask before
-/// Ken runs, a live checked `withChild` process holds only fds 0–2, has
+/// Ken runs, a live checked `withChild` process, observed once its shell
+/// blocks reading stdin after the PID redirect, holds only fds 0–2, has
 /// default SIGPIPE, inherited ignored SIGHUP, reset caught SIGUSR2, and
 /// the exact inherited SIGUSR1-only mask while its Ken body blocks on wait.
 /// CLAIMED: spawning closes every unselected descriptor and preserves the
@@ -878,6 +881,16 @@ fn ac2_checked_interpreter_live_child_fd_and_signal_boundary() {
         std::thread::sleep(Duration::from_millis(10));
     };
     let child_guard = HeldChild(pid);
+    // dash writes the PID through a redirect while its saved stdout (fd 10)
+    // is still open; it closes fd 10 before the script's `read line`. Observe
+    // the child only once it is blocked reading stdin, so the PID file never
+    // stands in for the end of the redirect. Keep the fixture free of
+    // external commands: dash clears its own signal mask around vfork, which
+    // would change the mask this row asserts is inherited.
+    process_blocked::wait_until_blocked(
+        u32::try_from(pid).expect("positive ready PID"),
+        process_blocked::Blocked::ReadStdin,
+    );
     let child_status = std::fs::read_to_string(format!("/proc/{pid}/status"))
         .expect("child remains live for signal inspection");
     let mut fds = std::fs::read_dir(format!("/proc/{pid}/fd"))
