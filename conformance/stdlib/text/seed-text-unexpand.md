@@ -114,8 +114,11 @@ strings use exact escapes. No CLI parsing or I/O is in scope.
 - given: evaluate `b"a\rb      c"` at `-a` and
   `b"    a       b\n"` in default mode.
 - expect: the CR row yields `b"a\rb\t c"`; after `a` and CR the
-  carried §80 column is two. The default-mode row is unchanged.
-- refused twins: resetting only the column on CR yields
+  carried §80 state has column two, `leading = False`, and `to_stop = 6`
+  at width eight. Observe the cache through `expand_on_stop`, first
+  at the carried state and again after six ordinary advances. The
+  default-mode row is unchanged.
+- refused twins: resetting the column and its cache on CR yields
   `b"a\rb      c"`, unequal to the CR row's expected output. Enabling
   all-blank conversion after the leading `a` yields
   `b"    a\t    b\n"`, unequal to the default-mode row. Compare the
@@ -164,7 +167,8 @@ observations; they do not prove §81's Completion laws, and no seed or
 official-conformance execution is claimed here.
 
 ```ken
-import Data.Text.Expand (ExpandState, MkExpandState, expand_list)
+import Data.Text.Expand
+  (ExpandState, MkExpandStep, expand_column, expand_leading, expand_on_stop, expand_step, expand_list)
 import Data.Text.Unexpand
   (UnexpandState, MkUnexpandState, UnexpandStep, MkUnexpandStep,
     unexpand_start, unexpand_step, unexpand_finish, unexpand_list)
@@ -244,7 +248,14 @@ fn carried_expand_state (step : UnexpandStep) : ExpandState =
 const cr_state_step : UnexpandStep =
   unexpand_step True width_eight unexpand_start (bytes_to_list b"a\r")
 const after_a_cr : ExpandState = carried_expand_state cr_state_step
-const after_a_cr_expected : ExpandState = MkExpandState width_two False
+const after_a_cr_column : Nat = expand_column after_a_cr
+const after_a_cr_leading : Bool = expand_leading after_a_cr
+const after_a_cr_on_stop : Bool = expand_on_stop after_a_cr
+
+const after_a_cr_six_later_on_stop : Bool =
+  match expand_step False width_eight after_a_cr (bytes_to_list b"xxxxxx") {
+    MkExpandStep emitted state ↦ expand_on_stop state
+  }
 ```
 
 | Evaluated value | Expected observation |
@@ -272,7 +283,9 @@ const after_a_cr_expected : ExpandState = MkExpandState width_two False
 | `held_after_split_prefix` | `width_one` |
 | `whole_chunk_row`, `carried_chunk_row` | both `b"abc d"` |
 | `dropped_held_chunk_twin` | `b"abcd"`, unequal to `b"abc d"` |
-| `after_a_cr`, `after_a_cr_expected` | both `MkExpandState width_two False` |
+| `after_a_cr_column` | `width_two` |
+| `after_a_cr_leading`, `after_a_cr_on_stop` | both `False` |
+| `after_a_cr_six_later_on_stop` | `True` |
 
 The exact vectors and their stopped columns are fixed by §81.4. No
 upstream source, production implementation, or prototype text is part of the
