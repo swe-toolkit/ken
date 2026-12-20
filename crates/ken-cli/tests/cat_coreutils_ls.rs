@@ -5,10 +5,9 @@
 //! (`A`, `b`, `.h` and a directory `d` holding `x`) and an empty directory
 //! `e`. The stdout and stderr constants are recorded from GNU coreutils 9.7
 //! `ls` with `LC_ALL=C`, stdout not a terminal, on the same fixture and
-//! argv, not computed from the tool, with three exceptions, each the tool's
-//! own and a divergence `ls.ken.md` states. The working directory cannot be
-//! opened, so the no-operand row pins the tool's stderr line. Options exit 2
-//! with the usage line, where GNU accepts them. A failed write prints
+//! argv, not computed from the tool, with two exceptions, each the tool's
+//! own and a divergence `ls.ken.md` states. Options exit 2 with the usage
+//! line, where GNU accepts them. A failed write prints
 //! `ls: write error` without GNU's reason. The multi-batch listing is built
 //! in Rust; it is the sorted names, as GNU prints them.
 #![cfg(target_os = "linux")]
@@ -217,17 +216,24 @@ fn missing_names_are_quoted_as_gnu_quotes_them() {
     }
 }
 
-/// The tool's own row: the working directory cannot be opened as a
-/// directory (`ls.ken.md`, authoring findings), so `ls` with no operand
-/// reports `.` as GNU reports a directory it cannot open.
+/// RT-FS-AUTHORITY-ROOT-OPEN AC-4 row 1: with no operand the tool lists
+/// the working directory, which holds `e` and `lsd`.
 #[test]
-fn no_operand_reports_that_the_working_directory_cannot_be_opened() {
+fn no_operand_lists_the_working_directory() {
+    lists(&[], b"e\nlsd\n");
+}
+
+/// RT-FS-AUTHORITY-ROOT-OPEN AC-4 row 2, GNU parity: an empty operand
+/// names no file. The capability takes the empty path as the working
+/// directory itself, so the tool refuses it before opening anything.
+#[test]
+fn an_empty_operand_is_reported_as_missing() {
     check(
-        &run(&[]),
-        &[],
+        &run(&[""]),
+        &[""],
         2,
         b"",
-        b"ls: cannot open directory '.': Invalid argument\n",
+        b"ls: cannot access '': No such file or directory\n",
     );
 }
 

@@ -15,10 +15,8 @@ File operands come first, in byte order. The directories follow, also in
 byte order. With more than one operand each directory's listing goes under
 a `NAME:` header, and a blank line comes before each listing that follows
 other output. An operand that does not exist is reported on stderr, the
-others are still listed, and the exit code is 2. Listing the working
-directory itself is not supported: `ls` with no operand reports that it
-cannot open `.` and exits 2. The [authoring findings](#authoring-findings)
-give the cause.
+others are still listed, and the exit code is 2. With no operand the tool
+lists the working directory.
 
 ## Contents
 
@@ -149,12 +147,14 @@ fn argument_kind (argument : Bytes) : Argument =
 
 ## Operands
 
-With no operand the tool takes `.` as its operand, as GNU `ls` does, but
-the working directory cannot be opened as a directory, so the open fails
-and the run reports it and exits 2. The [divergences](#divergences-from-gnu-ls)
-and [authoring findings](#authoring-findings) give the cause. Headers are
-printed when more than one operand was given, counting the operands that
-turn out to be missing.
+With no operand the tool takes `.` as its operand, as GNU `ls` does, and
+lists the working directory. An empty operand names no file, and GNU
+reports it as `ls: cannot access '': No such file or directory`. The
+filesystem capability takes a path with no named component, the empty path
+included, as the working directory itself, so `classify` reports an empty
+operand as missing before it opens anything. Headers are printed when more
+than one operand was given, counting the operands that turn out to be
+missing.
 
 Each operand is first opened as a directory with `withDirectory`. If that
 works, the operand is a directory, and its names are read at once. If the
@@ -233,6 +233,12 @@ proc survey
   }
 
 proc classify (cap : Cap APartial) (operand : Bytes) : HostIO APartial Found visits [FS] =
+  match bytes_to_list operand {
+    Nil ↦ host_pure APartial Found (Missing (cannot_access operand IOError.NotFound));
+    Cons _ _ ↦ classify_named cap operand
+  }
+
+proc classify_named (cap : Cap APartial) (operand : Bytes) : HostIO APartial Found visits [FS] =
   host_bind
     APartial
     (Result FileError (ResourceBracketResult Bytes (List Bytes)))
@@ -672,12 +678,6 @@ proc write_failed : HostIO APartial ExitCode visits [Console] =
 
 ## Divergences from GNU ls
 
-- **The working directory cannot be listed.** `ls` with no operand, and the
-  operands `.`, `./` and `./.`, print `ls: cannot open directory '.':
-  Invalid argument` (with the operand as given) and exit 2. GNU lists the
-  working directory. The empty operand prints `ls: cannot open directory
-  '': Invalid argument`, where GNU prints `ls: cannot access '': No such
-  file or directory`. The cause is in the authoring findings.
 - **Only paths under the working directory.** The capability is scoped to
   the working directory, so an absolute path or a path through `..` is
   refused, and the tool prints `ls: cannot open directory NAME: Capability
@@ -698,19 +698,14 @@ proc write_failed : HostIO APartial ExitCode visits [Console] =
 
 ## Authoring findings
 
-- **The working directory cannot be opened as a directory.** At base
+- **The working directory is the capability's root.** At base
   `6cc0b1797`, `withDirectory` on `.`, `./`, `./.` and the empty path
-  returns `IOError.InvalidInput`, while `file_metadata` on the same paths
-  returns `KDirectory`. The directory open resolves its path to a parent
-  directory plus a leaf, and the root of the capability has no leaf: the
-  native host's `ProcessHost::components` in
-  `crates/ken-host/src/abi_v1.rs` and the interpreter's `open_resource_at`
-  in `crates/ken-interp/src/eval.rs` both return `InvalidInput` when no
-  named component is left. `spec/30-surface/38-ffi-io.md` section 1.14.1
-  states no case for opening the root. The tool does not work around it:
-  it reports the failed open as GNU reports any directory it cannot open.
-  The Architect has ruled root-open a spec gap, framed as
-  `RT-FS-AUTHORITY-ROOT-OPEN`.
+  returned `IOError.InvalidInput`, because both hosts resolved a directory
+  open to a parent directory plus a leaf, and the root of the capability
+  has no leaf. `RT-FS-AUTHORITY-ROOT-OPEN` made a path with no named
+  component open the root for reading in both lanes, so the tool now lists
+  the working directory. The empty path names the root too, where GNU
+  refuses it, so the tool checks for an empty operand itself.
 - **`IOError.NotDirectory` alone does not identify a file operand.**
   `withDirectory` fails with `NotDirectory` both on a regular file and on a
   path through one, such as `lsd/b/x` where `lsd/b` is a file, which GNU
