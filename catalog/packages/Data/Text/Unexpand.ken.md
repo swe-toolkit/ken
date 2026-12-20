@@ -2333,7 +2333,7 @@ theorem other_round
     : round_ok all tab_size ca la h b
         (MkUnexpandStep
           (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))
-          (MkUnexpandState next Zero False)) =
+          (MkUnexpandState next Zero (is_newline b))) =
   (Proved,
     cong
       (List UInt8)
