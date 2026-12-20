@@ -1,0 +1,2 @@
+crates/ken-elaborator/tests/cat_protocol_encoding_base64.rs	catalog/packages/	ken-elaborator::cat_protocol_encoding_base64
+crates/ken-elaborator/tests/cat_protocol_encoding_base64.rs	conformance/stdlib/protocol-encoding/seed-base64.md	ken-elaborator::cat_protocol_encoding_base64
