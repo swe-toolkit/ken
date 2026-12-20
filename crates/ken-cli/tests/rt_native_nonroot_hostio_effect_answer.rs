@@ -29,15 +29,20 @@
 //!   non-recursive effectful proc, a root-level `host_bind`, and `host_bind`
 //!   inspecting an effectful (`be`) or `ITree.Ret`-wrapped (`bw`) helper
 //!   answer. `j5` ignores a pure HostIO argument; `i1` uses its tree twice.
+//! - **Deferred HostIO arguments**: a HostIO argument of a recursive member
+//!   is passed as a zero-param closure and runs only where the member forces
+//!   it. `h1`–`h3` force it once after zero or one `r`, `t2` forces it twice
+//!   through a pass-through self call, `h6` forces a pure tree once. `j1` and
+//!   `l1` never force it, so it never runs: native code passes an inert
+//!   placeholder at those dead positions.
 //! - **Partial application**: `recursive_hof_accepts_partial_recursive_argument`
 //!   exercises a pure recursive closure passed to a recursive higher-order helper.
 //! - **Refusal rows**: `o1` pins N0001 for the residual where the recursive
 //!   callee's emission arity is smaller than its checked arity. Hand-eta `o1e`
 //!   reaches the same refusal: no recursive callee is first-unfolded, so the
 //!   eta spelling does not change the call in `main`. `e0_three` is the
-//!   two-parameter emission-arity control. `h1`–`h3`,
-//!   `j1`, and `l1` pin E0079 `[host_computation_argument]`; `h6` pins E0079
-//!   `[host_answer_member_not_performed]` without an argument that performs.
+//!   two-parameter emission-arity control. `x1` stores the deferred formal
+//!   in a constructor field and pins E0079 `[host_thunk_formal_escape]`.
 //!
 //! MEASURED: exact exit status and stdout for each interpreter run and each
 //! successful native run; refusal rows also check build exit status, code,
@@ -61,7 +66,15 @@
 //! argument trips R1; the underlying boundary is unchanged.
 //! R2 does not resolve aliases or type-variable answer heads. It cannot
 //! distinguish a runtime `Ret` that works at the root (`h5`) from a `Vis`
-//! that traps (`h6`) at the same declared type; both are refused.
+//! that traps (`h6`) at the same declared type; both are refused when the
+//! member does not perform. `h6`'s `rep` now performs, because it forces its
+//! deferred HostIO formal, so `h6` is a parity row.
+//! The deferred-argument rows cover zero, one and two forces, a pass-through
+//! self call, a replaced self argument and a pure or effectful argument, all
+//! through one Nat-fuel recursion. A thunk body holding a computational match
+//! with recursive hypotheses, mutual recursion through a live position and
+//! a live formal passed to another member are refused before lowering and
+//! have no row here.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -249,6 +262,29 @@ parity_rows! {
     j5_ign_suc_pure => (5, "");
     /// Promise class: durable invariant. A tree used twice performs twice.
     i1_twice_walk_zero => (3, "ww");
+
+    /// Promise class: durable invariant. `rep` forces its HostIO formal once
+    /// after one `r`: the argument runs after `r`, not at the call.
+    h1_rep_suc_walk_suc => (3, "rw");
+    /// Promise class: durable invariant. `rep` at `Zero` forces the walk at
+    /// `Zero` once.
+    h2_rep_zero_walk_zero => (3, "w");
+    /// Promise class: durable invariant. `rep` at `Zero` forces the walk at
+    /// `Suc Zero` once; the walk performs in its emission.
+    h3_rep_zero_walk_suc => (3, "w");
+    /// Promise class: durable invariant. `ign` never forces its HostIO formal,
+    /// so the walk never runs and no `w` is written.
+    j1_ign_suc_walk_suc => (5, "");
+    /// Promise class: durable invariant. `ign2` replaces its HostIO formal
+    /// with a fresh walk at each self call and never forces either.
+    l1_ign2_recursive_argument => (5, "");
+    /// Promise class: durable invariant. `rep` forces a pure HostIO tree
+    /// after one `r`.
+    h6_rep_suc_pure => (7, "r");
+    /// Promise class: durable invariant. `rep2` passes its HostIO formal
+    /// unchanged through two self calls, then forces it twice in sequence:
+    /// two `r`, then the walk twice.
+    t2_rep2_twice_walk_zero => (3, "rrww");
 }
 
 macro_rules! hostio_refusal_rows {
@@ -262,24 +298,9 @@ macro_rules! hostio_refusal_rows {
 }
 
 hostio_refusal_rows! {
-    /// Promise class: transition sentinel, retired by native deferred HostIO
-    /// arguments. The applied unfolding can perform before `rep` uses it.
-    h1_rep_suc_walk_suc => ("host_computation_argument", 3, "rw");
-    /// Promise class: transition sentinel, retired by native deferred HostIO
-    /// arguments or match-sensitive admission. The untaken arm can perform.
-    h2_rep_zero_walk_zero => ("host_computation_argument", 3, "w");
-    /// Promise class: transition sentinel, retired by native deferred HostIO
-    /// arguments. Coincidental parity on this input does not admit the call.
-    h3_rep_zero_walk_suc => ("host_computation_argument", 3, "w");
-    /// Promise class: transition sentinel, retired by native deferred HostIO
-    /// arguments. Eager evaluation would add `w` without changing status.
-    j1_ign_suc_walk_suc => ("host_computation_argument", 5, "");
-    /// Promise class: transition sentinel, retired by native deferred HostIO
-    /// arguments. The recursive call, not the root call, has the argument.
-    l1_ign2_recursive_argument => ("host_computation_argument", 5, "");
-    /// Promise class: transition sentinel, retired by native performance of
-    /// carried HostIO answers. The pure argument does not trigger R1.
-    h6_rep_suc_pure => ("host_answer_member_not_performed", 7, "r");
+    /// Promise class: durable invariant. A HostIO thunk formal stored in a
+    /// constructor field escapes the force convention and is refused.
+    x1_rept_box_field_escape => ("host_thunk_formal_escape", 3, "rw");
 }
 
 /// Promise class: durable invariant. The recursive helper keeps the partial

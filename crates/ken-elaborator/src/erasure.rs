@@ -110,6 +110,7 @@ fn erase_checked_package_with_host_root(
     if let Some((root, spine)) = host_root {
         if let Some(plans) = native_plans.as_deref_mut() {
             plans.host_answer_family = Some(spine.host_io.clone());
+            plans.host_thunk_spine = Some(host_thunk_convention(package, &requested_targets, root, spine)?);
         }
         // Classify using the same lowering without an authority, then discard
         // the trial's plans before lowering any caller for real.
@@ -297,6 +298,13 @@ fn lower_checked_host_declaration(
             semantic,
         )?;
     }
+    let convention = native_plans
+        .as_deref()
+        .and_then(|plans| plans.host_thunk_spine.clone());
+    let thunk_mode = convention.is_some();
+    if let Some(convention) = &convention {
+        refuse_thunk_formal_escapes(semantic, symbol, &declarations, convention)?;
+    }
     let mut stack = vec![symbol.clone()];
     let body = lower_checked_host_computation(
         body,
@@ -310,7 +318,26 @@ fn lower_checked_host_declaration(
         &[1],
         native_plans,
         None,
-    )?;
+    )
+    .map_err(|error| match error {
+        // A member with a thunk formal cannot fall back to pure lowering:
+        // its callers pass zero-param closures that only a host body forces.
+        ErasureError::ExpressionLowering { lane, reason, .. }
+            if thunk_mode
+                && lane == "unrecognized_checked_host_computation"
+                && thunk_host_formals(semantic, symbol, declaration, &spine.host_io)
+                    .is_ok_and(|thunks| !thunks.is_empty()) =>
+        {
+            expression_lowering_error(
+                symbol,
+                "host_thunk_formal_escape",
+                format!(
+                    "{symbol} has a thunk-convention HostIO formal but its body is not lowered as                      a host computation: {reason}"
+                ),
+            )
+        }
+        error => error,
+    })?;
     Ok(RuntimeDeclaration {
         symbol: symbol.to_string(),
         kind: RuntimeDeclarationKind::Transparent {
@@ -502,6 +529,677 @@ fn member_host_arguments(
     Ok(BTreeMap::new())
 }
 
+/// Arity-0 HostIO formals of an admitted recursive member, from its checked
+/// signature only. The same set governs every call site and every force site.
+fn thunk_host_formals(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    member: &StableSymbol,
+    declaration: &checked_core::CheckedCoreDeclarationBodyView,
+    host_io: &StableSymbol,
+) -> Result<BTreeSet<usize>, ErasureError> {
+    if !admitted_recursive_member(semantic, member) {
+        return Ok(BTreeSet::new());
+    }
+    let (formals, _) = checked_host_formals(declaration)?;
+    let type_error = |reason: String| expression_lowering_error(member, "host_answer_member_type", reason);
+    let mut out = BTreeSet::new();
+    for (position, ty) in formals.iter().enumerate() {
+        let Some(ty) = ty else { continue };
+        let Some(result) = checked_core::checked_pi_codomain_through_aliases(semantic, ty, 0, host_io)
+            .map_err(type_error)?
+        else {
+            continue;
+        };
+        if checked_core::checked_type_head_symbol(&result).map_err(type_error)?.as_ref() == Some(host_io) {
+            out.insert(position);
+        }
+    }
+    Ok(out)
+}
+
+/// The thunk-convention formal of `owner` that a bare checked Variable names,
+/// resolved by depth and `host_formal_base` as `host_answer_formal` resolves
+/// a variable head. Any other term, or a variable bound inside the body,
+/// names none.
+fn owner_thunk_formal(
+    term: &CheckedCoreBodyTerm,
+    owner: &StableSymbol,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
+    host_io: &StableSymbol,
+) -> Result<Option<usize>, ErasureError> {
+    let CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } = term else {
+        return Ok(None);
+    };
+    let Some(declaration) = declarations.get(owner) else {
+        return Ok(None);
+    };
+    let Some(depth) = context_depth.checked_sub(branch_remap.map_or(0, |remap| remap.host_formal_base))
+    else {
+        return Ok(None);
+    };
+    let Some(position) = depth.checked_sub(1).and_then(|last| last.checked_sub(*de_bruijn_index)) else {
+        return Ok(None);
+    };
+    Ok(thunk_host_formals(semantic, owner, declaration, host_io)?
+        .contains(&position)
+        .then_some(position))
+}
+
+/// Lower the argument at a thunk-convention position of `callee`: a bare
+/// pass-through of the caller's own convention formal, or a fresh zero-param
+/// closure whose body is the argument lowered as a host computation at its
+/// definition site. `None` when the position is not a convention position or
+/// no HostIO root is being lowered. The body does not run at the call, so it
+/// is never certified as an eager call and never memoized.
+#[allow(clippy::too_many_arguments)]
+fn lower_thunk_argument(
+    callee: &StableSymbol,
+    position: usize,
+    argument: &CheckedCoreBodyTerm,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    stack: &mut Vec<StableSymbol>,
+    root: &StableSymbol,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
+    native_plans: &mut NativeLoweringPlanCollector,
+    parent_oriented_frame: Option<u64>,
+) -> Result<Option<RuntimeExpr>, ErasureError> {
+    let Some(HostThunkConvention { spine, live }) = native_plans.host_thunk_spine.clone() else {
+        return Ok(None);
+    };
+    let Some(declaration) = declarations.get(callee) else {
+        return Ok(None);
+    };
+    if !thunk_host_formals(semantic, callee, declaration, &spine.host_io)?.contains(&position) {
+        return Ok(None);
+    }
+    if !live.contains(&(callee.clone(), position)) {
+        // Never forced on any path: the interpreter never runs it, so no
+        // closure is built and its body is not lowered. The placeholder is
+        // the inert immediate no computation reads; an empty record is a
+        // source aggregate, which the carrier refuses without a producer.
+        return Ok(Some(erased_constructor_field()));
+    }
+    let owner = stack
+        .last()
+        .expect("expression lowering stack always has an owner")
+        .clone();
+    if owner_thunk_formal(argument, &owner, declarations, semantic, context_depth, branch_remap, &spine.host_io)?
+        .is_some()
+    {
+        return lower_body_term_inner(argument, declarations, semantic, stack, root, context_depth, branch_remap)
+            .map(Some);
+    }
+    if let Some(match_path) = first_oriented_match(argument) {
+        return Err(expression_lowering_error(
+            root,
+            "host_thunk_body_oriented_match",
+            format!(
+                "the fresh thunk at checked path {path:?} for {callee} formal parameter {} holds a \
+                 computational match with recursive hypotheses at relative path {match_path:?}; \
+                 a thunk body runs as a separate activation and cannot own an oriented frame",
+                position + 1
+            ),
+        ));
+    }
+    let body = match lower_checked_host_computation(
+        argument,
+        declarations,
+        semantic,
+        stack,
+        root,
+        context_depth,
+        &spine,
+        branch_remap,
+        path,
+        Some(native_plans),
+        parent_oriented_frame,
+    ) {
+        Ok(body) => body,
+        Err(ErasureError::ExpressionLowering { lane, reason, .. })
+            if lane == "unrecognized_checked_host_computation" =>
+        {
+            return Err(expression_lowering_error(
+                root,
+                "host_thunk_argument_unlowered",
+                format!(
+                    "the argument at checked path {path:?} for {callee} formal parameter {} is \
+                     neither a pass-through of a thunk formal nor a host computation: {reason}",
+                    position + 1
+                ),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    let runtime_depth = branch_remap
+        .map(|remap| remap.runtime_depth(context_depth))
+        .unwrap_or(context_depth);
+    Ok(Some(RuntimeExpr::LexicalClosure {
+        captures: (0..runtime_depth).map(|index| RuntimeExpr::Var(index as u32)).collect(),
+        params: Vec::new(),
+        body: Box::new(body),
+    }))
+}
+
+/// One recorded use of a thunk formal `formal` of the walked member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ThunkUse {
+    /// An R2 force site.
+    Force,
+    /// The bare formal as the argument at `callee`'s convention `position`.
+    PassThrough { callee: StableSymbol, position: usize },
+}
+
+#[derive(Clone, Debug)]
+struct ThunkOccurrence {
+    formal: usize,
+    path: Vec<u64>,
+    kind: ThunkUse,
+}
+
+/// The argument a self call supplies at one of the member's own convention
+/// positions: `unchanged` when it is that same formal, bare.
+#[derive(Clone, Debug)]
+struct ThunkSelfArgument {
+    position: usize,
+    unchanged: bool,
+    path: Vec<u64>,
+}
+
+#[derive(Default)]
+struct ThunkFormalUses {
+    occurrences: Vec<ThunkOccurrence>,
+    self_arguments: Vec<ThunkSelfArgument>,
+}
+
+/// The preorder path of the first match in `term` whose view carries
+/// computational recursive hypotheses, if any.
+fn first_oriented_match(term: &CheckedCoreBodyTerm) -> Option<Vec<u64>> {
+    fn walk(term: &CheckedCoreBodyTerm, path: &mut Vec<u64>) -> bool {
+        use CheckedCoreBodyTerm as T;
+        let visit = |child: &CheckedCoreBodyTerm, step: [u64; 2], path: &mut Vec<u64>| {
+            path.extend(step);
+            if walk(child, path) {
+                return true;
+            }
+            path.truncate(path.len() - 2);
+            false
+        };
+        match term {
+            T::Match(view) => {
+                if view.computational_recursive_hypotheses {
+                    return true;
+                }
+                if visit(&view.scrutinee, [0, 0], path) {
+                    return true;
+                }
+                view.branches
+                    .iter()
+                    .enumerate()
+                    .any(|(index, branch)| visit(&branch.method, [1, index as u64], path))
+            }
+            T::Lambda { body, .. } => visit(body, [7, 0], path),
+            T::Application { function, argument } => {
+                visit(function, [9, 0], path) || visit(argument, [9, 1], path)
+            }
+            T::Let { value, body, .. } => visit(value, [17, 0], path) || visit(body, [18, 0], path),
+            T::PrimitiveApplication(view) => view
+                .arguments
+                .iter()
+                .enumerate()
+                .any(|(index, argument)| visit(argument, [8, index as u64], path)),
+            T::StructuralPair { first, second } => {
+                visit(first, [12, 0], path) || visit(second, [12, 1], path)
+            }
+            T::StructuralFirstProjection(base) | T::StructuralSecondProjection(base) => {
+                visit(base, [13, 0], path)
+            }
+            T::RecordSigmaProjection(view) => visit(&view.base, [13, 1], path),
+            T::RecordSigmaConstruction(view) => view.fields.iter().enumerate().any(|(index, field)| {
+                matches!(field, checked_core::CheckedCoreRecordSigmaFieldValue::Runtime { value, .. }
+                    if visit(value, [15, index as u64], path))
+            }),
+            T::DictionaryConstruction(view) => view.fields.iter().enumerate().any(|(index, field)| {
+                matches!(field, checked_core::CheckedCoreDictionaryFieldValue::Runtime { value, .. }
+                    if visit(value, [16, index as u64], path))
+            }),
+            T::Variable { .. }
+            | T::IntegerLiteral { .. }
+            | T::DirectDeclarationCall { .. }
+            | T::RecursiveDeclarationCall(_)
+            | T::ImportedDeclarationCall(_)
+            | T::PrimitiveLiteral(_)
+            | T::ConstructorReference(_)
+            | T::ErasedConstructorArgument { .. }
+            | T::CarriedTypeArgument { .. }
+            | T::ErasedOmegaSubterm
+            | T::Unreachable => false,
+        }
+    }
+    let mut path = Vec::new();
+    walk(term, &mut path).then_some(path)
+}
+
+/// R3: walk an admitted recursive member's checked body once. Every
+/// occurrence of one of its thunk formals must be a force (a host-computation
+/// result, or the bare scrutinee of a performed bind), a pass-through at a
+/// convention position of an admitted member, or inside a nested host
+/// closure's body under the same rule. Anything else would let a zero-param
+/// closure reach a place that reads it as a tree, so it refuses
+/// `host_thunk_formal_escape`. The forces and pass-throughs are returned for
+/// the liveness fixpoint and the admission check.
+fn thunk_formal_uses(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    member: &StableSymbol,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    spine: &CheckedHostSpineV1,
+) -> Result<ThunkFormalUses, ErasureError> {
+    let Some(declaration) = declarations.get(member) else {
+        return Ok(ThunkFormalUses::default());
+    };
+    let thunks = thunk_host_formals(semantic, member, declaration, &spine.host_io)?;
+    if thunks.is_empty() {
+        return Ok(ThunkFormalUses::default());
+    }
+    let (formals, body) = checked_host_formals(declaration)?;
+    let type_error = |reason: String| expression_lowering_error(member, "host_answer_member_type", reason);
+    let answers_host = match checked_core::checked_pi_codomain_through_aliases(
+        semantic,
+        &declaration.checked_type,
+        formals.len(),
+        &spine.host_io,
+    )
+    .map_err(type_error)?
+    {
+        Some(answer) => checked_core::checked_type_head_symbol(&answer).map_err(type_error)?.as_ref()
+            == Some(&spine.host_io),
+        None => false,
+    };
+    let start = if answers_host { ThunkPosition::Host } else { ThunkPosition::Pure };
+    let walk = ThunkEscapeWalk {
+        semantic,
+        member,
+        declarations,
+        spine,
+        thunks: &thunks,
+        formal_count: formals.len(),
+        uses: std::cell::RefCell::new(ThunkFormalUses::default()),
+    };
+    let mut path = Vec::new();
+    walk.term(body, formals.len(), start, &mut path)?;
+    Ok(walk.uses.into_inner())
+}
+
+/// Live thunk positions: the least fixpoint in which `(M, i)` is live when
+/// M's body forces formal i, or passes it unchanged to a live `(N, j)` (N may
+/// be M). A dead position is never run on any path, so its argument lowers to
+/// an inert placeholder and no closure is built for it. A member whose walk
+/// refuses contributes nothing here; its own lowering reports the refusal.
+fn live_thunk_positions(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    spine: &CheckedHostSpineV1,
+) -> BTreeSet<(StableSymbol, usize)> {
+    let mut live = BTreeSet::new();
+    let mut pass_edges = Vec::new();
+    for member in declarations.keys() {
+        let Ok(uses) = thunk_formal_uses(semantic, member, declarations, spine) else {
+            continue;
+        };
+        for occurrence in uses.occurrences {
+            let from = (member.clone(), occurrence.formal);
+            match occurrence.kind {
+                ThunkUse::Force => {
+                    live.insert(from);
+                }
+                ThunkUse::PassThrough { callee, position } => pass_edges.push((from, (callee, position))),
+            }
+        }
+    }
+    loop {
+        let before = live.len();
+        for (from, to) in &pass_edges {
+            if live.contains(to) {
+                live.insert(from.clone());
+            }
+        }
+        if live.len() == before {
+            break;
+        }
+    }
+    live
+}
+
+/// R3 before lowering a member: refuse escapes, then mirror the native
+/// planner's static closure admission for live positions, fail closed. A
+/// live thunk formal may only be forced, passed unchanged at its own position
+/// of a self call, or captured into a fresh thunk body under the same rule.
+fn refuse_thunk_formal_escapes(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    member: &StableSymbol,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    convention: &HostThunkConvention,
+) -> Result<(), ErasureError> {
+    let uses = thunk_formal_uses(semantic, member, declarations, &convention.spine)?;
+    let unadmitted = |path: &[u64], what: &str| {
+        expression_lowering_error(
+            member,
+            "host_thunk_formal_unadmitted",
+            format!("a live thunk formal of {member} at checked path {path:?} {what}"),
+        )
+    };
+    for occurrence in &uses.occurrences {
+        if !convention.live.contains(&(member.clone(), occurrence.formal)) {
+            continue;
+        }
+        if let ThunkUse::PassThrough { callee, position } = &occurrence.kind {
+            let own = callee == member && *position == occurrence.formal;
+            if !own && convention.live.contains(&(callee.clone(), *position)) {
+                return Err(unadmitted(
+                    &occurrence.path,
+                    &format!("is passed to the live position {} of {callee}", position + 1),
+                ));
+            }
+        }
+    }
+    for argument in &uses.self_arguments {
+        if !argument.unchanged && convention.live.contains(&(member.clone(), argument.position)) {
+            return Err(unadmitted(
+                &argument.path,
+                &format!("position {} is not passed unchanged at a self call", argument.position + 1),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Decode the root's executable declaration closure once and compute the live
+/// thunk positions of the admitted members in it.
+fn host_thunk_convention(
+    package: &CheckedCorePackage,
+    target_closure: &[StableSymbol],
+    root: &StableSymbol,
+    spine: &CheckedHostSpineV1,
+) -> Result<HostThunkConvention, ErasureError> {
+    let semantic = &package.artifact.semantic;
+    let selection = CheckedCoreBodyViewSelection {
+        package_identity: package.header.package_identity.clone(),
+        package_core_semantic_hash: package.core_semantic_hash,
+        package_artifact_hash: package.artifact_hash,
+        target_symbol: root.clone(),
+        reachable_declarations: checked_host_body_view_symbols(semantic, target_closure),
+        external_symbols: external_declaration_symbols(semantic),
+        dependency_semantic_hashes: semantic.dependency_semantic_hashes.clone(),
+    };
+    let declarations = checked_host_declaration_closure(package, &selection, root)?;
+    Ok(HostThunkConvention {
+        spine: spine.clone(),
+        live: live_thunk_positions(semantic, &declarations, spine),
+    })
+}
+
+/// The thunk convention for one HostIO root: its spine and the live thunk
+/// positions of the admitted members it reaches.
+#[derive(Clone)]
+struct HostThunkConvention {
+    spine: CheckedHostSpineV1,
+    live: BTreeSet<(StableSymbol, usize)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ThunkPosition {
+    /// The term's value is a host computation that the lowerer runs.
+    Host,
+    /// The term's value is data: a field, operand, scrutinee or pure answer.
+    Pure,
+}
+
+struct ThunkEscapeWalk<'a> {
+    semantic: &'a checked_core::CheckedCoreSemanticInputs,
+    member: &'a StableSymbol,
+    declarations: &'a BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    spine: &'a CheckedHostSpineV1,
+    thunks: &'a BTreeSet<usize>,
+    formal_count: usize,
+    uses: std::cell::RefCell<ThunkFormalUses>,
+}
+
+impl ThunkEscapeWalk<'_> {
+    fn thunk_formal(&self, term: &CheckedCoreBodyTerm, depth: usize) -> Option<usize> {
+        let CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } = term else {
+            return None;
+        };
+        depth
+            .checked_sub(1)
+            .and_then(|last| last.checked_sub(*de_bruijn_index))
+            .filter(|position| *position < self.formal_count && self.thunks.contains(position))
+    }
+
+    fn record(&self, formal: usize, path: &[u64], kind: ThunkUse) {
+        self.uses.borrow_mut().occurrences.push(ThunkOccurrence {
+            formal,
+            path: path.to_vec(),
+            kind,
+        });
+    }
+
+    fn escape(&self, path: &[u64]) -> ErasureError {
+        expression_lowering_error(
+            self.member,
+            "host_thunk_formal_escape",
+            format!(
+                "a thunk-convention HostIO formal of {} occurs at checked path {path:?} outside a \
+                 force, a pass-through or a nested host closure",
+                self.member
+            ),
+        )
+    }
+
+    fn child(
+        &self,
+        term: &CheckedCoreBodyTerm,
+        depth: usize,
+        position: ThunkPosition,
+        path: &mut Vec<u64>,
+        step: [u64; 2],
+    ) -> Result<(), ErasureError> {
+        path.extend(step);
+        let result = self.term(term, depth, position, path);
+        path.truncate(path.len() - 2);
+        result
+    }
+
+    /// A lambda whose body is a host computation: peel its binders.
+    fn host_lambda(
+        &self,
+        term: &CheckedCoreBodyTerm,
+        depth: usize,
+        path: &mut Vec<u64>,
+        step: [u64; 2],
+    ) -> Result<(), ErasureError> {
+        let mut body = term;
+        let mut inner = depth;
+        while let CheckedCoreBodyTerm::Lambda { body: next, .. } = body {
+            body = next;
+            inner += 1;
+        }
+        let position = if inner > depth { ThunkPosition::Host } else { ThunkPosition::Pure };
+        self.child(body, inner, position, path, step)
+    }
+
+    fn term(
+        &self,
+        term: &CheckedCoreBodyTerm,
+        depth: usize,
+        position: ThunkPosition,
+        path: &mut Vec<u64>,
+    ) -> Result<(), ErasureError> {
+        use CheckedCoreBodyTerm as T;
+        if let Some(formal) = self.thunk_formal(term, depth) {
+            return match position {
+                ThunkPosition::Host => {
+                    self.record(formal, path, ThunkUse::Force);
+                    Ok(())
+                }
+                ThunkPosition::Pure => Err(self.escape(path)),
+            };
+        }
+        match term {
+            T::Variable { .. }
+            | T::IntegerLiteral { .. }
+            | T::DirectDeclarationCall { .. }
+            | T::RecursiveDeclarationCall(_)
+            | T::ImportedDeclarationCall(_)
+            | T::PrimitiveLiteral(_)
+            | T::ConstructorReference(_)
+            | T::ErasedConstructorArgument { .. }
+            | T::CarriedTypeArgument { .. }
+            | T::ErasedOmegaSubterm
+            | T::Unreachable => Ok(()),
+            T::Lambda { body, .. } => self.child(body, depth + 1, ThunkPosition::Pure, path, [7, 0]),
+            T::Application { .. } => self.application(term, depth, path),
+            T::Let { value, body, .. } => {
+                self.child(value, depth, ThunkPosition::Pure, path, [17, 0])?;
+                self.child(body, depth + 1, position, path, [18, 0])
+            }
+            T::Match(view) => {
+                let computational = match_uses_computational_recursive_hypothesis(view, self.member)?;
+                let forced_bind = (computational
+                    && view.computational_recursive_hypotheses
+                    && checked_bind_ret_case(view, &self.spine.ret).is_some())
+                .then(|| self.thunk_formal(&view.scrutinee, depth))
+                .flatten();
+                match forced_bind {
+                    Some(formal) => {
+                        path.extend([0, 0]);
+                        self.record(formal, path, ThunkUse::Force);
+                        path.truncate(path.len() - 2);
+                    }
+                    None => self.child(&view.scrutinee, depth, ThunkPosition::Pure, path, [0, 0])?,
+                }
+                for (index, branch) in view.branches.iter().enumerate() {
+                    let mut body = &branch.method;
+                    let mut inner = depth;
+                    while let T::Lambda { body: next, .. } = body {
+                        body = next;
+                        inner += 1;
+                    }
+                    self.child(body, inner, position, path, [1, index as u64])?;
+                }
+                Ok(())
+            }
+            T::PrimitiveApplication(view) => {
+                for (index, argument) in view.arguments.iter().enumerate() {
+                    self.child(argument, depth, ThunkPosition::Pure, path, [8, index as u64])?;
+                }
+                Ok(())
+            }
+            T::StructuralPair { first, second } => {
+                self.child(first, depth, ThunkPosition::Pure, path, [12, 0])?;
+                self.child(second, depth, ThunkPosition::Pure, path, [12, 1])
+            }
+            T::StructuralFirstProjection(base) | T::StructuralSecondProjection(base) => {
+                self.child(base, depth, ThunkPosition::Pure, path, [13, 0])
+            }
+            T::RecordSigmaProjection(view) => self.child(&view.base, depth, ThunkPosition::Pure, path, [13, 1]),
+            T::RecordSigmaConstruction(view) => {
+                for (index, field) in view.fields.iter().enumerate() {
+                    if let checked_core::CheckedCoreRecordSigmaFieldValue::Runtime { value, .. } = field {
+                        self.child(value, depth, ThunkPosition::Pure, path, [15, index as u64])?;
+                    }
+                }
+                Ok(())
+            }
+            T::DictionaryConstruction(view) => {
+                for (index, field) in view.fields.iter().enumerate() {
+                    if let checked_core::CheckedCoreDictionaryFieldValue::Runtime { value, .. } = field {
+                        self.child(value, depth, ThunkPosition::Pure, path, [16, index as u64])?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Arguments of an application. A convention position of an admitted
+    /// member takes a pass-through or a fresh host computation; a Vis
+    /// continuation and a lambda at an arity-1+ host formal are host closures;
+    /// every other operand is data.
+    fn application(
+        &self,
+        term: &CheckedCoreBodyTerm,
+        depth: usize,
+        path: &mut Vec<u64>,
+    ) -> Result<(), ErasureError> {
+        let mut arguments = Vec::new();
+        let mut head = term;
+        while let CheckedCoreBodyTerm::Application { function, argument } = head {
+            arguments.push(argument.as_ref());
+            head = function.as_ref();
+        }
+        arguments.reverse();
+        let callee = match head {
+            CheckedCoreBodyTerm::RecursiveDeclarationCall(view) => Some(&view.symbol),
+            CheckedCoreBodyTerm::DirectDeclarationCall { symbol, .. }
+                if admitted_recursive_member(self.semantic, symbol) =>
+            {
+                Some(symbol)
+            }
+            _ => None,
+        };
+        let (thunk_positions, host_positions) = match callee.and_then(|symbol| {
+            self.declarations.get(symbol).map(|declaration| (symbol, declaration))
+        }) {
+            Some((symbol, declaration)) => (
+                thunk_host_formals(self.semantic, symbol, declaration, &self.spine.host_io)?,
+                direct_called_formals(self.semantic, symbol, declaration, &self.spine.host_io)?,
+            ),
+            None => (BTreeSet::new(), BTreeMap::new()),
+        };
+        let vis_continuation = matches!(
+            head,
+            CheckedCoreBodyTerm::ConstructorReference(constructor) if constructor.symbol == self.spine.vis
+        )
+        .then(|| arguments.len().saturating_sub(1));
+        self.child(head, depth, ThunkPosition::Pure, path, [9, u64::MAX])?;
+        let self_call = callee == Some(self.member);
+        for (index, argument) in arguments.into_iter().enumerate() {
+            let step = [11, index as u64];
+            if thunk_positions.contains(&index) {
+                let passed = self.thunk_formal(argument, depth);
+                path.extend(step);
+                if self_call {
+                    self.uses.borrow_mut().self_arguments.push(ThunkSelfArgument {
+                        position: index,
+                        unchanged: passed == Some(index),
+                        path: path.clone(),
+                    });
+                }
+                if let Some(formal) = passed {
+                    let callee = callee.expect("convention positions belong to a callee").clone();
+                    self.record(formal, path, ThunkUse::PassThrough { callee, position: index });
+                    path.truncate(path.len() - 2);
+                    continue;
+                }
+                path.truncate(path.len() - 2);
+                self.child(argument, depth, ThunkPosition::Host, path, step)?;
+            } else if (Some(index) == vis_continuation || host_positions.contains_key(&index))
+                && matches!(argument, CheckedCoreBodyTerm::Lambda { .. })
+            {
+                self.host_lambda(argument, depth, path, step)?;
+            } else {
+                self.child(argument, depth, ThunkPosition::Pure, path, step)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 fn try_walk_checked_body<E>(
     term: &CheckedCoreBodyTerm,
     depth: usize,
@@ -643,6 +1341,16 @@ fn lower_emitted_member_call(
         }
         let mut child_path = path.to_vec();
         child_path.extend([11, index as u64]);
+        if let Some(thunk) = lower_thunk_argument(
+            symbol, index, argument, declarations, semantic, stack, root, context_depth,
+            branch_remap, &child_path, native_plans, parent_oriented_frame,
+        )? {
+            refuse_performing_argument(
+                root, &thunk, &child_path, native_plans.performed_members.as_ref(),
+            )?;
+            args.push(thunk);
+            continue;
+        }
         let arity = required.get(&index).copied();
         let (argument, certified) = match spine {
             Some(spine)
@@ -730,10 +1438,16 @@ struct PerformedScrutinee<'a> {
     owner: &'a StableSymbol,
     root: &'a StableSymbol,
     route: RuleTwoRoute,
+    /// The bind's own scrutinee when it is a bare thunk formal of the owner:
+    /// an R2 force site, a performing call in both passes.
+    thunk_scrutinee: Option<&'a CheckedCoreBodyTerm>,
 }
 
 impl PerformedScrutinee<'_> {
     fn performing_call(&self, term: &CheckedCoreBodyTerm) -> Result<bool, ErasureError> {
+        if self.thunk_scrutinee.is_some_and(|scrutinee| std::ptr::eq(scrutinee, term)) {
+            return Ok(true);
+        }
         let (symbol, arity) = if let Some((call, args)) = recursive_application_spine(term) {
             (&call.symbol, args.len())
         } else if let Some((symbol, _, args)) = direct_application_spine(term) {
@@ -952,6 +1666,7 @@ fn performed_split_bind_ret(
     owner: &StableSymbol,
     root: &StableSymbol,
     route: RuleTwoRoute,
+    thunk_scrutinee: bool,
 ) -> Result<Option<usize>, ErasureError> {
     if !computational || !view.computational_recursive_hypotheses {
         return Ok(None);
@@ -967,6 +1682,7 @@ fn performed_split_bind_ret(
         owner,
         root,
         route,
+        thunk_scrutinee: thunk_scrutinee.then_some(view.scrutinee.as_ref()),
     };
     let mut performed = false;
     Ok((!scrutinee.reaches_bracket_node(&view.scrutinee)
@@ -1820,6 +2536,9 @@ struct NativeLoweringPlanCollector {
     performed_members: Option<PerformedMemberAuthority>,
     host_scrutinee_spine: Option<CheckedHostSpineV1>,
     host_answer_family: Option<StableSymbol>,
+    /// The host spine while a HostIO root is lowered. Arity-0 HostIO formals
+    /// of admitted recursive members take the thunk convention only then.
+    host_thunk_spine: Option<HostThunkConvention>,
     joins: Option<NativeJoinPlanCollector>,
     oriented: OrientedSubcontinuationPlanCollector,
     bracket_constructor: Option<StableSymbol>,
@@ -2022,6 +2741,7 @@ impl NativeLoweringPlanCollector {
             performed_members: None,
             host_scrutinee_spine: None,
             host_answer_family: None,
+            host_thunk_spine: None,
             joins: answer_symbols.map(NativeJoinPlanCollector::new),
             oriented: OrientedSubcontinuationPlanCollector::default(),
             bracket_constructor: None,
@@ -2225,11 +2945,14 @@ impl NativeLoweringPlanCollector {
 
     fn finish(
         self,
-    ) -> (
-        ken_runtime::NativeJoinPlanV1,
-        ken_runtime::OrientedSubcontinuationPlanV1,
-    ) {
+    ) -> Result<
         (
+            ken_runtime::NativeJoinPlanV1,
+            ken_runtime::OrientedSubcontinuationPlanV1,
+        ),
+        ErasureError,
+    > {
+        Ok((
             self.joins.map_or_else(
                 || NativeJoinPlanV1 {
                     representation_rule_version: NativeJoinPlanV1::REPRESENTATION_RULE_VERSION,
@@ -2247,8 +2970,8 @@ impl NativeLoweringPlanCollector {
                 self.consumed_computational_ih_calls,
                 self.pending_computational_ih_slots,
                 self.pending_computational_ih_calls,
-            ),
-        )
+            )?,
+        ))
     }
 
     fn owner_has_computational_ih(&self, owner: &StableSymbol) -> bool {
@@ -2918,7 +3641,7 @@ impl OrientedSubcontinuationPlanCollector {
             Option<u64>,
             ComputationalIHConsumptionRoute,
         )>,
-    ) -> ken_runtime::OrientedSubcontinuationPlanV1 {
+    ) -> Result<ken_runtime::OrientedSubcontinuationPlanV1, ErasureError> {
         assert_eq!(
             pending_recursive_calls.len(),
             consumed_recursive_invocations.len(),
@@ -2973,11 +3696,22 @@ impl OrientedSubcontinuationPlanCollector {
                 .find(|frame| frame.frame_id == callee_frames[0])
                 .expect("callee root frame exists")
                 .segment_site_id;
-            assert!(callee_frames.iter().all(|id| self
-                .frames
-                .iter()
-                .find(|frame| frame.frame_id == *id)
-                .is_some_and(|frame| frame.segment_site_id == segment_site_id)));
+            if !callee_frames.iter().all(|id| {
+                self.frames
+                    .iter()
+                    .find(|frame| frame.frame_id == *id)
+                    .is_some_and(|frame| frame.segment_site_id == segment_site_id)
+            }) {
+                return Err(expression_lowering_error(
+                    &seed.callee,
+                    "oriented_segment_split",
+                    format!(
+                        "recursive call template {} at checked path {:?} targets {} whose oriented \
+                         frames span more than one segment",
+                        seed.call_template_id, occurrence_path, seed.callee
+                    ),
+                ));
+            }
 
             // The kernel-inferred fully-applied result is the endpoint
             // authority for the reusable callee template.  Rebind the final
@@ -3127,14 +3861,14 @@ impl OrientedSubcontinuationPlanCollector {
         // source-derived identity order; occurrence paths stay attached to
         // their ids and the wire order is independent of decoder traversal.
         computational_ih_calls.sort_by_key(|call| call.call_template_id);
-        ken_runtime::OrientedSubcontinuationPlanV1 {
+        Ok(ken_runtime::OrientedSubcontinuationPlanV1 {
             representation_rule_version:
                 ken_runtime::OrientedSubcontinuationPlanV1::REPRESENTATION_RULE_VERSION,
             frames: self.frames,
             recursive_calls,
             computational_ih_slots,
             computational_ih_calls,
-        }
+        })
     }
 }
 
@@ -3238,7 +3972,7 @@ pub(crate) fn erase_checked_package_for_target_with_oriented_plan<'a>(
         Some(&mut collector),
     )?;
     collector.validate_total_computational_ih_seed_consumption()?;
-    let (_empty_join_plan, mut oriented_plan) = collector.finish();
+    let (_empty_join_plan, mut oriented_plan) = collector.finish()?;
     let retained_recursive_calls = oriented_plan
         .recursive_calls
         .iter()
@@ -3299,7 +4033,7 @@ pub(crate) fn erase_checked_host_package_for_target_with_join_plan<'a>(
     collector.validate_total_computational_ih_seed_consumption()?;
     collector.validate_bracket_regions_bound(root)?;
     let expected_brackets = collector.consumed_brackets.clone();
-    let (join_plan, mut oriented_plan) = collector.finish();
+    let (join_plan, mut oriented_plan) = collector.finish()?;
     let retained_recursive_calls = oriented_plan
         .recursive_calls
         .iter()
@@ -4290,6 +5024,13 @@ fn lower_body_term_with_plans(
         for (index, argument) in arguments {
             let mut child_path = occurrence.path.clone();
             child_path.extend([10, index as u64]);
+            if let Some(thunk) = lower_thunk_argument(
+                &view.symbol, index, argument, declarations, semantic, stack, root, context_depth,
+                branch_remap, &child_path, native_plans, parent_oriented_frame,
+            )? {
+                args.push(thunk);
+                continue;
+            }
             args.push(lower_body_term_with_plans(
                 argument,
                 declarations,
@@ -4354,6 +5095,13 @@ fn lower_body_term_with_plans(
                     }
                     let mut child_path = path.to_vec();
                     child_path.extend([11, index as u64]);
+                    if let Some(thunk) = lower_thunk_argument(
+                        symbol, index, argument, declarations, semantic, stack, root, context_depth,
+                        branch_remap, &child_path, native_plans, parent_oriented_frame,
+                    )? {
+                        args.push(thunk);
+                        continue;
+                    }
                     args.push(lower_body_term_with_plans(
                         argument,
                         declarations,
@@ -4689,6 +5437,7 @@ fn lower_body_term_with_plans(
                     &owner,
                     root,
                     RuleTwoRoute::Body,
+                    false,
                 )?
                 .map(|ret| (spine, ret)),
                 _ => None,
@@ -5058,6 +5807,20 @@ fn lower_checked_host_computation(
     if matches!(term, CheckedCoreBodyTerm::Unreachable) {
         return Ok(lower_unreachable(&owner));
     }
+    // R2 force site: a bare thunk formal of the owner in host-computation
+    // position runs its closure here, again at every force.
+    if native_plans
+        .as_deref()
+        .is_some_and(|plans| plans.host_thunk_spine.is_some())
+        && owner_thunk_formal(term, &owner, declarations, semantic, context_depth, branch_remap, &spine.host_io)?
+            .is_some()
+    {
+        let closure = lower_body_term_inner(term, declarations, semantic, stack, root, context_depth, branch_remap)?;
+        return Ok(RuntimeExpr::Call {
+            callee: Box::new(closure),
+            args: Vec::new(),
+        });
+    }
     if let Some((slot_template_id, ih_node_id, arguments)) =
         computational_ih_application_spine(term, branch_remap)
     {
@@ -5251,6 +6014,17 @@ fn lower_checked_host_computation(
             // Rule two on the host route: the same shared gate as the body
             // route, so a split bind reached through host lowering is consumed
             // in direct style instead of falling to the data route.
+            let thunk_scrutinee = plans.host_thunk_spine.is_some()
+                && owner_thunk_formal(
+                    &view.scrutinee,
+                    &owner,
+                    declarations,
+                    semantic,
+                    context_depth,
+                    branch_remap,
+                    &spine.host_io,
+                )?
+                .is_some();
             if let Some(ret_branch) = performed_split_bind_ret(
                 view,
                 computational,
@@ -5261,6 +6035,7 @@ fn lower_checked_host_computation(
                 &owner,
                 root,
                 RuleTwoRoute::Host,
+                thunk_scrutinee,
             )? {
                 // Retire first, so the per-owner match ordinals are unchanged.
                 plans.retire_performed_bind_match(&owner, view)?;
@@ -5979,6 +6754,15 @@ fn lower_checked_host_computation(
                     .as_ref()
                     .map_or_else(|| path.to_vec(), |call| call.path.clone());
                 argument_path.extend([5, argument_index as u64]);
+                if let Some(plans) = native_plans.as_deref_mut() {
+                    if let Some(thunk) = lower_thunk_argument(
+                        &view.symbol, argument_index, argument, declarations, semantic, stack, root,
+                        context_depth, branch_remap, &argument_path, plans, parent_oriented_frame,
+                    )? {
+                        refuse_performing_argument(root, &thunk, &argument_path, authority.as_ref())?;
+                        return Ok(thunk);
+                    }
+                }
                 let argument = lower_checked_host_value(
                     argument,
                     declarations,
@@ -10449,6 +11233,10 @@ mod selected_host_binder_depth_tests;
 mod performed_call_scrutinee_tests;
 
 #[cfg(test)]
+#[path = "erasure/host_thunk_tests.rs"]
+mod host_thunk_tests;
+
+#[cfg(test)]
 mod performing_argument_flow_tests {
     use super::*;
 
@@ -10827,7 +11615,7 @@ mod px7l_tests {
         let RuntimeExpr::Let { body, .. } = lowered else {
             panic!("a static Host-Vis lowers to its effect bound around the continuation")
         };
-        let (_, plan) = plans.finish();
+        let (_, plan) = plans.finish().expect("the oriented plan seals");
         (*body, plan)
     }
 
@@ -10852,7 +11640,7 @@ mod px7l_tests {
             Some(0),
         )
         .expect("the ordinary application lowers through the real marker consumer");
-        let (_, plan) = plans.finish();
+        let (_, plan) = plans.finish().expect("the oriented plan seals");
         (lowered, plan)
     }
 
@@ -11523,7 +12311,8 @@ mod px7l_tests {
             BTreeSet::new(),
             Vec::new(),
             Vec::new(),
-        );
+        )
+        .unwrap();
         plan.validate().unwrap();
         let mut frames = plan.frames.iter().collect::<Vec<_>>();
         frames.sort_by_key(|frame| frame.semantic_position);
