@@ -300,6 +300,17 @@ parity_rows! {
     /// Promise class: durable invariant. The same match under a lambda inside
     /// the deferred argument runs inside the lifted declaration too.
     r5b_match_under_lambda => (12, "rr");
+    /// Promise class: durable invariant. `go a b` recurses on `a` and, at
+    /// `Zero`, defers a non-performing body that reads both of its frame's
+    /// captures: the lift has two parameters, and only `a = Zero` with
+    /// `b = Suc (Suc Zero)` selects 5 (read swapped, the body gives 2).
+    /// Evaluator disclosure, not asserted: the runtime-IR evaluator binds
+    /// `Var(0)` to the first argument, the reverse of native declaration
+    /// binding. On the lift called with the arguments the closure issues it
+    /// gives `Failure 2`, and with them reversed `Failure 5`; on the whole
+    /// path through `go` it refuses at `rep`'s match on `Var(1)`, which it
+    /// binds to the closure. A pre-existing evaluator convention defect.
+    r6e_lift_reads_two_captures => (5, "");
 }
 
 macro_rules! hostio_refusal_rows {
