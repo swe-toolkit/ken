@@ -109,11 +109,18 @@ proc usage : HostIO AFull ExitCode visits [Console] =
 ## Options
 
 The options come first, and the first argument that is not an option ends
-them, as GNU `env` reads them. `-i` starts from an empty environment, and so
-does a lone `-`. `-u NAME` removes NAME; the name may follow in the same
-argument, as in `-uNAME`, and `-i` may share a cluster with it, as in `-iu
-NAME`. `--` ends the options. Any other option, a long option included,
-ends the run with the usage line and exit 125.
+them, as GNU `env` reads them. `-i` starts from an empty environment. `-u
+NAME` removes NAME; the name may follow in the same argument, as in
+`-uNAME`, and `-i` may share a cluster with it, as in `-iu NAME`. `--` ends
+the options. Any other option, a long option included, ends the run with
+the usage line and exit 125.
+
+A lone `-` also ends the options, as an operand does. Once the options have
+ended, one lone `-` in the next position starts from an empty environment,
+as `-i` does, and is consumed. That position holds a `-` in two cases: the
+options ended at that `-`, or they ended at `--` and a `-` follows it. So
+`env - -i` runs a command named `-i`, `env - -` one named `-`, and `env --
+-` prints an empty environment.
 
 ```ken
 -- Whether -i was given, and the names to remove.
@@ -138,12 +145,13 @@ fn options (found : Options) (arguments : List Bytes) : Reading =
             False ↦ Parsed found arguments;
             True ↦
               match more {
-                Nil ↦ options (ignoring found) rest;
+                -- A lone `-` ends the options and is itself the `-` after them.
+                Nil ↦ Parsed (ignoring found) rest;
                 Cons second tail ↦
                   match is_byte second (45 : Int) {
                     True ↦
                       match tail {
-                        Nil ↦ Parsed found rest;
+                        Nil ↦ after_double_dash found rest;
                         Cons _ _ ↦ BadOptions
                       };
                     False ↦
@@ -159,6 +167,28 @@ fn options (found : Options) (arguments : List Bytes) : Reading =
                   }
               }
           }
+      }
+  }
+
+-- The options ended at `--`: a lone `-` after it starts from an empty
+-- environment and is consumed.
+fn after_double_dash (found : Options) (arguments : List Bytes) : Reading =
+  match arguments {
+    Nil ↦ Parsed found arguments;
+    Cons argument rest ↦
+      match is_lone_dash (bytes_to_list argument) {
+        True ↦ Parsed (ignoring found) rest;
+        False ↦ Parsed found arguments
+      }
+  }
+
+fn is_lone_dash (octets : List UInt8) : Bool =
+  match octets {
+    Nil ↦ False;
+    Cons first more ↦
+      match more {
+        Nil ↦ is_byte first (45 : Int);
+        Cons _ _ ↦ False
       }
   }
 
@@ -323,7 +353,7 @@ proc env_run
     visits [Process, Console] =
   match command {
     Nil ↦ print_env env;
-    Cons name _ ↦ try_candidates cap env name command (candidates name env) False
+    Cons name _ ↦ try_candidates cap env name command (candidates name env) False False
   }
 
 proc print_env (env : Env) : HostIO AFull ExitCode visits [Console] =
@@ -366,18 +396,20 @@ library's `execvp` does. A COMMAND with a slash is the one path tried. A
 COMMAND without one is tried in each directory of the new environment's
 `PATH`, in order, or of `/bin:/usr/bin` when it has no `PATH`; an empty
 directory entry means the working directory. An empty COMMAND names no
-file. The first path that spawns is the child. A path that does not exist
-moves on to the next. A path refused for permission also moves on, and is
-remembered: if no path spawns, the error is `Permission denied` when one
-was refused and `No such file or directory` otherwise. Any other spawn
-error stops the search.
+file. The first path that spawns is the child. A path that does not exist,
+or one with a prefix that is not a directory, moves on to the next. A path
+refused for permission also moves on, and is remembered. If no path spawns,
+the error is `Permission denied` with exit 126 when one was refused.
+Otherwise it is the last path's error: `Not a directory` with exit 126, or
+`No such file or directory` with exit 127. Any other spawn error stops the
+search.
 
 The child gets COMMAND as given as its `argv[0]`, the ARGs after it, the new
 environment, and `env`'s own standard input, output and error. `env` waits
 for it and exits with its status.
 
 ```ken
-data Attempt = Spawned ChildExit | NotThere | Denied | Failed Bytes | Lost
+data Attempt = Spawned ChildExit | NotThere | NotADirectory | Denied | Failed Bytes | Lost
 
 fn candidates (name : Bytes) (env : Env) : List Bytes =
   match bytes_to_list name {
@@ -432,13 +464,18 @@ proc try_candidates
       (argv : List Bytes)
       (paths : List Bytes)
       (denied : Bool)
+      (not_directory : Bool)
     : HostIO AFull ExitCode
     visits [Process, Console] =
   match paths {
     Nil ↦
       match denied {
         True ↦ complain (cannot_run name (t "Permission denied")) (126 : UInt8);
-        False ↦ complain (cannot_run name (t "No such file or directory")) (127 : UInt8)
+        False ↦
+          match not_directory {
+            True ↦ complain (cannot_run name (t "Not a directory")) (126 : UInt8);
+            False ↦ complain (cannot_run name (t "No such file or directory")) (127 : UInt8)
+          }
       };
     Cons path rest ↦
       host_bind
@@ -449,8 +486,9 @@ proc try_candidates
         (λtried.
           match tried {
             Spawned status ↦ host_pure AFull ExitCode (exit_status status);
-            NotThere ↦ try_candidates cap env name argv rest denied;
-            Denied ↦ try_candidates cap env name argv rest True;
+            NotThere ↦ try_candidates cap env name argv rest denied False;
+            NotADirectory ↦ try_candidates cap env name argv rest denied True;
+            Denied ↦ try_candidates cap env name argv rest True not_directory;
             Failed reason ↦ complain (cannot_run name reason) (126 : UInt8);
             Lost ↦
               complain (bytes_concat (t "env: cannot wait for ") (quoted name)) (125 : UInt8)
@@ -527,7 +565,7 @@ fn spawn_failure (failure : ResourceError) : Attempt =
 fn spawn_cause (cause : IOError) : Attempt =
   match cause {
     IOError.NotFound ↦ NotThere;
-    IOError.NotDirectory ↦ NotThere;
+    IOError.NotDirectory ↦ NotADirectory;
     IOError.PermissionDenied ↦ Denied;
     IOError.CapabilityDenied ↦ Failed (t "Capability denied");
     IOError.BrokenPipe ↦ Failed (t "Broken pipe");
@@ -696,8 +734,10 @@ The codes are GNU's:
   that is empty or holds `=`, a failed write of the environment, or a child
   that could not be waited for.
 - **126:** COMMAND was found but could not be run, such as a file without
-  execute permission or a directory.
-- **127:** COMMAND was not found.
+  execute permission or a directory, or the last path tried for it has a
+  prefix that is not a directory.
+- **127:** COMMAND was not found: the last path tried for it does not
+  exist.
 
 ```ken
 -- Writes to stdout and says whether the write succeeded. Empty output is
@@ -751,7 +791,11 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   name, or one holding NUL, with `IOError.InvalidInput`, so with a COMMAND
   the tool prints `env: NAME: Invalid argument` and exits 126. Without one,
   it prints `=x` as GNU does.
-- **Options.** Only `-i`, `-`, `-u NAME` and `--` are supported. GNU's other
+- **Other errors a search moves past.** The C library's `execvp` also
+  moves on to the next directory after ESTALE, ENODEV and ETIMEDOUT. These
+  arrive as `IOError.Other`, and the tool stops the search on any `Other`,
+  printing `env: NAME: Unrecognized error` and exiting 126.
+- **Options.** Only `-i`, `-u NAME`, `--` and the lone `-` are supported. GNU's other
   options (`-0`, `-C`, `-S`, `-v`, `--block-signal` and the others) and every
   long option, `--ignore-environment` and `--unset` included, end the run
   with the usage line and exit 125, where GNU prints its own error lines
@@ -769,8 +813,9 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   `PATH`, so the `execvp` rules live in this file: the colon split, the
   empty entry, the default `/bin:/usr/bin`, and which spawn errors move on
   to the next directory. Spawn errors arrive as `IOError` cases rather than
-  errno values, so the search continues on `NotFound` and `NotDirectory`
-  and remembers `PermissionDenied`.
+  errno values, so the search continues on `NotFound` and `NotDirectory`,
+  remembers whether the last of them was `NotDirectory`, and remembers
+  `PermissionDenied`.
 - **A wildcard arm is refused at the top of a match.** As in `ls`, the
   elaborator refuses `_ ↦` as the last arm of a `match` ("non-constructor
   pattern in match (wildcard/var not yet supported at top level; use
