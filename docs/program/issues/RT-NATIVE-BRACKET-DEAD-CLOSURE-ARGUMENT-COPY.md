@@ -90,8 +90,13 @@ WORKER-ROUTE no longer delivers.
 
 ## Hard-stop inventory
 
-§1a count 1.
+§1a count 2.
 
 1. a capturing worker entered through a closure value (response K) was
    superseded -- keyed on installer coverage, which governs body-keyed
    dispatch only (Architect ruling `evt_3vyv82gq35w69`).
+2. a capturing worker counted entered at a construction site that lowering
+   binds as a compile-time StaticWorker (no Fw reference; its call routes
+   through the calling Function's body-keyed tables) -- keyed on
+   capturing_worker_of, the planner's naming of a literal's worker, not on a
+   call lowering emits (Architect ruling `evt_agaeeye4mgk3`).
