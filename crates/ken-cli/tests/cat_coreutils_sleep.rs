@@ -311,16 +311,22 @@ fn divergences_are_refused_without_waiting() {
 /// the operands in nanoseconds, rounded up once, and the run lasts from the
 /// reading to at least that deadline. The rounding rows tell a sum taken
 /// before rounding (`5e-10 + 5e-10` is 1 ns) from one rounded per operand
-/// (2 ns). The upper bound absorbs a slow runner.
+/// (2 ns). The suffix rows give each scale a nonzero value, alone and in a
+/// sum with an unsuffixed operand. The upper bound absorbs a slow runner.
 #[test]
 fn the_deadline_is_the_reading_plus_the_total() {
-    let rows: [(&[&str], i128); 6] = [
+    let rows: [(&[&str], i128); 11] = [
         (&["0.15"], 150_000_000),
         (&["0.05", "0.1"], 150_000_000),
         (&["0.000000000001"], 1),
         (&["0.0000000015"], 2),
         (&["0.0000000005", "0.0000000005"], 1),
         (&["0", "0d"], 0),
+        (&["0.000000001s"], 1),
+        (&["0.000000001m"], 60),
+        (&["0.000000001h"], 3_600),
+        (&["0.000000001d"], 86_400),
+        (&["0.000000001m", "0.000000001h", "0.1"], 100_003_660),
     ];
     for (args, total) in rows {
         let seen = observe(args);
