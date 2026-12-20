@@ -261,6 +261,8 @@ fn missing_x_quote_paren_escapes_the_quote_in_single_quotes() {
 }
 
 /// A control octet is written as a `$'...'` run, as GNU writes it.
+/// Promise class: normative compatibility vector; the spelling is GNU
+/// coreutils 9.7 `ls -- NAME` output with `LC_ALL=C`.
 #[test]
 fn missing_name_with_a_newline_writes_a_dollar_run() {
     missing("a\nb", b"'a'$'\\n''b'");
