@@ -53,6 +53,26 @@ f[s] = (build[s] / lane-median build)^K, and a basis weight is
 d / f[source shard]. K is one named constant, fit offline on the two
 held-out runs; the handoff reports K = 1 and the fitted K.
 
+## Basis re-pin (Architect evt_5bjcy563nkgap, Steward evt_23vz5t64v0b3a)
+
+The first candidate run (ff79cb94e, run 50599092850) failed AC-1 at 1.437.
+The cause was a data gap: the two native-build bracket-settlement tests have
+no row in basis 50114545035. The design is unchanged, and the respin re-pins
+the basis to run 50599092850 inside this WP, following the
+CI-DURATION-BASIS-REFRESH pattern:
+
+1. Add `duration-basis.jsonl` and `job-steps.tsv` under
+   `docs/program/evidence/ci-workspace-run-50599092850/`. Use the same
+   extractor and `scripts/ci-shard-wall-balance-evidence.py job-steps`. The
+   lanes are that run's effective lanes, 5 language and 8 catalog.
+2. In `scripts/ci_workspace_duration_basis.py`, set `RUN`, update the hash
+   pin, and re-cite the build-factor source.
+3. Keep `K = 1.777` and do not refit it on the new basis run.
+4. Nothing may read 50114545035 at the respin SHA except as a historical
+   citation.
+5. Recompute both held-out AC-1 arms and regenerate `held-out-report.json`.
+   If either arm fails, stop and report. Do not tune.
+
 ## Acceptance
 
 - **AC-0.** Done: phase table posted, missed term named (evt_3ps7qx90j2y8r).
@@ -68,6 +88,8 @@ held-out runs; the handoff reports K = 1 and the fitted K.
   slowest shard is at most 1.25 times the median. The realized-arm roster
   check (`scripts/check-ci-shard-union.py`) stays green, so every test still
   runs exactly once.
+  Its union log names neither native-build identity as refresh-due. QA
+  lists by name any refresh-due test that landed after 50599092850.
 - **AC-2.** Before/after table in the handoff: full-run wall and slowest
   shard wall for the two held-out runs against the candidate's run. The
   45-minute raw full-run wall is reported, not gated.
