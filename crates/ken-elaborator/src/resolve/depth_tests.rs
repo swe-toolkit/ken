@@ -101,10 +101,12 @@ const NESTED_OR_BOUND: Duration = Duration::from_secs(16);
 ///
 /// Promise class: durable invariant, a pattern that nests or-patterns
 /// resolves in time linear in its size (AC-2; Architect ruling
-/// `evt_dx1hra9ng8fy`, which applies each or-pattern's slot maps once at the
-/// outermost or-pattern). MEASURED: one source of depth 65536 finishes within
-/// the bound. CLAIMED: resolution does not revisit a subtree once per
-/// enclosing or-pattern. THE GAP: an elapsed time is a proxy for the growth
+/// `evt_dx1hra9ng8fy`, which numbers the slots under an or-pattern once, at
+/// the outermost or-pattern; LANG-RESOLVE-OR-PATTERN-WILDCARD-BINDING-GROWTH
+/// AC-1 and AC-2, which extend it to alternatives that bind anonymous
+/// positions). MEASURED: one source of depth 65536 finishes within the bound.
+/// CLAIMED: resolution does not revisit a subtree, or the bindings it made,
+/// once per enclosing or-pattern. THE GAP: an elapsed time is a proxy for the growth
 /// rate, read at one size; it separates the two only because the per-level
 /// remap at this depth is far slower than the bound, and a runner many times
 /// slower than the one measured would red it without a regression.
@@ -189,6 +191,15 @@ rows! {
     // Source: LANG-RESOLVE-OR-PATTERN-REMAP-DEPTH AC-2. Or-patterns nested in
     // or-patterns: each level's remap must not walk the levels below it.
     nested_or_pattern_nests => within_bound(|| pattern(nest("(Zero | Suc ", "Zero", ")")));
+    // Source: LANG-RESOLVE-OR-PATTERN-WILDCARD-BINDING-GROWTH AC-1. Each
+    // level's second alternative binds an anonymous position, so every
+    // enclosing or-pattern has one more below it: they must be numbered once,
+    // not passed up through each level.
+    nested_or_pattern_wildcard_nests =>
+        within_bound(|| pattern(nest("(Suc (", "Zero", ") | Suc _)")));
+    // Source: LANG-RESOLVE-OR-PATTERN-WILDCARD-BINDING-GROWTH AC-2. A literal
+    // occupies an anonymous position as `_` does.
+    nested_or_pattern_literal_nests => within_bound(|| pattern(nest("(Suc (", "Zero", ") | 7)")));
 }
 
 /// The rule of the original pairwise scan: the first pair `(i, j)`, `i < j`,
