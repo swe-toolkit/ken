@@ -2865,6 +2865,8 @@ struct OpenAlternation {
     base_slot: usize,
     /// How many bindings precede the or-pattern.
     outer_bindings: usize,
+    /// How many anonymous bindings of enclosing or-patterns precede it.
+    outer_wildcards: usize,
     alternative_bindings: Vec<Vec<PatternBinding>>,
 }
 
@@ -2877,9 +2879,11 @@ struct PatternResolution<'a> {
     bindings: Vec<PatternBinding>,
     alternations: Vec<OpenAlternation>,
     next_slot: usize,
-    /// One slot map per alternative of each merged or-pattern that an
-    /// enclosing or-pattern has not yet applied, in merge order.
-    pending_remaps: Vec<Vec<HashMap<usize, usize>>>,
+    /// The anonymous bindings made under the outermost open or-pattern, in
+    /// visit order. Each is held here once, not passed up through every
+    /// enclosing or-pattern, and its pattern's slot is its index here until
+    /// the outermost or-pattern closes and gives it its slot.
+    wildcards: Vec<PatternBinding>,
 }
 
 impl<'a> PatternResolution<'a> {
@@ -2893,7 +2897,8 @@ impl<'a> PatternResolution<'a> {
         match step {
             PatternStep::Visit(pat, backing) => return self.visit(pat, backing),
             PatternStep::Pun(field) => {
-                let slot = Some(self.take_slot());
+                let position = self.take_slot();
+                let slot = Some(self.occurrence_slot(&field.label, position));
                 self.leaf(
                     RPatKind::Var(field.label.clone(), slot),
                     &field.label,
@@ -2921,23 +2926,59 @@ impl<'a> PatternResolution<'a> {
                 let resolved = self
                     .patterns
                     .split_off(self.patterns.len() - alternatives.len());
-                let (mut pattern, bindings, next_slot, remaps) = merge_or_alternatives(
+                let wildcards = self.wildcards.len() - open.outer_wildcards;
+                let (mut pattern, bindings) = merge_or_alternatives(
                     pat,
                     alternatives,
                     resolved,
                     open.alternative_bindings,
                     open.base_slot,
                 )?;
-                self.pending_remaps.push(remaps);
-                if self.alternations.is_empty() {
-                    apply_or_pattern_remaps(&mut pattern, &mut self.pending_remaps);
+                let wildcard_slot = open.base_slot + bindings.len();
+                let outermost = self.alternations.is_empty();
+                if outermost {
+                    let named = bindings
+                        .iter()
+                        .map(|binding| {
+                            let slot = binding.alias_slot.expect("a merged binding has a slot");
+                            (binding.name.as_str(), slot)
+                        })
+                        .collect::<HashMap<_, _>>();
+                    assign_or_pattern_slots(&mut pattern, &named, wildcard_slot);
                 }
                 self.patterns.push(pattern);
                 self.bindings.extend(bindings);
-                self.next_slot = next_slot;
+                if outermost {
+                    for (index, mut binding) in self.wildcards.drain(..).enumerate() {
+                        binding.alias_slot = Some(wildcard_slot + index);
+                        self.bindings.push(binding);
+                    }
+                }
+                self.next_slot = wildcard_slot + wildcards;
             }
         }
         Ok(())
+    }
+
+    /// The occurrence slot of a binding named `name` at `position`. Under an
+    /// or-pattern an anonymous binding is numbered by its index in
+    /// [`Self::wildcards`] until the outermost or-pattern closes.
+    fn occurrence_slot(&self, name: &str, position: usize) -> usize {
+        if name == "_" && !self.alternations.is_empty() {
+            self.wildcards.len()
+        } else {
+            position
+        }
+    }
+
+    /// Record a binding; under an or-pattern an anonymous one is held in
+    /// [`Self::wildcards`] instead.
+    fn bind(&mut self, binding: PatternBinding) {
+        if binding.name == "_" && !self.alternations.is_empty() {
+            self.wildcards.push(binding);
+        } else {
+            self.bindings.push(binding);
+        }
     }
 
     /// A pattern without children. It occupies one matched position, so it
@@ -2947,7 +2988,7 @@ impl<'a> PatternResolution<'a> {
             kind,
             span: span.clone(),
         });
-        self.bindings.push(PatternBinding {
+        self.bind(PatternBinding {
             name: name.to_string(),
             span: span.clone(),
             alias_slot: slot,
@@ -2959,9 +3000,15 @@ impl<'a> PatternResolution<'a> {
         match &pat.kind {
             PatKind::Wild | PatKind::Var(_) | PatKind::Literal(_) => {
                 let position = self.take_slot();
+                let name = match &pat.kind {
+                    PatKind::Var(name) => name.as_str(),
+                    _ => "_",
+                };
                 let slot = match backing {
                     Backing::Core => None,
-                    Backing::Occurrence | Backing::Alternative => Some(position),
+                    Backing::Occurrence | Backing::Alternative => {
+                        Some(self.occurrence_slot(name, position))
+                    }
                 };
                 let (kind, name) = match &pat.kind {
                     PatKind::Var(name) => (RPatKind::Var(name.clone(), slot), name.as_str()),
@@ -2995,8 +3042,9 @@ impl<'a> PatternResolution<'a> {
                     }));
             }
             PatKind::As(inner, alias) => {
-                let slot = self.take_slot();
-                self.bindings.push(PatternBinding {
+                let position = self.take_slot();
+                let slot = self.occurrence_slot(alias, position);
+                self.bind(PatternBinding {
                     name: alias.clone(),
                     span: pat.span.clone(),
                     alias_slot: Some(slot),
@@ -3014,6 +3062,7 @@ impl<'a> PatternResolution<'a> {
                 self.alternations.push(OpenAlternation {
                     base_slot: self.next_slot,
                     outer_bindings: self.bindings.len(),
+                    outer_wildcards: self.wildcards.len(),
                     alternative_bindings: Vec::with_capacity(alternatives.len()),
                 });
                 self.steps.push(PatternStep::BuildOr(pat, alternatives));
@@ -3075,39 +3124,26 @@ fn check_alternative_binds_once(bindings: &[PatternBinding]) -> Result<(), ElabE
 }
 
 /// Give the alternatives of an or-pattern one shared slot for each name, from
-/// `base_slot` on. Returns the first slot left unused as well, and for each
-/// alternative the map from its own slots to the or-pattern's. The maps are
-/// not applied here: the outermost or-pattern applies every map once.
-#[allow(clippy::type_complexity)]
+/// `base_slot` on, and check that they bind the same names. Returns the
+/// merged pattern and its named bindings. The anonymous bindings take the
+/// slots after the named ones; they are not in `alternative_bindings`, which
+/// holds the named bindings only, and the outermost or-pattern numbers them
+/// (see [`PatternResolution::wildcards`]).
 fn merge_or_alternatives(
     pat: &crate::ast::Pattern,
     alternatives: &[crate::ast::Pattern],
     resolved: Vec<RPattern>,
-    mut alternative_bindings: Vec<Vec<PatternBinding>>,
+    alternative_bindings: Vec<Vec<PatternBinding>>,
     base_slot: usize,
-) -> Result<
-    (
-        RPattern,
-        Vec<PatternBinding>,
-        usize,
-        Vec<HashMap<usize, usize>>,
-    ),
-    ElabError,
-> {
-    let canonical = alternative_bindings[0]
-        .iter()
-        .filter(|binding| binding.name != "_")
-        .cloned()
-        .collect::<Vec<_>>();
-    let canonical_names = canonical
+) -> Result<(RPattern, Vec<PatternBinding>), ElabError> {
+    let canonical = alternative_bindings[0].clone();
+    let canonical_set = canonical
         .iter()
         .map(|binding| binding.name.clone())
-        .collect::<Vec<_>>();
-    let canonical_set = canonical_names.iter().cloned().collect::<HashSet<_>>();
+        .collect::<HashSet<_>>();
     for (index, bindings) in alternative_bindings.iter().enumerate().skip(1) {
         let names = bindings
             .iter()
-            .filter(|binding| binding.name != "_")
             .map(|binding| binding.name.clone())
             .collect::<HashSet<_>>();
         if names != canonical_set {
@@ -3125,114 +3161,60 @@ fn merge_or_alternatives(
         }
     }
 
-    let canonical_slots = canonical_names
-        .iter()
-        .enumerate()
-        .map(|(index, name)| (name.clone(), base_slot + index))
-        .collect::<HashMap<_, _>>();
-    let mut fresh_slot = base_slot + canonical_slots.len();
-    let mut wildcard_bindings = Vec::new();
-    let mut remaps = Vec::with_capacity(alternative_bindings.len());
-    for bindings in &mut alternative_bindings {
-        let mut remap = HashMap::new();
-        for binding in bindings.iter_mut() {
-            let old = binding
-                .alias_slot
-                .expect("or-pattern alternatives resolve every binding through an occurrence slot");
-            let new = if binding.name == "_" {
-                let slot = fresh_slot;
-                fresh_slot += 1;
-                slot
-            } else {
-                canonical_slots[&binding.name]
-            };
-            remap.insert(old, new);
-            binding.alias_slot = Some(new);
-            if binding.name == "_" {
-                wildcard_bindings.push(binding.clone());
-            }
-        }
-        remaps.push(remap);
-    }
-
-    let mut bindings = canonical
+    let bindings = canonical
         .into_iter()
-        .map(|mut binding| {
-            binding.alias_slot = Some(canonical_slots[&binding.name]);
+        .enumerate()
+        .map(|(index, mut binding)| {
+            binding.alias_slot = Some(base_slot + index);
             binding
         })
         .collect::<Vec<_>>();
-    bindings.extend(wildcard_bindings);
     Ok((
         RPattern {
             kind: RPatKind::Or(resolved),
             span: pat.span.clone(),
         },
         bindings,
-        fresh_slot,
-        remaps,
     ))
 }
 
 /// Give every occurrence slot under the outermost or-pattern `root` its final
-/// number, in one walk without native recursion. `pending` holds one entry per
-/// or-pattern under `root`, `root` included, in merge order, which is
-/// post-order. The walk takes a node before its children and its children
-/// last to first, so it meets the or-patterns in reverse merge order and pops
-/// each one's maps from the end. An alternative's slots reach final numbers
-/// through its own map composed with every enclosing alternative's.
-fn apply_or_pattern_remaps(root: &mut RPattern, pending: &mut Vec<Vec<HashMap<usize, usize>>>) {
-    let mut maps: Vec<HashMap<usize, usize>> = Vec::new();
-    let mut stack: Vec<(&mut RPattern, Option<usize>)> = vec![(root, None)];
-    while let Some((pattern, map)) = stack.pop() {
+/// number, in one walk without native recursion. Every name bound under `root`
+/// is bound by each of its alternatives, so it takes `root`'s slot for that
+/// name, from `named`. An anonymous binding, one named `_`, holds its index
+/// among the anonymous bindings under `root` and takes the slot that many
+/// after `wildcard_slot`.
+fn assign_or_pattern_slots(
+    root: &mut RPattern,
+    named: &HashMap<&str, usize>,
+    wildcard_slot: usize,
+) {
+    let slot_of = |name: &str| *named.get(name).expect("a name every alternative binds");
+    let mut stack = vec![root];
+    while let Some(pattern) = stack.pop() {
         match &mut pattern.kind {
-            RPatKind::Or(alternatives) => {
-                let local = pending
-                    .pop()
-                    .expect("the slot maps of every merged or-pattern");
-                assert_eq!(
-                    local.len(),
-                    alternatives.len(),
-                    "one slot map per alternative"
-                );
-                for (alternative, local) in alternatives.iter_mut().zip(local) {
-                    let composed = match map {
-                        None => local,
-                        Some(outer) => local
-                            .into_iter()
-                            .map(|(slot, middle)| (slot, maps[outer][&middle]))
-                            .collect(),
-                    };
-                    maps.push(composed);
-                    stack.push((alternative, Some(maps.len() - 1)));
-                }
-            }
-            RPatKind::Ctor(_, fields)
+            RPatKind::Or(fields)
+            | RPatKind::Ctor(_, fields)
             | RPatKind::CheckedCtor(_, _, fields)
-            | RPatKind::Tuple(fields) => {
-                stack.extend(fields.iter_mut().map(|field| (field, map)));
-            }
+            | RPatKind::Tuple(fields) => stack.extend(fields.iter_mut()),
             RPatKind::Record(fields) => {
-                stack.extend(fields.iter_mut().map(|field| (&mut field.pattern, map)));
+                stack.extend(fields.iter_mut().map(|field| &mut field.pattern));
             }
-            RPatKind::As(inner, _, slot) => {
-                if let Some(map) = map {
-                    *slot = maps[map][slot];
+            RPatKind::As(inner, alias, slot) => {
+                if alias == "_" {
+                    *slot += wildcard_slot;
+                } else {
+                    *slot = slot_of(alias);
                 }
-                stack.push((inner, map));
+                stack.push(inner);
             }
+            RPatKind::Var(name, Some(slot)) if name != "_" => *slot = slot_of(name),
             RPatKind::Var(_, Some(slot)) | RPatKind::Literal(_, Some(slot)) => {
-                if let Some(map) = map {
-                    *slot = maps[map][slot];
-                }
+                *slot += wildcard_slot;
             }
             RPatKind::Wild | RPatKind::Var(_, None) | RPatKind::Literal(_, None) => {}
         }
     }
-    assert!(
-        pending.is_empty(),
-        "every merged or-pattern lies under the outermost"
-    );
 }
 
 #[cfg(test)]
