@@ -34,7 +34,9 @@
 //!   it. `h1`–`h3` force it once after zero or one `r`, `t2` forces it twice
 //!   through a pass-through self call, `h6` forces a pure tree once. `j1` and
 //!   `l1` never force it, so it never runs: native code passes an inert
-//!   placeholder at those dead positions.
+//!   placeholder at those dead positions. `r5a` hoists a pure match argument
+//!   of the deferred call to where the closure is built; `r5b` keeps the same
+//!   match under a lambda and is refused.
 //! - **Partial application**: `recursive_hof_accepts_partial_recursive_argument`
 //!   exercises a pure recursive closure passed to a recursive higher-order helper.
 //! - **Refusal rows**: `o1` pins N0001 for the residual where the recursive
@@ -285,6 +287,10 @@ parity_rows! {
     /// unchanged through two self calls, then forces it twice in sequence:
     /// two `r`, then the walk twice.
     t2_rep2_twice_walk_zero => (3, "rrww");
+    /// Promise class: durable invariant. The deferred argument is a recursive
+    /// call whose pure `Box` argument is a computational match; it is
+    /// evaluated where the thunk is built, and the box reaches 2.
+    r5a_hoist_record_projection => (12, "rr");
 }
 
 macro_rules! hostio_refusal_rows {
@@ -301,6 +307,10 @@ hostio_refusal_rows! {
     /// Promise class: durable invariant. A HostIO thunk formal stored in a
     /// constructor field escapes the force convention and is refused.
     x1_rept_box_field_escape => ("host_thunk_formal_escape", 3, "rw");
+    /// Promise class: durable invariant. The same match under a lambda inside
+    /// the deferred argument would run in the thunk's later activation, so it
+    /// is not hoisted and is refused.
+    r5b_match_under_lambda => ("host_thunk_body_oriented_match", 12, "rr");
 }
 
 /// Promise class: durable invariant. The recursive helper keeps the partial

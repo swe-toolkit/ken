@@ -1,0 +1,35 @@
+program capabilities FS AFull
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+data Box = MkBox Nat
+fn rebox (b : Box) : Box = match b { MkBox k |-> MkBox (Suc k) }
+proc rep (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match n {
+    Zero |-> act;
+    Suc m |-> host_bind AFull (Result IOError Unit) ExitCode
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "r")))
+        (\_r. rep m act)
+  }
+proc apply2 (n : Nat) (k : Nat -> HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match n { Zero |-> k Zero; Suc m |-> apply2 m k }
+proc go (fuel : Nat) (b : Box) : HostIO AFull ExitCode visits [Console] =
+  match fuel {
+    Zero |-> match b {
+      MkBox k |-> match k {
+        Zero |-> host_pure AFull ExitCode (ExitCode.Failure 10);
+        Suc k1 |-> match k1 {
+          Zero |-> host_pure AFull ExitCode (ExitCode.Failure 11);
+          Suc _k2 |-> host_pure AFull ExitCode (ExitCode.Failure 12)
+        }
+      }
+    };
+    Suc f |-> rep (Suc Zero) (apply2 Zero (\_u. go f (rebox b)))
+  }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd |-> match arguments {
+      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Cons _argv0 _rest |-> go (Suc (Suc Zero)) (MkBox Zero)
+    }
+  }

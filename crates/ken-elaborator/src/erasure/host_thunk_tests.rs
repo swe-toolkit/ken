@@ -366,3 +366,78 @@ fn unadmitted_live_thunk_positions_refuse_before_emission() {
         program(IGN, "ign (Suc Zero) (walk (Suc Zero) argv0)"),
     );
 }
+
+const R5A: &str = "program capabilities FS AFull
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+data Box = MkBox Nat
+fn rebox (b : Box) : Box = match b { MkBox k |-> MkBox (Suc k) }
+proc rep (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match n {
+    Zero |-> act;
+    Suc m |-> host_bind AFull (Result IOError Unit) ExitCode
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"r\")))
+        (\\_r. rep m act)
+  }
+proc go (fuel : Nat) (b : Box) : HostIO AFull ExitCode visits [Console] =
+  match fuel {
+    Zero |-> host_pure AFull ExitCode (ExitCode.Failure 10);
+    Suc f |-> rep (Suc Zero) (go f (rebox b))
+  }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd |-> match arguments {
+      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Cons _argv0 _rest |-> go (Suc (Suc Zero)) (MkBox Zero)
+    }
+  }
+";
+
+fn is_runtime_match(expression: &RuntimeExpr) -> bool {
+    matches!(
+        expression,
+        RuntimeExpr::Match { .. } | RuntimeExpr::ComputationalMatch { .. }
+    )
+}
+
+// Promise class: durable invariant. MEASURED: in the lowered r5a program,
+// go's fresh thunk for rep is one zero-param LexicalClosure whose captures
+// are the lexical prefix Var(0)..Var(d-1) followed by exactly one hoisted
+// value that is the lowered `rebox b` match, and whose body holds no runtime
+// match. CLAIMED: the pure match argument is evaluated at closure creation
+// and the body reads it from its capture slot. THE GAP: one hoisted
+// argument at one recursive head; the r5a ken-cli row carries the parity.
+#[test]
+fn r5_hoisted_match_is_a_capture_and_leaves_the_thunk_body() {
+    let preparation = prepare("thunk_r5_hoist", R5A.to_string());
+    let go = member_body(preparation.runtime_program(), "go");
+    let closures = subexpressions(go)
+        .into_iter()
+        .filter_map(|expression| match expression {
+            RuntimeExpr::LexicalClosure {
+                captures,
+                params,
+                body,
+            } if params.is_empty() => Some((captures, body)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(closures.len(), 1, "one fresh thunk in go: {go:#?}");
+    let (captures, body) = closures[0];
+    let (hoisted, lexical) = captures.split_last().expect("the closure captures");
+    for (index, capture) in lexical.iter().enumerate() {
+        assert!(
+            matches!(capture, RuntimeExpr::Var(var) if *var as usize == index),
+            "lexical capture {index} is Var({index}): {captures:?}"
+        );
+    }
+    assert!(
+        subexpressions(hoisted).into_iter().any(is_runtime_match),
+        "the extra capture is the hoisted match: {hoisted:#?}"
+    );
+    assert!(
+        !subexpressions(body).into_iter().any(is_runtime_match),
+        "the thunk body reads the capture instead of lowering the match: {body:#?}"
+    );
+}
