@@ -4158,8 +4158,14 @@ impl<'a> Lowering<'a> {
                                             == (argument, word, slot)
                                     )
                                 }
-                                SynthesizedAggregateRoot::CheckedIhCapturedEnvironment
-                                | SynthesizedAggregateRoot::HostResultError
+                                SynthesizedAggregateRoot::CheckedIhCapturedEnvironment => {
+                                    let (planned_argument, planned_word, planned_slot, _) = self
+                                        .static_transition_plan
+                                        .checked_ih_capture_run_coordinate(owner, seat, *declared_ordinal)?;
+                                    (planned_argument, planned_word, planned_slot)
+                                        == (*argument, *word, *slot)
+                                }
+                                SynthesizedAggregateRoot::HostResultError
                                 | SynthesizedAggregateRoot::HostResultOk
                                 | SynthesizedAggregateRoot::UnitBoundaryEnvironment
                                 | SynthesizedAggregateRoot::RecursivePositionResidual
@@ -4277,6 +4283,9 @@ impl<'a> Lowering<'a> {
             }
 
             let mut arguments = Vec::with_capacity(declared.len());
+            // The occurrence a run word's specialized value transfers at: the
+            // literal capture slot its run replaces (boundary precedent).
+            let mut run_transfer_origins = vec![None; declared.len()];
             for (position, value) in worker.captures.iter().cloned().enumerate() {
                 let ordinal = u32::try_from(position).map_err(|_| {
                     unsupported(LoweringCause::Capacity,
@@ -4284,15 +4293,40 @@ impl<'a> Lowering<'a> {
                         "the checked-IH capture run exceeds the positional identity space",
                     )
                 })?;
-                let origin = self
-                    .static_transition_plan
-                    .checked_ih_capture_origin(owner, seat, ordinal)?;
-                arguments.push(SynthesizedArgument::WorkerCaptureOperand {
-                    seat,
-                    ordinal,
-                    origin,
-                    value,
-                });
+                let planned = record
+                    .children
+                    .iter()
+                    .find(|child| child.position == ordinal)
+                    .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
+                        "CheckedIhCapturedEnvironment",
+                        "the checked-IH captured environment's ruled run has no capture at this position",
+                    ))?;
+                if planned.origin.is_some() {
+                    let origin = self
+                        .static_transition_plan
+                        .checked_ih_capture_origin(owner, seat, ordinal)?;
+                    arguments.push(SynthesizedArgument::WorkerCaptureOperand {
+                        seat,
+                        ordinal,
+                        origin,
+                        value,
+                    });
+                } else {
+                    // A static capture's run word has no source occurrence;
+                    // the plan's ruled run names its coordinate.
+                    let (argument, word, slot, transfer_origin) = self
+                        .static_transition_plan
+                        .checked_ih_capture_run_coordinate(owner, seat, ordinal)?;
+                    run_transfer_origins[position] = Some(transfer_origin);
+                    arguments.push(SynthesizedArgument::WorkerRunWord {
+                        seat,
+                        ordinal,
+                        argument,
+                        word,
+                        slot,
+                        value,
+                    });
+                }
             }
             for node in declared.iter().skip(worker.captures.len()) {
                 let SynthesizedAggregateNode::CheckedIhEntryInput { ordinal, coordinate } = node else {
@@ -4336,6 +4370,7 @@ impl<'a> Lowering<'a> {
             for argument in &mut arguments {
                 let value = match argument {
                     SynthesizedArgument::WorkerCaptureOperand { value, .. }
+                    | SynthesizedArgument::WorkerRunWord { value, .. }
                     | SynthesizedArgument::CheckedIhEntryInput { value, .. } => value,
                     _ => unreachable!("this emitter constructs only checked-IH environment arguments"),
                 };
@@ -4394,6 +4429,15 @@ impl<'a> Lowering<'a> {
                         LoweringOperand::Carried(word) => word,
                         LoweringOperand::Residual(_) => unreachable!("R was decoded in preflight"),
                         LoweringOperand::Specialized(value) => {
+                            self.transfer_into_carrier(builder, origin, &value)?
+                        }
+                    },
+                    SynthesizedArgument::WorkerRunWord { value, .. } => match value {
+                        LoweringOperand::Carried(word) => word,
+                        LoweringOperand::Residual(_) => unreachable!("R was decoded in preflight"),
+                        LoweringOperand::Specialized(value) => {
+                            let origin = run_transfer_origins[position]
+                                .expect("a run word's transfer origin is recorded at emission");
                             self.transfer_into_carrier(builder, origin, &value)?
                         }
                     },

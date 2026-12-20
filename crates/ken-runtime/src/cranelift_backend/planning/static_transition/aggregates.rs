@@ -5451,6 +5451,70 @@ impl StaticTransitionPlan<'_> {
         })
     }
 
+    /// The planned run coordinate `(argument, word, slot)` of a checked-IH
+    /// capture that is a static argument run word, read from the ruled run the
+    /// record was issued from. Fails closed on an unknown (owner, seat), on a
+    /// position holding an occurrence child, and on zero or several issuing
+    /// runs.
+    pub(in crate::cranelift_backend) fn checked_ih_capture_run_coordinate(
+        &self,
+        owner: ContinuationEmissionOwner,
+        seat: StaticOriginId,
+        ordinal: u32,
+    ) -> Result<(u32, u32, u32, StaticOriginId), CraneliftBackendError> {
+        let record = self.checked_ih_captured_environment_record(owner, seat)?;
+        let child = record
+            .children
+            .iter()
+            .find(|child| child.position == ordinal)
+            .ok_or_else(|| planner_error(format!(
+                "the checked-IH captured environment's ruled run has no capture at position {ordinal}"
+            )))?;
+        if child.origin.is_some() {
+            return Err(planner_error(
+                "a checked-IH capture with a source occurrence was reconciled as a static argument run word",
+            ));
+        }
+        let emissions = checked_ih_force_emissions(self)?;
+        let mut runs = emissions
+            .iter()
+            .filter(|(key, (_, owners))| key.seat == seat && owners.contains(&owner))
+            .map(|(_, (run, _))| run);
+        let (Some(run), None) = (runs.next(), runs.next()) else {
+            return Err(planner_error(
+                "a checked-IH run word's owner and seat are not forced by exactly one ruled run",
+            ));
+        };
+        match run.get(ordinal as usize) {
+            Some((
+                planned,
+                super::continuations::ClosureCaptureWord::StaticArgumentRun { argument, word, slot, .. },
+            )) if *planned == ordinal => {
+                // The occurrence the run word's static capture stands at: the
+                // seat's literal capture `slot`, at child position `1 + slot`.
+                // This is the occurrence the splice names (core.rs
+                // `SplicedCaptureWord::Run { origin: capture.static_origin }`
+                // over `child_occurrence(parent, 1 + position)`) and the one
+                // `closure_capture_slots` reads (`child(argument.position)`).
+                let position = slot.checked_add(1).ok_or_else(|| planner_capacity_error(
+                    "a checked-IH run word's capture slot exhausts the child position space",
+                ))?;
+                let transfer_origin = occurrence_authority(self, seat)?
+                    .children
+                    .iter()
+                    .find(|child| child.position == position)
+                    .map(|child| child.origin)
+                    .ok_or_else(|| planner_error(
+                        "a checked-IH run word's static capture slot has no occurrence authority",
+                    ))?;
+                Ok((*argument, *word, *slot, transfer_origin))
+            }
+            _ => Err(planner_error(
+                "the ruled run holds no static argument run word at this checked-IH position",
+            )),
+        }
+    }
+
     /// Compare the call assembler's independently projected WorkerCapture
     /// suffix with the force-materialized environment record in their common
     /// `(ordinal, source occurrence)` frame.
