@@ -54,6 +54,18 @@ planning/static_transition/aggregates.rs:5448 and reach `close`:
    Report it to the Architect, who rules the edit.
 2. Implement the ruled edit and no other production change.
 
+## Amended ruling
+
+M0 found ordinal 5 is the StaticArgumentRun run word, origin absent by
+construction (`evt_5kn78mvc8kdat`). The first ruling's constructor fan-in
+was disproved by the compiler (hard stop `evt_5zcen2bzy4565`). The
+Architect's amended ruling `evt_p1cy4m6xeqyn` governs: edits A-D only, no
+production callers or test literals added; the ruling text wins over this
+summary. QA additionally runs the ordinal-6 argument/word swap mutation and
+reports the run-word operand kinds: if all are Carried, transfer-origin
+coverage is recorded as a GAP; if any is Specialized, the `position = slot`
+mutation is required too.
+
 ## Acceptance
 
 - **AC-1.** The four rows pass aggregates.rs:5448 and reach `close`.
@@ -75,7 +87,13 @@ planning/static_transition/aggregates.rs:5448 and reach `close`:
 
 ## Hard-stop inventory
 
-§1a count 0.
+§1a count 1 (Architect `evt_p1cy4m6xeqyn`; the compiler-disproved fan-in
+premise and reached-worker provenance are the new stop). Any first refusal
+after aggregates.rs:5448 is a new hard stop.
+
+1. "keyed on the constructor source": the ruled edit reconciled the run word
+   against the constructors that build it, which the compiler disproved;
+   the failure mode is as stated in `evt_p1cy4m6xeqyn`.
 
 Checks: 4 fired: the obligation is the Architect's refusal string, raise
 site and seats as measured at `ca9f06468` with the ruled diff applied; M0
