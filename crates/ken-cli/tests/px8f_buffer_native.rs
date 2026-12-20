@@ -937,11 +937,10 @@ const WRITE_ALL_CLASSIFIER_STACK_BYTES: usize =
 /// Steward evt_5wwzm7489jp88): recording that entry as a dispatch instead turns
 /// the same baseline into the can_exit refusal, so the Ok is the entry-kind law
 /// and not a blind instrument.
-/// THE GAP: only the selected validation is asserted. Response owner 1's row
-/// refuses because its continuation context enters owner 0, whose terminal
-/// joins its reach; seed-relative reachability, member absorption and the abort
-/// record are a separate instrument node. This does not decide placement or
-/// execute the later D0/D1/D2 repair.
+/// THE GAP: only the selected validation is asserted here. Every owner's row,
+/// owner 1 included, is asserted under the seed-relative law by
+/// `grafted_spine_every_response_owner_settles_under_the_seed_relative_law`.
+/// This does not decide placement or execute the later D0/D1/D2 repair.
 #[test]
 fn grafted_spine_expected_source_changes_validation_not_actual_lowering_graph() {
     std::thread::Builder::new()
@@ -1059,6 +1058,83 @@ fn grafted_spine_expected_source_changes_validation_not_actual_lowering_graph() 
                 }
             }
             assert_eq!(changed, 1, "exactly one validation must differ");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(target_os = "linux")]
+/// Promise class: durable invariant.
+///
+/// MEASURED: one actual compilation of the PX8-F source, observed with every
+/// planner-derived validation row queried. Every row is Ok, and the rows
+/// include specialized response owners 0, 1 and 2.
+/// CLAIMED: under the seed-relative law (RT-NATIVE-GRAFTED-SPINE-SEED-
+/// RELATIVE-REACHABILITY, Architect evt_42pp63ymp7m5x) each owner's seeds
+/// settle at exactly its selected terminal. Owner 1's continuation context
+/// enters owner 0, but that nested activation's terminal settles only
+/// itself. Recording P3 as a dispatch (N2) turns owners 0 and 1 into the
+/// unsettled refusal at the caller exit.
+/// THE GAP: only PX8-F's rows are measured. Each selected terminal lies in
+/// its own seed's callee, and no other member's terminal lies in a seed's
+/// own frames, so the member rule and the abort record are inert here; each
+/// has its own synthetic row in the graph module.
+#[test]
+fn grafted_spine_every_response_owner_settles_under_the_seed_relative_law() {
+    std::thread::Builder::new()
+        .name("px8f-grafted-spine-every-owner".to_string())
+        .stack_size(WRITE_ALL_CLASSIFIER_STACK_BYTES)
+        .spawn(|| {
+            let dir = tempfile::Builder::new()
+                .prefix("ken-px8f-grafted-spine-every-owner-")
+                .tempdir()
+                .unwrap();
+            let (compile, observations, applications) =
+                ken_runtime::with_grafted_spine_validation_mutation(
+                    ken_runtime::GraftedSpineValidationMutation::AllRows,
+                    || {
+                        ken_cli::build_native_program_with_roots(
+                            WRITE_ALL,
+                            ken_cli::SourceFormat::Ken,
+        &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
+                            "px8f_grafted_spine_every_owner",
+                            dir.path(),
+                            ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+                        )
+                    },
+                );
+            compile.expect("the PX8-F fixture compiles");
+            assert_eq!(applications, 0, "the every-row arm applies no mutation");
+            let [observation] = observations.as_slice() else {
+                panic!(
+                    "one actual compilation must produce one graph observation, got {}",
+                    observations.len()
+                );
+            };
+            for row in &observation.validations {
+                eprintln!(
+                    "grafted-spine every-owner: owner={:?} member={} expected-source={} outcome={:?}",
+                    row.owner, row.member, row.expected_source, row.outcome
+                );
+            }
+            let refusals = observation
+                .validations
+                .iter()
+                .filter(|row| row.outcome.is_err())
+                .collect::<Vec<_>>();
+            assert!(refusals.is_empty(), "every PX8-F row must validate: {refusals:?}");
+            let owners = observation
+                .validations
+                .iter()
+                .filter_map(|row| row.owner)
+                .collect::<std::collections::BTreeSet<_>>();
+            for owner in [0, 1, 2] {
+                assert!(
+                    owners.contains(&owner),
+                    "PX8-F must carry response owner {owner}'s row: {owners:?}"
+                );
+            }
         })
         .unwrap()
         .join()

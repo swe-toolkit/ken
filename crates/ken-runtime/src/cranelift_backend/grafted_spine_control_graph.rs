@@ -1921,6 +1921,34 @@ mod tests {
         assert!(error.to_string().contains(&format!("{:?}", scope(0))), "{error}");
     }
 
+    // RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY, the member rule.
+    // Promise class: durable invariant -- another member's terminal is
+    // identity on M's facts and control continues past it.
+    // MEASURED: the two-path synthetic graph with one branch's body node
+    // turned into a terminal of another member, ahead of the member's own
+    // terminal. CLAIMED: the row is Ok and settles at its own terminal; a
+    // law where every terminal kills M (or absorbs) refuses, by double
+    // settlement or a two-terminal reach. THE GAP: synthetic graph; on PX8-F
+    // no other member's terminal lies in a seed's own frames (the
+    // every-owner row's GAP).
+    #[test]
+    fn another_members_terminal_is_identity_and_control_continues() {
+        let mut graph = two_path_graph();
+        let callee = graph.functions.get_mut(&scope(1)).unwrap();
+        callee
+            .nodes
+            .insert(GraftedSpineLocalNodeId(2), GraftedSpineNodeKind::TerminalDispatch);
+        callee.terminals.push(GraftedSpineTerminal {
+            member: origin(2001),
+            body: origin(1076),
+            scope: scope(1),
+            node: node(scope(1), 2),
+            control_word: None,
+        });
+        let query = graph.query(deferred(1092, 328)).unwrap();
+        assert_eq!(query.terminal, node(scope(1), 4));
+    }
+
     // RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY AC-2 N5. Promise
     // class: durable invariant -- reaching an M terminal after Unsettled(M)
     // was killed on the same path is the double-settlement error.
