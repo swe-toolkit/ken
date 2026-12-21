@@ -49,6 +49,21 @@ layout, the native rosters and ABI catalog rows, the boundary test above, and
 the status sentences in spec 38 sections 1.13 and 1.16.4. No new operation,
 wire code, `IOError` constructor or host facility.
 
+Added by Steward rulings `evt_6bmbpjbdq0755` and `evt_4v1k8y8dnxhhr`, all
+consequences of making the operations native:
+
+- `prelude/net.rs`: the `with_socket_accept_nonblocking` body and release only,
+  with no change to a signature or to interpreter behaviour;
+- `rt_native_nonblocking_bracket_terminal.rs` becomes a positive build row;
+- the rosters in `ken-host/src/effect_v1.rs`,
+  `native_execution_differential.rs` and `ken-verify/src/catalog.rs`;
+- the planner node for the resource an accept mints;
+- `abi_v1/px11_inc1_tests.rs`: positive decode rows, and the test's rename;
+- prose the change makes false: spec 38 section 1.13.4, including the
+  mechanism wording in "Accept and settlement", and `Datagram.ken.md`.
+
+The spec edits need the Spec vote beside the Architect's review.
+
 ## Order of work
 
 AC-0 to the Architect before code:

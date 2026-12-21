@@ -1,0 +1,62 @@
+---
+id: RT-NATIVE-PER-ITERATION-NODE-RELEASE
+title: "A native loop never releases the invocation nodes its finished iterations used, so a long-running loop stops with exit 1 when the node budget runs out. Release what the next iteration cannot reach"
+status: draft
+owner: runtime
+size: L
+tier: T1
+gate: architect
+depends_on: [RT-NATIVE-BRACKET-CONTINUATION-CONSTANT-STACK]
+blocks: []
+github: null
+origin: "Split from RT-NATIVE-BRACKET-CONTINUATION-CONSTANT-STACK on the Architect's AC-0 re-ruling evt_6zs2b3m7wa1fh, which measured the stack and the nodes as separate defects. L1: a native service must outlive a fixed request count. Steward-framed 2026-12-21."
+---
+
+# Per-iteration node release
+
+## Objective
+
+A native tail-recursive loop uses a bounded number of invocation nodes,
+however many iterations it runs, when each iteration's live data is
+bounded. Its output equals the interpreter's.
+
+## Fixed inputs (Architect `evt_6zs2b3m7wa1fh`, Adversary `evt_zstqabhenyt4`)
+
+- c3 (`/workspaces/ken/tmp/constant-stack-probe/c3.ken`) uses about 29
+  invocation nodes per iteration. With an unlimited stack and a
+  65,536-node profile it passes at 2000 iterations and exits 1 at 2300. A
+  profile four times larger gives four times the iterations.
+- The Architect found no release path for invocation nodes. ADR 0012
+  describes bump allocation with a whole-arena reset and no GC.
+- line_service and supervisor have not been measured.
+
+Treat anchors as perishable. If a fixed input is false on the landed
+base, stop and report the mismatch; do not build around it.
+
+## Order of work
+
+1. Once line_service or supervisor builds native, measure its nodes per
+   request. The result sets how urgent this is, and goes to the Architect
+   with step 2.
+2. **AC-0 (Architect).** The release mechanism: when an iteration's nodes
+   are released, how the values the next iteration reaches survive, and
+   what happens to bracket and host-effect state that spans the release.
+3. The ring builds the ruled mechanism.
+
+## Acceptance
+
+- **AC-1.** c3 at 20000 iterations on the 65,536-node profile equals the
+  interpreter. On the base it exits 1.
+- **AC-2.** A loop whose accumulator grows, reading a value built in an
+  early iteration at the end, equals the interpreter. A mutation that
+  releases that value reddens it.
+
+## Stop
+
+Hand back if the mechanism needs a kernel change, a surface change, a
+tracing collector, or a new trusted primitive.
+
+Checks: 8 fired: AC-1 alone passes when live data is released early and
+not read again, so AC-2 pins the opposite failure. 6 fired: the node count
+is measured on c3 only; step 1 measures the exit programs before the
+design is ruled.

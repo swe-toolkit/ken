@@ -1,6 +1,6 @@
 ---
 id: LANG-NAT-DECIMAL-LITERAL-KERNEL-MISMATCH
-title: "A bare integer literal at expected type Nat passes elaboration and is then rejected by the kernel with an internal TypeMismatch. Either elaborate it at Nat per 35 §4's expected-type override or refuse it as a surface error"
+title: "A numeric literal at an expected type that gives it no meaning passes elaboration and is then rejected by the kernel with an internal TypeMismatch. Refuse it as a surface error on the literal"
 status: ready
 owner: language
 size: S
@@ -32,27 +32,39 @@ Measured with the ken binary built at 4a015087a, on a scratch module:
 | `const z : Nat = Zero` | accepted |
 | `const i : Int = 9` | accepted |
 
-## Deliverable
+## Rulings that widened this WP
 
-At AC-0, the Architect rules which outcome `35 §4` requires for `Nat`. `Nat`
-is the unary inductive, not a row of the §4.1 table. The outcome is either
-elaboration to `Suc`/`Zero` or a named elaboration refusal. The language
-ring implements the ruling at the point where the literal takes its expected
-type.
+- **Scope** (Steward `evt_ye32wdfpv8d3`, `evt_1dnre4bpqacq1`): every
+  numeric literal at an expected type that does not admit it. String and
+  character literals and all non-literal mismatches are out.
+- **Outcome** (Architect `evt_53yggrpzsryvm`): refuse, in
+  `check_refined_number_literal`. A type that may still reduce inside a
+  `let` body or a match branch is left to the kernel (Architect
+  `evt_76s01j53eb5xp`).
+- The stale `Nat` literal prose in `examples/sleep/sleep.ken.md` and the
+  comment in `cat_ds5b_dependent_match_refinement_acceptance.rs` are in
+  scope, text only.
 
 ## Acceptance
 
-- **AC-1.** Each row above gives the ruled outcome through the same command.
-  None gives `KernelRejected`. The `Zero` and `Int` rows are unchanged.
-- **AC-2.** Reverting the repair brings back `KernelRejected` on the first
-  row (a named test asserts the absence of `KernelRejected`, not message
-  text).
-- **AC-3.** Whole-workspace CI green on the exact candidate (publisher path).
+- **AC-1.** Each refused row of `evt_53yggrpzsryvm` section 5 gives a
+  surface error whose kind and span, on the literal, a test asserts. The
+  accepted controls there are unchanged.
+- **AC-2.** Reverting the repair brings `KernelRejected` back on the `Nat`
+  row and on one non-`Nat` row.
+- **AC-3.** CI green on the exact candidate (publisher path).
 
 ## Stop
 
-Stop and report if the mismatch also occurs at another inductive expected
-type, since that would widen the repair beyond `Nat`.
+Stop and report if a program on `main` (catalog, examples or a test) that
+is accepted today is refused by the new check. A wrong ascription such as
+`((9 : Nat) : Int)` is not such a program: refusing it is what spec 39's
+`RAsc` rule requires.
+
+## Hard-stop inventory
+
+§1a count 1: `ee379a252` rejected (`evt_76s01j53eb5xp`).
 
 Checks: 4 fired: re-ran all five rows at 4a015087a in scratch (natlit/),
-with the results as tabled.
+with the results as tabled. 8 fired: "not `KernelRejected`" passes under
+either outcome, so AC-1 names the kind and span.
