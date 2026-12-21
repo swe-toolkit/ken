@@ -255,9 +255,10 @@ fn files_are_reversed_one_by_one_in_argument_order() {
 }
 
 /// AC-2. Promise class: normative compatibility vector; the exit codes and
-/// messages are head's scheme. 2 for an invalid invocation, 1 for an
-/// unreadable file, 3 when stdout fails. As with GNU `tac`, an unreadable
-/// file does not stop the files after it.
+/// the usage message are head's scheme, and the unreadable-file message is
+/// GNU's (see `a_missing_file_prints_gnus_message`). 2 for an invalid
+/// invocation, 1 for an unreadable file, 3 when stdout fails. As with GNU
+/// `tac`, an unreadable file does not stop the files after it.
 #[test]
 fn exit_codes_follow_the_head_scheme() {
     let files: &[(&str, &[u8])] = &[("multi", MULTI), ("unterminated", UNTERMINATED)];
@@ -276,7 +277,7 @@ fn exit_codes_follow_the_head_scheme() {
     let missing = run(files, &["missing"], None, false);
     assert_eq!(missing.code, 1);
     assert!(missing.stdout.is_empty());
-    assert_eq!(missing.stderr, b"cannot read file: missing\n");
+    assert_eq!(missing.stderr, MISSING);
 
     let between = run(files, &["unterminated", "missing", "multi"], None, false);
     assert_eq!(between.code, 1);
@@ -288,8 +289,50 @@ fn exit_codes_follow_the_head_scheme() {
         "{:?}",
         String::from_utf8_lossy(&between.stdout)
     );
-    assert_eq!(between.stderr, b"cannot read file: missing\n");
+    assert_eq!(between.stderr, MISSING);
 
     let full = run(files, &["multi"], None, true);
     assert_eq!(full.code, 3, "{:?}", String::from_utf8_lossy(&full.stderr));
+}
+
+const MISSING: &[u8] = b"tac: failed to open 'missing' for reading: No such file or directory\n";
+
+/// CAT-SYSTEM-IO-FILE-UNREADABLE-REASON AC-3. Promise class: normative
+/// compatibility vector; each expected line is GNU coreutils 9.7 `tac` under
+/// `LC_ALL=C` on the same missing operand.
+/// MEASURED: for four missing operands, tac exits 1, prints nothing on
+/// stdout, and prints GNU's `failed to open NAME for reading: REASON` line on
+/// stderr. The operands need no quoting, a space, a single quote alone, and a
+/// single quote with a `$`. CLAIMED: the open failure reaches tac with the
+/// host's reason through `FileUnreadable`, and tac quotes NAME as GNU does.
+/// THE GAP: only the open arm and `NotFound` are exercised; a file that opens
+/// and then fails to read gets the same open-failure wording, where GNU
+/// prints `NAME: read error: REASON`.
+#[test]
+fn a_missing_file_prints_gnus_message() {
+    let rows: [(&str, &[u8]); 4] = [
+        ("missing", MISSING),
+        (
+            "a b",
+            b"tac: failed to open 'a b' for reading: No such file or directory\n",
+        ),
+        (
+            "it's",
+            b"tac: failed to open \"it's\" for reading: No such file or directory\n",
+        ),
+        (
+            "x'$y",
+            b"tac: failed to open 'x'\\''$y' for reading: No such file or directory\n",
+        ),
+    ];
+    for (operand, message) in rows {
+        let ran = run(&[], &[operand], None, false);
+        assert_eq!(ran.code, 1, "{operand}");
+        assert!(ran.stdout.is_empty(), "{operand}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stderr),
+            String::from_utf8_lossy(message),
+            "{operand}"
+        );
+    }
 }

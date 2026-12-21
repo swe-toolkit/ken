@@ -1,8 +1,9 @@
 //! `Capability.System.IO.foldFile` on a real host, through `ken run`.
 //!
 //! The fixture folds the file named by its argument into `Bytes`, appending
-//! each chunk, and prints `folded ` and the octets, `unreadable`, or
-//! `exceeded`. It exits 0 on every outcome, so each row reads the program's
+//! each chunk, and prints `folded ` and the octets, `unreadable ` and the
+//! reason's `ResourceError` constructor (with the `IOError` a host error
+//! carries), or `exceeded`. It exits 0 on every outcome, so each row reads the program's
 //! own report: a load or elaboration failure fails the run's status check
 //! instead of producing any of these lines.
 //!
@@ -71,21 +72,30 @@ fn grant_root() -> tempfile::TempDir {
     tempfile::tempdir_in("/tmp").unwrap()
 }
 
-/// Promise class: durable invariant.
-/// MEASURED: a missing path and a directory each print `unreadable`. On Linux
-/// the missing path fails at `withResource`'s open, and the directory opens
-/// and fails at the first read: with the body wired to `FileExceeded`, the
-/// directory printed `exceeded` and the missing path still `unreadable`.
-/// CLAIMED: an open failure and a read failure both fail closed as
-/// `FileUnreadable`, never as `FileFolded` with empty contents. THE GAP: which
-/// arm refuses the directory is the host's choice; another host that refuses
-/// it at open still passes this row.
+/// Promise class: normative compatibility vector; the reasons are the host's
+/// errno for each failure, as `ResourceError.ResourceHostIO` carries it.
+/// MEASURED: a missing path prints `unreadable ResourceHostIO NotFound`, and a
+/// directory `unreadable ResourceHostIO IsDirectory`. On Linux the missing
+/// path fails at `withResource`'s open, and the directory opens and fails at
+/// the first read: with the body wired to `FileExceeded`, the directory
+/// printed `exceeded` and the missing path still `unreadable`. CLAIMED: an
+/// open failure and a read failure both fail closed as `FileUnreadable`,
+/// never as `FileFolded` with empty contents, and each carries the host's
+/// reason. THE GAP: which arm refuses the directory is the host's choice;
+/// another host that refuses it at open with the same errno still passes this
+/// row.
 #[test]
 fn a_missing_path_and_a_directory_are_unreadable() {
     let root = grant_root();
     std::fs::create_dir(root.path().join("dir")).unwrap();
-    assert_eq!(fold(root.path(), "missing"), b"unreadable\n");
-    assert_eq!(fold(root.path(), "dir"), b"unreadable\n");
+    assert_eq!(
+        fold(root.path(), "missing"),
+        b"unreadable ResourceHostIO NotFound\n"
+    );
+    assert_eq!(
+        fold(root.path(), "dir"),
+        b"unreadable ResourceHostIO IsDirectory\n"
+    );
 }
 
 /// Promise class: durable invariant.

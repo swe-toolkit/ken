@@ -79,11 +79,13 @@ export write_all_exact_prefix_prop,
   FileUnreadable,
   FileExceeded,
   foldFile,
+  file_fold_opened,
   file_fold_ended,
   file_fold_bracket,
   file_fold_eof_folds,
   file_fold_complete_exceeds,
   file_fold_short_exceeds,
+  file_fold_open_failed_unreadable,
   file_fold_failed_unreadable,
   file_fold_step_failed_unreadable,
   file_fold_body_error_unreadable,
@@ -413,11 +415,19 @@ the host reported end of file, and `acc` is the fold over every octet before
 it. `ReadRangeComplete` and `ReadRangeShort` both give `FileExceeded`; the
 range is 2^53 octets, so either means the file is at least that long, and
 neither is reachable below that size. Every other failure gives
-`FileUnreadable`: an open error, a buffer error, a read or step error, and
-every bracket error, whether the body's, the release's, or both. The eight
-laws after `file_fold_bracket` state each arm and close by computation; the
-five over `file_fold_ended` exhaust `ReadRangeEnd` and `ReadRangeError`, so
-together they state that `FileFolded` comes only from `ReadRangeEof`.
+`FileUnreadable reason`, where `reason` is the `ResourceError` that caused
+it. An open error `MkFileError _ _ cause` gives `ResourceHostIO cause`; the
+operation and the name it drops are foldFile's open and the caller's own
+`path`. A buffer error, a read or step error, and a bracket error each give
+their own `ResourceError`. When both the body and the release fail, the
+body's error is the reason. Both brackets take `ResourceError` as the body's
+error type, though the bodies only return `ResourceBodyOk`. A client renders
+the reason itself; this package does not turn an `IOError` into text.
+
+The nine laws after `file_fold_bracket` state each arm, with the exact
+reason each failure carries, and close by computation. The five over
+`file_fold_ended` exhaust `ReadRangeEnd` and `ReadRangeError`, so together
+they state that `FileFolded` comes only from `ReadRangeEof`.
 
 A fold keeps only its state, so a file need not fit in memory to be counted
 or summarized. A `Bytes` fold that appends each chunk with `bytes_concat`
@@ -428,7 +438,7 @@ scoped open and read to end.
 ```ken
 pub data FileFold (state : Type) : Type where {
   FileFolded : state → FileFold state;
-  FileUnreadable : FileFold state;
+  FileUnreadable : ResourceError → FileFold state;
   FileExceeded : FileFold state
 }
 
@@ -443,24 +453,17 @@ pub proc foldFile
     visits [FS] =
   host_bind
     a
-    (Result FileError (ResourceBracketResult Unit (FileFold state)))
+    (Result FileError (ResourceBracketResult ResourceError (FileFold state)))
     (FileFold state)
     (withResource
       a
-      Unit
+      ResourceError
       (FileFold state)
       cap
       path
       ResourceOpenMode.ResourceRead
       (file_fold_open a state initial fold))
-    (λopened.
-      host_pure
-        a
-        (FileFold state)
-        (match opened {
-          Err _ ↦ FileUnreadable state;
-          Ok bracket ↦ file_fold_bracket state bracket
-        }))
+    (λopened. host_pure a (FileFold state) (file_fold_opened state opened))
 
 proc file_fold_open
       (a : Auth)
@@ -468,27 +471,27 @@ proc file_fold_open
       (initial : state)
       (fold : state → Bytes → state)
       (file : Resource ResourceKind.FsHandle)
-    : HostIO a (ResourceBodyResult Unit (FileFold state))
+    : HostIO a (ResourceBodyResult ResourceError (FileFold state))
     visits [FS] =
   host_bind
     a
-    (Result ResourceError (ResourceBracketResult Unit (FileFold state)))
-    (ResourceBodyResult Unit (FileFold state))
+    (Result ResourceError (ResourceBracketResult ResourceError (FileFold state)))
+    (ResourceBodyResult ResourceError (FileFold state))
     (withBuffer
       a
-      Unit
+      ResourceError
       (FileFold state)
       file_fold_chunk_capacity
       (file_fold_body a state initial fold file))
     (λbuffered.
       host_pure
         a
-        (ResourceBodyResult Unit (FileFold state))
+        (ResourceBodyResult ResourceError (FileFold state))
         (ResourceBodyOk
-          Unit
+          ResourceError
           (FileFold state)
           (match buffered {
-            Err _ ↦ FileUnreadable state;
+            Err e ↦ FileUnreadable state e;
             Ok bracket ↦ file_fold_bracket state bracket
           })))
 
@@ -499,12 +502,12 @@ proc file_fold_body
       (fold : state → Bytes → state)
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
-    : HostIO a (ResourceBodyResult Unit (FileFold state))
+    : HostIO a (ResourceBodyResult ResourceError (FileFold state))
     visits [FS] =
   host_bind
     a
     (Result (ReadRangeError ResourceError) (ReadRangeEnd state))
-    (ResourceBodyResult Unit (FileFold state))
+    (ResourceBodyResult ResourceError (FileFold state))
     (readRange
       a
       ResourceError
@@ -518,8 +521,8 @@ proc file_fold_body
     (λended.
       host_pure
         a
-        (ResourceBodyResult Unit (FileFold state))
-        (ResourceBodyOk Unit (FileFold state) (file_fold_ended state ended)))
+        (ResourceBodyResult ResourceError (FileFold state))
+        (ResourceBodyOk ResourceError (FileFold state) (file_fold_ended state ended)))
 
 proc file_fold_step
       (a : Auth)
@@ -545,6 +548,15 @@ proc file_fold_step
           Ok octets ↦ Ok ResourceError state (fold seen octets)
         }))
 
+pub fn file_fold_opened
+      (state : Type)
+      (opened : Result FileError (ResourceBracketResult ResourceError (FileFold state)))
+    : FileFold state =
+  match opened {
+    Err (MkFileError _ _ cause) ↦ FileUnreadable state (ResourceError.ResourceHostIO cause);
+    Ok bracket ↦ file_fold_bracket state bracket
+  }
+
 pub fn file_fold_ended
       (state : Type) (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd state))
     : FileFold state =
@@ -552,18 +564,18 @@ pub fn file_fold_ended
     Ok (ReadRangeEof _ acc) ↦ FileFolded state acc;
     Ok (ReadRangeComplete _) ↦ FileExceeded state;
     Ok (ReadRangeShort _ _) ↦ FileExceeded state;
-    Err (ReadRangeFailed _) ↦ FileUnreadable state;
-    Err (ReadRangeStepFailed _) ↦ FileUnreadable state
+    Err (ReadRangeFailed e) ↦ FileUnreadable state e;
+    Err (ReadRangeStepFailed e) ↦ FileUnreadable state e
   }
 
 pub fn file_fold_bracket
-      (state : Type) (bracket : ResourceBracketResult Unit (FileFold state))
+      (state : Type) (bracket : ResourceBracketResult ResourceError (FileFold state))
     : FileFold state =
   match bracket {
     ResourceBracketOk outcome ↦ outcome;
-    ResourceBracketBodyError _ ↦ FileUnreadable state;
-    ResourceBracketReleaseError _ ↦ FileUnreadable state;
-    ResourceBracketBodyAndReleaseError _ _ ↦ FileUnreadable state
+    ResourceBracketBodyError e ↦ FileUnreadable state e;
+    ResourceBracketReleaseError e ↦ FileUnreadable state e;
+    ResourceBracketBodyAndReleaseError body _ ↦ FileUnreadable state body
   }
 
 pub theorem file_fold_eof_folds
@@ -605,6 +617,19 @@ pub theorem file_fold_short_exceeds
         (FileExceeded state) =
   Proved
 
+pub theorem file_fold_open_failed_unreadable
+      (state : Type) (operation : FileOperation) (name : Option Bytes) (cause : IOError)
+    : Equal
+        (FileFold state)
+        (file_fold_opened
+          state
+          (Err
+            FileError
+            (ResourceBracketResult ResourceError (FileFold state))
+            (MkFileError operation name cause)))
+        (FileUnreadable state (ResourceError.ResourceHostIO cause)) =
+  Refl
+
 pub theorem file_fold_failed_unreadable
       (state : Type) (error : ResourceError)
     : Equal
@@ -615,8 +640,8 @@ pub theorem file_fold_failed_unreadable
             (ReadRangeError ResourceError)
             (ReadRangeEnd state)
             (ReadRangeFailed ResourceError error)))
-        (FileUnreadable state) =
-  Proved
+        (FileUnreadable state error) =
+  Refl
 
 pub theorem file_fold_step_failed_unreadable
       (state : Type) (error : ResourceError)
@@ -628,34 +653,38 @@ pub theorem file_fold_step_failed_unreadable
             (ReadRangeError ResourceError)
             (ReadRangeEnd state)
             (ReadRangeStepFailed ResourceError error)))
-        (FileUnreadable state) =
-  Proved
+        (FileUnreadable state error) =
+  Refl
 
 pub theorem file_fold_body_error_unreadable
-      (state : Type) (error : Unit)
+      (state : Type) (error : ResourceError)
     : Equal
         (FileFold state)
-        (file_fold_bracket state (ResourceBracketBodyError Unit (FileFold state) error))
-        (FileUnreadable state) =
-  Proved
+        (file_fold_bracket
+          state
+          (ResourceBracketBodyError ResourceError (FileFold state) error))
+        (FileUnreadable state error) =
+  Refl
 
 pub theorem file_fold_release_error_unreadable
       (state : Type) (error : ResourceError)
     : Equal
         (FileFold state)
-        (file_fold_bracket state (ResourceBracketReleaseError Unit (FileFold state) error))
-        (FileUnreadable state) =
-  Proved
+        (file_fold_bracket
+          state
+          (ResourceBracketReleaseError ResourceError (FileFold state) error))
+        (FileUnreadable state error) =
+  Refl
 
 pub theorem file_fold_body_and_release_error_unreadable
-      (state : Type) (body : Unit) (error : ResourceError)
+      (state : Type) (body : ResourceError) (error : ResourceError)
     : Equal
         (FileFold state)
         (file_fold_bracket
           state
-          (ResourceBracketBodyAndReleaseError Unit (FileFold state) body error))
-        (FileUnreadable state) =
-  Proved
+          (ResourceBracketBodyAndReleaseError ResourceError (FileFold state) body error))
+        (FileUnreadable state body) =
+  Refl
 
 -- The client buffer's capacity in octets.
 const file_fold_chunk_capacity : Int = 4096

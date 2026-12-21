@@ -230,8 +230,10 @@ fn several_operands_print_a_total() {
 }
 
 /// AC-3. Promise class: normative compatibility vector; the exit codes and
-/// messages are tree_verify's scheme. 2 for an invalid invocation, 1 for an
-/// unreadable file (after the lines already printed), 3 when stdout fails.
+/// the usage message are tree_verify's scheme, and the unreadable-file
+/// message is GNU's (see `a_missing_file_prints_gnus_message`). 2 for an
+/// invalid invocation, 1 for an unreadable file (after the lines already
+/// printed), 3 when stdout fails.
 #[test]
 fn exit_codes_follow_the_tree_verify_scheme() {
     let usage = run(&[], &[], None, false);
@@ -247,8 +249,37 @@ fn exit_codes_follow_the_tree_verify_scheme() {
     );
     assert_eq!(missing.code, 1);
     assert_eq!(missing.stdout, b"1 2 4 here\n");
-    assert_eq!(missing.stderr, b"cannot read file: missing\n");
+    assert_eq!(missing.stderr, b"wc: missing: No such file or directory\n");
 
     let full = run(&[("here", b"a b\n")], &["here"], None, true);
     assert_eq!(full.code, 3, "{:?}", String::from_utf8_lossy(&full.stderr));
+}
+
+/// CAT-SYSTEM-IO-FILE-UNREADABLE-REASON AC-3. Promise class: normative
+/// compatibility vector; each expected line is GNU coreutils 9.7 `wc` under
+/// `LC_ALL=C` on the same missing operand.
+/// MEASURED: for four missing operands, wc exits 1, prints nothing on stdout,
+/// and prints GNU's `wc: NAME: REASON` line on stderr. The operands need no
+/// quoting, a space, a single quote alone, and a single quote with a `$`.
+/// CLAIMED: the open failure reaches wc with the host's reason through
+/// `FileUnreadable`, and wc quotes NAME as GNU does. THE GAP: only the open
+/// arm and `NotFound` are exercised.
+#[test]
+fn a_missing_file_prints_gnus_message() {
+    let rows: [(&str, &[u8]); 4] = [
+        ("missing", b"wc: missing: No such file or directory\n"),
+        ("a b", b"wc: 'a b': No such file or directory\n"),
+        ("it's", b"wc: \"it's\": No such file or directory\n"),
+        ("x'$y", b"wc: 'x'\\''$y': No such file or directory\n"),
+    ];
+    for (operand, message) in rows {
+        let ran = run(&[], &[operand], None, false);
+        assert_eq!(ran.code, 1, "{operand}");
+        assert!(ran.stdout.is_empty(), "{operand}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stderr),
+            String::from_utf8_lossy(message),
+            "{operand}"
+        );
+    }
 }
