@@ -5,7 +5,8 @@
 //! reads a repository file.
 
 use ken_elaborator::{ElabEnv, ElabError};
-use ken_kernel::KernelError;
+use ken_interp::eval::{eval_checked, CheckedNatIds, EvalStore};
+use ken_kernel::{normalize, Context, Decl, KernelError, Term};
 
 // Adjacent dependent-match suites measured a 3 MiB minimum for the prelude and
 // an indexed match. The fixed 8 MiB thread is independent of RUST_MIN_STACK.
@@ -411,5 +412,120 @@ fn an_index_only_parameter_stays_usable_under_an_arrow_goal() {
                 "λk. feq (Suc m) z (FSuc m j)",
             ],
         ));
+    });
+}
+
+/// `value` gives the number a `Fin` stands for, so an arm's result shows which
+/// field it used. `same` is the premise that the observed calls pass.
+const VALUE: &str = "\
+fn value (n : Nat) (x : Fin n) : Nat =
+  match x { FZero m ↦ Zero; FSuc m i ↦ Suc (value m i) }
+theorem same (n : Nat) (x : Fin n) (y : Fin n) : Equal Bool (feq n x y) (feq n x y) = Refl
+";
+
+/// Arms whose results differ from each other and depend on `i`, `j` and `k`.
+const DISTINCT_ARMS: [&str; 4] = [
+    "λk. k",
+    "λk. Suc (value m j)",
+    "λk. Suc (Suc (value m i))",
+    "λk. Suc (Suc (Suc (s m i j p k)))",
+];
+
+/// `s` with an arrow goal and these arms. The premise mentions both scrutinees
+/// and holds of every pair, so closed calls can reach each of the four arms.
+fn with_arms(arms: [&str; 4]) -> String {
+    let head = "fn s (n : Nat) (x : Fin n) (y : Fin n) \
+                (p : Equal Bool (feq n x y) (feq n x y)) : Nat → Nat";
+    format!("{VALUE}{}", nested(head, arms))
+}
+
+/// The number a normalized `Nat` term stands for.
+fn numeral(env: &ElabEnv, mut term: &Term) -> u64 {
+    let mut count = 0;
+    loop {
+        match term {
+            Term::App(function, argument)
+                if matches!(&**function, Term::Constructor { id, .. }
+                    if *id == env.prelude_env.suc_id) =>
+            {
+                count += 1;
+                term = argument;
+            }
+            Term::Constructor { id, .. } if *id == env.prelude_env.zero_id => return count,
+            other => panic!("not a numeral: {other:?}"),
+        }
+    }
+}
+
+/// What `s` with these arms returns for `k = 2` on the pairs (0, 0), (0, 2),
+/// (2, 0), (1, 2) and (1, 1) of `Fin 3`. The kernel's normal form and the
+/// interpreter each compute the emitted body, and must agree.
+fn results(arms: [&str; 4]) -> [u64; 5] {
+    let mut env = fin_env();
+    let trust = env.env.trusted_base();
+    let source = with_arms(arms);
+    env.elaborate_file(&source)
+        .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+    let zero = "(FZero (Suc (Suc Zero)))";
+    let one = "(FSuc (Suc (Suc Zero)) (FZero (Suc Zero)))";
+    let two = "(FSuc (Suc (Suc Zero)) (FSuc (Suc Zero) (FZero Zero)))";
+    let nat = CheckedNatIds::from_prelude(&env.prelude_env);
+    let pairs = [
+        (zero, zero),
+        (zero, two),
+        (two, zero),
+        (one, two),
+        (one, one),
+    ];
+    let mut slot = 0;
+    let results = pairs.map(|(x, y)| {
+        let n = "(Suc (Suc (Suc Zero)))";
+        let call =
+            format!("const call{slot} : Nat = s {n} {x} {y} (same {n} {x} {y}) (Suc (Suc Zero))\n");
+        slot += 1;
+        let ids = env
+            .elaborate_file(&call)
+            .unwrap_or_else(|error| panic!("{call}: {error:?}"));
+        let Some(Decl::Transparent { body, ty, .. }) = env.env.lookup(ids[0]) else {
+            panic!("{call}: expected a transparent declaration");
+        };
+        let computed = numeral(&env, &normalize(&env.env, &Context::new(), body));
+        let mut store = EvalStore::for_prelude(&env.prelude_env);
+        let value = eval_checked(body, ty, &env.env, &mut store)
+            .unwrap_or_else(|error| panic!("{call}: {error:?}"));
+        let evaluated = nat.count(&value).expect("a ground Nat");
+        assert_eq!(u64::try_from(evaluated).ok(), Some(computed), "{call}");
+        computed
+    });
+    assert_eq!(env.env.trusted_base(), trust, "no new trust: {source}");
+    results
+}
+
+#[test]
+fn an_arrow_goal_function_returns_what_its_arms_say() {
+    // MEASURED: five closed calls of an accepted function into `Nat → Nat`,
+    // which between them enter every arm, return the values its arms state,
+    // both in the kernel and in the interpreter. Each replacement below is a
+    // well-typed arm that is accepted and changes the results it should.
+    // CLAIMED: the emitted body keeps each arm in its place, with its own
+    // fields, the argument `k`, and the recursive call on `i`, `j` and `k`; a
+    // well-typed body that did not would be seen here. THE GAP: one function.
+    on_elaboration_stack(|| {
+        assert_eq!(results(DISTINCT_ARMS), [2, 2, 3, 4, 5]);
+        for (arm, replacement, expected) in [
+            (0, "λk. Suc k", [3, 2, 3, 4, 6]),
+            (1, "λk. Suc (Suc (value m j))", [2, 3, 3, 5, 5]),
+            (2, "λk. Suc (value m i)", [2, 2, 2, 4, 5]),
+            (3, "λk. Suc (Suc (Suc k))", [2, 2, 3, 5, 5]),
+            (
+                3,
+                "λk. Suc (Suc (Suc (s m i j p (Suc k))))",
+                [2, 2, 3, 4, 6],
+            ),
+        ] {
+            let mut arms = DISTINCT_ARMS;
+            arms[arm] = replacement;
+            assert_eq!(results(arms), expected, "arm {arm}: {replacement}");
+        }
     });
 }
