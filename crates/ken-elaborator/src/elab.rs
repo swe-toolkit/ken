@@ -5602,11 +5602,54 @@ fn index_side_is_replaceable(
     })
 }
 
+/// Wrap `goal`, a selector branch at `depth` that stays at the scrutinee's own
+/// index, in the context convoy's premises. Each entry keeps that index too and
+/// sees the matched value only as `value`, the branch's view of the scrutinee.
+#[allow(clippy::too_many_arguments)]
+fn wrap_kept_index_convoy(
+    context_convoy: &[ConvoyEntry],
+    scrut_indices: &[Term],
+    scrut_core: &Term,
+    value: &Term,
+    depth: usize,
+    sentinel_region: usize,
+    split_span: &Span,
+    goal: Term,
+) -> Result<Term, ElabError> {
+    let kept_indices: Vec<Term> = scrut_indices
+        .iter()
+        .map(|index| weaken(index, depth as i64))
+        .collect();
+    let (types_inner_first, sentinels) = convoy_binder_types(
+        context_convoy,
+        scrut_indices,
+        scrut_core,
+        &kept_indices,
+        value,
+        depth,
+        0,
+        0,
+        sentinel_region,
+    );
+    let goal = redirect_convoy_body(context_convoy, depth, &sentinels, goal);
+    let premises: Vec<Term> = convoy_entry_order(context_convoy, false)
+        .into_iter()
+        .map(|index| types_inner_first[index].clone())
+        .collect();
+    wrap_premise_pis_finalized(goal, &premises, sentinel_region, split_span)
+}
+
 /// What [`build_index_equation_convoy_body`] built. `kept` lists the index
 /// constructors whose branch goal stays at the scrutinee's own index.
 enum IndexEquationMotive {
-    /// The shared motive body.
-    Body { body: Term, kept: Vec<usize> },
+    /// The shared motive body. `casts_convoy` says the context convoy is
+    /// carried at the scrutinee's own index, through the cast of the matched
+    /// value, rather than moved to each constructor's index.
+    Body {
+        body: Term,
+        kept: Vec<usize>,
+        casts_convoy: bool,
+    },
     /// Some goal keeps its index, so there is nothing for the context convoy
     /// to rebind in it. Constructors share one motive and one list of convoy
     /// arguments, so the whole match has to be planned without a convoy.
@@ -5633,66 +5676,51 @@ fn build_index_equation_convoy_body(
     context_convoy: &[ConvoyEntry],
     sentinel_region: usize,
     split_span: &Span,
+    admit_type_goal: bool,
 ) -> Result<Option<IndexEquationMotive>, ElabError> {
     let env: &GlobalEnv = &*cx.env;
     if ind.indices.len() != 1 || scrut_indices.len() != 1 {
         return Ok(None);
     }
     let goal_head = whnf(env, outer_ctx, original_expected);
-    let (return_telescope, goal_level) = match goal_head {
+    let classify = |term: &Term, what: &str| {
+        kernel_infer_in_context_current(cx, outer_ctx, term)
+            .map(|sort| whnf(env, outer_ctx, &sort))
+            .map_err(|error| match error {
+                CurrentKernelQueryError::View(error) => error,
+                CurrentKernelQueryError::Kernel(error) => ElabError::Internal(format!(
+                    "large index convoy could not classify its {what}: {error:?}"
+                )),
+            })
+    };
+    // A proposition is always admitted. A type is admitted only when the
+    // caller routed here because the coupled route cannot abstract the index;
+    // the selector then eliminates the index into a universe of types.
+    let admitted = |sort: Term| match sort {
+        Term::Omega(level) => Some(Term::Omega(level)),
+        Term::Type(level) if admit_type_goal => Some(Term::Type(level)),
+        _ => None,
+    };
+    let (return_telescope, goal_sort) = match goal_head {
         Term::Eq(goal_ty, _, _) => {
-            let Term::Type(goal_level) = whnf(
-                env,
-                outer_ctx,
-                &kernel_infer_in_context_current(cx, outer_ctx, &goal_ty).map_err(
-                    |error| match error {
-                        CurrentKernelQueryError::View(error) => error,
-                        CurrentKernelQueryError::Kernel(error) => ElabError::Internal(format!(
-                            "large index convoy could not classify its equality carrier: {error:?}"
-                        )),
-                    },
-                )?,
-            ) else {
+            let Term::Type(goal_level) = classify(&goal_ty, "equality carrier")? else {
                 return Ok(None);
             };
-            (false, goal_level)
+            (false, Term::Omega(goal_level))
         }
         Term::Pi(_, _) => {
-            let Term::Omega(goal_level) = whnf(
-                env,
-                outer_ctx,
-                &kernel_infer_in_context_current(cx, outer_ctx, original_expected).map_err(
-                    |error| match error {
-                        CurrentKernelQueryError::View(error) => error,
-                        CurrentKernelQueryError::Kernel(error) => ElabError::Internal(format!(
-                            "large index convoy could not classify its return telescope: {error:?}"
-                        )),
-                    },
-                )?,
-            ) else {
+            let Some(goal_sort) = admitted(classify(original_expected, "return telescope")?) else {
                 return Ok(None);
             };
-            (true, goal_level)
+            (true, goal_sort)
         }
         _ => {
-            let Term::Omega(goal_level) = whnf(
-                env,
-                outer_ctx,
-                &kernel_infer_in_context_current(cx, outer_ctx, original_expected).map_err(
-                    |error| match error {
-                        CurrentKernelQueryError::View(error) => error,
-                        CurrentKernelQueryError::Kernel(error) => ElabError::Internal(format!(
-                            "large index convoy could not classify its proposition: {error:?}"
-                        )),
-                    },
-                )?,
-            ) else {
+            let Some(goal_sort) = admitted(classify(original_expected, "goal")?) else {
                 return Ok(None);
             };
-            (false, goal_level)
+            (false, goal_sort)
         }
     };
-    let goal_sort = Term::Omega(goal_level);
 
     let index_ty = subst_outer(&ind.indices[0], ind.params.len(), params, 0);
     let (index_head, index_params) = peel_app(&whnf(env, outer_ctx, &index_ty));
@@ -5867,7 +5895,23 @@ fn build_index_equation_convoy_body(
             ElabError::Internal("coherent-frame index equation was not carried".into())
         })?;
         let branch_result = if conflicting_equation {
-            Term::pi(raw_evidence, expected_at_depth.clone())
+            // No value reaches this branch, so a carried convoy keeps its
+            // ambient types and the ambient scrutinee they mention.
+            let goal = if return_telescope || context_convoy.is_empty() {
+                expected_at_depth.clone()
+            } else {
+                wrap_kept_index_convoy(
+                    context_convoy,
+                    scrut_indices,
+                    scrut_core,
+                    &weaken(scrut_core, depth as i64),
+                    depth,
+                    sentinel_region,
+                    split_span,
+                    expected_at_depth.clone(),
+                )?
+            };
+            Term::pi(raw_evidence, goal)
         } else {
             let goal = if return_telescope && !keeps_index {
                 let telescope_substitutions = carried.telescope_argument_substitutions;
@@ -5966,11 +6010,28 @@ fn build_index_equation_convoy_body(
                 if !changed {
                     return Ok(None);
                 }
-                subst_term_generalize(
+                let goal = subst_term_generalize(
                     &expected_at_depth,
                     &weaken(scrut_core, depth as i64),
                     &value,
-                )
+                );
+                // Only the telescope class is moved to the constructor's
+                // index; a kept goal reaches here with a convoy only when the
+                // goal is not a telescope.
+                if context_convoy.is_empty() {
+                    goal
+                } else {
+                    wrap_kept_index_convoy(
+                        context_convoy,
+                        scrut_indices,
+                        scrut_core,
+                        &value,
+                        depth,
+                        sentinel_region,
+                        split_span,
+                        goal,
+                    )?
+                }
             };
             kernel_infer_in_context_current(cx, &evidence_ctx, &goal).map_err(
                 |error| match error {
@@ -6032,7 +6093,11 @@ fn build_index_equation_convoy_body(
             "large index convoy constructed an ill-typed shared motive: {error:?}"
         )),
     })?;
-    Ok(Some(IndexEquationMotive::Body { body, kept }))
+    Ok(Some(IndexEquationMotive::Body {
+        body,
+        kept,
+        casts_convoy: !return_telescope && !context_convoy.is_empty(),
+    }))
 }
 
 fn has_nat_shaped_index(
@@ -6201,6 +6266,49 @@ fn boxed_simplify_branch_goal(env: &GlobalEnv, ctx: &Context, term: &Term) -> Bo
     Box::new(simplify_branch_goal(env, ctx, term))
 }
 
+/// Whether abstracting the compound `scrut_indices` and the scrutinee out of
+/// `term` leaves behind a variable of those indices: a context variable or a
+/// refinement sentinel that occurs in an index. Each index and the scrutinee
+/// is replaced by a placeholder from `region`, which no ambient term names
+/// before this match plans its motive.
+fn abstraction_strands_index_variable(
+    depth: usize,
+    scrut_core: &Term,
+    scrut_indices: &[Term],
+    term: &Term,
+    region: usize,
+) -> bool {
+    let mut variables: Vec<Term> = (0..depth)
+        .map(Term::var)
+        .filter(|var| scrut_indices.iter().any(|index| scrut_occurs(index, var)))
+        .collect();
+    let mut stack: Vec<&Term> = scrut_indices.iter().collect();
+    while let Some(index) = stack.pop() {
+        match index {
+            Term::Var(var) if *var >= INDEX_REFINEMENT_SENTINEL_BASE => {
+                if !variables.contains(index) {
+                    variables.push(index.clone());
+                }
+            }
+            _ => stack.extend(index.children()),
+        }
+    }
+    if variables.is_empty() {
+        return false;
+    }
+    let mut placeholders: Vec<(Term, Term)> = scrut_indices
+        .iter()
+        .enumerate()
+        .map(|(slot, index)| (index.clone(), index_refinement_sentinel(region, slot)))
+        .collect();
+    placeholders.push((
+        scrut_core.clone(),
+        index_refinement_sentinel(region, scrut_indices.len()),
+    ));
+    let abstracted = subst_term_generalize_many(term, &placeholders);
+    variables.iter().any(|var| scrut_occurs(&abstracted, var))
+}
+
 #[inline(never)]
 fn plan_coherent_frame_motive(
     cx: &ElabCtx,
@@ -6268,25 +6376,49 @@ fn plan_coherent_frame_motive(
     // The selector keeps the outer coordinate, so index-only dependents need
     // no convoy there; it cannot carry a dependent of the scrutinee.
     let mut scrutinee_dependencies = vec![scrut_core.clone()];
-    let mut carries_scrutinee = false;
-    for entry in probe_context_convoy.iter().rev() {
+    let mut scrutinee_carriers = vec![false; probe_context_convoy.len()];
+    for (position, entry) in probe_context_convoy.iter().enumerate().rev() {
         if scrutinee_dependencies
             .iter()
             .any(|dependency| scrut_occurs(&entry.ambient_ty, dependency))
         {
-            carries_scrutinee = true;
+            scrutinee_carriers[position] = true;
             scrutinee_dependencies.push(entry.occurrence.clone());
         }
     }
+    let carries_scrutinee = scrutinee_carriers.contains(&true);
+    // The coupled route abstracts each occurrence of a compound index. A
+    // variable of that index that occurs anywhere else is left typed at the
+    // concrete index the motive no longer names, so its motive is ill-typed.
+    // The selector keeps the index and casts the matched value instead.
+    let strands_index = !cx.match_frames.is_empty()
+        && !index_abstractable
+        && std::iter::once(&zonked_expected)
+            .chain(probe_context_convoy.iter().map(|entry| &entry.ambient_ty))
+            .any(|term| {
+                abstraction_strands_index_variable(
+                    cx.ctx.len(),
+                    scrut_core,
+                    scrut_indices,
+                    term,
+                    sentinel_region,
+                )
+            });
     let equation_convoy = (!cx.match_frames.is_empty()
         && !index_abstractable
-        && has_nontrivial_coupled_sides
-        && !carries_scrutinee)
+        && ((has_nontrivial_coupled_sides && !carries_scrutinee) || strands_index))
         || forced_telescope_convoy;
-    let selector_convoy = if equation_convoy && !forced_telescope_convoy {
-        Vec::new()
-    } else {
+    // Unless forced, the selector carries only the entries that depend on the
+    // scrutinee: it keeps the index, so an index-only dependent stays ambient.
+    let selector_convoy: Vec<ConvoyEntry> = if forced_telescope_convoy {
         probe_context_convoy.clone()
+    } else {
+        probe_context_convoy
+            .iter()
+            .zip(&scrutinee_carriers)
+            .filter(|(_, carries)| **carries)
+            .map(|(entry, _)| entry.clone())
+            .collect()
     };
     if equation_convoy {
         let build = |convoy: &[ConvoyEntry]| {
@@ -6303,6 +6435,7 @@ fn plan_coherent_frame_motive(
                 convoy,
                 sentinel_region,
                 span,
+                strands_index,
             )
         };
         let (built, context_convoy) = match build(&selector_convoy)? {
@@ -6329,12 +6462,13 @@ fn plan_coherent_frame_motive(
         if let Some(IndexEquationMotive::Body {
             body: motive_user_body,
             kept,
+            casts_convoy,
         }) = built
         {
             return Ok(Box::new(CoherentFrameMotivePlan {
                 expected: original_expected.clone(),
                 context_convoy,
-                keeps_index: !kept.is_empty(),
+                keeps_index: !kept.is_empty() || casts_convoy,
                 embedded_method_convoy: Vec::new(),
                 embedded_method_repairs: Vec::new(),
                 motive_user_body,
@@ -9169,6 +9303,7 @@ fn check_large_convoy_recursive_arm(
     n: usize,
     expected_here: &Term,
     sentinel_region: usize,
+    cast_convoy: &[(usize, Term, Term)],
 ) -> Result<Option<Term>, ElabError> {
     if !expression_mentions_recursive_group(cx, &arm.body) || ind.indices.len() != 1 {
         return Ok(None);
@@ -9227,7 +9362,13 @@ fn check_large_convoy_recursive_arm(
         &leaf.target,
         reverse.clone(),
     );
-    if !scrut_occurs(expected_here, &stable_forward) {
+    // A convoy carried through the cast is the goal's own premise telescope:
+    // its types mention the same cast, so they move with the goal.
+    let mentions = |term: &Term| {
+        scrut_occurs(expected_here, term)
+            || cast_convoy.iter().any(|(_, _, ty)| scrut_occurs(ty, term))
+    };
+    if !mentions(&stable_forward) {
         return Ok(None);
     }
 
@@ -9247,12 +9388,12 @@ fn check_large_convoy_recursive_arm(
             (field_index + 1) as i64,
         );
         let source_ty = subst_term_generalize(&field_ty, &leaf.target, &leaf.scrutinee);
-        if source_ty != field_ty && scrut_occurs(expected_here, &field_term) {
+        if source_ty != field_ty && mentions(&field_term) {
             let position = cx.ctx.len() - 1 - field_index;
             moving_fields.push((position, field_index, field_term, field_ty, source_ty));
         }
     }
-    if moving_fields.is_empty() {
+    if moving_fields.is_empty() && cast_convoy.is_empty() {
         return Ok(None);
     }
 
@@ -9269,13 +9410,26 @@ fn check_large_convoy_recursive_arm(
             ))),
         ),
     ];
-    let mut source_domains = Vec::with_capacity(moving_fields.len());
+    let mut source_domains = Vec::with_capacity(moving_fields.len() + cast_convoy.len());
     for (slot, (_, _, field_term, _, source_ty)) in moving_fields.iter().enumerate() {
         base_substitutions.push((
             field_term.clone(),
             index_refinement_sentinel(source_region, slot),
         ));
         source_domains.push(source_ty.clone());
+    }
+    // Each carried premise follows the fields, at the source index, with the
+    // fields and the earlier premises it names replaced by their sources.
+    let mut convoy_sources = Vec::with_capacity(cast_convoy.len());
+    for (offset, (position, premise, ty)) in cast_convoy.iter().enumerate() {
+        let slot = moving_fields.len() + offset;
+        let source_ty = subst_term_generalize_many(ty, &base_substitutions);
+        base_substitutions.push((
+            premise.clone(),
+            index_refinement_sentinel(source_region, slot),
+        ));
+        source_domains.push(source_ty.clone());
+        convoy_sources.push((*position, slot, source_ty));
     }
     let base_goal = subst_term_generalize_many(expected_here, &base_substitutions);
     cx.match_frames.last_mut().ok_or_else(|| {
@@ -9292,6 +9446,19 @@ fn check_large_convoy_recursive_arm(
                 cx.ctx.len(),
             ),
         );
+    }
+    for (position, slot, source_ty) in &convoy_sources {
+        let refinement = (
+            index_refinement_sentinel(source_region, *slot),
+            source_ty.clone(),
+            cx.ctx.len(),
+        );
+        if let Some(MatchBinderOrigin::SolvedFieldRebound { original }) =
+            cx.match_binder_origin(*position)?
+        {
+            cx.var_refinements.insert(original, refinement.clone());
+        }
+        cx.var_refinements.insert(*position, refinement);
     }
     let premise_frame_base = cx.active_index_premise_frames.len();
     cx.active_index_premise_frames.push(ActiveIndexPremiseFrame {
@@ -9347,6 +9514,17 @@ fn check_large_convoy_recursive_arm(
             &weaken(field_ty, 2),
             &weaken(&leaf.target, 2),
             &Term::var(1),
+        ));
+    }
+    for (offset, (_, premise, ty)) in cast_convoy.iter().enumerate() {
+        let slot = moving_fields.len() + offset;
+        motive_domains.push(subst_term_generalize_many(
+            &weaken(ty, 2),
+            &motive_substitutions,
+        ));
+        motive_substitutions.push((
+            weaken(premise, 2),
+            index_refinement_sentinel(source_region, slot),
         ));
     }
     let motive_goal = subst_term_generalize_many(&weaken(expected_here, 2), &motive_substitutions);
@@ -9411,6 +9589,9 @@ fn check_large_convoy_recursive_arm(
     for (_, field_index, _, _, _) in &moving_fields {
         transported = Term::app(transported, Term::var(*field_index));
     }
+    for (_, premise, _) in cast_convoy {
+        transported = Term::app(transported, premise.clone());
+    }
     Ok(Some(transported))
 }
 
@@ -9465,6 +9646,9 @@ fn build_dependent_constructor_frame(
     } else {
         method_index_premises(ind, params, &target_indices, scrut_indices, field_count)
     };
+    // The convoy premises of a branch that keeps its index, read off the
+    // motive in telescope order.
+    let mut kept_convoy_domains = Vec::new();
     let mut expected_here = if plain_declared {
         let mut specialized = weaken(motive, field_count as i64);
         for index in &target_indices {
@@ -9477,7 +9661,7 @@ fn build_dependent_constructor_frame(
                 "large index convoy expected exactly one generated premise".into(),
             ));
         }
-        large_convoy_branch_goal(
+        let (goal, convoy_domains) = large_convoy_branch_goal(
             cx.env,
             &cx.ctx,
             motive,
@@ -9486,7 +9670,9 @@ fn build_dependent_constructor_frame(
             field_count,
             context_convoy.len(),
             sentinel_region,
-        )?
+        )?;
+        kept_convoy_domains = convoy_domains;
+        goal
     } else {
         subst_term_generalize_many(
             &weaken(expected, field_count as i64),
@@ -9516,14 +9702,22 @@ fn build_dependent_constructor_frame(
         embedded_method_convoy.len(),
         sentinel_region,
     );
-    if equation_convoy && !context_convoy.is_empty() {
-        // The plan decides each index's direction. A convoy here means every
-        // goal moved to its constructor's index, as these binders do below.
-        if keeps_index {
+    if equation_convoy && !context_convoy.is_empty() && keeps_index {
+        // The plan decides each index's direction. A kept index carries the
+        // convoy through the cast of the matched value, which only the motive
+        // states, so each premise is the motive's own.
+        let order = convoy_entry_order(context_convoy, false);
+        if order.len() != context_convoy.len() || kept_convoy_domains.len() != order.len() {
             return Err(ElabError::Internal(
-                "index equation kept an index but still carries a context convoy".into(),
+                "index equation kept an index but its convoy is not one telescope".into(),
             ));
         }
+        for (slot, index) in order.into_iter().enumerate() {
+            types_inner_first[index] = kept_convoy_domains[slot].clone();
+        }
+    } else if equation_convoy && !context_convoy.is_empty() {
+        // Otherwise every goal moved to its constructor's index, as these
+        // binders do below.
         let index_equation = premise_domains[0].clone();
         let leaves = project_generated_index_equality_leaves(
             cx.env,
@@ -9670,7 +9864,7 @@ fn large_convoy_branch_goal(
     field_count: usize,
     context_convoy_len: usize,
     sentinel_region: usize,
-) -> Result<Term, ElabError> {
+) -> Result<(Term, Vec<Term>), ElabError> {
     let mut motive_args = target_indices.to_vec();
     motive_args.push(concrete.clone());
     let specialized = motive_args
@@ -9682,18 +9876,20 @@ fn large_convoy_branch_goal(
         ));
     };
     let mut goal = subst0(&codomain, &index_refinement_sentinel(sentinel_region, 0));
+    let mut convoy_domains = Vec::with_capacity(context_convoy_len);
     for convoy_slot in 0..context_convoy_len {
-        let Term::Pi(_, codomain) = whnf(env, ctx, &goal) else {
+        let Term::Pi(domain, codomain) = whnf(env, ctx, &goal) else {
             return Err(ElabError::Internal(
                 "large index convoy branch lost a context-telescope argument".into(),
             ));
         };
+        convoy_domains.push(*domain);
         goal = subst0(
             &codomain,
             &index_refinement_sentinel(sentinel_region, 1 + convoy_slot),
         );
     }
-    Ok(goal)
+    Ok((goal, convoy_domains))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -9709,6 +9905,7 @@ fn build_large_convoy_recursive_method(
     expected_here: &Term,
     sentinel_region: usize,
     premise_domains: &[Term],
+    cast_convoy: &[(usize, Term, Term)],
 ) -> Result<Option<Term>, ElabError> {
     let premise_base = cx.active_index_premise_frames.len();
     if !premise_domains.is_empty() {
@@ -9729,6 +9926,7 @@ fn build_large_convoy_recursive_method(
         field_count,
         expected_here,
         sentinel_region,
+        cast_convoy,
     );
     cx.active_index_premise_frames.truncate(premise_base);
     // No goal transport to build: the ordinary branch body checks this arm.
@@ -11472,6 +11670,8 @@ fn check_match_dependent_mode<const MAY_REFINE_GROUP_RESULT: bool>(
                     &expected_here,
                     sentinel_region,
                     &premise_domains,
+                    // A kept index carries its convoy through the cast.
+                    if motive_plan.keeps_index { convoy_refinements } else { &[] },
                 ))
             } else {
                 None
