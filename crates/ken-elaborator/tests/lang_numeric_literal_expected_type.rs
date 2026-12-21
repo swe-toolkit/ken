@@ -158,3 +158,35 @@ fn a_literal_outside_a_fixed_width_keeps_its_range_error() {
         Ok(_) => panic!("256 accepted at UInt8"),
     }
 }
+
+#[test]
+fn a_type_that_reduces_only_where_the_kernel_checks_it_admits_a_literal() {
+    // MEASURED: a literal is accepted at a type that names a `let` binder, at a
+    // type stuck on the scrutinee of the enclosing match or `if`, and at a
+    // refinement of a refinement. A rigid head inside a `let` or a branch is
+    // still refused at the literal. CLAIMED: the refusal reads a head that
+    // cannot change, so it refuses nothing the kernel accepts. THE GAP: these
+    // forms, not every one.
+    let mut env = prelude();
+    for source in [
+        "const ascribed : Int = let T : Type = Int in (9 : T)",
+        "const unannotated : Int = let T = Int in (9 : T)",
+        "const binder : Int = let T : Type = Int in let y : T = 9 in y",
+        "const float : Float = let T : Type = Float in (9.5 : T)",
+        "fn T (b : Bool) : Type = match b { True ↦ Int; False ↦ Nat }",
+        "const value : Int = let b : Bool = True in (9 : T b)",
+        "fn scrutinee (b : Bool) : Int = match b { True ↦ (9 : T b); False ↦ 0 }",
+        "fn g (b : Bool) : Int = if b then (9 : T b) else 0",
+        "const nested : {m : {n : Int | Equal Int n n} | Equal Int 1 1} = 9",
+        "const nested_byte : {m : {n : UInt8 | Equal UInt8 n n} | Equal Int 1 1} = 9",
+    ] {
+        accepted(&mut env, source);
+    }
+    for source in [
+        "const x : Nat = let y : Int = 1 in 9",
+        "fn f (b : Bool) : Nat = match b { True ↦ 9; False ↦ Zero }",
+        "const x : {m : {n : Nat | Equal Nat n n} | Equal Int 1 1} = 9",
+    ] {
+        refused_at(&mut env, source, "9");
+    }
+}
