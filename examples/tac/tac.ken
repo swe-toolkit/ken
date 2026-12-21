@@ -157,15 +157,15 @@ fn reason (cause : IOError) : Bytes =
     IOError.Other _ ↦ t "Unrecognized error"
   }
 
--- A host error carries its IOError; every other resource failure is the
--- tool's own and has no errno.
+-- A host error carries its IOError, on open, read or release; every other
+-- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
     ResourceError.ResourceHostIO cause ↦ reason cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ _ ↦ t "Unrecognized error";
+    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";

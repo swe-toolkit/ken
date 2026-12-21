@@ -23,11 +23,13 @@ file, wherever the reads split it.
 - **0:** Every file was counted.
 - **1:** A file could not be opened or read. The lines of the files before it
   have been printed; stderr carries GNU's message, `wc: NAME: REASON`, and no
-  total is printed. NAME is quoted only when it needs quoting, as GNU quotes
-  it. REASON is the C library's text for the host error. CapabilityDenied and
-  Revoked print `Capability denied` and `Capability revoked`, and an error
-  with no errno prints `Unrecognized error`. For a directory GNU wc also
-  prints a line of zero counts on stdout; this tool prints only the message.
+  total is printed. NAME is quoted only when it needs quoting, as GNU quotes it.
+  REASON is the C library's text for the host error. CapabilityDenied and
+  Revoked print `Capability denied` and `Capability revoked`. A host error this
+  tool does not name prints `Unrecognized error` where GNU prints the C
+  library's text, and so does a failure with no errno. For a directory GNU wc
+  also prints a line of zero counts on stdout; this tool prints only the
+  message.
 - **2:** Invalid invocation (no file).
 - **3:** A console write failed.
 

@@ -86,7 +86,7 @@ export write_all_exact_prefix_prop,
   file_fold_eof_folds,
   file_fold_complete_exceeds,
   file_fold_short_exceeds,
-  file_fold_open_failed_unreadable,
+  file_fold_open_failed_unopenable,
   file_fold_failed_unreadable,
   file_fold_step_failed_unreadable,
   file_fold_body_error_unreadable,
@@ -620,7 +620,7 @@ pub theorem file_fold_short_exceeds
         (FileExceeded state) =
   Proved
 
-pub theorem file_fold_open_failed_unreadable
+pub theorem file_fold_open_failed_unopenable
       (state : Type) (operation : FileOperation) (name : Option Bytes) (cause : IOError)
     : Equal
         (FileFold state)
