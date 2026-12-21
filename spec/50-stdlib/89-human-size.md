@@ -1,12 +1,10 @@
 # 89. Human-readable size scaling
 
-> Draft contract. Checked package laws and conformance are separate gates.
-
 `Data.Text.HumanSize`, in `catalog/packages/Data/Text/HumanSize.ken.md`,
 scales a nonnegative count and renders the result as C-locale ASCII bytes.
-Its input domain is `0 ≤ n < 2^64`. The operation rounds toward positive
-infinity using exact natural-number arithmetic. It does not approximate
-through floating point.
+It takes a `BinNat` from [§90](90-binary-naturals.md). A supported input
+`b` has `bin_width b ≤ 64`, equivalently `0 ≤ nat_of_bin b < 2^64`.
+The operation rounds upward using exact arithmetic, not floating point.
 
 This is the scaling operation for a future `numfmt --to` client and for
 human-readable `ls` and `du` sizes. It does not parse a count or suffix,
@@ -23,15 +21,16 @@ export HumanExact, HumanTenths, HumanWhole
 
 pub fn human_base (s : HumanScale) : Nat
 pub fn human_unit_power (s : HumanScale) (k : Nat) : Nat
-pub fn human_size_of (s : HumanScale) (n : Nat) : HumanSize
+pub fn human_size_of (s : HumanScale) (b : BinNat) : HumanSize
 pub fn human_tenths (s : HumanScale) (h : HumanSize) : Nat
 pub fn human_step (s : HumanScale) (h : HumanSize) : Nat
 pub fn human_render (s : HumanScale) (h : HumanSize) : Bytes
-pub fn human_size (s : HumanScale) (n : Nat) : Bytes =
-  human_render s (human_size_of s n)
+pub fn human_size (s : HumanScale) (b : BinNat) : Bytes =
+  human_render s (human_size_of s b)
 ```
 
-For scale `s`, let `B = human_base s`: 1000 for `HumanSi`, and 1024
+Write `n = nat_of_bin b` for the input's mathematical value. For scale `s`,
+let `B = human_base s`: 1000 for `HumanSi`, and 1024
 for both IEC scales. Let `P(k) = human_unit_power s k = B^k`, with
 `P(0) = 1`. The last `Nat` in a scaled result is the unit number `k`.
 `HumanExact n` is unscaled. `HumanTenths t k` represents `t/10` units
@@ -50,6 +49,14 @@ representation as follows:
 3. Set `t = ceil(10·n/P(k))`. If `t ≤ 99`, return `HumanTenths t k`.
    Otherwise return `HumanWhole (ceil(n/P(k))) k`. The whole route
    rounds the original `n`, not a previously rounded coefficient.
+
+The computation compares, multiplies, and divides in `BinNat`, including
+when it builds `B` and `P(k)`. `nat_of_bin` in the equations describes the
+meaning of the input; the executable scaler does not first convert that
+input to `Nat`. It converts only the chosen coefficient: an in-domain
+exact or whole coefficient is at most 1023, a tenths coefficient is at
+most 99, and the unit number is at most six. Construct examples and test
+inputs with `bin_of_digits`, not a unary numeral of the whole input.
 
 For example, with `HumanSi`, `1100` gives `1.1k`, `1101` gives `1.2k`,
 and `9950` gives `10k`. With `HumanIec`, `1047552` gives `1023K` but
@@ -116,36 +123,36 @@ it is `IsTrue (leq_nat (ten_times n) (mul ninety_nine (human_unit_power s k)))`;
 for `HumanWhole w k` the comparison is the strict converse.
 `domain_facts s h` is `Top` for `HumanExact`, `in_units k` for
 `HumanTenths t k`, and `and (in_units k) (IsTrue (lt_nat w (human_base s)))`
-for `HumanWhole w k`. `domain_end` denotes `2^64`.
+for `HumanWhole w k`. `sixty_four` denotes 64.
 
 ```ken
-pub theorem human_below_base (s : HumanScale) (n : Nat)
-      (small : IsTrue (lt_nat n (human_base s)))
-    : Equal HumanSize (human_size_of s n) (HumanExact n)
+pub theorem human_below_base (s : HumanScale) (b : BinNat)
+      (small : IsTrue (lt_nat (nat_of_bin b) (human_base s)))
+    : Equal HumanSize (human_size_of s b) (HumanExact (nat_of_bin b))
 
-pub theorem human_round_up (s : HumanScale) (n : Nat)
-    : IsTrue (leq_nat (ten_times n) (human_tenths s (human_size_of s n)))
+pub theorem human_round_up (s : HumanScale) (b : BinNat)
+    : IsTrue (leq_nat (ten_times (nat_of_bin b)) (human_tenths s (human_size_of s b)))
 
-pub theorem human_within_step (s : HumanScale) (n : Nat)
-    : IsTrue (lt_nat (human_tenths s (human_size_of s n))
-        (add (ten_times n) (human_step s (human_size_of s n))))
+pub theorem human_within_step (s : HumanScale) (b : BinNat)
+    : IsTrue (lt_nat (human_tenths s (human_size_of s b))
+        (add (ten_times (nat_of_bin b)) (human_step s (human_size_of s b))))
 
-pub theorem human_monotone (s : HumanScale) (n : Nat) (m : Nat)
-      (ordered : IsTrue (leq_nat n m))
+pub theorem human_monotone (s : HumanScale) (b : BinNat) (c : BinNat)
+      (ordered : IsTrue (leq_nat (nat_of_bin b) (nat_of_bin c)))
     : IsTrue (leq_nat
-        (human_tenths s (human_size_of s n))
-        (human_tenths s (human_size_of s m)))
+        (human_tenths s (human_size_of s b))
+        (human_tenths s (human_size_of s c)))
 
-pub theorem human_carry_unit (s : HumanScale) (n : Nat)
-      (scaled : IsTrue (leq_nat (human_base s) n))
-    : carry_facts s n (human_size_of s n)
+pub theorem human_carry_unit (s : HumanScale) (b : BinNat)
+      (scaled : IsTrue (leq_nat (human_base s) (nat_of_bin b)))
+    : carry_facts s (nat_of_bin b) (human_size_of s b)
 
-pub theorem human_precision (s : HumanScale) (n : Nat)
-    : precision_facts s n (human_size_of s n)
+pub theorem human_precision (s : HumanScale) (b : BinNat)
+    : precision_facts s (nat_of_bin b) (human_size_of s b)
 
-pub theorem human_domain_unit (s : HumanScale) (n : Nat)
-      (bounded : IsTrue (lt_nat n domain_end))
-    : domain_facts s (human_size_of s n)
+pub theorem human_domain_unit (s : HumanScale) (b : BinNat)
+      (bounded : IsTrue (leq_nat (bin_width b) sixty_four))
+    : domain_facts s (human_size_of s b)
 
 pub theorem human_render_equations (s : HumanScale) (n : Nat) (t : Nat) (w : Nat) (k : Nat)
     : and (Equal Bytes (human_render s (HumanExact n)) (human_digits n))
@@ -167,10 +174,10 @@ L7 `human_domain_unit` rules out saturated coefficients **including at E**
 for in-domain clients. L8 `human_render_equations` relates each named
 representation to its byte spelling. It is not a parse/render theorem.
 
-The quotient, remainder, ceiling and exponentiation helpers are private.
-Reuse the existing natural arithmetic and order operations and their
-proofs. No new primitive, class, kernel rule or trusted identity is part
-of this contract.
+The scaler's quotient, remainder, ceiling, and exponentiation helpers
+are private. The proofs use the value laws from §90 to relate their binary
+operations to `Nat` arithmetic. No new primitive, class, kernel rule or
+trusted identity is part of this contract.
 
 ## 4. Compatibility boundary
 
