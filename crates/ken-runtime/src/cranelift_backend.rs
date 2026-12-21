@@ -99,6 +99,7 @@ pub use lowering::units::{
     with_generated_result_path_proof_mutation, GeneratedResultPathProofMutation,
     with_retained_unit_call_target_mutation, with_static_response_caller_retarget_mutation,
     with_relay_owner_coverage_refusal_observations, RelayOwnerCoverageRefusalObservation,
+    with_capturing_worker_definition_observations, CapturingWorkerDefinitionObservation,
     with_static_response_owner_body_mutation, with_rt_seed_response_metadata_observations,
     with_pending_vis_nonmember_mutation, PendingVisNonmemberMutation,
     RetainedUnitCallTargetMutation,

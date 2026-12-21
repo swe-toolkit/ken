@@ -3704,6 +3704,12 @@ struct Lowering<'a> {
     pending_vis_record_protocol: Option<PendingVisRecordProtocol>,
     response_owner_settlements: BTreeMap<StaticResponseContinuationId, ResponseOwnerSettlement>,
     response_bracket_exits: BTreeMap<StaticResponseContinuationId, BTreeSet<BracketSettlementId>>,
+    /// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: response owners whose
+    /// owner-attributed bracket close waits for the D2 worker drain.
+    deferred_bracket_owner_closes: Vec<StaticResponseContinuationId>,
+    /// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: the capturing workers
+    /// demanded by emitted instructions, and the dead set.
+    worker_demand: units::CapturingWorkerDemand,
     bracket_view: BracketSettlementControlView,
     /// Exact source body currently being lowered into this function. The
     /// return-clause check must not infer it from an emission owner: one raw
@@ -15369,8 +15375,9 @@ impl<'a> Lowering<'a> {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "NativeJoinPlanV1",
                 format!(
-                    "checked join plan contains an unconsumed or orphan site: planned {must_consume:?}, consumed {:?}",
-                    self.consumed_join_sites
+                    "checked join plan contains an unconsumed or orphan site: planned {must_consume:?}, consumed {:?}; {}",
+                    self.consumed_join_sites,
+                    self.worker_demand.dead_set_report(),
                 ),
             ));
         }

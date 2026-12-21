@@ -3271,6 +3271,8 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         pending_vis_record_protocol,
         response_owner_settlements,
         response_bracket_exits,
+        deferred_bracket_owner_closes: Vec::new(),
+        worker_demand: Default::default(),
         bracket_view,
         bracket_clause_body: None,
         bracket_ledger,
@@ -3398,6 +3400,10 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
             // so nothing here depends on a body existing yet — the fused body's
             // own calls resolve through the same declared bundle every other
             // generated `Function` uses.
+            // RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: opened before the
+            // first generated Function is defined, so every Function's
+            // emitted capturing-worker references are read at its definition.
+            super::units::open_capturing_worker_demand(&mut compiler, unit_bundle)?;
             super::units::define_static_continuation_fusion_bodies(
                 &mut module,
                 &mut compiler,
@@ -3405,7 +3411,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
                 unit_bundle,
                 call_edges,
             )?;
-            let root_result = super::units::define_unit_bodies(
+            let (root_result, deferred_workers) = super::units::define_unit_bodies(
                 &mut module,
                 &mut compiler,
                 helpers,
@@ -3490,6 +3496,23 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
                 )));
             }
             staged_result_bodies.extend(staged_response_owners);
+            // RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY **D2**: the workers
+            // the staged bodies demand. Their Functions are finished when
+            // staged, so their references are read from the staged vector.
+            super::units::drain_staged_capturing_worker_demand(
+                &mut module,
+                &mut compiler,
+                helpers,
+                unit_bundle,
+                call_edges,
+                &staged_result_bodies,
+                deferred_workers,
+            )?;
+            // The owner-attributed bracket close, deferred past D2. The law,
+            // its message and its order across owners are unchanged.
+            for owner in std::mem::take(&mut compiler.deferred_bracket_owner_closes) {
+                compiler.bracket_ledger.close_owner(owner)?;
+            }
             super::units::close_and_define_staged_result_bodies(
                 &mut module,
                 &mut compiler,
