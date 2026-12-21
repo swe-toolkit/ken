@@ -187,22 +187,18 @@ impl HostHandler for ScriptedHost {
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// Transition sentinel: retire or retarget when the oriented plan composes the
-/// endpoints of `read_range_doubling`'s two self-call templates (catalog
-/// `readRange`), whose checked result interfaces differ. The same refusal
-/// reproduces on a plain `readRange` program at this WP's base, so it is a
-/// readRange boundary, not a tree_mirror one. A different first refusal is not
-/// evidence of this boundary.
-/// Source: RT-NATIVE-TREE-MIRROR-PERFORMED-SCRUTINEE-DIRECT AC-1, which routes
-/// a split bind reached through host lowering (`copy_mapping`'s `writeBytesAt`
-/// bind) through rule two (Architect `evt_74qnjf2dxtm4a`) and measured this as
-/// the next first refusal. This is a diagnostic transition sentinel, not a
-/// normative behavior vector.
+/// Transition sentinel: retire or retarget when native lowering accepts
+/// `read_range_doubling`'s inner self-call, which passes a fresh `spent`
+/// continuation (parameter 10) instead of its own. The same refusal reproduces
+/// on a plain `readRange` program, so it is a readRange boundary, not a
+/// tree_mirror one. A different first refusal is not evidence of this boundary.
+/// Source: RT-NATIVE-READ-RANGE-RECURSIVE-TEMPLATE-ENDPOINTS AC-1, which
+/// encodes recursive result endpoints relative to the owner's parameters and
+/// binds each shared callee endpoint once, and measured this as the next first
+/// refusal. This is a diagnostic transition sentinel, not a normative behavior
+/// vector.
 #[test]
-fn tree_mirror_native_refuses_recursive_template_endpoints() {
-    use ken_elaborator::checked_core::StableSymbol;
-    use ken_elaborator::compiler_driver::NativeProgramBuildError;
-    use ken_elaborator::erasure::ErasureError;
+fn tree_mirror_native_refuses_read_range_spent_closure_argument() {
     use ken_runtime::boundary_resource_profile::{
         BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
         RuntimeResourceLimitsV2,
@@ -243,16 +239,13 @@ fn tree_mirror_native_refuses_recursive_template_endpoints() {
                     profile,
                 )
                 .expect_err("native build now succeeds; replace this sentinel with parity rows");
-                assert!(
-                    matches!(
-                        &error,
-                        NativeProgramBuildError::Erasure(ErasureError::ExpressionLowering {
-                            symbol,
-                            lane: "checked_oriented_marker_location",
-                            reason,
-                        }) if symbol == &StableSymbol::declaration(
-                            "native-program", &[], "main",
-                        ) && reason == "recursive call template checked endpoints do not compose"
+                assert_eq!(
+                    error.to_string(),
+                    concat!(
+                        "ObjectEmission/checked_process_object: unsupported runtime-IR ",
+                        "lowering: ClosureArgument: parameter 10 of ",
+                        "decl:native-program::Capability::System::IO::read_range_doubling ",
+                        "is not passed unchanged at a recursive call"
                     ),
                     "first native build refusal changed: {error:?}"
                 );

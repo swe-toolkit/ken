@@ -1492,6 +1492,9 @@ struct RecursiveInvocationTemplateCollector<'a> {
     /// The visited body's nodes, by address, in the checked preorder that the
     /// canonical decoder stamps on each recursive `const` reference.
     node_ids: std::collections::HashMap<*const Term, u32>,
+    /// The visited body's leading parameter binders: the owner's telescope
+    /// that every recursive call's result endpoint is expressed relative to.
+    owner_parameter_depth: usize,
     templates: Vec<crate::erasure::CheckedRecursiveInvocationSeed>,
 }
 
@@ -1592,11 +1595,35 @@ impl RecursiveInvocationTemplateCollector<'_> {
                                 )
                             })
                             .collect::<Result<Vec<_>, _>>()?;
-                        let result_interface = checked_answer_interface_from_term(
-                            b"recursive-normalized-result",
-                            &result,
-                            self.symbol_table,
-                        )?;
+                        // The callee endpoint is shared static code, so its
+                        // bytes must not depend on how many binders separate
+                        // this occurrence from the owner's parameters. Express
+                        // the result relative to the owner's telescope. A
+                        // result that mentions a call-local binder has no such
+                        // encoding; erasure refuses it only if the call reaches
+                        // a plan row, since this census also covers calls whose
+                        // callee owns no oriented frame.
+                        let call_local_binders = call_context
+                            .types
+                            .len()
+                            .saturating_sub(self.owner_parameter_depth);
+                        let result_endpoint =
+                            if mentions_context_binder_below(&result, call_local_binders) {
+                                crate::erasure::RecursiveResultEndpoint::CallLocal
+                            } else {
+                                let result = ken_kernel::subst::shift(
+                                    &result,
+                                    -(call_local_binders as i64),
+                                    0,
+                                );
+                                crate::erasure::RecursiveResultEndpoint::OwnerRelative(
+                                    checked_answer_interface_from_term(
+                                        b"recursive-normalized-result",
+                                        &result,
+                                        self.symbol_table,
+                                    )?,
+                                )
+                            };
                         let checked_node_id = *self
                             .node_ids
                             .get(&(head as *const Term))
@@ -1628,7 +1655,7 @@ impl RecursiveInvocationTemplateCollector<'_> {
                             arity,
                             eta_erased_parameters,
                             local_telescope,
-                            result_interface,
+                            result_endpoint,
                         };
                         self.next_template_id = self
                             .next_template_id
@@ -1733,6 +1760,49 @@ impl RecursiveInvocationTemplateCollector<'_> {
     }
 }
 
+/// The number of parameter binders a checked body opens before its first
+/// non-lambda node.
+fn leading_lambda_binders(body: &Term) -> usize {
+    let mut depth = 0;
+    let mut cursor = body;
+    while let Term::Lam(_, inner) = cursor {
+        depth += 1;
+        cursor = inner;
+    }
+    depth
+}
+
+/// Whether `term` mentions one of the `binders` innermost context variables.
+/// Variables bound inside `term` itself are skipped by tracking each binder's
+/// own de Bruijn depth. This is the absence proof `subst::shift` requires
+/// of its caller before a negative shift.
+fn mentions_context_binder_below(term: &Term, binders: usize) -> bool {
+    if binders == 0 {
+        return false;
+    }
+    let mut pending = vec![(term, 0usize)];
+    while let Some((term, local)) = pending.pop() {
+        match term {
+            Term::Var(index) => {
+                if *index >= local && *index - local < binders {
+                    return true;
+                }
+            }
+            Term::Pi(domain, body) | Term::Lam(domain, body) | Term::Sigma(domain, body) => {
+                pending.push((domain, local));
+                pending.push((body, local + 1));
+            }
+            Term::Let { ty, val, body } => {
+                pending.push((ty, local));
+                pending.push((val, local));
+                pending.push((body, local + 1));
+            }
+            _ => pending.extend(term.children().into_iter().map(|child| (child, local))),
+        }
+    }
+    false
+}
+
 /// Number every node of a checked body in the preorder the Ω erasure plan and
 /// the canonical body decoder share (`Term::children` order), keyed by address.
 fn checked_body_preorder_node_ids(body: &Term) -> Option<std::collections::HashMap<*const Term, u32>> {
@@ -1760,9 +1830,11 @@ fn checked_recursive_invocation_templates(
         recursion,
         next_template_id: 0,
         node_ids: std::collections::HashMap::new(),
+        owner_parameter_depth: 0,
         templates: Vec::new(),
     };
     for (owner, body) in bodies {
+        collector.owner_parameter_depth = leading_lambda_binders(body);
         collector.node_ids = checked_body_preorder_node_ids(body).ok_or_else(|| {
             CompilerDriverError::MissingClosureMetadata {
                 section: "checked recursive invocation body preorder",
@@ -9143,6 +9215,61 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
         assert_eq!(collector.calls[0].slot_template_id, 7);
         assert_eq!(collector.calls[0].checked_node_id, 5);
         assert_eq!(collector.calls[0].arity, 0);
+    }
+
+    /// READ-RANGE AC-1. Promise class: durable invariant. The call-local
+    /// absence walk proves what `subst::shift(t, -k, 0)` needs: on every term
+    /// it clears, shifting down by k and back up is the identity, and on every
+    /// term it flags, that round trip is not. One cleared and one flagged case
+    /// per binder form, so each depth-raising arm is exercised.
+    #[test]
+    fn call_local_absence_walk_agrees_with_shift_round_trip_oracle() {
+        use ken_kernel::subst::shift;
+        let ty = || Term::Type(ken_kernel::Level::zero());
+        let let_in = |val: Term, body: Term| Term::Let {
+            ty: Box::new(ty()),
+            val: Box::new(val),
+            body: Box::new(body),
+        };
+        let call_local = 2;
+        let round_trips =
+            |term: &Term| shift(&shift(term, -(call_local as i64), 0), call_local as i64, 0) == *term;
+        let cleared = [
+            Term::var(2),
+            Term::app(Term::var(5), ty()),
+            Term::pair(Term::var(3), Term::var(2)),
+            Term::pi(Term::var(2), Term::var(0)),
+            Term::pi(ty(), Term::var(3)),
+            Term::lam(ty(), Term::app(Term::var(0), Term::var(4))),
+            Term::sigma(Term::var(3), Term::var(0)),
+            let_in(Term::var(2), Term::var(3)),
+            let_in(ty(), Term::var(0)),
+        ];
+        for term in &cleared {
+            assert!(!mentions_context_binder_below(term, call_local), "{term:?}");
+            assert!(round_trips(term), "{term:?}");
+        }
+        let flagged = [
+            Term::var(0),
+            Term::app(Term::var(4), Term::var(1)),
+            Term::pair(Term::var(2), Term::var(1)),
+            Term::pi(Term::var(1), ty()),
+            Term::pi(ty(), Term::var(2)),
+            Term::lam(ty(), Term::var(1)),
+            Term::sigma(ty(), Term::var(2)),
+            let_in(Term::var(0), ty()),
+            let_in(ty(), Term::var(1)),
+        ];
+        for term in &flagged {
+            assert!(mentions_context_binder_below(term, call_local), "{term:?}");
+            assert!(!round_trips(term), "{term:?}");
+        }
+        // With no call-local binder the walk clears everything and the shift
+        // is the identity.
+        for term in cleared.iter().chain(&flagged) {
+            assert!(!mentions_context_binder_below(term, 0));
+            assert_eq!(shift(term, 0, 0), *term);
+        }
     }
 
     fn main_symbol(package: &str) -> StableSymbol {
