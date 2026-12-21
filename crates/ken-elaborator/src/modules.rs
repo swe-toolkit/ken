@@ -6007,6 +6007,12 @@ fn elaborate_mutual_group_with_fixities(
 /// `scope` (built fresh for a `module { … }` block; the persisted root
 /// scope at the top level) and returning every produced `GlobalId` in
 /// order, plus this scope's own `pub` export table.
+///
+/// A `module { … }` block nests to any depth. Each scope being expanded is a
+/// [`ScopeFrame`] on one stack, so expanding a block does not keep a native
+/// frame per enclosing block: the walk enters a child by pushing its frame
+/// and resumes the parent once the child's frame is finished.
+#[allow(clippy::too_many_arguments)]
 fn expand_scope(
     elab: &mut ElabEnv,
     decls: &[Decl],
@@ -6018,6 +6024,141 @@ fn expand_scope(
     unit_definitions: &mut HashSet<String>,
     allow_boundary: bool,
 ) -> Result<(Vec<crate::elab::ElabResult>, HashMap<String, String>), ElabError> {
+    let root = open_scope_frame(
+        elab,
+        decls,
+        prefix.to_string(),
+        FrameScope::Caller(scope),
+        allow_boundary,
+        unit_inline_modules,
+        ordered_inline_modules,
+    )?;
+    let mut frames = vec![root];
+    loop {
+        let frame = frames.last_mut().expect("a scope is being expanded");
+        match expand_scope_frame(
+            elab,
+            frame,
+            unit_owner,
+            unit_inline_modules,
+            ordered_inline_modules,
+            unit_definitions,
+        )? {
+            ScopeStep::Enter {
+                decls: inner,
+                prefix: child_prefix,
+                scope: child_scope,
+            } => {
+                let child = open_scope_frame(
+                    elab,
+                    inner,
+                    child_prefix,
+                    FrameScope::Child(child_scope),
+                    false,
+                    unit_inline_modules,
+                    ordered_inline_modules,
+                )?;
+                frames.push(child);
+            }
+            ScopeStep::Done => {
+                let finished = frames.pop().expect("the finished scope");
+                let ScopeFrame {
+                    scope,
+                    ids,
+                    exports_here,
+                    prefix: child_prefix,
+                    ..
+                } = finished;
+                let Some(parent) = frames.last_mut() else {
+                    return Ok((ids, exports_here));
+                };
+                let FrameScope::Child(child_scope) = scope else {
+                    return Err(ElabError::Internal(
+                        "a nested module's scope is not owned by its frame".to_string(),
+                    ));
+                };
+                close_module_child(
+                    elab,
+                    parent,
+                    *child_scope,
+                    child_prefix,
+                    ids,
+                    exports_here,
+                    unit_inline_modules,
+                    ordered_inline_modules,
+                )?;
+            }
+        }
+    }
+}
+
+/// The scope a [`ScopeFrame`] expands: the caller's own scope at the root of
+/// the walk, and a fresh scope for each `module { … }` block within it.
+enum FrameScope<'s> {
+    Caller(&'s mut Scope),
+    Child(Box<Scope>),
+}
+
+impl std::ops::Deref for FrameScope<'_> {
+    type Target = Scope;
+    fn deref(&self) -> &Scope {
+        match self {
+            FrameScope::Caller(scope) => scope,
+            FrameScope::Child(scope) => scope,
+        }
+    }
+}
+
+impl std::ops::DerefMut for FrameScope<'_> {
+    fn deref_mut(&mut self) -> &mut Scope {
+        match self {
+            FrameScope::Caller(scope) => scope,
+            FrameScope::Child(scope) => scope,
+        }
+    }
+}
+
+/// One scope that [`expand_scope`] has opened and not yet finished: the
+/// decls of its block, the position of the next one, and what the decls
+/// before it produced.
+struct ScopeFrame<'d, 's> {
+    decls: &'d [Decl],
+    prefix: String,
+    scope: FrameScope<'s>,
+    allow_boundary: bool,
+    declared_fixities: Vec<PendingFixity>,
+    exports_here: HashMap<String, String>,
+    ids: Vec<crate::elab::ElabResult>,
+    next: usize,
+}
+
+/// Where [`expand_scope_frame`] stopped.
+enum ScopeStep<'d> {
+    /// The decl at the frame's `next` is a `module` block. Expand its decls
+    /// in `scope`, then close it into the frame with [`close_module_child`].
+    Enter {
+        decls: &'d [Decl],
+        prefix: String,
+        scope: Box<Scope>,
+    },
+    /// Every decl of the frame is expanded and its forward exports are
+    /// published.
+    Done,
+}
+
+/// Open a scope for `decls`: check its placements, bind its declarations
+/// ahead of their bodies and collect its fixities.
+fn open_scope_frame<'d, 's>(
+    elab: &mut ElabEnv,
+    decls: &'d [Decl],
+    frame_prefix: String,
+    mut frame_scope: FrameScope<'s>,
+    allow_boundary: bool,
+    unit_inline_modules: &HashSet<String>,
+    ordered_inline_modules: &mut HashSet<String>,
+) -> Result<ScopeFrame<'d, 's>, ElabError> {
+    let prefix = frame_prefix.as_str();
+    let scope: &mut Scope = &mut frame_scope;
     // P1 defines only private block spaces at the true file root. Reject the
     // syntactically accepted wider placements before qualification/resolution
     // can turn the unsupported surface into an internal error.
@@ -6077,8 +6218,36 @@ fn expand_scope(
         .map(|item| item.rename.clone().unwrap_or_else(|| item.name.clone()))
         .collect();
 
-    let mut ids = Vec::new();
-    let mut i = 0;
+    Ok(ScopeFrame {
+        decls,
+        prefix: frame_prefix,
+        scope: frame_scope,
+        allow_boundary,
+        declared_fixities,
+        exports_here,
+        ids: Vec::new(),
+        next: 0,
+    })
+}
+
+/// Expand `frame`'s decls from its `next`, up to the next `module` block or
+/// the end of the block.
+fn expand_scope_frame<'d>(
+    elab: &mut ElabEnv,
+    frame: &mut ScopeFrame<'d, '_>,
+    unit_owner: &ModuleUnitOwner,
+    unit_inline_modules: &HashSet<String>,
+    ordered_inline_modules: &mut HashSet<String>,
+    unit_definitions: &mut HashSet<String>,
+) -> Result<ScopeStep<'d>, ElabError> {
+    let decls = frame.decls;
+    let prefix = frame.prefix.as_str();
+    let allow_boundary = frame.allow_boundary;
+    let scope: &mut Scope = &mut frame.scope;
+    let declared_fixities = std::mem::take(&mut frame.declared_fixities);
+    let mut exports_here = std::mem::take(&mut frame.exports_here);
+    let mut ids = std::mem::take(&mut frame.ids);
+    let mut i = frame.next;
     while i < decls.len() {
         let decl = &decls[i];
         match decl {
@@ -6138,133 +6307,15 @@ fn expand_scope(
                 child_scope
                     .prop_intro_members
                     .clone_from(&scope.prop_intro_members);
-                let (child_ids, child_exports) = expand_scope(
-                    elab,
-                    inner,
-                    &child_prefix,
-                    unit_owner,
-                    unit_inline_modules,
-                    ordered_inline_modules,
-                    &mut child_scope,
-                    unit_definitions,
-                    false,
-                )?;
-                ids.extend(child_ids);
-                // The child may have declared a new checked family. Its
-                // constructor registry is keyed by parent ID and must be
-                // available to this scope's later explicit imports.
-                scope
-                    .constructor_members
-                    .extend(elab.module_state.constructor_members.clone());
-                scope
-                    .prop_intro_members
-                    .extend(child_scope.prop_intro_members.clone());
-                // Keep the decl's span and an unnecessary `child_prefix`
-                // clone out of the recursive expansion frame. The stated-stack
-                // Map sentinel measures the whole elaboration path, not this
-                // frame alone: later checked-ID carrier work also crossed its
-                // limit by growing `infer`'s application recursion. That growth
-                // is repaired at its own frame (`infer_spelling_global`), not
-                // by relaxing the sentinel's stack budget.
-                //
-                // `certify_standard_operator_home` no-ops for every module but
-                // one, so gate it here rather than charge every recursion level
-                // for the comparison: test the name, move `child_prefix` into
-                // the export table as the pre-A1 code did, and materialise the
-                // span from `decl` only on the path that consumes it. `decls`
-                // outlives the call, so the span never has to cross it.
-                let is_standard_operator_home =
-                    crate::standard_operators::is_standard_operator_home(&child_prefix);
-                if !prefix.is_empty() {
-                    elab.module_state
-                        .inline_children
-                        .entry(prefix.to_string())
-                        .or_default()
-                        .insert(child_prefix.clone());
-                }
-                // Record availability only after this unit has completed the
-                // child's ordered expansion, never from another unit's edge.
-                ordered_inline_modules.insert(child_prefix.clone());
-                // Intersect this source unit's declarations with what its
-                // ordered pass actually expanded. The global edge map can
-                // still contain same-spelling children from another unit.
-                let owned_paths: HashSet<String> = unit_inline_modules
-                    .intersection(ordered_inline_modules)
-                    .cloned()
-                    .collect();
-                // Install provider provenance at the same site as its export
-                // table, for file-backed and in-memory inline owners alike.
-                let mut member_ids: ProviderExportIds = owned_paths
-                    .iter()
-                    .filter_map(|path| {
-                        elab.module_state
-                            .export_provenance
-                            .get(path)
-                            .and_then(|owner| owner.member_ids.get(path))
-                            .map(|ids| (path.clone(), ids.clone()))
-                    })
-                    .collect();
-                member_ids.insert(
-                    child_prefix.clone(),
-                    checked_export_ids(&mut child_scope, &child_exports, &elab.globals)?,
-                );
-                elab.module_state.export_provenance.insert(
-                    child_prefix.clone(),
-                    ExportProvenance {
-                        inline_paths: owned_paths.clone(),
-                        file_root: elab.module_state.active_imports.last().cloned(),
-                        member_ids,
-                    },
-                );
-                elab.module_state
-                    .exports
-                    .insert(child_prefix.clone(), child_exports);
-                // The defining scope owns its declared child without an
-                // import. Every grandchild needs this unit's own edge.
-                scope
-                    .prefixes
-                    .insert(child_prefix.clone(), child_prefix.clone());
-                let selected_ids = &elab.module_state.export_provenance[&child_prefix].member_ids;
-                bind_provider_members(scope, &child_prefix, &child_prefix, selected_ids);
-                authorize_inline_descendants(
-                    scope,
-                    &elab.module_state.inline_children,
-                    &owned_paths,
-                    None,
-                    Some(selected_ids),
-                    &child_prefix,
-                    &child_prefix,
-                );
-                // The initial prebind ran before any same-unit child could
-                // expand. Replay dictionary aliases now that this earlier
-                // child has a real export table and an ordered owner edge.
-                // Later children remain absent from ordered_inline_modules,
-                // so this cannot borrow a caller's identically named export.
-                prebind_synthesized_dictionaries(
-                    scope,
-                    decls,
-                    prefix,
-                    elab.module_state.active_imports.last().map(String::as_str),
-                    unit_inline_modules,
-                    ordered_inline_modules,
-                    &elab.module_state.exports,
-                    &elab.globals,
-                    &elab.module_state.prelude_binding_names,
-                    &elab.module_state.inline_children,
-                    &elab.module_state.file_inline_paths,
-                    &elab.module_state.file_export_tables,
-                    &elab.module_state.file_export_ids,
-                    &elab.module_state.export_provenance,
-                    &mut exports_here,
-                )?;
-                if is_standard_operator_home {
-                    certify_standard_operator_home(
-                        elab,
-                        crate::standard_operators::STANDARD_OPERATOR_HOME,
-                        Some(decl.span()),
-                    )?;
-                }
-                i += 1;
+                frame.declared_fixities = declared_fixities;
+                frame.exports_here = exports_here;
+                frame.ids = ids;
+                frame.next = i;
+                return Ok(ScopeStep::Enter {
+                    decls: inner,
+                    prefix: child_prefix,
+                    scope: Box::new(child_scope),
+                });
             }
             Decl::SpaceDecl {
                 name,
@@ -6982,7 +7033,135 @@ fn expand_scope(
     scope.current_local_names.clear();
     scope.pending_local_classes.clear();
     scope.import_shadows.clear();
-    Ok((ids, exports_here))
+    frame.exports_here = exports_here;
+    frame.ids = ids;
+    Ok(ScopeStep::Done)
+}
+
+/// Close the `module` block at `parent`'s `next` once its own frame is
+/// finished: record its exports and provenance in `parent`'s scope, then
+/// move `parent` past it.
+#[allow(clippy::too_many_arguments)]
+fn close_module_child(
+    elab: &mut ElabEnv,
+    parent: &mut ScopeFrame<'_, '_>,
+    mut child_scope: Scope,
+    child_prefix: String,
+    child_ids: Vec<crate::elab::ElabResult>,
+    child_exports: HashMap<String, String>,
+    unit_inline_modules: &HashSet<String>,
+    ordered_inline_modules: &mut HashSet<String>,
+) -> Result<(), ElabError> {
+    let decls = parent.decls;
+    let decl = &decls[parent.next];
+    let prefix = parent.prefix.as_str();
+    let scope: &mut Scope = &mut parent.scope;
+    parent.ids.extend(child_ids);
+    // The child may have declared a new checked family. Its
+    // constructor registry is keyed by parent ID and must be
+    // available to this scope's later explicit imports.
+    scope
+        .constructor_members
+        .extend(elab.module_state.constructor_members.clone());
+    scope
+        .prop_intro_members
+        .extend(child_scope.prop_intro_members.clone());
+    // `certify_standard_operator_home` no-ops for every module but
+    // one, so test the name here and materialise the span from
+    // `decl` only on the path that consumes it.
+    let is_standard_operator_home =
+        crate::standard_operators::is_standard_operator_home(&child_prefix);
+    if !prefix.is_empty() {
+        elab.module_state
+            .inline_children
+            .entry(prefix.to_string())
+            .or_default()
+            .insert(child_prefix.clone());
+    }
+    // Record availability only after this unit has completed the
+    // child's ordered expansion, never from another unit's edge.
+    ordered_inline_modules.insert(child_prefix.clone());
+    // Intersect this source unit's declarations with what its
+    // ordered pass actually expanded. The global edge map can
+    // still contain same-spelling children from another unit.
+    let owned_paths: HashSet<String> = unit_inline_modules
+        .intersection(ordered_inline_modules)
+        .cloned()
+        .collect();
+    // Install provider provenance at the same site as its export
+    // table, for file-backed and in-memory inline owners alike.
+    let mut member_ids: ProviderExportIds = owned_paths
+        .iter()
+        .filter_map(|path| {
+            elab.module_state
+                .export_provenance
+                .get(path)
+                .and_then(|owner| owner.member_ids.get(path))
+                .map(|ids| (path.clone(), ids.clone()))
+        })
+        .collect();
+    member_ids.insert(
+        child_prefix.clone(),
+        checked_export_ids(&mut child_scope, &child_exports, &elab.globals)?,
+    );
+    elab.module_state.export_provenance.insert(
+        child_prefix.clone(),
+        ExportProvenance {
+            inline_paths: owned_paths.clone(),
+            file_root: elab.module_state.active_imports.last().cloned(),
+            member_ids,
+        },
+    );
+    elab.module_state
+        .exports
+        .insert(child_prefix.clone(), child_exports);
+    // The defining scope owns its declared child without an
+    // import. Every grandchild needs this unit's own edge.
+    scope
+        .prefixes
+        .insert(child_prefix.clone(), child_prefix.clone());
+    let selected_ids = &elab.module_state.export_provenance[&child_prefix].member_ids;
+    bind_provider_members(scope, &child_prefix, &child_prefix, selected_ids);
+    authorize_inline_descendants(
+        scope,
+        &elab.module_state.inline_children,
+        &owned_paths,
+        None,
+        Some(selected_ids),
+        &child_prefix,
+        &child_prefix,
+    );
+    // The initial prebind ran before any same-unit child could
+    // expand. Replay dictionary aliases now that this earlier
+    // child has a real export table and an ordered owner edge.
+    // Later children remain absent from ordered_inline_modules,
+    // so this cannot borrow a caller's identically named export.
+    prebind_synthesized_dictionaries(
+        scope,
+        decls,
+        prefix,
+        elab.module_state.active_imports.last().map(String::as_str),
+        unit_inline_modules,
+        ordered_inline_modules,
+        &elab.module_state.exports,
+        &elab.globals,
+        &elab.module_state.prelude_binding_names,
+        &elab.module_state.inline_children,
+        &elab.module_state.file_inline_paths,
+        &elab.module_state.file_export_tables,
+        &elab.module_state.file_export_ids,
+        &elab.module_state.export_provenance,
+        &mut parent.exports_here,
+    )?;
+    if is_standard_operator_home {
+        certify_standard_operator_home(
+            elab,
+            crate::standard_operators::STANDARD_OPERATOR_HOME,
+            Some(decl.span()),
+        )?;
+    }
+    parent.next += 1;
+    Ok(())
 }
 
 /// Strongly-connected-component membership for a small directed call graph

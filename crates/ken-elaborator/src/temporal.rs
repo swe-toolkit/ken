@@ -158,7 +158,7 @@ fn closed_with(phi: &Temporal, env: &std::collections::HashSet<Var>) -> bool {
 /// `nu`/`var`) is deferred to the Ward encoding pass (`72 §3.1`) and is **not**
 /// in the surface AST; the core [`Temporal`] enum carries those constructors
 /// for the kernel admission + `closed`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum TemporalExpr {
     /// An atom: a named event predicate, or `top`/`true` for `atom ⊤`.
     Atom(String),
@@ -215,40 +215,164 @@ impl Drop for TemporalExpr {
     }
 }
 
+/// Prefix operators and binary operators nest to any depth, so a clone
+/// rebuilds the tree from one worklist instead of recursing once per level.
+/// The copy is node for node the same tree the derived clone produced.
+impl Clone for TemporalExpr {
+    fn clone(&self) -> Self {
+        enum Task<'a> {
+            Visit(&'a TemporalExpr),
+            Build(&'a TemporalExpr),
+        }
+        let mut tasks = vec![Task::Visit(self)];
+        let mut built: Vec<TemporalExpr> = Vec::new();
+        let take = |built: &mut Vec<TemporalExpr>| {
+            Box::new(built.pop().expect("a cloned child precedes its parent"))
+        };
+        while let Some(task) = tasks.pop() {
+            match task {
+                Task::Visit(TemporalExpr::Atom(name)) => {
+                    built.push(TemporalExpr::Atom(name.clone()))
+                }
+                Task::Visit(node) => {
+                    tasks.push(Task::Build(node));
+                    match node {
+                        TemporalExpr::Atom(_) => unreachable!("atoms are copied on visit"),
+                        TemporalExpr::Not(inner)
+                        | TemporalExpr::Next(inner)
+                        | TemporalExpr::Eventually(inner)
+                        | TemporalExpr::Always(inner) => tasks.push(Task::Visit(inner)),
+                        TemporalExpr::And(first, second)
+                        | TemporalExpr::Or(first, second)
+                        | TemporalExpr::Until(first, second)
+                        | TemporalExpr::Leadsto(first, second) => {
+                            tasks.push(Task::Visit(second));
+                            tasks.push(Task::Visit(first));
+                        }
+                    }
+                }
+                Task::Build(node) => {
+                    let copy = match node {
+                        TemporalExpr::Atom(_) => unreachable!("atoms are copied on visit"),
+                        TemporalExpr::Not(_) => TemporalExpr::Not(take(&mut built)),
+                        TemporalExpr::Next(_) => TemporalExpr::Next(take(&mut built)),
+                        TemporalExpr::Eventually(_) => TemporalExpr::Eventually(take(&mut built)),
+                        TemporalExpr::Always(_) => TemporalExpr::Always(take(&mut built)),
+                        TemporalExpr::And(..)
+                        | TemporalExpr::Or(..)
+                        | TemporalExpr::Until(..)
+                        | TemporalExpr::Leadsto(..) => {
+                            let second = take(&mut built);
+                            let first = take(&mut built);
+                            match node {
+                                TemporalExpr::And(..) => TemporalExpr::And(first, second),
+                                TemporalExpr::Or(..) => TemporalExpr::Or(first, second),
+                                TemporalExpr::Until(..) => TemporalExpr::Until(first, second),
+                                _ => TemporalExpr::Leadsto(first, second),
+                            }
+                        }
+                    };
+                    built.push(copy);
+                }
+            }
+        }
+        built.pop().expect("the clone of the root")
+    }
+}
+
 /// Elaborate a surface [`TemporalExpr`] to a core [`Temporal`] value (`72 §4`),
 /// expanding the derived operators to the `until`/`not` core (AC2/TE-C).
 ///
 /// `top`/`true` elaborate to `atom ⊤`; any other atom name is a named event
 /// predicate over `Σ`.
+///
+/// A formula nests to any depth, so the walk keeps its pending nodes on one
+/// worklist instead of a native frame per level. Each derived operator is
+/// built from its elaborated operands by move, to the same tree as
+/// [`Temporal::eventually`], [`Temporal::always`] and [`Temporal::leadsto`].
 pub fn elaborate_temporal_expr(expr: &TemporalExpr) -> Temporal {
-    match expr {
-        TemporalExpr::Atom(name) => {
-            let pred = match name.as_str() {
-                "top" | "true" => Pred::Top,
-                _ => Pred::Event(name.clone()),
-            };
-            Temporal::Atom(pred)
-        }
-        TemporalExpr::Not(a) => Temporal::Not(Box::new(elaborate_temporal_expr(a))),
-        TemporalExpr::And(a, b) => Temporal::And(
-            Box::new(elaborate_temporal_expr(a)),
-            Box::new(elaborate_temporal_expr(b)),
-        ),
-        TemporalExpr::Or(a, b) => Temporal::Or(
-            Box::new(elaborate_temporal_expr(a)),
-            Box::new(elaborate_temporal_expr(b)),
-        ),
-        TemporalExpr::Next(a) => Temporal::Next(Box::new(elaborate_temporal_expr(a))),
-        TemporalExpr::Until(a, b) => Temporal::Until(
-            Box::new(elaborate_temporal_expr(a)),
-            Box::new(elaborate_temporal_expr(b)),
-        ),
-        TemporalExpr::Eventually(a) => Temporal::eventually(&elaborate_temporal_expr(a)),
-        TemporalExpr::Always(a) => Temporal::always(&elaborate_temporal_expr(a)),
-        TemporalExpr::Leadsto(a, b) => {
-            Temporal::leadsto(&elaborate_temporal_expr(a), &elaborate_temporal_expr(b))
+    enum Task<'a> {
+        Visit(&'a TemporalExpr),
+        Build(&'a TemporalExpr),
+    }
+    fn top() -> Box<Temporal> {
+        Box::new(Temporal::Atom(Pred::Top))
+    }
+    fn eventually(phi: Temporal) -> Temporal {
+        Temporal::Until(top(), Box::new(phi))
+    }
+    fn always(phi: Temporal) -> Temporal {
+        Temporal::Not(Box::new(Temporal::Until(
+            top(),
+            Box::new(Temporal::Not(Box::new(phi))),
+        )))
+    }
+    let mut tasks = vec![Task::Visit(expr)];
+    let mut built: Vec<Temporal> = Vec::new();
+    let take = |built: &mut Vec<Temporal>| {
+        built
+            .pop()
+            .expect("an elaborated operand precedes its operator")
+    };
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Visit(TemporalExpr::Atom(name)) => {
+                let pred = match name.as_str() {
+                    "top" | "true" => Pred::Top,
+                    _ => Pred::Event(name.clone()),
+                };
+                built.push(Temporal::Atom(pred));
+            }
+            Task::Visit(node) => {
+                tasks.push(Task::Build(node));
+                match node {
+                    TemporalExpr::Atom(_) => unreachable!("atoms are elaborated on visit"),
+                    TemporalExpr::Not(inner)
+                    | TemporalExpr::Next(inner)
+                    | TemporalExpr::Eventually(inner)
+                    | TemporalExpr::Always(inner) => tasks.push(Task::Visit(inner)),
+                    TemporalExpr::And(first, second)
+                    | TemporalExpr::Or(first, second)
+                    | TemporalExpr::Until(first, second)
+                    | TemporalExpr::Leadsto(first, second) => {
+                        tasks.push(Task::Visit(second));
+                        tasks.push(Task::Visit(first));
+                    }
+                }
+            }
+            Task::Build(node) => {
+                let value = match node {
+                    TemporalExpr::Atom(_) => unreachable!("atoms are elaborated on visit"),
+                    TemporalExpr::Not(_) => Temporal::Not(Box::new(take(&mut built))),
+                    TemporalExpr::Next(_) => Temporal::Next(Box::new(take(&mut built))),
+                    TemporalExpr::Eventually(_) => eventually(take(&mut built)),
+                    TemporalExpr::Always(_) => always(take(&mut built)),
+                    TemporalExpr::And(..)
+                    | TemporalExpr::Or(..)
+                    | TemporalExpr::Until(..)
+                    | TemporalExpr::Leadsto(..) => {
+                        let second = take(&mut built);
+                        let first = take(&mut built);
+                        match node {
+                            TemporalExpr::And(..) => {
+                                Temporal::And(Box::new(first), Box::new(second))
+                            }
+                            TemporalExpr::Or(..) => Temporal::Or(Box::new(first), Box::new(second)),
+                            TemporalExpr::Until(..) => {
+                                Temporal::Until(Box::new(first), Box::new(second))
+                            }
+                            _ => always(Temporal::Or(
+                                Box::new(Temporal::Not(Box::new(first))),
+                                Box::new(eventually(second)),
+                            )),
+                        }
+                    }
+                };
+                built.push(value);
+            }
         }
     }
+    built.pop().expect("the elaborated root")
 }
 
 // ─── The elaborated obligation (delegated, never a kernel hole) ──────────────
