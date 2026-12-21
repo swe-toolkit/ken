@@ -14,6 +14,18 @@ origin: "Operator 2026-12-18: the cycle 2 depth turn moves landed tools onto the
 
 # Coreutils diagnostics onto Data.Text.ShellEscape
 
+## Cuts
+
+This WP lands in three cuts. Each carries the parts of the criteria below that
+name its tools.
+
+1. `ls`, `sha256sum` and `sum` onto the package: built and routed as
+   `86c8a48f6`, landing right after `RT-FS-AUTHORITY-ROOT-OPEN` `60ea09a4d`.
+   Do not rebuild it.
+2. `expand`, from main: every `expand` row and arm below.
+3. After cut 1 lands: the `ReleaseFailed` arm and its prose in `sha256sum`,
+   and the `{`, `}` and `{}` rows in `sha256sum` and `sum`.
+
 ## Objective
 
 `examples/sha256sum`, `examples/sum`, `examples/ls` and `examples/expand`
