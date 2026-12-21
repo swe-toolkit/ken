@@ -25,10 +25,15 @@ default stack.
 
 ## Fixed inputs (main ce1433213, Adversary evt_zstqabhenyt4)
 
-- **The shape.** `ONE_SPECIALIZATION_BRACKET`
-  (crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs:665)
-  driven by an argv-length list, one bracket iteration per element, with
-  `next = λ_.` and failure 7. Built with the test's profile (65536 nodes).
+- **The shape.** The Adversary's c3 (copy at
+  `/workspaces/ken/tmp/constant-stack-probe/c3.ken`): main runs
+  `run_actions (units arguments) (λ_. host_pure AFull ExitCode
+  (ExitCode.Failure (7 : UInt8)))`, where `units` maps each argument to
+  `MkUnit`, so one bracket iteration per argv element. It is not the
+  committed `ONE_SPECIALIZATION_BRACKET`, whose main runs a singleton
+  list; add c3 as a new fixture constant beside it and leave that one
+  untouched (Architect AC-0 `evt_4kvyqkgvfwxm1`). Built with the test's
+  profile (65536 nodes).
 - **Stack.** Default 8 MiB stack: exit 7 at 1412 iterations, SIGSEGV at
   1413, 2260 and 5000. strace shows SEGV_MAPERR at a stack address, about
   5.9 KiB per iteration, never released.

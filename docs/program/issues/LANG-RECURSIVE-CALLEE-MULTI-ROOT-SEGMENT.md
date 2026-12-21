@@ -1,7 +1,7 @@
 ---
 id: LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT
 title: "datagram_probe native-build stops at oriented_segment_split, idle_events template 45: a recursive call targets a declaration whose oriented matches open more than one root segment. Plan such a callee so the recursive call lowers"
-status: draft
+status: ready
 owner: language
 size: M
 tier: T1
