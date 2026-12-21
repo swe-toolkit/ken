@@ -1,13 +1,21 @@
 //! A numeric literal checked at a type that gives it no meaning is refused by
-//! the elaborator at the literal, not by the kernel at the declaration. Spec 35
-//! §4, §4.1, §4.2; 39 §3. Sources are inline, so no row reads a repository
-//! file.
+//! the elaborator at the literal, when that type's head can no longer change.
+//! Spec 35 §4, §4.1, §4.2; 39 §3. Sources are inline, so no row reads a
+//! repository file.
+//!
+//! Residual: inside a `let` or a branch, a type stuck on a variable is left to
+//! the kernel, which knows the binder's value or the scrutinee's constructor.
+//! The kernel refuses a literal that does not fit its context there, at the
+//! whole declaration; `a_literal_that_does_not_fit_a_stuck_context_is_refused`
+//! holds that case. It does not see an ascription, which is erased, so a wrong
+//! one at a stuck type is not reported when the literal fits its context.
 //!
 //! Promise class: durable invariant, except that the rows at `Nat` and at a
 //! refinement of `Nat` are transition sentinels. The literal classes of 35 §4.2
 //! may give `Nat` a literal form, and landing them retires those rows.
 
 use ken_elaborator::{ElabEnv, ElabError};
+use ken_kernel::KernelError;
 
 fn prelude() -> ElabEnv {
     ElabEnv::new().expect("prelude")
@@ -44,12 +52,14 @@ fn an_integer_literal_at_nat_is_refused_at_the_literal() {
     // AC-1. MEASURED: an integer literal is a type error at its own span when
     // it is ascribed `Nat`, is the body of a `Nat` constant or function, or is
     // an argument or a match arm of type `Nat`; `0` is refused too, and `Zero`
-    // is accepted. CLAIMED: a checked literal never reaches the kernel at
-    // `Nat`.
+    // is accepted. The ascription is refused where the context wants an `Int`
+    // as well, although erasing it would leave a well-typed term. CLAIMED: a
+    // checked literal never reaches the kernel at `Nat`.
     let mut env = prelude();
     accepted(&mut env, "const zero : Nat = Zero");
     for (source, literal) in [
         ("const nine_places : Nat = (9 : Nat)", "9"),
+        ("const x : Int = (9 : Nat)", "9"),
         ("const nine_places : Nat = 9", "9"),
         ("fn nine (u : Nat) : Nat = 9", "9"),
         ("const z : Nat = 0", "0"),
@@ -123,7 +133,7 @@ fn a_literal_is_accepted_where_its_type_admits_it() {
     // an alias of `Int`, and at a computed type in the branch and the argument
     // where it reduces to `Int`; it is refused in the branch where the same
     // type reduces to `Nat`. CLAIMED: the check compares types up to
-    // conversion, so it refuses nothing the kernel would accept.
+    // conversion, not by their spelling.
     let mut env = prelude();
     for source in [
         "const int : Int = 9",
@@ -165,8 +175,8 @@ fn a_type_that_reduces_only_where_the_kernel_checks_it_admits_a_literal() {
     // type stuck on the scrutinee of the enclosing match or `if`, and at a
     // refinement of a refinement. A rigid head inside a `let` or a branch is
     // still refused at the literal. CLAIMED: the refusal reads a head that
-    // cannot change, so it refuses nothing the kernel accepts. THE GAP: these
-    // forms, not every one.
+    // cannot change, so it refuses no literal whose type would become its own.
+    // THE GAP: these forms, not every one.
     let mut env = prelude();
     for source in [
         "const ascribed : Int = let T : Type = Int in (9 : T)",
@@ -188,5 +198,62 @@ fn a_type_that_reduces_only_where_the_kernel_checks_it_admits_a_literal() {
         "const x : {m : {n : Nat | Equal Nat n n} | Equal Int 1 1} = 9",
     ] {
         refused_at(&mut env, source, "9");
+    }
+}
+
+/// A type that is `Int` at `True`, and a test of an `Int` against a literal.
+const STUCK_TYPES: &str = "\
+fn T (b : Bool) : Type = match b { True ↦ Int; False ↦ Nat }
+fn zero (n : Int) : Bool = match n { 0 ↦ True; _ ↦ False }
+";
+
+#[test]
+fn a_literal_pattern_branch_admits_a_literal_at_its_stuck_type() {
+    // MEASURED: in the `0` branch of a literal match on `n`, `9` is accepted at
+    // `T (zero n)`, which is `Int` only once `n` is known to be `0`; at `Nat`
+    // the same branch refuses it at the literal. CLAIMED: a literal-pattern
+    // branch defers a stuck type as a constructor branch does. THE GAP: one
+    // literal pattern, and the ascription is erased, so the row shows that the
+    // literal is not refused, not that the kernel found the type to be `Int`.
+    let mut env = prelude();
+    accepted(&mut env, STUCK_TYPES);
+    accepted(
+        &mut env,
+        "fn f (n : Int) : Int = match n { 0 ↦ (9 : T (zero n)); _ ↦ 1 }",
+    );
+    refused_at(
+        &mut env,
+        "fn g (n : Int) : Nat = match n { 0 ↦ 9; _ ↦ Zero }",
+        "9",
+    );
+}
+
+#[test]
+fn a_literal_that_does_not_fit_a_stuck_context_is_refused() {
+    // The residual named above. MEASURED: `9` is a type error where `Nat` is
+    // wanted and the type at the literal is a `let` binder whose value is
+    // `Nat`, or is `T b` in the branch where that is `Nat`; and where `T c` is
+    // wanted in branches that say nothing about `c`. CLAIMED: leaving a stuck
+    // type to the kernel accepts no ill-typed term. The rows take the refusal
+    // from either layer, so a better report later keeps them green. THE GAP:
+    // today the kernel reports these at the whole declaration.
+    let mut env = prelude();
+    accepted(&mut env, STUCK_TYPES);
+    for source in [
+        "const x : Nat = let U : Type = Nat in (9 : U)",
+        "fn f (b : Bool) : Nat = match b { True ↦ Zero; False ↦ (9 : T b) }",
+        "fn f (b : Bool) (c : Bool) : T c = match b { True ↦ 9; False ↦ 9 }",
+    ] {
+        match env.elaborate_file(source) {
+            Err(
+                ElabError::TypeMismatch { .. }
+                | ElabError::KernelRejected {
+                    error: KernelError::TypeMismatch { .. },
+                    ..
+                },
+            ) => {}
+            Err(error) => panic!("{source}: {error:?}"),
+            Ok(_) => panic!("accepted: {source}"),
+        }
     }
 }
