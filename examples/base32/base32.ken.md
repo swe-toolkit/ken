@@ -561,8 +561,8 @@ fn t (text : String) : Bytes = bytes_encode text
 ## Divergences from GNU base32
 
 Each was measured against GNU `base32` 9.7 with `LC_ALL=C`, except two paths
-that need a host failure no test can provoke: a resource failure with no
-errno and a failed release. Those bullets say so.
+that need a host failure this tool's tests do not provoke: a resource
+failure with no errno and a failed release. Those bullets say so.
 
 - **Partial output.** GNU writes the octets decoded before the first
   invalid input: `MZXW6YR=` (nonzero fill bits) prints `foob`, `MZXW61Q=`
@@ -605,9 +605,11 @@ errno and a failed release. Those bullets say so.
   fails, the tool prints `base32: read error: REASON` with the host's reason
   and exits 1. Nobody has measured this path against GNU, so the tool
   claims no parity for it. The `ReleaseFailed` arm of `resource_reason` is
-  reviewed, not pinned: no test can make a release fail on the CI host,
+  reviewed, not pinned: no row of this tool's test makes a release fail,
   and a checked law cannot name the prelude-private
-  `ResourceTraceIdentity` the constructor carries.
+  `ResourceTraceIdentity` the constructor carries. A test can make a close
+  fail: the `cat` tool's test does, with an `LD_PRELOAD` shim. This tool's
+  test does not use one.
 
 ## Authoring findings
 
