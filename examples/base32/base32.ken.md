@@ -236,9 +236,10 @@ the chunks are kept, newest first, and joined once the file has ended. The
 codec runs once, on the whole file, after the file is closed, and nothing
 is written until it has.
 
-A file that cannot be opened yields the reason the host gave, and so does
-a read that fails after the open; the [messages](#output-and-messages) tell
-the two apart, as GNU does.
+A file that cannot be opened yields the reason the host gave, and so do a
+read that fails after the open and a failed release of the file or its
+buffer; the [messages](#output-and-messages) tell an open from the other
+two, as GNU does.
 
 ```ken
 -- A read file holds its octets; a failure holds the reason to print.
@@ -433,11 +434,11 @@ const newline : UInt8 = (10 : UInt8)
 The output is written to stdout in one write, and empty output is not
 written. A file that cannot be opened prints `base32: NAME: REASON`, and a
 read that fails after the open prints `base32: read error: REASON`, as GNU
-does. REASON is the C library's text for the error the host gave. NAME is
-quoted by `Data.Text.ShellEscape.shell_escape_bytes`, as GNU quotes a name
-in its messages: bare when it needs no quotes, so `nope` stays `nope` and
-`nope:x` becomes `'nope:x'`. A failed write to stdout prints
-`base32: write error`.
+does. A failed release prints `base32: read error: REASON` too. REASON
+is the C library's text for the error the host gave. NAME is quoted by
+`Data.Text.ShellEscape.shell_escape_bytes`, as GNU quotes a name in its
+messages: bare when it needs no quotes, so `nope` stays `nope` and `nope:x`
+becomes `'nope:x'`. A failed write to stdout prints `base32: write error`.
 
 ```ken
 -- The file is closed before anything is written.
@@ -523,15 +524,15 @@ fn reason (cause : IOError) : Bytes =
     IOError.Other _ ↦ t "Unrecognized error"
   }
 
--- A host error carries its IOError; every other resource failure is the
--- tool's own and has no errno.
+-- A host error and a failed release carry the host's IOError; every other
+-- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
     ResourceError.ResourceHostIO cause ↦ reason cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ _ ↦ t "Unrecognized error";
+    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -595,15 +596,24 @@ Each was measured against GNU `base32` 9.7 with `LC_ALL=C`.
   argument`, the host's refusal of an empty path.
 - **Large files.** A file of 2^53 octets or more prints
   `base32: read error: File too large`.
+- **A failed release.** If closing FILE or releasing the read buffer
+  fails, the tool prints `base32: read error: REASON` with the host's
+  reason and exits 1. This path needs a host failure and was not measured
+  against GNU.
 
 ## Authoring findings
 
 - **Everything but the codec is the base64 tool's.** Apart from the
-  codec, the tool's name and the comment on `column_ceiling`, every
-  definition here is the one in `examples/base64/base64.ken.md`: the
-  arguments, reading the file, line wrapping (`encoded`, `wrapped`), LF
-  removal (`without_newlines`), the messages and the exit codes. No shared
-  component holds them yet, so each tool has its own copy.
+  codec, the tool's name, the comment on `column_ceiling` and the reason
+  for a failed release, every definition here is the one in
+  `examples/base64/base64.ken.md`: the arguments, reading the file, line
+  wrapping (`encoded`, `wrapped`), LF removal (`without_newlines`), the
+  messages and the exit codes. No shared component holds them yet, so each
+  tool has its own copy.
+- **A failed release carries its reason.** `ResourceError.ReleaseFailed`
+  holds the `IOError` of the release, and `resource_reason` prints its C
+  library text. The base64 tool and `examples/sha256sum` print
+  `Unrecognized error` for it instead.
 - **The codec is not incremental.** `base32_encode` and `base32_decode`
   take the whole text as one `List Octet`, and the decoder must, to be
   strict. The tool keeps every chunk of the file and joins them once the
