@@ -70,3 +70,11 @@ Checks: 4 fired: the Architect named `ResourceBodyErr` (modules.rs:454),
 `data ResourceError` (prelude.rs:2305) and `data FileError` (prelude.rs:1154)
 on main. 3 fired: the consumer list is the Architect's grep at `4b6b7a446`;
 AC-2 re-runs it at the kick base.
+
+## Evidence
+
+The `ReleaseFailed` renderer arm is reviewed, not pinned (Architect
+`evt_187yjskrn01ba`). No CLI row can provoke a release failure on the CI
+host, and a checked law cannot name the prelude-private
+`ResourceTraceIdentity` that the constructor carries. Review of the arm, not
+a test, is the evidence that it renders the carried IOError's reason.
