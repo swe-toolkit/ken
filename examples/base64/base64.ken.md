@@ -566,6 +566,9 @@ Each was measured against GNU `base64` 9.7 with `LC_ALL=C`.
 - **Padding in mid-stream.** GNU decodes `TWE=TWFu` to `MaMan` and exits 0.
   The strict decoder refuses it, so this tool prints `base64: invalid input`
   and exits 1.
+- **Unpadded input.** GNU decodes an unpadded last group and exits 0: `TQ`
+  prints `M` and `TWE` prints `Ma`. The strict decoder accepts only what the
+  encoder writes, so this tool prints `base64: invalid input` and exits 1.
 - **Usage.** GNU accepts `-i` (ignore garbage), the long options, combined
   flags such as `-dw` and `--`, and reads standard input for `-` or for no
   FILE. This tool exits 2 with its usage line for each. For an extra
