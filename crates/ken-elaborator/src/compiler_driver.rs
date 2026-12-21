@@ -1775,6 +1775,10 @@ fn leading_lambda_binders(body: &Term) -> usize {
 /// Variables bound inside `term` itself are skipped by tracking each binder's
 /// own de Bruijn depth. This is the absence proof `subst::shift` requires
 /// of its caller before a negative shift.
+///
+/// The match is exhaustive over `Term`, with no wildcard, and gives each
+/// field the binder depth `subst::shift` gives it: a new variant fails to
+/// compile here until its binder structure is stated (COORDINATION §7b).
 fn mentions_context_binder_below(term: &Term, binders: usize) -> bool {
     if binders == 0 {
         return false;
@@ -1787,6 +1791,7 @@ fn mentions_context_binder_below(term: &Term, binders: usize) -> bool {
                     return true;
                 }
             }
+            // Binders: the body is one binder deeper.
             Term::Pi(domain, body) | Term::Lam(domain, body) | Term::Sigma(domain, body) => {
                 pending.push((domain, local));
                 pending.push((body, local + 1));
@@ -1796,7 +1801,58 @@ fn mentions_context_binder_below(term: &Term, binders: usize) -> bool {
                 pending.push((val, local));
                 pending.push((body, local + 1));
             }
-            _ => pending.extend(term.children().into_iter().map(|child| (child, local))),
+            // Non-binders: every child at the same depth.
+            Term::App(a, b) | Term::Pair(a, b) | Term::Ascript(a, b) | Term::Absurd(a, b) => {
+                pending.push((a, local));
+                pending.push((b, local));
+            }
+            Term::Proj1(a)
+            | Term::Proj2(a)
+            | Term::Refl(a)
+            | Term::QuotClass(a)
+            | Term::Trunc(a)
+            | Term::TruncProj(a) => pending.push((a, local)),
+            Term::Eq(a, b, c) | Term::J(a, b, c) | Term::Quot(a, b, c) => {
+                pending.extend([(&**a, local), (&**b, local), (&**c, local)]);
+            }
+            Term::Cast(a, b, c, d) => {
+                pending.extend([(&**a, local), (&**b, local), (&**c, local), (&**d, local)]);
+            }
+            Term::QuotElim {
+                motive,
+                method,
+                respect,
+                scrut,
+            } => {
+                pending.extend([
+                    (&**motive, local),
+                    (&**method, local),
+                    (&**respect, local),
+                    (&**scrut, local),
+                ]);
+            }
+            Term::Elim {
+                fam: _,
+                level_args: _,
+                params,
+                motive,
+                methods,
+                indices,
+                scrut,
+            } => {
+                pending.extend(params.iter().map(|child| (child, local)));
+                pending.push((motive, local));
+                pending.extend(methods.iter().map(|child| (child, local)));
+                pending.extend(indices.iter().map(|child| (child, local)));
+                pending.push((scrut, local));
+            }
+            // No de Bruijn variables.
+            Term::Type(_)
+            | Term::Omega(_)
+            | Term::Const { .. }
+            | Term::IndFormer { .. }
+            | Term::Constructor { .. }
+            | Term::IntLit(_) => {}
         }
     }
     false
@@ -9268,6 +9324,162 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
         for term in cleared.iter().chain(&flagged) {
             assert!(!mentions_context_binder_below(term, 0));
             assert_eq!(shift(term, 0, 0), *term);
+        }
+    }
+
+    /// READ-RANGE AC-1 (QA respin). Promise class: durable invariant. Every
+    /// `Term` variant, with a variable placed in each of its child positions
+    /// in turn, gets the verdict the `subst::shift` round trip gives it. The
+    /// case is checked at the top level and again under one `Lam`, so an arm
+    /// that walks a child at the wrong depth disagrees with the oracle.
+    /// Leaf variants carry no variable and must clear.
+    #[test]
+    fn call_local_absence_walk_agrees_with_shift_on_every_term_child() {
+        use ken_kernel::subst::shift;
+        type Build = fn(Vec<Term>) -> Term;
+        let ty = || Term::Type(ken_kernel::Level::zero());
+        let call_local = 2usize;
+        let round_trips = |term: &Term| {
+            shift(&shift(term, -(call_local as i64), 0), call_local as i64, 0) == *term
+        };
+        fn take<const N: usize>(children: Vec<Term>) -> [Box<Term>; N] {
+            let children: [Term; N] = children.try_into().expect("builder arity");
+            children.map(Box::new)
+        }
+        // One builder per variant with children, and its child count.
+        let builders: [(&str, usize, Build); 20] = [
+            ("Pi", 2, |c| {
+                let [a, b] = take(c);
+                Term::Pi(a, b)
+            }),
+            ("Lam", 2, |c| {
+                let [a, b] = take(c);
+                Term::Lam(a, b)
+            }),
+            ("Sigma", 2, |c| {
+                let [a, b] = take(c);
+                Term::Sigma(a, b)
+            }),
+            ("Let", 3, |c| {
+                let [ty, val, body] = take(c);
+                Term::Let { ty, val, body }
+            }),
+            ("App", 2, |c| {
+                let [a, b] = take(c);
+                Term::App(a, b)
+            }),
+            ("Pair", 2, |c| {
+                let [a, b] = take(c);
+                Term::Pair(a, b)
+            }),
+            ("Ascript", 2, |c| {
+                let [a, b] = take(c);
+                Term::Ascript(a, b)
+            }),
+            ("Absurd", 2, |c| {
+                let [a, b] = take(c);
+                Term::Absurd(a, b)
+            }),
+            ("Proj1", 1, |c| {
+                let [a] = take(c);
+                Term::Proj1(a)
+            }),
+            ("Proj2", 1, |c| {
+                let [a] = take(c);
+                Term::Proj2(a)
+            }),
+            ("Refl", 1, |c| {
+                let [a] = take(c);
+                Term::Refl(a)
+            }),
+            ("QuotClass", 1, |c| {
+                let [a] = take(c);
+                Term::QuotClass(a)
+            }),
+            ("Trunc", 1, |c| {
+                let [a] = take(c);
+                Term::Trunc(a)
+            }),
+            ("TruncProj", 1, |c| {
+                let [a] = take(c);
+                Term::TruncProj(a)
+            }),
+            ("Eq", 3, |c| {
+                let [a, b, d] = take(c);
+                Term::Eq(a, b, d)
+            }),
+            ("J", 3, |c| {
+                let [a, b, d] = take(c);
+                Term::J(a, b, d)
+            }),
+            ("Quot", 3, |c| {
+                let [a, b, d] = take(c);
+                Term::Quot(a, b, d)
+            }),
+            ("Cast", 4, |c| {
+                let [a, b, d, e] = take(c);
+                Term::Cast(a, b, d, e)
+            }),
+            ("QuotElim", 4, |c| {
+                let [motive, method, respect, scrut] = take(c);
+                Term::QuotElim {
+                    motive,
+                    method,
+                    respect,
+                    scrut,
+                }
+            }),
+            ("Elim", 5, |c| {
+                let [param, motive, method, index, scrut] = take(c);
+                Term::Elim {
+                    fam: GlobalId(7),
+                    level_args: Vec::new(),
+                    params: vec![*param],
+                    motive,
+                    methods: vec![*method],
+                    indices: vec![*index],
+                    scrut,
+                }
+            }),
+        ];
+        for (name, arity, build) in builders {
+            for position in 0..arity {
+                // Indices 0..=4 cover a call-local index, the first owner
+                // index, and their images under one enclosing binder.
+                for index in 0..=4 {
+                    let children = (0..arity)
+                        .map(|slot| {
+                            if slot == position {
+                                Term::Var(index)
+                            } else {
+                                ty()
+                            }
+                        })
+                        .collect();
+                    let term = build(children);
+                    for wrapped in [term.clone(), Term::lam(ty(), term)] {
+                        assert_eq!(
+                            mentions_context_binder_below(&wrapped, call_local),
+                            !round_trips(&wrapped),
+                            "{name} child {position}, Var({index}): {wrapped:?}"
+                        );
+                    }
+                }
+            }
+        }
+        for leaf in [
+            ty(),
+            Term::Omega(ken_kernel::Level::zero()),
+            Term::const_(GlobalId(7), Vec::new()),
+            Term::indformer(GlobalId(7), Vec::new()),
+            Term::constructor(GlobalId(7), Vec::new()),
+            Term::IntLit(num_bigint::BigInt::from(3)),
+        ] {
+            assert!(
+                !mentions_context_binder_below(&leaf, call_local),
+                "{leaf:?}"
+            );
+            assert!(round_trips(&leaf), "{leaf:?}");
         }
     }
 
