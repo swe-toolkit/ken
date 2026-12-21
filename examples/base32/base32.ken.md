@@ -560,9 +560,9 @@ fn t (text : String) : Bytes = bytes_encode text
 
 ## Divergences from GNU base32
 
-Each was measured against GNU `base32` 9.7 with `LC_ALL=C`, except two paths
-that need a host failure this tool's tests do not provoke: a resource
-failure with no errno and a failed release. Those bullets say so.
+Each was measured against GNU `base32` 9.7 with `LC_ALL=C`, except three
+paths this tool's tests do not provoke: a resource failure with no errno, a
+file of 2^53 octets or more, and a failed release. Those bullets say so.
 
 - **Partial output.** GNU writes the octets decoded before the first
   invalid input: `MZXW6YR=` (nonzero fill bits) prints `foob`, `MZXW61Q=`
@@ -598,9 +598,11 @@ failure with no errno and a failed release. Those bullets say so.
   text: for a NAME of 300 octets GNU prints `File name too long`. A
   resource failure with no errno prints `Unrecognized error` too; that
   path needs a host failure and was not measured. An empty FILE prints
-  `base32: '': Invalid argument`, the host's refusal of an empty path.
+  `base32: '': Invalid argument`, the host's refusal of an empty path, where
+  GNU prints `base32: '': No such file or directory`.
 - **Large files.** A file of 2^53 octets or more prints
-  `base32: read error: File too large`.
+  `base32: read error: File too large`. This follows from `range_length` and
+  was not measured against GNU.
 - **A failed release.** If closing FILE or releasing the read buffer
   fails, the tool prints `base32: read error: REASON` with the host's reason
   and exits 1. Nobody has measured this path against GNU, so the tool
@@ -608,8 +610,9 @@ failure with no errno and a failed release. Those bullets say so.
   reviewed, not pinned: no row of this tool's test makes a release fail,
   and a checked law cannot name the prelude-private
   `ResourceTraceIdentity` the constructor carries. A test can make a close
-  fail: the `cat` tool's test does, with an `LD_PRELOAD` shim. This tool's
-  test does not use one.
+  fail: the `cat` tool's test does, with an `LD_PRELOAD` shim that fails
+  `close`. This tool's test has no such shim; its only `LD_PRELOAD` shim
+  caps the size of positioned reads.
 
 ## Authoring findings
 
