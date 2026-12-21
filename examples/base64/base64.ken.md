@@ -236,8 +236,8 @@ is written until it has.
 
 A file that cannot be opened yields the reason the host gave, and so do a
 read that fails after the open and a failed release of the file or its
-buffer; the [messages](#output-and-messages) tell an open from the other
-two, as GNU does.
+buffer. The [messages](#output-and-messages) tell an open from a read, as
+GNU does, and print a failed release as a read.
 
 ```ken
 -- A read file holds its octets; a failure holds the reason to print.
@@ -558,7 +558,9 @@ fn t (text : String) : Bytes = bytes_encode text
 
 ## Divergences from GNU base64
 
-Each was measured against GNU `base64` 9.7 with `LC_ALL=C`.
+Each was measured against GNU `base64` 9.7 with `LC_ALL=C`, except two paths
+that need a host failure no test can provoke: a resource failure with no
+errno and a failed release. Those bullets say so.
 
 - **Partial output.** GNU writes the octets decoded before the first
   invalid symbol: `TWF=` and `TWF` print `Ma`, and `TW=u` and `TW Fu` print
@@ -588,7 +590,9 @@ Each was measured against GNU `base64` 9.7 with `LC_ALL=C`.
   revoked` are Ken's refusals, such as for an absolute path, `..` or a
   symbolic link out of the working directory. A host error the tool does
   not name prints `Unrecognized error` where GNU prints the C library's
-  text, and so does a resource failure with no errno. An empty FILE prints
+  text: for a NAME of 300 octets GNU prints `File name too long`. A
+  resource failure with no errno prints `Unrecognized error` too; that
+  path needs a host failure and was not measured. An empty FILE prints
   `base64: '': Invalid argument`, the host's refusal of an empty path.
 - **Large files.** A file of 2^53 octets or more prints
   `base64: read error: File too large`.
