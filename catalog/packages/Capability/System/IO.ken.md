@@ -47,6 +47,17 @@ import Capability.System.Buffer
     transfer_count_predecessor,
     transfer_count_remaining)
 
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
 export write_all_exact_prefix_prop,
   write_all_advance_start_prop,
   write_all_advance_start,
@@ -62,7 +73,22 @@ export write_all_exact_prefix_prop,
   ReadRangeEof,
   ReadRangeShort,
   ReadRangeFailed,
-  ReadRangeStepFailed
+  ReadRangeStepFailed,
+  FileFold,
+  FileFolded,
+  FileUnreadable,
+  FileExceeded,
+  foldFile,
+  file_fold_ended,
+  file_fold_bracket,
+  file_fold_eof_folds,
+  file_fold_complete_exceeds,
+  file_fold_short_exceeds,
+  file_fold_failed_unreadable,
+  file_fold_step_failed_unreadable,
+  file_fold_body_error_unreadable,
+  file_fold_release_error_unreadable,
+  file_fold_body_and_release_error_unreadable
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -371,6 +397,271 @@ pub proc writeBytesAt
             Ok span ↦ writeAll a file offset buffer span
           })
   }
+```
+
+## Folding a whole file
+
+`foldFile` opens a named file for reading under a capability and reads it
+from offset 0 to end of file. It acquires the file with `withResource`, a
+4096-octet client buffer with `withBuffer`, and reads through `readRange`.
+Each chunk is frozen with `spanBytes` and handed to `fold` with the state so
+far. `fold` is called once per chunk, in offset order, and the file and the
+buffer are both settled before the result returns.
+
+The result fails closed. `FileFolded acc` arises only from `ReadRangeEof`:
+the host reported end of file, and `acc` is the fold over every octet before
+it. `ReadRangeComplete` and `ReadRangeShort` both give `FileExceeded`; the
+range is 2^53 octets, so either means the file is at least that long, and
+neither is reachable below that size. Every other failure gives
+`FileUnreadable`: an open error, a buffer error, a read or step error, and
+every bracket error, whether the body's, the release's, or both. The eight
+laws after `file_fold_bracket` state each arm and close by computation; the
+five over `file_fold_ended` exhaust `ReadRangeEnd` and `ReadRangeError`, so
+together they state that `FileFolded` comes only from `ReadRangeEof`.
+
+A fold keeps only its state, so a file need not fit in memory to be counted
+or summarized. A `Bytes` fold that appends each chunk with `bytes_concat`
+copies what it holds on every chunk, which is quadratic in the file's length.
+For a file's whole contents as one `Bytes`, `readFile` reads it in one
+scoped open and read to end.
+
+```ken
+pub data FileFold (state : Type) : Type where {
+  FileFolded : state → FileFold state;
+  FileUnreadable : FileFold state;
+  FileExceeded : FileFold state
+}
+
+pub proc foldFile
+      (a : Auth)
+      (state : Type)
+      (cap : Cap a)
+      (path : Bytes)
+      (initial : state)
+      (fold : state → Bytes → state)
+    : HostIO a (FileFold state)
+    visits [FS] =
+  host_bind
+    a
+    (Result FileError (ResourceBracketResult Unit (FileFold state)))
+    (FileFold state)
+    (withResource
+      a
+      Unit
+      (FileFold state)
+      cap
+      path
+      ResourceOpenMode.ResourceRead
+      (file_fold_open a state initial fold))
+    (λopened.
+      host_pure
+        a
+        (FileFold state)
+        (match opened {
+          Err _ ↦ FileUnreadable state;
+          Ok bracket ↦ file_fold_bracket state bracket
+        }))
+
+proc file_fold_open
+      (a : Auth)
+      (state : Type)
+      (initial : state)
+      (fold : state → Bytes → state)
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO a (ResourceBodyResult Unit (FileFold state))
+    visits [FS] =
+  host_bind
+    a
+    (Result ResourceError (ResourceBracketResult Unit (FileFold state)))
+    (ResourceBodyResult Unit (FileFold state))
+    (withBuffer
+      a
+      Unit
+      (FileFold state)
+      file_fold_chunk_capacity
+      (file_fold_body a state initial fold file))
+    (λbuffered.
+      host_pure
+        a
+        (ResourceBodyResult Unit (FileFold state))
+        (ResourceBodyOk
+          Unit
+          (FileFold state)
+          (match buffered {
+            Err _ ↦ FileUnreadable state;
+            Ok bracket ↦ file_fold_bracket state bracket
+          })))
+
+proc file_fold_body
+      (a : Auth)
+      (state : Type)
+      (initial : state)
+      (fold : state → Bytes → state)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+    : HostIO a (ResourceBodyResult Unit (FileFold state))
+    visits [FS] =
+  host_bind
+    a
+    (Result (ReadRangeError ResourceError) (ReadRangeEnd state))
+    (ResourceBodyResult Unit (FileFold state))
+    (readRange
+      a
+      ResourceError
+      state
+      file
+      buffer
+      (0 : Int)
+      file_fold_range_length
+      initial
+      (file_fold_step a state fold buffer))
+    (λended.
+      host_pure
+        a
+        (ResourceBodyResult Unit (FileFold state))
+        (ResourceBodyOk Unit (FileFold state) (file_fold_ended state ended)))
+
+proc file_fold_step
+      (a : Auth)
+      (state : Type)
+      (fold : state → Bytes → state)
+      (buffer : BufferHandle)
+      (offset : Int)
+      (seen : state)
+      (span : BufferSpan)
+    : HostIO a (Result ResourceError state)
+    visits [FS] =
+  host_bind
+    a
+    (Result ResourceError Bytes)
+    (Result ResourceError state)
+    (spanBytes a buffer span)
+    (λfrozen.
+      host_pure
+        a
+        (Result ResourceError state)
+        (match frozen {
+          Err e ↦ Err ResourceError state e;
+          Ok octets ↦ Ok ResourceError state (fold seen octets)
+        }))
+
+pub fn file_fold_ended
+      (state : Type) (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd state))
+    : FileFold state =
+  match ended {
+    Ok (ReadRangeEof _ acc) ↦ FileFolded state acc;
+    Ok (ReadRangeComplete _) ↦ FileExceeded state;
+    Ok (ReadRangeShort _ _) ↦ FileExceeded state;
+    Err (ReadRangeFailed _) ↦ FileUnreadable state;
+    Err (ReadRangeStepFailed _) ↦ FileUnreadable state
+  }
+
+pub fn file_fold_bracket
+      (state : Type) (bracket : ResourceBracketResult Unit (FileFold state))
+    : FileFold state =
+  match bracket {
+    ResourceBracketOk outcome ↦ outcome;
+    ResourceBracketBodyError _ ↦ FileUnreadable state;
+    ResourceBracketReleaseError _ ↦ FileUnreadable state;
+    ResourceBracketBodyAndReleaseError _ _ ↦ FileUnreadable state
+  }
+
+pub theorem file_fold_eof_folds
+      (state : Type) (reached : Int) (acc : state)
+    : Equal
+        (FileFold state)
+        (file_fold_ended
+          state
+          (Ok
+            (ReadRangeError ResourceError)
+            (ReadRangeEnd state)
+            (ReadRangeEof state reached acc)))
+        (FileFolded state acc) =
+  Refl
+
+pub theorem file_fold_complete_exceeds
+      (state : Type) (acc : state)
+    : Equal
+        (FileFold state)
+        (file_fold_ended
+          state
+          (Ok
+            (ReadRangeError ResourceError)
+            (ReadRangeEnd state)
+            (ReadRangeComplete state acc)))
+        (FileExceeded state) =
+  Proved
+
+pub theorem file_fold_short_exceeds
+      (state : Type) (reached : Int) (acc : state)
+    : Equal
+        (FileFold state)
+        (file_fold_ended
+          state
+          (Ok
+            (ReadRangeError ResourceError)
+            (ReadRangeEnd state)
+            (ReadRangeShort state reached acc)))
+        (FileExceeded state) =
+  Proved
+
+pub theorem file_fold_failed_unreadable
+      (state : Type) (error : ResourceError)
+    : Equal
+        (FileFold state)
+        (file_fold_ended
+          state
+          (Err
+            (ReadRangeError ResourceError)
+            (ReadRangeEnd state)
+            (ReadRangeFailed ResourceError error)))
+        (FileUnreadable state) =
+  Proved
+
+pub theorem file_fold_step_failed_unreadable
+      (state : Type) (error : ResourceError)
+    : Equal
+        (FileFold state)
+        (file_fold_ended
+          state
+          (Err
+            (ReadRangeError ResourceError)
+            (ReadRangeEnd state)
+            (ReadRangeStepFailed ResourceError error)))
+        (FileUnreadable state) =
+  Proved
+
+pub theorem file_fold_body_error_unreadable
+      (state : Type) (error : Unit)
+    : Equal
+        (FileFold state)
+        (file_fold_bracket state (ResourceBracketBodyError Unit (FileFold state) error))
+        (FileUnreadable state) =
+  Proved
+
+pub theorem file_fold_release_error_unreadable
+      (state : Type) (error : ResourceError)
+    : Equal
+        (FileFold state)
+        (file_fold_bracket state (ResourceBracketReleaseError Unit (FileFold state) error))
+        (FileUnreadable state) =
+  Proved
+
+pub theorem file_fold_body_and_release_error_unreadable
+      (state : Type) (body : Unit) (error : ResourceError)
+    : Equal
+        (FileFold state)
+        (file_fold_bracket
+          state
+          (ResourceBracketBodyAndReleaseError Unit (FileFold state) body error))
+        (FileUnreadable state) =
+  Proved
+
+-- The client buffer's capacity in octets.
+const file_fold_chunk_capacity : Int = 4096
+
+-- 2^53, below readRange's bound of 2^54 reads. A longer file is FileExceeded.
+const file_fold_range_length : Int = 9007199254740992
 ```
 
 ## Reading a range

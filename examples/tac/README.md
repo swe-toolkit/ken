@@ -21,11 +21,11 @@ are a permutation of its records, each appearing as often as in the file,
 and `reverse::involutive` says that reversing the printed records gives back
 the file's records in their order.
 
-Each file is read with `System.IO.readRange` from offset 0, through a
-4096-octet buffer. Each chunk is appended to the octets read before it, and
-the records are cut once the whole file is read, so a record that spans two
-reads is one record. A file's records are written before the next file is
-read.
+Each file is read with `System.IO.foldFile`, which reads it with `readRange`
+from offset 0 through a 4096-octet buffer. Each chunk is appended to the
+octets read before it, and the records are cut once the whole file is read,
+so a record that spans two reads is one record. A file's records are written
+before the next file is read.
 
 - **0:** Every file was printed.
 - **1:** A file could not be opened or read. Stderr names it as given, and

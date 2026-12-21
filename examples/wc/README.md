@@ -13,9 +13,10 @@ of `Data.Text.Lines.count_bytes` over the whole file: a line is an LF, so an
 unterminated last line is not counted; a word is a run of bytes other than HT,
 LF, VT, FF, CR and SP; every byte counts.
 
-Each file is read with `System.IO.readRange` from offset 0, through a
-4096-octet buffer. Each chunk is folded into the `Counts` carried from the
-chunk before, so a word or line that spans two reads is counted once.
+Each file is read with `System.IO.foldFile`, which reads it with `readRange`
+from offset 0 through a 4096-octet buffer. Each chunk is folded into the
+`Counts` carried from the chunk before, so a word or line that spans two reads
+is counted once.
 `count_chunked` proves that this chunked count equals the count of the whole
 file, wherever the reads split it.
 

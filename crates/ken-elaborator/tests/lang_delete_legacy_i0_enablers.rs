@@ -77,11 +77,13 @@ fn roots_entry_client_imports_the_same_pre_source_home_id() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("catalog/packages");
     std::fs::create_dir_all(root.join("Capability/Process")).unwrap();
-    std::fs::copy(
-        catalog_root().join("Capability/Process/Exit.ken.md"),
-        root.join("Capability/Process/Exit.ken.md"),
-    )
-    .unwrap();
+    std::fs::create_dir_all(root.join("Capability/Console")).unwrap();
+    for module in [
+        "Capability/Process/Exit.ken.md",
+        "Capability/Console/Text.ken.md",
+    ] {
+        std::fs::copy(catalog_root().join(module), root.join(module)).unwrap();
+    }
     std::fs::write(
         root.join("Client.ken"),
         format!("{HOME_IMPORT}pub {CLIENT}"),

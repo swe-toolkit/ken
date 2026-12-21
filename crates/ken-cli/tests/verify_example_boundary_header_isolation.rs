@@ -229,6 +229,13 @@ fn roots_entry_checked_example_cannot_replace_entry_boundary() {
         provider_dir.join("Exit.ken.md"),
     )
     .expect("copy the exact checked Exit provider into the one fixture root");
+    let console_dir = root.path().join("Capability/Console");
+    fs::create_dir_all(&console_dir).expect("create Exit's Console.Text dependency path");
+    fs::copy(
+        catalog_roots()[0].join("Capability/Console/Text.ken.md"),
+        console_dir.join("Text.ken.md"),
+    )
+    .expect("copy Exit's checked Console.Text dependency into the one fixture root");
     for example in [None, Some(FULL_EXAMPLE)] {
         fs::write(&path, literate(OWN_ABI, example)).expect("write catalog-like entry");
         let mut env = ElabEnv::new().expect("prelude");
