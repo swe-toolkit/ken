@@ -9329,10 +9329,11 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
 
     /// READ-RANGE AC-1 (QA respin). Promise class: durable invariant. Every
     /// `Term` variant, with a variable placed in each of its child positions
-    /// in turn, gets the verdict the `subst::shift` round trip gives it. The
-    /// case is checked at the top level and again under one `Lam`, so an arm
-    /// that walks a child at the wrong depth disagrees with the oracle.
-    /// Leaf variants carry no variable and must clear.
+    /// in turn (two elements of each `Elim` vector), gets the verdict the
+    /// `subst::shift` round trip gives it. The case is checked at the top
+    /// level and again under one `Lam`, so an arm that walks a child at the
+    /// wrong depth disagrees with the oracle. Leaf variants carry no variable
+    /// and must clear.
     #[test]
     fn call_local_absence_walk_agrees_with_shift_on_every_term_child() {
         use ken_kernel::subst::shift;
@@ -9429,15 +9430,17 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                     scrut,
                 }
             }),
-            ("Elim", 5, |c| {
-                let [param, motive, method, index, scrut] = take(c);
+            // Two elements in each vector, so a walk that reads only the
+            // first element of `params`, `methods` or `indices` disagrees.
+            ("Elim", 8, |c| {
+                let [p0, p1, motive, m0, m1, i0, i1, scrut] = take(c);
                 Term::Elim {
                     fam: GlobalId(7),
                     level_args: Vec::new(),
-                    params: vec![*param],
+                    params: vec![*p0, *p1],
                     motive,
-                    methods: vec![*method],
-                    indices: vec![*index],
+                    methods: vec![*m0, *m1],
+                    indices: vec![*i0, *i1],
                     scrut,
                 }
             }),
