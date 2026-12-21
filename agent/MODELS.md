@@ -65,18 +65,25 @@ Claude Code seats**, which are not in that catalog at all. For those, read the
 string off a seat that is already running it rather than constructing one:
 
 ```sh
-tmux capture-pane -p -t moot-<role> | tail -4   # display name, e.g. Opus 5.5 (1M context)
+tmux capture-pane -p -t moot-<role> | tail -4   # display name, e.g. Opus 5.6
 # exact id: the harness states it in its own session log
 grep -o 'claude-[a-z0-9-]*\[1m\]' ~/.claude/projects/<encoded-worktree>/*.jsonl | tail -1
 ```
 
 Two things about these strings that a guess gets wrong. **The `[1m]` suffix is
 harness-level and is stripped before the API call**, so a session log showing
-`claude-opus-5-5` is not evidence that the bare name is the config string —
+`claude-opus-5-6` is not evidence that the bare name is the config string —
 check for the suffixed form before concluding. And **a bare family name like
 `opus[1m]` is a FLOATING ALIAS** that follows the newest release in its class,
 so such a seat changes model on restart with no config edit; pin the explicit
 id when that is unwanted, and expect the reverse when it is.
+
+**The suffix does not set the window on current models.** Opus 4.7 and later,
+Sonnet 5 and later and Haiku 5.5 have a 1M window with or without it. What
+shortens a session is auto-compaction, which runs near 400K on these models by
+default; `/context` then shows 400k. Raise it with `/autocompact 1M`. That
+value is saved per model version, so **set it again whenever a seat moves to a
+new model**. Source: https://code.claude.com/docs/en/model-config.md
 
 **A generation can carry its own usage allowance, separate from the rest of the
 provider's catalog.** Measured: every seat on one generation refused with
@@ -96,12 +103,13 @@ is unproven.
 - **Opus-class (Anthropic).** T1. Hard compiler implementation, clean-room
   design and soundness work. Warranted where single work packages run many
   hours and the difficulty is in the reasoning, not the volume. **Current
-  release is Opus 5.5** (`claude-opus-5-5[1m]`, knowledge cutoff June 2026),
-  seated 2026-09-23 on the two Anthropic seats. It inherits the class's
-  measured suitability because it replaces Opus 5 in the same seats at the same
-  tier; nothing specific to 5.5 has been measured yet, so do not cite it as
-  evidence for a tier decision until a lane has run on it.
-- **Sonnet-class (Anthropic).** T2. Build and coordination volume.
+  release is Opus 5.6** (`claude-opus-5-6[1m]`), at the same price per token
+  as 5.5. It inherits the class's measured suitability because it replaced 5.5
+  at the same tier; nothing specific to 5.6 has been measured yet, so do not
+  cite it as evidence for a tier decision until a lane has run on it.
+- **Sonnet-class (Anthropic).** T2. Build and coordination volume. Current
+  release is Sonnet 5.6 (`claude-sonnet-5-6`), which the subagent alias
+  `sonnet` resolves to.
 - **GPT 5.6 family (`openai-codex`, `pi` harness).** Terra carried build rings
   through refactoring and mechanical work. Codex-shaped stranding has cost
   rings turns; budget for it on long mechanical runs.
