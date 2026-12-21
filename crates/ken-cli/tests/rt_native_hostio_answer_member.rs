@@ -137,19 +137,19 @@ fn bracket_body_recursion_after_bind_keeps_parity() {
     row("line-wrap-control", 0, b"action\n", None);
 }
 
-// Refusal sentinel. MEASURED: native build refuses at go's fourth formal,
-// with no artifacts; the interpreter runs both the carried-tree and callback
-// branches. CLAIMED: no direct-style certificate reaches this data-lane call.
-// GAP: a tree-returning callback for this mixed member is not yet supported.
+// Promise class: durable invariant. MEASURED: native and interpreter agree
+// on both branches: the carried tree `saved` (exit 7, no output) and the
+// callback (exit 1, `k`). `saved` is an arity-0 HostIO formal that `go`
+// forces and passes unchanged at its self call, so it is a deferred thunk
+// and `go` performs in direct style. CLAIMED: a carried HostIO argument and
+// a static callback can share one admitted member. GAP: one carried tree,
+// forced at one site, with a pure argument.
 #[test]
 fn c10_match_scrutinee() {
     row_with_inputs(
         "c10_match_scrutinee",
         &[("abc", 7, b""), ("", 1, b"k")],
-        Some(concat!(
-            "decl:native-program::main [host_answer_member_not_performed]: ",
-            "decl:native-program::go requires a host-lowered closure at formal parameter 4"
-        )),
+        None,
     );
 }
 
