@@ -71,9 +71,16 @@ WORKER-ROUTE no longer delivers.
 
 ## Acceptance
 
-- **AC-1.** line_service and supervisor pass brackets.rs:478 and reach
-  `close` (supervisor 9 keys, line_service 22), and run natively with
-  output equal to the interpreter's.
+- **AC-1 (amended, Steward `evt_7xj9j5ejt5a5q` on Architect
+  `evt_1cvh5z46h86vk`).** line_service and supervisor (i) pass
+  brackets.rs:478; (ii) their first refusal is exactly N0004 (line_service:
+  ungrounded result word of a non-staged capturing-worker callee) or N0003
+  (supervisor: two Deferred response rows at one source Vis), as
+  characterised in that ruling; (iii) S1-S5 clean. Reaching `close` and
+  native parity move to the two follow-ons
+  `RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION` and
+  `RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS`. Rustfmt only on lines this
+  WP adds or changes.
 - **AC-2.** Keying the disposition by body again reproduces a refusal on
   line_service (brackets.rs:478 or the N0003 response-K miss). Dropping a
   worker that a value route enters fails by name. bracket_rows and
@@ -85,8 +92,8 @@ WORKER-ROUTE no longer delivers.
 
 - The edit would skip a function that some emitted call targets: stop to
   the Architect.
-- A new first refusal after brackets.rs:478: a hard stop, counted on this
-  WP's own §1a.
+- A first refusal after brackets.rs:478 other than N0004 or N0003 as
+  characterised: a hard stop, counted on this WP's own §1a.
 
 ## Hard-stop inventory
 
