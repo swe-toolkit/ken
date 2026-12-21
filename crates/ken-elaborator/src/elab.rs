@@ -3290,6 +3290,23 @@ fn check_refined_number_literal(
     let inferred = kernel_infer_raw(cx.env, &cx.ctx, &core).map_err(|error| {
         ElabError::KernelRejected { error, span: span.clone() }
     })?;
+    // `35 §4`: only a built-in numeric row gives a literal a meaning at its
+    // expected type; other carriers wait for the literal classes of `35 §4.2`.
+    let wanted = cx.metas.zonk_term(&carrier);
+    if !convert_type(cx.env, &cx.ctx, &wanted, &inferred) {
+        let at = if matches!(peel_app(&wanted).0, Term::Const { .. } | Term::IndFormer { .. }) {
+            format!("expected type '{}'", literal_carrier_name(cx, &wanted))
+        } else {
+            "the expected type".to_string()
+        };
+        return Err(ElabError::TypeMismatch {
+            span: span.clone(),
+            reason: format!(
+                "numeric literal has type '{}' and has no meaning at {at}",
+                literal_carrier_name(cx, &inferred),
+            ),
+        });
+    }
     emit_refinement_introduction(cx, expected, &inferred, core, span, None)
 }
 
