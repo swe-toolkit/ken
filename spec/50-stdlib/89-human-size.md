@@ -69,8 +69,12 @@ coefficient reaches `B` or greater. This does not add Z, Y, R, or Q.
 There is no promised compatibility or exact decimal rendering outside
 this domain.
 
-To compare either kind of result without parsing bytes, use integer
-tenths of the original count's unit:
+The laws compare results in integer tenths of the original count's unit.
+These measures, like `human_unit_power`, are `Nat` values whose size
+grows with the value, as [§90](90-binary-naturals.md) says of
+`nat_of_bin`. They state the laws; a client should not evaluate them at
+large units. To order two results at run time, compare their inputs with
+`bin_leq`: L4 carries that order to the display.
 
 | Representation | `human_tenths s h` | `human_step s h` |
 | --- | --- | --- |

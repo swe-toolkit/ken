@@ -72,23 +72,7 @@ pub data HumanSize = HumanExact Nat | HumanTenths Nat Nat | HumanWhole Nat Nat
 
 export HumanExact, HumanTenths, HumanWhole
 
-const one : Nat = Suc Zero
-
-const two : Nat = Suc one
-
-const three : Nat = Suc two
-
-const four : Nat = Suc three
-
-const five : Nat = Suc four
-
-const six : Nat = Suc five
-
-const ten : Nat = add five five
-
-const ninety_nine : Nat = sub (mul ten ten) one
-
-const sixty_four : Nat = add (mul six ten) four
+pub fn human_size (s : HumanScale) (n : BinNat) : Bytes = human_render s (human_size_of s n)
 
 pub fn human_base (s : HumanScale) : Nat = nat_value (scale_base s)
 
@@ -238,8 +222,6 @@ fn human_suffix (s : HumanScale) (k : Nat) : Bytes =
     HumanIecI ↦ bytes_concat (unit_letter s k) b"i"
   }
 
-pub fn human_size (s : HumanScale) (n : BinNat) : Bytes = human_render s (human_size_of s n)
-
 const si_base : BinPos =
   PosBit False
   (PosBit False
@@ -312,6 +294,24 @@ fn before_base (s : HumanScale) : BinNat =
     HumanIec ↦ BinOf iec_last;
     HumanIecI ↦ BinOf iec_last
   }
+
+const one : Nat = Suc Zero
+
+const two : Nat = Suc one
+
+const three : Nat = Suc two
+
+const four : Nat = Suc three
+
+const five : Nat = Suc four
+
+const six : Nat = Suc five
+
+const ten : Nat = add five five
+
+const ninety_nine : Nat = sub (mul ten ten) one
+
+const sixty_four : Nat = add (mul six ten) four
 ```
 
 ## Using it
