@@ -719,6 +719,31 @@ impl GraftedSpineControlGraphBuilder {
         Ok(())
     }
 
+    /// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (c): the body population
+    /// closes over the Functions lowering defined. A capturing worker that no
+    /// emitted instruction referenced is declared and never defined, so its
+    /// scope leaves the expected set; one that did record a body refuses.
+    pub(in crate::cranelift_backend) fn exclude_undefined_scopes(
+        &mut self,
+        dead: &BTreeSet<GraftedSpineFunctionScope>,
+        report: &str,
+    ) -> Result<(), CraneliftBackendError> {
+        for scope in dead {
+            if self.functions.contains_key(scope) {
+                return Err(graph_error(format!(
+                    "grafted-spine scope {scope:?} recorded a body but its capturing worker was \
+                     never defined; {report}"
+                )));
+            }
+            if !self.expected.remove(scope) {
+                return Err(graph_error(format!(
+                    "dead capturing-worker scope {scope:?} was never declared; {report}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::cranelift_backend) fn finish(
         self,
     ) -> Result<

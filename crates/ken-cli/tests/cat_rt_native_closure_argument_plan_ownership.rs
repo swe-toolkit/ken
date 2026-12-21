@@ -33,7 +33,16 @@
 //! bracket settlement, the present first boundary of its narrowed AC-1
 //! (Steward evt_6a4qwn2ta0epj): line_service and supervisor stop at the
 //! placement refusal (brackets.rs:478), which
-//! RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY owns.
+//! RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY owns. It defines a capturing
+//! closure worker's Function only once an emitted instruction of a finished
+//! Function references it (Architect route ruling, demand-driven definition),
+//! so the copy with no emitted caller is never lowered and both pass the
+//! placement refusal. Each then stops at a wall that already stood behind it
+//! (Architect evt_1cvh5z46h86vk, Steward evt_7xj9j5ejt5a5q): line_service at
+//! the unstaged-worker realization refusal, which
+//! RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION owns, and supervisor
+//! at the duplicate Deferred response row, which
+//! RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS owns.
 //! RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE transfers each bracket fixture's
 //! K through its row's own context (Architect evt_730zj5tw27tme), and the
 //! fixtures then stopped at the checked-IH capture refusal (aggregates.rs:5448).
@@ -52,9 +61,9 @@ use ken_runtime::boundary_resource_profile::{
 };
 use ken_runtime::{
     AggregateOwnershipMeetRefusalObservation, BoundaryEnvironmentOwnerRefusalObservation,
-    ClosureArgumentResponseRowObservation, SelectedPendingCallAdmissionObservation,
-    SelectedPendingCallOutcomeObservation, StaticFormalRunObservation,
-    TemplateOnlyOverrideObservation,
+    CapturingWorkerDefinitionObservation, ClosureArgumentResponseRowObservation,
+    SelectedPendingCallAdmissionObservation, SelectedPendingCallOutcomeObservation,
+    StaticFormalRunObservation, TemplateOnlyOverrideObservation,
 };
 
 const LSCA_REFUSAL: &str = concat!(
@@ -89,15 +98,6 @@ const CLOSURE_ARGUMENT_REFUSAL_PREFIX: &str =
 /// The two families RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING closes.
 /// Neither may refuse on any build in this file once they are closed.
 const CLOSED_FAMILIES: [&str; 2] = [CONTINUATION_LOWERING_FAMILY, PRODUCER_ALTERNATIVE_FAMILY];
-
-/// How a sentinel's build refuses once it moves past the closed families.
-enum Next {
-    /// The closure-argument owner refusal, raised first by this family.
-    Family(&'static str),
-    /// A refusal no closure-argument family raises, with exactly this code and
-    /// emitted text.
-    Exact { code: &'static str, refusal: String },
-}
 
 /// The families slice 1 re-issues, plus proof authorization, which reads
 /// them. Without the re-issue one of these refuses first.
@@ -166,6 +166,9 @@ struct Observed {
     template_only_overrides: Vec<TemplateOnlyOverrideObservation>,
     /// Every selected pending-call admission the planner issued.
     admissions: Vec<SelectedPendingCallAdmissionObservation>,
+    /// Per compilation, every capturing worker lowering could define: live
+    /// (with its first emitting caller and instruction kind) or dead.
+    worker_definitions: Vec<Vec<CapturingWorkerDefinitionObservation>>,
 }
 
 /// Build `example` in process, as `ken native-build` does for an isolated
@@ -244,13 +247,15 @@ fn build_source_observed(
                         (run(), Vec::new())
                     }
                 };
-                let (observed, template_only_overrides) =
-                    ken_runtime::with_template_only_override_observations(|| {
-                        if suppress_reissue {
-                            ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
-                        } else {
-                            windowed()
-                        }
+                let ((observed, template_only_overrides), worker_definitions) =
+                    ken_runtime::with_capturing_worker_definition_observations(|| {
+                        ken_runtime::with_template_only_override_observations(|| {
+                            if suppress_reissue {
+                                ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
+                            } else {
+                                windowed()
+                            }
+                        })
                     });
                 let ((((((built, families), rows), runs), environment_refusals), admissions), meet_refusals) =
                     observed;
@@ -276,6 +281,7 @@ fn build_source_observed(
                     environment_refusals,
                     template_only_overrides,
                     admissions,
+                    worker_definitions,
                 }
             })
             .unwrap()
@@ -324,7 +330,10 @@ fn assert_specialized_template_carriage(label: &str, records: &[TemplateOnlyOver
     }
 }
 
-fn assert_moved(example: &str, next: Next) -> Observed {
+/// Build `example` with and without the continuation re-issue. The re-issued
+/// build passes the bracket placement refusal and every closure-argument
+/// family, and `boundary` names the refusal it stops at instead.
+fn assert_moves_past_placement(example: &str, boundary: fn(&str, &Observed)) -> Observed {
     let reissued = build(example, false);
     assert!(
         reissued.families.iter().all(|family| *family != STATIC_CLOSURE_RESPONSE_FAMILY),
@@ -340,38 +349,34 @@ fn assert_moved(example: &str, next: Next) -> Observed {
         reissued.families,
         reissued.refusal
     );
-    match next {
-        Next::Family(next) => {
-            assert!(
-                reissued.refusal.contains(LSCA_REFUSAL),
-                "{example}: {}",
-                reissued.refusal
-            );
-            let first = *reissued
-                .families
-                .first()
-                .unwrap_or_else(|| panic!("{example}: no family refused: {}", reissued.refusal));
-            assert_eq!(
-                first, next,
-                "{example}: first refusing family {first}; all {:?}",
-                reissued.families
-            );
-        }
-        Next::Exact { code, refusal } => {
-            assert!(
-                !reissued.refusal.contains(WORKER_TEMPLATE_REFUSAL),
-                "{example}: regressed to the C4 refusal: {}", reissued.refusal
-            );
-            assert_eq!(reissued.code, code, "{example}: {}", reissued.refusal);
-            assert_eq!(reissued.refusal, refusal, "{example}");
-            assert_specialized_template_carriage(example, &reissued.template_only_overrides);
-            assert!(
-                reissued.families.is_empty(),
-                "{example}: a closure-argument family refused before {refusal:?}: {:?}",
-                reissued.families
-            );
+    // Evidence for the per-worker table: every capturing worker, live or
+    // dead, and for a live one the first Function whose emitted instruction
+    // referenced it. Printed before the build assertion so a refusal keeps it.
+    for (compilation, table) in reissued.worker_definitions.iter().enumerate() {
+        for worker in table {
+            eprintln!("{example}: compilation {compilation}: capturing worker {worker:?}");
         }
     }
+    assert!(
+        !reissued.built,
+        "{example}: the native build was expected to refuse"
+    );
+    assert_ne!(
+        reissued.refusal, BRACKET_PLACEMENT_REFUSAL,
+        "{example}: the dead copy's bracket settlement still refuses its placement"
+    );
+    assert!(
+        !reissued.refusal.contains(WORKER_TEMPLATE_REFUSAL),
+        "{example}: regressed to the C4 refusal: {}",
+        reissued.refusal
+    );
+    boundary(example, &reissued);
+    assert_specialized_template_carriage(example, &reissued.template_only_overrides);
+    assert!(
+        reissued.families.is_empty(),
+        "{example}: a closure-argument family refused: {:?}",
+        reissued.families
+    );
     assert!(
         reissued.families.iter().all(|family| !REISSUED_FAMILIES.contains(family)),
         "{example}: a re-issued continuation family refused: {:?}",
@@ -427,22 +432,95 @@ fn closure_argument_owner(owner: &str) -> Option<u32> {
         .ok()
 }
 
-/// The bracket settlement's placement refusal (brackets.rs:478), the present
-/// first boundary of line_service and supervisor under CAPACITY's narrowed
-/// AC-1 (Steward evt_6a4qwn2ta0epj). Every region filed at the marked S is
-/// placed at a continuation specialization, and the closure-argument
-/// emission lowering S matches none of them.
-/// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY owns the next move.
+/// The bracket settlement's placement refusal (brackets.rs:478), which
+/// line_service and supervisor stopped at before
+/// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: every region filed at the
+/// marked S is placed at a continuation specialization, and the dead
+/// closure-argument copy lowering S matches none of them.
 const BRACKET_PLACEMENT_REFUSAL: &str = concat!(
     "ObjectEmission/checked_process_object: Cranelift backend failure: native static ",
     "transition planner invariant failed; please report this compiler bug: a marked ",
     "bracket settlement is lowered outside its K call's emission placement"
 );
 
+/// The emitted text of the realization-graph refusal up to its missing
+/// Functions.
+const UNSTAGED_WORKER_REALIZATION_PREFIX: &str = concat!(
+    "ObjectEmission/checked_process_object: Cranelift backend failure: module operation ",
+    "failed: the finished generated-Result realization graph is not closed: missing=["
+);
 
-/// line_service's and supervisor's transition boundary.
-fn bracket_settlement_placement_refusal() -> Next {
-    Next::Exact { code: "N0003", refusal: BRACKET_PLACEMENT_REFUSAL.to_string() }
+/// Transition pin; RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION owns
+/// the next move (Architect evt_1cvh5z46h86vk). Every Function the
+/// realization graph leaves unproven is a generated context, and each one's
+/// returned word is the result of a call: the call to its capturing worker,
+/// which is never a staged body and so has no realization fact. The
+/// Function identities and value numbers are not asserted.
+fn assert_unstaged_worker_realization_refusal(label: &str, observed: &Observed) {
+    assert_eq!(observed.code, "N0004", "{label}: {}", observed.refusal);
+    let rest = observed
+        .refusal
+        .strip_prefix(UNSTAGED_WORKER_REALIZATION_PREFIX)
+        .unwrap_or_else(|| panic!("{label}: {}", observed.refusal));
+    let (missing, details) = rest
+        .split_once("], details=[")
+        .unwrap_or_else(|| panic!("{label}: {}", observed.refusal));
+    let missing = missing.split(", ").collect::<Vec<_>>();
+    assert!(
+        !missing.is_empty() && missing.iter().all(|id| id.starts_with("funcid")),
+        "{label}: {}",
+        observed.refusal
+    );
+    for id in &missing {
+        assert_eq!(
+            details.matches(&format!("{id},")).count(),
+            1,
+            "{label}: {id} has one detail entry: {}",
+            observed.refusal
+        );
+    }
+    assert_eq!(
+        details.matches("funcid").count(),
+        missing.len(),
+        "{label}: {}",
+        observed.refusal
+    );
+    assert_eq!(
+        details.matches("(Context(ContinuationContextId(").count(),
+        missing.len(),
+        "{label}: every unproven Function is a generated context: {}",
+        observed.refusal
+    );
+    assert_eq!(
+        details.matches(", Some((v").count(),
+        missing.len(),
+        "{label}: every unproven context returns a word: {}",
+        observed.refusal
+    );
+    assert_eq!(
+        details.matches(", Result(inst").count(),
+        missing.len(),
+        "{label}: every returned word is a call's result: {}",
+        observed.refusal
+    );
+}
+
+/// The planner refusal for two Deferred response rows at one source Vis.
+const DUPLICATE_DEFERRED_RESPONSE_REFUSAL: &str = concat!(
+    "ObjectEmission/checked_process_object: Cranelift backend failure: native static ",
+    "transition planner invariant failed; please report this compiler bug: one source ",
+    "Vis has more than one Deferred response row"
+);
+
+/// Transition pin; RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS owns the next
+/// move (Architect evt_1cvh5z46h86vk). The planner writes the table this
+/// refusal reads; lowering only reads it.
+fn assert_duplicate_deferred_response_refusal(label: &str, observed: &Observed) {
+    assert_eq!(observed.code, "N0003", "{label}: {}", observed.refusal);
+    assert_eq!(
+        observed.refusal, DUPLICATE_DEFERRED_RESPONSE_REFUSAL,
+        "{label}"
+    );
 }
 
 /// The bracket fixture builds to close. The build moves past pending-call
@@ -533,57 +611,65 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
     }
 }
 
-// Transition sentinel, retired by RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY,
-// the WP that owns the bracket settlement's placement refusal, as on
-// supervisor. MEASURED: the refusal, its code, the absence of the C4 refusal and the plan families recorded while
-// line_service builds, with and without the continuation re-issue, the entry
-// positions each static formal `next` projects to, and the pending-call
-// admissions. CLAIMED: the continuation, response and aggregate families are
-// issued per specialization, static closure response arguments are
-// substituted, closure-argument units are lowered under their own
-// `ClosureArgument(S)` owner, pending-call admission is issued once per copy
-// (RT-NATIVE-CLOSURE-ARGUMENT-PENDING-ADMISSION-OWNERSHIP), and C4 covers each
-// capturing-closure specialization's template-only overrides under its
-// enclosing declaration copy (Architect evt_1ex0p5wjccphz), so no
-// closure-argument family refuses, and the checked recursive template ledger
-// opens with templates 32 and 33 of template-only body 4001 represented once
-// per generated context (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER), and each
-// `serve_loop` marker is consumed by its own call, not a nested argument call
-// (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT), the fixed-width conversions
-// lower natively (RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES), and the
-// value-position refusal no longer fires
-// (RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY). The static formal crosses
-// as its capture run. The admission assertions are a durable invariant,
-// labelled at `assert_admitted_per_specialization`. THE GAP: the refusal
-// fires at the bracket settlement, before close, so the row witnesses neither
-// the close, AC-2b/c/d, nor native parity; and the refusal alone cannot tell
-// a marker consumed by its own call from one that was never pending.
+// Transition sentinel, retired by
+// RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION, the WP that owns
+// the unstaged-worker realization refusal (Steward evt_7xj9j5ejt5a5q); the
+// table assertion is a durable invariant. MEASURED: the refusal, its code and
+// shape, the absence of the placement and C4 refusals, and the plan families
+// recorded while line_service builds, with and without the continuation
+// re-issue; the entry positions each static formal `next` projects to; the
+// pending-call admissions; and the per-worker definition table. CLAIMED: the
+// continuation, response and aggregate families are issued per
+// specialization, static closure response arguments are substituted,
+// closure-argument units are lowered under their own `ClosureArgument(S)`
+// owner, pending-call admission is issued once per copy, and a capturing
+// closure worker's Function is lowered only once an emitted instruction of a
+// finished Function references it (Architect route ruling, demand-driven
+// definition): a copy with no emitted caller is never lowered, so its bracket
+// settlement no longer refuses its placement, while every lowered worker has
+// a first emitting caller. The admission assertions are a durable invariant,
+// labelled at `assert_admitted_per_specialization`. THE GAP: the build stops
+// before close, so the row witnesses neither the close nor native parity, and
+// the table shows which workers were lowered, not that the dead ones are
+// unreachable at run time.
 #[test]
-fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
-    let observed = assert_moved("line_service", bracket_settlement_placement_refusal());
+fn line_service_moves_past_bracket_placement_to_unstaged_worker_realization() {
+    let observed =
+        assert_moves_past_placement("line_service", assert_unstaged_worker_realization_refusal);
     assert_not_applicable_per_specialization("line_service", &observed);
+    assert!(
+        !observed.worker_definitions.is_empty(),
+        "line_service: no worker definition table"
+    );
+    for table in &observed.worker_definitions {
+        assert!(
+            table.iter().any(|worker| worker.live) && table.iter().any(|worker| !worker.live),
+            "line_service: the table has a live and a dead capturing worker: {table:?}"
+        );
+        for worker in table {
+            assert_eq!(
+                worker.live,
+                worker.first_caller.is_some(),
+                "line_service: a worker is lowered exactly when an emitted caller demands it: {worker:?}"
+            );
+        }
+    }
 }
 
-// Transition sentinel, retired by RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY,
-// the WP that owns the bracket settlement's placement refusal. MEASURED: no
-// prior family or C4 refusal; exact N0003 placement refusal. CLAIMED: the producer
-// alternative sets and the covered template-only overrides pass planning, the
-// checked recursive template ledger opens with template 24 of template-only
-// body 3237 represented once per generated context
-// (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER), the `run_actions` template 23
-// marker is consumed by its own call, not the nested `list_append` argument
-// call (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT), and the fixed-width
-// conversions lower natively (RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES),
-// and the value-position refusal no longer fires
-// (RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY). THE GAP: the refusal
-// fires at the bracket settlement, before close, so the row witnesses
-// neither the close, AC-2b/c/d, nor native parity; it does not prove which
-// worker template a lowering consumer would read, and the refusal alone
-// cannot tell a marker consumed by its own call from one that was never
-// pending.
+// Transition sentinel, retired by RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS,
+// the WP that owns the duplicate Deferred response row and the capture of
+// supervisor's per-worker table (Steward evt_7xj9j5ejt5a5q). MEASURED: no
+// prior family, C4 or placement refusal; the exact N0003 duplicate-row
+// refusal. CLAIMED: the producer alternative sets and the covered
+// template-only overrides pass planning, and a capturing closure worker's
+// Function is lowered only once an emitted instruction of a finished Function
+// references it (Architect route ruling, demand-driven definition), so the
+// copy with no emitted caller no longer refuses its bracket placement. THE
+// GAP: the planner refusal fires before the worker drains finish, so the row
+// sees no per-worker table, no close and no native parity.
 #[test]
-fn supervisor_refusal_moves_past_producer_alternative_sets() {
-    assert_moved("supervisor", bracket_settlement_placement_refusal());
+fn supervisor_moves_past_bracket_placement_to_duplicate_deferred_response() {
+    assert_moves_past_placement("supervisor", assert_duplicate_deferred_response_refusal);
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and
@@ -896,6 +982,7 @@ fn build_and_run_source(example: &str, source: &str) -> NativeRun {
                         environment_refusals: Vec::new(),
                         template_only_overrides: Vec::new(),
                         admissions,
+                        worker_definitions: Vec::new(),
                     },
                     native_status: process.status.code(),
                     native_stdout: process.stdout,

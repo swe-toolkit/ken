@@ -57,6 +57,8 @@ fn run_checked_bounded_nat_fixture(
         pending_vis_record_protocol: None,
         response_owner_settlements: BTreeMap::new(),
         response_bracket_exits: BTreeMap::new(),
+        deferred_bracket_owner_closes: Vec::new(),
+        worker_demand: Default::default(),
         bracket_view: BracketSettlementControlView::default(),
         bracket_clause_body: None,
         bracket_ledger: BracketSettlementLedger::default(),
