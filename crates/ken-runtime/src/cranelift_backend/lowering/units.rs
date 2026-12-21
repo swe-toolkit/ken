@@ -916,6 +916,7 @@ impl Lowering<'_> {
         })?;
         let calls = std::mem::take(&mut self.function_local.grafted_spine_calls);
         let terminals = std::mem::take(&mut self.function_local.grafted_spine_terminals);
+        let abort_returns = std::mem::take(&mut self.function_local.grafted_spine_abort_returns);
         self.grafted_spine_builder
             .as_mut()
             .ok_or_else(|| {
@@ -924,9 +925,14 @@ impl Lowering<'_> {
                     "a generated unit finished after its grafted-spine builder closed".to_string(),
                 )
             })?
-            .observe_emitted_function(scope, function, calls, terminals, |function| {
-                bundle.grafted_spine_scope(function)
-            })
+            .observe_emitted_function_with_abort_records(
+                scope,
+                function,
+                calls,
+                terminals,
+                abort_returns,
+                |function| bundle.grafted_spine_scope(function),
+            )
     }
 
     pub(super) fn finish_grafted_spine_control_graph(

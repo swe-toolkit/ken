@@ -349,6 +349,9 @@ pub enum GraftedSpineValidationMutation {
     /// word): no validation query and no topology rendering. Applies no
     /// mutation.
     TerminalsOnly,
+    /// Queries every planner row instead of only the sorted first, and
+    /// records topology and terminals as `Exact` does. Applies no mutation.
+    AllRows,
     SubstituteExpectedSource {
         /// The response owner of a specialized row; `None` names a deferred row.
         owner: Option<u32>,
@@ -441,7 +444,8 @@ fn prepare_validation_inputs(
         for row in &mut inputs {
             match mutation {
                 GraftedSpineValidationMutation::Exact
-                | GraftedSpineValidationMutation::TerminalsOnly => {}
+                | GraftedSpineValidationMutation::TerminalsOnly
+                | GraftedSpineValidationMutation::AllRows => {}
                 GraftedSpineValidationMutation::SubstituteExpectedSource {
                     owner: selected_owner,
                     member: selected_member,
@@ -498,12 +502,39 @@ impl GraftedSpineControlGraphBuilder {
         })
     }
 
-    pub(in crate::cranelift_backend) fn observe_emitted_function(
+    /// Translate a finished Function that recorded no abort terminal.
+    #[cfg(test)]
+    fn observe_emitted_function(
         &mut self,
         scope: GraftedSpineFunctionScope,
         func: &Function,
         pending_calls: Vec<PendingGraftedSpineCall>,
         pending_terminals: Vec<PendingGraftedSpineTerminal>,
+        resolve_target: impl Fn(FuncId) -> Option<GraftedSpineFunctionScope>,
+    ) -> Result<(), CraneliftBackendError> {
+        self.observe_emitted_function_with_abort_records(
+            scope,
+            func,
+            pending_calls,
+            pending_terminals,
+            Vec::new(),
+            resolve_target,
+        )
+    }
+
+    /// Translate one finished Function. `abort_records` lists the last
+    /// instruction of each block whose emitting call recorded
+    /// `FrameTerminalKind::Abort`; a return among them is an abort exit
+    /// whatever its status word holds (calls.rs returns status zero with
+    /// TrapWord set). The class comes from the emitting call, never from the
+    /// status word alone.
+    pub(in crate::cranelift_backend) fn observe_emitted_function_with_abort_records(
+        &mut self,
+        scope: GraftedSpineFunctionScope,
+        func: &Function,
+        pending_calls: Vec<PendingGraftedSpineCall>,
+        pending_terminals: Vec<PendingGraftedSpineTerminal>,
+        abort_records: Vec<Inst>,
         resolve_target: impl Fn(FuncId) -> Option<GraftedSpineFunctionScope>,
     ) -> Result<(), CraneliftBackendError> {
         if !self.expected.contains(&scope) {
@@ -556,6 +587,15 @@ impl GraftedSpineControlGraphBuilder {
                 .entry(pending.inst)
                 .or_insert_with(Vec::new)
                 .push(pending);
+        }
+        let mut abort_returns = BTreeSet::new();
+        for inst in abort_records {
+            if !layout_insts.contains(&inst) {
+                return Err(graph_error(
+                    "a recorded abort terminal does not belong to its recorded Function",
+                ));
+            }
+            abort_returns.insert(inst);
         }
         if calls_by_inst
             .keys()
@@ -665,7 +705,8 @@ impl GraftedSpineControlGraphBuilder {
                     }
                     terminal
                 } else if func.dfg.insts[inst].opcode() == Opcode::Return
-                    && return_status_is_abort(func, &cfg, block, inst)?
+                    && (abort_returns.contains(&inst)
+                        || return_status_is_abort(func, &cfg, block, inst)?)
                 {
                     allocate(GraftedSpineNodeKind::AbortExit, &mut nodes)?
                 } else {
@@ -749,19 +790,44 @@ pub(in crate::cranelift_backend) struct GraftedSpineControlGraph {
     functions: BTreeMap<GraftedSpineFunctionScope, GraftedSpineFunctionGraph>,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-struct ReachState {
-    terminals: BTreeSet<GraftedSpineNode>,
-    can_exit: bool,
+/// One fact of the seed-relative domain for the queried member M
+/// (Architect `evt_42pp63ymp7m5x`). The domain is seed-relative: every fact
+/// starts at a seed, so `Zero` on a node means control reaches it within the
+/// seed's activation with Unsettled(M) already killed.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum SettlementFact {
+    Zero,
+    Unsettled,
 }
 
-impl ReachState {
-    fn union_from(&mut self, other: &Self) -> bool {
-        let old_len = self.terminals.len();
-        self.terminals.extend(other.terminals.iter().copied());
-        let old_exit = self.can_exit;
-        self.can_exit |= other.can_exit;
-        self.terminals.len() != old_len || self.can_exit != old_exit
+/// The frame a seed-relative fact lives in. Facts never enter a nested
+/// call; they cross it on the call-to-return-site edge. So a seed's facts
+/// live only in the activation the seed enters and, for a Dispatch seed, in
+/// the seed's own caller after that activation returns.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum SeedFrame {
+    Callee,
+    Caller,
+}
+
+impl GraftedSpineFunctionGraph {
+    fn call_at(&self, local: GraftedSpineLocalNodeId) -> Option<&GraftedSpineCall> {
+        self.calls.iter().find(|call| call.call == local)
+    }
+
+    fn flow_successors(
+        &self,
+        local: GraftedSpineLocalNodeId,
+    ) -> impl Iterator<Item = GraftedSpineLocalNodeId> + '_ {
+        self.flow
+            .range(
+                IntraFunctionEdge {
+                    from: local,
+                    to: GraftedSpineLocalNodeId(0),
+                }..,
+            )
+            .take_while(move |edge| edge.from == local)
+            .map(|edge| edge.to)
     }
 }
 
@@ -777,8 +843,9 @@ impl GraftedSpineControlGraph {
         {
             return;
         }
-        let terminals_only = GRAFTED_SPINE_VALIDATION_MUTATION.with(std::cell::Cell::get)
-            == Some(GraftedSpineValidationMutation::TerminalsOnly);
+        let mutation = GRAFTED_SPINE_VALIDATION_MUTATION.with(std::cell::Cell::get);
+        let terminals_only = mutation == Some(GraftedSpineValidationMutation::TerminalsOnly);
+        let all_rows = mutation == Some(GraftedSpineValidationMutation::AllRows);
         // The sorted first planner row is stable across the two compilations.
         // Its expected source was already captured (and, for the second run,
         // mutated) before any emitted Function entered the graph builder.
@@ -787,8 +854,7 @@ impl GraftedSpineControlGraph {
         } else {
             validation_inputs
                 .into_iter()
-                .next()
-                .into_iter()
+                .take(if all_rows { usize::MAX } else { 1 })
                 .map(
                     |row| GraftedSpineValidationObservation {
                         owner: row.owner_ordinal(),
@@ -927,109 +993,125 @@ impl GraftedSpineControlGraph {
         edges
     }
 
-    fn reachability(
-        &self,
-    ) -> Result<
-        (
-            BTreeMap<GraftedSpineNode, ReachState>,
-            Vec<GraftedSpineRealizableSummary>,
-        ),
-        CraneliftBackendError,
-    > {
-        let mut state = BTreeMap::new();
-        let mut terminal_nodes = BTreeSet::new();
-        for function in self.functions.values() {
-            for local in function.nodes.keys().copied() {
-                state.insert(function.node(local), ReachState::default());
-            }
-            state
-                .get_mut(&function.node(function.exit))
-                .expect("the exit was inserted above")
-                .can_exit = true;
-            for terminal in &function.terminals {
-                terminal_nodes.insert(terminal.node);
-                state
-                    .get_mut(&terminal.node)
-                    .expect("the terminal was inserted above")
-                    .terminals
-                    .insert(terminal.node);
-            }
-        }
-
-        let node_count = state.len();
-        let terminal_count = terminal_nodes.len();
-        let mut changed = true;
-        let mut iterations = 0usize;
-        while changed {
-            changed = false;
-            iterations = iterations
-                .checked_add(1)
-                .ok_or_else(|| graph_capacity_error("grafted-spine summary iteration count overflowed"))?;
-            let bound = node_count
-                .checked_mul(terminal_count.saturating_add(1))
-                .and_then(|n| n.checked_add(1))
-                .ok_or_else(|| graph_capacity_error("grafted-spine summary bound overflowed"))?;
-            if iterations > bound {
-                return Err(graph_error(
-                    "grafted-spine well-nested summaries did not converge",
-                ));
-            }
+    /// The functions whose Normal exit is reachable from their entry on a
+    /// well-nested path: the Zero summary. A call crosses to its return site
+    /// only when its callee is in the set. A host terminal is not a sink:
+    /// control continues past it. An abort exit has no edge to the Normal
+    /// exit. The set only grows, once per function, so the loop ends.
+    fn normal_exit_scopes(&self) -> BTreeSet<GraftedSpineFunctionScope> {
+        let mut exits = BTreeSet::new();
+        loop {
+            let mut grew = false;
             for function in self.functions.values() {
-                let calls = function
-                    .calls
-                    .iter()
-                    .map(|call| (call.call, call))
-                    .collect::<BTreeMap<_, _>>();
-                let successors = function.flow.iter().fold(
-                    BTreeMap::<GraftedSpineLocalNodeId, Vec<GraftedSpineLocalNodeId>>::new(),
-                    |mut map, edge| {
-                        map.entry(edge.from).or_default().push(edge.to);
-                        map
-                    },
-                );
-                for local in function.nodes.keys().copied().collect::<Vec<_>>() {
-                    let node = function.node(local);
-                    if terminal_nodes.contains(&node) || local == function.exit {
+                if exits.contains(&function.scope) {
+                    continue;
+                }
+                let mut seen = BTreeSet::new();
+                let mut work = vec![function.entry];
+                while let Some(local) = work.pop() {
+                    if !seen.insert(local) {
                         continue;
                     }
-                    let mut next = ReachState::default();
-                    if let Some(call) = calls.get(&local) {
-                        let callee = &self.functions[&call.target];
-                        let callee_state = state[&callee.node(callee.entry)].clone();
-                        next.terminals
-                            .extend(callee_state.terminals.iter().copied());
-                        if callee_state.can_exit {
-                            next.union_from(&state[&function.node(call.return_site)]);
+                    if let Some(call) = function.call_at(local) {
+                        if exits.contains(&call.target) {
+                            work.push(call.return_site);
                         }
-                    } else {
-                        for successor in successors.get(&local).into_iter().flatten() {
-                            next.union_from(&state[&function.node(*successor)]);
-                        }
+                        continue;
                     }
-                    let current = state.get_mut(&node).expect("the node was inserted above");
-                    if current.union_from(&next) {
-                        changed = true;
-                    }
+                    work.extend(function.flow_successors(local));
+                }
+                if seen.contains(&function.exit) {
+                    exits.insert(function.scope);
+                    grew = true;
                 }
             }
+            if !grew {
+                return exits;
+            }
         }
+    }
 
-        let summaries = self
-            .functions
-            .values()
-            .flat_map(|function| {
-                function.calls.iter().filter_map(|call| {
-                    let callee = &self.functions[&call.target];
-                    state[&callee.node(callee.entry)].can_exit.then_some(
-                        GraftedSpineRealizableSummary {
-                            call: function.node(call.call),
-                            return_site: function.node(call.return_site),
-                        },
-                    )
-                })
-            })
-            .collect();
-        Ok((state, summaries))
+    /// Run one seed under the seed-relative law and return the terminals
+    /// that kill Unsettled(M) on some realizable path from it.
+    ///
+    /// Unsettled(M) starts at the seed callee's entry: a Dispatch seed passes
+    /// it in, a ValueReturning seed has it born there. `claims` names M's
+    /// terminals; each kills Unsettled(M), and reaching one with only Zero is
+    /// the double-settlement error. Every other terminal is identity and
+    /// control continues past it. An abort exit kills every fact without
+    /// error. A nested call, seed or not, carries the caller's facts only on
+    /// its call-to-return-site edge, and only when its callee can return
+    /// normally; its own activation, if it is a seed, is judged as that seed.
+    /// The callee's Normal exit discharges a ValueReturning seed and returns
+    /// a Dispatch seed's facts to the exact return site of the seed call. The
+    /// caller's Normal exit with Unsettled(M) live is the unsettled error.
+    fn settle_seed(
+        &self,
+        seed: &GraftedSpineCall,
+        member: StaticOriginId,
+        claims: &BTreeSet<GraftedSpineNode>,
+        normal_exits: &BTreeSet<GraftedSpineFunctionScope>,
+    ) -> Result<BTreeSet<GraftedSpineNode>, CraneliftBackendError> {
+        let caller = &self.functions[&seed.caller];
+        let callee = &self.functions[&seed.target];
+        let seed_node = caller.node(seed.call);
+        let mut kills = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut work = vec![(SeedFrame::Callee, callee.entry, SettlementFact::Unsettled)];
+        while let Some((frame, local, fact)) = work.pop() {
+            if !seen.insert((frame, local, fact)) {
+                continue;
+            }
+            let function = match frame {
+                SeedFrame::Callee => callee,
+                SeedFrame::Caller => caller,
+            };
+            let node = function.node(local);
+            let mut fact = fact;
+            if claims.contains(&node) {
+                if fact == SettlementFact::Zero {
+                    return Err(graph_error(format!(
+                        "member {member:?} is settled twice: terminal {node:?} is reached after \
+                         Unsettled(M) from seed {seed_node:?} was already killed"
+                    )));
+                }
+                kills.insert(node);
+                fact = SettlementFact::Zero;
+            }
+            if function.nodes.get(&local) == Some(&GraftedSpineNodeKind::AbortExit) {
+                continue;
+            }
+            if local == function.exit {
+                match (frame, seed.kind) {
+                    (SeedFrame::Callee, GraftedSpineEntryKind::ValueReturning) => {}
+                    (SeedFrame::Callee, GraftedSpineEntryKind::Dispatch) => {
+                        work.push((SeedFrame::Caller, seed.return_site, fact));
+                    }
+                    (SeedFrame::Caller, _) if fact == SettlementFact::Unsettled => {
+                        return Err(graph_error(format!(
+                            "member {member:?} can leave a finite well-nested source path \
+                             unconsumed: Unsettled(M) from seed {seed_node:?} reaches the Normal \
+                             exit of its caller {:?}",
+                            caller.scope
+                        )));
+                    }
+                    (SeedFrame::Caller, _) => {}
+                }
+                continue;
+            }
+            if let Some(nested) = function.call_at(local) {
+                if normal_exits.contains(&nested.target) {
+                    work.push((frame, nested.return_site, fact));
+                }
+                continue;
+            }
+            work.extend(
+                function
+                    .flow_successors(local)
+                    .map(|successor| (frame, successor, fact)),
+            );
+        }
+        Ok(kills)
     }
 
     /// Independently join a D0 member/source request to what lowering emitted.
@@ -1042,12 +1124,16 @@ impl GraftedSpineControlGraph {
     /// A specialized row selects the terminals of its member observed in its
     /// own response-owner Function and requires exactly one; a deferred row
     /// selects its member's terminals in every non-response Function and
-    /// requires at least one. With `T` all terminals of the member in any
-    /// scope, every seed at the expected source must be unable to exit and
-    /// must reach exactly one terminal, a member of `T`; and every selected
-    /// terminal must be that singleton for at least one seed. Per-seed
-    /// strictness is kept while seeds at one shared source may split between
-    /// two owners' terminals.
+    /// requires at least one. The selection is also M's whole terminal set
+    /// for this row: a specialized row's member is keyed by its owner (the
+    /// stop-A ruling), so the same member's terminal in another owner is
+    /// another member's terminal here, and a deferred row's member is its
+    /// member outside the response owners.
+    ///
+    /// Every seed at the expected source runs under the seed-relative law
+    /// (`settle_seed`, Architect `evt_42pp63ymp7m5x`). The row is Ok iff no
+    /// seed reaches an error, and the terminals that kill Unsettled(M) on
+    /// some realizable path from some seed are exactly the selection.
     pub(in crate::cranelift_backend) fn query(
         &self,
         row: GraftedSpineValidationRow,
@@ -1070,18 +1156,19 @@ impl GraftedSpineControlGraph {
                 )));
             }
         }
-        let seeds = self
+        let seed_calls = self
             .functions
             .values()
-            .flat_map(|function| {
-                function.calls.iter().filter_map(|call| {
-                    (call.source == Some(expected_source)).then_some(GraftedSpineSeedEdge {
-                        source: expected_source,
-                        kind: call.kind,
-                        call: function.node(call.call),
-                        target: call.target,
-                    })
-                })
+            .flat_map(|function| function.calls.iter())
+            .filter(|call| call.source == Some(expected_source))
+            .collect::<Vec<_>>();
+        let seeds = seed_calls
+            .iter()
+            .map(|call| GraftedSpineSeedEdge {
+                source: expected_source,
+                kind: call.kind,
+                call: self.functions[&call.caller].node(call.call),
+                target: call.target,
             })
             .collect::<Vec<_>>();
         if seeds.is_empty() {
@@ -1131,54 +1218,35 @@ impl GraftedSpineControlGraph {
         for terminal in &selected {
             self.validate_terminal_control_words(terminal.node)?;
         }
-        let member_nodes = member_terminals
+        let claims = selected
             .iter()
             .map(|terminal| terminal.node)
             .collect::<BTreeSet<_>>();
-        let (state, summaries) = self.reachability()?;
-        let mut reached_singletons = BTreeSet::new();
-        for seed in &seeds {
-            let reached = match seed.kind {
-                GraftedSpineEntryKind::Dispatch => {
-                    let reached = &state[&seed.call];
-                    if reached.can_exit {
-                        return Err(graph_error(format!(
-                            "member {member:?} can leave a finite well-nested source path unconsumed"
-                        )));
-                    }
-                    reached
-                }
-                // The caller consumes the callee's success return as the
-                // delivered value: judge the callee entry, and do not
-                // attribute the caller's continuation after the return site
-                // to this seed.
-                GraftedSpineEntryKind::ValueReturning => {
-                    let callee = &self.functions[&seed.target];
-                    &state[&callee.node(callee.entry)]
-                }
-            };
-            let mut only = reached.terminals.iter();
-            match (only.next(), only.next()) {
-                (Some(node), None) if member_nodes.contains(node) => {
-                    reached_singletons.insert(*node);
-                }
-                _ => {
-                    return Err(graph_error(format!(
-                        "member {member:?} reaches terminals {:?} rather than exactly one of its \
-                         observed terminals {:?}",
-                        reached.terminals, member_nodes
-                    )));
-                }
-            }
+        let normal_exits = self.normal_exit_scopes();
+        let mut kills = BTreeSet::new();
+        for seed in &seed_calls {
+            kills.extend(self.settle_seed(seed, member, &claims, &normal_exits)?);
         }
-        for terminal in &selected {
-            if !reached_singletons.contains(&terminal.node) {
-                return Err(graph_error(format!(
-                    "member {member:?} terminal {:?} is the singleton reach of no seed at {expected_source:?}",
-                    terminal.node
-                )));
-            }
+        if kills != claims {
+            return Err(graph_error(format!(
+                "member {member:?} reaches terminals {kills:?} rather than exactly its selected \
+                 terminals {claims:?}"
+            )));
         }
+        let summaries = self
+            .functions
+            .values()
+            .flat_map(|function| {
+                function.calls.iter().filter_map(|call| {
+                    normal_exits.contains(&call.target).then_some(
+                        GraftedSpineRealizableSummary {
+                            call: function.node(call.call),
+                            return_site: function.node(call.return_site),
+                        },
+                    )
+                })
+            })
+            .collect();
         let terminal = selected[0];
         Ok(GraftedSpineQuery {
             seeds,
@@ -1740,6 +1808,411 @@ mod tests {
                 .collect::<Vec<_>>(),
             before_terminals
         );
+    }
+
+    /// A response-owner activation that nests itself through a context:
+    /// `response(1)` either settles at its terminal and returns, or calls
+    /// the context, whose ValueReturning call at the same source enters
+    /// `response(1)` again. `settle_after_inner` routes the outer return
+    /// from the context to the terminal; otherwise it goes to the exit.
+    fn self_nesting_graph(settle_after_inner: bool) -> GraftedSpineControlGraph {
+        let caller = scope(0);
+        let owner = response(1);
+        let context = scope(2);
+        let call_return = |call| GraftedSpineNodeKind::CallReturn {
+            call: GraftedSpineLocalNodeId(call),
+        };
+        let call = |caller, kind, local: u32, target| GraftedSpineCall {
+            caller,
+            source: Some(origin(328)),
+            kind,
+            call: GraftedSpineLocalNodeId(local),
+            return_site: GraftedSpineLocalNodeId(local + 1),
+            target,
+        };
+        let mut caller_fn = function(
+            caller,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::CallerLocalCall),
+                (2, call_return(1)),
+                (3, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (2, 3)],
+            0,
+            3,
+        );
+        caller_fn.calls.push(call(caller, GraftedSpineEntryKind::Dispatch, 1, owner));
+        let after_inner = if settle_after_inner { 2 } else { 5 };
+        let mut owner_fn = function(
+            owner,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::Body),
+                (2, GraftedSpineNodeKind::TerminalDispatch),
+                (3, GraftedSpineNodeKind::CallerLocalCall),
+                (4, call_return(3)),
+                (5, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (1, 2), (2, 5), (1, 3), (4, after_inner)],
+            0,
+            5,
+        );
+        owner_fn.calls.push(GraftedSpineCall {
+            source: None,
+            ..call(owner, GraftedSpineEntryKind::Dispatch, 3, context)
+        });
+        owner_fn.terminals.push(GraftedSpineTerminal {
+            member: origin(1634),
+            body: origin(1076),
+            scope: owner,
+            node: node(owner, 2),
+            control_word: None,
+        });
+        let mut context_fn = function(
+            context,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::CallerLocalCall),
+                (2, call_return(1)),
+                (3, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (2, 3)],
+            0,
+            3,
+        );
+        context_fn
+            .calls
+            .push(call(context, GraftedSpineEntryKind::ValueReturning, 1, owner));
+        GraftedSpineControlGraph {
+            functions: BTreeMap::from([
+                (caller, caller_fn),
+                (owner, owner_fn),
+                (context, context_fn),
+            ]),
+        }
+    }
+
+    // RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY AC-2 N4. Promise
+    // class: durable invariant -- Unsettled(M) is per activation: a nested
+    // activation's settlement neither settles nor double-settles the outer.
+    // MEASURED: one synthetic self-nesting graph, response(1) -> context ->
+    // response(1), with both seeds at one source (outer Dispatch, inner
+    // ValueReturning), in two variants that differ only in where the outer
+    // goes after the context returns. CLAIMED: the outer is Ok when it
+    // settles after the inner returns, and refuses unsettled when it only
+    // exits normally after the inner settled; a law that charged the inner
+    // terminal to the outer passes the second, and a law that let caller
+    // facts enter the context double-settles the first. THE GAP: synthetic
+    // graph; PX8-F's owner-1 nesting is measured by the PX8-F every-owner row.
+    #[test]
+    fn a_nested_activation_settles_only_itself() {
+        let row = specialized(1, 1634, 328);
+        let query = self_nesting_graph(true).query(row).unwrap();
+        assert_eq!(query.terminal, node(response(1), 2));
+        assert_eq!(query.seeds.len(), 2);
+        let error = self_nesting_graph(false).query(row).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("can leave a finite well-nested source path unconsumed"),
+            "{error}"
+        );
+        assert!(error.to_string().contains(&format!("{:?}", scope(0))), "{error}");
+    }
+
+    // RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY, the member rule.
+    // Promise class: durable invariant -- another member's terminal is
+    // identity on M's facts and control continues past it.
+    // MEASURED: the two-path synthetic graph with one branch's body node
+    // turned into a terminal of another member, ahead of the member's own
+    // terminal. CLAIMED: the row is Ok and settles at its own terminal; a
+    // law where every terminal kills M (or absorbs) refuses, by double
+    // settlement or a two-terminal reach. THE GAP: synthetic graph; on PX8-F
+    // no other member's terminal lies in a seed's own frames (the
+    // every-owner row's GAP).
+    #[test]
+    fn another_members_terminal_is_identity_and_control_continues() {
+        let mut graph = two_path_graph();
+        let callee = graph.functions.get_mut(&scope(1)).unwrap();
+        callee
+            .nodes
+            .insert(GraftedSpineLocalNodeId(2), GraftedSpineNodeKind::TerminalDispatch);
+        callee.terminals.push(GraftedSpineTerminal {
+            member: origin(2001),
+            body: origin(1076),
+            scope: scope(1),
+            node: node(scope(1), 2),
+            control_word: None,
+        });
+        let query = graph.query(deferred(1092, 328)).unwrap();
+        assert_eq!(query.terminal, node(scope(1), 4));
+    }
+
+    // RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY AC-2 N6 (Steward
+    // amendment evt_2rvs861en1z34). Promise class: durable invariant -- a
+    // non-seed call carries the caller's facts only on its call-to-return-
+    // site edge, so an M terminal inside a non-seed callee settles no fact
+    // of the calling seed.
+    // MEASURED: a synthetic deferred row with two seeds at one source. The
+    // first enters `scope(1)`, which settles at its own M terminal and then
+    // makes a non-seed call to `scope(2)`. The second enters `scope(2)`
+    // directly, and `scope(2)` holds the row's other M terminal. CLAIMED:
+    // the row is Ok, each terminal killed by its own seed; a law that let
+    // the first seed's facts flow into the non-seed callee reaches
+    // `scope(2)`'s terminal with only Zero and refuses by double settlement.
+    // THE GAP: synthetic graph; on PX8-F the only non-seed callee reached
+    // from a seed holds no terminal of that seed's member, so this edge rule
+    // is inert there.
+    #[test]
+    fn a_non_seed_callee_does_not_receive_the_callers_facts() {
+        let caller = scope(0);
+        let first = scope(1);
+        let second = scope(2);
+        let call_return = |call| GraftedSpineNodeKind::CallReturn {
+            call: GraftedSpineLocalNodeId(call),
+        };
+        let call = |caller, source, local: u32, target| GraftedSpineCall {
+            caller,
+            source,
+            kind: GraftedSpineEntryKind::Dispatch,
+            call: GraftedSpineLocalNodeId(local),
+            return_site: GraftedSpineLocalNodeId(local + 1),
+            target,
+        };
+        let terminal = |scope, local| GraftedSpineTerminal {
+            member: origin(1092),
+            body: origin(1076),
+            scope,
+            node: node(scope, local),
+            control_word: None,
+        };
+        let mut caller_fn = function(
+            caller,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::CallerLocalCall),
+                (2, call_return(1)),
+                (3, GraftedSpineNodeKind::CallerLocalCall),
+                (4, call_return(3)),
+                (5, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (2, 3), (4, 5)],
+            0,
+            5,
+        );
+        caller_fn.calls.push(call(caller, Some(origin(328)), 1, first));
+        caller_fn.calls.push(call(caller, Some(origin(328)), 3, second));
+        let mut first_fn = function(
+            first,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::TerminalDispatch),
+                (2, GraftedSpineNodeKind::CallerLocalCall),
+                (3, call_return(2)),
+                (4, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (1, 2), (3, 4)],
+            0,
+            4,
+        );
+        first_fn.calls.push(call(first, None, 2, second));
+        first_fn.terminals.push(terminal(first, 1));
+        let mut second_fn = function(
+            second,
+            &[
+                (0, GraftedSpineNodeKind::FunctionEntry),
+                (1, GraftedSpineNodeKind::TerminalDispatch),
+                (2, GraftedSpineNodeKind::FunctionExit),
+            ],
+            &[(0, 1), (1, 2)],
+            0,
+            2,
+        );
+        second_fn.terminals.push(terminal(second, 1));
+        let graph = GraftedSpineControlGraph {
+            functions: BTreeMap::from([
+                (caller, caller_fn),
+                (first, first_fn),
+                (second, second_fn),
+            ]),
+        };
+        let query = graph.query(deferred(1092, 328)).unwrap();
+        assert_eq!(query.seeds.len(), 2);
+    }
+
+    // RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY AC-2 N5. Promise
+    // class: durable invariant -- reaching an M terminal after Unsettled(M)
+    // was killed on the same path is the double-settlement error.
+    // MEASURED: a synthetic Dispatch seed whose callee loops from its one
+    // member terminal back to it. CLAIMED: the second arrival refuses; the
+    // old absorbing summary stopped at the first arrival and accepted it.
+    // THE GAP: synthetic graph; no PX8-F row settles twice.
+    #[test]
+    fn a_second_settlement_on_one_path_refuses() {
+        let mut graph = two_path_graph();
+        let callee = graph.functions.get_mut(&scope(1)).unwrap();
+        callee.flow.insert(IntraFunctionEdge {
+            from: GraftedSpineLocalNodeId(4),
+            to: GraftedSpineLocalNodeId(1),
+        });
+        let error = graph.query(deferred(1092, 328)).unwrap_err();
+        assert!(error.to_string().contains("is settled twice"), "{error}");
+    }
+
+    // RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY AC-2 N3. Promise
+    // class: durable invariant -- a return whose emitting call recorded
+    // FrameTerminalKind::Abort is an abort exit even when its status word is
+    // zero, so it kills every fact without error.
+    // MEASURED: real Cranelift Functions translated by the builder: a
+    // Dispatch seed whose callee either settles at its member terminal or
+    // skips it, and both paths end at the callee's only return, a status-0
+    // return; the graph is built once with that return's abort record and
+    // once without it. CLAIMED: with the record the row is Ok; without it
+    // the skipping path leaves the callee normally and refuses unsettled at
+    // the caller exit. THE GAP: synthetic Functions; which emitters record
+    // Abort is the lowering's own population (calls.rs TrapWord return).
+    mod abort_record {
+        use super::*;
+        use cranelift_codegen::ir::{
+            types::I64, AbiParam, ExtFuncData, InstBuilder, Signature, UserExternalName,
+            UserFuncName,
+        };
+        use cranelift_codegen::isa::CallConv;
+        use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+
+        fn signature() -> Signature {
+            let mut signature = Signature::new(CallConv::SystemV);
+            signature.returns.push(AbiParam::new(I64));
+            signature
+        }
+
+        fn import(func: &mut Function, index: u32) -> cranelift_codegen::ir::FuncRef {
+            let name = func.declare_imported_user_function(UserExternalName::new(0, index));
+            let sig = func.import_signature(signature());
+            func.import_function(ExtFuncData {
+                name: ExternalName::user(name),
+                signature: sig,
+                colocated: true,
+            })
+        }
+
+        /// The seed caller: `s = call callee(); brif (s != 0), F, K`; F
+        /// propagates `s` (an abort sink), K returns status 0.
+        fn caller() -> (Function, Inst) {
+            let mut func = Function::with_name_signature(UserFuncName::default(), signature());
+            let callee = import(&mut func, 1);
+            let mut context = FunctionBuilderContext::new();
+            let mut builder = FunctionBuilder::new(&mut func, &mut context);
+            let entry = builder.create_block();
+            let fail = builder.create_block();
+            let keep = builder.create_block();
+            builder.switch_to_block(entry);
+            let call = builder.ins().call(callee, &[]);
+            let status = builder.inst_results(call)[0];
+            let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
+            builder.ins().brif(failed, fail, &[], keep, &[]);
+            builder.switch_to_block(fail);
+            builder.ins().return_(&[status]);
+            builder.switch_to_block(keep);
+            let ok = builder.ins().iconst(I64, 0);
+            builder.ins().return_(&[ok]);
+            builder.seal_all_blocks();
+            builder.finalize();
+            (func, call)
+        }
+
+        /// The seed callee: branch to the member terminal or past it; both
+        /// reach the only return, which carries status 0. Returns the
+        /// Function, the terminal call and that return.
+        fn callee() -> (Function, Inst, Inst) {
+            let mut func = Function::with_name_signature(UserFuncName::default(), signature());
+            let host = import(&mut func, 7);
+            let mut context = FunctionBuilderContext::new();
+            let mut builder = FunctionBuilder::new(&mut func, &mut context);
+            let entry = builder.create_block();
+            let settle = builder.create_block();
+            let leave = builder.create_block();
+            builder.switch_to_block(entry);
+            let choice = builder.ins().iconst(I64, 1);
+            builder.ins().brif(choice, settle, &[], leave, &[]);
+            builder.switch_to_block(settle);
+            let terminal = builder.ins().call(host, &[]);
+            builder.ins().jump(leave, &[]);
+            builder.switch_to_block(leave);
+            let zero = builder.ins().iconst(I64, 0);
+            let ret = builder.ins().return_(&[zero]);
+            builder.seal_all_blocks();
+            builder.finalize();
+            (func, terminal, ret)
+        }
+
+        fn graph(record_abort: bool) -> GraftedSpineControlGraph {
+            let (caller_scope, callee_scope) = (scope(0), scope(1));
+            let mut builder =
+                GraftedSpineControlGraphBuilder::new([caller_scope, callee_scope], []).unwrap();
+            let (caller_fn, call) = caller();
+            builder
+                .observe_emitted_function(
+                    caller_scope,
+                    &caller_fn,
+                    vec![PendingGraftedSpineCall::new(
+                        call,
+                        Some(origin(40)),
+                        GraftedSpineEntryKind::Dispatch,
+                    )],
+                    Vec::new(),
+                    |id| (id == FuncId::from_u32(1)).then_some(callee_scope),
+                )
+                .unwrap();
+            let (callee_fn, terminal, ret) = callee();
+            builder
+                .observe_emitted_function_with_abort_records(
+                    callee_scope,
+                    &callee_fn,
+                    Vec::new(),
+                    vec![PendingGraftedSpineTerminal::new(terminal, origin(41), origin(42))],
+                    if record_abort { vec![ret] } else { Vec::new() },
+                    |_| None,
+                )
+                .unwrap();
+            builder.finish().unwrap().0
+        }
+
+        #[test]
+        fn a_recorded_abort_return_with_status_zero_kills_every_fact() {
+            graph(true).query(deferred(41, 40)).unwrap();
+            let error = graph(false).query(deferred(41, 40)).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("can leave a finite well-nested source path unconsumed"),
+                "{error}"
+            );
+        }
+
+        #[test]
+        fn an_abort_record_outside_its_function_fails_closed() {
+            let scope = scope(1);
+            let (callee_fn, _, _) = callee();
+            let (_, foreign) = caller();
+            let foreign = Inst::from_u32(foreign.as_u32() + 1000);
+            let mut builder = GraftedSpineControlGraphBuilder::new([scope], []).unwrap();
+            let error = builder
+                .observe_emitted_function_with_abort_records(
+                    scope,
+                    &callee_fn,
+                    Vec::new(),
+                    Vec::new(),
+                    vec![foreign],
+                    |_| None,
+                )
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("abort terminal does not belong"),
+                "{error}"
+            );
+        }
     }
 
     // CAPACITY step 7, Architect M-c ruling, U1-U5. Promise class: durable

@@ -1320,6 +1320,7 @@ impl ArtifactHelpers<'_> {
             grafted_spine_scope: None,
             grafted_spine_calls: Vec::new(),
             grafted_spine_terminals: Vec::new(),
+            grafted_spine_abort_returns: Vec::new(),
             grafted_spine_call_source: None,
             grafted_spine_call_kind: GraftedSpineEntryKind::Dispatch,
             seed_material: self.seed_material.declare_in_func(module, func),
@@ -1540,6 +1541,12 @@ struct FunctionLocalRefs {
     grafted_spine_calls: Vec<PendingGraftedSpineCall>,
     /// Independently observed host terminal calls in this `Function`.
     grafted_spine_terminals: Vec<PendingGraftedSpineTerminal>,
+    /// The last instruction of every block whose emitting call recorded
+    /// `FrameTerminalKind::Abort`. The grafted-spine graph classifies a
+    /// return listed here as an abort exit whatever its status word holds:
+    /// a TrapWord return carries status zero (RT-NATIVE-GRAFTED-SPINE-SEED-
+    /// RELATIVE-REACHABILITY, the O3 abort-record carry).
+    grafted_spine_abort_returns: Vec<cranelift_codegen::ir::Inst>,
     /// The ordinary source `RuntimeExpr::Call` whose direct unit call is being
     /// emitted. Nested calls install and restore their own source.
     grafted_spine_call_source: Option<StaticOriginId>,
@@ -13794,6 +13801,19 @@ impl<'a> Lowering<'a> {
         }
         if let Some(events) = self.checked_call_token_events.as_mut() {
             events.terminal(builder, kind)?;
+        }
+        if kind == FrameTerminalKind::Abort {
+            let inst = builder
+                .current_block()
+                .and_then(|block| builder.func.layout.last_inst(block))
+                .ok_or_else(|| {
+                    unsupported(
+                        LoweringCause::PlannerInvariant,
+                        "OrientedSubcontinuationPlanV1",
+                        "a checked abort terminal has no emitted instruction",
+                    )
+                })?;
+            self.function_local.grafted_spine_abort_returns.push(inst);
         }
         Ok(())
     }

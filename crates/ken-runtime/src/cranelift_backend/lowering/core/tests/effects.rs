@@ -123,6 +123,7 @@ fn run_checked_bounded_nat_fixture(
             grafted_spine_scope: None,
             grafted_spine_calls: Vec::new(),
             grafted_spine_terminals: Vec::new(),
+            grafted_spine_abort_returns: Vec::new(),
             grafted_spine_call_source: None,
             grafted_spine_call_kind: GraftedSpineEntryKind::Dispatch,
             defining_abi_operands: Vec::new(),
