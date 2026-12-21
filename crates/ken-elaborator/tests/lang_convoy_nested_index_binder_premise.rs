@@ -1,7 +1,8 @@
 //! A nested match on two indexed arguments checks when an enclosing parameter
 //! is typed over both of them, as it does when the same premise is bound by a
-//! lambda in each arm. Promise class of every row: durable invariant. Spec 34
-//! §3.2, §3.2.1. Sources are inline, so no row reads a repository file.
+//! lambda in each arm. The result may be a function. Promise class of every
+//! row: durable invariant. Spec 34 §3.2, §3.2.1. Sources are inline, so no row
+//! reads a repository file.
 
 use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::KernelError;
@@ -91,22 +92,25 @@ fn checks(source: &str) {
     assert_eq!(env.env.trusted_base(), trust, "no new trust: {source}");
 }
 
-/// Require that `source` is refused as a type error the user made: by the
-/// surface checker or by the kernel, never as an internal error.
-fn refused_as_type_error(source: &str) {
+/// Require a type error located in `arm`, the one wrong arm of `source`. An
+/// ill-typed generated motive is reported at the whole inner match instead.
+fn refused_in_arm(source: &str, arm: &str) {
+    assert_eq!(source.matches(arm).count(), 1, "one occurrence of {arm}");
+    let start = source.find(arm).expect("the wrong arm");
     let error = fin_env()
         .elaborate_file(source)
         .expect_err("a wrong proof must be refused");
+    let span = match &error {
+        ElabError::TypeMismatch { span, .. }
+        | ElabError::KernelRejected {
+            error: KernelError::TypeMismatch { .. },
+            span,
+        } => span,
+        _ => panic!("{source}: {error:?}"),
+    };
     assert!(
-        matches!(
-            error,
-            ElabError::TypeMismatch { .. }
-                | ElabError::KernelRejected {
-                    error: KernelError::TypeMismatch { .. },
-                    ..
-                }
-        ),
-        "{source}: {error:?}"
+        start <= span.start && span.end <= start + arm.len(),
+        "refused outside `{arm}`: {error:?}"
     );
 }
 
@@ -156,11 +160,10 @@ fn the_parameter_is_refined_in_each_arm() {
     // the first source and accept no fewer wrong ones.
     on_elaboration_stack(|| {
         checks(USES_PREMISE);
-        refused_as_type_error(&replaced(
-            USES_PREMISE,
-            "FSuc _ j ↦ Zero };",
-            "FSuc _ j ↦ g True p };",
-        ));
+        refused_in_arm(
+            &replaced(USES_PREMISE, "FSuc _ j ↦ Zero };", "FSuc _ j ↦ g True p };"),
+            "FSuc _ j ↦ g True p",
+        );
     });
 }
 
@@ -195,12 +198,20 @@ fn wrong_arguments_to_the_soundness_proof_are_refused() {
     // arguments, not every one.
     on_elaboration_stack(|| {
         checks(SOUND);
-        for (from, to) in [
-            ("(Fin (Suc m)) i j", "(Fin (Suc m)) j i"),
-            ("(feq_sound m i j p)", "(feq_sound m j i p)"),
-            ("FSuc _ j ↦ absurd p", "FSuc _ j ↦ Refl"),
+        for (from, to, arm) in [
+            (
+                "(Fin (Suc m)) i j",
+                "(Fin (Suc m)) j i",
+                "FSuc _ j ↦ cong (Fin m) (Fin (Suc m)) j i (FSuc m) (feq_sound m i j p)",
+            ),
+            (
+                "(feq_sound m i j p)",
+                "(feq_sound m j i p)",
+                "FSuc _ j ↦ cong (Fin m) (Fin (Suc m)) i j (FSuc m) (feq_sound m j i p)",
+            ),
+            ("FSuc _ j ↦ absurd p", "FSuc _ j ↦ Refl", "FSuc _ j ↦ Refl"),
         ] {
-            refused_as_type_error(&replaced(SOUND, from, to));
+            refused_in_arm(&replaced(SOUND, from, to), arm);
         }
     });
 }
@@ -212,11 +223,10 @@ fn a_premise_that_excludes_nothing_does_not_prove_the_cross_arms() {
     // `y`, not by the route. THE GAP: one premise that excludes nothing.
     on_elaboration_stack(|| {
         checks(SOUND);
-        refused_as_type_error(&replaced(
-            SOUND,
-            "(p : Holds (feq n x y))",
-            "(p : Holds (feq n x x))",
-        ));
+        refused_in_arm(
+            &replaced(SOUND, "(p : Holds (feq n x y))", "(p : Holds (feq n x x))"),
+            "FSuc _ j ↦ absurd p",
+        );
     });
 }
 
@@ -233,6 +243,173 @@ fn a_recursive_function_passes_the_refined_parameter_on() {
              FZero m ↦ match y { FZero _ ↦ Zero; FSuc _ j ↦ Zero };\n    \
              FSuc m i ↦ match y { FZero _ ↦ Zero; FSuc _ j ↦ Suc (depth m i j p) }\n  }\n";
         checks(source);
-        refused_as_type_error(&replaced(source, "(depth m i j p)", "(depth m j i p)"));
+        refused_in_arm(
+            &replaced(source, "(depth m i j p)", "(depth m j i p)"),
+            "FSuc _ j ↦ Suc (depth m j i p)",
+        );
+    });
+}
+
+/// Check `head` over the nested match on `x` and `y` with these arms, listed as
+/// (FZero, FZero), (FZero, FSuc), (FSuc, FZero), (FSuc, FSuc).
+fn nested(head: &str, arms: [&str; 4]) -> String {
+    let [zero_zero, zero_suc, suc_zero, suc_suc] = arms;
+    format!(
+        "{head} =\n  match x {{\n    \
+         FZero m ↦ match y {{ FZero _ ↦ {zero_zero}; FSuc _ j ↦ {zero_suc} }};\n    \
+         FSuc m i ↦ match y {{ FZero _ ↦ {suc_zero}; FSuc _ j ↦ {suc_suc} }}\n  }}\n"
+    )
+}
+
+/// `p` is used at its refined type under an arrow goal.
+const ARROW_USES_PREMISE: &str = "fn s (n : Nat) (x : Fin n) (y : Fin n) \
+    (p : Holds (feq n x y)) (g : (b : Bool) → Holds b → Nat) : Nat → Nat";
+
+#[test]
+fn an_arrow_goal_checks() {
+    // The reproducer with result `Nat → Nat`. MEASURED: it checks and adds no
+    // trust. CLAIMED: a function goal that mentions neither scrutinee takes
+    // the same repair as a goal that is not a function. THE GAP: `p` is unused
+    // here; the rows below use it.
+    on_elaboration_stack(|| {
+        checks(&nested(
+            "fn s (n : Nat) (x : Fin n) (y : Fin n) (p : Holds (feq n x y)) : Nat → Nat",
+            ["λk. k"; 4],
+        ));
+    });
+}
+
+#[test]
+fn an_arrow_goal_over_both_scrutinees_checks() {
+    // MEASURED: a goal whose argument type mentions `x` and `y` checks and
+    // adds no trust. CLAIMED: the goal and `p` are carried at one index.
+    on_elaboration_stack(|| {
+        checks(&nested(
+            "fn s (n : Nat) (x : Fin n) (y : Fin n) (p : Holds (feq n x y)) \
+             : Holds (feq n x y) → Nat",
+            ["λq. Zero"; 4],
+        ));
+    });
+}
+
+#[test]
+fn an_arrow_goal_over_the_outer_scrutinee_checks() {
+    // MEASURED: a goal whose argument type mentions only `x` checks and adds
+    // no trust. CLAIMED: the inner match need not refine the argument type.
+    on_elaboration_stack(|| {
+        checks(&nested(
+            "fn s (n : Nat) (x : Fin n) (y : Fin n) (p : Holds (feq n x y)) \
+             : Equal (Fin n) x x → Nat",
+            ["λq. Zero"; 4],
+        ));
+    });
+}
+
+#[test]
+fn an_arrow_goal_over_the_index_checks() {
+    // MEASURED: a proposition goal whose argument and result mention only the
+    // index checks and adds no trust. CLAIMED: the argument is returned as the
+    // result, so both stay at the same index.
+    on_elaboration_stack(|| {
+        checks(&nested(
+            "theorem s (n : Nat) (x : Fin n) (y : Fin n) (p : Holds (feq n x y)) \
+             : Equal Nat n n → Equal Nat n n",
+            ["λe. e"; 4],
+        ));
+    });
+}
+
+#[test]
+fn the_parameter_is_refined_under_an_arrow_goal() {
+    // MEASURED: `g True p` checks where both are `FZero`, and `g (feq m i j) p`
+    // where both are `FSuc`, inside the returned function. CLAIMED: `p` is
+    // carried into each arm at its own type when the goal is a function.
+    on_elaboration_stack(|| {
+        checks(&nested(
+            ARROW_USES_PREMISE,
+            ["λk. g True p", "λk. k", "λk. k", "λk. g (feq m i j) p"],
+        ));
+    });
+}
+
+#[test]
+fn soundness_under_an_arrow_goal_checks() {
+    // MEASURED: `feq_sound` behind an extra `Nat` argument checks and adds no
+    // trust. CLAIMED: `absurd p` closes both cross arms, and the recursive
+    // call receives `p` at `feq m i j`, under a function goal that mentions
+    // both scrutinees. THE GAP: one family and one proof.
+    on_elaboration_stack(|| {
+        checks(&nested(
+            "theorem s (n : Nat) (x : Fin n) (y : Fin n) (p : Holds (feq n x y)) \
+             : Nat → Equal (Fin n) x y",
+            [
+                "λk. Refl",
+                "λk. absurd p",
+                "λk. absurd p",
+                "λk. cong (Fin m) (Fin (Suc m)) i j (FSuc m) (s m i j p k)",
+            ],
+        ));
+    });
+}
+
+#[test]
+fn a_recursive_function_passes_the_parameter_on_under_an_arrow_goal() {
+    // MEASURED: a function into `Nat → Nat` that recurs on `i` and `j` with
+    // `p` checks and adds no trust. CLAIMED: the recursive arm receives `p` at
+    // `feq m i j`. The next test swaps `i` and `j` in the same call.
+    on_elaboration_stack(|| {
+        checks(&nested(
+            "fn s (n : Nat) (x : Fin n) (y : Fin n) (p : Holds (feq n x y)) : Nat → Nat",
+            ["λk. k", "λk. k", "λk. k", "λk. s m i j p k"],
+        ));
+    });
+}
+
+#[test]
+fn wrong_arms_under_an_arrow_goal_are_refused_in_the_arm() {
+    // AC-2. MEASURED: `g True p` in a cross arm, and the recursive call with
+    // `i` and `j` swapped, are type errors located in that arm. The two tests
+    // above check the same programs with the arm corrected. CLAIMED: the
+    // refusal is of the wrong arm, not of the generated motive, which would be
+    // reported at the whole inner match. THE GAP: two wrong arms.
+    on_elaboration_stack(|| {
+        refused_in_arm(
+            &nested(
+                ARROW_USES_PREMISE,
+                [
+                    "λk. g True p",
+                    "λk. g True p",
+                    "λk. k",
+                    "λk. g (feq m i j) p",
+                ],
+            ),
+            "FSuc _ j ↦ λk. g True p",
+        );
+        refused_in_arm(
+            &nested(
+                "fn s (n : Nat) (x : Fin n) (y : Fin n) (p : Holds (feq n x y)) : Nat → Nat",
+                ["λk. k", "λk. k", "λk. k", "λk. s m j i p k"],
+            ),
+            "FSuc _ j ↦ λk. s m j i p k",
+        );
+    });
+}
+
+#[test]
+fn an_index_only_parameter_stays_usable_under_an_arrow_goal() {
+    // MEASURED: `z : Fin n`, which mentions only the index, is used at
+    // `Fin (Suc m)` in every arm. CLAIMED: the route keeps the index, so a
+    // parameter that depends on nothing else needs no rebinding.
+    on_elaboration_stack(|| {
+        checks(&nested(
+            "fn s (n : Nat) (x : Fin n) (y : Fin n) (z : Fin n) (p : Holds (feq n x y)) \
+             : Nat → Bool",
+            [
+                "λk. feq (Suc m) z (FZero m)",
+                "λk. feq (Suc m) z (FSuc m j)",
+                "λk. feq (Suc m) z (FSuc m i)",
+                "λk. feq (Suc m) z (FSuc m j)",
+            ],
+        ));
     });
 }
