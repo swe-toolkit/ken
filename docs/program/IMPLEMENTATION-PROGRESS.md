@@ -24,7 +24,7 @@ the committed file matches the generator's output.
 
 ## Last generated
 
-2026-12-21 18:29:35Z — from 1735 issue file(s) in `docs/program/issues/`.
+2026-12-21 20:29:47Z — from 1735 issue file(s) in `docs/program/issues/`.
 
 ## Work-item status
 
@@ -63,7 +63,7 @@ the committed file matches the generator's output.
 | `APP-COREUTILS-CKSUM-CRC32B` | The coreutils cksum tool does not exist. Build examples/cksum over the proved chunked CRC-32 so `cksum -a crc32b` output matches GNU byte for byte | ready | ergo | S | architect | — |
 | `APP-COREUTILS-COMM` | The coreutils comm tool does not exist. Build examples/comm over sorted_compare with bytes_ord_leq so its three-column output matches LC_ALL=C comm on two sorted files | merged | ergo | M | architect | — |
 | `APP-COREUTILS-CUT-LF-DELIMITER` | examples/cut accepts LF as its delimiter and prints every line unchanged, exit 0, where LC_ALL=C cut prints the selected lines. Refuse an LF delimiter with exit 2 | active | ergo | S | architect | — |
-| `APP-COREUTILS-DIAGNOSTICS-ONTO-SHELL-ESCAPE` | ls, sha256sum and sum each quote diagnostic names with a private rule that disagrees with GNU 9.7, and sum also refuses the --s, --sy and --sys abbreviations. Move all three onto Data.Text.ShellEscape and accept the abbreviations | ready | ergo | M | architect | — |
+| `APP-COREUTILS-DIAGNOSTICS-ONTO-SHELL-ESCAPE` | ls, sha256sum, sum and expand each quote diagnostic names with a private rule that disagrees with GNU 9.7, sum also refuses the --s, --sy and --sys abbreviations, and expand and sha256sum drop a failed release's host reason. Move all four onto Data.Text.ShellEscape, accept the abbreviations and print the reason | ready | ergo | M | architect | — |
 | `APP-COREUTILS-ENV-LONE-DASH-AND-ENOTDIR` | examples/env claims GNU behavior for a lone - and for a PATH search ending on ENOTDIR, and differs from GNU env 9.7 on both. Stop options at -, honor a - after the options or after --, and report the last search error kind | ready | ergo | S | architect | — |
 | `APP-COREUTILS-ENV` | The coreutils env tool does not exist. Build examples/env over Capability.Process.Environment and Capability.Process.Child so env [-i] [-u NAME]... [NAME=VALUE]... [COMMAND [ARG]...] matches GNU env | ready | ergo | M | architect | — |
 | `APP-COREUTILS-EXPAND` | The coreutils expand tool does not exist. Build examples/expand over the proved tab expansion so `expand [-i] [-t N] FILE` matches GNU byte for byte, reading in bounded chunks | ready | ergo | M | architect | — |
@@ -1772,7 +1772,7 @@ Items whose status is `ready` and whose every `depends_on` entry is
 itself `merged` or `closed` (i.e. nothing left blocking a kickoff):
 
 - `APP-COREUTILS-CKSUM-CRC32B` — The coreutils cksum tool does not exist. Build examples/cksum over the proved chunked CRC-32 so `cksum -a crc32b` output matches GNU byte for byte
-- `APP-COREUTILS-DIAGNOSTICS-ONTO-SHELL-ESCAPE` — ls, sha256sum and sum each quote diagnostic names with a private rule that disagrees with GNU 9.7, and sum also refuses the --s, --sy and --sys abbreviations. Move all three onto Data.Text.ShellEscape and accept the abbreviations
+- `APP-COREUTILS-DIAGNOSTICS-ONTO-SHELL-ESCAPE` — ls, sha256sum, sum and expand each quote diagnostic names with a private rule that disagrees with GNU 9.7, sum also refuses the --s, --sy and --sys abbreviations, and expand and sha256sum drop a failed release's host reason. Move all four onto Data.Text.ShellEscape, accept the abbreviations and print the reason
 - `APP-COREUTILS-ENV-LONE-DASH-AND-ENOTDIR` — examples/env claims GNU behavior for a lone - and for a PATH search ending on ENOTDIR, and differs from GNU env 9.7 on both. Stop options at -, honor a - after the options or after --, and report the last search error kind
 - `APP-COREUTILS-ENV` — The coreutils env tool does not exist. Build examples/env over Capability.Process.Environment and Capability.Process.Child so env [-i] [-u NAME]... [NAME=VALUE]... [COMMAND [ARG]...] matches GNU env
 - `APP-COREUTILS-FACTOR-PER-OPERAND-OUTPUT` — examples/factor builds the whole run's output before its first write, so one slow operand withholds every earlier line and diagnostic. Defer the continuation so each operand's line is written before the next is factored
