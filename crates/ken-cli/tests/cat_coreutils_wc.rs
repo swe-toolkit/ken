@@ -41,10 +41,16 @@ fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_std
     for (name, bytes) in files {
         std::fs::write(dir.path().join(name), bytes).unwrap();
     }
+    run_in(dir.path(), args, read_cap, full_stdout)
+}
+
+/// Runs wc in `dir`, already populated, with `args` as its operands;
+/// `read_cap` and `full_stdout` are as for `run`.
+fn run_in(dir: &Path, args: &[&str], read_cap: Option<usize>, full_stdout: bool) -> Ran {
     let stdout = if full_stdout {
         File::options().write(true).open("/dev/full").unwrap()
     } else {
-        File::create(dir.path().join("stdout")).unwrap()
+        File::create(dir.join("stdout")).unwrap()
     };
     let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
     command
@@ -52,13 +58,13 @@ fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_std
         .arg(tool())
         .arg("--")
         .args(args)
-        .current_dir(dir.path())
+        .current_dir(dir)
         .env_remove("RUST_MIN_STACK")
         .stdin(Stdio::null())
         .stdout(stdout)
-        .stderr(File::create(dir.path().join("stderr")).unwrap());
+        .stderr(File::create(dir.join("stderr")).unwrap());
     if let Some(cap) = read_cap {
-        command.env("LD_PRELOAD", short_pread_preload(dir.path(), cap));
+        command.env("LD_PRELOAD", short_pread_preload(dir, cap));
     }
     let started = Instant::now();
     let mut child = command.spawn().expect("spawn ken run");
@@ -79,9 +85,9 @@ fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_std
         stdout: if full_stdout {
             Vec::new()
         } else {
-            std::fs::read(dir.path().join("stdout")).unwrap()
+            std::fs::read(dir.join("stdout")).unwrap()
         },
-        stderr: std::fs::read(dir.path().join("stderr")).unwrap(),
+        stderr: std::fs::read(dir.join("stderr")).unwrap(),
     }
 }
 
@@ -262,8 +268,8 @@ fn exit_codes_follow_the_tree_verify_scheme() {
 /// and prints GNU's `wc: NAME: REASON` line on stderr. The operands need no
 /// quoting, a space, a single quote alone, and a single quote with a `$`.
 /// CLAIMED: the open failure reaches wc with the host's reason through
-/// `FileUnreadable`, and wc quotes NAME as GNU does. THE GAP: only the open
-/// arm and `NotFound` are exercised.
+/// `FileUnopenable`, and wc quotes NAME as GNU does. THE GAP: only
+/// `NotFound` is exercised; the read arm is `a_directory_prints_gnus_reason`'s.
 #[test]
 fn a_missing_file_prints_gnus_message() {
     let rows: [(&str, &[u8]); 4] = [
@@ -276,6 +282,35 @@ fn a_missing_file_prints_gnus_message() {
         let ran = run(&[], &[operand], None, false);
         assert_eq!(ran.code, 1, "{operand}");
         assert!(ran.stdout.is_empty(), "{operand}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stderr),
+            String::from_utf8_lossy(message),
+            "{operand}"
+        );
+    }
+}
+
+/// CAT-SYSTEM-IO-FILE-UNREADABLE-REASON. Promise class: normative
+/// compatibility vector for stderr and the exit code; each expected line is
+/// GNU coreutils 9.7 `wc` under `LC_ALL=C` on a directory of the same name on
+/// Linux.
+/// MEASURED: for two directory operands, wc exits 1 and prints GNU's
+/// `wc: NAME: Is a directory` line on stderr. On Linux a directory opens and
+/// fails at the first read, so this is the read arm. CLAIMED: a read failure
+/// reaches wc through `FileUnreadable` with the host's reason. THE GAP: GNU
+/// also prints a zero-counts line for the directory on stdout, which this
+/// tool does not; stdout is not asserted here.
+#[test]
+fn a_directory_prints_gnus_reason() {
+    let rows: [(&str, &[u8]); 2] = [
+        ("d", b"wc: d: Is a directory\n"),
+        ("a b", b"wc: 'a b': Is a directory\n"),
+    ];
+    for (operand, message) in rows {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        std::fs::create_dir(dir.path().join(operand)).unwrap();
+        let ran = run_in(dir.path(), &[operand], None, false);
+        assert_eq!(ran.code, 1, "{operand}");
         assert_eq!(
             String::from_utf8_lossy(&ran.stderr),
             String::from_utf8_lossy(message),

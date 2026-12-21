@@ -76,6 +76,7 @@ export write_all_exact_prefix_prop,
   ReadRangeStepFailed,
   FileFold,
   FileFolded,
+  FileUnopenable,
   FileUnreadable,
   FileExceeded,
   foldFile,
@@ -414,15 +415,16 @@ The result fails closed. `FileFolded acc` arises only from `ReadRangeEof`:
 the host reported end of file, and `acc` is the fold over every octet before
 it. `ReadRangeComplete` and `ReadRangeShort` both give `FileExceeded`; the
 range is 2^53 octets, so either means the file is at least that long, and
-neither is reachable below that size. Every other failure gives
+neither is reachable below that size. An open error `MkFileError _ _ cause`
+gives `FileUnopenable cause`; the operation and the name it drops are
+foldFile's open and the caller's own `path`. Every other failure gives
 `FileUnreadable reason`, where `reason` is the `ResourceError` that caused
-it. An open error `MkFileError _ _ cause` gives `ResourceHostIO cause`; the
-operation and the name it drops are foldFile's open and the caller's own
-`path`. A buffer error, a read or step error, and a bracket error each give
-their own `ResourceError`. When both the body and the release fail, the
-body's error is the reason. Both brackets take `ResourceError` as the body's
-error type, though the bodies only return `ResourceBodyOk`. A client renders
-the reason itself; this package does not turn an `IOError` into text.
+it: a buffer error, a read or step error, or a bracket error. When both the
+body and the release fail, the body's error is the reason. Both brackets
+take `ResourceError` as the body's error type, though the bodies only return
+`ResourceBodyOk`. The two arms let a client word an open failure and a read
+failure differently, as GNU tac does. A client renders the reason itself;
+this package does not turn an `IOError` into text.
 
 The nine laws after `file_fold_bracket` state each arm, with the exact
 reason each failure carries, and close by computation. The five over
@@ -438,6 +440,7 @@ scoped open and read to end.
 ```ken
 pub data FileFold (state : Type) : Type where {
   FileFolded : state → FileFold state;
+  FileUnopenable : IOError → FileFold state;
   FileUnreadable : ResourceError → FileFold state;
   FileExceeded : FileFold state
 }
@@ -553,7 +556,7 @@ pub fn file_fold_opened
       (opened : Result FileError (ResourceBracketResult ResourceError (FileFold state)))
     : FileFold state =
   match opened {
-    Err (MkFileError _ _ cause) ↦ FileUnreadable state (ResourceError.ResourceHostIO cause);
+    Err (MkFileError _ _ cause) ↦ FileUnopenable state cause;
     Ok bracket ↦ file_fold_bracket state bracket
   }
 
@@ -627,7 +630,7 @@ pub theorem file_fold_open_failed_unreadable
             FileError
             (ResourceBracketResult ResourceError (FileFold state))
             (MkFileError operation name cause)))
-        (FileUnreadable state (ResourceError.ResourceHostIO cause)) =
+        (FileUnopenable state cause) =
   Refl
 
 pub theorem file_fold_failed_unreadable

@@ -41,10 +41,16 @@ fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_std
     for (name, bytes) in files {
         std::fs::write(dir.path().join(name), bytes).unwrap();
     }
+    run_in(dir.path(), args, read_cap, full_stdout)
+}
+
+/// Runs tac in `dir`, already populated, with `args` as its operands;
+/// `read_cap` and `full_stdout` are as for `run`.
+fn run_in(dir: &Path, args: &[&str], read_cap: Option<usize>, full_stdout: bool) -> Ran {
     let stdout = if full_stdout {
         File::options().write(true).open("/dev/full").unwrap()
     } else {
-        File::create(dir.path().join("stdout")).unwrap()
+        File::create(dir.join("stdout")).unwrap()
     };
     let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
     command
@@ -52,13 +58,13 @@ fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_std
         .arg(tool())
         .arg("--")
         .args(args)
-        .current_dir(dir.path())
+        .current_dir(dir)
         .env_remove("RUST_MIN_STACK")
         .stdin(Stdio::null())
         .stdout(stdout)
-        .stderr(File::create(dir.path().join("stderr")).unwrap());
+        .stderr(File::create(dir.join("stderr")).unwrap());
     if let Some(cap) = read_cap {
-        command.env("LD_PRELOAD", short_pread_preload(dir.path(), cap));
+        command.env("LD_PRELOAD", short_pread_preload(dir, cap));
     }
     let started = Instant::now();
     let mut child = command.spawn().expect("spawn ken run");
@@ -79,9 +85,9 @@ fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_std
         stdout: if full_stdout {
             Vec::new()
         } else {
-            std::fs::read(dir.path().join("stdout")).unwrap()
+            std::fs::read(dir.join("stdout")).unwrap()
         },
-        stderr: std::fs::read(dir.path().join("stderr")).unwrap(),
+        stderr: std::fs::read(dir.join("stderr")).unwrap(),
     }
 }
 
@@ -304,10 +310,9 @@ const MISSING: &[u8] = b"tac: failed to open 'missing' for reading: No such file
 /// stdout, and prints GNU's `failed to open NAME for reading: REASON` line on
 /// stderr. The operands need no quoting, a space, a single quote alone, and a
 /// single quote with a `$`. CLAIMED: the open failure reaches tac with the
-/// host's reason through `FileUnreadable`, and tac quotes NAME as GNU does.
-/// THE GAP: only the open arm and `NotFound` are exercised; a file that opens
-/// and then fails to read gets the same open-failure wording, where GNU
-/// prints `NAME: read error: REASON`.
+/// host's reason through `FileUnopenable`, and tac quotes NAME as GNU does.
+/// THE GAP: only `NotFound` is exercised; the read arm is
+/// `a_directory_prints_gnus_read_error`'s.
 #[test]
 fn a_missing_file_prints_gnus_message() {
     let rows: [(&str, &[u8]); 4] = [
@@ -327,6 +332,39 @@ fn a_missing_file_prints_gnus_message() {
     ];
     for (operand, message) in rows {
         let ran = run(&[], &[operand], None, false);
+        assert_eq!(ran.code, 1, "{operand}");
+        assert!(ran.stdout.is_empty(), "{operand}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stderr),
+            String::from_utf8_lossy(message),
+            "{operand}"
+        );
+    }
+}
+
+/// CAT-SYSTEM-IO-FILE-UNREADABLE-REASON. Promise class: normative
+/// compatibility vector; each expected line is GNU coreutils 9.7 `tac` under
+/// `LC_ALL=C` on a directory of the same name on Linux.
+/// MEASURED: for three directory operands, tac exits 1, prints nothing on
+/// stdout, and prints GNU's `NAME: read error: Is a directory` line on
+/// stderr. The operands need no quoting, a space, and a single quote. On
+/// Linux a directory opens and fails at the first read, so this is the read
+/// arm. CLAIMED: a read failure reaches tac through `FileUnreadable`, worded
+/// apart from an open failure, and tac quotes NAME as GNU quotes it there.
+/// THE GAP: GNU's errno for a directory depends on the filesystem (it seeks
+/// before reading, so it may print `Invalid argument`); this row pins Ken's
+/// own reason text, `Is a directory`, which matches GNU here.
+#[test]
+fn a_directory_prints_gnus_read_error() {
+    let rows: [(&str, &[u8]); 3] = [
+        ("d", b"tac: d: read error: Is a directory\n"),
+        ("a b", b"tac: 'a b': read error: Is a directory\n"),
+        ("it's", b"tac: \"it's\": read error: Is a directory\n"),
+    ];
+    for (operand, message) in rows {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        std::fs::create_dir(dir.path().join(operand)).unwrap();
+        let ran = run_in(dir.path(), &[operand], None, false);
         assert_eq!(ran.code, 1, "{operand}");
         assert!(ran.stdout.is_empty(), "{operand}");
         assert_eq!(

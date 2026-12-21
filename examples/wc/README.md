@@ -26,7 +26,8 @@ file, wherever the reads split it.
   total is printed. NAME is quoted only when it needs quoting, as GNU quotes
   it. REASON is the C library's text for the host error. CapabilityDenied and
   Revoked print `Capability denied` and `Capability revoked`, and an error
-  with no errno prints `Unrecognized error`.
+  with no errno prints `Unrecognized error`. For a directory GNU wc also
+  prints a line of zero counts on stdout; this tool prints only the message.
 - **2:** Invalid invocation (no file).
 - **3:** A console write failed.
 

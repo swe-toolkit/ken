@@ -29,13 +29,16 @@ before the next file is read.
 
 - **0:** Every file was printed.
 - **1:** A file could not be opened or read. Stderr carries GNU's message,
-  `tac: failed to open NAME for reading: REASON`, and the files after it are
-  still printed. NAME is always quoted, as GNU quotes it. REASON is the C
-  library's text for the host error. CapabilityDenied and Revoked print
-  `Capability denied` and `Capability revoked`, and an error with no errno
-  prints `Unrecognized error`. A file that opens and then fails to read, such
-  as a directory, gets the same wording, where GNU prints
-  `tac: NAME: read error: REASON`.
+  and the files after it are still printed. A file that cannot be opened
+  gives `tac: failed to open NAME for reading: REASON`, with NAME always
+  quoted. A file that opens and then fails to read, such as a directory,
+  gives `tac: NAME: read error: REASON`, with NAME quoted only when it needs
+  quoting. NAME is quoted as GNU quotes it. REASON is the C library's text
+  for the host error. CapabilityDenied and Revoked print `Capability denied`
+  and `Capability revoked`, and an error with no errno prints
+  `Unrecognized error`. For a directory GNU tac seeks before it reads, so its
+  errno depends on the filesystem and may be `Invalid argument` or
+  `Is a directory`; this tool reads, and prints `Is a directory`.
 - **2:** Invalid invocation: no file, or an option.
 - **3:** A console write failed.
 

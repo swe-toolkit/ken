@@ -4,13 +4,14 @@ import Capability.Console.Text (write)
 
 import Capability.Process.Exit (exit_with_message, host_bind, host_console, host_pure)
 
-import Capability.System.IO (FileExceeded, FileFold, FileFolded, FileUnreadable, foldFile)
+import Capability.System.IO
+  (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
 
 import Data.Collections.Derived (list_append, reverse)
 
 import Data.Text.Lines (lines)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_body, shell_escape_bytes, shell_escape_double)
 
 -- tac FILE... prints the records of each file in reverse order, file by file
 -- in argument order. The records are Data.Text.Lines.lines of the whole file,
@@ -82,7 +83,8 @@ proc tac_files
         (foldFile APartial Bytes cap path (t "") (λseen octets. bytes_concat seen octets))
         (λoutcome.
           match outcome {
-            FileUnreadable why ↦ report cap (cannot_open path why) rest;
+            FileUnopenable cause ↦ report cap (cannot_open path cause) rest;
+            FileUnreadable why ↦ report cap (read_error path why) rest;
             FileExceeded ↦
               report cap (bytes_concat (t "file exceeds the requested range: ") path) rest;
             FileFolded contents ↦ emit cap status (reverse (List UInt8) (lines contents)) rest
@@ -175,10 +177,19 @@ fn resource_reason (failure : ResourceError) : Bytes =
 
 -- GNU's message for a file tac cannot open: `tac: failed to open NAME for
 -- reading: REASON`, NAME always quoted.
-fn cannot_open (path : Bytes) (why : ResourceError) : Bytes =
+fn cannot_open (path : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     (t "tac: failed to open ")
-    (bytes_concat (quoted path) (bytes_concat (t " for reading: ") (resource_reason why)))
+    (bytes_concat (quoted path) (bytes_concat (t " for reading: ") (reason cause)))
+
+-- GNU's message for a file tac opened but cannot read: `tac: NAME: read
+-- error: REASON`, NAME quoted only when it needs quoting.
+fn read_error (path : Bytes) (why : ResourceError) : Bytes =
+  bytes_concat
+    (t "tac: ")
+    (bytes_concat
+      (shell_escape_bytes path)
+      (bytes_concat (t ": read error: ") (resource_reason why)))
 
 -- GNU's shell-escape-always quoting: double quotes when the name holds a
 -- single quote and nothing double quotes would expand, single quotes
