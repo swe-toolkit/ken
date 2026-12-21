@@ -524,7 +524,7 @@ fn reason (cause : IOError) : Bytes =
     IOError.Other _ ↦ t "Unrecognized error"
   }
 
--- A host error and a failed release carry the host's IOError; every other
+-- A host error carries its IOError, on open, read or release; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
@@ -591,29 +591,28 @@ Each was measured against GNU `base32` 9.7 with `LC_ALL=C`.
   failed write.
 - **Reasons without an errno.** `Capability denied` and `Capability
   revoked` are Ken's refusals, such as for an absolute path, `..` or a
-  symbolic link out of the working directory. An errno the tool does not
-  map prints `Unrecognized error`. An empty FILE prints `base32: '': Invalid
-  argument`, the host's refusal of an empty path.
+  symbolic link out of the working directory. A host error the tool does
+  not name prints `Unrecognized error` where GNU prints the C library's
+  text, and so does a resource failure with no errno. An empty FILE prints
+  `base32: '': Invalid argument`, the host's refusal of an empty path.
 - **Large files.** A file of 2^53 octets or more prints
   `base32: read error: File too large`.
 - **A failed release.** If closing FILE or releasing the read buffer
-  fails, the tool prints `base32: read error: REASON` with the host's
-  reason and exits 1. This path needs a host failure and was not measured
-  against GNU.
+  fails, the tool prints `base32: read error: REASON` with the host's reason
+  and exits 1. Nobody has measured this path against GNU, so the tool
+  claims no parity for it. The `ReleaseFailed` arm of `resource_reason` is
+  reviewed, not pinned: no test can make a release fail on the CI host,
+  and a checked law cannot name the prelude-private
+  `ResourceTraceIdentity` the constructor carries.
 
 ## Authoring findings
 
 - **Everything but the codec is the base64 tool's.** Apart from the
-  codec, the tool's name, the comment on `column_ceiling` and the reason
-  for a failed release, every definition here is the one in
-  `examples/base64/base64.ken.md`: the arguments, reading the file, line
-  wrapping (`encoded`, `wrapped`), LF removal (`without_newlines`), the
-  messages and the exit codes. No shared component holds them yet, so each
-  tool has its own copy.
-- **A failed release carries its reason.** `ResourceError.ReleaseFailed`
-  holds the `IOError` of the release, and `resource_reason` prints its C
-  library text. The base64 tool and `examples/sha256sum` print
-  `Unrecognized error` for it instead.
+  codec, the tool's name and the comment on `column_ceiling`, every
+  definition here is the one in `examples/base64/base64.ken.md`: the
+  arguments, reading the file, line wrapping (`encoded`, `wrapped`), LF
+  removal (`without_newlines`), the messages and the exit codes. No shared
+  component holds them yet, so each tool has its own copy.
 - **The codec is not incremental.** `base32_encode` and `base32_decode`
   take the whole text as one `List Octet`, and the decoder must, to be
   strict. The tool keeps every chunk of the file and joins them once the

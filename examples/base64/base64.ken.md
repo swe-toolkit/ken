@@ -234,9 +234,10 @@ the chunks are kept, newest first, and joined once the file has ended. The
 codec runs once, on the whole file, after the file is closed, and nothing
 is written until it has.
 
-A file that cannot be opened yields the reason the host gave, and so does
-a read that fails after the open; the [messages](#output-and-messages) tell
-the two apart, as GNU does.
+A file that cannot be opened yields the reason the host gave, and so do a
+read that fails after the open and a failed release of the file or its
+buffer; the [messages](#output-and-messages) tell an open from the other
+two, as GNU does.
 
 ```ken
 -- A read file holds its octets; a failure holds the reason to print.
@@ -431,11 +432,11 @@ const newline : UInt8 = (10 : UInt8)
 The output is written to stdout in one write, and empty output is not
 written. A file that cannot be opened prints `base64: NAME: REASON`, and a
 read that fails after the open prints `base64: read error: REASON`, as GNU
-does. REASON is the C library's text for the error the host gave. NAME is
-quoted by `Data.Text.ShellEscape.shell_escape_bytes`, as GNU quotes a name
-in its messages: bare when it needs no quotes, so `nope` stays `nope` and
-`nope:x` becomes `'nope:x'`. A failed write to stdout prints
-`base64: write error`.
+does. A failed release prints `base64: read error: REASON` too. REASON
+is the C library's text for the error the host gave. NAME is quoted by
+`Data.Text.ShellEscape.shell_escape_bytes`, as GNU quotes a name in its
+messages: bare when it needs no quotes, so `nope` stays `nope` and `nope:x`
+becomes `'nope:x'`. A failed write to stdout prints `base64: write error`.
 
 ```ken
 -- The file is closed before anything is written.
@@ -521,15 +522,15 @@ fn reason (cause : IOError) : Bytes =
     IOError.Other _ ↦ t "Unrecognized error"
   }
 
--- A host error carries its IOError; every other resource failure is the
--- tool's own and has no errno.
+-- A host error carries its IOError, on open, read or release; every other
+-- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
     ResourceError.ResourceHostIO cause ↦ reason cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ _ ↦ t "Unrecognized error";
+    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -585,11 +586,19 @@ Each was measured against GNU `base64` 9.7 with `LC_ALL=C`.
   failed write.
 - **Reasons without an errno.** `Capability denied` and `Capability
   revoked` are Ken's refusals, such as for an absolute path, `..` or a
-  symbolic link out of the working directory. An errno the tool does not
-  map prints `Unrecognized error`. An empty FILE prints `base64: '': Invalid
-  argument`, the host's refusal of an empty path.
+  symbolic link out of the working directory. A host error the tool does
+  not name prints `Unrecognized error` where GNU prints the C library's
+  text, and so does a resource failure with no errno. An empty FILE prints
+  `base64: '': Invalid argument`, the host's refusal of an empty path.
 - **Large files.** A file of 2^53 octets or more prints
   `base64: read error: File too large`.
+- **A failed release.** If closing FILE or releasing the read buffer
+  fails, the tool prints `base64: read error: REASON` with the host's reason
+  and exits 1. Nobody has measured this path against GNU, so the tool
+  claims no parity for it. The `ReleaseFailed` arm of `resource_reason` is
+  reviewed, not pinned: no test can make a release fail on the CI host,
+  and a checked law cannot name the prelude-private
+  `ResourceTraceIdentity` the constructor carries.
 
 ## Authoring findings
 
