@@ -1,6 +1,6 @@
 ---
 id: LANG-LET-BOUND-TYPE-NAME-REFUSED-IN-LATER-ANNOTATION
-title: "A let-bound name used inside a later binding's Equal type is refused by the kernel, although the let body is checked knowing the binding's value. The type-name form checked on 2026-12-20 and is refused on main today. Accept both forms"
+title: "A let-bound type name used inside a later binding's Equal type is refused by the kernel, although the let body is checked knowing the binding's value. It checked until c2405a97a. Accept it again"
 status: ready
 owner: language
 size: S
@@ -12,57 +12,60 @@ github: null
 origin: "Regression found by the Architect reviewing SPEC-DATA-FILESYSTEM-APPARENT-USAGE cb1e8d182 (evt_1txnq0m6pqgyr section 4), whose proofs had to be rewritten around it. Steward reproduced and dated it 2026-12-22. Steward-framed 2026-12-22."
 ---
 
-# A let-bound name in a later annotation
+# A let-bound type name in a later annotation
 
 ## Objective
 
 A `let` binding's value is known while the rest of the `let` is checked,
-so a later binding whose type mentions the name checks when it would with
-the value written out. Spec 18 section 2 (Let-Check) requires it.
+so a later annotation that uses a let-bound type name checks when it would
+with the type written out. Spec 18 section 2 (Let-Check) requires it.
 
-## Fixed inputs
+## Fixed inputs (main `8cb945e03`)
 
-`ken check` with each build found in the worktrees:
+Each program is a theorem of type `Equal Bool x y`, with `h` of that type
+and body `p`; probes in `/workspaces/ken/tmp/let-type-name-ac0/`.
 
-| program | builds to 12-20 01:59 | builds from 12-21 17:17 |
-|---|---|---|
-| A: `o : Type = Bool; p : Equal o x y = h` | accepted | refused |
-| B: `o : Type = Bool; p : o = x` | accepted | accepted |
-| C: `z : Bool = x`, then `p : Equal Bool z y = h` | refused | refused |
+| program | today |
+|---|---|
+| A: `o : Type = Bool; p : Equal o x y = h` | refused, `K0004` |
+| A with `o : Type = Nat` | refused |
+| B: `o : Type = Bool; p : o = x` | accepted |
+| C: `z : Bool = x; p : Equal Bool z y = h` | accepted |
+| C with `z : Bool = y` | refused, `K0004` |
 
-- A is a two-binding `let` in a theorem of type `Equal Bool x y`, with
-  `h` of that type and body `p`. C is the same with a term binding. Both
-  are `KernelRejected`, a `TypeMismatch`.
-- A build's date is not its base commit. The change that broke A landed
-  before 12-21 17:17 and is not identified; the older builds may come from
-  a base some days before their date.
-- C has failed on every build tried, back to 12-10, so A and C may have
-  different causes.
+- **Cause:** `c2405a97a` (LANG-ELAB-NESTED-PATTERN-ARITY-PANIC). To stop a
+  panic, `ensure_written_type_is_a_type` asks the kernel to classify each
+  written body-level type. It asks in a context where an enclosing `let`
+  binder is only an assumption. Removing its three calls accepts A and
+  brings the panic back.
+- An ascription regressed the same way:
+  `let o : Type = Bool in (h : Equal o x y)`.
 
 Treat anchors as perishable. If a fixed input is false on the landed
 base, stop and report the mismatch; do not build around it.
 
 ## Deliverable
 
-First step: find the commit that broke A, from the commits to `elab.rs`
-and `ken-kernel/src` since 12-17, and read what it was for. Then AC-0
-(Architect): where the binding's value is lost, for A and for C, and the
-repair. The ring builds the ruling.
+AC-0 (Architect, asked in `evt_48gjn557k8xje`): how the query sees the
+enclosing definitions. The ring builds the ruling.
 
 ## Acceptance
 
-- **AC-1.** A, B and C check. A fourth program, A with `o : Type = Nat`
-  in place of `Bool`, stays refused.
-- **AC-2.** Reverting the repair refuses A again, and the tests of the
-  commit that broke A still pass with the repair in place.
+- **AC-1.**
+  - A and the ascription form change from refused to accepted.
+  - B and C stay accepted; A with `Nat` and C with `z = y` stay refused.
+  - `let o : Type = Bool in let q : Result (Triple o) Int = p in match q`
+    stays a diagnostic, not a panic.
+- **AC-2.** Reverting the repair refuses A again, and the tests of
+  `c2405a97a` still pass with the repair in place.
 - **AC-3.** CI is green on the exact candidate.
 
 ## Stop
 
-Hand back if the repair needs a kernel change, or if C needs a different
-mechanism from A. In that case A lands alone.
+Hand back if the repair needs a kernel change. Two shapes that are refused
+with or without `c2405a97a` belong to
+`LANG-LET-VALUE-LOST-IN-REFL-AND-INDEXED-BRANCH`.
 
-Checks: 4 fired: A, B and C were run on fourteen builds dated 12-10 to
-12-22. 6 fired: the bracket is on build dates, not commits, so the frame
-does not name a cause. 8 fired: B passes on every build, so it cannot
-show the repair and is a control only.
+Checks: 7 fired: A, C and both wrong-value twins were rerun as theorems on
+five builds. 8 fired: B and C pass on the base, so they are controls and
+cannot show the repair.

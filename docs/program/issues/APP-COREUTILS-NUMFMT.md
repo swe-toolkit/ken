@@ -6,7 +6,7 @@ owner: ergo
 size: M
 tier: T2
 gate: architect
-depends_on: [SPEC-DATA-HUMAN-SIZE-SCALE, APP-COREUTILS-BASE32]
+depends_on: [SPEC-DATA-HUMAN-SIZE-SCALE]
 blocks: []
 github: null
 origin: "Operator 2026-12-18: coreutils cycle 4 text slot; client of SPEC-DATA-HUMAN-SIZE-SCALE (Steward rulings evt_5avvc2mb1hy4d, evt_3t9am160z1d8v). Steward measured GNU numfmt 9.7 here, LC_ALL=C. Steward-framed 2026-12-21."
@@ -23,8 +23,8 @@ one number per line from standard input.
 
 ## Settled inputs
 
-- **Release.** Release when SPEC-DATA-HUMAN-SIZE-SCALE and BASE32 have
-  both landed; kick from main. Arguments, exits and the test harness
+- **Release.** From main `8cb945e03`, without waiting for BASE32: it
+  shares no file with this WP. Arguments, exits and the test harness
   follow the base64 tool. Standard input is read with `read
   ConsoleStream.Stdin`, as `examples/tree_mirror/tree_mirror.ken` does.
 - **Parsing.** An operand is ASCII digits only (leading zeros allowed)
@@ -38,8 +38,9 @@ one number per line from standard input.
     - `--to=si`: `0 999 1.0k 1.1k 1.1k 1.1k 1.2k 10k 1.1M 1.1M 19E`;
     - `--to=iec`: `0 999 1000 1023 1.0K 1.1K 1.1K 9.8K 1023K 1.0M 16E`;
     - `--to=iec-i`: as iec with `i` after each unit letter.
-  - Each result ends with LF. Standard input `1000` LF `2048` LF with
-    `--to=iec` prints `1000` LF `2.0K` LF.
+  - Each operand's result ends with LF. A result read from standard
+    input ends with LF exactly when its input line did. Standard input
+    `1000` LF `2048` LF with `--to=iec` prints `1000` LF `2.0K` LF.
   - The first invalid number prints `numfmt: invalid number: 'X'` on
     standard error and exits 2; earlier results are already printed and
     later ones are not (`1000 abc 2000` prints `1.0k` only). The same
@@ -51,6 +52,10 @@ one number per line from standard input.
   - GNU accepts a sign (`-1000` prints `-1.0k`), a fraction (`1.5` prints
     `2`), surrounding blanks (` 1000` prints ` 1.0k`), and values at or
     above `2^64` (`18446744073709551616` prints `19E`).
+  - GNU words a digit run with a bad suffix differently (`10x` and `0x10`
+    print `invalid suffix in input`, `1K` prints `rejecting suffix in
+    input`), and scales only the first field of an operand with a blank
+    (`2048 abc` prints `2.0K abc`, exit 0).
   - The 21 E-unit inputs where GNU's `long double` rounds down (HUMAN-SIZE
     frame, ruling `evt_5avvc2mb1hy4d`): the tool prints the exact ceiling.
   - A missing `--to`, `--to=none`, and every other option exit 1 with
