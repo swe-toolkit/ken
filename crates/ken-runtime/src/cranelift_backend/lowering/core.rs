@@ -3334,6 +3334,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         pending_recursive_call: None,
         pending_computational_ih_call: None,
         active_recursive_invocations: Vec::new(),
+        checked_callee_segment_selections: BTreeMap::new(),
         next_recursive_invocation_instance: 1,
         dynamic_splice_edges: BTreeMap::new(),
         next_dynamic_splice_edge: 1,
@@ -4561,12 +4562,13 @@ impl<'a> Lowering<'a> {
                             }
                             let dynamic_splice_edges =
                                 self.take_dynamic_splice_edges(&invocation)?;
-                            let installed = compose_oriented_subcontinuation(
+                            let installed = compose_oriented_subcontinuation_selecting(
                                 self.oriented_subcontinuation_plan.as_ref(),
                                 self.active_recursive_invocations.last().copied(),
                                 activation,
                                 invocation,
                                 dynamic_splice_edges,
+                                &mut self.checked_callee_segment_selections,
                             )?;
                             let frames = installed_oriented_eliminator_frames(&installed);
                             let mut composed = Vec::with_capacity(frames.len() + 2);
@@ -7400,13 +7402,14 @@ impl<'a> Lowering<'a> {
                     validate_recursor_invocation_segment(&invocation)?;
                 }
                 let dynamic_splice_edges = self.take_dynamic_splice_edges(&invocation)?;
-                let installed = compose_oriented_subcontinuation(
+                let installed = compose_oriented_subcontinuation_selecting(
                     self.oriented_subcontinuation_plan.as_ref(),
                     checked_ih_invocation
                         .or_else(|| self.active_recursive_invocations.last().copied()),
                     activation,
                     invocation,
                     dynamic_splice_edges,
+                    &mut self.checked_callee_segment_selections,
                 )?;
                 let mut composed = installed_oriented_eliminator_frames(&installed);
                 composed.push(EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary()));
@@ -19838,13 +19841,14 @@ impl<'a> Lowering<'a> {
                 }
                 let dynamic_splice_edges =
                     self.take_dynamic_splice_edges(&invocation)?;
-                let installed = compose_oriented_subcontinuation(
+                let installed = compose_oriented_subcontinuation_selecting(
                     self.oriented_subcontinuation_plan.as_ref(),
                     checked_ih_invocation
                         .or_else(|| self.active_recursive_invocations.last().copied()),
                     activation,
                     invocation,
                     dynamic_splice_edges,
+                    &mut self.checked_callee_segment_selections,
                 )?;
                 let mut frames = installed_oriented_eliminator_frames(&installed);
                 frames.push(EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary()));
