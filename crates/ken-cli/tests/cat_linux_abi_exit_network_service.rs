@@ -495,6 +495,18 @@ fn line_limit(executor: Executor<'_>) -> Transcript {
     run.transcript(IO, replies)
 }
 
+/// Twelve requests that arrive in one write. Work that doubles with each
+/// complete line in a read does not fit the profile's nodes here.
+fn requests_in_one_write(executor: Executor<'_>) -> Transcript {
+    let mut run = Run::start_on(executor, "64");
+    let mut a = run.client();
+    let mut replies = vec![a.answer(&b"q\n".repeat(12), "the first of twelve requests")];
+    replies.extend((1..12).map(|_| a.answer(b"", "a later request in the same write")));
+    run.stop(libc::SIGTERM);
+    a.eof();
+    run.transcript(IO, replies)
+}
+
 /// One accept and five replies, then an exhausted budget.
 fn exhausted_budget(executor: Executor<'_>) -> Transcript {
     let mut run = Run::start_on(executor, "6");
@@ -524,15 +536,14 @@ fn assert_native_matches_interpreter(
 /// Durable invariant. MEASURED: for one native build of line_service, the exit
 /// code, stdout, stderr and every reply line of each scenario, beside the same
 /// scenario under `ken run`: two interleaved peers ended by TERM and by INT, a
-/// request at and past the line limit, an exhausted budget, and three invalid
-/// argument lists.
+/// request at and past the line limit, twelve requests in one write, an
+/// exhausted budget, and three invalid argument lists.
 /// CLAIMED: line_service builds natively and matches the interpreter on these
 /// workloads. The rows above pin what that behavior is.
 /// GAP: parity is claimed for these workloads only. The native service runs
 /// out of stack or invocation nodes on a longer run that the interpreter
-/// serves; RT-NATIVE-TAIL-CALL-CYCLE-CONSTANT-STACK,
-/// RT-NATIVE-PER-ITERATION-NODE-RELEASE and
-/// RT-NATIVE-NODES-DOUBLE-PER-CONNECTION own that. No limit is asserted here.
+/// serves; RT-NATIVE-TAIL-CALL-CYCLE-CONSTANT-STACK and
+/// RT-NATIVE-PER-ITERATION-NODE-RELEASE own that. No limit is asserted here.
 /// Effect traces are not compared.
 #[test]
 fn line_service_native_build_matches_the_interpreter() {
@@ -558,6 +569,7 @@ fn line_service_native_build_matches_the_interpreter() {
         assert_native_matches_interpreter(case, &executable, |on| interleaved_peers(on, signal));
     }
     assert_native_matches_interpreter("line limit", &executable, line_limit);
+    assert_native_matches_interpreter("one write", &executable, requests_in_one_write);
     assert_native_matches_interpreter("budget", &executable, exhausted_budget);
     for args in [
         &["/tmp/line.sock"][..],

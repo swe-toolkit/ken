@@ -3242,8 +3242,13 @@ fn prepare_native_program_from_elaborated(
             _ => None,
         })
         .collect();
-    let faults =
-        crate::omega_erasure::FaultSet::of(&env.env, &normalization_env, &bodies, &type_level);
+    let mut work = crate::omega_erasure::KeptWork::of(
+        &env.env,
+        &normalization_env,
+        &bodies,
+        &type_level,
+        env.prelude_env.itree_id,
+    );
     // Recursive barriers give this normalization its own immutable environment.
     let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
     for symbol in &executable_declarations {
@@ -3272,12 +3277,13 @@ fn prepare_native_program_from_elaborated(
                 },
             ));
         };
+        work.enter_definition(*id);
         let normalized_body = crate::omega_erasure::normalize_runtime_body(
             &normalization_env,
             &mut ken_kernel::Context::new(),
             body,
             &type_level,
-            &faults,
+            &work,
             &mut normalized_omega_memo,
         );
         // Extract only from the actual normalized body, before rewriting its
