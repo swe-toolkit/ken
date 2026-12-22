@@ -2,14 +2,17 @@ program capabilities FS APartial
 
 -- Folds the file named by the first argument into Bytes with
 -- System.IO.foldFile, appending each chunk, and prints the outcome on one
--- line: `folded ` and the octets, `unreadable`, or `exceeded`. Every outcome
--- exits 0, so a printed line is the program's report and never a load
--- failure.
+-- line: `folded ` and the octets, `unopenable ` and the IOError,
+-- `unreadable ` and the reason, or `exceeded`. The reason names the
+-- ResourceError constructor and, for a host error, the IOError it carries.
+-- Every outcome exits 0, so a printed line is the program's report and never
+-- a load failure.
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.IO (FileExceeded, FileFold, FileFolded, FileUnreadable, foldFile)
+import Capability.System.IO
+  (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps APartial)
@@ -41,8 +44,42 @@ proc main
 fn describe (outcome : FileFold Bytes) : Bytes =
   match outcome {
     FileFolded contents ↦ bytes_concat (t "folded ") contents;
-    FileUnreadable ↦ t "unreadable";
+    FileUnopenable cause ↦ bytes_concat (t "unopenable ") (io_name cause);
+    FileUnreadable reason ↦ bytes_concat (t "unreadable ") (resource_name reason);
     FileExceeded ↦ t "exceeded"
+  }
+
+fn resource_name (reason : ResourceError) : Bytes =
+  match reason {
+    ResourceError.ResourceHostIO cause ↦ bytes_concat (t "ResourceHostIO ") (io_name cause);
+    ResourceError.Closed ↦ t "Closed";
+    ResourceError.MalformedResource ↦ t "MalformedResource";
+    ResourceError.RightNotHeld _ _ ↦ t "RightNotHeld";
+    ResourceError.ReleaseFailed _ _ cause ↦ bytes_concat (t "ReleaseFailed ") (io_name cause);
+    ResourceError.ResourceKindMismatch _ _ ↦ t "ResourceKindMismatch";
+    ResourceError.BufferLimit ↦ t "BufferLimit";
+    ResourceError.AllocationFailed ↦ t "AllocationFailed";
+    ResourceError.InvalidOffset ↦ t "InvalidOffset";
+    ResourceError.InvalidBounds ↦ t "InvalidBounds";
+    ResourceError.NoProgress ↦ t "NoProgress";
+    ResourceError.MappingLimit ↦ t "MappingLimit"
+  }
+
+fn io_name (cause : IOError) : Bytes =
+  match cause {
+    IOError.NotFound ↦ t "NotFound";
+    IOError.PermissionDenied ↦ t "PermissionDenied";
+    IOError.CapabilityDenied ↦ t "CapabilityDenied";
+    IOError.BrokenPipe ↦ t "BrokenPipe";
+    IOError.Interrupted ↦ t "Interrupted";
+    IOError.AlreadyExists ↦ t "AlreadyExists";
+    IOError.InvalidInput ↦ t "InvalidInput";
+    IOError.IsDirectory ↦ t "IsDirectory";
+    IOError.NotDirectory ↦ t "NotDirectory";
+    IOError.NotEmpty ↦ t "NotEmpty";
+    IOError.Unsupported ↦ t "Unsupported";
+    IOError.Revoked ↦ t "Revoked";
+    IOError.Other _ ↦ t "Other"
   }
 
 proc say (line : Bytes) : HostIO APartial ExitCode visits [Console] =

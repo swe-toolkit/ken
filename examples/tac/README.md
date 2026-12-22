@@ -28,8 +28,18 @@ so a record that spans two reads is one record. A file's records are written
 before the next file is read.
 
 - **0:** Every file was printed.
-- **1:** A file could not be opened or read. Stderr names it as given, and
-  the files after it are still printed.
+- **1:** A file could not be opened or read. Stderr carries GNU's message, and
+  the files after it are still printed. A file that cannot be opened gives `tac:
+  failed to open NAME for reading: REASON`, with NAME always quoted. A file that
+  opens and then fails to read, such as a directory, gives `tac: NAME: read
+  error: REASON`, with NAME quoted only when it needs quoting. NAME is quoted as
+  GNU quotes it. REASON is the C library's text for the host error.
+  CapabilityDenied and Revoked print `Capability denied` and `Capability
+  revoked`. A host error this tool does not name prints `Unrecognized error`
+  where GNU prints the C library's text, and so does a failure with no errno.
+  For a directory GNU tac seeks before it reads, so its errno depends on the
+  filesystem and may be `Invalid argument` or `Is a directory`; this tool reads,
+  and prints `Is a directory`.
 - **2:** Invalid invocation: no file, or an option.
 - **3:** A console write failed.
 

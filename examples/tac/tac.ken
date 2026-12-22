@@ -4,11 +4,14 @@ import Capability.Console.Text (write)
 
 import Capability.Process.Exit (exit_with_message, host_bind, host_console, host_pure)
 
-import Capability.System.IO (FileExceeded, FileFold, FileFolded, FileUnreadable, foldFile)
+import Capability.System.IO
+  (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
 
-import Data.Collections.Derived (reverse)
+import Data.Collections.Derived (list_append, reverse)
 
 import Data.Text.Lines (lines)
+
+import Data.Text.ShellEscape (shell_escape_body, shell_escape_bytes, shell_escape_double)
 
 -- tac FILE... prints the records of each file in reverse order, file by file
 -- in argument order. The records are Data.Text.Lines.lines of the whole file,
@@ -80,7 +83,8 @@ proc tac_files
         (foldFile APartial Bytes cap path (t "") (λseen octets. bytes_concat seen octets))
         (λoutcome.
           match outcome {
-            FileUnreadable ↦ report cap (bytes_concat (t "cannot read file: ") path) rest;
+            FileUnopenable cause ↦ report cap (cannot_open path cause) rest;
+            FileUnreadable why ↦ report cap (read_error path why) rest;
             FileExceeded ↦
               report cap (bytes_concat (t "file exceeds the requested range: ") path) rest;
             FileFolded contents ↦ emit cap status (reverse (List UInt8) (lines contents)) rest
@@ -132,3 +136,74 @@ proc emit
   }
 
 fn t (text : String) : Bytes = bytes_encode text
+
+-- The C library's text for each IOError, except three of the tool's own:
+-- CapabilityDenied and Revoked have no errno, and Other carries an errno the
+-- tool does not map.
+fn reason (cause : IOError) : Bytes =
+  match cause {
+    IOError.NotFound ↦ t "No such file or directory";
+    IOError.NotDirectory ↦ t "Not a directory";
+    IOError.PermissionDenied ↦ t "Permission denied";
+    IOError.CapabilityDenied ↦ t "Capability denied";
+    IOError.BrokenPipe ↦ t "Broken pipe";
+    IOError.Interrupted ↦ t "Interrupted system call";
+    IOError.AlreadyExists ↦ t "File exists";
+    IOError.InvalidInput ↦ t "Invalid argument";
+    IOError.IsDirectory ↦ t "Is a directory";
+    IOError.NotEmpty ↦ t "Directory not empty";
+    IOError.Unsupported ↦ t "Operation not supported";
+    IOError.Revoked ↦ t "Capability revoked";
+    IOError.Other _ ↦ t "Unrecognized error"
+  }
+
+-- A host error carries its IOError, on open, read or release; every other
+-- resource failure is the tool's own and has no errno.
+fn resource_reason (failure : ResourceError) : Bytes =
+  match failure {
+    ResourceError.ResourceHostIO cause ↦ reason cause;
+    ResourceError.Closed ↦ t "Unrecognized error";
+    ResourceError.MalformedResource ↦ t "Unrecognized error";
+    ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
+    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
+    ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
+    ResourceError.BufferLimit ↦ t "Unrecognized error";
+    ResourceError.AllocationFailed ↦ t "Unrecognized error";
+    ResourceError.InvalidOffset ↦ t "Unrecognized error";
+    ResourceError.InvalidBounds ↦ t "Unrecognized error";
+    ResourceError.NoProgress ↦ t "Unrecognized error";
+    ResourceError.MappingLimit ↦ t "Unrecognized error"
+  }
+
+-- GNU's message for a file tac cannot open: `tac: failed to open NAME for
+-- reading: REASON`, NAME always quoted.
+fn cannot_open (path : Bytes) (cause : IOError) : Bytes =
+  bytes_concat
+    (t "tac: failed to open ")
+    (bytes_concat (quoted path) (bytes_concat (t " for reading: ") (reason cause)))
+
+-- GNU's message for a file tac opened but cannot read: `tac: NAME: read
+-- error: REASON`, NAME quoted only when it needs quoting.
+fn read_error (path : Bytes) (why : ResourceError) : Bytes =
+  bytes_concat
+    (t "tac: ")
+    (bytes_concat
+      (shell_escape_bytes path)
+      (bytes_concat (t ": read error: ") (resource_reason why)))
+
+-- GNU's shell-escape-always quoting: double quotes when the name holds a
+-- single quote and nothing double quotes would expand, single quotes
+-- otherwise, as Data.Text.ShellEscape writes a name that needs quoting.
+fn quoted (name : Bytes) : Bytes =
+  let octets =
+    bytes_to_list name
+  in
+    list_to_bytes
+      (match shell_escape_double octets {
+        True ↦
+          Cons
+            UInt8
+            (34 : UInt8)
+            (list_append UInt8 octets (Cons UInt8 (34 : UInt8) (Nil UInt8)));
+        False ↦ Cons UInt8 (39 : UInt8) (shell_escape_body False octets)
+      })

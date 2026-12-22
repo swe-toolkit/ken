@@ -6,10 +6,13 @@ import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Exit (exit_with_message, host_bind, host_console, host_pure)
 
-import Capability.System.IO (FileExceeded, FileFold, FileFolded, FileUnreadable, foldFile)
+import Capability.System.IO
+  (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
 
 import Data.Text.Lines
   (Counts, count_bytes, counts_bytes_seen, counts_lines, counts_words, counts_zero)
+
+import Data.Text.ShellEscape (shell_escape_bytes)
 
 -- wc FILE... prints `lines words bytes FILE` for each operand, and a `total`
 -- line after more than one. The counts are Data.Text.Lines.count_bytes of the
@@ -63,10 +66,15 @@ proc wc_each
         (foldFile APartial Counts cap path counts_zero count_bytes)
         (λoutcome.
           match outcome {
-            FileUnreadable ↦
+            FileUnopenable cause ↦
               exit_with_message
                 APartial
-                (bytes_concat (t "cannot read file: ") path)
+                (cannot_count path (reason cause))
+                (ExitCode.Failure 1);
+            FileUnreadable why ↦
+              exit_with_message
+                APartial
+                (cannot_count path (resource_reason why))
                 (ExitCode.Failure 1);
             FileExceeded ↦
               exit_with_message
@@ -159,3 +167,46 @@ fn nat_to_int_from (acc : Int) (n : Nat) : Int =
 fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
 
 fn t (text : String) : Bytes = bytes_encode text
+
+-- GNU's message for a file wc cannot open or read: `wc: NAME: REASON`, NAME
+-- quoted only when it needs quoting.
+fn cannot_count (path : Bytes) (why : Bytes) : Bytes =
+  bytes_concat (t "wc: ") (bytes_concat (shell_escape_bytes path) (bytes_concat (t ": ") why))
+
+-- The C library's text for each IOError, except three of the tool's own:
+-- CapabilityDenied and Revoked have no errno, and Other carries an errno the
+-- tool does not map.
+fn reason (cause : IOError) : Bytes =
+  match cause {
+    IOError.NotFound ↦ t "No such file or directory";
+    IOError.NotDirectory ↦ t "Not a directory";
+    IOError.PermissionDenied ↦ t "Permission denied";
+    IOError.CapabilityDenied ↦ t "Capability denied";
+    IOError.BrokenPipe ↦ t "Broken pipe";
+    IOError.Interrupted ↦ t "Interrupted system call";
+    IOError.AlreadyExists ↦ t "File exists";
+    IOError.InvalidInput ↦ t "Invalid argument";
+    IOError.IsDirectory ↦ t "Is a directory";
+    IOError.NotEmpty ↦ t "Directory not empty";
+    IOError.Unsupported ↦ t "Operation not supported";
+    IOError.Revoked ↦ t "Capability revoked";
+    IOError.Other _ ↦ t "Unrecognized error"
+  }
+
+-- A host error carries its IOError, on open, read or release; every other
+-- resource failure is the tool's own and has no errno.
+fn resource_reason (failure : ResourceError) : Bytes =
+  match failure {
+    ResourceError.ResourceHostIO cause ↦ reason cause;
+    ResourceError.Closed ↦ t "Unrecognized error";
+    ResourceError.MalformedResource ↦ t "Unrecognized error";
+    ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
+    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
+    ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
+    ResourceError.BufferLimit ↦ t "Unrecognized error";
+    ResourceError.AllocationFailed ↦ t "Unrecognized error";
+    ResourceError.InvalidOffset ↦ t "Unrecognized error";
+    ResourceError.InvalidBounds ↦ t "Unrecognized error";
+    ResourceError.NoProgress ↦ t "Unrecognized error";
+    ResourceError.MappingLimit ↦ t "Unrecognized error"
+  }
