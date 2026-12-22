@@ -1488,7 +1488,7 @@ mod tests {
 
     /// Promise class: durable invariant. MEASURED: an opened root whose name
     /// was deleted, or a virtual root, refuses Unix acquisition on both arms.
-    /// CLAIMED: an unreadable/deleted root cannot regain path authority.
+    /// CLAIMED: a deleted root cannot regain path authority.
     /// THE GAP: this checks deletion and virtuality, not every readlink error.
     #[test]
     fn deleted_and_virtual_roots_refuse_both_unix_acquisitions() {
@@ -1516,6 +1516,55 @@ mod tests {
             assert_eq!(
                 connect(root, &address).unwrap_err(),
                 IoErrorIdentityV1::CapabilityDenied
+            );
+        }
+    }
+
+    /// Promise class: durable invariant. MEASURED: listen and connect under a
+    /// root whose mode changes after it is opened, as a user whom permission
+    /// bits bind. CLAIMED: resolution searches the root and never reads it, and
+    /// a missing permission is `PermissionDenied`, not `CapabilityDenied`. THE
+    /// GAP: every row changes the root itself, not a directory below it.
+    #[test]
+    fn a_root_needs_search_permission_and_not_read_permission() {
+        use std::os::unix::fs::PermissionsExt;
+        let set_mode = |path: &std::path::Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let dir = DatagramDir::new("root-mode");
+        set_mode(&dir.0, 0o700);
+        // Without this a run as root would pass the first row on any open.
+        let sealed = dir.0.join("precondition");
+        std::fs::write(&sealed, b"").unwrap();
+        set_mode(&sealed, 0);
+        assert_eq!(
+            std::fs::File::open(&sealed)
+                .map(drop)
+                .map_err(|error| error.kind()),
+            Err(std::io::ErrorKind::PermissionDenied),
+            "precondition: a plain read open of a mode-000 file is refused"
+        );
+        let root = dir.root();
+        let _live = listen(&root, &dir.unix("svc.sock")).unwrap();
+        let denied = Err(IoErrorIdentityV1::PermissionDenied);
+        for (mode, listens, connects) in [
+            (0o700, Ok(()), Ok(())),
+            (0o311, Ok(()), Ok(())),
+            (0o555, denied, Ok(())),
+            (0o444, denied, denied),
+            (0o000, denied, denied),
+        ] {
+            set_mode(&dir.0, mode);
+            let listened = listen(&root, &dir.unix("made.sock")).map(drop);
+            let connected = connect(&root, &dir.unix("svc.sock")).map(drop);
+            // Restored before an assertion can fail, so the directory is
+            // always removed.
+            set_mode(&dir.0, 0o700);
+            let _ = std::fs::remove_file(dir.0.join("made.sock"));
+            assert_eq!(
+                (listened, connected),
+                (listens, connects),
+                "mode {mode:03o}"
             );
         }
     }

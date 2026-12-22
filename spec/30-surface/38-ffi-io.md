@@ -1787,8 +1787,12 @@ admits paths reached without symlinks. A spelling that reaches the root
 only through a symbolic link is outside it. An empty or final-dot socket
 name and a listener's final component longer than 82 bytes return
 `IOError.InvalidInput`; a missing parent returns `IOError.NotFound`,
-and a non-directory parent returns `IOError.NotDirectory`. A deleted root,
-or one whose spelling cannot be read, returns `IOError.CapabilityDenied`.
+and a non-directory parent returns `IOError.NotDirectory`. Resolution needs
+search permission on the root and on each directory below it that the path
+goes through, and never read permission. Missing search permission on any
+of them returns `IOError.PermissionDenied`, as does a listener whose parent
+directory does not permit writing. A deleted root, or one for which the
+host reports no absolute path, returns `IOError.CapabilityDenied`.
 
 On a revoked originating grant, `NetAccept`, `NetReceive`, `NetSend`,
 `NetShutdown` and `NetLocalAddress` return the delivered FS/Net
