@@ -106,6 +106,12 @@ struct FileMetadataReplyV1 {
     uint8_t changed[16];
     uint8_t accessed[16];
     uint8_t born[16];
+    uint64_t owner;
+    uint64_t group;
+    uint64_t blocks;
+    uint64_t block_size;
+    uint64_t special_major;
+    uint64_t special_minor;
 };
 struct DatagramReceiptReplyV1 {
     uint64_t received;
@@ -214,6 +220,12 @@ int main(void) {
     FACT_OFFSET(FileMetadataReplyV1, changed);
     FACT_OFFSET(FileMetadataReplyV1, accessed);
     FACT_OFFSET(FileMetadataReplyV1, born);
+    FACT_OFFSET(FileMetadataReplyV1, owner);
+    FACT_OFFSET(FileMetadataReplyV1, group);
+    FACT_OFFSET(FileMetadataReplyV1, blocks);
+    FACT_OFFSET(FileMetadataReplyV1, block_size);
+    FACT_OFFSET(FileMetadataReplyV1, special_major);
+    FACT_OFFSET(FileMetadataReplyV1, special_minor);
     FACT_SIZE(DatagramReceiptReplyV1); FACT_ALIGN(DatagramReceiptReplyV1);
     FACT_OFFSET(DatagramReceiptReplyV1, received);
     FACT_OFFSET(DatagramReceiptReplyV1, span_start);

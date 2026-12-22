@@ -52,6 +52,8 @@ import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Data.Collections.Derived (list_append)
 
+import Data.Filesystem.Metadata (metadata_kind)
+
 import Data.Numeric.FixedWidth (intToUInt8)
 
 proc main
@@ -394,14 +396,15 @@ proc existing_kind
       match found {
         Err problem ↦ host_pure AFull Outcome (Refusal (cause problem));
         Ok metadata ↦
-          match metadata {
-            FileMetadata.MkFileMetadata _ kind _ _ _ _ _ _ _ _ _ ↦
-              match kind {
-                FileKind.KDirectory ↦ host_pure AFull Outcome AlreadyDirectory;
-                FileKind.KFile ↦ host_pure AFull Outcome (Refusal existing);
-                FileKind.KSymlink ↦ host_pure AFull Outcome (Refusal existing);
-                FileKind.KOther ↦ host_pure AFull Outcome (Refusal existing)
-              }
+          match metadata_kind metadata {
+            FileKind.KDirectory ↦ host_pure AFull Outcome AlreadyDirectory;
+            FileKind.KFile ↦ host_pure AFull Outcome (Refusal existing);
+            FileKind.KSymlink ↦ host_pure AFull Outcome (Refusal existing);
+            FileKind.KOther ↦ host_pure AFull Outcome (Refusal existing);
+            FileKind.KFifo ↦ host_pure AFull Outcome (Refusal existing);
+            FileKind.KSocket ↦ host_pure AFull Outcome (Refusal existing);
+            FileKind.KBlockDevice ↦ host_pure AFull Outcome (Refusal existing);
+            FileKind.KCharDevice ↦ host_pure AFull Outcome (Refusal existing)
           }
       })
 

@@ -33,6 +33,10 @@ kind suffix, or separating space is part of either result.
 | `KFile` | `7777` | `b"-rwsrwsrwt"` | `b"7777"` |
 | `KDirectory` | `0755` | `b"drwxr-xr-x"` | `b"755"` |
 | `KSymlink` | `0755` | `b"lrwxr-xr-x"` | `b"755"` |
+| `KFifo` | `0644` | `b"prw-r--r--"` | `b"644"` |
+| `KSocket` | `0755` | `b"srwxr-xr-x"` | `b"755"` |
+| `KBlockDevice` | `0660` | `b"brw-rw----"` | `b"660"` |
+| `KCharDevice` | `0666` | `b"crw-rw-rw-"` | `b"666"` |
 | `KOther` | `0755` | `b"?rwxr-xr-x"` | `b"755"` |
 
 In `4000`, set-user-ID is set and owner execute is clear, so the fourth
@@ -70,6 +74,8 @@ the `Int` boundary; the laws in §93.4 concern the inductive carrier.
 The fourteen `KFile` rows were measured with GNU coreutils 9.7 and
 `LC_ALL=C`. After `chmod MODE` on a temporary regular file, both fields
 of `stat -c '%A %a'` and the first ten bytes of `ls -ld` matched the table.
-Only binary I/O was observed, not reference source. The last three kind
-rows are derived from §93.2, not GNU mode measurements; in particular
-`KOther` deliberately yields `?`, not a more specific GNU kind byte.
+The four rows for a FIFO, a socket and the two device kinds match
+`stat -c '%A %a'` of the same GNU binary on an entry of that kind and mode.
+Only binary I/O was observed, not reference source. The `KDirectory`,
+`KSymlink` and `KOther` rows are derived from §93.2, not GNU mode
+measurements; `KOther` yields `?`, since the host names no type for it.

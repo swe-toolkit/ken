@@ -128,7 +128,11 @@ fn kind_glyph (kind : FileKind) : UInt8 =
     FileKind.KFile ↦ (45 : UInt8);
     FileKind.KDirectory ↦ (100 : UInt8);
     FileKind.KSymlink ↦ (108 : UInt8);
-    FileKind.KOther ↦ (63 : UInt8)
+    FileKind.KOther ↦ (63 : UInt8);
+    FileKind.KFifo ↦ (112 : UInt8);
+    FileKind.KSocket ↦ (115 : UInt8);
+    FileKind.KBlockDevice ↦ (98 : UInt8);
+    FileKind.KCharDevice ↦ (99 : UInt8)
   }
 
 fn flag_glyph (flag : Bool) (shown : UInt8) : UInt8 =
@@ -241,13 +245,13 @@ fn octal_first
 
 ## Using it
 
-For a client of `file_metadata` or `resourceMetadata`, match on the third
-field of `FileMetadata.MkFileMetadata` before rendering. An absent mode is
-not mode zero. For `Some n`, call `mode_bits_from_int n` and render the
+For a client of `file_metadata` or `resourceMetadata`, match on
+`metadata_mode` of `Data.Filesystem.Metadata` before rendering. An absent
+mode is not mode zero. For `Some n`, call `mode_bits_from_int n` and render the
 resulting `ModeBits`. For example, decimal 2541 (octal `4755`) renders as
 `-rwsr-xr-x` for `FileKind.KFile` and as `4755` in octal. For
-`FileKind.KOther` the same mode renders as `?rwsr-xr-x`, with octal
-unchanged.
+`FileKind.KSocket` the same mode renders as `srwsr-xr-x`, with octal
+unchanged. `FileKind.KOther`, a type the host does not name, gives `?`.
 
 ## Laws & proofs
 
@@ -454,7 +458,11 @@ theorem kind_printable
     FileKind.KFile ↦ λh. h;
     FileKind.KDirectory ↦ λh. h;
     FileKind.KSymlink ↦ λh. h;
-    FileKind.KOther ↦ λh. h
+    FileKind.KOther ↦ λh. h;
+    FileKind.KFifo ↦ λh. h;
+    FileKind.KSocket ↦ λh. h;
+    FileKind.KBlockDevice ↦ λh. h;
+    FileKind.KCharDevice ↦ λh. h
   }
 
 theorem symbolic_list_printable
@@ -1045,7 +1053,23 @@ fn read_kind (b : UInt8) : Option FileKind =
             False ↦
               match byte_is (63 : Int) b {
                 True ↦ Some FileKind FileKind.KOther;
-                False ↦ None FileKind
+                False ↦
+                  match byte_is (112 : Int) b {
+                    True ↦ Some FileKind FileKind.KFifo;
+                    False ↦
+                      match byte_is (115 : Int) b {
+                        True ↦ Some FileKind FileKind.KSocket;
+                        False ↦
+                          match byte_is (98 : Int) b {
+                            True ↦ Some FileKind FileKind.KBlockDevice;
+                            False ↦
+                              match byte_is (99 : Int) b {
+                                True ↦ Some FileKind FileKind.KCharDevice;
+                                False ↦ None FileKind
+                              }
+                          }
+                      }
+                  }
               }
           }
       }
@@ -1058,7 +1082,11 @@ theorem kind_back
     FileKind.KFile ↦ Proved;
     FileKind.KDirectory ↦ Proved;
     FileKind.KSymlink ↦ Proved;
-    FileKind.KOther ↦ Proved
+    FileKind.KOther ↦ Proved;
+    FileKind.KFifo ↦ Proved;
+    FileKind.KSocket ↦ Proved;
+    FileKind.KBlockDevice ↦ Proved;
+    FileKind.KCharDevice ↦ Proved
   }
 
 pub data ModeShown = MkModeShown FileKind ModeBits
@@ -1403,7 +1431,7 @@ parsers. They do not accept a `chmod` or `mkdir` command-line grammar.
 - [File metadata](../../../../spec/30-surface/38-ffi-io.md) gives the
   `FileMetadata` field order and Linux `statx` mapping.
 - [Mode text seed](../../../../conformance/stdlib/filesystem/seed-file-mode-text.md)
-  records the GNU 9.7 binary observations and the Ken-specific kind cases.
+  records the GNU 9.7 binary observations and the derived kind cases.
 
 ## Trust & derivation
 

@@ -245,8 +245,9 @@ claim with no conformance case is a claim no one can rely on
   stream EOF and datagram bounds for zero windows; blocking-socket behavior;
   and the exported accept-lifetime plan.
 - `surface/ffi-io/seed-filesystem-metadata.md` — RT-FS-METADATA
-  `38 §1.12`: both metadata APIs report `FileKind.KOther` for a FIFO with no
-  reader or writer, under a finite observation bound.
+  `38 §1.12`: both metadata APIs report `FileKind.KFifo` for a FIFO with no
+  reader or writer, under a finite observation bound; the owner, block and
+  device-number fields of each kind; and the kinds in a directory batch.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.

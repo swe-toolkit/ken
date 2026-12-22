@@ -1138,9 +1138,16 @@ fn directory_entries_decoder_is_bounded_and_consumes_the_whole_payload() {
     let mut trailing = valid.clone();
     trailing.push(0);
     assert_eq!(run_directory_reply_fixture(ENTRIES, trailing), -1);
-    let mut invalid_kind = valid.clone();
-    *invalid_kind.last_mut().unwrap() = 4;
-    assert_eq!(run_directory_reply_fixture(ENTRIES, invalid_kind), -1);
+    let with_kind = |tag: u8| {
+        let mut payload = valid.clone();
+        *payload.last_mut().unwrap() = tag;
+        payload
+    };
+    for kind in ken_host::FsNodeKindV1::ALL {
+        assert_eq!(run_directory_reply_fixture(ENTRIES, with_kind(kind.tag())), 0, "{kind:?}");
+    }
+    let unknown = ken_host::FsNodeKindV1::ALL.len() as u8;
+    assert_eq!(run_directory_reply_fixture(ENTRIES, with_kind(unknown)), -1);
     let mut impossible_count = valid;
     impossible_count[0] = 2;
     assert_eq!(run_directory_reply_fixture(ENTRIES, impossible_count), -1);
@@ -2818,7 +2825,7 @@ fn wide_metadata_handle_expr(
         scrutinee: Box::new(RuntimeExpr::Var(0)),
         cases: vec![RuntimeMatchCase {
             constructor: symbols.file_metadata.clone(),
-            binders: 11,
+            binders: 17,
             body: match field {
                 WideMetadataField::Size => check(),
                 WideMetadataField::Inode => RuntimeExpr::Match {
@@ -2976,7 +2983,7 @@ fn px8i_metadata_big_fixture(symbols: &crate::NativeProcessSymbols) -> RuntimeEx
                     scrutinee: Box::new(RuntimeExpr::Var(0)),
                     cases: vec![crate::RuntimeMatchCase {
                         constructor: symbols.file_metadata.clone(),
-                        binders: 11,
+                        binders: 17,
                         body: px8n_failure(
                             symbols,
                             RuntimeExpr::If {

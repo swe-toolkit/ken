@@ -190,6 +190,11 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     SignalUser2,
     SignalTerminate,
     MkDeadline,
+    /// The rest of the Linux file kinds append after every established role.
+    FileKindFifo,
+    FileKindSocket,
+    FileKindBlockDevice,
+    FileKindCharDevice,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -315,6 +320,10 @@ impl SynthesizedFixedConstructorRole {
         Self::SignalUser2,
         Self::SignalTerminate,
         Self::MkDeadline,
+        Self::FileKindFifo,
+        Self::FileKindSocket,
+        Self::FileKindBlockDevice,
+        Self::FileKindCharDevice,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -374,6 +383,10 @@ impl SynthesizedFixedConstructorRole {
             Self::FileKindDirectory => &symbols.file_kind_directory,
             Self::FileKindSymlink => &symbols.file_kind_symlink,
             Self::FileKindOther => &symbols.file_kind_other,
+            Self::FileKindFifo => &symbols.file_kind_fifo,
+            Self::FileKindSocket => &symbols.file_kind_socket,
+            Self::FileKindBlockDevice => &symbols.file_kind_block_device,
+            Self::FileKindCharDevice => &symbols.file_kind_char_device,
             Self::FileOperationRename => &symbols.file_operation_rename,
             Self::FileOperationReadDirectory => &symbols.file_operation_read_directory,
             Self::FileOperationCreateDirectory => &symbols.file_operation_create_directory,

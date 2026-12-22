@@ -112,7 +112,7 @@ data ShadowProgress = ReadSome | ReadEof | Wrote
 data ShadowFileOps =
   MkFileError | OpReadFile | OpWriteFile | OpChangeMode | OpAppendFile | OpMetadata | OpRename |
   OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory
-data ShadowMetadata = MkFileMetadata | MkDirEntry | KFile | KDirectory | KSymlink | KOther
+data ShadowMetadata = MkFileMetadata | MkDirEntry | KFile | KDirectory | KSymlink | KOther | KFifo | KSocket | KBlockDevice | KCharDevice
 data ShadowOps = Read | Write | Flush | IsTerminal | WallNow | MonotonicNow | SleepUntil | RandomBytes | ReadFile | WriteFile | AppendFile | Metadata | CreateDirectory | RemoveFile | RemoveDirectory | Rename | ChangeMode
 
 const two : Nat = Suc (Suc Zero)
@@ -190,6 +190,10 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowMetadata", "KDirectory"),
     ("ShadowMetadata", "KSymlink"),
     ("ShadowMetadata", "KOther"),
+    ("ShadowMetadata", "KFifo"),
+    ("ShadowMetadata", "KSocket"),
+    ("ShadowMetadata", "KBlockDevice"),
+    ("ShadowMetadata", "KCharDevice"),
     ("ShadowOps", "Read"),
     ("ShadowOps", "Write"),
     ("ShadowOps", "Flush"),

@@ -63,7 +63,7 @@ enum MetadataPayload {
 
 fn metadata_option_entries(
     layout: &ken_host::FileMetadataReplyLayoutV1,
-) -> [(u32, u64, u32, MetadataPayload); 7] {
+) -> [(u32, u64, u32, MetadataPayload); 12] {
     use MetadataPayload::{Instant, Int, Mode};
     let fields = [
         (2, Mode),
@@ -73,6 +73,11 @@ fn metadata_option_entries(
         (8, Instant),
         (9, Instant),
         (10, Instant),
+        (11, Int),
+        (12, Int),
+        (13, Int),
+        (15, Int),
+        (16, Int),
     ];
     std::array::from_fn(|i| {
         let (field, payload) = fields[i];
@@ -123,6 +128,36 @@ fn abi_s4_native_metadata_option_entries_match_the_generated_layout() {
                 64,
                 base + fact("OFFSET_FileMetadataReplyV1_born"),
                 Instant
+            ),
+            (
+                11,
+                128,
+                base + fact("OFFSET_FileMetadataReplyV1_owner"),
+                Int
+            ),
+            (
+                12,
+                256,
+                base + fact("OFFSET_FileMetadataReplyV1_group"),
+                Int
+            ),
+            (
+                13,
+                512,
+                base + fact("OFFSET_FileMetadataReplyV1_blocks"),
+                Int
+            ),
+            (
+                15,
+                1024,
+                base + fact("OFFSET_FileMetadataReplyV1_special_major"),
+                Int
+            ),
+            (
+                16,
+                2048,
+                base + fact("OFFSET_FileMetadataReplyV1_special_minor"),
+                Int
             ),
         ]
     );
@@ -334,6 +369,10 @@ fn runtime_producible_constructors(
         file_kind_directory,
         file_kind_symlink,
         file_kind_other,
+        file_kind_fifo,
+        file_kind_socket,
+        file_kind_block_device,
+        file_kind_char_device,
         file_operation_rename,
         file_operation_read_directory,
         file_operation_create_directory,
@@ -404,6 +443,10 @@ fn runtime_producible_constructors(
         file_kind_directory,
         file_kind_symlink,
         file_kind_other,
+        file_kind_fifo,
+        file_kind_socket,
+        file_kind_block_device,
+        file_kind_char_device,
         file_operation_rename,
         file_operation_read_directory,
         file_operation_create_directory,
@@ -2271,6 +2314,50 @@ impl<'a> Lowering<'a> {
         Ok(self.lowered_from_scalar_pair(ScalarMergeKind::Int, pair))
     }
 
+    /// The `FileKind` a checked host kind tag selects, for both replies that
+    /// carry one. The match has no `_` arm: a new host kind fails to compile
+    /// until it has a constructor.
+    fn lower_file_kind(
+        &self,
+        origin: StaticOriginId,
+        root: &SynthesizedAggregatePath,
+        tag: cranelift_codegen::ir::Value,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<Lowered, CraneliftBackendError> {
+        use ken_host::FsNodeKindV1 as K;
+        use SynthesizedFixedConstructorRole as R;
+        let symbols = &self.process_symbols;
+        let alternatives = K::ALL
+            .into_iter()
+            .map(|kind| {
+                let (role, symbol) = match kind {
+                    K::File => (R::FileKindFile, &symbols.file_kind_file),
+                    K::Directory => (R::FileKindDirectory, &symbols.file_kind_directory),
+                    K::Symlink => (R::FileKindSymlink, &symbols.file_kind_symlink),
+                    K::Other => (R::FileKindOther, &symbols.file_kind_other),
+                    K::Fifo => (R::FileKindFifo, &symbols.file_kind_fifo),
+                    K::Socket => (R::FileKindSocket, &symbols.file_kind_socket),
+                    K::BlockDevice => (R::FileKindBlockDevice, &symbols.file_kind_block_device),
+                    K::CharDevice => (R::FileKindCharDevice, &symbols.file_kind_char_device),
+                };
+                self.synthesized_dynamic_alternative(
+                    origin,
+                    root,
+                    u32::from(kind.tag()),
+                    i64::from(kind.tag()),
+                    role,
+                    symbol.clone(),
+                    Vec::new(),
+                    seats,
+                )
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Lowered::DynamicConstructor(DynamicConstructorV1 {
+            discriminator: tag,
+            alternatives,
+        }))
+    }
+
     fn lower_file_metadata_reply(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -2292,45 +2379,20 @@ impl<'a> Lowering<'a> {
             builder.ins().stack_load(types::I64, reply, offset as i32)
         };
         let present = load(builder, layout.present);
-        let unknown = builder.ins().band_imm(present, !0x7f);
+        let unknown = builder.ins().band_imm(present, !0xfff);
         Self::require_i64(builder, unknown, 0);
         let kind_tag = load(builder, layout.kind);
-        Self::require_one_of_i64(builder, kind_tag, &[0, 1, 2, 3]);
-        let kind_root = root.field(1);
-        let alternatives = [
-            (R::FileKindFile, &self.process_symbols.file_kind_file),
-            (
-                R::FileKindDirectory,
-                &self.process_symbols.file_kind_directory,
-            ),
-            (R::FileKindSymlink, &self.process_symbols.file_kind_symlink),
-            (R::FileKindOther, &self.process_symbols.file_kind_other),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, (role, symbol))| {
-            self.synthesized_dynamic_alternative(
-                origin,
-                &kind_root,
-                index as u32,
-                index as i64,
-                role,
-                symbol.clone(),
-                Vec::new(),
-                seats,
-            )
-        })
-        .collect::<Result<_, _>>()?;
-        let kind = Lowered::DynamicConstructor(DynamicConstructorV1 {
-            discriminator: kind_tag,
-            alternatives,
-        });
+        let known = ken_host::FsNodeKindV1::ALL.map(|kind| i64::from(kind.tag()));
+        Self::require_one_of_i64(builder, kind_tag, &known);
+        let kind = self.lower_file_kind(origin, &root.field(1), kind_tag, seats)?;
         let size = load(builder, layout.size);
         let size = self.lower_unsigned_u64_int(builder, size)?;
         let major = load(builder, layout.device_major);
         let major = self.lower_unsigned_u64_int(builder, major)?;
         let minor = load(builder, layout.device_minor);
         let minor = self.lower_unsigned_u64_int(builder, minor)?;
+        let block_size = load(builder, layout.block_size);
+        let block_size = self.lower_unsigned_u64_int(builder, block_size)?;
         let mut fields = vec![
             SynthesizedArgument::Scalar(size),
             SynthesizedArgument::Dynamic(kind),
@@ -2341,6 +2403,9 @@ impl<'a> Lowering<'a> {
                     SynthesizedArgument::Scalar(major.clone()),
                     SynthesizedArgument::Scalar(minor.clone()),
                 ]);
+            }
+            if field == 15 {
+                fields.push(SynthesizedArgument::Scalar(block_size.clone()));
             }
             fields.push(self.lower_file_metadata_option(
                 builder,
@@ -4146,7 +4211,7 @@ impl<'a> Lowering<'a> {
         let kind_fits = builder.ins().icmp_imm(
             cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThanOrEqual,
             kind,
-            3,
+            ken_host::FsNodeKindV1::ALL.len() as i64 - 1,
         );
         Self::require_nonzero(builder, kind_fits);
         let next_cursor = builder.ins().iadd_imm(kind_offset, 1);
@@ -4223,51 +4288,7 @@ impl<'a> Lowering<'a> {
             .load(types::I8, MemFlags::trusted(), kind_pointer, 0);
         let kind = builder.ins().uextend(types::I64, kind);
         let kind_root = cons_path.field(0).field(1);
-        let kind_value = Lowered::DynamicConstructor(DynamicConstructorV1 {
-            discriminator: kind,
-            alternatives: vec![
-                self.synthesized_dynamic_alternative(
-                    static_origin,
-                    &kind_root,
-                    0,
-                    0,
-                    Role::FileKindFile,
-                    self.process_symbols.file_kind_file.clone(),
-                    Vec::new(),
-                    seats,
-                )?,
-                self.synthesized_dynamic_alternative(
-                    static_origin,
-                    &kind_root,
-                    1,
-                    1,
-                    Role::FileKindDirectory,
-                    self.process_symbols.file_kind_directory.clone(),
-                    Vec::new(),
-                    seats,
-                )?,
-                self.synthesized_dynamic_alternative(
-                    static_origin,
-                    &kind_root,
-                    2,
-                    2,
-                    Role::FileKindSymlink,
-                    self.process_symbols.file_kind_symlink.clone(),
-                    Vec::new(),
-                    seats,
-                )?,
-                self.synthesized_dynamic_alternative(
-                    static_origin,
-                    &kind_root,
-                    3,
-                    3,
-                    Role::FileKindOther,
-                    self.process_symbols.file_kind_other.clone(),
-                    Vec::new(),
-                    seats,
-                )?,
-            ],
-        });
+        let kind_value = self.lower_file_kind(static_origin, &kind_root, kind, seats)?;
         let name = Lowered::ResponseBytes(
             response.rebuild_from_collected(name_pointer, name_length),
         );

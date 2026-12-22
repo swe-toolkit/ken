@@ -5389,11 +5389,30 @@ pub struct FSIds {
     pub k_directory_id: GlobalId,
     pub k_symlink_id: GlobalId,
     pub k_other_id: GlobalId,
+    pub k_fifo_id: GlobalId,
+    pub k_socket_id: GlobalId,
+    pub k_block_device_id: GlobalId,
+    pub k_char_device_id: GlobalId,
     pub nil_id: GlobalId,
     pub cons_id: GlobalId,
 }
 
 impl FSIds {
+    /// The `FileKind` constructor of a host kind, for both replies that carry
+    /// one.
+    fn file_kind(&self, kind: ken_host::FsNodeKindV1) -> GlobalId {
+        match kind {
+            ken_host::FsNodeKindV1::File => self.k_file_id,
+            ken_host::FsNodeKindV1::Directory => self.k_directory_id,
+            ken_host::FsNodeKindV1::Symlink => self.k_symlink_id,
+            ken_host::FsNodeKindV1::Other => self.k_other_id,
+            ken_host::FsNodeKindV1::Fifo => self.k_fifo_id,
+            ken_host::FsNodeKindV1::Socket => self.k_socket_id,
+            ken_host::FsNodeKindV1::BlockDevice => self.k_block_device_id,
+            ken_host::FsNodeKindV1::CharDevice => self.k_char_device_id,
+        }
+    }
+
     pub fn from_elab(prelude: &ken_elaborator::prelude::PreludeEnv) -> Option<Self> {
         let roles = &prelude.runtime_roles;
         Some(Self {
@@ -5504,6 +5523,10 @@ impl FSIds {
             k_directory_id: roles.file_kind_directory,
             k_symlink_id: roles.file_kind_symlink,
             k_other_id: roles.file_kind_other,
+            k_fifo_id: roles.file_kind_fifo,
+            k_socket_id: roles.file_kind_socket,
+            k_block_device_id: roles.file_kind_block_device,
+            k_char_device_id: roles.file_kind_char_device,
             nil_id: roles.list_nil,
             cons_id: roles.list_cons,
         })
@@ -7826,12 +7849,7 @@ fn reify_host_reply_v1(
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::FileMetadata(
             metadata,
         )) => {
-            let kind = match metadata.kind {
-                ken_host::FsNodeKindV1::File => fs.k_file_id,
-                ken_host::FsNodeKindV1::Directory => fs.k_directory_id,
-                ken_host::FsNodeKindV1::Symlink => fs.k_symlink_id,
-                ken_host::FsNodeKindV1::Other => fs.k_other_id,
-            };
+            let kind = fs.file_kind(metadata.kind);
             let kind = make_ctor(kind, vec![], store);
             let (instant, index) = globals.constructor(fs.metadata_instant_id).ok_or(())?;
             let Term::Pi(int, instant) = &instant.constructors.get(index).ok_or(())?.type_ else {
@@ -7845,7 +7863,8 @@ fn reify_host_reply_v1(
                     None => make_ctor(fs.none_id, vec![element.clone()], store),
                 }
             };
-            let number = |value: u64| EvalVal::BigInt(BigInt::from(value));
+            // Canonical, so that a primitive that takes a small `Int` accepts it.
+            let number = |value: u64| EvalVal::from(BigInt::from(value));
             let integer = |value: Option<u64>, store: &mut EvalStore| {
                 optional(&int, value.map(number), store)
             };
@@ -7853,7 +7872,7 @@ fn reify_host_reply_v1(
                 let payload = value.map(|time| {
                     make_ctor(
                         fs.metadata_instant_id,
-                        vec![EvalVal::BigInt(BigInt::from(time))],
+                        vec![EvalVal::from(BigInt::from(time))],
                         store,
                     )
                 });
@@ -7871,6 +7890,12 @@ fn reify_host_reply_v1(
                 time(metadata.changed, store),
                 time(metadata.accessed, store),
                 time(metadata.born, store),
+                integer(metadata.owner, store),
+                integer(metadata.group, store),
+                integer(metadata.blocks, store),
+                number(metadata.block_size),
+                integer(metadata.special_major, store),
+                integer(metadata.special_minor, store),
             ];
             make_ctor(fs.mk_file_metadata_id, fields, store)
         }
@@ -7885,12 +7910,7 @@ fn reify_host_reply_v1(
             let list = entries.into_iter().rev().fold(
                 make_ctor(fs.nil_id, vec![elem.clone()], store),
                 |tail, entry| {
-                    let kind = match entry.kind {
-                        ken_host::FsNodeKindV1::File => fs.k_file_id,
-                        ken_host::FsNodeKindV1::Directory => fs.k_directory_id,
-                        ken_host::FsNodeKindV1::Symlink => fs.k_symlink_id,
-                        ken_host::FsNodeKindV1::Other => fs.k_other_id,
-                    };
+                    let kind = fs.file_kind(entry.kind);
                     let kind = make_ctor(kind, vec![], store);
                     let value = make_ctor(
                         fs.mk_dir_entry_id,
@@ -9277,6 +9297,10 @@ mod px5b_effect_observation_tests {
             k_directory_id: id(),
             k_symlink_id: id(),
             k_other_id: id(),
+            k_fifo_id: id(),
+            k_socket_id: id(),
+            k_block_device_id: id(),
+            k_char_device_id: id(),
         }
     }
 
@@ -10361,6 +10385,8 @@ mod px5b_effect_observation_tests {
                 panic!("expected FileMetadata, got {payload:?}");
             };
             assert_eq!(*id, fs.mk_file_metadata_id);
+            // A small number is an `Int`: `bytes_slice` takes no other form.
+            assert!(matches!(args[0], EvalVal::Int(19)), "{:?}", args[0]);
             let EvalVal::Ctor { id, args, .. } = &args[6] else {
                 panic!("expected Option Int inode");
             };

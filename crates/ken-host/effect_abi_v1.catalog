@@ -20,6 +20,11 @@ tag|metadata_present.modified|8
 tag|metadata_present.changed|16
 tag|metadata_present.accessed|32
 tag|metadata_present.born|64
+tag|metadata_present.owner|128
+tag|metadata_present.group|256
+tag|metadata_present.blocks|512
+tag|metadata_present.special_major|1024
+tag|metadata_present.special_minor|2048
 tag|reply.resource_error|6
 tag|reply.read_progress|7
 tag|reply.write_progress|8

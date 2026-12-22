@@ -2135,13 +2135,17 @@ proc main (input : ProcessInput) (caps : ProgramCaps APartial)
                 (\file_result. match file_result {
                   Err _ |-> host_pure APartial ExitCode (ExitCode.Failure 94) ;
                   Ok file_metadata_result |-> match file_metadata_result {
-                    FileMetadata.MkFileMetadata file_size file_kind _mode _links _major _minor _inode _modified _changed _accessed _born |->
+                    FileMetadata.MkFileMetadata file_size file_kind _mode _links _major _minor _inode _modified _changed _accessed _born _ _ _ _ _ _ |->
                       match eq_int file_size 5 {
                         False |-> host_pure APartial ExitCode (ExitCode.Failure 95) ;
                         True |-> match file_kind {
                           FileKind.KDirectory |-> host_pure APartial ExitCode (ExitCode.Failure 96) ;
                           FileKind.KSymlink |-> host_pure APartial ExitCode (ExitCode.Failure 97) ;
                           FileKind.KOther |-> host_pure APartial ExitCode (ExitCode.Failure 98) ;
+                          FileKind.KFifo |-> host_pure APartial ExitCode (ExitCode.Failure 98) ;
+                          FileKind.KSocket |-> host_pure APartial ExitCode (ExitCode.Failure 98) ;
+                          FileKind.KBlockDevice |-> host_pure APartial ExitCode (ExitCode.Failure 98) ;
+                          FileKind.KCharDevice |-> host_pure APartial ExitCode (ExitCode.Failure 98) ;
                           FileKind.KFile |->
                             host_bind APartial (Result FileError FileMetadata) ExitCode
                               (host_fs APartial (Result FileError FileMetadata)
@@ -2149,11 +2153,15 @@ proc main (input : ProcessInput) (caps : ProgramCaps APartial)
                               (\directory_result. match directory_result {
                                 Err _ |-> host_pure APartial ExitCode (ExitCode.Failure 99) ;
                                 Ok directory_metadata |-> match directory_metadata {
-                                  FileMetadata.MkFileMetadata _directory_size directory_kind _mode _links _major _minor _inode _modified _changed _accessed _born |->
+                                  FileMetadata.MkFileMetadata _directory_size directory_kind _mode _links _major _minor _inode _modified _changed _accessed _born _ _ _ _ _ _ |->
                                     match directory_kind {
                                       FileKind.KFile |-> host_pure APartial ExitCode (ExitCode.Failure 100) ;
                                       FileKind.KSymlink |-> host_pure APartial ExitCode (ExitCode.Failure 101) ;
                                       FileKind.KOther |-> host_pure APartial ExitCode (ExitCode.Failure 102) ;
+                                      FileKind.KFifo |-> host_pure APartial ExitCode (ExitCode.Failure 102) ;
+                                      FileKind.KSocket |-> host_pure APartial ExitCode (ExitCode.Failure 102) ;
+                                      FileKind.KBlockDevice |-> host_pure APartial ExitCode (ExitCode.Failure 102) ;
+                                      FileKind.KCharDevice |-> host_pure APartial ExitCode (ExitCode.Failure 102) ;
                                       FileKind.KDirectory |-> host_pure APartial ExitCode ExitCode.Success
                                     }
                                 }
@@ -4287,7 +4295,7 @@ import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBody
 
 fn file_witness (meta : FileMetadata) (by_path : Bool) : Bool =
   match meta {
-    FileMetadata.MkFileMetadata size kind mode links major minor inode modified changed accessed born |->
+    FileMetadata.MkFileMetadata size kind mode links major minor inode modified changed accessed born _ _ _ _ _ _ |->
       match kind {
         FileKind.KFile |-> match by_path {
           True |-> __path_check;
@@ -4295,7 +4303,11 @@ fn file_witness (meta : FileMetadata) (by_path : Bool) : Bool =
         };
         FileKind.KDirectory |-> False;
         FileKind.KSymlink |-> False;
-        FileKind.KOther |-> False
+        FileKind.KOther |-> False;
+        FileKind.KFifo |-> False;
+        FileKind.KSocket |-> False;
+        FileKind.KBlockDevice |-> False;
+        FileKind.KCharDevice |-> False
       }
   }
 

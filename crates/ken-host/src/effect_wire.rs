@@ -399,15 +399,7 @@ fn put_socket_address(out: &mut Vec<u8>, address: &crate::SocketAddressV1) -> Re
 }
 
 fn put_node_kind(out: &mut Vec<u8>, kind: FsNodeKindV1) {
-    put_u8(
-        out,
-        match kind {
-            FsNodeKindV1::File => 0,
-            FsNodeKindV1::Directory => 1,
-            FsNodeKindV1::Symlink => 2,
-            FsNodeKindV1::Other => 3,
-        },
-    );
+    put_u8(out, kind.tag());
 }
 
 fn put_option<T>(out: &mut Vec<u8>, value: Option<T>, put: impl FnOnce(&mut Vec<u8>, T)) {
@@ -461,6 +453,12 @@ fn put_reply(out: &mut Vec<u8>, reply: &CanonicalReplyV1) -> Result<(), EffectTr
             ] {
                 put_option(out, time, |out, value| out.extend(value.to_be_bytes()));
             }
+            put_option(out, metadata.owner, put_u64);
+            put_option(out, metadata.group, put_u64);
+            put_option(out, metadata.blocks, put_u64);
+            put_u64(out, metadata.block_size);
+            put_option(out, metadata.special_major, put_u64);
+            put_option(out, metadata.special_minor, put_u64);
         }
         CanonicalReplyV1::DirectoryEnd => put_u8(out, 17),
         CanonicalReplyV1::DirectoryEntries(entries) => {
@@ -988,13 +986,7 @@ fn get_mapping_protection(
     }
 }
 fn get_node_kind(cursor: &mut Cursor<'_>) -> Result<FsNodeKindV1, EffectTraceWireError> {
-    match cursor.u8()? {
-        0 => Ok(FsNodeKindV1::File),
-        1 => Ok(FsNodeKindV1::Directory),
-        2 => Ok(FsNodeKindV1::Symlink),
-        3 => Ok(FsNodeKindV1::Other),
-        _ => Err(EffectTraceWireError),
-    }
+    FsNodeKindV1::from_tag(cursor.u8()?).ok_or(EffectTraceWireError)
 }
 fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTraceWireError> {
     Ok(match cursor.u8()? {
@@ -1291,6 +1283,12 @@ fn get_reply(cursor: &mut Cursor<'_>) -> Result<CanonicalReplyV1, EffectTraceWir
                 changed: get_option(cursor, get_metadata_time)?,
                 accessed: get_option(cursor, get_metadata_time)?,
                 born: get_option(cursor, get_metadata_time)?,
+                owner: get_option(cursor, Cursor::u64)?,
+                group: get_option(cursor, Cursor::u64)?,
+                blocks: get_option(cursor, Cursor::u64)?,
+                block_size: cursor.u64()?,
+                special_major: get_option(cursor, Cursor::u64)?,
+                special_minor: get_option(cursor, Cursor::u64)?,
             })
         }
         17 => CanonicalReplyV1::DirectoryEnd,
@@ -1784,7 +1782,10 @@ mod tests {
         };
         assert_eq!(get_reply(&mut cursor).unwrap(), reply);
         assert_eq!(cursor.remaining(), 0);
-        assert_eq!(absent.last(), Some(&0));
+        // After the birth time: three absent options, the I/O size, and two
+        // absent options.
+        let born = absent.len() - (3 + 8 + 2) - 1;
+        assert_eq!(absent[born], 0);
 
         row.born = Some(0);
         let mut zero = Vec::new();
@@ -1796,14 +1797,15 @@ mod tests {
         };
         assert_eq!(get_reply(&mut cursor).unwrap(), reply);
         assert_eq!(cursor.remaining(), 0);
-        assert_eq!(&zero[..absent.len() - 1], &absent[..absent.len() - 1]);
+        assert_eq!(&zero[..born], &absent[..born]);
         assert_eq!(
-            &zero[absent.len() - 1..],
+            &zero[born..][..17],
             &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         );
+        assert_eq!(&zero[born + 17..], &absent[born + 1..]);
 
         let mut malformed = absent.clone();
-        *malformed.last_mut().unwrap() = 2;
+        malformed[born] = 2;
         assert_eq!(
             get_reply(&mut Cursor {
                 bytes: &malformed,

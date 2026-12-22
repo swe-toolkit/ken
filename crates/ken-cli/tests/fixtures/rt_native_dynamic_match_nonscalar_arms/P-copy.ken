@@ -97,7 +97,11 @@ fn kind_tag (kind : FileKind) : Bytes =
     FileKind.KFile ↦ (t "file");
     FileKind.KDirectory ↦ (t "dir");
     FileKind.KSymlink ↦ (t "symlink");
-    FileKind.KOther ↦ (t "other")
+    FileKind.KOther ↦ (t "other");
+    FileKind.KFifo ↦ (t "other");
+    FileKind.KSocket ↦ (t "other");
+    FileKind.KBlockDevice ↦ (t "other");
+    FileKind.KCharDevice ↦ (t "other")
   }
 
 fn digit (value : Int) : Bytes =
@@ -126,7 +130,7 @@ fn mode_text (mode : Option Int) : Bytes =
 
 fn metadata_text (metadata : FileMetadata) : Bytes =
   match metadata {
-    FileMetadata.MkFileMetadata size kind mode links major minor inode m c a b ↦
+    FileMetadata.MkFileMetadata size kind mode links major minor inode m c a b _ _ _ _ _ _ ↦
       bytes_concat
         (bytes_concat (int_text size) (t " "))
         (bytes_concat (kind_tag kind) (bytes_concat (t " ") (mode_text mode)))

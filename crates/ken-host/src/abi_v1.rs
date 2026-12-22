@@ -548,6 +548,12 @@ pub struct FileMetadataReplyV1 {
     pub changed: [u8; 16],
     pub accessed: [u8; 16],
     pub born: [u8; 16],
+    pub owner: u64,
+    pub group: u64,
+    pub blocks: u64,
+    pub block_size: u64,
+    pub special_major: u64,
+    pub special_minor: u64,
 }
 
 const METADATA_PRESENT_MODE: u64 = 1;
@@ -557,6 +563,11 @@ const METADATA_PRESENT_MODIFIED: u64 = 8;
 const METADATA_PRESENT_CHANGED: u64 = 16;
 const METADATA_PRESENT_ACCESSED: u64 = 32;
 const METADATA_PRESENT_BORN: u64 = 64;
+const METADATA_PRESENT_OWNER: u64 = 128;
+const METADATA_PRESENT_GROUP: u64 = 256;
+const METADATA_PRESENT_BLOCKS: u64 = 512;
+const METADATA_PRESENT_SPECIAL_MAJOR: u64 = 1024;
+const METADATA_PRESENT_SPECIAL_MINOR: u64 = 2048;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1789,12 +1800,7 @@ fn encode_directory_entries_reply_v1(entries: &[crate::DirEntryV1]) -> Vec<u8> {
                 .to_le_bytes(),
         );
         encoded.extend_from_slice(&entry.name);
-        encoded.push(match entry.kind {
-            crate::FsNodeKindV1::File => 0,
-            crate::FsNodeKindV1::Directory => 1,
-            crate::FsNodeKindV1::Symlink => 2,
-            crate::FsNodeKindV1::Other => 3,
-        });
+        encoded.push(entry.kind.tag());
     }
     encoded
 }
@@ -1819,13 +1825,7 @@ fn decode_directory_entries_reply_v1(bytes: &[u8]) -> Option<Vec<crate::DirEntry
         let end = cursor.checked_add(length)?;
         let name = bytes.get(cursor..end)?.to_vec();
         cursor = end;
-        let kind = match *bytes.get(cursor)? {
-            0 => crate::FsNodeKindV1::File,
-            1 => crate::FsNodeKindV1::Directory,
-            2 => crate::FsNodeKindV1::Symlink,
-            3 => crate::FsNodeKindV1::Other,
-            _ => return None,
-        };
+        let kind = crate::FsNodeKindV1::from_tag(*bytes.get(cursor)?)?;
         cursor += 1;
         entries.push(crate::DirEntryV1 { name, kind });
     }
@@ -1837,14 +1837,10 @@ fn decode_directory_entries_reply_v1(bytes: &[u8]) -> Option<Vec<crate::DirEntry
 pub fn file_metadata_reply_record_v1(metadata: &crate::FileMetadataV1) -> FileMetadataReplyV1 {
     let mut record = FileMetadataReplyV1 {
         size: metadata.size,
-        kind: match metadata.kind {
-            crate::FsNodeKindV1::File => 0,
-            crate::FsNodeKindV1::Directory => 1,
-            crate::FsNodeKindV1::Symlink => 2,
-            crate::FsNodeKindV1::Other => 3,
-        },
+        kind: u64::from(metadata.kind.tag()),
         device_major: metadata.device_major,
         device_minor: metadata.device_minor,
+        block_size: metadata.block_size,
         ..FileMetadataReplyV1::default()
     };
     macro_rules! supplied {
@@ -1862,6 +1858,11 @@ pub fn file_metadata_reply_record_v1(metadata: &crate::FileMetadataV1) -> FileMe
     supplied!(changed, METADATA_PRESENT_CHANGED, to_be_bytes);
     supplied!(accessed, METADATA_PRESENT_ACCESSED, to_be_bytes);
     supplied!(born, METADATA_PRESENT_BORN, to_be_bytes);
+    supplied!(owner, METADATA_PRESENT_OWNER);
+    supplied!(group, METADATA_PRESENT_GROUP);
+    supplied!(blocks, METADATA_PRESENT_BLOCKS);
+    supplied!(special_major, METADATA_PRESENT_SPECIAL_MAJOR);
+    supplied!(special_minor, METADATA_PRESENT_SPECIAL_MINOR);
     record
 }
 
@@ -3888,6 +3889,12 @@ mod tests {
         offset!("FileMetadataReplyV1", FileMetadataReplyV1, changed);
         offset!("FileMetadataReplyV1", FileMetadataReplyV1, accessed);
         offset!("FileMetadataReplyV1", FileMetadataReplyV1, born);
+        offset!("FileMetadataReplyV1", FileMetadataReplyV1, owner);
+        offset!("FileMetadataReplyV1", FileMetadataReplyV1, group);
+        offset!("FileMetadataReplyV1", FileMetadataReplyV1, blocks);
+        offset!("FileMetadataReplyV1", FileMetadataReplyV1, block_size);
+        offset!("FileMetadataReplyV1", FileMetadataReplyV1, special_major);
+        offset!("FileMetadataReplyV1", FileMetadataReplyV1, special_minor);
         // **`ABI-R3` `D3`** -- this was a length assertion over the generated
         // catalog against the literal 25, not reproduced here because `AC-3`'s
         // control greps for that spelling. The loop below
@@ -3949,6 +3956,26 @@ mod tests {
         assert_eq!(
             effect_binding("tag", "metadata_present.born"),
             METADATA_PRESENT_BORN
+        );
+        assert_eq!(
+            effect_binding("tag", "metadata_present.owner"),
+            METADATA_PRESENT_OWNER
+        );
+        assert_eq!(
+            effect_binding("tag", "metadata_present.group"),
+            METADATA_PRESENT_GROUP
+        );
+        assert_eq!(
+            effect_binding("tag", "metadata_present.blocks"),
+            METADATA_PRESENT_BLOCKS
+        );
+        assert_eq!(
+            effect_binding("tag", "metadata_present.special_major"),
+            METADATA_PRESENT_SPECIAL_MAJOR
+        );
+        assert_eq!(
+            effect_binding("tag", "metadata_present.special_minor"),
+            METADATA_PRESENT_SPECIAL_MINOR
         );
         assert_eq!(
             effect_binding("tag", "reply.resource_error"),
@@ -4194,7 +4221,9 @@ mod tests {
         trailing.push(0);
         assert_eq!(decode_directory_entries_reply_v1(&trailing), None);
         let mut invalid_kind = encoded.to_vec();
-        *invalid_kind.last_mut().unwrap() = 4;
+        *invalid_kind.last_mut().unwrap() = (0..=u8::MAX)
+            .find(|tag| crate::FsNodeKindV1::from_tag(*tag).is_none())
+            .expect("some tag names no kind");
         assert_eq!(decode_directory_entries_reply_v1(&invalid_kind), None);
         let mut impossible_count = encoded.to_vec();
         impossible_count[0] = 3;
@@ -5189,15 +5218,7 @@ mod tests {
             assert_eq!(reply.detail, 0);
             assert_eq!(reply.bytes.len, 0);
             assert_eq!(reply.metadata.size, expected_size);
-            assert_eq!(
-                reply.metadata.kind,
-                match expected_kind {
-                    crate::FsNodeKindV1::File => 0,
-                    crate::FsNodeKindV1::Directory => 1,
-                    crate::FsNodeKindV1::Symlink => 2,
-                    crate::FsNodeKindV1::Other => 3,
-                }
-            );
+            assert_eq!(reply.metadata.kind, u64::from(expected_kind.tag()));
             assert!(reply.bytes.data.is_null());
             assert_eq!(reply.effective_request, 0);
 
@@ -6802,9 +6823,15 @@ mod tests {
             changed: Some(8),
             accessed: Some(9),
             born: Some(10),
+            owner: Some(17),
+            group: Some(18),
+            blocks: Some(19),
+            block_size: 20,
+            special_major: Some(21),
+            special_minor: Some(22),
         };
         let known = FileMetadataReplyV1 {
-            present: 0x7f,
+            present: 0xfff,
             size: 13,
             kind: 1,
             mode: 0o641,
@@ -6816,6 +6843,12 @@ mod tests {
             changed: 8_i128.to_be_bytes(),
             accessed: 9_i128.to_be_bytes(),
             born: 10_i128.to_be_bytes(),
+            owner: 17,
+            group: 18,
+            blocks: 19,
+            block_size: 20,
+            special_major: 21,
+            special_minor: 22,
         };
         let put = |reply: &mut HostReplyV1, metadata, ctx: &mut ProcessContext| {
             set_reply(
@@ -6848,6 +6881,11 @@ mod tests {
         missing!(changed, 16, [0; 16]);
         missing!(accessed, 32, [0; 16]);
         missing!(born, 64, [0; 16]);
+        missing!(owner, 128, 0);
+        missing!(group, 256, 0);
+        missing!(blocks, 512, 0);
+        missing!(special_major, 1024, 0);
+        missing!(special_minor, 2048, 0);
         unsafe { ken_host_invocation_v1_finish(initialized.context, 0) };
     }
 

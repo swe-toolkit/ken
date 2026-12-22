@@ -98,7 +98,7 @@ constructor still has the same checked parent and `GlobalId`.
 | `ChildExit` (floor) | Yes | `ChildExit.Exited` and `ChildExit.Signaled` are the complete checked wait-result family; neither leaf is bare-reserved. |
 | `ReadResult` (floor) | Yes | `ReadResult.Chunk` and `ReadResult.Eof` are the complete checked Console-read reply family; bare leaves are not reserved. |
 | `FileMetadata` (floor) | Yes | The native-selected constructor resolves only as `FileMetadata.MkFileMetadata`, with no bare reservation. |
-| `FileKind` (floor) | Yes | The four native-selected kind cases resolve only as `FileKind.KFile`, `FileKind.KDirectory`, `FileKind.KSymlink` and `FileKind.KOther`. |
+| `FileKind` (floor) | Yes | The eight native-selected kind cases resolve only as `FileKind.KFile`, `FileKind.KDirectory`, `FileKind.KSymlink`, `FileKind.KOther`, `FileKind.KFifo`, `FileKind.KSocket`, `FileKind.KBlockDevice` and `FileKind.KCharDevice`. |
 | `DirEntry` (floor) | Yes | The native-selected constructor resolves only as `DirEntry.MkDirEntry`, with no bare reservation. |
 | `FileOperation` (floor; former package home) | Yes | All ten checked path-operation cases resolve only as `FileOperation.Op*` paths; the old bare exports and home rows were withdrawn together at Increment 3a. |
 | `SocketAddress` (floor) | Yes | `PrivateSocketIPv4`, `PrivateSocketIPv6` and `PrivateSocketUnix` are private at their qualified paths and no leaf is bare-reserved; values come only from the `Capability.Net.Stream` smart constructors, which `Capability.Net.Datagram` re-exports. |
@@ -297,6 +297,10 @@ alone reserves a name.
 | `KDirectory` (qualified floor constructor) | Native metadata kind ID; source `FileKind.KDirectory`. |
 | `KSymlink` (qualified floor constructor) | Native metadata kind ID; source `FileKind.KSymlink`. |
 | `KOther` (qualified floor constructor) | Native metadata kind ID; source `FileKind.KOther`. |
+| `KFifo` (qualified floor constructor) | Native metadata kind ID; source `FileKind.KFifo`. |
+| `KSocket` (qualified floor constructor) | Native metadata kind ID; source `FileKind.KSocket`. |
+| `KBlockDevice` (qualified floor constructor) | Native metadata kind ID; source `FileKind.KBlockDevice`. |
+| `KCharDevice` (qualified floor constructor) | Native metadata kind ID; source `FileKind.KCharDevice`. |
 | `MkDirEntry` (qualified floor constructor) | Native directory entry ID; source `DirEntry.MkDirEntry`. |
 | `OpReadFile` (qualified floor constructor) | Exact FileError operation ID; source `FileOperation.OpReadFile`. |
 | `OpWriteFile` (qualified floor constructor) | Exact FileError operation ID; source `FileOperation.OpWriteFile`. |

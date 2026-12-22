@@ -236,6 +236,23 @@ fn assert_current_target_abi() -> HostResult<()> {
         .map_err(|error| io::Error::new(io::ErrorKind::Unsupported, error.to_string()).into())
 }
 
+/// The one reading of a Linux file type. Every case is listed, so a type this
+/// host learns to name cannot stay `Other` by omission.
+#[cfg(target_os = "linux")]
+fn node_kind_from_file_type(kind: rustix::fs::FileType) -> FsNodeKindV1 {
+    use rustix::fs::FileType;
+    match kind {
+        FileType::RegularFile => FsNodeKindV1::File,
+        FileType::Directory => FsNodeKindV1::Directory,
+        FileType::Symlink => FsNodeKindV1::Symlink,
+        FileType::Fifo => FsNodeKindV1::Fifo,
+        FileType::Socket => FsNodeKindV1::Socket,
+        FileType::BlockDevice => FsNodeKindV1::BlockDevice,
+        FileType::CharacterDevice => FsNodeKindV1::CharDevice,
+        FileType::Unknown => FsNodeKindV1::Other,
+    }
+}
+
 /// Convert a single Linux status record without consulting any other source.
 #[cfg(target_os = "linux")]
 pub fn file_metadata_from_statx(status: &rustix::fs::Statx) -> io::Result<FileMetadataV1> {
@@ -261,14 +278,13 @@ pub fn file_metadata_from_statx(status: &rustix::fs::Statx) -> io::Result<FileMe
             ))
         }
     };
+    let kind = node_kind_from_file_type(FileType::from_raw_mode(status.stx_mode.into()));
+    // Linux defines the special-file numbers only for a device node, and 0:0
+    // is a real number there, so any other kind has none.
+    let special = matches!(kind, FsNodeKindV1::BlockDevice | FsNodeKindV1::CharDevice);
     Ok(FileMetadataV1 {
         size: status.stx_size,
-        kind: match FileType::from_raw_mode(status.stx_mode.into()) {
-            FileType::RegularFile => FsNodeKindV1::File,
-            FileType::Directory => FsNodeKindV1::Directory,
-            FileType::Symlink => FsNodeKindV1::Symlink,
-            _ => FsNodeKindV1::Other,
-        },
+        kind,
         mode: mask
             .contains(F::MODE)
             .then_some(u64::from(status.stx_mode & 0o7777)),
@@ -282,6 +298,12 @@ pub fn file_metadata_from_statx(status: &rustix::fs::Statx) -> io::Result<FileMe
         changed: time(F::CTIME, status.stx_ctime)?,
         accessed: time(F::ATIME, status.stx_atime)?,
         born: time(F::BTIME, status.stx_btime)?,
+        owner: mask.contains(F::UID).then_some(u64::from(status.stx_uid)),
+        group: mask.contains(F::GID).then_some(u64::from(status.stx_gid)),
+        blocks: mask.contains(F::BLOCKS).then_some(status.stx_blocks),
+        block_size: u64::from(status.stx_blksize),
+        special_major: special.then_some(u64::from(status.stx_rdev_major)),
+        special_minor: special.then_some(u64::from(status.stx_rdev_minor)),
     })
 }
 
@@ -636,12 +658,7 @@ mod linux {
                 };
                 entries.push(DirEntryV1 {
                     name: name.to_bytes().to_vec(),
-                    kind: match kind {
-                        FileType::RegularFile => FsNodeKindV1::File,
-                        FileType::Directory => FsNodeKindV1::Directory,
-                        FileType::Symlink => FsNodeKindV1::Symlink,
-                        _ => FsNodeKindV1::Other,
-                    },
+                    kind: node_kind_from_file_type(kind),
                 });
             }
             // Don't let next() refill after a nonempty batch. A fill with
@@ -1546,7 +1563,7 @@ mod tests {
         let mut status = statx(&fd, "", AtFlags::EMPTY_PATH, F::BASIC_STATS | F::BTIME)
             .expect("statx test seed");
         status.stx_mask = (F::BASIC_STATS | F::BTIME).bits();
-        status.stx_mode = libc::S_IFIFO as u16 | 0o640;
+        status.stx_mode = libc::S_IFBLK as u16 | 0o640;
         status.stx_size = 100;
         status.stx_nlink = 3;
         status.stx_dev_major = 22;
@@ -1560,9 +1577,15 @@ mod tests {
         status.stx_atime.tv_nsec = 9;
         status.stx_btime.tv_sec = 10;
         status.stx_btime.tv_nsec = 11;
+        status.stx_uid = 55;
+        status.stx_gid = 66;
+        status.stx_blocks = 77;
+        status.stx_blksize = 88;
+        status.stx_rdev_major = 99;
+        status.stx_rdev_minor = 111;
         let full = FileMetadataV1 {
             size: 100,
-            kind: FsNodeKindV1::Other,
+            kind: FsNodeKindV1::BlockDevice,
             mode: Some(0o640),
             links: Some(3),
             device_major: 22,
@@ -1572,9 +1595,15 @@ mod tests {
             changed: Some(6_000_000_007),
             accessed: Some(8_000_000_009),
             born: Some(10_000_000_011),
+            owner: Some(55),
+            group: Some(66),
+            blocks: Some(77),
+            block_size: 88,
+            special_major: Some(99),
+            special_minor: Some(111),
         };
         assert_eq!(file_metadata_from_statx(&status).unwrap(), full);
-        let cases: [(F, fn(&mut FileMetadataV1)); 7] = [
+        let cases: [(F, fn(&mut FileMetadataV1)); 10] = [
             (F::MODE, |x| x.mode = None),
             (F::NLINK, |x| x.links = None),
             (F::INO, |x| x.inode = None),
@@ -1582,6 +1611,9 @@ mod tests {
             (F::CTIME, |x| x.changed = None),
             (F::ATIME, |x| x.accessed = None),
             (F::BTIME, |x| x.born = None),
+            (F::UID, |x| x.owner = None),
+            (F::GID, |x| x.group = None),
+            (F::BLOCKS, |x| x.blocks = None),
         ];
         for (bit, remove) in cases {
             let mut masked = status;
@@ -1593,6 +1625,29 @@ mod tests {
                 expected,
                 "{bit:?}"
             );
+        }
+        // The special-file numbers follow the kind; the record above keeps
+        // both of its numbers in every row.
+        for (raw, kind, special) in [
+            (libc::S_IFREG, FsNodeKindV1::File, false),
+            (libc::S_IFDIR, FsNodeKindV1::Directory, false),
+            (libc::S_IFLNK, FsNodeKindV1::Symlink, false),
+            (libc::S_IFIFO, FsNodeKindV1::Fifo, false),
+            (libc::S_IFSOCK, FsNodeKindV1::Socket, false),
+            (libc::S_IFBLK, FsNodeKindV1::BlockDevice, true),
+            (libc::S_IFCHR, FsNodeKindV1::CharDevice, true),
+            (0, FsNodeKindV1::Other, false),
+        ] {
+            let mut other = status;
+            other.stx_mode = raw as u16 | 0o640;
+            let mut expected = full.clone();
+            expected.kind = kind;
+            if !special {
+                expected.special_major = None;
+                expected.special_minor = None;
+            }
+            assert_eq!(file_metadata_from_statx(&other).unwrap(), expected);
+            assert_eq!(FsNodeKindV1::ALL[usize::from(kind.tag())], kind);
         }
         for bit in [F::SIZE, F::TYPE] {
             let mut masked = status;
