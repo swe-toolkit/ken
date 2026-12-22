@@ -47,17 +47,19 @@ stop and report the mismatch; do not build around it.
 ## Deliverable
 
 A metadata open that uses `O_PATH | O_NOFOLLOW`, in both lanes.
-`O_PATH | O_NOFOLLOW` opens a symlink itself instead of failing with
-`ELOOP`, so the refusal that exists today by accident of the open must
-become a decision.
+Native `walk` refuses a symlink first, in `reject_symlink`
+(`abi_v1.rs:731`); the interpreter's refusal is the open's `ELOOP`. Both
+need the decision below.
 
-**AC-0, to the Architect before code:** under `NoFollow`, does a final
-component that is a symlink return the link's own metadata, or stay
-`CapabilityDenied`? ADR 0017 section 3b, step 4 says a symlink component
-is `SymlinkDenied`. Reporting the link itself follows nothing and gives
-`KSymlink` a producer, and `du` needs it. Any earlier symlink component
-stays refused in either case. The ruling also says whether opening a
-resource with `FsOpenModeV1::Metadata` takes the same open.
+**AC-0, ruled `evt_3m3h328pzy6h6`: a final symlink reports itself as
+`KSymlink`; `link/` and earlier symlinks stay refused; a resource opened with
+`FsOpenModeV1::Metadata` takes the same rule.** The question was: under
+`NoFollow`, does a final component that is a symlink return the link's own
+metadata, or stay `CapabilityDenied`? ADR 0017 section 3b, step 4 says a
+symlink component is `SymlinkDenied`. Reporting the link itself follows
+nothing and gives `KSymlink` a producer, and `du` needs it. Any earlier
+symlink component stays refused in either case. The ruling also says whether
+opening a resource with `FsOpenModeV1::Metadata` takes the same open.
 
 The spec-author adds the ruled sentence to `spec/30-surface/38-ffi-io.md`
 at the `file_metadata` paragraph, on the same candidate, and corrects the
@@ -86,8 +88,8 @@ operation, right or capability.
 - `statx` on an `O_PATH` descriptor lacks a field `FileMetadata` needs.
 - The ruling needs a new right, host operation or change to `SymlinkPolicy`.
 
-Checks: 2 fired: the refusal of a symlink sits on the open's `ELOOP`, so
-the repair removes it unless AC-0 restores it. 3 fired: landed callers of
+Checks: 2 fired: the refusal of a symlink sits on the open's `ELOOP` in the
+interpreter and on `reject_symlink` in native. 3 fired: landed callers of
 `file_metadata` are `ls`, `mkdir`, `tree_mirror` and `kv_service`;
 `mkdir -p` and `tree_mirror` match on `KSymlink`, so AC-0 must name what
 each does if the case becomes reachable. 8 fired: the read open gives a

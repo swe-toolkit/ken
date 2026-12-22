@@ -18,8 +18,8 @@ origin: "Operator 2026-12-18: coreutils cycle 4 depth slot. Steward measured GNU
 
 `sort [-nru] [FILE...]` prints what `LC_ALL=C sort` prints. Convert
 `examples/sort/sort.ken` and its README into one literate
-`examples/sort/sort.ken.md`, as `cat` did, with usage, divergences and
-authoring findings in its prose.
+`examples/sort/sort.ken.md`, modelled on `expand` and `base64`, with usage,
+divergences and authoring findings in its prose.
 
 ## Settled inputs (main `e82ba9f7e`)
 
@@ -55,9 +55,11 @@ authoring findings in its prose.
 - **Long numbers.** `123456789012345678901234567890` sorts before
   `123456789012345678901234567891` under `-n`, and after it under `-nr`.
 - **Failures.** A missing file prints `sort: cannot read: nope: No such
-  file or directory`, prints no records and exits 2. A directory prints
-  `sort: read failed: /tmp: Is a directory`, exit 2. These replace the
-  tool's own messages and its exit 1.
+  file or directory`, prints no records and exits 2. A directory `d` prints
+  `sort: read failed: d: Is a directory`, exit 2. Every operand is checked
+  to exist before any is read, so `sort d nope` reports `nope`. These
+  replace the tool's own messages and its exit 1. An absolute path is
+  refused under the working-directory grant: record it as a divergence.
 - **Pending overlap.** `CAT-SYSTEM-IO-READ-RANGE-FAILED-STATE`
   `18306cbf6` changes four lines of `sort.ken` (the `ReadRangeError`
   type arguments). Whichever lands second carries them over.
