@@ -62,7 +62,7 @@ fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial
 ## runtime/evaluation/strict-fault-precedes-later-effect
 
 - spec: `42 §2` and `§6.4`, `45 §4`, `18a §5.2` (`div_int`), `§5.7`
-  (`int_to_uint8_raw`), `§5.8` (`bytes_encode`), `36 §2.1` (Console Write),
+  (`int_to_uint8_raw`), `38 §1.4` (`bytes_encode`), `36 §2.1` (Console Write),
   `30-intrinsic-ledger` (host status for `ExitCode.Failure`). See also
   [Console.Text] for byte output and [Process.Exit] §2 for the exit ABI.
 - given: the strict initializer precedes a console write; the continuation
