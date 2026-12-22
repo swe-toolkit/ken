@@ -60,6 +60,8 @@ Then the host, both executors, spec 38, the seeds and the clients.
   `stat -c '%u %g %b %o %F'`, in `ken run` and in a native build. The file has
   a hole, so its blocks and its size disagree.
 - **AC-2.** A cleared mask bit gives `None` for its field, and never a zero.
+  The preferred I/O size has no bit and is always supplied. The special-file
+  device numbers are `Some` exactly for block and character devices.
 - **AC-3.** Every landed client passes its test. CI is green.
 - **Mutation.** Exchanging uid and gid reddens AC-1. The fixture therefore
   needs a file whose two numbers differ; a unit row on a made-up reply is

@@ -46,9 +46,12 @@ AC-0 to the Architect before code: the measured cause and the repair.
 
 ## Acceptance
 
-- **AC-1.** The program, its `Nat`-goal form and its lambda-bound form build
-  natively and print what `ken run` prints. Each is red at the base with
-  `E0065`.
+- **AC-1.** The `J` program, which passes `p` to a recursive call inside a `J`,
+  builds natively and prints what `ken run` prints. It is red at the base with
+  `E0065`. Each of the three programs above moves from `E0065` to `E0075`
+  `unsupported_dependent_motive`, and a row pins that refusal. (Amended
+  2026-12-22 on `evt_5bytfw8q6hktf`: the native build of the three goes to a
+  successor.)
 - **AC-2.** The three forms that build today still build with unchanged
   output. Reverting the repair reddens AC-1.
 - **AC-3.** The planner still refuses a plan whose premise has the wrong type;

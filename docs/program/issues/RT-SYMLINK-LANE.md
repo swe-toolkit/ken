@@ -1,135 +1,95 @@
 ---
 id: RT-SYMLINK-LANE
-title: "SymlinkPolicy is honoured by the interpreter lane and unreachable in the native lane — FollowWithinScope has no native behaviour"
-status: draft
-owner: runtime
-size: TBD
-gate: none
-depends_on: []
+title: "cat LINK, wc LINK and ls LINKDIR fail with Capability denied even when the link stays inside the granted directory. ADR 0017's FollowWithinScope policy has no native code, and nothing ever grants it. Let a program follow a link that stays in scope"
+status: ready
+owner: foundation
+size: M
+tier: T1
+gate: architect
+depends_on: [RT-FS-HOLD-WITHOUT-READ-OPEN]
 blocks: []
 github: null
-origin: surfaced during ABI-R1 (2026-07-26) when two opposite universal prose claims about symlink enforcement were BOTH blocked. Node filed by the Steward on the operator's standing directive that discovered work becomes a tracked node rather than a prose aside. Agents cannot create tracked work (COORDINATION §2).
+origin: "ABI-R1 (2026-07-26) found that the native host never branches on SymlinkPolicy. Operator 2026-12-18: coreutils tools are also a search for weaknesses in the language or compiler; every landed file tool states this divergence. Reframed as a product repair by the Steward 2026-12-22."
 ---
 
-> ## ▶ THIS NODE EXISTS BECAUSE A PROSE WP COULD NOT STATE THE TRUTH IN ONE SENTENCE
->
-> `ABI-R1` corrected the `Capability/Filesystem` security-boundary paragraph. It
-> took **three candidates**, and the two that were blocked were blocked for
-> **opposite** universal claims about the same mechanism:
->
-> | candidate | claimed | blocked by |
-> |---|---|---|
-> | `0c8b77fc` | the resolver **enforces** the scope's `SymlinkPolicy` | Architect |
-> | `f93a81bd` | resolution **does not consult** it | QA |
->
-> ⭐ **Neither universal is true, and that is the finding.** The landed prose
-> therefore stops at the true common statement — `SymlinkPolicy` is a **carried,
-> per-scope, two-state** mechanism — and says nothing about enforcement in either
-> direction. ⛔ **That is an honest floor, not a resolution.** The divergence
-> underneath it is a **code** question, which is this node.
+# Follow a symbolic link that stays inside the grant
 
-## The measurement — full-stream, at `origin/main` 2026-07-26
+## Objective
 
-⛔ **Stated with the pipe named, because the first version of this measurement was
-wrong.** A `git grep … | head -20` reported *"no production consumer branches on
-the policy"* and the window cut the deciding line off the bottom. Re-measured with
-no truncation; counts are `grep -c` over the whole stream, tests excluded.
+A Ken program can open a file or directory through a symbolic link whose
+target lies under its granted root. A link that leaves the root is still
+refused. The interpreter and native code agree.
 
-**Six production reads of a scope's `.symlink` field:**
+## Fixed inputs (main `84386576a`)
 
-```
-crates/ken-elaborator/src/capabilities.rs:159,160,176,177   meet + diagnostic
-crates/ken-interp/src/eval.rs:4040                          -> fs_resolve(..., scope.symlink)
-crates/ken-verify/src/scenario.rs:185                        scenario plumbing
-```
+Measured with `ken run` in a directory that holds `f`, `d/g`,
+`in_scope -> f`, `dirlink -> d`:
 
-**Exactly four sites BRANCH on the value, all in the interpreter:**
+| command | Ken | GNU |
+|---|---|---|
+| `wc in_scope` | `Capability denied`, exit 1 | counts `f` |
+| `tail in_scope` | `cannot read file`, exit 1 | prints `f` |
+| `ls dirlink` | `Capability denied`, exit 2 | lists `d` |
 
-```
-crates/ken-interp/src/eval.rs:2608  if symlink == NoFollow
-crates/ken-interp/src/eval.rs:2631  if symlink == NoFollow
-crates/ken-interp/src/eval.rs:3356  && symlink == NoFollow
-crates/ken-interp/src/eval.rs:3371  if symlink == NoFollow
-```
+- **The policy is decided.** ADR 0017 §4.4: under `NoFollow` a link gives
+  `SymlinkDenied`; under `FollowWithinScope` it is resolved and checked again
+  to lie beneath the root, or it gives `ScopeEscape`. `NoFollow` is the
+  default.
+- **The interpreter follows on one path of two.** `fs_resolve`
+  (`crates/ken-interp/src/eval.rs:3895`) serves the whole-file operations. It
+  follows a relative target through held directory handles, stops at 40 links,
+  and refuses an absolute target or a `..` above the root. The resource open
+  (`eval.rs:5714`), which `withFile`, `withDirectory` and so every tool above
+  use, has its own walk and refuses every link under either policy.
+- **Native code has none.** `walk` (`crates/ken-host/src/abi_v1.rs:762`)
+  calls `reject_symlink` for every earlier component and takes no policy.
+- **Nobody grants it.** The production grants of a file capability
+  (`eval.rs:3700`, `abi_v1.rs:1462`) pass `NoFollow`.
+- `examples/tree_mirror` and the Unix socket rules (spec 38 §1.13) depend on
+  the refusal.
 
-⇒ **The interpreter and virtual lanes genuinely honour the policy.**
+If a fixed input is false on the landed base, stop and report the mismatch.
 
-### ⛔ And the native lane's shape is NOT "ignores it" — it is "never receives it"
+## Deliverable
 
-This is the part a one-line summary gets wrong in both directions:
+**AC-0, to the Architect before code.** Three questions:
 
-- `ken-host/src/abi_v1.rs:324` `reject_symlink` rejects **unconditionally** — it
-  calls `readlink_at` and returns `SymlinkDenied` on success. **It takes no policy
-  argument at all**, so there is no branch to write.
-- `resolve_fs_root_spec_v1_with_lookup` (`ken-host/src/lib.rs:580`) **takes**
-  `symlink: SymlinkPolicy` and **stores** it into the returned `FsScope`
-  (`:681`, `:692`) without ever branching on it.
-- Every native/host construction site passes the **literal**
-  `SymlinkPolicy::NoFollow` — `native_effect_v1.rs:200`,
-  `object_linker_packaging.rs:3057`, and ~14 sites in `ken-host` itself.
+1. **Who chooses?** `cat` follows a link and `du` must not, so one choice for
+   the whole grant may be too coarse. The candidates are the program's
+   capability declaration, the open call, or a capability the program narrows.
+2. **What does `file_metadata` do** on a final link under the following
+   policy? GNU tools need both answers.
+3. **One walk or two?** The default is one resolver in `ken-host` that both
+   executors call for both kinds of operation. There are three walks today.
 
-⚠ **So the native lane is not violating the policy — it is hardcoding the strict
-value and then enforcing that strictly.** The result is *safe*, and that is exactly
-why nothing has ever failed. **The gap is expressiveness, not permissiveness.**
+Then the host, both executors, spec 38, the seeds, and `examples/wc` as the
+first client.
 
-### ★ The consequence, stated as a property rather than a complaint
+## Acceptance
 
-`crates/ken-elaborator/src/capabilities.rs:105` defaults a capability to
-`SymlinkPolicy::FollowWithinScope`, and `symlink_meet`/`symlink_flows_to`
-(`:111`–`:119`) give the two-state lattice real elaboration-time semantics. So:
+- **AC-1.** `wc in_scope` and `wc dirlink/g` equal GNU in `ken run`. A small
+  program that reads both files and opens `dirlink` as a directory gives the
+  same answer in `ken run` and in a native build. `wc` itself makes no native
+  claim.
+- **AC-2.** These are refused in both, with ADR 0017's reason and no byte of
+  the outside file read: an absolute target, a relative target that climbs
+  above the root, a chain whose last link leaves, and a cycle.
+- **AC-3.** A program that does not ask to follow is refused exactly as
+  today. `tree_mirror`, `du` and the socket rows pass unchanged.
+- **Mutation.** Dropping the check on `..` above the root reddens AC-2's
+  second row and leaves AC-1 green.
 
-⛔ **`FollowWithinScope` is expressible in the capability language, carries through
-the elaborator's meet, survives into the runtime scope — and then has NO native
-behaviour distinct from `NoFollow`.** A program can be granted it, the type system
-will track it, and on the native lane it changes nothing.
+## Stop
 
-⇒ ★ **The shape is a value that is inhabited in the authority and uninhabited in
-one lane's behaviour.** A two-state policy where one lane implements one state is
-not a policy in that lane; it is a constant with a parameter attached.
+- The following policy becomes the default for a program that did not ask.
+- A path is checked as text and then opened again by name.
+- The repair needs authority outside the granted root.
 
-## ▶ THE QUESTION FOR THE ARCHITECT — this node is NOT a proposed fix
+Out of scope: `..` written in an operand, absolute operands, and creating or
+reading a link's text.
 
-⛔ **Do not read the framing above as prescribing a direction.** There are at least
-three coherent answers and they are not small:
-
-1. **Close the native lane over the policy** — thread it into `reject_symlink` and
-   the resolver so `FollowWithinScope` means something natively. ⚠ This *widens*
-   what native programs may do, which is a security-boundary change, not a repair.
-2. **Narrow the authority to what every lane implements** — drop
-   `FollowWithinScope`, make `SymlinkPolicy` a single state (or delete it), and
-   accept that the interpreter's extra capability disappears. ⚠ This *removes*
-   expressiveness the interpreter lane already has and the elaborator already
-   tracks.
-3. **Declare the divergence intended and NAME it** — the policy is honoured where a
-   sandboxed resolver can honour it safely, and the native lane is deliberately
-   maximally strict. ⚠ Then the *catalog prose must say so*, and today it cannot,
-   because a lane-conditional security claim needs a documented lane taxonomy that
-   does not exist yet.
-
-⇒ **The Architect's call, and it needs the `RT-NATIVE-FNSPLIT` context** — option 1
-touches the native effect surface that FNSPLIT is actively restructuring.
-
-⚠ **SEQUENCING: this is NOT releasable now.** The fleet is single-threaded on
-`RT-NATIVE-FNSPLIT` (operator, 2026-07-25, settled — do not re-ask). This node
-exists so the finding is **durable and tracked** rather than living in a merged
-WP's retro, and so the question reaches the Architect **before** anyone writes
-lane-universal prose about symlinks again.
-
-## ⭐ What this node already bought, before anything is decided
-
-The `ABI-R1` retros converged on the generalization, from three seats:
-
-- **Implementer:** *before authoring a universal prose clause, record its
-  provenance as **measured here** or **inherited**.* An inherited universal needs a
-  producer/consumer closure sweep across **every** production lane; if that sweep
-  is not required by the deliverable, **omit the universal.**
-- **QA:** *when the shared invariant is only "carried/expressible", stop there* —
-  do not infer an enforcement behaviour from one lane's resolver.
-- **Steward (me):** the overclaim that caused the second block came from a
-  **truncated** probe, and the untruncated version **still** could not answer,
-  because the consuming code tests `== NoFollow` and treats follow as the
-  fall-through — so the variant never appears textually. **A grep for a spelling is
-  not a measurement of a property.**
-
-⇒ Recorded in `agent/memory/fleet/` as
-`a-probe-truncated-before-the-grep-is-not-a-measurement`.
+Checks: 2 fired: three walks reach an open, one native and two in the
+interpreter, and only `fs_resolve` can follow. 6 fired: grepped `crates/` for
+`FollowWithinScope`; outside tests it appears only in the type, the
+attenuation window and the interpreter's walk, never in a grant. 8 fired: a
+refusal of every link also passes AC-2, so AC-1 must hold on the same build.
