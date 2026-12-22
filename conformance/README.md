@@ -244,6 +244,9 @@ claim with no conformance case is a claim no one can rely on
   receive, accept and datagram outcomes; stream and datagram send backpressure;
   stream EOF and datagram bounds for zero windows; blocking-socket behavior;
   and the exported accept-lifetime plan.
+- `surface/ffi-io/seed-filesystem-metadata.md` — RT-FS-METADATA
+  `38 §1.12`: both metadata APIs report `FileKind.KOther` for a FIFO with no
+  reader or writer, under a finite observation bound.
 - `surface/classes/seed-classes.md` — Lc typeclasses/constraints (classes-as-
   subobjects, `33 §5` + `39 §6`, ADR 0008): a `class` → a Σ+η **record**, an
   `instance` → a **record value** with real law proofs, and `where C A` → an
