@@ -24,7 +24,12 @@ name its tools.
    Do not rebuild it.
 2. `expand`, from main: every `expand` row and arm below.
 3. After cut 1 lands: the `ReleaseFailed` arm and its prose in `sha256sum`,
-   and the `{`, `}` and `{}` rows in `sha256sum` and `sum`.
+   and the `{`, `}` and `{}` rows in `sha256sum` and `sum`. Also three
+   sentences of prose. `expand` says which operands take double quotes: add
+   that the first octet may also be `#` or `~`. `unexpand` says the same:
+   add "unless it also holds an invalid character". `unexpand`'s authoring
+   finding on `ReadRangeFailed` is stale once
+   `CAT-SYSTEM-IO-READ-RANGE-FAILED-STATE` lands: correct it then.
 
 ## Objective
 

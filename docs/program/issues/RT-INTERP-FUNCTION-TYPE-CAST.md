@@ -49,18 +49,24 @@ for the native backend, so it must not fail where the backend is right.
 A cast between two function types evaluates as the kernel reduces it, on every
 path that uses `cast_reduce_in`.
 
-AC-0 to the Architect before code: the reduction, and whether agreeing `PiTy`
-endpoints need their own arm.
+AC-0 is ruled in `evt_2hynfknb2qg5v`: push function types as an ordinary
+closure, add a `PiTy` arm that says only "not refuted", and cast a
+constructor field whose types differ without being refuted. Casts between
+pair types are out; they belong to `RT-INTERP-PAIR-TYPE-CAST`. The kernel gap
+is `KERNEL-CAST-REDUCE-INDUCTIVE-SCRUTINEE`. Neither holds this WP.
 
 ## Acceptance
 
 - **AC-1.** The program above, its `Nat → Fin n` twin, and a row where the
   argument or result must itself be cast at a changed index run to the
-  kernel's value. The last row must be red if the cast is dropped.
+  kernel's value. The last row is z01 and must be red if the cast is
+  dropped. r10, r17 and p05 cover a function inside `Opt`. h01 is pinned as
+  `Unknown`.
 - **AC-2.** An applied function whose cast is truly stuck still reports the
   hole; it does not return a wrong value.
-- **AC-3.** The native build of each AC-1 row gives the same output, and CI is
-  green.
+- **AC-3.** The native build of each AC-1 row except z01 gives the same
+  output, and CI is green. Native cannot show a parameter, which is what z01
+  reads.
 
 `METADATA` `793c07bb1` and `INTERP` `33e575f11` also edit `eval.rs`. Expect
 one rebase.

@@ -34,10 +34,10 @@ spell these names as GNU does.
   1-byte and 2-byte name, every 3- and 4-byte name over 14 special bytes,
   and 20,000 random longer ones. Today's rule misses 179. Both counts come
   from a Python transcription of the rule, not from Ken.
-- The wrong rule is stated in three places: `spec/50-stdlib/87 §2`,
+- The wrong rule is stated in four places: `spec/50-stdlib/87 §2`,
   `catalog/packages/Data/Text/ShellEscape.ken.md` (`shell_escape_double`,
-  whose `double_unsafe` test ignores position) and the prose at
-  `examples/ls/ls.ken.md:549-551`.
+  whose `double_unsafe` test ignores position), and one prose sentence each
+  in `examples/ls/ls.ken.md` and `examples/sha256sum/sha256sum.ken.md`.
 - `shell_escape_needs_quote`, `shell_escape_body` and all eleven law
   statements stay as they are. The proofs take the guard's value as an
   opaque `Bool`.
@@ -46,7 +46,7 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Scope
 
-The three places above, the seed
+The four places above, the seed
 `conformance/stdlib/text/seed-shell-escape-quoting.md`, and
 `crates/ken-elaborator/tests/cat_data_text_shell_escape.rs`. One candidate,
 because spec, seed and package must agree.

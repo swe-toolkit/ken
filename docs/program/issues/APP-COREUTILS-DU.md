@@ -74,7 +74,8 @@ stop and report the mismatch; do not build around it.
   directory needs a second `readDirectoryBatch`.
 - **AC-2.** Mutations, each red on a named row and green on restore: walk
   without `first_visits`; add a directory's own size; render through
-  `render_decimal` alone, which must redden the `10000000000000005` row.
+  `render_decimal` alone, which must redden a `100000000000000005` row. It
+  still prints the `10000000000000005` row correctly; keep both.
 - **AC-3.** The tool is a literate program with usage, divergences and
   authoring findings, and records the time and entry count of the largest
   tested tree. Each new test file has its
