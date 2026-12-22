@@ -967,6 +967,7 @@ fn build_and_run_source_with(example: &str, source: &str, arguments: &[Vec<u8>])
                     .unwrap_or_else(|error| panic!("{example}: the native build refused: {error}"));
                 let mut command = std::process::Command::new(&compiled.artifact.executable_path);
                 command
+                    .env_remove("RUST_MIN_STACK")
                     .args(arguments.iter().map(|argument| std::ffi::OsStr::from_bytes(argument)))
                     .current_dir(artifacts.path());
                 // SAFETY: `setrlimit` is async-signal-safe, and the closure
