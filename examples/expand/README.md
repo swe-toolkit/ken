@@ -43,7 +43,9 @@ that crosses a read boundary is expanded as one line, and by
 
 - **0:** The output was written.
 - **1:** The file could not be opened or read. Stderr says
-  `expand: NAME: REASON`, as GNU does.
+  `expand: NAME: REASON`, as GNU does. `NAME` is quoted as GNU quotes it,
+  by `shell_escape_bytes` from `Data.Text.ShellEscape`: bare when it needs
+  no quotes, as `a.txt`, and otherwise quoted, as `'a:b'` and `"it's"`.
 - **2:** Invalid invocation, with the line
   `usage: expand [-i] [-t N] FILE`.
 - **3:** A write to stdout failed.
@@ -58,11 +60,16 @@ with the supplied capability but cannot write files. It uses the interpreter
 and makes no native parity claim.
 
 **Divergences from GNU expand.** Measured against coreutils 9.7 under
-`LC_ALL=C`:
+`LC_ALL=C`, except three paths this tool's tests do not provoke: a failed
+release, a resource failure with no errno, and a file of 2^53 octets or
+more. Those bullets say so.
 
 - GNU accepts a list of tab stops, such as `-t 2,5` or `-t 2 -t 5`; on
   `a` HT `b` HT `c` LF, `-t 2,5` prints `a b  c` LF. The tool takes a
   single spacing, and a list or a second `-t` exits 2 with the usage line.
+- GNU accepts a tab size as an option of its own, `-N`: on `a` HT `b` LF,
+  `-4` prints `a   b` LF and exits 0, as `-t 4` does. The tool refuses `-N`
+  with the usage line and exit 2.
 - GNU exits 1 for `-t 0`, a size that is not a number, a missing size and
   any unknown option. The tool exits 2 with the usage line, keeping head's
   scheme. GNU also accepts `-t +4` and an empty `-t ''`, which the tool
@@ -79,10 +86,21 @@ and makes no native parity claim.
   refusal of an empty path, where GNU prints `No such file or directory`.
   `Capability denied` and `Capability revoked` are Ken's refusals, such as
   for an absolute path or `..`, and have no errno.
+- A host error the tool does not map prints `Unrecognized error`: a name of
+  300 octets does, where GNU prints `File name too long`. A resource
+  failure with no errno prints `Unrecognized error` too, and was not
+  measured.
+- **A failed release.** If closing `FILE` or releasing the read buffer
+  fails, the tool prints `expand: NAME: REASON` with the reason for the
+  host's error and exits 1. Any output already written stays written. This
+  path was not measured against GNU, so the tool claims no parity for it.
+  It is reviewed, not pinned: no row of this tool's test makes a release
+  fail.
 - Standard input, a FILE of `-`, several FILEs, `--`, combined flags such
   as `-it4` or `-ii`, and the long options `--initial`, `--tabs`, `--help`
   and `--version` are not supported. Each exits 2 with the usage line.
 - **Throughput.** Each converted HT costs time linear in its column in the
   package, so a line with many tabs is slow. The fix belongs to the
   package, and this tool does not change when it lands. A file of 2^53
-  octets or more is refused with `File too large`.
+  octets or more is refused with `File too large`; this follows from the
+  tool's read bound and was not measured.
