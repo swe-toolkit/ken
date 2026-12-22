@@ -2533,6 +2533,10 @@ and native lanes, opening a regular file this way returns
 `MkFileError FileOperation.OpReadDirectory (Some path) IOError.NotDirectory`.
 The tag comes from the operation, not an open-mode value.
 
+For a read-only target with no named path component, the host reopens the
+held root handle with `O_DIRECTORY`, without resolving a path component
+or adding symlink exposure.
+
 The host grants exactly `ENUMERATE` to the directory `FsHandle`. Batch reads
 require that right on the held handle; they take no new capability argument.
 Independently of source typing, only `FsReadDirectoryBatch` and
