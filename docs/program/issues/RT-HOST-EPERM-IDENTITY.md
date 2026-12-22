@@ -67,7 +67,7 @@ that call the merge possible.
 ## Stop
 
 - The change needs a new `IOError` constructor or a new host operation.
-- A landed program depends on `EPERM` arriving as `PermissionDenied`.
+- A landed program needs `EPERM` and `EACCES` to arrive as the same cause.
 
 `ENOSYS` arriving as `Unsupported` is out of scope: §1.8 defines `Unsupported`
 as host inability, and that is what `ENOSYS` means.
