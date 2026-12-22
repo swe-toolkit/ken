@@ -36,7 +36,8 @@ aggregation of its own.
   a slash: `du -b t/` prints `t/a` and `t/`, and `du -b t/e//` prints
   `t/e/`. With no operand the operand is `.`, with labels `./b` and `.`.
 - **Identity.** Device major, device minor and inode from
-  `MkFileMetadata`; a missing inode gives `None`. The key type needs a
+  `MkFileMetadata`; a missing inode gives `None`. A final symlink reports
+  itself as `KSymlink` with its own length (`evt_3m3h328pzy6h6`). The key type needs a
   `DecEq` instance built from landed ones.
 - **Numbers.** Sizes are `Int` and totals are `BinNat`. The adapters are
   private to the tool: `Int` to `BinNat` through decimal digits and
@@ -81,8 +82,6 @@ stop and report the mismatch; do not build around it.
 
 ## Stop conditions
 
-- AC-0 of `RT-FS-METADATA-WITHOUT-READ-OPEN` keeps symlinks refused. Then
-  the symlink rows need a new ruling before the build.
 - The tool needs a new catalog component, or a change to
   `Data.Filesystem.ApparentUsage`.
 
