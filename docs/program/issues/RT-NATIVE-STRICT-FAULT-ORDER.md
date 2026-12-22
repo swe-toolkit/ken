@@ -68,14 +68,20 @@ compiler decides that a computation can fault, and where the kept work goes.
 - **AC-2.** The conformance cases of the spec WP pass in both lanes.
 - **AC-3.** A fault in an untaken branch still does not happen. Reverting each
   repair site alone reddens a named AC-1 row.
-- **AC-4.** Native build time and code size of `line_service` and the
-  supervisor program are measured at base and candidate, and stay within the
-  bound the Architect sets in AC-0.
+- **AC-4** (Architect, `evt_39dhwz72909wk`). A program with no surviving
+  runtime divisor has identical normalized bodies at base and candidate. The
+  rows name `line_service`, `supervisor`, `tree_mirror`, `expand` and `fold`.
+  For each program whose bodies change, bytes and CPU time are recorded at
+  both, and programs in `examples/` grow by at most 5% in bytes. Code size is
+  not measured for `line_service` and `supervisor`, which do not build
+  natively on main.
 - `trusted_base()` is unchanged and CI is green.
 
 ## Stop conditions
 
 - The repair would change kernel conversion or a fault-free result.
 - Keeping the work makes a program that builds today refuse: hand off the
-  refusal verbatim.
+  refusal verbatim. One shape is accepted, `hoststuck.ken`: a `let` binds a
+  host computation chosen by a `match` that can fault, and reads it only
+  after a write. It is pinned as a refusal row with `E0079`.
 - The shapes need separate mechanisms: hand off the finished ones as a cut.

@@ -42,6 +42,17 @@ lowering refuses every place it arrives.
 - **No test pins any of the six texts** (grep over `crates/*/tests`,
   `examples/`, `conformance/`). A refusal with no row cannot show that it
   was crossed.
+- **The refused class is wider than its text says** (Architect
+  `evt_4kjf1j5dav73v`, on `a743662ef`). A native closure captures everything
+  in scope, not only what it uses. So a replaced continuation beside any
+  static closure argument is refused, even when the closure never mentions
+  that argument: `go f smaller n (\m. add_int m (9 : Int))` with a static
+  `f` refuses. `read_range_doubling` has this shape (static `step`, replaced
+  `spent`), so no `readRange` program builds natively until this WP lands.
+- **One rule to add here.** `closure_argument_flow_members` accepts a member
+  bound by a `let`, but only a closure written at the argument gets the
+  labelled word. Treat a member whose resolved closure is not the operand
+  itself as out of class. No source program reaches it today (32 probes).
 - **The ruling's constraint stays.** SPENT's flow lowering reaches the 4383
   refusal before it writes any flow word for a member. This WP replaces
   that refusal with assembly; it never builds a partial record.
@@ -64,7 +75,10 @@ lowering refuses every place it arrives.
 - **AC-2.** Restoring any one site's refusal reddens that site's row with
   its own text. A mutation that swaps two run-word slots reddens a row.
   SPENT's r13, r16 and r20 stay green.
-- **AC-3.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row,
+- **AC-3.** The unused static `f` program above and a plain `readRange`
+  program each build and exit as the interpreter does, or the handoff names
+  the next refusal.
+- **AC-4.** Every new test file has its `scripts/ci-read-sets.d/<test-stem>.tsv` row,
   and CI is green.
 
 ## Stop conditions
