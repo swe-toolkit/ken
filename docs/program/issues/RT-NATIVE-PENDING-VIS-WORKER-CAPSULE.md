@@ -1,12 +1,12 @@
 ---
 id: RT-NATIVE-PENDING-VIS-WORKER-CAPSULE
-title: "supervisor's native build stops because a pending-Vis frame has no planned layout for a K whose closure is a capturing worker. Plan which word sits where and carry it through store, copy and resume"
+title: "supervisor's native build stops because lowering refuses every pending-Vis K whose closure is a capturing worker. The planner already lays its words out. Replace the refusal with a check of the worker and of every word"
 status: ready
 owner: runtime
 size: L
 tier: T1
 gate: architect
-depends_on: [RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS]
+depends_on: [RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS, RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION]
 blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
 origin: "Hard stop evt_4s6xtq3me1efz on RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS; Architect evt_1xff91zarpgm9 names it a separate defect; Steward split 2026-12-22. Steward-framed 2026-12-22."
@@ -19,6 +19,12 @@ origin: "Hard stop evt_4s6xtq3me1efz on RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-A
 `examples/supervisor` builds natively past "the pending-Vis frame has no
 worker capsule layout", reaches `close`, and runs with output equal to the
 interpreter's.
+
+**AC-0 is ruled** (`evt_6qdnv3nkv5z22`): no layout has to be planned. The K's
+continuation key owns it, and the frame and the resume side already follow it.
+The refusal becomes an identity check over the worker and every word. The
+ruling holds the edit, the rows and the mutations, and it wins over the text
+below where they differ.
 
 ## Fixed inputs (WIP `325417746` on `c4ab47dc3`)
 
@@ -53,7 +59,8 @@ stop and report the mismatch.
   owns the layout, and how the resume side finds the worker.
 - **AC-1.** `supervisor` reaches `close` natively, and a row asserts
   `assert_native_matches_interpreter`. The per-worker table is recorded in the
-  handoff.
+  handoff. `supervisor` recurses inside its child bracket, so this row needs
+  STAGED-RESULT.
 - **AC-2.** A small Ken program whose pending K names a capturing worker runs
   natively with the interpreter's output. It is refused on the base.
 - **AC-3.** Mutations: storing two of the worker's words in swapped order,
