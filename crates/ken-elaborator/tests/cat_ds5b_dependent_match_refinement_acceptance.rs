@@ -358,12 +358,8 @@ fn two_vector_zip_recursive_step_convoy_fixture() {
            VCons m a xs |-> match w { VCons _ b ys |-> VCons Nat m a (zip m xs ys) } \
          }",
     );
-    // Numeral literals do not check against `Nat` here (a separate,
-    // orthogonal parser/elaborator gap: bare `Token::Nat` numerals infer
-    // to a default numeric type in synthesis mode but fail `check`-mode
-    // against the `Nat` inductive -- `const n : Nat = 0` itself fails the
-    // same way). `Zero`/`Suc` are the prelude's real Peano constructors and
-    // sidestep it entirely.
+    // A numeric literal has no meaning at `Nat` (spec 35 §4), so the elements
+    // and indices are written with the prelude's `Zero` and `Suc`.
     let result_id = env
         .elaborate_decl(
             "const zipResult = \

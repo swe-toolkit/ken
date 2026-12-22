@@ -3278,6 +3278,21 @@ fn check_refined_index_variable(
     emit_refinement_introduction(cx, expected, &inferred, core, span, None)
 }
 
+/// Whether a type that is not a literal's type here may still become it. A
+/// rigid head cannot. A stuck type can: the kernel checks a `let` body with the
+/// binder's value, and a match branch with the scrutinee's constructor. Inside
+/// either, a stuck type is left to the kernel, as `coerce_refinement` leaves it.
+fn literal_type_may_still_reduce(cx: &ElabCtx<'_>, ty: &Term) -> bool {
+    let ty = whnf(cx.env, &cx.ctx, ty);
+    let rigid = match peel_app(&ty).0 {
+        Term::IndFormer { .. } | Term::Pi(..) | Term::Sigma(..) | Term::Type(_)
+        | Term::Omega(_) => true,
+        Term::Const { id, .. } => cx.env.transparent_body(id).is_none(),
+        _ => false,
+    };
+    !rigid && !(cx.path_conditions.is_empty() && cx.active_index_refinements.is_empty())
+}
+
 #[inline(never)]
 fn check_refined_number_literal(
     cx: &mut ElabCtx<'_>,
@@ -3285,11 +3300,33 @@ fn check_refined_number_literal(
     expected: &Term,
     span: &Span,
 ) -> Result<Term, ElabError> {
-    let carrier = subset_refinement(cx, expected).map_or_else(|| expected.clone(), |(ty, _)| ty);
+    let mut carrier = expected.clone();
+    while let Some((inner, _)) = subset_refinement(cx, &carrier) {
+        carrier = inner;
+    }
     let core = elab_num_lit_checked(cx, literal, &carrier, span)?;
     let inferred = kernel_infer_raw(cx.env, &cx.ctx, &core).map_err(|error| {
         ElabError::KernelRejected { error, span: span.clone() }
     })?;
+    // `35 §4`: only a built-in numeric row gives a literal a meaning at its
+    // expected type; other carriers wait for the literal classes of `35 §4.2`.
+    let wanted = cx.metas.zonk_term(&carrier);
+    if !convert_type(cx.env, &cx.ctx, &wanted, &inferred)
+        && !literal_type_may_still_reduce(cx, &wanted)
+    {
+        let at = if matches!(peel_app(&wanted).0, Term::Const { .. } | Term::IndFormer { .. }) {
+            format!("expected type '{}'", literal_carrier_name(cx, &wanted))
+        } else {
+            "the expected type".to_string()
+        };
+        return Err(ElabError::TypeMismatch {
+            span: span.clone(),
+            reason: format!(
+                "numeric literal has type '{}' and has no meaning at {at}",
+                literal_carrier_name(cx, &inferred),
+            ),
+        });
+    }
     emit_refinement_introduction(cx, expected, &inferred, core, span, None)
 }
 

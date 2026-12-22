@@ -1060,35 +1060,49 @@ fn buffer_thaw_native_request_decodes_target_start_and_owned_bytes() {
     assert_eq!(request, CanonicalRequestV1::BufferThaw { start: 2, bytes: b"hello".to_vec() });
 }
 
-/// Transition sentinel, retired by native nonblocking parity. The attested
-/// layouts are the counterpart records; neither ABI entry admits the lane.
+/// Normative compatibility vector (Spec 38 §1.13.4). Each nonblocking code
+/// reuses its counterpart's record and decodes to its own request. Decoding to
+/// the counterpart's request would block instead of answering WouldBlock.
 #[test]
-fn nonblocking_records_reuse_pairwise_layouts_but_native_decode_refuses() {
+fn nonblocking_records_reuse_pairwise_layouts_and_decode_to_their_own_requests() {
+    use CanonicalRequestV1 as Request;
     use HostOpV1 as Op;
-    fn pair<T>(blocking: Op, nonblocking: Op, code: u16, request: &T) {
+    fn pair<T>(blocking: Op, nonblocking: Op, code: u16, request: &T,
+        resources: ResourceInputsV1, expected: Request) {
         let row = |op| crate::HOST_EFFECT_ABI_V1_CATALOG.iter().find(|r| r.1 == op as u16).unwrap();
         let (_, _, _, record, fields, reply, reply_fields) = *row(blocking);
         assert_eq!((nonblocking as u16, row(nonblocking).2, row(nonblocking).3,
             row(nonblocking).4, row(nonblocking).5, row(nonblocking).6),
-            (code, "unavailable", record, fields, reply, reply_fields));
-        assert_eq!(require_native_operation_v1(nonblocking),
-            Err(crate::TerminalErrorV1::OperationUnavailable(nonblocking)));
-        assert_eq!(unsafe { decode(nonblocking, request) }.err(), Some(-3));
+            (code, "native", record, fields, reply, reply_fields));
+        assert_eq!(require_native_operation_v1(nonblocking), Ok(()));
+        let decoded = unsafe { decode(nonblocking, request) }.unwrap();
+        assert_eq!(decoded, (None, resources, expected), "{nonblocking:?}");
     }
-    pair(Op::NetAccept, Op::NetAcceptNonblocking, 0x070F, &NetAcceptRequestV1 { listener: 1 });
+    let transfer = || ResourceInputsV1::FileBuffer { file: token(1), buffer: token(2) };
+    let span = || ResourceInputsV1::FileBufferSpan {
+        file: token(1), target_buffer: token(2), span_origin: token(5),
+    };
+    pair(Op::NetAccept, Op::NetAcceptNonblocking, 0x070F, &NetAcceptRequestV1 { listener: 1 },
+        ResourceInputsV1::Target(token(1)), Request::NetAcceptNonblocking);
     pair(Op::NetReceive, Op::NetReceiveNonblocking, 0x0710, &NetReceiveRequestV1 {
         stream: 1, buffer: 2, buffer_start: 3, length: 4,
-    });
+    }, transfer(), Request::NetReceiveNonblocking { buffer_start: 3, length: 4 });
     pair(Op::NetSend, Op::NetSendNonblocking, 0x0711, &NetSendRequestV1 {
-        stream: 1, buffer: 2, buffer_start: 3, length: 4, span_origin: 2,
-    });
+        stream: 1, buffer: 2, buffer_start: 3, length: 4, span_origin: 5,
+    }, span(), Request::NetSendNonblocking { buffer_start: 3, length: 4 });
+    let octets = [127u8, 0, 0, 1];
     pair(Op::NetDatagramSendTo, Op::NetDatagramSendToNonblocking, 0x0712,
         &NetDatagramSendToRequestV1 {
-            socket: 1, buffer: 2, buffer_start: 3, length: 4, span_origin: 2,
-            peer: SocketAddressRecordV1 { family: 0, bytes: SliceV1 { data: std::ptr::null(), len: 0 }, port: 0 },
+            socket: 1, buffer: 2, buffer_start: 3, length: 4, span_origin: 5,
+            peer: SocketAddressRecordV1 {
+                family: 0, bytes: SliceV1 { data: octets.as_ptr(), len: octets.len() }, port: 9,
+            },
+        }, span(), Request::NetDatagramSendToNonblocking {
+            buffer_start: 3, length: 4, peer: crate::SocketAddressV1::Inet4 { octets, port: 9 },
         });
     pair(Op::NetDatagramReceiveFrom, Op::NetDatagramReceiveFromNonblocking, 0x0713,
-        &NetDatagramReceiveFromRequestV1 { socket: 1, buffer: 2, buffer_start: 3, length: 4 });
+        &NetDatagramReceiveFromRequestV1 { socket: 1, buffer: 2, buffer_start: 3, length: 4 },
+        transfer(), Request::NetDatagramReceiveFromNonblocking { buffer_start: 3, length: 4 });
 }
 
 /// Normative compatibility vector: native readiness request and reply fields,

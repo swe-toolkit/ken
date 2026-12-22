@@ -65,9 +65,12 @@ fn assert_strict_refusal(program: &str, expected: &str) {
     assert_eq!(error.code().as_str(), expected, "{error:?}");
 }
 
+/// The plain arm is a named constant, since a numeric literal at the tree arm's
+/// type is refused before the kernel compares the arms (Spec 35 §4).
 fn assert_inferred_subterm(case: usize) {
+    const FOUR: &str = "const four : Int = 4\n";
     const MATCH: &str =
-        "match True { True ↦ (ITree.Ret ConsoleOp console_resp Int 3 : IO Int); False ↦ 4 }";
+        "match True { True ↦ (ITree.Ret ConsoleOp console_resp Int 3 : IO Int); False ↦ four }";
     let cases = [
         ("let-rhs", format!("let r = {MATCH} in 1"), "K0004"),
         (
@@ -87,8 +90,8 @@ fn assert_inferred_subterm(case: usize) {
         ),
     ];
     let (name, body, code) = &cases[case];
-    let changed = source(&format!("proc p : Int visits [Console] = {body}"));
-    let control = source(&format!("const c : Int = {body}"));
+    let changed = source(&format!("{FOUR}proc p : Int visits [Console] = {body}"));
+    let control = source(&format!("{FOUR}const c : Int = {body}"));
     assert_refusal(&format!("proc-{name}"), "check", &changed, code);
     assert_refusal(&format!("const-{name}"), "check", &control, code);
     assert_strict_refusal(&changed, code);

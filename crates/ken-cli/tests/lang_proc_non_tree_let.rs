@@ -330,39 +330,46 @@ fn assert_refuses_with(name: &str, source: &str, code: &str) {
 /// and const controls refuse K0004. CLAIMED: no written tree annotation gains
 /// a Ret coercion from a changed proc. THE GAP: other subterm forms rely on the
 /// same `check` entry and are independently reviewed against its caller graph.
+/// The plain value is a named constant, since a numeric literal at a tree type
+/// is refused before the question of a coercion arises (Spec 35 §4).
 #[test]
 fn written_tree_type_inside_changed_proc_is_not_a_result_position() {
-    let apply = "fn apply_unit (k : Unit -> IO Int) : IO Int = k MkUnit\n";
+    let decls = "const three : Int = 3\nconst four : Int = 4\n\
+                  fn apply_unit (k : Unit -> IO Int) : IO Int = k MkUnit\n";
     let forms = [
         (
             "if-rhs",
-            "let r : IO Int = if True then 3 else 4 in r",
+            "let r : IO Int = if True then three else four in r",
             "IO Int",
         ),
         (
             "match-rhs",
-            "let r : IO Int = match True { True ↦ 3; False ↦ 4 } in r",
+            "let r : IO Int = match True { True ↦ three; False ↦ four } in r",
             "IO Int",
         ),
-        ("lambda-rhs", "let k : Unit -> IO Int = \\_. 3 in 1", "Int"),
-        ("argument", "let r = apply_unit (\\_. 3) in r", "IO Int"),
+        (
+            "lambda-rhs",
+            "let k : Unit -> IO Int = \\_. three in 1",
+            "Int",
+        ),
+        ("argument", "let r = apply_unit (\\_. three) in r", "IO Int"),
     ];
     for (name, form, const_ty) in forms {
         assert_refuses_with(
             &format!("changed-{name}"),
-            &with_main(&format!("{apply}proc p : Int visits [Console] =\n  {form}")),
+            &with_main(&format!("{decls}proc p : Int visits [Console] =\n  {form}")),
             "K0004",
         );
         assert_refuses_with(
             &format!("changed-param-{name}"),
             &with_main(&format!(
-                "{apply}proc q (b : Bool) : Int visits [Console] =\n  {form}"
+                "{decls}proc q (b : Bool) : Int visits [Console] =\n  {form}"
             )),
             "K0004",
         );
         assert_refuses_with(
             &format!("const-{name}"),
-            &with_main(&format!("{apply}const c : {const_ty} =\n  {form}")),
+            &with_main(&format!("{decls}const c : {const_ty} =\n  {form}")),
             "K0004",
         );
     }

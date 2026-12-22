@@ -362,9 +362,8 @@ fn t (text : String) : Bytes = bytes_encode text
   match (spec `38-ffi-io.md` §1.15). The tool therefore compares the
   deadline itself before it calls the host, and the bound `2^64 − 1` is
   spelled as a product, since the catalog exports no name for it.
-- **A `Nat` literal is refused.** `const nine_places : Nat = (9 : Nat)`
-  fails `ken check` with the kernel's `TypeMismatch { expected: Dg70,
-  found: g6 }`: the literal elaborates at a different identity from the
-  `Nat` that the annotation names. So `nine_places` is nine nested `Suc`
-  applications. The cause in the elaborator's literal path is not
-  diagnosed here.
+- **A `Nat` literal is refused.** A numeric literal has a meaning only at
+  the built-in numeric types (spec `35-numbers.md` §4), and `Nat` is not one
+  of them. `const nine_places : Nat = (9 : Nat)` fails `ken check` with a
+  type mismatch at the literal, so `nine_places` is nine nested `Suc`
+  applications.

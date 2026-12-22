@@ -94,5 +94,5 @@ operations reuse checked prelude identities carried on the existing FSOp
 under the Net row label. The host validates each address again at the
 syscall boundary, gates the bind on the originating Net grant, and admits
 every send's peer against the grant the socket retains. The four blocking
-operations have native and interpreter parity. The two per-call nonblocking
-operations remain interpreter-only.
+operations and the two per-call nonblocking operations have native and
+interpreter parity.

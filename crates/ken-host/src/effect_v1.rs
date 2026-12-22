@@ -373,29 +373,23 @@ impl HostOpV1 {
             | Self::MonotonicTimerOpen
             | Self::MonotonicTimerArm
             | Self::MonotonicTimerDisarm
-            | Self::MonotonicTimerTake => HostOpAvailabilityV1::NativeTested,
-            Self::NetAcceptNonblocking
+            | Self::MonotonicTimerTake
+            | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
             | Self::NetSendNonblocking
             | Self::NetDatagramSendToNonblocking
-            | Self::NetDatagramReceiveFromNonblocking => HostOpAvailabilityV1::RepresentedUnavailable,
+            | Self::NetDatagramReceiveFromNonblocking => HostOpAvailabilityV1::NativeTested,
         }
     }
 
-    /// The shared executor admits the native-tested partition plus an
-    /// explicit roster of interpreter-only operations. The native ABI keeps
-    /// its own `NativeTested` gate, so this roster never opens that lane.
+    /// The shared executor admits the native-tested partition. No operation is
+    /// interpreter-only today. One that lands interpreter-first is admitted by
+    /// naming it in the `RepresentedUnavailable` arm; the native ABI keeps its
+    /// own `NativeTested` gate, so that arm never opens the native lane.
     pub const fn executor_admits(self) -> bool {
         match self.availability() {
             HostOpAvailabilityV1::NativeTested => true,
-            HostOpAvailabilityV1::RepresentedUnavailable => matches!(
-                self,
-                Self::NetAcceptNonblocking
-                    | Self::NetReceiveNonblocking
-                    | Self::NetSendNonblocking
-                    | Self::NetDatagramSendToNonblocking
-                    | Self::NetDatagramReceiveFromNonblocking
-            ),
+            HostOpAvailabilityV1::RepresentedUnavailable => false,
         }
     }
 
@@ -490,7 +484,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 70] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 75] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -550,6 +544,11 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 70] = [
     HostOpV1::ReadinessRegister,
     HostOpV1::ReadinessDeregister,
     HostOpV1::ReadinessWait,
+    HostOpV1::NetAcceptNonblocking,
+    HostOpV1::NetReceiveNonblocking,
+    HostOpV1::NetSendNonblocking,
+    HostOpV1::NetDatagramSendToNonblocking,
+    HostOpV1::NetDatagramReceiveFromNonblocking,
     HostOpV1::ReadinessRearm,
     HostOpV1::EventCounterOpen,
     HostOpV1::EventCounterAdd,
@@ -7340,24 +7339,15 @@ mod tests {
     /// spec/30-surface/38-ffi-io.md §1.13.2; §1.13.3.
     /// Promise class: durable invariant plus a transition sentinel. MEASURED:
     /// over the full HostOp inventory the executor admits every NativeTested
-    /// operation, and the RepresentedUnavailable operations it admits are
-    /// the nonblocking socket operations.
-    /// CLAIMED: no other native-unavailable operation gains
-    /// executor admission. THE GAP:
+    /// operation, and no operation is interpreter-only.
+    /// CLAIMED: no native-unavailable operation gains executor admission
+    /// unnoticed. THE GAP:
     /// the shared dispatcher must use executor_admits for each operation.
-    /// The exception shrinks when native parity lands for each family.
+    /// The sentinel retires when an operation lands interpreter-first.
     #[test]
     fn executor_admits_exactly_native_tested_plus_interpreter_only_set() {
         use std::collections::BTreeSet;
-        let expected_interpreter_only = [
-            HostOpV1::NetAcceptNonblocking,
-            HostOpV1::NetReceiveNonblocking,
-            HostOpV1::NetSendNonblocking,
-            HostOpV1::NetDatagramSendToNonblocking,
-            HostOpV1::NetDatagramReceiveFromNonblocking,
-        ]
-        .into_iter()
-        .collect::<BTreeSet<_>>();
+        let expected_interpreter_only = BTreeSet::new();
         let interpreter_only = HostOpV1::ALL
             .into_iter()
             .filter(|op| {

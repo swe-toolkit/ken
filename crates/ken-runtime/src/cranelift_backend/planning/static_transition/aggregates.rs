@@ -3654,6 +3654,11 @@ pub(in crate::cranelift_backend) enum SynthesizedAggregateNode {
     /// set is the singleton `{PersistentStore}` because the response span is
     /// copied before the parent is published.
     HostResponseReferent { class: BoundaryClass },
+    /// A resource token the reply itself mints, as a constructor's child.
+    ///
+    /// It borrows from the invocation, like every other resource token. It is
+    /// not a [`Self::SiteOperand`]: no effect seat supplies it.
+    ReplyMintedResource,
     /// A previously allocated value linked by a generated response loop.
     ///
     /// ABI-A3's provisional whole-directory decoder allocates one `List::Cons`
@@ -4198,6 +4203,22 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         N::Fixed { role: R::NonblockingCompleted, children: &[N::native_int()] },
         N::nullary(R::NonblockingWouldBlock),
     ]));
+    const NONBLOCKING_RESOURCE: SynthesizedAggregateNode = N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+        N::Fixed { role: R::NonblockingCompleted, children: &[N::ReplyMintedResource] },
+        N::nullary(R::NonblockingWouldBlock),
+    ]));
+    const NONBLOCKING_READ_PROGRESS: SynthesizedAggregateNode = N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+        N::Fixed { role: R::NonblockingCompleted, children: &[STREAM_READ_PROGRESS] },
+        N::nullary(R::NonblockingWouldBlock),
+    ]));
+    const NONBLOCKING_WROTE: SynthesizedAggregateNode = N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+        N::Fixed { role: R::NonblockingCompleted, children: &[WROTE] },
+        N::nullary(R::NonblockingWouldBlock),
+    ]));
+    const NONBLOCKING_DATAGRAM_RECEIPT: SynthesizedAggregateNode = N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+        N::Fixed { role: R::NonblockingCompleted, children: &[DATAGRAM_RECEIPT] },
+        N::nullary(R::NonblockingWouldBlock),
+    ]));
 
     let (error, ok) = match operation {
         // Returns a `Bool` before any synthesized producer runs, so neither arm
@@ -4260,11 +4281,11 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessRearm
         | Op::BufferThaw => (RESOURCE_SURFACE, UNIT),
         Op::ReadinessWait => (RESOURCE_SURFACE, READINESS_OUTCOME),
-        // Not admitted consumers; `lower_process_host_effect` refuses them
-        // before any synthesized producer runs. Listed rather than `_`, so a
-        // newly admitted consumer with no tree is a compile error here.
-        Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking
-        | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => (N::Absent, N::Absent),
+        Op::NetAcceptNonblocking => (RESOURCE_SURFACE, NONBLOCKING_RESOURCE),
+        Op::NetReceiveNonblocking => (RESOURCE_SURFACE, NONBLOCKING_READ_PROGRESS),
+        Op::NetSendNonblocking => (RESOURCE_SURFACE, NONBLOCKING_WROTE),
+        Op::NetDatagramSendToNonblocking => (RESOURCE_SURFACE, NONBLOCKING_UNIT),
+        Op::NetDatagramReceiveFromNonblocking => (RESOURCE_SURFACE, NONBLOCKING_DATAGRAM_RECEIPT),
     };
     SynthesizedHostResultTree { error, ok }
 }
@@ -4346,6 +4367,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn collect_site_op
         SynthesizedAggregateNode::WorkerCaptureOperand(_)
         | SynthesizedAggregateNode::CheckedIhEntryInput { .. }
         | SynthesizedAggregateNode::HostResponseReferent { .. }
+        | SynthesizedAggregateNode::ReplyMintedResource
         | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
         | SynthesizedAggregateNode::Dynamic(SynthesizedDynamicSet::IoErrors)
         | SynthesizedAggregateNode::Scalar { .. }
@@ -4503,6 +4525,7 @@ fn collect_reachable_uses(
         SynthesizedAggregateNode::Scalar { .. }
         | SynthesizedAggregateNode::SiteOperand(_)
         | SynthesizedAggregateNode::HostResponseReferent { .. }
+        | SynthesizedAggregateNode::ReplyMintedResource
         | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
         // A capture word is a leaf and, more to the point, is never reachable
         // from a host-effect recipe at all: this walk starts at
@@ -4545,6 +4568,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn node_referent_o
             BoundaryReferentOwner::NoReferent,
             BoundaryReferentOwner::PersistentStore,
         ]),
+        SynthesizedAggregateNode::ReplyMintedResource => {
+            Ok(vec![BoundaryTag::InvocationBorrowed.referent_owner()])
+        }
         SynthesizedAggregateNode::HostResponseReferent { .. }
         | SynthesizedAggregateNode::RepeatedAggregateLink { .. } => {
             Ok(vec![BoundaryReferentOwner::PersistentStore])
@@ -4710,6 +4736,7 @@ fn fixed_node_selected_owner_of(
         | SynthesizedAggregateNode::Scalar { .. }
         | SynthesizedAggregateNode::SiteOperand(_)
         | SynthesizedAggregateNode::HostResponseReferent { .. }
+        | SynthesizedAggregateNode::ReplyMintedResource
         | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
         | SynthesizedAggregateNode::WorkerCaptureOperand(_)
         | SynthesizedAggregateNode::CheckedIhEntryInput { .. }
@@ -12115,6 +12142,7 @@ impl<'src> StaticTransitionPlan<'src> {
                 | SynthesizedAggregateNode::Scalar { .. }
                 | SynthesizedAggregateNode::SiteOperand(_)
                 | SynthesizedAggregateNode::HostResponseReferent { .. }
+                | SynthesizedAggregateNode::ReplyMintedResource
                 | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
                 | SynthesizedAggregateNode::WorkerCaptureOperand(_)
                 | SynthesizedAggregateNode::CheckedIhEntryInput { .. }
@@ -12194,6 +12222,7 @@ impl<'src> StaticTransitionPlan<'src> {
                 | (SynthesizedAggregateNode::Scalar { .. }, _)
                 | (SynthesizedAggregateNode::SiteOperand(_), _)
                 | (SynthesizedAggregateNode::HostResponseReferent { .. }, _)
+                | (SynthesizedAggregateNode::ReplyMintedResource, _)
                 | (SynthesizedAggregateNode::RepeatedAggregateLink { .. }, _)
                 | (SynthesizedAggregateNode::WorkerCaptureOperand(_), _)
                 | (SynthesizedAggregateNode::CheckedIhEntryInput { .. }, _)
@@ -13066,6 +13095,7 @@ impl<'src> StaticTransitionPlan<'src> {
                         | SynthesizedAggregateNode::Scalar { .. }
                         | SynthesizedAggregateNode::SiteOperand(_)
                         | SynthesizedAggregateNode::HostResponseReferent { .. }
+                        | SynthesizedAggregateNode::ReplyMintedResource
                         | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
                         | SynthesizedAggregateNode::WorkerCaptureOperand(_)
                         | SynthesizedAggregateNode::CheckedIhEntryInput { .. }
@@ -13090,6 +13120,7 @@ impl<'src> StaticTransitionPlan<'src> {
                 | SynthesizedAggregateNode::Scalar { .. }
                 | SynthesizedAggregateNode::SiteOperand(_)
                 | SynthesizedAggregateNode::HostResponseReferent { .. }
+                | SynthesizedAggregateNode::ReplyMintedResource
                 | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
                 // A capture word is a leaf, never a dynamic alternative set.
                 | SynthesizedAggregateNode::WorkerCaptureOperand(_)
@@ -14835,6 +14866,7 @@ mod tests {
             | SynthesizedAggregateNode::Scalar { .. }
             | SynthesizedAggregateNode::SiteOperand(_)
             | SynthesizedAggregateNode::HostResponseReferent { .. }
+            | SynthesizedAggregateNode::ReplyMintedResource
             | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
             // A leaf, and never in a host-effect recipe tree, which is what
             // this walker is pointed at.
