@@ -45,12 +45,10 @@ denotation rides `36`'s `ITree`, K1.5-gated, `36 §7.0`). **No effect-evaluation
 case is authored here.** So CAN1's no-stuck claim is scoped to the listed pure
 reducing population; C8 is pinned separately, and an opaque relation may remain
 neutral after its class-pair reduct. An effect node also legitimately
-sticks (the deferred seam) and is not a canonicity violation. Two deferred
-strengthenings are flagged at their cases: branch-laziness becomes
-*value-observable* only once an
-effect (L5) **or** an opaque-non-total divergent branch (`42 §3.3` escape
-hatch) can sit in the untaken arm; and the `Lazy a` thunk's force/memo lands
-only if `41`/`42` pin it (`42 §2`).
+sticks (the deferred seam) and is not a canonicity violation. CAN3
+includes a runtime-fault case, which needs neither effects nor divergence.
+Effectful and opaque-divergent untaken arms are outside these fixtures.
+The `Lazy a` thunk's force/memo lands only if `41`/`42` pin it (`42 §2`).
 
 **Reconcile note (content-verified against landed `42` §1–§7, `ef7d55d`).**
 Authored in parallel with spec-author, then reconciled against the *bodies* (not
@@ -245,16 +243,12 @@ scrutinee (CBV), then evaluates **only** the method the head constructor selects
 (ι), discarding the others **unevaluated** (`42 §2`, `§3.3`). "Evaluate only the
 taken arm" and short-circuit **fall out of ι**, not a special rule.
 
-**Honesty note (why these are structural, not value-flips).** Ken's pure core is
-**total** (`17 §4`): an untaken method cannot diverge, and — effects being
-**out** (`42 §6`) — has no side effect to skip, so forcing it would waste work
-but **change no observable value** (`42 §3.6`: a branch is selected away from,
-so even a would-be-`unknown` arm does not contaminate the result). These cases
-therefore assert the **structural/trace** property — the untaken method is **not
-evaluated** (no evaluation step enters its body) — tagged `(oracle)`.
-**Deferred strengthening:** the result becomes value-observable only once an
-**effect** (L5 follow-on) **or** an **opaque-non-total divergent** branch
-(`42 §3.3` escape hatch) sits in the untaken arm; flagged, not forced here.
+The fault-free examples below assert the **structural/trace** property:
+forcing their untaken method would still leave the selected value unchanged.
+The faulting-arm case instead observes normal completion versus a runtime
+fault (§§2 and 3.6 of `42`). A faulting computation in an untaken method is
+not in an evaluated strict position. Unlike the unread strict `let` in
+[the strict-fault seed], it must not fault the program.
 
 ### runtime/evaluation/lazy-if-taken-arm-only (oracle)
 - spec: `42 §2`/`§3.3` (ι fires one method; others held unevaluated)
@@ -285,8 +279,43 @@ evaluated** (no evaluation step enters its body) — tagged `(oracle)`.
 - why: short-circuit is the `elim_Bool` scrutinee selecting the determined
   method (`42 §2`). (Note: a Kleene `∧`/`∨` over `unknown` does *not*
   discriminate strict-vs-short — `false ∧ x = false` either way, `41 §6` — so
-  the structural trace is the only probe in the pure fragment; see CAN4 for the
-  `unknown` rows.) (oracle; AC3.)
+  only the trace discriminates in those fault-free examples. See CAN4 for
+  the `unknown` rows.) (oracle; AC3.)
+
+### runtime/evaluation/lazy-untaken-arm-does-not-fault
+
+- spec: `42 §2`, `42 §3.3`, `42 §3.6`, `18a §5.2` (`div_int`), and
+  `18a §5.4` (`eq_int`).
+- given: run the program in the interpreter and as a native executable on
+  a backend that supports `div_int`. The fault is in the `True` method.
+
+```ken
+program capabilities FS APartial
+
+import Capability.Process.Exit (host_pure)
+
+fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
+  match False {
+    True ↦
+      match eq_int (div_int 6 0) 3 {
+        True ↦ host_pure APartial ExitCode (ExitCode.Failure 2);
+        False ↦ host_pure APartial ExitCode (ExitCode.Failure 3)
+      };
+    False ↦ host_pure APartial ExitCode ExitCode.Success
+  }
+```
+
+- expect: both lanes complete successfully. An evaluator that also forces
+  the untaken method instead raises a zero-divisor fault.
+- control: change only the outer scrutinee from `False` to `True`. Both
+  lanes now fault at runtime on the zero divisor, before `eq_int` can
+  return. A build refusal or a different fault is not a pass.
+- why: normal completion on the untaken row and a fault on the selected
+  control distinguish skipping an untaken method from dropping the fault
+  unconditionally. The verdict does not depend on a diagnostic string or
+  a shared exit number.
+
+[the strict-fault seed]: seed-strict-faults.md
 
 ---
 

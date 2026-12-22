@@ -514,11 +514,11 @@ while drafting. Resolved items move to an ADR (`../docs/adr/`).
 - **Fork.** Strictness vs. laziness for `let`/data fields (observable values
   fixed; this is space/time, not meaning).
 - **Decision (operator, 2026-06-27).** **Call-by-value (strict),
-  strict by default.** Totality makes eval-order **meaning-preserving**, so pick
-  the most **predictable/legible** order — strict wins (reason-able cost model,
-  reading order, no thunk/space-leak footguns). **Predictability is a
-  precondition for the time/space reasoning
-  security needs** (`@ct`/`61 §5a`, worst-case bounds). Laziness only **where
+  strict by default.** Totality makes evaluation order immaterial to
+  **pure, fault-free values** (`42 §2`). Choose strict evaluation for its
+  predictable cost model, reading order, and absence of implicit thunks.
+  **Predictability is a precondition for the time/space reasoning security
+  needs** (`@ct`/`61 §5a`, worst-case bounds). Laziness only **where
   required** (`if`/`match` taken-arm, `&&`/`||` short-circuit) or **by explicit
   annotation** — an opt-in **`Lazy a`** thunk (forced-on-demand, memoized;
   laziness *visible in the type*, never implicit). Distinct from the kernel's
@@ -926,7 +926,7 @@ states what it cannot prove; the sibling models/tests/monitors it.
 | **OQ-discharge-attestation** | 2026-06-27 — post-build validation = a **signed, runtime-checkable discharge attestation**; a **deployment gate** enforces per-target-environment validation; policy-attestation ladder. **DECIDED (Sec6, 2026-07-01, ward `f33276b`):** Ken-visible field set ratified (`export.hash`/`.contractVersion`, `ward.version`, `obligations[].id`/`.field`/`.outcome`, `signature` — all B1-emitted); `Ward` policy + sampling **reclassified `Ward`-internal** (Ken classifies epistemic status, not mechanism); outcome four-way `discharged/bounded/monitored/failed` (`bounded-to-`k`` widened to `bounded`); I4 hard (no `outcome` → `proved`). | **DECIDED** (`60-security/63 §5a`) |
 | **OQ-conformance** | 2026-06-27 — **reframed to Ken's half**: Ken emits a **trace/instrumentation contract** (concrete `Σ`-event schema at the effect boundary + correlation/identity for multi-space + runtime `Q`/`P`/`T` monitors), making the running system observable in the model's vocabulary. Export = **broadcast contract** to a family of engines; runtime monitor likely a **distinct sidecar**. Gate/monitor/both + response = downstream policy. | **ADR 0006** (recorded in `70-behavioral/73`) |
 | **OQ-relational** | 2026-06-27 — by-proof relational = **re-checked unary obligations** (product programs; reflective embedding if ever first-class), **progress-sensitive** default, heavy machinery **deferred**. **Constant-time split out**: a distinct **opt-in `@ct` label** enforced **by typing** (taint to leakage-effect sinks; sound 2-safety enforcement, no product programs); timing guarantee **delegated to Ward** under a leakage model; policy may require `@ct` per data class. | — (recorded in `60-security/61 §5a`, `30-surface/36`, `64`, `65`) |
-| **OQ-eval-order** | 2026-06-27 — **CBV (strict), strict by default**; totality makes eval-order meaning-preserving so pick the predictable order (cost model, reading order, no space leaks; precondition for `@ct`/bounds). Bindings evaluate once; physical sharing is private. Laziness only where required or by explicit **`Lazy a`** thunk. | — (recorded in `40-runtime/42`) |
+| **OQ-eval-order** | 2026-06-27 — **CBV (strict), strict by default**; totality makes order immaterial to pure, fault-free values (`42 §2`). Strict order aids reading, cost bounds and `@ct`. Bindings evaluate once; physical sharing is private. Laziness only where required or by explicit **`Lazy a`** thunk. | — (recorded in `40-runtime/42`) |
 | **OQ-coinduction** | 2026-06-27 — **inductive/total core, deferred**: no coinductive types/productivity checker (TCB growth `OQ-temporal` declined). Infinitude routed away from the value layer (total ITree is finite; forever = per-message handler + runtime loop + Ward). Streaming via generators / `Lazy` (fuel-bounded) / the seam — finite-by-construction. Re-open → contained sized-types or reflective deep embedding. | — (recorded in `30-surface/37`, `40-runtime/43`) |
 | **OQ-7** | 2026-06-27, closure/storage boundary revised 2026-07-26 — closure-free canonical compounds have deterministic durable bytes; immediate/boxed/copied/shared/interned representation is private; ordinary closures **runtime-local opaque** (no equality/canonical identity/persistence). | — (recorded in `40-runtime/41`) |
 | **OQ-hash** | 2026-06-27, realization revised 2026-07-26 — crypto/Merkle hashing serves serialization/integrity; in-process hashing, collision strategy, probing, and identity are private and must not false-merge. | — (recorded in `40-runtime/41`) |

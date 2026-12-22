@@ -58,8 +58,8 @@ runtime-value arguments reach `apply`, which selects
 **closed, ground** programs in the computed fragment (§3.6), evaluation
 does not get stuck on a neutral. For a formed quotient, `Eq (A/R) [a] [b]`
 reduces on two classes to `R a b` (`16 §2.2`/§5), rather than comparing
-representative identities. The other marked departures from canonical
-value are **`unknown`** (an open hole, §4) and, for an opt-in
+representative identities. Marked non-value outcomes include runtime
+faults (§2), **`unknown`** (an open hole, §4), and, for an opt-in
 opaque non-total definition, **divergence** (§3.3, `43 §2, case 4`). The
 interpreter computes values; the kernel's **η** (`17 §2`, type-directed) and **Ω
 proof-irrelevance** are *conversion-time* equalities, not evaluation steps
@@ -70,15 +70,12 @@ projections/applications to closure-free comparable ground observations (§3.7,
 
 ## 2. Evaluation order (`OQ-eval-order` DECIDED)
 
-**Totality makes evaluation order meaning-preserving.** Because every Ken
-program terminates (SCT, `../10-kernel/17 §4`), there is no ⊥/divergence to
-distinguish strict from lazy in the total core — both compute the same
-**observable behavior**. That is the same closure-free comparable ground
-observation directly, or the same selected such observations after projecting
-and applying a callable-bearing result (§3.7). Evaluation order is therefore a
-purely **operational** choice (space, time, legibility), **not** semantics —
-unlike a partial language, where laziness is observable. That frees the choice
-to favor predictability.
+**Totality makes order immaterial to pure, fault-free values.** In the total
+core (`../10-kernel/17 §4`), strict and lazy reduction agree on the value of
+such a computation: the same closure-free comparable ground observation,
+directly or through selected projections and applications (§3.7). This lets
+Ken favor a predictable order. Termination does not make a runtime fault a
+value: runtime partiality has its own boundaries (`43 §2`).
 
 **Decision (operator, 2026-06-27; storage realization revised by
 `SPEC-STORE-SPLIT`): call-by-value (strict), strict by default, lazy only where
@@ -92,9 +89,8 @@ required or annotated.**
   evaluated once and reused; whether equal
   values also share physical storage is private (`41`, `44`). Ordinary closures
   and graphs containing them remain runtime-local (`41 §2.1`).
-  Chosen because, the choice being meaning-preserving, strict is the most
-  **legible and predictable**: a cost model you can reason about, an order that
-  matches how the code reads, and no thunk/space-leak footguns.
+  Strict evaluation gives a **legible and predictable** cost model, follows
+  reading order, and does not introduce implicit thunks.
   **Predictability is also a precondition for the time/space reasoning security
   depends on** — the `@ct` timing discipline (`../60-security/61 §5a`) and
   worst-case bounds need a non-data-dependent
@@ -127,6 +123,28 @@ required or annotated.**
   projection/application probes for a result containing a callable at any
   depth. They never compare runtime closure representation or identity (§3.7,
   §5, `41 §2.1`).
+
+**Faults in strict positions are observable.** If evaluating a strict
+position raises a runtime fault, it propagates even when the position's
+value would be unread. An unhandled fault ends execution without a result
+in every lane. A specified handler still applies; `unknown` and ordinary
+error values such as `Result` constructors are not runtime faults. This rule
+does not force erased positions, untaken branches, or unforced thunks.
+
+Resource exhaustion (`43 §2`, case 5) is outside this rule. Conforming
+runtimes may use different amounts of storage (`44 §2`), so lanes need not
+reach a limit at the same point, or at all. A backend may omit otherwise
+unobservable unread work whose only possible failure is exhaustion. A limit
+that is reached still fails loudly as `44 §2` requires.
+
+If two independent strict subterms would fault, the first in the reference
+left-to-right evaluation is the fault that propagates; evaluation does not
+continue to the later subterm past that fault. The effects performed before
+the fault are exactly those the reference evaluation performs before it, in
+the same order; no later effect is performed. A backend may omit or reorder
+work only if it preserves these observations and the specified effect order
+(§6.4). In particular, unreadness alone is not a reason to drop a computation
+that can raise a fault covered by this rule.
 
 ## 3. The evaluation algorithm
 
@@ -366,17 +384,17 @@ The kernel's **confluence** (`17 §1`) + **totality** (`43 §1`) make a
 closure-free comparable result unique directly. If a result contains a callable
 at any depth, uniqueness is observable only through selected well-typed
 projections/applications to such results; it does not require a unique closure
-representation (`41 §2.1`). The marked departures from canonical value
-are `unknown` (an open hole, §4) and divergence of an opt-in
-**opaque non-total** definition (§3.3, `43 §2.4`) — both listed, never
-silent. Opaque relations remain outside the computed fragment; no
+representation (`41 §2.1`). Runtime faults (§2), `unknown` (an open hole,
+§4), and divergence of an opt-in **opaque non-total** definition (§3.3,
+`43 §2.4`) are distinct from a canonical value. Opaque relations remain
+outside the computed fragment; no
 checked class-pair Eq remains neutral at its own head.
 
 **Branch laziness (AC3)** is the structural face of canonicity here: an
 untaken eliminator method is never evaluated, so a branch that *would*
-produce `unknown` or diverge does **not** contaminate a result selected
-away from it (§2) — asserted structurally,
-since the pure fragment is otherwise total.
+fault, produce `unknown`, or diverge does **not** affect a result selected
+away from it (§2). In the pure, fault-free fragment, conformance can check
+this structurally even when eager evaluation would return the same value.
 
 ### 3.7 Determinism (testable)
 
@@ -385,8 +403,8 @@ comparable ground result yields the same extensional observation. A result
 containing a callable at any depth is compared only through selected well-typed
 projections/applications that yield closure-free comparable ground
 observations, never through closure identity or representation (`41 §2.1`).
-This holds because reduction is confluent (`17 §1`) and CBV fixes the order;
-totality makes any order preserve the same observations (§2). Determinism is
+Confluence (`17 §1`) preserves pure, fault-free values; the reference CBV
+order determines which fault propagates (§2). Determinism is
 what makes the interpreter a usable **oracle** (§5). The discriminating
 conformance case (AC2) compares the full closure-free observable value. At a
 durable boundary it also compares canonical bytes when the result is in the
