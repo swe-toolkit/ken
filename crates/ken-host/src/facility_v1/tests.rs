@@ -123,6 +123,33 @@ fn proc_absent_refuses_tree_removal_and_leaves_the_tree() {
     assert_no_path(&fixture.path("t"));
 }
 
+/// Promise class: durable invariant. MEASURED: changing a held entry's mode
+/// with ENOENT at the probe is Unsupported and keeps the mode; without the
+/// fault the mode changes. CLAIMED: absent /proc refuses the change, with no
+/// other call tried. THE GAP: one readable regular file, on which a read open
+/// and fchmod would also have worked.
+#[test]
+fn proc_absent_refuses_a_mode_change_and_keeps_the_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fixture, root) = Fixture::new("proc-mode");
+    let path = fixture.path("f");
+    std::fs::write(&path, b"").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+    let leaf = PathComponent::new(b"f").unwrap();
+    let held = open_at(&root, &leaf, OpenRequest::Metadata).unwrap();
+    let absent = with_facility_fault(ProcSelfFd, libc::ENOENT, || {
+        crate::change_mode(&held, 0o644)
+    });
+    assert_eq!(
+        absent.map_err(|error| crate::io_error_identity_v1(&error.into_io_error())),
+        Err(IoErrorIdentityV1::Unsupported)
+    );
+    assert_eq!(mode(), 0o600);
+    crate::change_mode(&held, 0o644).unwrap();
+    assert_eq!(mode(), 0o644);
+}
+
 /// Promise class: durable invariant. MEASURED: Unix listen refuses with
 /// Unsupported (not CapabilityDenied), leaves no socket, and creates it
 /// without the seam. CLAIMED: /proc admission runs before Unix binding.

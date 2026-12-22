@@ -232,7 +232,7 @@ fn unix_parent(root: &RootedHandle, path: &[u8]) -> NetResult<(RootedHandle, Vec
             return Err(IoErrorIdentityV1::CapabilityDenied);
         }
         parent =
-            crate::open_at(&parent, &component, OpenRequest::ReadDirectory).map_err(|error| {
+            crate::open_at(&parent, &component, OpenRequest::MetadataDirectory).map_err(|error| {
                 let error = error.into_io_error();
                 if error.raw_os_error() == Some(libc::ELOOP) {
                     IoErrorIdentityV1::CapabilityDenied

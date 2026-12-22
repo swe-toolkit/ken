@@ -309,8 +309,46 @@ mod linux {
         Ok(File::from(handle.0.as_ref().try_clone()?))
     }
 
+    /// Hold a root directory without opening it for reading. A root that is
+    /// not a directory is `ENOTDIR` here, as a root suffix already is, and
+    /// `O_DIRECTORY` also mounts an automount point, which `O_PATH` alone
+    /// leaves unmounted.
+    fn hold_directory(path: &Path) -> io::Result<OwnedFd> {
+        fs::openat(
+            fs::CWD,
+            path,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)
+    }
+
     pub(super) fn open_root(path: &RootPath) -> io::Result<Handle> {
-        Ok(Handle(Arc::new(File::open(path.as_path())?.into())))
+        hold_directory(path.as_path()).map(|fd| Handle(Arc::new(fd)))
+    }
+
+    fn directory_identity(directory: impl rustix::fd::AsFd) -> io::Result<(u32, u32, u64)> {
+        let status = statx_checked(directory, "", AtFlags::EMPTY_PATH, fs::StatxFlags::INO)?;
+        Ok((status.stx_dev_major, status.stx_dev_minor, status.stx_ino))
+    }
+
+    /// `.` needs search permission on the working directory itself; its
+    /// spelling needs it on every parent instead. The spelling can be moved
+    /// between reading and opening it, so what it opens is accepted only when
+    /// it is the working directory, whose identity needs no permission.
+    pub(super) fn open_process_cwd() -> io::Result<Handle> {
+        let refused = match hold_directory(Path::new(".")) {
+            Ok(fd) => return Ok(Handle(Arc::new(fd))),
+            Err(error) => error,
+        };
+        let Ok(held) = std::env::current_dir().and_then(|path| hold_directory(&path)) else {
+            return Err(refused);
+        };
+        if directory_identity(&held)? == directory_identity(fs::CWD)? {
+            Ok(Handle(Arc::new(held)))
+        } else {
+            Err(refused)
+        }
     }
 
     pub(super) fn open_at(
@@ -407,6 +445,11 @@ mod linux {
 
     pub(super) fn reopen_directory_resource(handle: &Handle) -> io::Result<ResourceHandle> {
         reopen_directory_fd(handle).map(ResourceHandle)
+    }
+
+    /// The held directory itself as a resource, only to describe it.
+    pub(super) fn hold_directory_resource(handle: &Handle) -> io::Result<ResourceHandle> {
+        handle.0.try_clone().map(ResourceHandle)
     }
 
     pub(super) fn readlink_at(parent: &Handle, leaf: &PathComponent) -> io::Result<Vec<u8>> {
@@ -548,8 +591,16 @@ mod linux {
         file.sync_all()
     }
 
+    /// `fchmod` refuses an `O_PATH` descriptor. Its `/proc/self/fd` entry
+    /// leads to the held object itself, whatever its name now denotes.
     pub(super) fn change_mode(handle: &Handle, mode: u16) -> io::Result<()> {
-        fs::fchmod(&*handle.0, Mode::from_bits_retain(u32::from(mode))).map_err(io::Error::from)
+        fs::chmodat(
+            fs::CWD,
+            crate::facility_v1::proc_self_fd_path(&*handle.0)?,
+            Mode::from_bits_retain(u32::from(mode)),
+            AtFlags::empty(),
+        )
+        .map_err(io::Error::from)
     }
 
     pub(super) fn read_directory_batch(handle: &ResourceHandle) -> io::Result<DirectoryBatch> {
@@ -733,12 +784,14 @@ impl PathComponent {
 pub enum OpenRequest {
     Read,
     ReadDirectory,
-    /// Pin the entry only to describe it (`O_PATH`). It needs no permission
-    /// on the entry, does not wait for a FIFO's writer, and opens a symlink
-    /// itself instead of failing.
+    /// Hold the entry without opening it for reading (`O_PATH`), to describe
+    /// it or change its mode. It needs no permission on the entry, does not
+    /// wait for a FIFO's writer, and opens a symlink itself instead of
+    /// failing.
     Metadata,
     /// `Metadata` for a leaf spelled as a directory: anything else, a
-    /// symlink included, is `ENOTDIR`.
+    /// symlink included, is `ENOTDIR`. Every parent a path walks through is
+    /// held this way.
     MetadataDirectory,
     ReadWrite,
     CreateNew,
@@ -837,12 +890,38 @@ pub fn open_root(path: &RootPath) -> HostResult<RootedHandle> {
     }
 }
 
+/// Hold the process's working directory as a root.
+pub fn open_process_cwd_v1() -> HostResult<RootedHandle> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::open_process_cwd()
+            .map(|inner| RootedHandle { inner })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        unsupported()
+    }
+}
+
 #[derive(Debug)]
 pub enum FsRootResolveError {
     ScopeEscape,
     SymlinkDenied,
     HomeRootResolution(HomeRootResolutionFailureV1),
     Io(io::Error),
+}
+
+impl std::fmt::Display for FsRootResolveError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ScopeEscape => formatter.write_str("ScopeEscape"),
+            Self::SymlinkDenied => formatter.write_str("SymlinkDenied"),
+            Self::HomeRootResolution(failure) => failure.fmt(formatter),
+            Self::Io(error) => error.fmt(formatter),
+        }
+    }
 }
 
 impl From<HostError> for FsRootResolveError {
@@ -855,10 +934,11 @@ impl From<HostError> for FsRootResolveError {
 ///
 /// Both executors call this function. The returned scope owns only resolved
 /// handles and identities; neither the cwd spelling nor the root specification
-/// survives into the operation path or canonical observations.
+/// survives into the operation path or canonical observations. The cwd is
+/// opened only for a root that is relative to it.
 pub fn resolve_fs_root_spec_v1(
     spec: &FsRootSpec,
-    execution_start_cwd: &RootedHandle,
+    execution_start_cwd: impl FnOnce() -> HostResult<RootedHandle>,
     effective_uid: EffectiveUidSnapshotV1,
     rights: RightSet,
     symlink: SymlinkPolicy,
@@ -875,7 +955,7 @@ pub fn resolve_fs_root_spec_v1(
 
 fn resolve_fs_root_spec_with_lookup_v1(
     spec: &FsRootSpec,
-    execution_start_cwd: &RootedHandle,
+    execution_start_cwd: impl FnOnce() -> HostResult<RootedHandle>,
     effective_uid: EffectiveUidSnapshotV1,
     rights: RightSet,
     symlink: SymlinkPolicy,
@@ -891,7 +971,7 @@ fn resolve_fs_root_spec_with_lookup_v1(
                 (open_root(&path)?, &[][..])
             }
             FsRootSpec::ExecutionStartCwd(suffix) => {
-                (execution_start_cwd.clone(), suffix.as_slice())
+                (execution_start_cwd()?, suffix.as_slice())
             }
             FsRootSpec::EffectiveUserHome(suffix) => {
                 use std::os::unix::ffi::OsStringExt;
@@ -939,7 +1019,7 @@ fn resolve_fs_root_spec_with_lookup_v1(
                 });
             }
             let component = PathComponent::new(component).map_err(map_root_error)?;
-            match open_at(&handle, &component, OpenRequest::ReadDirectory) {
+            match open_at(&handle, &component, OpenRequest::MetadataDirectory) {
                 Ok(next) => handle = next,
                 Err(error) if readlink_at(&handle, &component).is_ok() => {
                     let _ = error;
@@ -1062,6 +1142,23 @@ pub fn reopen_directory_resource_v1(handle: &RootedHandle) -> HostResult<Resourc
     #[cfg(target_os = "linux")]
     {
         linux::reopen_directory_resource(&handle.inner)
+            .map(|inner| ResourceHandleV1 { inner })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = handle;
+        unsupported()
+    }
+}
+
+/// Hold a directory handle as a resource of its own, only to describe it.
+/// The directory is not opened for reading.
+pub fn hold_directory_resource_v1(handle: &RootedHandle) -> HostResult<ResourceHandleV1> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::hold_directory_resource(&handle.inner)
             .map(|inner| ResourceHandleV1 { inner })
             .map_err(Into::into)
     }
@@ -1644,7 +1741,7 @@ mod tests {
             "SYS_UNLINKAT",
             "SYS_RENAMEAT",
             "SYS_READLINKAT",
-            "SYS_FCHMOD",
+            "SYS_FCHMODAT",
             "SYS_STATX",
             "SYS_GETDENTS64",
             "SYS_MMAP",
@@ -1973,7 +2070,7 @@ mod tests {
 
         let scope = resolve_fs_root_spec_v1(
             &FsRootSpec::ExecutionStartCwd(b"data".to_vec()),
-            &cwd,
+            || Ok(cwd.clone()),
             EffectiveUidSnapshotV1::scripted(1000),
             RightSet::READ,
             SymlinkPolicy::NoFollow,
@@ -1997,7 +2094,7 @@ mod tests {
         let fresh_cwd = open_root(&RootPath::new(&start).unwrap()).expect("fresh moved cwd");
         let fresh = resolve_fs_root_spec_v1(
             &FsRootSpec::ExecutionStartCwd(b"data".to_vec()),
-            &fresh_cwd,
+            || Ok(fresh_cwd.clone()),
             EffectiveUidSnapshotV1::scripted(1000),
             RightSet::READ,
             SymlinkPolicy::NoFollow,
@@ -2017,7 +2114,7 @@ mod tests {
         assert!(matches!(
             resolve_fs_root_spec_v1(
                 &FsRootSpec::ExecutionStartCwd(b"../escape".to_vec()),
-                &cwd,
+                || Ok(cwd.clone()),
                 EffectiveUidSnapshotV1::scripted(1000),
                 RightSet::READ,
                 SymlinkPolicy::NoFollow,
@@ -2028,7 +2125,7 @@ mod tests {
         assert!(matches!(
             resolve_fs_root_spec_v1(
                 &FsRootSpec::ExecutionStartCwd(b"link".to_vec()),
-                &fresh_cwd,
+                || Ok(fresh_cwd.clone()),
                 EffectiveUidSnapshotV1::scripted(1000),
                 RightSet::READ,
                 SymlinkPolicy::NoFollow,
@@ -2077,7 +2174,7 @@ mod tests {
             };
             let scope = resolve_fs_root_spec_with_lookup_v1(
                 &FsRootSpec::EffectiveUserHome(b"data".to_vec()),
-                &cwd,
+                || Ok(cwd.clone()),
                 uid,
                 RightSet::READ,
                 SymlinkPolicy::NoFollow,
@@ -2106,7 +2203,7 @@ mod tests {
         assert!(matches!(
             resolve_fs_root_spec_with_lookup_v1(
                 &FsRootSpec::EffectiveUserHome(b"../escape".to_vec()),
-                &cwd,
+                || Ok(cwd.clone()),
                 uid_a,
                 RightSet::READ,
                 SymlinkPolicy::NoFollow,
@@ -2119,7 +2216,7 @@ mod tests {
         assert!(matches!(
             resolve_fs_root_spec_with_lookup_v1(
                 &FsRootSpec::EffectiveUserHome(b"link".to_vec()),
-                &cwd,
+                || Ok(cwd.clone()),
                 uid_a,
                 RightSet::READ,
                 SymlinkPolicy::NoFollow,
@@ -2132,7 +2229,7 @@ mod tests {
         assert!(matches!(
             resolve_fs_root_spec_with_lookup_v1(
                 &FsRootSpec::EffectiveUserHome(b"missing".to_vec()),
-                &cwd,
+                || Ok(cwd.clone()),
                 uid_a,
                 RightSet::READ,
                 SymlinkPolicy::NoFollow,

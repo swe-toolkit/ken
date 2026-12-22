@@ -317,6 +317,67 @@ fn metadata_reports_a_final_link_itself_or_follows_it_by_policy_on_both_hosts() 
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+/// Promise class: durable invariant (ADR 0017 §3b step 4).
+///
+/// MEASURED: on `PosixHost` under `FollowWithinScope`, a link that ends at a
+/// directory the resolver already holds: reading it is `IsDirectory`, and
+/// changing its mode changes that directory. CLAIMED: the resolver holds
+/// parents without opening them for reading, and never hands such a hold to an
+/// operation that reads. THE GAP: writes through such a link are not driven.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = fs_env();
+    let directory = std::env::temp_dir().join(format!(
+        "ken-i5-held-directory-link-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(directory.join("dir1/real")).unwrap();
+    std::os::unix::fs::symlink(".", directory.join("dir1/self")).unwrap();
+    std::os::unix::fs::symlink("..", directory.join("dir1/real/up")).unwrap();
+    let mut posix = ken_interp::PosixHost::new_at(&directory);
+    let cap = posix
+        .mint_scoped_fs_cap(
+            AUTH_FULL,
+            b"dir1",
+            RightSet::ALL,
+            SymlinkPolicy::FollowWithinScope,
+        )
+        .unwrap();
+    for path in [b"self".as_slice(), b"real/up"] {
+        let answer = drive(&env, &mut posix, &cap, path, DriverOp::Read);
+        assert_err(&env, &answer);
+        let EvalVal::Ctor { args, .. } = &answer else {
+            unreachable!("assert_err saw a constructor");
+        };
+        let Some(EvalVal::Ctor { args: fields, .. }) = args.last() else {
+            panic!("an Err carries a FileError");
+        };
+        assert!(
+            matches!(fields.last(), Some(EvalVal::Ctor { id, .. })
+                if env.elab.globals.get("IOError.IsDirectory") == Some(id)),
+            "{fields:?}"
+        );
+        let mode = || {
+            let found = std::fs::metadata(directory.join("dir1")).unwrap();
+            found.permissions().mode() & 0o7777
+        };
+        std::fs::set_permissions(
+            directory.join("dir1"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        assert_ok(
+            &env,
+            &drive(&env, &mut posix, &cap, path, DriverOp::ChangeMode(0o700)),
+        );
+        assert_eq!(mode(), 0o700);
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 #[test]
 fn absolute_and_right_pairs_have_exact_pre_operation_denials() {
     let env = fs_env();
