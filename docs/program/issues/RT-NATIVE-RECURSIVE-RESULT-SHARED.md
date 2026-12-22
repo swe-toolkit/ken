@@ -1,0 +1,58 @@
+---
+id: RT-NATIVE-RECURSIVE-RESULT-SHARED
+title: "A recursive result used twice in a match arm runs once per use in a native build, so the work doubles at every level. Bind it once at the start of the arm's method"
+status: ready
+owner: language
+size: S
+tier: T1
+gate: architect
+depends_on: [RT-NATIVE-NODES-DOUBLE-PER-CONNECTION]
+blocks: []
+github: null
+origin: "Architect evt_3nj5q11qskac0, review of RT-NATIVE-NODES-DOUBLE-PER-CONNECTION. L1b (operator 2026-11-27). Steward-framed 2026-12-22."
+---
+
+# A recursive result is evaluated once
+
+## Objective
+
+In a native build, `recursive result for rest` runs once per level, however
+many times the arm uses it.
+
+## Fixed inputs (measured by the Architect)
+
+- **The program.** `/workspaces/ken/tmp/arch-nodes-rows/fold/r3.ken`. Its
+  `count` passes `recursive result for rest` to `keep`, which uses that
+  argument twice. On the 65,536-node profile the native program exits 1 at
+  depth 14. `ken run` completes 19.
+- **The control.** `h2.ken` uses the recursive result once and runs to 40.
+- **NODES-DOUBLE neither causes nor repairs this.** The base and its reference
+  build both fail at 14. It binds repeated calls to recursive functions, not
+  the result of a fold.
+- **Not tested:** the likely repair, one binding at the start of the method.
+- A value that is a function or a host computation is outside this package;
+  `LANG-NATIVE-ARGUMENT-EVALUATED-ONCE` covers copied arguments in general.
+
+If a fixed input is false on the landed base, stop and report the mismatch.
+
+## Deliverable
+
+AC-0, to the Architect before code: where the second evaluation is created,
+and the binding rule. Then the repair.
+
+## Acceptance
+
+- **AC-1.** `r3.ken` at depths 0, 1 and 19 equals the interpreter on the
+  65,536-node profile. It fails at 19 on the base.
+- **AC-2.** Node counts at three depths grow by a constant per level, and
+  `h2.ken`'s counts do not rise.
+- **AC-3.** The rows of `rt_native_repeated_call_sharing` stay green.
+  Reverting the repair reddens AC-1. CI is green.
+
+## Stop
+
+- The binding changes the order of effects, or makes an unused recursive
+  result run.
+
+Checks: 8 fired: one use against two uses, all else alike, separates 40 from
+14.

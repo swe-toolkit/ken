@@ -42,16 +42,23 @@ AC-0 (Architect): the mechanism, which calls it covers, and what happens to
 an activation record, a bracket or a frame address that is live at the call.
 The self-call ruling (`evt_6zs2b3m7wa1fh`) refused `return_call` for its own
 case; this ruling says whether that holds here. Then the ring builds it.
+Ruled in `evt_1da8ndyj6k3gw`; its unit rows and reverts are acceptance rows.
 
 ## Acceptance
 
 - **AC-1.** `cycle.ken` equals the interpreter on the default stack at a size
   the base cannot survive and the node budget can. Measure the node limit
   first and state both numbers. It reddens on the base with SIGSEGV.
-- **AC-2.** A second program puts a `withBuffer` bracket inside the cycle and
-  meets the same bar.
+- **AC-2.** A second program, `cycle_buf.ken`, puts a `withBuffer` bracket
+  inside the cycle. It equals the interpreter at 150 iterations on a stated
+  512 KiB stack, where the base dies after 77.
+- **Layouts.** `cycle_out.ken` prints each argument twice and sums over them.
+  Its output equals the interpreter's. With an empty argument it prints what it
+  printed before the fault, then traps, as on the base.
 - **AC-3.** Rerun the survey on supervisor and line_service. For each call on
   a cycle, the handoff says whether the mechanism covers it and, if not, why.
+- **Cost.** The handoff compares a native build of `line_service` on base and
+  candidate: processor time and peak memory.
 - **AC-4.** Self tail calls stay loops: the landed rows of
   `RT-NATIVE-BRACKET-CONTINUATION-CONSTANT-STACK` stay green.
 

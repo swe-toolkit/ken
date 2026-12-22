@@ -62,7 +62,10 @@ the spec sentence, and nothing in the kernel changes.
 - **AC-3.** The sentinel
   `index_cast_waits_for_neutral_type_equality_at_a_lambda_index`, landed by
   the predecessor, stays green unchanged.
-- **AC-4.** CI is green.
+- **AC-4.** The header of `rt_native_cast_of_a_call.rs` no longer says that
+  `ken run` cannot evaluate this cast, and the row compares it: `tick`, `end`,
+  exit 0 (`evt_28q50yzh6213h`).
+- **AC-5.** CI is green.
 
 ## Stop
 
