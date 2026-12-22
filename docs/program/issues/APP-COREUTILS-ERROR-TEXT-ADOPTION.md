@@ -49,15 +49,18 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - **AC-1.** No tool holds a private text for a named `IOError` cause or for an
   errno. The handoff gives the search used and its hits.
-- **AC-2.** Under both a write to `/dev/full` and one more errno that has no
-  named cause, `sort`, `ls` and `base64` print GNU's reason. The second errno
-  is `ELOOP`: a symbolic link to itself gives GNU `Too many levels of symbolic
-  links` in all three, measured.
+- **AC-2.** `sort`, `ls` and `base64` print GNU's reason for a write to
+  `/dev/full` and for a name of 256 octets, which gives `ENAMETOOLONG`, an
+  errno with no named cause: `File name too long`. `env` and `timeout` print
+  GNU's reason for `ELOOP`. (Amended 2026-12-22: Ken's host refuses a symbolic
+  link before the kernel can return `ELOOP` to the first three, so there the
+  text stays `Capability denied`, a stated divergence.)
 - **AC-3.** Each tool's landed test passes, and a changed expected text is
   listed with GNU's output beside it.
 - **AC-4.** One tool's native build time is reported before and after, on the
   same machine. CI is green.
-- **Mutation.** Restoring one tool's `Other _` arm reddens its AC-2 row.
+- **Mutation.** Restoring one tool's `Other _` arm reddens its
+  256-octet row.
 
 ## Stop
 
