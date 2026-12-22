@@ -1627,7 +1627,8 @@ Linux `statx` result for an already-opened file or handle. The fields are,
 in order:
 
 1. Size in bytes (`Int`), required from `STATX_SIZE`.
-2. Kind (`FileKind`), required from `STATX_TYPE`.
+2. Kind (`FileKind`), required from `STATX_TYPE`. A FIFO reported by
+   `STATX_TYPE` has kind `FileKind.KOther`.
 3. Mode (`Option Int`): `stx_mode & 0o7777` when `STATX_MODE` is set,
    regardless of file kind.
 4. Hard-link count (`Option Int`), reported by `STATX_NLINK`.
