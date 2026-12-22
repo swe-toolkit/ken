@@ -1,0 +1,4 @@
+crates/ken-cli/tests/cat_coreutils_numfmt.rs	catalog/packages/	ken-cli::cat_coreutils_numfmt
+crates/ken-cli/tests/cat_coreutils_numfmt.rs	examples/numfmt/numfmt.ken.md	ken-cli::cat_coreutils_numfmt
+crates/ken-cli/tests/cat_coreutils_numfmt.rs	membership:examples	ken-cli::cat_coreutils_numfmt
+crates/ken-cli/tests/cat_coreutils_numfmt.rs	membership:examples/numfmt	ken-cli::cat_coreutils_numfmt

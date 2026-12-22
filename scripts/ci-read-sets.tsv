@@ -29,7 +29,7 @@ crates/ken-cli/tests/cat_coreutils_head.rs	examples/head/head.ken	ken-cli::cat_c
 crates/ken-cli/tests/cat_coreutils_join.rs	catalog/packages/	ken-cli::cat_coreutils_join
 crates/ken-cli/tests/cat_coreutils_join.rs	examples/join/join.ken	ken-cli::cat_coreutils_join
 crates/ken-cli/tests/cat_coreutils_sort.rs	catalog/packages/	ken-cli::cat_coreutils_sort
-crates/ken-cli/tests/cat_coreutils_sort.rs	examples/sort/sort.ken	ken-cli::cat_coreutils_sort
+crates/ken-cli/tests/cat_coreutils_sort.rs	examples/sort/sort.ken.md	ken-cli::cat_coreutils_sort
 crates/ken-cli/tests/cat_coreutils_tac.rs	catalog/packages/	ken-cli::cat_coreutils_tac
 crates/ken-cli/tests/cat_coreutils_tac.rs	examples/tac/tac.ken	ken-cli::cat_coreutils_tac
 crates/ken-cli/tests/cat_coreutils_od.rs	catalog/packages/	ken-cli::cat_coreutils_od

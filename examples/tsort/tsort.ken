@@ -67,6 +67,8 @@ import Data.Finite.Finite (fin_elements, fin_elements_cover)
 
 import Data.Numeric.Nat.Arithmetic (add)
 
+import Data.Text.ShellEscape (shell_escape_bytes)
+
 import Data.Vector.Vector (Fin, FSuc, FZero)
 
 -- tsort FILE reads pairs of blank-separated tokens and prints each distinct
@@ -140,8 +142,10 @@ proc tsort_file
           }
       })
 
--- `tsort: FILE: `, the prefix of each message about FILE.
-fn prefixed (path : Bytes) : Bytes = bytes_concat (t "tsort: ") (bytes_concat path (t ": "))
+-- `tsort: FILE: `, the prefix of each message about FILE. FILE is quoted as
+-- GNU quotes it, by `shell_escape_bytes`: bare when it needs no quotes.
+fn prefixed (path : Bytes) : Bytes =
+  bytes_concat (t "tsort: ") (bytes_concat (shell_escape_bytes path) (t ": "))
 
 -- Tokens
 -- Space, tab and LF separate tokens; every other octet, NUL included, is part

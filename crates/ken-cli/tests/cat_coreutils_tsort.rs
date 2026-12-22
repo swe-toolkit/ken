@@ -264,6 +264,57 @@ fn error_rows_match_gnu() {
     );
 }
 
+// APP-COREUTILS-TSORT-DIAGNOSTICS-ONTO-SHELL-ESCAPE AC-1. Promise class for
+// each row below: normative compatibility vector. Each expected output is
+// GNU coreutils 9.7 `LC_ALL=C tsort FILE` on the same file, and GNU's
+// spelling of FILE is the contract: bare when it needs no quotes, quoted
+// otherwise. Loop members are printed raw. A change to the quoting rule
+// turns a row red; a change elsewhere in the tool does not.
+
+#[test]
+fn a_missing_file_that_needs_quotes_is_single_quoted() {
+    assert_ran(
+        &run_with(&[], &["nope:x"], false),
+        1,
+        b"",
+        b"tsort: 'nope:x': No such file or directory\n",
+        "missing nope:x",
+    );
+}
+
+#[test]
+fn a_missing_file_that_needs_no_quotes_is_bare() {
+    assert_ran(
+        &run_with(&[], &["nope"], false),
+        1,
+        b"",
+        b"tsort: nope: No such file or directory\n",
+        "missing nope",
+    );
+}
+
+#[test]
+fn an_odd_token_count_double_quotes_a_file_with_a_single_quote() {
+    assert_ran(
+        &run_with(&[("it's", b"a b c")], &["it's"], false),
+        1,
+        b"",
+        b"tsort: \"it's\": input contains an odd number of tokens\n",
+        "odd it's",
+    );
+}
+
+#[test]
+fn a_loop_report_quotes_the_file_and_not_its_members() {
+    assert_ran(
+        &run_with(&[("a:b", b"a b\nb a\n")], &["a:b"], false),
+        1,
+        b"a\nb\n",
+        b"tsort: 'a:b': input contains a loop:\ntsort: a\ntsort: b\n",
+        "loop a:b",
+    );
+}
+
 /// AC-1, the frame's long row, at the largest size kept (GAP). Promise
 /// class: normative compatibility vector. The chain `i i+1` prints 1 to
 /// CHAIN+1 in order. THE GAP: the frame's row has 1000 edges, and GNU prints

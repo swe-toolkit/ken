@@ -205,9 +205,9 @@ fn all_256_octets_at_spacing_four() {
 /// usage line are head's scheme, and the divergences are the README's. A
 /// tab list, a second `-t`, a zero, empty, signed or non-numeric size, a
 /// size of 2^63 or more (GNU's "tab stop is too large", leading zeros
-/// included), a missing size, an unknown or combined or long option, a lone
-/// `-`, `--`, no FILE and two FILEs each exit 2 with the usage line and
-/// print nothing on stdout.
+/// included), a missing size, GNU's `-N` size, an unknown or combined or long
+/// option, a lone `-`, `--`, no FILE and two FILEs each exit 2 with the
+/// usage line and print nothing on stdout.
 #[test]
 fn an_invalid_invocation_exits_2_with_the_usage_line() {
     let files: &[(&str, &[u8])] = &[("f", b"a\tb\n")];
@@ -228,6 +228,7 @@ fn an_invalid_invocation_exits_2_with_the_usage_line() {
         &["-t", "99999999999999999999", "f"],
         &["-t", "009223372036854775808", "f"],
         &["f", "-t"],
+        &["-4", "f"],
         &["-q", "f"],
         &["-it4", "f"],
         &["-ii", "f"],
@@ -268,6 +269,35 @@ fn an_unreadable_file_is_named_and_exits_1() {
         assert_eq!(
             String::from_utf8_lossy(&ran.stderr),
             String::from_utf8_lossy(message),
+            "{name:?}"
+        );
+    }
+}
+
+/// APP-COREUTILS-DIAGNOSTICS-ONTO-SHELL-ESCAPE AC-1. Promise class:
+/// normative compatibility vector; each message is `LC_ALL=C expand`'s for
+/// the same missing name, with its exit code 1. A lone `{` or `}` is quoted
+/// and `{}` is not; `#` needs quotes only at the start; `x'(` has a single
+/// quote and an octet that double quotes do not admit, so it goes in single
+/// quotes.
+#[test]
+fn a_missing_name_is_quoted_as_gnu_quotes_it() {
+    for (name, shown) in [
+        ("abc", "abc"),
+        ("a#", "a#"),
+        ("a:b", "'a:b'"),
+        ("it's", "\"it's\""),
+        ("{", "'{'"),
+        ("}", "'}'"),
+        ("{}", "{}"),
+        ("x'(", r"'x'\''('"),
+    ] {
+        let ran = run_in(&[], |_| {}, &[name], false);
+        assert_eq!(ran.code, 1, "{name:?}");
+        assert!(ran.stdout.is_empty(), "{name:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stderr),
+            format!("expand: {shown}: No such file or directory\n"),
             "{name:?}"
         );
     }
