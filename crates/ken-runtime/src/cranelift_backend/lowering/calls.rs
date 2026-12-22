@@ -2979,6 +2979,15 @@ impl<'a> Lowering<'a> {
             );
             let envelope = builder.ins().stack_addr(pointer_type, envelope, 0);
             let call = builder.ins().call(target.function, &[envelope, services]);
+            let callee = Self::decode_direct_callee(builder.func, call)?;
+            self.self_tail_calls.record_frame(
+                callee,
+                self_tail_call::UnitFrameLayout::new(
+                    &target.slots,
+                    &target.offsets,
+                    pending_region.is_some(),
+                )?,
+            );
             self.function_local.grafted_spine_calls.push(
                 PendingGraftedSpineCall::new(
                     call,

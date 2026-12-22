@@ -2438,6 +2438,8 @@ impl Lowering<'_> {
         // Function passes this seam, so the capturing workers it demands are
         // read here, from its emitted instructions, before it is defined.
         self.worker_demand.observe(id, &ctx.func, true)?;
+        // Last, so every validator above read the Function with its calls.
+        self.loop_self_tail_calls(id, ctx, module.isa())?;
         define_native_function(module, id, ctx)
     }
 }
@@ -7332,7 +7334,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         compiler.validate_materialized_dead_join_cfg_for(&required, &func)?;
         let transfer_helpers = compiler.take_transfer_helpers();
         let transfer_helper_ids =
-            Lowering::declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
+            compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
         verify_cranelift_function(&func, module.isa())?;
         // The test-only Vis ingress bypasses finished-body verification as a
         // layer, whichever owner arm is emitted. No production build has this
@@ -8139,7 +8141,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
         compiler.record_finished_grafted_spine_function(&func, bundle)?;
         let transfer_helpers = compiler.take_transfer_helpers();
         let transfer_helper_ids =
-            Lowering::declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
+            compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
         define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
@@ -9001,7 +9003,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         compiler.record_finished_grafted_spine_function(&func, bundle)?;
         let transfer_helpers = compiler.take_transfer_helpers();
         let transfer_helper_ids =
-            Lowering::declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
+            compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
         define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
@@ -9716,7 +9718,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         compiler.record_finished_grafted_spine_function(&func, bundle)?;
         let transfer_helpers = compiler.take_transfer_helpers();
         let transfer_helper_ids =
-            Lowering::declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
+            compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
         define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
@@ -10105,7 +10107,7 @@ pub(super) fn define_root_adapter<M: Module>(
     }
     let transfer_helpers = compiler.take_transfer_helpers();
     let transfer_helper_ids =
-        Lowering::declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
+        compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
     verify_cranelift_function(&func, module.isa())?;
     compiler.commit_aggregate_events()?;
     define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
@@ -13449,13 +13451,18 @@ fn define_unit_body<M: Module>(
     compiler.record_finished_grafted_spine_function(&func, bundle)?;
     let transfer_helpers = compiler.take_transfer_helpers();
     let transfer_helper_ids =
-        Lowering::declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
+        compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
     verify_cranelift_function(&func, module.isa())?;
     compiler.commit_aggregate_events()?;
     #[cfg(test)]
     scale_b_record_unit_body(&func);
     #[cfg(feature = "px8-ds-test-support")]
     record_plain_native_unit_ir(id, &func);
+    #[cfg(feature = "px8-ds-test-support")]
+    compiler.self_tail_calls.record_declaration(
+        id,
+        compiler.static_transition_plan.declaration_of_unit(&unit.definition),
+    );
     let mut ctx = module.make_context();
     std::mem::swap(&mut ctx.func, &mut func);
     #[cfg(any(test, feature = "px8-ds-test-support"))]
@@ -13962,7 +13969,7 @@ enum CarrierFlowState {
 /// its first use; the shared borrow keeps every cached fact current. With it a
 /// query costs its own backward slice and lookups, never a rescan of the whole
 /// function, so verification stays near-linear in body size.
-struct IndexedFunction<'f> {
+pub(super) struct IndexedFunction<'f> {
     func: &'f Function,
     cfg: std::cell::OnceCell<ControlFlowGraph>,
     edges: std::cell::OnceCell<ReachableEdges>,
@@ -14040,7 +14047,7 @@ impl std::ops::Deref for IndexedFunction<'_> {
 }
 
 impl<'f> IndexedFunction<'f> {
-    fn new(func: &'f Function) -> Self {
+    pub(super) fn new(func: &'f Function) -> Self {
         Self {
             func,
             cfg: std::cell::OnceCell::new(),
@@ -14087,14 +14094,14 @@ impl<'f> IndexedFunction<'f> {
         Ok(self.call_address_arguments.get_or_init(|| calls))
     }
 
-    fn insts(&self) -> impl Iterator<Item = cranelift_codegen::ir::Inst> + '_ {
+    pub(super) fn insts(&self) -> impl Iterator<Item = cranelift_codegen::ir::Inst> + '_ {
         self.func
             .layout
             .blocks()
             .flat_map(|block| self.func.layout.block_insts(block))
     }
 
-    fn cfg(&self) -> &ControlFlowGraph {
+    pub(super) fn cfg(&self) -> &ControlFlowGraph {
         self.cfg
             .get_or_init(|| ControlFlowGraph::with_function(self.func))
     }
@@ -16206,7 +16213,7 @@ fn reaching_memory_states_before(
     Ok(observations)
 }
 
-fn resolve_stack_address(
+pub(super) fn resolve_stack_address(
     func: &IndexedFunction<'_>,
     value: cranelift_codegen::ir::Value,
 ) -> Result<Option<(cranelift_codegen::ir::StackSlot, i64)>, CraneliftBackendError> {

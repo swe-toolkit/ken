@@ -1957,6 +1957,30 @@ impl StaticTransitionPlan<'_> {
         Ok(())
     }
 
+    /// The declaration a unit is the body of, for observations. `None` for a
+    /// unit that is not a declaration's own body.
+    #[cfg(feature = "px8-ds-test-support")]
+    pub(in crate::cranelift_backend) fn declaration_of_unit(
+        &self,
+        definition: &AbiUnitDefinition,
+    ) -> Option<&str> {
+        let origin = match definition {
+            AbiUnitDefinition::CallableDeclaration { declaration_origin, .. } => *declaration_origin,
+            AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => {
+                let record = self.closure_argument_specialization(*specialization).ok()?;
+                match record.scope {
+                    ClosureArgumentScope::Declaration => record.declaration_origin,
+                    ClosureArgumentScope::CapturingClosure { .. } => return None,
+                }
+            }
+            AbiUnitDefinition::SchedulingEntry { .. }
+            | AbiUnitDefinition::ClosureBody { .. }
+            | AbiUnitDefinition::ContinuationSpecialization { .. }
+            | AbiUnitDefinition::StaticContinuationFusion { .. } => return None,
+        };
+        self.closure_argument_diagnostic_symbol(origin).ok()
+    }
+
     fn closure_argument_diagnostic_symbol(&self, origin: StaticOriginId) -> Result<&str, CraneliftBackendError> {
         self.declaration_occurrences.iter().find_map(|(symbol, candidate)| {
             (*candidate == origin).then_some(symbol.as_str())

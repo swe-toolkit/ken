@@ -110,6 +110,7 @@ fn run_checked_bounded_nat_fixture(
         emitting_function_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
+        self_tail_calls: Default::default(),
         aggregate_allocations: None,
         host_effect_seats: None,
         process_object: false,

@@ -3273,6 +3273,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         response_bracket_exits,
         deferred_bracket_owner_closes: Vec::new(),
         worker_demand: Default::default(),
+        self_tail_calls: Default::default(),
         bracket_view,
         bracket_clause_body: None,
         bracket_ledger,
@@ -3405,6 +3406,9 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         // first generated Function is defined, so every Function's
         // emitted capturing-worker references are read at its definition.
         super::units::open_capturing_worker_demand(&mut compiler, unit_bundle)?;
+        compiler
+            .self_tail_calls
+            .record_store_scalar(helpers.boundary_value_abi.store_scalar);
         super::units::define_static_continuation_fusion_bodies(
             &mut module,
             &mut compiler,

@@ -53,6 +53,7 @@
 
 #![cfg(target_os = "linux")]
 
+use std::os::unix::{ffi::OsStrExt, process::CommandExt};
 use std::path::{Path, PathBuf};
 
 use ken_runtime::boundary_resource_profile::{
@@ -63,7 +64,7 @@ use ken_runtime::{
     AggregateOwnershipMeetRefusalObservation, BoundaryEnvironmentOwnerRefusalObservation,
     CapturingWorkerDefinitionObservation, ClosureArgumentResponseRowObservation,
     SelectedPendingCallAdmissionObservation, SelectedPendingCallOutcomeObservation,
-    StaticFormalRunObservation, TemplateOnlyOverrideObservation,
+    SelfTailCallObservation, StaticFormalRunObservation, TemplateOnlyOverrideObservation,
 };
 
 const LSCA_REFUSAL: &str = concat!(
@@ -804,6 +805,95 @@ proc main
     (λ_. host_pure AFull ExitCode ExitCode.Success)
 "#;
 
+/// `ONE_SPECIALIZATION_BRACKET`'s `run_actions`, run once per program
+/// argument: a self tail call from a bracket's continuation. `units` turns
+/// each argument into a unit; its own recursion is not a tail call.
+const BRACKET_PER_ARGUMENT: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer)
+
+proc run_actions
+      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match actions {
+    Nil ↦ next MkUnit;
+    Cons _ rest ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (withBuffer
+          AFull
+          Unit
+          Unit
+          (16 : Int)
+          (λbuffer.
+            host_bind
+              AFull
+              (Result ResourceError BufferSpan)
+              (ResourceBodyResult Unit Unit)
+              (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+              (λanswer.
+                match answer {
+                  Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                  Err _ ↦
+                    host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                })))
+        (λ_. run_actions rest next)
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      run_actions
+        (units arguments)
+        (λ_. host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8)))
+  }
+
+fn units (xs : List Bytes) : List Unit =
+  match xs { Nil ↦ Nil Unit; Cons _ rest ↦ Cons Unit MkUnit (units rest) }
+"#;
+
+/// A self tail call with no bracket, once per program argument. It walks the
+/// argument list itself, so nothing else in the program recurses.
+const LOOP_PER_ARGUMENT: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+proc run_actions
+      (actions : List Bytes) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match actions {
+    Nil ↦ next MkUnit;
+    Cons _ rest ↦
+      host_bind AFull Unit ExitCode (host_pure AFull Unit MkUnit) (λ_. run_actions rest next)
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      run_actions arguments (λ_. host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8)))
+  }
+"#;
+
 /// A selected pending call inside a declaration that two closure-argument
 /// specializations replace. `delayed` recurses, so it is not inlined, and
 /// takes the static closure `done`, called with two different closures. Its
@@ -929,15 +1019,28 @@ fn selected_pending_call_is_validated_once_per_closure_argument_specialization()
 /// of the same source.
 struct NativeRun {
     observed: Observed,
+    /// The finished Functions that called themselves as emitted.
+    self_tail_calls: Vec<SelfTailCallObservation>,
     native_status: Option<i32>,
     native_stdout: Vec<u8>,
     native_stderr: Vec<u8>,
     interpreted: ken_runtime::EffectObservation,
 }
 
+/// The native stack every artifact here runs on: Linux's default soft limit,
+/// stated so that no row depends on the shell or runner it starts from
+/// (`agent/playbooks/tools/stated-stacks.md`). The constant-stack rows' claim
+/// is about this bound: without their loop, each needs more than it.
+const NATIVE_STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+
 /// Build `example` in process as `build_source` does, but require the build
 /// to succeed; then run the artifact, and the interpreter on the same source.
 fn build_and_run_source(example: &str, source: &str) -> NativeRun {
+    build_and_run_source_with(example, source, &[b"native-program".to_vec()])
+}
+
+/// [`build_and_run_source`] with the program's arguments.
+fn build_and_run_source_with(example: &str, source: &str, arguments: &[Vec<u8>]) -> NativeRun {
     let roots = [repository().join("catalog/packages")];
     let artifacts = tempfile::tempdir().unwrap();
     std::thread::scope(|scope| {
@@ -945,24 +1048,43 @@ fn build_and_run_source(example: &str, source: &str) -> NativeRun {
         std::thread::Builder::new()
             .stack_size(256 * 1024 * 1024)
             .spawn_scoped(scope, || {
-                let ((built, families), admissions) =
-                    ken_runtime::with_selected_pending_call_admissions(|| {
-                        ken_runtime::with_closure_argument_owner_refusal_families(|| {
-                            ken_cli::build_native_program_with_roots(
-                                source,
-                                ken_cli::SourceFormat::Ken,
-                                &roots,
-                                "native-program",
-                                artifacts.path(),
-                                profile(),
-                            )
+                let (((built, families), admissions), self_tail_calls) =
+                    ken_runtime::with_self_tail_call_observations(|| {
+                        ken_runtime::with_selected_pending_call_admissions(|| {
+                            ken_runtime::with_closure_argument_owner_refusal_families(|| {
+                                ken_cli::build_native_program_with_roots(
+                                    source,
+                                    ken_cli::SourceFormat::Ken,
+                                    &roots,
+                                    "native-program",
+                                    artifacts.path(),
+                                    profile(),
+                                )
+                            })
                         })
                     });
                 let compiled = built
                     .unwrap_or_else(|error| panic!("{example}: the native build refused: {error}"));
-                let process = std::process::Command::new(&compiled.artifact.executable_path)
-                    .arg("native-program")
-                    .current_dir(artifacts.path())
+                let mut command = std::process::Command::new(&compiled.artifact.executable_path);
+                command
+                    .args(arguments.iter().map(|argument| std::ffi::OsStr::from_bytes(argument)))
+                    .current_dir(artifacts.path());
+                // SAFETY: `setrlimit` is async-signal-safe, and the closure
+                // reads only a constant.
+                unsafe {
+                    command.pre_exec(|| {
+                        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+                        if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        limit.rlim_cur = NATIVE_STACK_BYTES;
+                        if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+                let process = command
                     .output()
                     .unwrap_or_else(|error| panic!("{example}: native run: {error:?}"));
                 let mut host = ken_interp::CaptureHost::new(Vec::new());
@@ -970,7 +1092,7 @@ fn build_and_run_source(example: &str, source: &str) -> NativeRun {
                     source,
                     ken_cli::SourceFormat::Ken,
                     &roots,
-                    &[b"native-program".to_vec()],
+                    arguments,
                     &[],
                     artifacts.path().as_os_str().as_encoded_bytes(),
                     &mut host,
@@ -990,6 +1112,7 @@ fn build_and_run_source(example: &str, source: &str) -> NativeRun {
                         admissions,
                         worker_definitions: Vec::new(),
                     },
+                    self_tail_calls,
                     native_status: process.status.code(),
                     native_stdout: process.stdout,
                     native_stderr: process.stderr,
@@ -1016,6 +1139,66 @@ fn assert_native_matches_interpreter(label: &str, run: &NativeRun) {
         String::from_utf8_lossy(&run.interpreted.stderr),
         "{label}: stderr"
     );
+}
+
+/// `count` program arguments, each one byte.
+fn arguments(count: usize) -> Vec<Vec<u8>> {
+    vec![b"x".to_vec(); count]
+}
+
+/// The self calls of the one finished Function that implements `declaration`:
+/// as emitted, and as defined.
+fn self_calls_of(label: &str, run: &NativeRun, declaration: &str) -> (usize, usize) {
+    let symbol = format!("decl:native-program::{declaration}");
+    let rows = run
+        .self_tail_calls
+        .iter()
+        .filter(|row| row.declaration.as_deref() == Some(&symbol))
+        .collect::<Vec<_>>();
+    let [row] = rows[..] else {
+        panic!("{label}: one Function of {declaration} calls itself: {:?}", run.self_tail_calls)
+    };
+    (row.emitted, row.remaining)
+}
+
+// Durable invariant (RT-NATIVE-BRACKET-CONTINUATION-CONSTANT-STACK AC-1 and
+// AC-3). MEASURED: the artifact of BRACKET_PER_ARGUMENT run with 2000
+// arguments on an 8 MiB stack against the interpreter's run of the same
+// source; and the calls to itself in the finished Function of each recursive
+// declaration, before and after the loop rewrite. CLAIMED: a self tail call
+// made from a bracket's continuation runs in constant native stack. A call per
+// iteration needs 5,904 bytes of it here, so without the rewrite the artifact
+// dies of SIGSEGV at 1413 arguments. `units` recurses in a constructor field,
+// so its calls are not tail calls and every one must stay. THE GAP: the row
+// cannot run much further, because each iteration's nodes are kept and the
+// profile's 65,536 invocation nodes run out before 2300 arguments
+// (RT-NATIVE-PER-ITERATION-NODE-RELEASE owns their release).
+#[test]
+fn bracketed_self_tail_call_runs_in_constant_native_stack() {
+    let label = "bracket per argument";
+    let run = build_and_run_source_with(label, BRACKET_PER_ARGUMENT, &arguments(2000));
+    assert_native_matches_interpreter(label, &run);
+    assert_eq!(run.native_status, Some(7), "{label}: the program ran to its own exit");
+    let (emitted, remaining) = self_calls_of(label, &run, "run_actions");
+    assert!(emitted > 0, "{label}: lowering emits run_actions's self tail calls");
+    assert_eq!(remaining, 0, "{label}: run_actions still calls itself");
+    let (emitted, remaining) = self_calls_of(label, &run, "units");
+    assert!(emitted > 0, "{label}: lowering emits units's self calls");
+    assert_eq!(remaining, emitted, "{label}: a call of units that is not a tail call is gone");
+}
+
+// Durable invariant (RT-NATIVE-BRACKET-CONTINUATION-CONSTANT-STACK AC-2).
+// MEASURED: the artifact of LOOP_PER_ARGUMENT run with 60000 arguments on an
+// 8 MiB stack against the interpreter's run. CLAIMED: a self tail call with no
+// bracket runs in constant native stack too. A call per iteration needs about
+// 700 bytes of it here, so without the rewrite the artifact dies of SIGSEGV at
+// 12,004 arguments. THE GAP: one shape of loop.
+#[test]
+fn bracket_free_self_tail_call_runs_in_constant_native_stack() {
+    let label = "loop per argument";
+    let run = build_and_run_source_with(label, LOOP_PER_ARGUMENT, &arguments(60_000));
+    assert_native_matches_interpreter(label, &run);
+    assert_eq!(run.native_status, Some(7), "{label}: the program ran to its own exit");
 }
 
 fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentResponseRowObservation> {
