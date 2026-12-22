@@ -31,8 +31,9 @@ bounded. Its output equals the interpreter's.
 - `line_service` on the 65,536-node profile with an unlimited stack
   (`evt_yn6dghge6ec4`): one connection serves 38 short requests at about 1,700
   nodes each, or 3 requests of 64 bytes at about 18,700 each, then exits 1.
-  Growth per connection is `RT-NATIVE-NODES-DOUBLE-PER-CONNECTION`. supervisor
-  does not build yet.
+  These figures include the copied calls that
+  `RT-NATIVE-NODES-DOUBLE-PER-CONNECTION` removes, so re-measure them after it
+  lands. supervisor does not build yet.
 
 Treat anchors as perishable. If a fixed input is false on the landed
 base, stop and report the mismatch; do not build around it.
