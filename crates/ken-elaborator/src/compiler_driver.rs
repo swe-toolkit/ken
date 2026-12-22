@@ -1485,6 +1485,9 @@ fn term_application_spine_exact(term: &Term) -> (&Term, Vec<&Term>) {
 
 struct RecursiveInvocationTemplateCollector<'a> {
     env: &'a GlobalEnv,
+    /// Where the bodies were admitted. `env` may hold recursive functions
+    /// opaque, so an admitted type need not type there.
+    checked: &'a GlobalEnv,
     symbols: &'a BTreeMap<GlobalId, StableSymbol>,
     symbol_table: &'a StableSymbolTable,
     recursion: &'a BTreeMap<StableSymbol, RecursionMetadata>,
@@ -1566,7 +1569,9 @@ impl RecursiveInvocationTemplateCollector<'_> {
                                     });
                                 };
                                 let erased = crate::omega_erasure::is_omega_classified(
-                                    self.env, extended, &domain,
+                                    self.checked,
+                                    extended,
+                                    &domain,
                                 )
                                 .map_err(|_| CompilerDriverError::MissingClosureMetadata {
                                     section: "checked recursive invocation eta parameter type",
@@ -1873,6 +1878,7 @@ fn checked_body_preorder_node_ids(body: &Term) -> Option<std::collections::HashM
 
 fn checked_recursive_invocation_templates(
     env: &GlobalEnv,
+    checked: &GlobalEnv,
     symbols: &BTreeMap<GlobalId, StableSymbol>,
     symbol_table: &StableSymbolTable,
     recursion: &BTreeMap<StableSymbol, RecursionMetadata>,
@@ -1880,6 +1886,7 @@ fn checked_recursive_invocation_templates(
 ) -> Result<Vec<crate::erasure::CheckedRecursiveInvocationSeed>, CompilerDriverError> {
     let mut collector = RecursiveInvocationTemplateCollector {
         env,
+        checked,
         symbols,
         symbol_table,
         recursion,
@@ -2719,6 +2726,7 @@ pub fn prepare_native_target_sources(
     }
     let recursive_invocations = checked_recursive_invocation_templates(
         &env.env,
+        &env.env,
         &symbols,
         &symbol_table,
         &output.package.artifact.semantic.recursion_metadata,
@@ -3251,6 +3259,9 @@ fn prepare_native_program_from_elaborated(
     );
     // Recursive barriers give this normalization its own immutable environment.
     let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
+    // The view decides what unfolds; the checked environment decides what is
+    // well typed. A normalized body is therefore planned in the latter.
+    let mut plan_omega_memo = crate::omega_erasure::ClassifyMemo::new();
     for symbol in &executable_declarations {
         let id = symbols
             .iter()
@@ -3280,6 +3291,7 @@ fn prepare_native_program_from_elaborated(
         work.enter_definition(*id);
         let normalized_body = crate::omega_erasure::normalize_runtime_body(
             &normalization_env,
+            &env.env,
             &mut ken_kernel::Context::new(),
             body,
             &type_level,
@@ -3318,9 +3330,9 @@ fn prepare_native_program_from_elaborated(
             &normalized_declaration,
             body,
             ty,
-            &normalization_env,
+            &env.env,
             &symbol_table,
-            &mut normalized_omega_memo,
+            &mut plan_omega_memo,
             |_| CompilerDriverError::MissingStableSymbol { id: *id },
         )
         .map_err(NativeProgramBuildError::Driver)?;
@@ -3331,6 +3343,7 @@ fn prepare_native_program_from_elaborated(
             .map_err(NativeProgramBuildError::Driver)?;
     let recursive_invocation_templates = checked_recursive_invocation_templates(
         &normalization_env,
+        &env.env,
         &symbols,
         &symbol_table,
         &normalized_host_package.artifact.semantic.recursion_metadata,

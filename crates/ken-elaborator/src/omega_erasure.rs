@@ -540,6 +540,7 @@ impl Reach {
                     *id,
                     normalize_runtime_body(
                         barrier,
+                        env,
                         &mut Context::new(),
                         body,
                         folds,
@@ -730,6 +731,8 @@ fn is_nonzero_literal(env: &GlobalEnv, t: &Term) -> bool {
 /// once instead of being copied to each use.
 struct StrictHead<'a> {
     env: &'a GlobalEnv,
+    /// Where the body was admitted: a stuck `J` is typed here.
+    checked: &'a GlobalEnv,
     work: &'a KeptWork,
 }
 
@@ -745,7 +748,7 @@ impl StrictHead<'_> {
         let mut cur = t.clone();
         loop {
             if !self.work.mentions(env, &cur) {
-                return (kept, whnf(env, ctx, &cur));
+                return (kept, whnf_admitted(env, self.checked, ctx, &cur));
             }
             match cur {
                 Term::Ascript(x, _) => cur = *x,
@@ -867,14 +870,14 @@ impl StrictHead<'_> {
                     let x = self.reduce(ctx, &mut kept, &x);
                     let w = |t: &Term| Box::new(weaken(t, (ctx.len() - depth) as i64));
                     let cast = Term::Cast(w(&a), w(&b), w(&e), Box::new(x));
-                    return (kept, whnf(env, ctx, &cast));
+                    return (kept, whnf_admitted(env, self.checked, ctx, &cast));
                 }
                 Term::J(m, d, e) => {
                     let depth = ctx.len();
                     let d = self.reduce(ctx, &mut kept, &d);
                     let w = |t: &Term| Box::new(weaken(t, (ctx.len() - depth) as i64));
                     let j = Term::J(w(&m), Box::new(d), w(&e));
-                    return (kept, whnf(env, ctx, &j));
+                    return (kept, whnf_admitted(env, self.checked, ctx, &j));
                 }
                 Term::QuotElim {
                     motive,
@@ -1184,6 +1187,7 @@ fn runtime_uses(t: &Term, i: usize) -> usize {
 
 fn keep_bindings(
     env: &GlobalEnv,
+    checked: &GlobalEnv,
     ctx: &mut Context,
     mut bindings: std::collections::VecDeque<Kept>,
     head: &Term,
@@ -1192,12 +1196,14 @@ fn keep_bindings(
     memo: &mut ClassifyMemo,
 ) -> Term {
     let Some((ty, val)) = bindings.pop_front() else {
-        return normalize_components(env, ctx, head.clone(), folds, work, memo);
+        return normalize_components(env, checked, ctx, head.clone(), folds, work, memo);
     };
-    let val = normalize_components(env, ctx, val, folds, work, memo);
+    let val = normalize_components(env, checked, ctx, val, folds, work, memo);
     let body = memo
         .under_binding(ctx, ty.clone(), |ctx, memo| {
-            Ok(keep_bindings(env, ctx, bindings, head, folds, work, memo))
+            Ok(keep_bindings(
+                env, checked, ctx, bindings, head, folds, work, memo,
+            ))
         })
         .unwrap_or_else(|_| unreachable!("the binding body is infallible"));
     Term::Let {
@@ -1205,6 +1211,29 @@ fn keep_bindings(
         val: Box::new(val),
         body: Box::new(body),
     }
+}
+
+/// Takes the `J` step that `h` is stuck on, if any. The kernel types a `J`
+/// before reducing it. Where recursive functions are opaque an admitted base
+/// can fail to type, so the step is taken in the checked environment.
+fn step_stuck_j(checked: &GlobalEnv, ctx: &Context, h: &Term) -> Option<Term> {
+    match h {
+        Term::J(motive, base, eq) => ken_kernel::obs::j_reduce(checked, ctx, motive, base, eq),
+        Term::App(f, a) => Some(Term::app(step_stuck_j(checked, ctx, f)?, (**a).clone())),
+        Term::Proj1(p) => Some(Term::proj1(step_stuck_j(checked, ctx, p)?)),
+        Term::Proj2(p) => Some(Term::proj2(step_stuck_j(checked, ctx, p)?)),
+        _ => None,
+    }
+}
+
+/// Weak-head reduction in the view `env`, taking each stuck `J` step in the
+/// environment `checked`, where the body was admitted.
+fn whnf_admitted(env: &GlobalEnv, checked: &GlobalEnv, ctx: &Context, t: &Term) -> Term {
+    let mut h = whnf(env, ctx, t);
+    while let Some(next) = step_stuck_j(checked, ctx, &h) {
+        h = whnf(env, ctx, &next);
+    }
+    h
 }
 
 /// Runtime-build normalization of a checked executable body. This uses the
@@ -1215,8 +1244,11 @@ fn keep_bindings(
 /// still go through both gates. Each gate only declines kernel reductions,
 /// so the result is a reduct of `t`, convertible at the same type (`16 §8.2`).
 /// J subtrees keep the kernel's folding treatment, including recorded endpoints.
+/// `env` decides what unfolds; `checked`, where the body was admitted, decides
+/// whether a stuck `J` is well typed.
 pub(crate) fn normalize_runtime_body(
     env: &GlobalEnv,
+    checked: &GlobalEnv,
     ctx: &mut Context,
     t: &Term,
     folds: &BTreeSet<GlobalId>,
@@ -1234,22 +1266,35 @@ pub(crate) fn normalize_runtime_body(
     }
     if !is_type && work.mentions(env, t) {
         let depth = ctx.len();
-        let (bindings, head) = StrictHead { env, work }.head(ctx, t);
+        let (bindings, head) = StrictHead { env, checked, work }.head(ctx, t);
         ctx.truncate(depth);
-        return keep_bindings(env, ctx, bindings.into(), &head, folds, work, memo);
+        return keep_bindings(
+            env,
+            checked,
+            ctx,
+            bindings.into(),
+            &head,
+            folds,
+            work,
+            memo,
+        );
     }
-    let h = whnf(env, ctx, t);
+    let h = whnf_admitted(env, checked, ctx, t);
     if let Some((head, args)) = ken_kernel::folded_application(t, &h, folds) {
         return args.into_iter().fold(head.clone(), |f, a| {
-            Term::app(f, normalize_runtime_body(env, ctx, a, folds, work, memo))
+            Term::app(
+                f,
+                normalize_runtime_body(env, checked, ctx, a, folds, work, memo),
+            )
         });
     }
-    normalize_components(env, ctx, h, folds, work, memo)
+    normalize_components(env, checked, ctx, h, folds, work, memo)
 }
 
 /// Normalize the immediate subterms of a weak-head normal term.
 fn normalize_components(
     env: &GlobalEnv,
+    checked: &GlobalEnv,
     ctx: &mut Context,
     h: Term,
     folds: &BTreeSet<GlobalId>,
@@ -1257,10 +1302,11 @@ fn normalize_components(
     memo: &mut ClassifyMemo,
 ) -> Term {
     let n = |ctx: &mut Context, memo: &mut ClassifyMemo, s: &Term| {
-        normalize_runtime_body(env, ctx, s, folds, work, memo)
+        normalize_runtime_body(env, checked, ctx, s, folds, work, memo)
     };
     fn under(
         env: &GlobalEnv,
+        checked: &GlobalEnv,
         ctx: &mut Context,
         folds: &BTreeSet<GlobalId>,
         work: &KeptWork,
@@ -1269,7 +1315,9 @@ fn normalize_components(
         body: &Term,
     ) -> Term {
         match memo.under_binding(ctx, domain.clone(), |ctx, memo| {
-            Ok(normalize_runtime_body(env, ctx, body, folds, work, memo))
+            Ok(normalize_runtime_body(
+                env, checked, ctx, body, folds, work, memo,
+            ))
         }) {
             Ok(term) => term,
             Err(_) => unreachable!("the binding body is infallible"),
@@ -1278,15 +1326,15 @@ fn normalize_components(
     match &h {
         Term::Pi(a, b) => {
             let a_n = n(ctx, memo, a);
-            Term::pi(a_n, under(env, ctx, folds, work, memo, a, b))
+            Term::pi(a_n, under(env, checked, ctx, folds, work, memo, a, b))
         }
         Term::Lam(a, body) => {
             let a_n = n(ctx, memo, a);
-            Term::lam(a_n, under(env, ctx, folds, work, memo, a, body))
+            Term::lam(a_n, under(env, checked, ctx, folds, work, memo, a, body))
         }
         Term::Sigma(a, b) => {
             let a_n = n(ctx, memo, a);
-            Term::sigma(a_n, under(env, ctx, folds, work, memo, a, b))
+            Term::sigma(a_n, under(env, checked, ctx, folds, work, memo, a, b))
         }
         Term::Pair(a, b) => {
             let a_n = n(ctx, memo, a);
@@ -1736,11 +1784,9 @@ fn visit(
                 // A checked eliminator head has the kernel's result type
                 // `M ī s` (`14 §3`; `infer_elim` step 6). Read it off the node
                 // instead of re-inferring: re-inference re-checks every method,
-                // including Ω-classified proof methods, which `visit` erases
-                // and need not be typable under the recursion-barrier
-                // environment (a folded Ω-valued recursive definition such as
-                // `list_elem` no longer unfolds there). The Elim node itself is
-                // still visited below with its method types passed down.
+                // including Ω-classified proof methods, which `visit` erases.
+                // The Elim node itself is still visited below with its method
+                // types passed down.
                 let mut ty = match head {
                     Term::Elim {
                         motive,
@@ -2330,6 +2376,7 @@ mod tests {
         assert_eq!(
             normalize_runtime_body(
                 &barrier,
+                &env.env,
                 &mut Context::new(),
                 body,
                 &BTreeSet::new(),
@@ -2380,6 +2427,104 @@ mod tests {
         assert_eq!(uses(&Term::app(function, other)), 1);
     }
 
+    /// Promise class: durable invariant (15 §4, 16 §8.2, 42 §3.2). `t` is
+    /// recursive and takes a proof of `Holds (small k)`; the body transports
+    /// `t n k p` along a variable equation. MEASURED: with `p` a proof of
+    /// `Holds (small (Suc k))` the body is planned in the checked environment
+    /// and refused where recursive functions are opaque, and normalization
+    /// computes the transport. With `p` a proof of `Holds (small m)`, for
+    /// another variable, both refuse the plan and the transport stays. CLAIMED:
+    /// planning and normalization agree with the kernel on the premise; neither
+    /// skips the check. THE GAP: the call is under a `J`, because the planner
+    /// does not re-check the arguments of a plain checked call.
+    #[test]
+    fn a_premise_is_typed_where_its_body_was_admitted() {
+        let mut elaborated = ElabEnv::new().expect("checked prelude");
+        elaborated
+            .elaborate_file(
+                "fn Holds (b : Bool) : Prop = Equal Bool b True\n\
+                 fn small (n : Nat) : Bool = match n { Zero ↦ True; Suc m ↦ small m }\n\
+                 fn t (n : Nat) (k : Nat) (p : Holds (small k)) : Nat = \
+                 match n { Zero ↦ Zero; Suc m ↦ t m k p }",
+            )
+            .expect("checked declarations");
+        let env = &elaborated.env;
+        let global = |name: &str| Term::const_(elaborated.globals[name], Vec::new());
+        let nat = Term::indformer(elaborated.globals["Nat"], Vec::new());
+        let suc = |n| {
+            Term::app(
+                Term::constructor(elaborated.globals["Suc"], Vec::new()),
+                n,
+            )
+        };
+        let holds_small = |n| Term::app(global("Holds"), Term::app(global("small"), n));
+        let opaque = env
+            .with_recursion_barriers(&[elaborated.globals["small"], elaborated.globals["t"]])
+            .expect("recursive functions are opaque");
+        let call = [Term::var(4), Term::var(3), Term::var(0)]
+            .into_iter()
+            .fold(global("t"), Term::app);
+        // λ n k m (e : Eq Nat m k) (p : premise). J (λ _ _. Nat) (t n k p) e
+        let equation = |m, k| {
+            Term::Eq(
+                Box::new(nat.clone()),
+                Box::new(Term::var(m)),
+                Box::new(Term::var(k)),
+            )
+        };
+        // The kernel infers a `J` motive, so it carries its type.
+        let motive = Term::Ascript(
+            Box::new(Term::lam(
+                nat.clone(),
+                Term::lam(equation(3, 0), nat.clone()),
+            )),
+            Box::new(Term::pi(
+                nat.clone(),
+                Term::pi(equation(3, 0), Term::Type(Level::zero())),
+            )),
+        );
+        let telescope = |premise: Term, end: Term, bind: fn(Term, Term) -> Term| {
+            [premise, equation(0, 1), nat.clone(), nat.clone(), nat.clone()]
+                .into_iter()
+                .fold(end, |body, domain| bind(domain, body))
+        };
+        for (premise, admitted) in [
+            (holds_small(suc(Term::var(2))), true),
+            (holds_small(Term::var(1)), false),
+        ] {
+            let transport = Term::J(
+                Box::new(motive.clone()),
+                Box::new(call.clone()),
+                Box::new(Term::var(1)),
+            );
+            let body = telescope(premise.clone(), transport.clone(), Term::lam);
+            let ty = telescope(premise.clone(), nat.clone(), Term::pi);
+            assert_eq!(
+                ken_kernel::check(env, &Context::new(), &body, &ty).is_ok(),
+                admitted,
+                "the kernel's own verdict"
+            );
+            assert_eq!(omega_erasure_plan(env, &body, &ty).is_ok(), admitted);
+            omega_erasure_plan(&opaque, &body, &ty)
+                .expect_err("the premise needs `small` to unfold");
+            let normalized = normalize_runtime_body(
+                &opaque,
+                env,
+                &mut Context::new(),
+                &body,
+                &BTreeSet::new(),
+                &KeptWork::default(),
+                &mut ClassifyMemo::new(),
+            );
+            let mut inner = &normalized;
+            while let Term::Lam(_, next) = inner {
+                inner = next;
+            }
+            assert_eq!(*inner == call, admitted, "{inner:?}");
+            assert_eq!(matches!(inner, Term::J(..)), !admitted, "{inner:?}");
+        }
+    }
+
     fn folding_family(env: &mut GlobalEnv, argument_type: &Term) -> Term {
         let universe = Term::Type(Level::zero());
         let family = ken_kernel::declare_def(
@@ -2404,6 +2549,7 @@ mod tests {
             panic!("expected the checked type family head");
         };
         normalize_runtime_body(
+            env,
             env,
             ctx,
             t,
