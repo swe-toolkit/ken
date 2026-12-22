@@ -3770,6 +3770,18 @@ eliminated_origin: static_origin,
                 }
             }
             RuntimeExpr::Call { callee, args } => {
+                // The labelled select is emitted on the direct descent only;
+                // an application of a closure-argument flow formal reaching
+                // the source machine fails closed by name.
+                if self
+                    .static_transition_plan
+                    .closure_argument_flow_application(
+                        self.static_transition_plan.child_static_origin(static_origin, 0)?,
+                    )
+                    .is_some()
+                {
+                    return Err(super::calls::closure_argument_flow_consumer_refusal("source-machine"));
+                }
                 let args = args
                     .into_iter()
                     .enumerate()

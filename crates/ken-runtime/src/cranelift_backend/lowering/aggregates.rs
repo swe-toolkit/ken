@@ -4112,6 +4112,7 @@ impl<'a> Lowering<'a> {
                                 | SynthesizedAggregateRoot::HostResultOk
                                 | SynthesizedAggregateRoot::UnitBoundaryEnvironment
                                 | SynthesizedAggregateRoot::RecursivePositionResidual
+                                | SynthesizedAggregateRoot::ClosureArgumentFlow
                                 | SynthesizedAggregateRoot::PrimitiveResult
                                 | SynthesizedAggregateRoot::KContextUnitAnswerRet => {
                                     return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -4177,6 +4178,7 @@ impl<'a> Lowering<'a> {
                                 | SynthesizedAggregateRoot::HostResultOk
                                 | SynthesizedAggregateRoot::UnitBoundaryEnvironment
                                 | SynthesizedAggregateRoot::RecursivePositionResidual
+                                | SynthesizedAggregateRoot::ClosureArgumentFlow
                                 | SynthesizedAggregateRoot::PrimitiveResult
                                 | SynthesizedAggregateRoot::KContextUnitAnswerRet => {
                                     return Err(unsupported(LoweringCause::PlannerInvariant,

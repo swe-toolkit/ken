@@ -158,6 +158,11 @@ pub(in crate::cranelift_backend) enum SynthesizedAggregateRole {
     /// A defunctionalized recursive-position residual: forwarded child,
     /// worker Parameter tail, then the complete context Capture run.
     RecursivePositionResidual,
+    /// The labelled carrier of one closure-argument flow member under one
+    /// emission owner: `[Label, Child]`, where Child is the member's paired
+    /// boundary closure environment record. Issued only for flows of two or
+    /// more members; a one-member flow carries the paired record itself.
+    ClosureArgumentFlow,
     /// Entry 17: the `ITree::Ret` a K context wraps around one predeclared
     /// unit's direct-style answer at one unit-answer Call occurrence.
     KContextUnitAnswerRet,
@@ -3504,6 +3509,8 @@ pub(in crate::cranelift_backend) enum SynthesizedAggregateRoot {
     /// closure whose body is selected statically.
     BoundaryClosureEnvironment,
     RecursivePositionResidual,
+    /// A closure-argument flow carrier, rooted at its member seat.
+    ClosureArgumentFlow,
     PrimitiveResult,
     /// Entry 17: rooted at one K context's unit-answer Call occurrence.
     KContextUnitAnswerRet,
@@ -4331,6 +4338,7 @@ impl SynthesizedHostResultTree {
             | SynthesizedAggregateRoot::CheckedIhCapturedEnvironment
             | SynthesizedAggregateRoot::BoundaryClosureEnvironment
             | SynthesizedAggregateRoot::RecursivePositionResidual
+            | SynthesizedAggregateRoot::ClosureArgumentFlow
             | SynthesizedAggregateRoot::PrimitiveResult
             | SynthesizedAggregateRoot::KContextUnitAnswerRet => {
                 SynthesizedAggregateNode::Absent
@@ -6694,6 +6702,83 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
                 meet,
                 allocation,
             });
+        }
+    }
+    // The closure-argument flow carriers (Architect `evt_33f3z0fvm7xtb`
+    // point 2). One private Record `[Label, Child]` per lexical member and
+    // emission owner. Every flow has at least two members (the flow planner
+    // refuses fewer), so every carrier is wrapped. Child is the member's
+    // paired environment record, issued above and left unchanged; the
+    // carrier inherits its lifetime, so the meet is fixed before any
+    // allocation reads it.
+    for members in plan.closure_argument_flows().values() {
+        for &member in members {
+            if !matches!(plan.planned_occurrence_expr(member)?, RuntimeExpr::LexicalClosure { .. }) {
+                continue;
+            }
+            for owner in inline_synthesized_seat_emission_owners(plan, member)? {
+                let Some(environment) = records.iter().find(|record| {
+                    matches!(
+                        &record.producer,
+                        AggregateOccurrenceProducer::SynthesizedUse {
+                            owner: record_owner,
+                            seat,
+                            path,
+                            role: SynthesizedAggregateRole::BoundaryClosureEnvironment,
+                        } if *record_owner == owner
+                            && *seat == member
+                            && path.root == SynthesizedAggregateRoot::BoundaryClosureEnvironment
+                            && path.steps.is_empty()
+                    )
+                }) else {
+                    // The pairing gate refuses the missing record by name.
+                    continue;
+                };
+                let child_lifetime = environment.meet;
+                let (meet, allocation) = match child_lifetime {
+                    PlannedReferentLifetime::ActivationOwned => (
+                        PlannedReferentLifetime::ActivationOwned,
+                        PlannedAggregateAllocation::InvocationAggregate,
+                    ),
+                    PlannedReferentLifetime::Persistent => (
+                        PlannedReferentLifetime::Persistent,
+                        PlannedAggregateAllocation::PersistentGround,
+                    ),
+                };
+                let children = vec![
+                    PlannedAggregateChild {
+                        position: 0,
+                        origin: None,
+                        field_identity: None,
+                        lifetime: PlannedReferentLifetime::Persistent,
+                        owners: lifetime_referent_affinity(PlannedReferentLifetime::Persistent),
+                    },
+                    PlannedAggregateChild {
+                        position: 1,
+                        origin: None,
+                        field_identity: None,
+                        lifetime: child_lifetime,
+                        owners: lifetime_referent_affinity(child_lifetime),
+                    },
+                ];
+                records.push(PlannedAggregateOwnership {
+                    id: AggregateOccurrenceId(0),
+                    producer: AggregateOccurrenceProducer::SynthesizedUse {
+                        owner,
+                        seat: member,
+                        path: SynthesizedAggregatePath::root(
+                            SynthesizedAggregateRoot::ClosureArgumentFlow,
+                        ),
+                        role: SynthesizedAggregateRole::ClosureArgumentFlow,
+                    },
+                    owner: plan.semantic.function_owner(member)?,
+                    shape: PlannedAggregateShape::Record,
+                    declared_children: Some(Cow::Borrowed(positional_capture_declared_children(2)?)),
+                    children,
+                    meet,
+                    allocation,
+                });
+            }
         }
     }
     // Entry 17: one `ITree::Ret` record per K context unit-answer Call
@@ -11495,6 +11580,267 @@ fn boundary_continuation_result_authorization(
 struct BoundaryBindTargetProof {
     body_origin: StaticOriginId,
     environment_record: Option<AggregateOccurrenceId>,
+}
+
+impl StaticTransitionPlan<'_> {
+    /// Step 1 gate of a closure-argument flow (Architect `evt_69vapvc2d85ah`).
+    /// Every `LexicalClosure` member of every flow pairs with exactly one
+    /// boundary-closure environment record under each of its emission owners,
+    /// by the law of [`boundary_bind_targets_are_exact`]: one lexical
+    /// closure-body unit for the member seat, whose body is the descriptor's.
+    /// No record is filled in, and no record serves two members.
+    pub(super) fn validate_closure_argument_flow_records(&self) -> Result<(), CraneliftBackendError> {
+        let unpaired = || {
+            planner_error("a closure-argument flow member has no exactly paired environment record")
+        };
+        if self.closure_argument_flows().is_empty() {
+            return Ok(());
+        }
+        // A `DeclarationRef` member is in class, but native lowering has no
+        // select arm for it yet. Refuse before any flow word is written.
+        for members in self.closure_argument_flows().values() {
+            for &member in members {
+                if matches!(self.planned_occurrence_expr(member)?, RuntimeExpr::DeclarationRef { .. }) {
+                    return Err(crate::cranelift_backend::surface::unsupported(
+                        crate::cranelift_backend::surface::LoweringCause::Fragment,
+                        "ClosureArgument",
+                        "a closure-argument flow declaration-reference member has no native select arm",
+                    ));
+                }
+            }
+        }
+        let emitted_units = self.emittable_units()?;
+        let mut records = BTreeSet::new();
+        for (&(declaration, _), members) in self.closure_argument_flows() {
+            for &member in members {
+                if !matches!(
+                    self.planned_occurrence_expr(member)?,
+                    RuntimeExpr::LexicalClosure { .. }
+                ) {
+                    continue;
+                }
+                let owners = inline_synthesized_seat_emission_owners(self, member)?;
+                if owners.is_empty() {
+                    return Err(unpaired());
+                }
+                // Test-support mutation (AC-3): drop the pairing of every
+                // chained member, the members defined inside the flow's own
+                // declaration.
+                #[cfg(feature = "px8-ds-test-support")]
+                let dropped = std::env::var_os("KEN_SPENT_FLOW_DROP_CHAINED_PAIRING").is_some()
+                    && self.semantic.function_owner(member)?
+                        == self.semantic.function_owner(declaration)?;
+                #[cfg(not(feature = "px8-ds-test-support"))]
+                let dropped = false;
+                let _ = declaration;
+                for owner in owners {
+                    let environment = self
+                        .boundary_closure_environment(owner, member)?
+                        .filter(|_| !dropped)
+                        .ok_or_else(unpaired)?;
+                    let targets = emitted_units
+                        .iter()
+                        .filter(|unit| {
+                            matches!(
+                                unit.definition(),
+                                AbiUnitDefinition::ClosureBody {
+                                    defining_origin,
+                                    provenance: AbiCaptureProvenance::Lexical,
+                                } if defining_origin == member
+                            )
+                        })
+                        .map(|unit| BoundaryBindTargetProof {
+                            body_origin: unit.body_occurrence(),
+                            environment_record: Some(environment.record()),
+                        })
+                        .collect::<Vec<_>>();
+                    if !boundary_bind_targets_are_exact(&targets, environment.body_origin()) {
+                        return Err(unpaired());
+                    }
+                    if !records.insert(environment.record()) {
+                        return Err(planner_error(
+                            "a closure-argument flow environment record serves two members",
+                        ));
+                    }
+                    // Point 2's one planner check: the carrier issued for
+                    // (member, owner) names exactly this paired record as its
+                    // Child, carries the member's ordinal as its label, and
+                    // has a wrapper exactly when the flow has two members.
+                    let carriers = self
+                        .closure_argument_flow_carriers
+                        .iter()
+                        .filter(|carrier| carrier.member == member && carrier.owner == owner)
+                        .collect::<Vec<_>>();
+                    let [carrier] = carriers.as_slice() else {
+                        return Err(planner_error(
+                            "a closure-argument flow member has no exactly one carrier per owner",
+                        ));
+                    };
+                    let flow = self
+                        .closure_argument_flows()
+                        .get(&(carrier.declaration, carrier.position))
+                        .ok_or_else(|| planner_error("a closure-argument flow carrier names no flow"))?;
+                    let ordinal = flow
+                        .iter()
+                        .position(|candidate| *candidate == member)
+                        .and_then(|ordinal| u32::try_from(ordinal).ok())
+                        .ok_or_else(|| planner_error("a closure-argument flow carrier names a foreign member"))?;
+                    if carrier.child != environment.record() || carrier.label != ordinal {
+                        return Err(planner_error(
+                            "a closure-argument flow carrier is not its member's paired environment record and ordinal",
+                        ));
+                    }
+                }
+            }
+        }
+        if self.closure_argument_flow_carriers.iter().any(|carrier| {
+            !matches!(self.planned_occurrence_expr(carrier.member), Ok(RuntimeExpr::LexicalClosure { .. }))
+        }) {
+            return Err(planner_error("a closure-argument flow carrier names a non-lexical member"));
+        }
+        Ok(())
+    }
+
+    /// The issued carrier of one lexical flow member under one emission owner.
+    pub(in crate::cranelift_backend) fn closure_argument_flow_carrier(
+        &self,
+        owner: ContinuationEmissionOwner,
+        member: StaticOriginId,
+    ) -> Result<&ClosureArgumentFlowCarrier, CraneliftBackendError> {
+        let mut carriers = self
+            .closure_argument_flow_carriers
+            .iter()
+            .filter(|carrier| carrier.member == member && carrier.owner == owner);
+        match (carriers.next(), carriers.next()) {
+            (Some(carrier), None) => Ok(carrier),
+            _ => Err(crate::cranelift_backend::surface::unsupported(
+                crate::cranelift_backend::surface::LoweringCause::PlannerInvariant,
+                "ClosureArgument",
+                "a closure-argument flow member has no exactly paired environment record",
+            )),
+        }
+    }
+
+    /// Every issued carrier of one lexical flow member, across owners.
+    pub(in crate::cranelift_backend) fn closure_argument_flow_member_carriers(
+        &self,
+        member: StaticOriginId,
+    ) -> Vec<&ClosureArgumentFlowCarrier> {
+        self.closure_argument_flow_carriers
+            .iter()
+            .filter(|carrier| carrier.member == member)
+            .collect()
+    }
+}
+
+/// One closure-argument flow member's carrier under one emission owner
+/// (Architect `evt_33f3z0fvm7xtb` point 2). Fields are addressed by role, never
+/// by a borrowed physical index: `[Label, Child]`. A flow has at least two
+/// members (a one-member flow is structurally unreachable: the changed self
+/// argument and the external call each contribute a distinct occurrence, and
+/// the flow planner refuses fewer), so there is no unwrapped carrier.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::cranelift_backend) struct ClosureArgumentFlowCarrier {
+    pub(in crate::cranelift_backend) declaration: StaticOriginId,
+    pub(in crate::cranelift_backend) position: u32,
+    pub(in crate::cranelift_backend) member: StaticOriginId,
+    pub(in crate::cranelift_backend) owner: ContinuationEmissionOwner,
+    /// The member's ordinal in the planner-sorted flow.
+    pub(in crate::cranelift_backend) label: u32,
+    /// The issued wrapper record.
+    pub(in crate::cranelift_backend) record: AggregateOccurrenceId,
+    /// The member's paired boundary closure environment record.
+    pub(in crate::cranelift_backend) child: AggregateOccurrenceId,
+}
+
+/// A planner-issued role of a closure-argument flow carrier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::cranelift_backend) enum ClosureArgumentFlowRole {
+    Label,
+    Child,
+}
+
+impl ClosureArgumentFlowCarrier {
+    pub(in crate::cranelift_backend) fn roles(&self) -> &'static [ClosureArgumentFlowRole] {
+        &[ClosureArgumentFlowRole::Label, ClosureArgumentFlowRole::Child]
+    }
+
+    pub(in crate::cranelift_backend) fn role_index(
+        &self,
+        role: ClosureArgumentFlowRole,
+    ) -> Result<usize, CraneliftBackendError> {
+        self.roles().iter().position(|candidate| *candidate == role).ok_or_else(|| {
+            planner_error("a closure-argument flow carrier has no such role")
+        })
+    }
+}
+
+/// Issue the carrier population from the final ownership plan. Child is read
+/// from the issued environment record of the carrier's own (owner, seat); the
+/// pairing gate compares it against the independently resolved descriptor.
+pub(super) fn issue_closure_argument_flow_carriers(
+    plan: &StaticTransitionPlan<'_>,
+) -> Result<Vec<ClosureArgumentFlowCarrier>, CraneliftBackendError> {
+    let mut carriers = Vec::new();
+    for (&(declaration, position), members) in plan.closure_argument_flows() {
+        for (ordinal, &member) in members.iter().enumerate() {
+            if !matches!(plan.planned_occurrence_expr(member)?, RuntimeExpr::LexicalClosure { .. }) {
+                continue;
+            }
+            let ordinal = u32::try_from(ordinal)
+                .map_err(|_| planner_capacity_error("a closure-argument flow ordinal exceeds the label space"))?;
+            for owner in inline_synthesized_seat_emission_owners(plan, member)? {
+                let find = |root: SynthesizedAggregateRoot, role: SynthesizedAggregateRole| {
+                    plan.aggregate_ownership.iter().find(|record| {
+                        matches!(
+                            &record.producer,
+                            AggregateOccurrenceProducer::SynthesizedUse {
+                                owner: record_owner, seat, path, role: record_role,
+                            } if *record_owner == owner
+                                && *seat == member
+                                && path.root == root
+                                && path.steps.is_empty()
+                                && *record_role == role
+                        )
+                    }).map(|record| record.id)
+                };
+                let Some(child) = find(
+                    SynthesizedAggregateRoot::BoundaryClosureEnvironment,
+                    SynthesizedAggregateRole::BoundaryClosureEnvironment,
+                ) else {
+                    // The pairing gate refuses the missing record by name.
+                    continue;
+                };
+                let record = find(
+                    SynthesizedAggregateRoot::ClosureArgumentFlow,
+                    SynthesizedAggregateRole::ClosureArgumentFlow,
+                )
+                .ok_or_else(|| {
+                    planner_error("a closure-argument flow carrier has no issued record")
+                })?;
+                carriers.push(ClosureArgumentFlowCarrier {
+                    declaration,
+                    position,
+                    member,
+                    owner,
+                    label: ordinal,
+                    record,
+                    child,
+                });
+            }
+        }
+    }
+    #[cfg(feature = "px8-ds-test-support")]
+    if std::env::var_os("KEN_SPENT_FLOW_CARRIER_CHILD_SWAP").is_some() {
+        // Test-support mutation: exchange the Child records of the first two
+        // carriers. The pairing gate must refuse it by name.
+        if carriers.len() >= 2 {
+            let first = carriers[0].child;
+            carriers[0].child = carriers[1].child;
+            carriers[1].child = first;
+        }
+    }
+    Ok(carriers)
 }
 
 /// The closed authorization law for a capture-only bind continuation.

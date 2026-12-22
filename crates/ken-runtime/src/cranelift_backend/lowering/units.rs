@@ -1660,6 +1660,18 @@ impl CallEdgeTargets {
                     ),
                 ));
             }
+            // Two graph paths can reach one body through the same target
+            // (a closure-argument flow select copies the member's StaticBody
+            // edge to its own function). An identical target is no choice;
+            // only distinct targets are refused.
+            if unique.get(&claim.body).is_some_and(|previous: &ResolvedUnitTarget| {
+                previous.function == claim.target.function
+                    && previous.callee == claim.target.callee
+                    && previous.origin == claim.target.origin
+                    && previous.kind == claim.target.kind
+            }) {
+                continue;
+            }
             if unique.insert(claim.body, claim.target).is_some() {
                 return Err(backend_module(
                     LoweringCause::PlannerInvariant,

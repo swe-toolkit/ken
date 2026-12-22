@@ -24,7 +24,8 @@ mod carried_recursor;
 pub(in crate::cranelift_backend) use carried_recursor::CarriedRecursorKey;
 mod closure;
 mod closure_arguments;
-pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, PlannedClosureArgumentSpecialization};
+pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentFlowApplication, ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, PlannedClosureArgumentSpecialization};
+pub(in crate::cranelift_backend) use aggregates::ClosureArgumentFlowRole;
 #[cfg(feature = "px8-ds-test-support")]
 pub use closure_arguments::{
     with_closure_argument_owner_refusal_families,
@@ -800,6 +801,8 @@ pub(in crate::cranelift_backend) struct StaticTransitionPlan<'src> {
     /// producer without it.
     /// The table carries its own producer index; see `aggregate_table`.
     aggregate_ownership: aggregate_table::AggregateOwnershipTable,
+    /// Closure-argument flow carriers, issued from the final ownership plan.
+    closure_argument_flow_carriers: Vec<aggregates::ClosureArgumentFlowCarrier>,
     /// Representation-independent transport sources, derived before residual
     /// issuance and checked against both post-ownership transport builds.
     pre_schema_transport_sources: BTreeSet<ContinuationCallIdentity>,
