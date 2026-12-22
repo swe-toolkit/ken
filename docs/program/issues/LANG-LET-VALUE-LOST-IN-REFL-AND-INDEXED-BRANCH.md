@@ -41,21 +41,28 @@ On main `8cb945e03`; programs in `/workspaces/ken/tmp/let-type-name-ac0/`:
   stays refused under the ruled repair. `let_equation` records no value
   for `g`, because its own query on `g`'s type runs without `o`'s value.
   Recording it changes the hypotheses of emitted obligations.
+- **`f_performed.ken`**, in the same directory, stays refused with `E0038`
+  after that repair.
 
 Treat anchors as perishable. If a fixed input is false on the landed
 base, stop and report the mismatch; do not build around it.
 
 ## Deliverable
 
-AC-0 (Architect): where each check loses the value, whether they share a
-cause, and the repair. The ring builds the ruling.
+AC-0 (Architect), ruled in `evt_284fgdykg8q7e`: one cause and one repair,
+with no kernel change. While a `let` body is elaborated its context holds
+the binder without its value; a refused kernel question is asked again with
+the values. Reference patch `be451b791`, to apply on the landed
+`54348050a`. `let_equation` does not change. The ring builds the ruling.
 
 ## Acceptance
 
-- **AC-1.** The three programs and `eq1` check. Each has a twin whose
-  `let` value is wrong (`z : Bool = y`, `o : Type = Nat`), and the twin
-  stays refused.
-- **AC-2.** Reverting the repair refuses the four programs again.
+- **AC-1.** The three programs, `eq1` and `f_performed` check. Each has a twin whose
+  `let` value is wrong (`z : Bool = y`, `o : Type = Nat`; `o : U = Int` for
+  `f_performed`), and the twin stays refused.
+- **AC-2.** Reverting each part C, D, E and F of the ruling alone, and
+  narrowing part A to a `let` with an equation, turns a named row red. A
+  part that turns nothing red goes back to the Architect.
 - **AC-3.** CI is green on the exact candidate.
 
 ## Stop
