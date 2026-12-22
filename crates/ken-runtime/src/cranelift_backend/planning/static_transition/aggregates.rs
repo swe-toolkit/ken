@@ -4831,20 +4831,16 @@ impl StaticTransitionPlan<'_> {
         owner: ContinuationEmissionOwner,
         seat: StaticOriginId,
     ) -> Result<Option<BoundaryClosureEnvironment>, CraneliftBackendError> {
-        let mut records = self.aggregate_ownership.iter().filter(|record| {
-            matches!(
-                &record.producer,
-                AggregateOccurrenceProducer::SynthesizedUse {
-                    owner: record_owner,
-                    seat: record_seat,
-                    path,
-                    role: SynthesizedAggregateRole::BoundaryClosureEnvironment,
-                } if *record_owner == owner
-                    && *record_seat == seat
-                    && path.root == SynthesizedAggregateRoot::BoundaryClosureEnvironment
-                    && path.steps.is_empty()
-            )
-        });
+        let mut records = self.aggregate_ownership.with_producer(
+            &AggregateOccurrenceProducer::SynthesizedUse {
+                owner,
+                seat,
+                path: SynthesizedAggregatePath::root(
+                    SynthesizedAggregateRoot::BoundaryClosureEnvironment,
+                ),
+                role: SynthesizedAggregateRole::BoundaryClosureEnvironment,
+            },
+        );
         let Some(record) = records.next() else {
             return Ok(None);
         };
@@ -12008,16 +12004,13 @@ impl<'src> StaticTransitionPlan<'src> {
         )
         .field(position);
         self.aggregate_ownership
-            .iter()
-            .find(|record| {
-                record.producer
-                    == AggregateOccurrenceProducer::SynthesizedUse {
-                        owner,
-                        seat,
-                        path: path.clone(),
-                        role: SynthesizedAggregateRole::UnitBoundaryEnvironment,
-                    }
+            .with_producer(&AggregateOccurrenceProducer::SynthesizedUse {
+                owner,
+                seat,
+                path,
+                role: SynthesizedAggregateRole::UnitBoundaryEnvironment,
             })
+            .next()
             .map(|record| record.id)
     }
     /// Entry 17: the planned `ITree::Ret` record for one K context
@@ -12049,21 +12042,13 @@ impl<'src> StaticTransitionPlan<'src> {
         role: SynthesizedAggregateRole,
     ) -> Result<&PlannedAggregateOwnership, CraneliftBackendError> {
         self.aggregate_ownership
-            .iter()
-            .find(|record| match &record.producer {
-                AggregateOccurrenceProducer::SynthesizedUse {
-                    owner: record_owner,
-                    seat: record_seat,
-                    path: record_path,
-                    role: record_role,
-                } => {
-                    *record_owner == owner
-                        && *record_seat == seat
-                        && record_path == path
-                        && *record_role == role
-                }
-                AggregateOccurrenceProducer::Source(_) => false,
+            .with_producer(&AggregateOccurrenceProducer::SynthesizedUse {
+                owner,
+                seat,
+                path: path.clone(),
+                role,
             })
+            .next()
             .ok_or_else(|| {
                 planner_error(format!(
                     "synthesized aggregate use has no planned ownership record for owner \
@@ -12808,7 +12793,7 @@ impl<'src> StaticTransitionPlan<'src> {
         &mut self,
     ) -> Result<(), CraneliftBackendError> {
         let mut issued = BTreeMap::new();
-        for record in &self.aggregate_ownership {
+        for record in self.aggregate_ownership.iter() {
             if let AggregateOccurrenceProducer::SynthesizedUse {
                 owner, seat, path, role: SynthesizedAggregateRole::RecursivePositionResidual,
             } = &record.producer {
@@ -15903,17 +15888,18 @@ mod checked_ih_captured_env_schema {
             .child_origin(resume_site, 0)
             .expect("the response has a distinct real non-closure child");
         assert_ne!(other_child, seat);
-        let response_record = plan
-            .aggregate_ownership
-            .iter_mut()
-            .find(|record| record.producer == AggregateOccurrenceProducer::Source(resume_site))
-            .expect("the response constructor retains its ownership record");
-        let paired_field = response_record
-            .children
-            .iter_mut()
-            .find(|child| child.position as usize == position)
-            .expect("the response record retains the recursive field");
-        paired_field.origin = Some(other_child);
+        plan.aggregate_ownership.edit_for_test(|records| {
+            let response_record = records
+                .iter_mut()
+                .find(|record| record.producer == AggregateOccurrenceProducer::Source(resume_site))
+                .expect("the response constructor retains its ownership record");
+            let paired_field = response_record
+                .children
+                .iter_mut()
+                .find(|child| child.position as usize == position)
+                .expect("the response record retains the recursive field");
+            paired_field.origin = Some(other_child);
+        });
 
         assert_eq!(
             plan.boundary_closure_environment_by_record(environment.record())
@@ -15960,21 +15946,22 @@ mod checked_ih_captured_env_schema {
             PlannedReferentLifetime::ActivationOwned,
             "the fixture must make the environment lifetime genuinely activation-owned"
         );
-        let response_record = plan
-            .aggregate_ownership
-            .iter_mut()
-            .find(|record| record.producer == AggregateOccurrenceProducer::Source(resume_site))
-            .expect("the response constructor retains its ownership record");
-        let paired_field = response_record
-            .children
-            .iter_mut()
-            .find(|child| child.position as usize == position && child.origin == Some(seat))
-            .expect("the response record retains the exact recursive field");
-        assert_eq!(
-            paired_field.lifetime,
-            PlannedReferentLifetime::ActivationOwned
-        );
-        paired_field.lifetime = PlannedReferentLifetime::Persistent;
+        plan.aggregate_ownership.edit_for_test(|records| {
+            let response_record = records
+                .iter_mut()
+                .find(|record| record.producer == AggregateOccurrenceProducer::Source(resume_site))
+                .expect("the response constructor retains its ownership record");
+            let paired_field = response_record
+                .children
+                .iter_mut()
+                .find(|child| child.position as usize == position && child.origin == Some(seat))
+                .expect("the response record retains the exact recursive field");
+            assert_eq!(
+                paired_field.lifetime,
+                PlannedReferentLifetime::ActivationOwned
+            );
+            paired_field.lifetime = PlannedReferentLifetime::Persistent;
+        });
 
         assert_eq!(
             plan.boundary_closure_environment_by_record(environment.record())
@@ -15986,6 +15973,109 @@ mod checked_ih_captured_env_schema {
                 .expect("the mismatched-lifetime production query is valid"),
             None,
             "a response field that cannot carry the environment must restore the refusal"
+        );
+    }
+
+    /// Promise class: durable invariant.
+    ///
+    /// MEASURED: on a planned population with several synthesized uses, the
+    /// exact key of each one resolves to that very record, and a key no record
+    /// carries refuses or returns `None` as the accessor's contract says.
+    /// CLAIMED: the producer index selects what a scan for the full key would.
+    /// THE GAP: the unit-boundary accessor is exercised by its own fixture in
+    /// `occurrences`; this one plans no such record.
+    #[test]
+    fn every_synthesized_record_is_found_by_its_exact_producer() {
+        let source = Box::leak(Box::new(bind_continuation_fixture_with_case_body(
+            captured_bind_closure(1),
+            captured_bind_closure(2),
+        )));
+        let plan = plan_static_transition_graph(source, &BTreeMap::new())
+            .expect("the two-closure bind-continuation fixture plans");
+        let mut synthesized = 0;
+        for record in plan.aggregate_ownership.iter() {
+            let AggregateOccurrenceProducer::SynthesizedUse {
+                owner,
+                seat,
+                path,
+                role,
+            } = &record.producer
+            else {
+                continue;
+            };
+            synthesized += 1;
+            let found = plan
+                .synthesized_aggregate_record(*owner, *seat, path, *role)
+                .expect("a planned synthesized use resolves by its own key");
+            assert!(std::ptr::eq(found, record));
+
+            let absent = path.field(u32::MAX);
+            let refusal = plan
+                .synthesized_aggregate_record(*owner, *seat, &absent, *role)
+                .expect_err("a path no record carries must refuse");
+            assert!(
+                format!("{refusal:?}")
+                    .contains("synthesized aggregate use has no planned ownership record"),
+                "the lookup must own the refusal: {refusal:?}"
+            );
+        }
+        assert!(
+            synthesized >= 2,
+            "one synthesized record cannot tell an exact lookup from any lookup"
+        );
+
+        let (seat, resume_site, _, owner, environment) = direct_bind_coordinates(&plan);
+        assert_eq!(
+            plan.boundary_closure_environment(owner, seat)
+                .expect("the environment query is valid"),
+            Some(environment)
+        );
+        assert_eq!(
+            plan.boundary_closure_environment(owner, resume_site)
+                .expect("a seat without an environment is a valid query"),
+            None
+        );
+    }
+
+    /// Promise class: durable invariant.
+    ///
+    /// MEASURED: after a test edit duplicates and then removes the environment
+    /// record, the production accessor reports the duplicate and then absence.
+    /// CLAIMED: an edited population is never read through the index of the
+    /// population it replaced, and the index does not hide a repeated producer.
+    /// THE GAP: production has no edit; it only installs a whole new table.
+    #[test]
+    fn an_edited_ownership_population_is_looked_up_as_edited() {
+        let source = Box::leak(Box::new(bind_continuation_fixture(captured_bind_closure(
+            1,
+        ))));
+        let mut plan = plan_static_transition_graph(source, &BTreeMap::new())
+            .expect("the direct bind-continuation fixture plans");
+        let (seat, _, _, owner, environment) = direct_bind_coordinates(&plan);
+        let producer = plan.aggregate_ownership[environment.record().0 as usize]
+            .producer
+            .clone();
+
+        plan.aggregate_ownership.edit_for_test(|records| {
+            let duplicate = records[environment.record().0 as usize].clone();
+            records.push(duplicate);
+        });
+        let refusal = plan
+            .boundary_closure_environment(owner, seat)
+            .expect_err("a repeated environment producer must refuse");
+        assert!(
+            format!("{refusal:?}").contains(
+                "two boundary closure environments name one emission owner and source seat"
+            ),
+            "the accessor must own the refusal: {refusal:?}"
+        );
+
+        plan.aggregate_ownership
+            .edit_for_test(|records| records.retain(|record| record.producer != producer));
+        assert_eq!(
+            plan.boundary_closure_environment(owner, seat)
+                .expect("a removed environment is an ordinary absence"),
+            None
         );
     }
 

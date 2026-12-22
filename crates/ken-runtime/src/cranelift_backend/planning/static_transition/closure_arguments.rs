@@ -1460,7 +1460,7 @@ impl StaticTransitionPlan<'_> {
         // issued owner is put through the guard here. Every closure-argument
         // specialization enters `static_declarations`, so a plan this early
         // return skips has no closure-argument unit for the guard to name.
-        for record in &self.aggregate_ownership {
+        for record in self.aggregate_ownership.iter() {
             if let super::aggregates::AggregateOccurrenceProducer::SynthesizedUse { owner, .. } = &record.producer {
                 self.continuation_emission_root(*owner)?;
             }

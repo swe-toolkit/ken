@@ -6,6 +6,7 @@
 //! IDs into hash-consed persistent stores.
 
 mod abi;
+mod aggregate_table;
 mod aggregates;
 mod alternatives;
 pub(in crate::cranelift_backend) use alternatives::{ProducerAlternativeSet, ProducerResultResolution};
@@ -797,7 +798,8 @@ pub(in crate::cranelift_backend) struct StaticTransitionPlan<'src> {
     /// occurrence. ⭐ Unlike its two dormant siblings above, this population
     /// HAS a lowering accessor — the allocation lane is unreadable at the
     /// producer without it.
-    aggregate_ownership: Vec<PlannedAggregateOwnership>,
+    /// The table carries its own producer index; see `aggregate_table`.
+    aggregate_ownership: aggregate_table::AggregateOwnershipTable,
     /// Representation-independent transport sources, derived before residual
     /// issuance and checked against both post-ownership transport builds.
     pre_schema_transport_sources: BTreeSet<ContinuationCallIdentity>,

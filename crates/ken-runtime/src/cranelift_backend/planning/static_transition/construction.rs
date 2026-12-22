@@ -46,6 +46,7 @@ use super::aggregates::{
     host_effect_recipe_tree, node_referent_owners, validate_aggregate_producers_are_unique,
     SynthesizedAggregateStep,
 };
+use super::aggregate_table::AggregateOwnershipTable;
 #[allow(unused_imports)]
 use super::aggregates::{
     build_aggregate_ownership_plan, build_k_call_placement_plan,
@@ -303,7 +304,7 @@ impl<'src> Planner<'src> {
                 source_occurrences: Vec::new(),
                 join_results: Vec::new(),
                 case_emissions: Vec::new(),
-                aggregate_ownership: Vec::new(),
+                aggregate_ownership: AggregateOwnershipTable::default(),
                 k_call_placements: BTreeMap::new(),
                 pre_schema_transport_sources: BTreeSet::new(),
                 pre_schema_relay_promotions: BTreeSet::new(),
@@ -1520,7 +1521,8 @@ impl<'src> Planner<'src> {
         // emitter will materialize as a native scalar pair has no referent at
         // all, and reading the lifetime without the representation makes every
         // call-shaped child look arena-owned.
-        self.plan.aggregate_ownership = build_aggregate_ownership_plan(&self.plan)?;
+        self.plan.aggregate_ownership =
+            AggregateOwnershipTable::new(build_aggregate_ownership_plan(&self.plan)?);
         validate_aggregate_ownership_plan(&self.plan, &self.plan.aggregate_ownership)?;
         self.plan.checked_ih_environment_transports =
             build_checked_ih_environment_transports(&self.plan)?;
@@ -1611,7 +1613,8 @@ impl<'src> Planner<'src> {
         // transport-source identities built after ownership; both builds must
         // equal the independent pre-schema population, or the phase selection
         // would depend on the representation it is supposed to constrain.
-        self.plan.aggregate_ownership = build_aggregate_ownership_plan(&self.plan)?;
+        self.plan.aggregate_ownership =
+            AggregateOwnershipTable::new(build_aggregate_ownership_plan(&self.plan)?);
         validate_aggregate_ownership_plan(&self.plan, &self.plan.aggregate_ownership)?;
         self.plan.checked_ih_environment_transports =
             build_checked_ih_environment_transports(&self.plan)?;
