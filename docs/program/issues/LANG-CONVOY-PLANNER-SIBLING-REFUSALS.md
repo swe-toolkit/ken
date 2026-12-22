@@ -59,6 +59,10 @@ Amended 2026-12-22 (`evt_7vnxzpc8eg10d`): also
 `crates/ken-elaborator/tests/lang_convoy_c1_after_c2_dependency.rs`, where `p5`
 becomes an accepting row with two wrong-leaf refusal twins. `p5` is a valid
 theorem (Architect `evt_6zym3rtktm1p0`).
+Amended again 2026-12-22 on the Architect's ruling `evt_733r1djb8kb8c`, after
+CI on `10b1b21a9`: also `record_index_sigma_closure.rs` (one extra arm; its
+assertion stays) and `crates/ken-cli/tests/lang_elab_native_stack_depth.rs`
+(three rows, their depths and comments).
 
 ## Deliverable
 
@@ -81,11 +85,20 @@ for items 2 and 3. Item 1's repair is the guard lift above.
 - **AC-4.** The existing `LANG-CONVOY-*` and `LANG-INDEX-CONVOY-*` test
   binaries stay green on the exact tip, and CI is green.
 
+- **AC-5.** An arm is excused only by an index equation, never by the hidden
+  result equation of a mutually recursive group. The ruling's four rows for the
+  mutual pair have the outcomes it states. Reverting the `Bottom` guard brings
+  back `E0060` on the complete match.
+- **AC-6.** The ruling's census: for each program whose outermost match changed
+  plan, acceptance, native build and output, and check time, old against new.
+
 ## Stop
 
-Hand back if a repair needs a kernel change, if lifting the guard changes the
-result of a landed row other than `p5`, or if a source the base refused with a
-user error becomes accepted.
+Hand back if a repair needs a kernel change, if a landed row other than `p5`
+and the four that the ruling names changes result, or if a source the base
+refused with a user error becomes accepted. The stops in `evt_733r1djb8kb8c`
+apply too. A mutually recursive function that omits a required arm is now
+refused on purpose.
 
 Checks: 4 fired: the three programs are the Architect's measured rows; the
 Steward did not run them. 7 fired: this WP is the sibling sweep of the
