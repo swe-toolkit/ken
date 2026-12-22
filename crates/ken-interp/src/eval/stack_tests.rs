@@ -321,3 +321,71 @@ fn structural_recursions_at_n_and_4n_share_one_small_stated_stack() {
         }
     });
 }
+
+// ── Shared closure code ──────────────────────────────────────────────────
+
+const CLOSURE_PER_CELL: &str = r#"
+fn readers (xs : List UInt8) : List (Bool → UInt8) =
+  match xs {
+    Nil ↦ Nil (Bool → UInt8);
+    Cons x rest ↦ Cons (Bool → UInt8) (λflag. x) (readers rest)
+  }
+
+fn choosers (xs : List UInt8) : List (Bool → Bool) =
+  match xs {
+    Nil ↦ Nil (Bool → Bool);
+    Cons x rest ↦ Cons (Bool → Bool) (λflag. flag) (choosers rest)
+  }
+"#;
+
+/// The closures a list holds, first cell first.
+fn closures(mut list: &EvalVal) -> Vec<(*const Term, *const Env, u64)> {
+    let mut found = Vec::new();
+    while let EvalVal::Ctor { args, .. } = list {
+        let [.., head, tail] = args.as_slice() else {
+            break;
+        };
+        let EvalVal::Closure {
+            body,
+            captured,
+            code_id,
+        } = head
+        else {
+            panic!("a cell holds a closure, got {head:?}");
+        };
+        found.push((Rc::as_ptr(body), Rc::as_ptr(captured), *code_id));
+        list = tail;
+    }
+    found
+}
+
+/// A recursion creates one closure per element, and each captures its own
+/// environment. All of them share one copy of the body. This counts
+/// allocations, not process memory.
+#[test]
+fn closures_of_one_lambda_share_one_body_at_n_and_4n() {
+    on_stated_stack(EVALUATOR_STACK_BYTES, || {
+        let (env, mut store) = catalog_env(CLOSURE_PER_CELL);
+        let mut bodies = std::collections::HashSet::new();
+        for n in [64, 256] {
+            let value = call_on_octets(&env, &mut store, "readers", n);
+            let found = closures(&value);
+            assert_eq!(found.len(), n);
+            let captured: std::collections::HashSet<_> = found.iter().map(|c| c.1).collect();
+            assert_eq!(captured.len(), n, "each closure keeps its own environment");
+            let held: std::collections::HashSet<_> = found.iter().map(|c| c.0).collect();
+            assert_eq!(held.len(), 1, "one body for all {n} closures");
+            bodies.extend(held);
+        }
+        assert_eq!(
+            bodies.len(),
+            1,
+            "the second run reuses the first run's body"
+        );
+
+        let other = closures(&call_on_octets(&env, &mut store, "choosers", 1));
+        let first = closures(&call_on_octets(&env, &mut store, "readers", 1));
+        assert_ne!(other[0].0, first[0].0, "different bodies stay apart");
+        assert_ne!(other[0].2, first[0].2);
+    });
+}

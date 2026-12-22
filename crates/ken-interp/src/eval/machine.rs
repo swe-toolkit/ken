@@ -432,7 +432,7 @@ fn eval_step<'a>(
         Term::IntLit(n) => bigint_to_int_val(n.clone()),
 
         // --- Lambda: form a closure (body NOT reduced under binder) ---
-        Term::Lam(_dom, body) => make_closure(Rc::new((**body).clone()), env, store),
+        Term::Lam(_dom, body) => make_closure(body, env, store),
 
         // --- Application: CBV — force operator then argument ---
         Term::App(f, _) => {
