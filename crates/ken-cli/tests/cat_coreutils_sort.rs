@@ -459,15 +459,19 @@ fn refused_options_print_the_usage_line() {
     }
 }
 
-/// Promise class: normative compatibility vector. The message is the one GNU
-/// prints when the output does not fit in its buffer; exit 3 is the tool's
-/// own. A reader that has gone away ends the run without a message.
+/// Promise class: normative compatibility vector for the two lines, which are
+/// GNU's for this input: its 4202 octets do not fit in GNU's output buffer of
+/// 4096. For an output that fits, GNU says `fflush failed` and the tool still
+/// says `write failed`, a divergence `sort.ken.md` states. Exit 3 is the
+/// tool's own; GNU exits 2. So is the silence when the reader has gone, where
+/// GNU is stopped by SIGPIPE.
 #[test]
 fn a_failed_write_says_why_unless_the_reader_has_gone() {
+    let input = format!("{}\n{}\n", "b".repeat(2100), "a".repeat(2100));
     let full = "sort: write failed: 'standard output': No space left on device\n\
                 sort: write error\n";
     for (to, stderr) in [(Out::Full, full), (Out::NoReader, "")] {
-        let ran = run_with(&[("in", b"b\na\n")], &["in"], b"", None, to);
+        let ran = run_with(&[("in", input.as_bytes())], &["in"], b"", None, to);
         assert_eq!(String::from_utf8_lossy(&ran.stderr), stderr, "{to:?}");
         assert_eq!(ran.code, 3, "{to:?}");
     }

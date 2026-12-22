@@ -990,7 +990,8 @@ fn bracket_contents (bracket : ResourceBracketResult Unit Contents) : Contents =
 ## Output and messages
 
 Each line is written to stdout with one LF, the last one included. The first
-write that fails ends the run and prints GNU's two lines, with the reason:
+write that fails ends the run and prints two lines, with the reason. They are
+the lines GNU prints when its output is larger than its 4096-octet buffer:
 
     sort: write failed: 'standard output': No space left on device
     sort: write error
