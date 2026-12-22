@@ -338,6 +338,44 @@ fn control_runs_apostrophes_and_nul_have_exact_outputs() {
     check_rows(&rows, Some(&adapter));
 }
 
+/// Normative compatibility vectors for §87.6. Measured: the evaluated Bytes
+/// must equal the nine literal GNU 9.7 C-locale outputs. Claimed: colon does
+/// not trigger `%q` quoting, but the other guards and render modes still apply.
+/// The gap: these values do not establish agreement for every byte sequence.
+#[test]
+fn printf_operand_quoting_matches_c_locale_vectors() {
+    let rows: &[(&str, &[u8], &[u8])] = &[
+        ("interior colon stays bare", b"a:b", b"a:b"),
+        ("plain word stays bare", b"abc", b"abc"),
+        ("lone colon stays bare", b":", b":"),
+        ("colon with apostrophe", b"it's:x", b"\"it's:x\""),
+        ("colon with space", b"a:b c", b"'a:b c'"),
+        ("empty operand", b"", b"''"),
+        ("leading hash", b"#a", b"'#a'"),
+        ("lone brace", b"{", b"'{'"),
+        ("tab run", b"a\tb", br"'a'$'\t''b'"),
+    ];
+    let mut env = ElabEnv::new().expect("prelude");
+    env.elaborate_module_from_roots(&[root()], MODULE)
+        .expect("ShellEscape roots-loads");
+    let mut source = String::from("import Data.Text.ShellEscape (shell_escape_operand_bytes)\n");
+    for (i, (_, input, _)) in rows.iter().enumerate() {
+        writeln!(
+            source,
+            "const operand_row_{i} : Bytes = shell_escape_operand_bytes {}",
+            literal(input)
+        )
+        .expect("write operand row");
+    }
+    env.elaborate_file(&source)
+        .expect("operand fixture elaborates");
+    let mut store = make_store(&env);
+    for (i, (label, input, want)) in rows.iter().enumerate() {
+        let got = eval_bytes(&format!("operand_row_{i}"), &env, &mut store);
+        assert_eq!(got.as_slice(), *want, "{label} {input:02x?}");
+    }
+}
+
 /// Durable invariant: equality of checked trusted declaration identities
 /// after loading the ruled provider set and then the package, not a fixed
 /// count and not a scan of the catalog text.

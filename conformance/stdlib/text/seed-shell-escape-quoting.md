@@ -2,7 +2,8 @@
 
 Spec: `spec/50-stdlib/87-shell-escape-quoting.md`.
 Frames: `SPEC-TEXT-SHELL-ESCAPE-QUOTING`, AC-2, and
-`CAT-TEXT-SHELL-ESCAPE-LEADING-HASH-TILDE`, AC-1.
+`CAT-TEXT-SHELL-ESCAPE-LEADING-HASH-TILDE`, AC-1, and
+`SPEC-DATA-TEXT-SHELL-ESCAPE-OPERAND`, AC-3.
 Original chapter and package checkpoint: `2a7edbc156ecdf4fad03b8a2df2e97b37c967517`.
 
 This structured seed specifies library values, not complete diagnostic
@@ -191,6 +192,37 @@ operand octets     double  output
 - gap: the test does not establish a universal printable-output theorem.
 - why: bare, double-quoted and single-quoted outputs all participate.
 
+## stdlib/text/shell-escape-quoting/printf-operand
+
+- spec: §6 (bare and quoted laws), and `97-printf-format.md` §1 (`%q`).
+- promise class: normative compatibility vector.
+- given: these raw byte inputs to `shell_escape_operand_bytes`.
+- expect: the exact output octets below, without a line terminator.
+
+```text
+61 3a 62          → a:b
+61 62 63          → abc
+3a                → :
+69 74 27 73 3a 78  → "it's:x"
+61 3a 62 20 63    → 'a:b c'
+[]                → ''
+23 61             → '#a'
+7b                → '{'
+61 09 62          → 'a'$'\t''b'
+```
+
+- measured: GNU coreutils 9.7 `/usr/bin/printf '%q' OPERAND` under
+  `LC_ALL=C` returned these nine values with status 0 and no stderr.
+- claimed: a colon alone does not require quoting, but another trigger
+  selects the same spelling as the diagnostic list renderer.
+- gap: these rows do not establish agreement for all operands.
+- why: both counting `:` as a trigger and substituting `quote_operand_bytes`
+  produce `'a:b'` on the `interior colon stays bare` row rather than `a:b`.
+  The apostrophe, space and tab rows require three distinct spellings even
+  though the colon alone requires none.
+- test: `printf_operand_quoting_matches_c_locale_vectors` in
+  `cat_data_text_shell_escape`.
+
 ## Clean-room provenance
 
 The author verified the frame's 20 explicit GNU values and both printable
@@ -200,7 +232,9 @@ bytes between the diagnostic prefix and the missing-file suffix. AC-0
 records the additional transition and escape observations. For the five
 leading-hash-tilde rows, the author also ran GNU 9.7 `ls -- NAME` and
 `sha256sum -- NAME` in an empty directory and compared the operand bytes
-between each prefix and missing-file suffix. This was binary I/O only;
+between each prefix and missing-file suffix. The `%q` rows were measured
+by passing each operand directly to GNU 9.7 `printf` as one argv field,
+not through shell expansion. This was binary I/O only;
 no GNU, Yon, or other reference implementation source was consulted, and
 no material under `local/refs/` was accessed. This is author provenance,
 not a CV contact statement. The seed is a structured corpus artifact; it

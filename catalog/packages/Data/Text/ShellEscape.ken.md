@@ -14,7 +14,9 @@
 
 The `ls` and `sha256sum` diagnostics need one C-locale spelling for an
 arbitrary operand. Whether the output needs delimiters and which mode to
-use depend on the whole operand, not on each byte independently.
+use depend on the whole operand, not on each byte independently. `printf`
+uses the same rendering modes for `%q`, but a colon alone does not make it
+quote the operand.
 
 ## Definition
 
@@ -31,13 +33,21 @@ pub fn shell_escape_bytes (b : Bytes) : Bytes =
 pub fn shell_escape_list (xs : List UInt8) : List UInt8 =
   render xs (shell_escape_needs_quote xs) (shell_escape_double xs)
 
-pub fn shell_escape_needs_quote (xs : List UInt8) : Bool =
+pub fn shell_escape_needs_quote (xs : List UInt8) : Bool = needs_quote always_quote xs
+
+pub fn shell_escape_operand_bytes (b : Bytes) : Bytes =
+  render_operand b (shell_escape_operand_needs_quote (bytes_to_list b))
+
+pub fn shell_escape_operand_needs_quote (xs : List UInt8) : Bool =
+  needs_quote operand_always_quote xs
+
+fn needs_quote (triggers_quote : UInt8 → Bool) (xs : List UInt8) : Bool =
   match xs {
     Nil ↦ True;
     Cons b rest ↦
       bool_or
         (one_of b leading_special)
-        (bool_or (lone_brace b rest) (any_byte always_quote xs))
+        (bool_or (lone_brace b rest) (any_byte triggers_quote xs))
   }
 
 pub fn shell_escape_double (xs : List UInt8) : Bool =
@@ -66,6 +76,12 @@ pub fn shell_escape_body (dollar : Bool) (xs : List UInt8) : List UInt8 =
 
 pub fn shell_escape_control (b : UInt8) : Bool =
   bool_not (in_interval printable_low printable_high (uint8_to_int b))
+
+fn render_operand (b : Bytes) (needs : Bool) : Bytes =
+  match needs {
+    False ↦ b;
+    True ↦ list_to_bytes (shell_escape_list (bytes_to_list b))
+  }
 
 fn render (xs : List UInt8) (needs : Bool) (double : Bool) : List UInt8 =
   match needs {
@@ -102,6 +118,12 @@ fn lone_brace (b : UInt8) (rest : List UInt8) : Bool =
   }
 
 fn always_quote (b : UInt8) : Bool = bool_or (shell_escape_control b) (one_of b middle_special)
+
+fn operand_always_quote (b : UInt8) : Bool =
+  match eq_int (uint8_to_int b) (58 : Int) {
+    True ↦ False;
+    False ↦ always_quote b
+  }
 
 fn double_unsafe (b : UInt8) : Bool =
   let n =
@@ -181,6 +203,10 @@ bytes `69 74 27 73` render as `"it's"`, while `61 27 28 62` renders as
 `'a'\''(b'`. For list-based clients, `shell_escape_list` is the same
 mapping without the `Bytes` conversion. Do not evaluate the rendered
 output as a command.
+
+For `%q`, use `shell_escape_operand_bytes`: `a:b` stays bare instead of
+becoming `'a:b'`. In `a:b c` the space still requires quotes, so both
+functions render `'a:b c'`.
 
 ## Laws & proofs
 
@@ -395,6 +421,43 @@ pub theorem shell_escape_control_def
   Refl
 ```
 
+The `%q` laws split on the operand guard. The bare branch returns the
+original `Bytes` value; the quoted branch delegates to the list renderer.
+
+```ken
+theorem operand_bare_case
+      (b : Bytes) (needs : Bool)
+    : IsTrue (bool_not needs) → Equal Bytes (render_operand b needs) b =
+  match needs {
+    True ↦ λno. absurd no;
+    False ↦ λno. Refl
+  }
+
+pub proof bare for shell_escape_operand_bytes
+      (b : Bytes)
+      (bare : IsTrue (bool_not (shell_escape_operand_needs_quote (bytes_to_list b))))
+    : Equal Bytes (shell_escape_operand_bytes b) b =
+  operand_bare_case b (shell_escape_operand_needs_quote (bytes_to_list b)) bare
+
+theorem operand_quoted_case
+      (b : Bytes) (needs : Bool)
+    : IsTrue needs
+      → Equal Bytes
+        (render_operand b needs)
+        (list_to_bytes (shell_escape_list (bytes_to_list b))) =
+  match needs {
+    False ↦ λyes. absurd yes;
+    True ↦ λyes. Refl
+  }
+
+pub proof quoted for shell_escape_operand_bytes
+      (b : Bytes) (needs : IsTrue (shell_escape_operand_needs_quote (bytes_to_list b)))
+    : Equal Bytes
+        (shell_escape_operand_bytes b)
+        (list_to_bytes (shell_escape_list (bytes_to_list b))) =
+  operand_quoted_case b (shell_escape_operand_needs_quote (bytes_to_list b)) needs
+```
+
 ## Design notes
 
 The double-quote guard requires an apostrophe and admits `#` and `~` only
@@ -412,8 +475,9 @@ the tail. The escape spelling inside a control run comes from
 
 - The [spec chapter](../../../../spec/50-stdlib/87-shell-escape-quoting.md).
 - [OperandQuote](OperandQuote.ken.md), for the escape spelling of one byte.
-- GNU coreutils 9.7, observed through binary diagnostic I/O with `LC_ALL=C`.
-  NUL is a Ken extension to inputs that argv cannot carry.
+- GNU coreutils 9.7, observed through binary diagnostic I/O and `printf`
+  output with `LC_ALL=C`. NUL is a Ken extension to inputs that argv
+  cannot carry.
 
 ## Trust & derivation
 
