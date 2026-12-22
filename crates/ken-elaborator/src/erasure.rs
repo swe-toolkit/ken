@@ -3794,6 +3794,11 @@ struct OrientedSubcontinuationPlanCollector {
     segment_by_frame: BTreeMap<u64, u64>,
     input_by_frame: BTreeMap<u64, ken_runtime::CheckedAnswerInterfaceV1>,
     frames: Vec<ken_runtime::OrientedSubcontinuationFramePlanV1>,
+    /// `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT` — the checked path of every
+    /// `Match` the plan walk lowers, computational or not, keyed by its plan
+    /// declaration. A recursive callee may open more than one root segment
+    /// only when every pair of roots diverges at the branches of one of these.
+    case_split_paths: BTreeSet<(String, Vec<u64>)>,
 }
 
 struct PendingOrientedFrame {
@@ -3933,25 +3938,28 @@ impl OrientedSubcontinuationPlanCollector {
             "every supplied computational IH call template is consumed exactly once"
         );
         let mut recursive_calls = Vec::with_capacity(pending_recursive_calls.len());
-        // The final callee frame is static code shared by every call to that
+        // Each callee root frame is static code shared by every call to that
         // callee, so its endpoint is bound once and never rewritten per call.
         let mut bound_callee_endpoints =
             BTreeMap::<u64, ken_runtime::CheckedAnswerInterfaceV1>::new();
         for (seed, occurrence_path, parent_frame) in pending_recursive_calls {
-            let mut callee_frames = self
+            // `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT` (Architect AC-0). The
+            // callee's frames, grouped by segment: each segment is one checked
+            // alternative, its frames ascending by `semantic_position` so the
+            // root is last, and the alternatives ascending by their root.
+            let callee = seed.callee.to_string();
+            let mut by_segment: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+            for frame in self
                 .frames
                 .iter()
-                .filter(|frame| frame.declaration == seed.callee.to_string())
-                .map(|frame| frame.frame_id)
-                .collect::<Vec<_>>();
-            callee_frames.sort_by_key(|id| {
-                self.frames
-                    .iter()
-                    .find(|frame| frame.frame_id == *id)
-                    .expect("callee frame exists")
-                    .semantic_position
-            });
-            if callee_frames.is_empty() {
+                .filter(|frame| frame.declaration == callee)
+            {
+                by_segment
+                    .entry(frame.segment_site_id)
+                    .or_default()
+                    .push(frame.frame_id);
+            }
+            if by_segment.is_empty() {
                 // The checked recursive-call census is intentionally broader
                 // than oriented lowering. Preserve the established bare
                 // recursive IR when the callee owns no oriented frame; only
@@ -3969,57 +3977,103 @@ impl OrientedSubcontinuationPlanCollector {
                     ));
                 }
             };
-            let segment_site_id = self
-                .frames
-                .iter()
-                .find(|frame| frame.frame_id == callee_frames[0])
-                .expect("callee root frame exists")
-                .segment_site_id;
-            if !callee_frames.iter().all(|id| {
+            let position = |id: &u64| {
                 self.frames
                     .iter()
                     .find(|frame| frame.frame_id == *id)
-                    .is_some_and(|frame| frame.segment_site_id == segment_site_id)
-            }) {
-                return Err(expression_lowering_error(
-                    &seed.callee,
-                    "oriented_segment_split",
-                    format!(
-                        "recursive call template {} at checked path {:?} targets {} whose oriented \
-                         frames span more than one segment",
-                        seed.call_template_id, occurrence_path, seed.callee
-                    ),
-                ));
+                    .expect("callee frame exists")
+                    .semantic_position
+            };
+            let mut alternatives = by_segment.into_iter().collect::<Vec<(u64, Vec<u64>)>>();
+            for (_, frames) in &mut alternatives {
+                frames.sort_by_key(position);
+            }
+            alternatives
+                .sort_by_key(|(_, frames)| position(frames.last().expect("segment nonempty")));
+            if alternatives.len() > 1 {
+                // More than one root is admitted only when every pair of roots
+                // sits in different branches of one checked `match`: the
+                // longest common prefix ends at that match's branch edge
+                // (`path ++ [1, branch]`) and both paths continue past it.
+                let roots = alternatives
+                    .iter()
+                    .map(|(_, frames)| {
+                        let root = *frames.last().expect("segment nonempty");
+                        &self
+                            .frames
+                            .iter()
+                            .find(|frame| frame.frame_id == root)
+                            .expect("callee root frame exists")
+                            .checked_occurrence_path
+                    })
+                    .collect::<Vec<_>>();
+                let exclusive = |a: &[u64], b: &[u64]| {
+                    let shared = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+                    shared >= 1
+                        && shared < a.len()
+                        && shared < b.len()
+                        && a[shared - 1] == 1
+                        && self
+                            .case_split_paths
+                            .contains(&(callee.clone(), a[..shared - 1].to_vec()))
+                };
+                for (index, first) in roots.iter().enumerate() {
+                    for second in &roots[index + 1..] {
+                        if !exclusive(first, second) {
+                            return Err(expression_lowering_error(
+                                &seed.callee,
+                                "oriented_segment_split",
+                                format!(
+                                    "recursive call template {} at checked path {:?} targets {} \
+                                     whose root oriented segments are not separated by one \
+                                     checked case split",
+                                    seed.call_template_id, occurrence_path, seed.callee
+                                ),
+                            ));
+                        }
+                    }
+                }
             }
 
             // The kernel-inferred fully-applied result is the endpoint
             // authority for the reusable callee template.  The first call to
-            // a callee binds the final static frame endpoint before sealing
+            // a callee binds each alternative's root endpoint before sealing
             // occurrence fingerprints; every later call must agree with it.
-            let last_id = *callee_frames.last().expect("callee segment nonempty");
-            match bound_callee_endpoints.get(&last_id) {
-                Some(bound) if *bound != result_interface => {
-                    return Err(expression_lowering_error(
-                        &seed.callee,
-                        "checked_oriented_marker_location",
-                        "recursive call templates disagree on the callee endpoint",
-                    ));
-                }
-                Some(_) => {}
-                None => {
-                    bound_callee_endpoints.insert(last_id, result_interface.clone());
-                    let last = self
-                        .frames
-                        .iter_mut()
-                        .find(|frame| frame.frame_id == last_id)
-                        .expect("callee final frame exists");
-                    last.output_interface = result_interface.clone();
-                    last.occurrence_binding_fingerprint =
-                        ken_runtime::compiler_private_oriented_occurrence_binding_fingerprint(
-                            last,
-                        );
+            for (_, frames) in &alternatives {
+                let root_id = *frames.last().expect("segment nonempty");
+                match bound_callee_endpoints.get(&root_id) {
+                    Some(bound) if *bound != result_interface => {
+                        return Err(expression_lowering_error(
+                            &seed.callee,
+                            "checked_oriented_marker_location",
+                            "recursive call templates disagree on the callee endpoint",
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        bound_callee_endpoints.insert(root_id, result_interface.clone());
+                        let root = self
+                            .frames
+                            .iter_mut()
+                            .find(|frame| frame.frame_id == root_id)
+                            .expect("callee root frame exists");
+                        root.output_interface = result_interface.clone();
+                        root.occurrence_binding_fingerprint =
+                            ken_runtime::compiler_private_oriented_occurrence_binding_fingerprint(
+                                root,
+                            );
+                    }
                 }
             }
+            let callee_segments = alternatives
+                .into_iter()
+                .map(
+                    |(segment_site_id, frame_templates)| ken_runtime::CheckedCalleeSegmentV1 {
+                        segment_site_id,
+                        frame_templates,
+                    },
+                )
+                .collect::<Vec<_>>();
 
             let caller_interface = parent_frame
                 .and_then(|id| self.frames.iter().find(|frame| frame.frame_id == id))
@@ -4037,8 +4091,7 @@ impl OrientedSubcontinuationPlanCollector {
                 arity: seed.arity as u64,
                 local_telescope: seed.local_telescope,
                 result_interface,
-                callee_segment_site_id: segment_site_id,
-                callee_frame_templates: callee_frames,
+                callee_segments,
                 caller_interface,
                 runtime_marker_locations: Vec::new(),
                 occurrence_binding_fingerprint: 0,
@@ -5788,6 +5841,11 @@ fn lower_body_term_with_plans(
                     body: Box::new(body),
                 });
             }
+            let case_owner = native_plans.plan_declaration(&owner).to_string();
+            native_plans
+                .oriented
+                .case_split_paths
+                .insert((case_owner, path.to_vec()));
             let pending = if computational {
                 let plan_owner = native_plans.plan_declaration(&owner);
                 native_plans
@@ -6378,6 +6436,13 @@ fn lower_checked_host_computation(
                     body: Box::new(body),
                 });
             }
+        }
+        if let Some(plans) = native_plans.as_deref_mut() {
+            let case_owner = plans.plan_declaration(&owner).to_string();
+            plans
+                .oriented
+                .case_split_paths
+                .insert((case_owner, path.to_vec()));
         }
         let pending_oriented_frame = if computational {
             native_plans
@@ -12702,12 +12767,20 @@ mod px7l_tests {
                 .finish_match(frame, &oriented_runtime_frame("p0"))
                 .unwrap();
         }
+        finish_collected_self_calls(collector, &owner, endpoints)
+    }
+
+    fn finish_collected_self_calls(
+        collector: OrientedSubcontinuationPlanCollector,
+        owner: &StableSymbol,
+        endpoints: Vec<RecursiveResultEndpoint>,
+    ) -> Result<ken_runtime::OrientedSubcontinuationPlanV1, ErasureError> {
         let pending = endpoints
             .into_iter()
             .enumerate()
             .map(|(index, result)| {
                 (
-                    self_call_seed(&owner, index as u64, result),
+                    self_call_seed(owner, index as u64, result),
                     vec![0, index as u64 + 1],
                     None,
                 )
@@ -12744,7 +12817,10 @@ mod px7l_tests {
         assert_eq!(frame.output_interface, shared);
         assert_eq!(plan.recursive_calls.len(), 2);
         for call in &mut plan.recursive_calls {
-            assert_eq!(call.callee_frame_templates, vec![frame.frame_id]);
+            let [segment] = call.callee_segments.as_slice() else {
+                panic!("ping has one alternative")
+            };
+            assert_eq!(segment.frame_templates, vec![frame.frame_id]);
             assert_eq!(call.result_interface, shared);
             // Bind the one Runtime occurrence the marker binder would, so the
             // unchanged plan validator can judge the endpoints.
@@ -12797,6 +12873,114 @@ mod px7l_tests {
         let plan = finish_self_calls(false, vec![RecursiveResultEndpoint::CallLocal])
             .expect("a frameless call-local result reaches no plan row");
         assert!(plan.recursive_calls.is_empty());
+    }
+
+    // -- MULTI-ROOT-SEGMENT: the endpoint rule holds per alternative root ---
+    //
+    // Promise class: durable invariant.
+    // MEASURED: `finish` binds every alternative's root to the calls' result,
+    // whatever each root carried before, leaves the frame inside a root alone,
+    // and the unchanged plan validator accepts the plan.
+    // CLAIMED: the write-once binding is per alternative root.
+    // THE GAP: the collector is driven directly. The CLI rows of
+    // `rt_native_recursive_callee_multi_root_segment` cover the walk that
+    // records the frames and the case split.
+
+    /// Frames of `ping` in two branches of one checked match at `[0]`. The
+    /// first branch opens one frame. The second opens a root (frame 1) that
+    /// encloses frame 2, so the first frame of that alternative is not its
+    /// root. The two roots carry different motives.
+    fn two_alternative_collector(owner: &StableSymbol) -> OrientedSubcontinuationPlanCollector {
+        let mut collector = OrientedSubcontinuationPlanCollector::default();
+        collector
+            .case_split_paths
+            .insert((owner.to_string(), vec![0]));
+        let mut begin = |path: &[u64], parent, name, motive| {
+            collector
+                .begin_match(owner, path, parent, &oriented_match_view(name, motive))
+                .unwrap()
+                .unwrap()
+        };
+        let first = begin(&[0, 1, 0, 7], None, "P0", 0);
+        let second = begin(&[0, 1, 1, 7], None, "P1", 1);
+        let inner = begin(&[0, 1, 1, 7, 0], Some(second.frame_id), "P2", 2);
+        for (frame, name) in [(first, "p0"), (inner, "p2"), (second, "p1")] {
+            collector
+                .finish_match(frame, &oriented_runtime_frame(name))
+                .unwrap();
+        }
+        collector
+    }
+
+    #[test]
+    fn agreeing_self_calls_bind_every_alternative_root_and_validate() {
+        let owner = StableSymbol::declaration("rr-endpoint", &[], "ping");
+        let output = |frames: &[ken_runtime::OrientedSubcontinuationFramePlanV1], id: u64| {
+            frames
+                .iter()
+                .find(|frame| frame.frame_id == id)
+                .expect("ping owns the frame")
+                .output_interface
+                .clone()
+        };
+        let shared = endpoint(b"owner-relative result");
+        let collector = two_alternative_collector(&owner);
+        let inner = output(&collector.frames, 2);
+        // The roots start apart, and neither is already the calls' result.
+        let unbound = [output(&collector.frames, 0), output(&collector.frames, 1)];
+        assert_ne!(unbound[0], unbound[1]);
+        assert!(!unbound.contains(&shared));
+
+        let mut plan = finish_collected_self_calls(
+            collector,
+            &owner,
+            vec![
+                RecursiveResultEndpoint::OwnerRelative(shared.clone()),
+                RecursiveResultEndpoint::OwnerRelative(shared.clone()),
+            ],
+        )
+        .expect("two calls with one owner-relative result agree at both roots");
+        assert_eq!(output(&plan.frames, 0), shared);
+        assert_eq!(output(&plan.frames, 1), shared);
+        assert_eq!(output(&plan.frames, 2), inner);
+        assert_eq!(plan.recursive_calls.len(), 2);
+        for call in &mut plan.recursive_calls {
+            let segments = call
+                .callee_segments
+                .iter()
+                .map(|segment| segment.frame_templates.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(segments, vec![vec![0], vec![2, 1]]);
+            call.runtime_marker_locations = vec![ken_runtime::CheckedRuntimeMarkerLocationV1 {
+                declaration: call.declaration.clone(),
+                runtime_path: call.checked_occurrence_path.clone(),
+            }];
+            call.occurrence_binding_fingerprint =
+                ken_runtime::compiler_private_recursive_call_binding_fingerprint(call);
+        }
+        plan.validate()
+            .expect("both calls compose with every alternative root bound once");
+    }
+
+    #[test]
+    fn disagreeing_self_calls_refuse_at_a_two_alternative_callee() {
+        let owner = StableSymbol::declaration("rr-endpoint", &[], "ping");
+        let first = endpoint(b"first result");
+        let second = endpoint(b"second result");
+        for (a, b) in [(&first, &second), (&second, &first)] {
+            assert_eq!(
+                finish_collected_self_calls(
+                    two_alternative_collector(&owner),
+                    &owner,
+                    vec![
+                        RecursiveResultEndpoint::OwnerRelative(a.clone()),
+                        RecursiveResultEndpoint::OwnerRelative(b.clone()),
+                    ],
+                )
+                .unwrap_err(),
+                endpoint_refusal("recursive call templates disagree on the callee endpoint")
+            );
+        }
     }
 
     fn family(name: &str) -> StableSymbol {
