@@ -1666,6 +1666,20 @@ mod tests {
         assert_eq!(environment.shape, PlannedAggregateShape::Record);
         assert_eq!(environment.declared_children.as_deref(), Some(&[][..]));
         assert!(environment.children.is_empty());
+        let AggregateOccurrenceProducer::SynthesizedUse { owner, .. } = environment.producer
+        else {
+            unreachable!("the filter above selects synthesized uses");
+        };
+        assert_eq!(
+            plan.unit_boundary_environment_occurrence(owner, producer, 0),
+            Some(environment.id),
+            "the accessor must find the record by its exact key"
+        );
+        assert_eq!(
+            plan.unit_boundary_environment_occurrence(owner, producer, 1),
+            None,
+            "a field without an environment record is an ordinary absence"
+        );
         assert_eq!(environment.meet, PlannedReferentLifetime::Persistent);
         assert_eq!(
             environment.allocation,
