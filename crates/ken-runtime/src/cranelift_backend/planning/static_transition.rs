@@ -1348,8 +1348,9 @@ pub struct DeferredResponseObservation {
     /// "NoContinuationUnit" (P1), "UnconsumedTransportCaller" (ineligible
     /// or test-suppressed P2), or "ContinuationBodyTail" (no consumer seat).
     pub sub_case: String,
-    /// The K's capture / continuation-input counts (P2 from the demand, P1
-    /// zero). Eligible-plane has-K census comes from Specialized rows.
+    /// The K's capture / continuation-input counts, summed over the demands
+    /// this Deferred row answers for (P1: zero). Eligible-plane has-K census
+    /// comes from Specialized rows.
     pub capture_count: usize,
     pub continuation_input_count: usize,
     /// The statically bounded P2 suffix owner, before the ordinary handler

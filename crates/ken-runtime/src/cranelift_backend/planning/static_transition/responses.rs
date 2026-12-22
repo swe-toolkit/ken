@@ -853,11 +853,47 @@ pub(in crate::cranelift_backend) struct DeferredResponseRow {
     effect_origin: StaticOriginId,
     operation: HostOpV1,
     sub_case: DeferredResponseSubCase,
-    /// The K's capture and continuation-input counts (P2: from the demand; P1:
-    /// zero because no continuation unit exists). Eligible-plane census derives
-    /// every has-K count from Specialized rows.
+    /// The K's capture and continuation-input counts, summed over the demands
+    /// this row answers for (P1: zero because no continuation unit exists).
+    /// Eligible-plane census derives every has-K count from Specialized rows.
     capture_count: usize,
     continuation_input_count: usize,
+}
+
+/// Record a demand as Deferred. A row describes its source Vis, so one row
+/// answers for every continuation worker that emits that Vis under the same
+/// sub-case. Emitters under different sub-cases keep separate rows, which
+/// `deferred_response_at_vis` refuses.
+fn defer_response(
+    deferred: &mut Vec<DeferredResponseRow>,
+    demand: &StaticResponseContextDemand,
+    sub_case: DeferredResponseSubCase,
+) {
+    let row = DeferredResponseRow {
+        vis_origin: demand.vis_origin,
+        producer_call_origin: demand.producer_call_origin,
+        operation_root_origin: demand.operation_root_origin,
+        selected_operation_origin: demand.selected_operation_origin,
+        effect_origin: demand.effect_origin,
+        operation: demand.operation,
+        sub_case,
+        capture_count: demand.captures.len(),
+        continuation_input_count: demand.continuation_inputs.len(),
+    };
+    let same_response = |other: &DeferredResponseRow| {
+        DeferredResponseRow {
+            capture_count: row.capture_count,
+            continuation_input_count: row.continuation_input_count,
+            ..other.clone()
+        } == row
+    };
+    match deferred.iter_mut().find(|other| same_response(other)) {
+        Some(kept) => {
+            kept.capture_count += row.capture_count;
+            kept.continuation_input_count += row.continuation_input_count;
+        }
+        None => deferred.push(row),
+    }
 }
 
 impl DeferredResponseRow {
@@ -4540,17 +4576,7 @@ impl StaticTransitionPlan<'_> {
         let mut deferred = Vec::new();
         for demand in demands {
             if escaped.contains(&demand.k_identity) {
-                deferred.push(DeferredResponseRow {
-                    vis_origin: demand.vis_origin,
-                    producer_call_origin: demand.producer_call_origin,
-                    operation_root_origin: demand.operation_root_origin,
-                    selected_operation_origin: demand.selected_operation_origin,
-                    effect_origin: demand.effect_origin,
-                    operation: demand.operation,
-                    sub_case: DeferredResponseSubCase::EscapedCheckedIhCaller,
-                    capture_count: demand.captures.len(),
-                    continuation_input_count: demand.continuation_inputs.len(),
-                });
+                defer_response(&mut deferred, &demand, DeferredResponseSubCase::EscapedCheckedIhCaller);
                 continue;
             }
             // A construct returned as the emitting worker's body root has no
@@ -4576,17 +4602,7 @@ impl StaticTransitionPlan<'_> {
                 ContinuationEmissionOwner::ClosureArgument(_) => false,
             };
             if continuation_body_tail {
-                deferred.push(DeferredResponseRow {
-                    vis_origin: demand.vis_origin,
-                    producer_call_origin: demand.producer_call_origin,
-                    operation_root_origin: demand.operation_root_origin,
-                    selected_operation_origin: demand.selected_operation_origin,
-                    effect_origin: demand.effect_origin,
-                    operation: demand.operation,
-                    sub_case: DeferredResponseSubCase::ContinuationBodyTail,
-                    capture_count: demand.captures.len(),
-                    continuation_input_count: demand.continuation_inputs.len(),
-                });
+                defer_response(&mut deferred, &demand, DeferredResponseSubCase::ContinuationBodyTail);
                 continue;
             }
             #[cfg(feature = "px8-ds-test-support")]
@@ -4622,17 +4638,7 @@ impl StaticTransitionPlan<'_> {
             {
                 // Population-side mutation restores P2 for an otherwise eligible
                 // plane; open and single-stage planes remain lawful residuals.
-                deferred.push(DeferredResponseRow {
-                    vis_origin: demand.vis_origin,
-                    producer_call_origin: demand.producer_call_origin,
-                    operation_root_origin: demand.operation_root_origin,
-                    selected_operation_origin: demand.selected_operation_origin,
-                    effect_origin: demand.effect_origin,
-                    operation: demand.operation,
-                    sub_case: DeferredResponseSubCase::UnconsumedTransportCaller,
-                    capture_count: demand.captures.len(),
-                    continuation_input_count: demand.continuation_inputs.len(),
-                });
+                defer_response(&mut deferred, &demand, DeferredResponseSubCase::UnconsumedTransportCaller);
             } else if matches!(
                 self.k_call_placement(&demand.k_identity)?,
                 KCallPlacement::Transported { destination, .. }
@@ -4641,17 +4647,7 @@ impl StaticTransitionPlan<'_> {
                 // A self transport returns into its own emitting worker, so it never
                 // gets a static response owner (B invariant). Only a caller that would
                 // otherwise be specialized is re-routed; existing deferrals stand.
-                deferred.push(DeferredResponseRow {
-                    vis_origin: demand.vis_origin,
-                    producer_call_origin: demand.producer_call_origin,
-                    operation_root_origin: demand.operation_root_origin,
-                    selected_operation_origin: demand.selected_operation_origin,
-                    effect_origin: demand.effect_origin,
-                    operation: demand.operation,
-                    sub_case: DeferredResponseSubCase::EscapedCheckedIhCaller,
-                    capture_count: demand.captures.len(),
-                    continuation_input_count: demand.continuation_inputs.len(),
-                });
+                defer_response(&mut deferred, &demand, DeferredResponseSubCase::EscapedCheckedIhCaller);
             } else {
                 // Execute-then-resume makes a transport-source caller a real
                 // synchronous response-owner call. Its existing transport
@@ -5589,17 +5585,18 @@ impl StaticTransitionPlan<'_> {
         &self,
         vis_origin: StaticOriginId,
     ) -> Result<Option<DeferredResponseRow>, CraneliftBackendError> {
-        let mut matching = self
+        let matching = self
             .static_response_deferred
             .iter()
-            .filter(|row| row.vis_origin == vis_origin);
-        let first = matching.next().cloned();
-        if matching.next().is_some() {
-            return Err(planner_error(
-                "one source Vis has more than one Deferred response row",
-            ));
+            .filter(|row| row.vis_origin == vis_origin)
+            .collect::<Vec<_>>();
+        if matching.len() > 1 {
+            let sub_cases = matching.iter().map(|row| row.sub_case).collect::<Vec<_>>();
+            return Err(planner_error(format!(
+                "one source Vis has more than one Deferred response row: {vis_origin:?} has {sub_cases:?}",
+            )));
         }
-        Ok(first)
+        Ok(matching.first().map(|row| (*row).clone()))
     }
 
     /// The one unit-less Deferred response Vis owned by a retained call body.
@@ -6433,6 +6430,112 @@ mod tests {
             "the disagreement control needs two identities"
         );
         (first, second)
+    }
+
+    /// One demand at Vis 7, emitted by `emitter`. Only the fields a Deferred
+    /// row copies, and the two run lengths, matter to `defer_response`.
+    fn deferred_demand(
+        emitter: u32,
+        captures: u32,
+        inputs: u32,
+    ) -> StaticResponseContextDemand {
+        let (k_ret_identity, _) = mixed_caller_result_identities();
+        let owner = super::super::units::PredeclaredFunctionId(0);
+        let source = ContinuationSourceCoordinate::EntryAbi {
+            source_owner: owner,
+            source_abi_position: 0,
+            source: super::super::continuations::ContinuationInputSource::Parameter,
+        };
+        let worker = ContinuationWorkerProvenance {
+            parent_origin: StaticOriginId(1),
+            producer_origin: StaticOriginId(7),
+            sibling_position: 1,
+            closure_origin: StaticOriginId(2),
+            body_origin: StaticOriginId(3),
+            declared_arity: 1,
+            captures: Vec::new(),
+            capturing_worker: None,
+        };
+        let emission_owner =
+            ContinuationEmissionOwner::Specialization(ContinuationSpecializationId(emitter));
+        let target = ContinuationSpecializationId(emitter + 1);
+        StaticResponseContextDemand {
+            id: StaticResponseContinuationId(emitter),
+            base_owner: emission_owner,
+            producer_call_origin: StaticOriginId(4),
+            response_origin: StaticOriginId(5),
+            effect_origin: StaticOriginId(6),
+            operation_root_origin: StaticOriginId(8),
+            selected_operation_origin: StaticOriginId(9),
+            effect_source_owner: DefiningUnit::stamp(owner),
+            operation_source_owner: DefiningUnit::stamp(owner),
+            effect_environment: Vec::new(),
+            vis_origin: StaticOriginId(7),
+            operation: HostOpV1::ProcessSpawn,
+            k_identity: ContinuationCallIdentity {
+                token: super::super::continuations::ContinuationSpecializationCallToken {
+                    producer_owner: owner,
+                    emission_owner,
+                    producer_result_origin: StaticOriginId(10),
+                    producer_construct_origin: StaticOriginId(7),
+                    producer_alternative: 1,
+                    call_site_sequence: 0,
+                    target,
+                    worker: worker.clone(),
+                },
+                recursive_position: 0,
+            },
+            k_specialization: target,
+            k_closure_origin: StaticOriginId(2),
+            k_body_origin: StaticOriginId(3),
+            k_ret_identity,
+            raw_owner: owner,
+            worker,
+            captures: (0..captures)
+                .map(|ordinal| StaticResponseCapture {
+                    ordinal,
+                    origin: StaticOriginId(11 + ordinal),
+                    source: source.clone(),
+                    producer_abi_slot: ordinal,
+                })
+                .collect(),
+            continuation_inputs: (0..inputs).map(|slot| (slot, source.clone(), slot)).collect(),
+            context_inputs: Vec::new(),
+        }
+    }
+
+    /// Promise class: durable invariant. MEASURED: the rows `defer_response`
+    /// records for two workers that emit one Vis. CLAIMED: under one sub-case
+    /// they share a row whose counts cover both; under two sub-cases they keep
+    /// a row each, which `deferred_response_at_vis` refuses. THE GAP: the
+    /// demands are written by hand, so nothing here says which programs have
+    /// two workers at one Vis.
+    #[test]
+    fn deferred_workers_at_one_vis_share_a_row_only_under_one_sub_case() {
+        use DeferredResponseSubCase::{ContinuationBodyTail, EscapedCheckedIhCaller};
+        let (first, second) = (deferred_demand(20, 3, 2), deferred_demand(30, 5, 4));
+
+        let mut shared = Vec::new();
+        defer_response(&mut shared, &first, EscapedCheckedIhCaller);
+        defer_response(&mut shared, &second, EscapedCheckedIhCaller);
+        let [row] = shared.as_slice() else {
+            panic!("one response has one row: {shared:?}");
+        };
+        assert_eq!(row.vis_origin, StaticOriginId(7));
+        assert_eq!(row.sub_case, EscapedCheckedIhCaller);
+        assert_eq!((row.capture_count, row.continuation_input_count), (8, 6));
+
+        let mut mixed = Vec::new();
+        defer_response(&mut mixed, &first, EscapedCheckedIhCaller);
+        defer_response(&mut mixed, &second, ContinuationBodyTail);
+        let counts = mixed
+            .iter()
+            .map(|row| (row.sub_case, row.capture_count, row.continuation_input_count))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            counts,
+            [(EscapedCheckedIhCaller, 3, 2), (ContinuationBodyTail, 5, 4)]
+        );
     }
 
     /// Promise class: durable invariant. MEASURED: a completed first caller
