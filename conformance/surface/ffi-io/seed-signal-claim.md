@@ -6,7 +6,7 @@ Spec: `spec/30-surface/38-ffi-io.md` §§1.10, 1.11.3, 1.15,
 §2.3.
 Architect AC-0: `evt_3rtqj6cb0hpae`, exact base
 `3ac4e7e754d17346235a9fd9a82b757d57b2897d`.
-AC-4 replacement: `evt_43b8dzad0kz46`.
+The native case below reflects landed `PX12-NATIVE-SIGNAL-CLAIM-PARITY`.
 Reviewed exact-base Spec child: `b15902e210af1a050c6dfeb558b8f0538d56b254`,
 Spec Leader approval `evt_4r87enpyvd1aj`.
 
@@ -232,27 +232,35 @@ periodic delivery or the sender pid.
   bits removed. On `ken run`, the parent forwards only claimable signals that
   were not blocked by the launcher. The parent-death lifeline remains separate.
 
-### surface/ffi-io/signal-claim-native-refuses-by-typed-cause
+### surface/ffi-io/signal-claim-native-quiet-take
 
-- promise class: normative compatibility vector.
-- spec: `38 §1.16.7` native lane and Architect AC-4 `evt_43b8dzad0kz46`.
-- given: use a checked signal-only fixture. Claim `[User1]`, take once, and
-  require `Nonblocking.WouldBlock`; use no readiness set, timer, counter or
-  other represented-unavailable operation. No signal is sent, so WouldBlock is
-deterministic. Run it in the interpreter and
-  native-build the same fixture. Also run the existing stream-only native
-  control from `seed-readiness-wait.md`.
-- expect: the interpreter exits `0`. The native build exits `1` with `N0001`
-  (`native.fragment`); the reason ends in
-  `::FSOp.<code> is a represented unavailable lane` for a code in
-  `2317..=2318`, and no artifact is produced. The stream-only control builds
-  and runs.
-- control: the signal-only fixture uses none of the four `NativeTested`
-  readiness operations; the stream-only control rules out blanket native
-  refusal. Do not require which signal operation the planner visits first.
-- why: the signal-only client reaches SignalClaimOpen and SignalClaimTake
-  as its represented-unavailable operations; no readiness operation can
-  cause its refusal.
+- promise class: durable invariant.
+- spec: `38 §1.16.7` native lane; the landed [parity tests] include
+  `quiet_signal_claim_returns_would_block_on_both_lanes`.
+- given: run the same [signal-only fixture] in the interpreter and as a
+  native executable. Open `[User1]`, take once and settle the claim.
+  Send no signal. Use no readiness set, timer or counter. The fixture
+  succeeds only if the Take result is `Ok (Nonblocking.WouldBlock Signal)`
+  and the bracket settles successfully.
+- expect: native build succeeds; both executions exit `0`. A lane that
+  refuses Open or Take, returns `Completed` instead of `WouldBlock`, or
+  fails to settle does not pass.
+- control: run the [stream exchange control](#stream-exchange-control).
+  Its success does not substitute for the signal-only row.
+- why: this exercises both signal operations and the empty-read outcome
+  without depending on delivery timing or a readiness operation.
+
+## Stream exchange control
+
+Native-build the [stream-only fixture]. In a fresh writable `FS AFull`
+root, create `px11-payload.bin` containing exactly the seven ASCII bytes
+`PX11ok!`, with no newline. Run the executable from that root with
+arguments `4` and `unused` (IPv4 loopback; the Unix path is not used).
+Expect a successful build and execution with exit status 0. The program
+returns success only after checking the received bytes against `PX11ok!`
+and observing EOF after write shutdown. The control uses neither
+readiness operations nor signal claims; it also applies to the signal C
+ABI case in `seed-readiness-wait.md`.
 
 ## Lifetime-plan coverage
 
@@ -269,6 +277,17 @@ authored expectations do not constitute external Ward monitor execution.
 A signal sent both to the CLI parent and directly to the worker may be delivered
 once or twice; no exact count is promised for that route. A thread-directed
 signal sent to a non-program worker thread is not claimed to reach the program
-thread's signalfd. The native artifact's signal posture is unchanged and it
-never holds a SignalClaim. The posture case remains in
-`seed-terminal-signal-disposition.md`.
+thread's signalfd. The C-started artifact's startup posture without a live
+claim remains covered by `seed-terminal-signal-disposition.md`. Native
+signal delivery has no CLI parent. The [delivery tests] distinguish a
+launch-blocked signal sent directly to the artifact (which takes it) from
+one sent to the `ken run` parent (which does not forward it). This is a
+routing difference, not a different Take rule for a pending signal.
+
+[parity tests]: ../../../crates/ken-cli/tests/px12_readiness_wait.rs
+[delivery tests]:
+  ../../../crates/ken-cli/tests/px12_readiness_wait/signal_acceptance.rs
+[signal-only fixture]:
+  ../../../crates/ken-cli/tests/fixtures/px12_signal_claim_only.ken
+[stream-only fixture]:
+  ../../../crates/ken-cli/tests/fixtures/px11_stream_exchange.ken

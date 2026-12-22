@@ -282,16 +282,19 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - promise class: normative compatibility vector.
 - spec: `38 §1.16.4` and `§1.16.7`.
 - given: at the canonical request boundary, encode and decode
-  `SignalClaimOpen { signals }` and `SignalClaimTake`. Exercise each of the
-  five `SignalV1` reply values through `SignalReceived` and test reply
-  admission for both operations.
+  `SignalClaimOpen { signals }` and `SignalClaimTake`. Encode and decode
+  Open's `ResourceAcquired` reply with kind `ResourceKind.SignalClaim`.
+  Exercise each of the five `SignalV1` reply values through
+  `SignalReceived` and test reply admission for both operations.
 - expect: Open and Take use codes `0x090D` and `0x090E` (2317 and 2318),
   with request tags 77 and 78. Open has no resource input; Take binds
   `Target(claim)`. Open's canonical request carries a `u8` set whose bit `i`
   names the `SignalV1` constructor at index `i`; `[User1]` is bit 2. Take has
-  no request operand. Open accepts `ResourceAcquired` with kind
-  `ResourceKind.SignalClaim`. The `SignalReceived` reply uses tag 23 and indices
-  0 through 4 for `Hangup`, `Interrupt`, `User1`, `User2` and `Terminate`.
+  no request operand. Open accepts `ResourceAcquired`; its resource-kind
+  field encodes `ResourceKind.SignalClaim` as byte 13 and decodes byte 13
+  as that kind (see the [wire codec]). The `SignalReceived` reply uses tag 23
+  and indices 0 through 4 for `Hangup`, `Interrupt`, `User1`, `User2` and
+  `Terminate`.
 - expect: `SignalReceived` and `WouldBlock` are admitted only for
   `SignalClaimTake`; Open refuses both. Take refuses `ResourceAcquired`.
   `SignalClaimOpen` refuses `SignalReceived`, and reply index 5 is malformed.
@@ -300,27 +303,48 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   read is meaningful only for Take, and a typed signal reply is never aliased
   to another operation.
 
-### `surface/ffi-io/signal-claim-c-abi-unavailability`
+### `surface/ffi-io/signal-claim-native-c-abi`
 
 - promise class: normative compatibility vector.
-- spec: `38 §1.16.4` and `§1.16.7`.
-- given: at the C ABI operation boundary, prepare a well-formed record for
-  `SignalClaimOpen` (`0x090D`) using
-  `SignalClaimOpenRequestV1 { signals }`, and for `SignalClaimTake`
-  (`0x090E`) using `SignalClaimRequestV1 { claim }`. Use nonzero fields.
-  Query each catalog/probe entry, `require_native_operation_v1`, and the
-  native request decoder separately. Inspect the `ResourceKind.SignalClaim`
-  catalog row and submit `CanonicalReplyV1::SignalReceived(User1)` to the
-  C ABI reply reifier.
-- expect: both operations are `unavailable`. Open has one `uint64_t signals`
-  field; Take has one `uint64_t claim` field. The kind catalog tag is 13.
-  Each gate call returns `OperationUnavailable` and each decoder returns
-  `Err(-3)`. C ABI reply reification does not support `SignalReceived`. The
-  stream-only native control builds and exchanges bytes.
-- control: the stream-only control rules out blanket refusal; separate valid
-  records make the Open and Take refusal independently observable.
-- why: each appended operation reaches its own C ABI catalog row, gate and
-  decoder; the host request's `u8` mask is not the C record's `uint64_t` field.
+- spec: `38 §1.16.4` and `§1.16.7`; record and reply layout from the
+  [host C ABI catalog], dispatch boundary from the [native C dispatcher].
+- given: use a C fixture linked at the native executable ABI on Linux, not a
+  Ken `foreign` API. For each of `SIGHUP`, `SIGINT`, `SIGUSR1`, `SIGUSR2` and
+  `SIGTERM` (indices 0–4 in that order), start a separate single-threaded
+  fixture process with no pending signals. Use the native startup's valid
+  ABI hashes and a fresh writable root to initialize the invocation via
+  `ken_host_invocation_v1_init`. Pass its returned opaque context to
+  `ken_host_dispatch_v1` with code `0x090D` and the aligned
+  `SignalClaimOpenRequestV1` record of size 8 with
+  `uint64_t signals = 1 << index`, and an aligned `HostReplyV1` buffer.
+- expect: Open dispatch succeeds and the reply represents
+  `ResourceAcquired` for the signal claim. Save the opaque claim token from
+  `detail`. Use that exact token in the aligned `SignalClaimRequestV1`
+  record of size 8 (`uint64_t claim`) for all subsequent calls with code
+  `0x090E`. Use the linked ABI's conventions to interpret dispatch status
+  and generic acquired/error replies; their numbers are not expectations
+  here. The C Open reply carries the token, not a separate kind field;
+  the adjacent wire case checks the `SignalClaim` kind tag 13.
+- expect: the first Take, before any delivery, dispatches successfully
+  and returns reply tag 14, zero detail and `bytes.len = 0`. On the same
+  thread after Open and the quiet Take, use `raise` to deliver the current
+  fixture's signal to itself. The next Take dispatches successfully and
+  returns tag 15, detail equal to the current index, and `bytes.len = 0`.
+  One more Take succeeds and returns tag 14 with zero detail and no bytes.
+  Clean up with `ken_host_invocation_v1_destroy`. Compare named fields,
+  not padding, pointer values, or internal request representations.
+- control: in a fresh invocation dispatch Open with the same C record
+  size and `signals = 256`. Expect malformed-request refusal at dispatch,
+  not unavailability or a successful dispatch carrying a host error. An
+  otherwise identical Open with `signals = 0` dispatches successfully
+  with a host `InvalidInput` reply (surfaced as `ResourceHostIO
+  IOError.InvalidInput` in §1.16.7). This distinguishes rejection from
+  truncation to an empty set without comparing numeric dispatch statuses.
+  Open with `signals = 4` and a quiet Take on its token still succeed.
+- control: run the shared [stream exchange control] without signal claims.
+- why: a valid Open returns the token that makes a valid Take possible;
+  refusal of either call, a wrong signal index, or an incorrect empty-read
+  tag is visible through the C ABI.
 
 ### `surface/ffi-io/event-counter-native-c-abi`
 
@@ -970,9 +994,16 @@ interpretation follows Spec Leader clarification
 wait order and single initial zero-timeout poll follow clarification
 `evt_3dp1jsk39tkcg`, which supersedes the corresponding earlier AC-0
 details. The `EPOLLERR`-only mask remains an explicit unwitnessed gap; no
-case claims to cover it. SignalClaim wire and C ABI expectations follow
-Architect AC-0 `evt_3rtqj6cb0hpae` and reviewed Spec child
+case claims to cover it. SignalClaim wire expectations follow Architect AC-0
+`evt_3rtqj6cb0hpae` and reviewed Spec child
 `b15902e210af1a050c6dfeb558b8f0538d56b254` (`evt_4r87enpyvd1aj`) on base
-`3ac4e7e754d17346235a9fd9a82b757d57b2897d`. These are authored expectations,
-not official conformance-runner results. No tests, builds, or seed execution
-were run for this child. No CI, publication, or landing result is claimed.
+`3ac4e7e754d17346235a9fd9a82b757d57b2897d`. The native signal case specifies
+C dispatch inputs and observations; the internal request/reply vectors
+remain implementation QA, not the conformance method. The authored C
+fixture describes the required observations; no C client, tests, builds,
+seed execution, CI, publication or landing result is claimed here.
+
+[host C ABI catalog]: ../../../crates/ken-host/effect_abi_v1.catalog
+[native C dispatcher]: ../../../crates/ken-host/src/abi_v1.rs
+[wire codec]: ../../../crates/ken-host/src/effect_wire.rs
+[stream exchange control]: seed-signal-claim.md#stream-exchange-control
