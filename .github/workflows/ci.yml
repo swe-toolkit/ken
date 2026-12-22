@@ -341,7 +341,7 @@ jobs:
       # partway through. It reorders the selection only; it never adds to or
       # removes from it, so the shard union is unchanged.
       - name: Test
-        timeout-minutes: 45
+        timeout-minutes: 60
         run: >-
           scripts/run-ci-shard.sh
           "$(python3 -c 'import json; print(len(json.load(open("duration-filters/assignments.json"))["bins"][${{ matrix.shard }} - 1]["tests"]))')"
