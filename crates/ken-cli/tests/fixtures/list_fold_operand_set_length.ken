@@ -1,0 +1,87 @@
+program capabilities FS AFull
+
+-- Folds the octets of a decimal argument into a length, then gives a new
+-- out.bin that length.
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.IO (setLength)
+
+import Capability.System.Resource
+  (ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, withResource)
+
+fn digits_value (acc : Int) (xs : List UInt8) : Int =
+  match xs {
+    Nil ↦ acc;
+    Cons d rest ↦
+      digits_value (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int d) (48 : Int))) rest
+  }
+
+fn parse_offset (text : Bytes) : Int = digits_value (0 : Int) (bytes_to_list text)
+
+const Body : Type = ResourceBodyResult Unit Bytes
+
+fn t (text : String) : Bytes = bytes_encode text
+
+fn body_done (text : Bytes) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyOk Unit Bytes text)
+
+proc file_body
+      (offset : Int) (file : Resource ResourceKind.FsHandle)
+    : HostIO AFull Body
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    Body
+    (setLength AFull file offset)
+    (λoutcome.
+      match outcome {
+        Err _ ↦ body_done (t "length error");
+        Ok _ ↦ body_done (t "length set")
+      })
+
+fn line (outcome : Result FileError (ResourceBracketResult Unit Bytes)) : Bytes =
+  match outcome {
+    Err _ ↦ t "open error";
+    Ok (ResourceBracketOk text) ↦ text;
+    Ok _ ↦ t "file bracket"
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput arguments _ _ ↦
+          match arguments {
+            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+            Cons text _ ↦
+              host_bind
+                AFull
+                (Result FileError (ResourceBracketResult Unit Bytes))
+                ExitCode
+                (withResource
+                  AFull
+                  Unit
+                  Bytes
+                  cap
+                  (t "out.bin")
+                  (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNew)
+                  (file_body (parse_offset text)))
+                (λoutcome.
+                  host_bind
+                    AFull
+                    (Result IOError Unit)
+                    ExitCode
+                    (host_console
+                      AFull
+                      (Result IOError Unit)
+                      (write ConsoleStream.Stdout (line outcome)))
+                    (λ_. host_pure AFull ExitCode ExitCode.Success))
+          }
+      }
+  }

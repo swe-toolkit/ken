@@ -890,9 +890,10 @@ fn runtime_value_lifetime(value: &crate::RuntimeValue) -> PlannedReferentLifetim
 ///
 /// The seven sources are (a) predeclared units containing the seat, (b)
 /// continuation specializations whose selected case body contains it, (c)
-/// Specialized response rows under their base owner, (d) Deferred responses
-/// handled by another owner, (e) returned-Vis successors performed by the
-/// pending-Vis loop under each successor row's base owner, (f) a marked
+/// Specialized response rows, their effect and its operands, under their base
+/// owner, (d) Deferred responses handled by another owner, (e) returned-Vis
+/// successors performed by the pending-Vis loop, their effect and its operands
+/// too, under each successor row's base owner, (f) a marked
 /// bracket's host effect under its row's base-owner authority at every S copy,
 /// and (g) every planned generated context under its enclosing specialization
 /// at seats in its raw owner's emission (synthesized aggregates only; not
@@ -965,6 +966,30 @@ impl StaticTransitionPlan<'_> {
     }
 }
 
+/// Whether emitting `row`'s host effect builds `seat`. One function lowers both
+/// the effect and the operation arguments its row names, all under the row's
+/// base owner (units.rs `lower_static_response_effect`), so the seats are those
+/// of all these roots. An operand stays inside its own source body: a closure
+/// body there is another unit's emission.
+fn response_effect_emits_seat(
+    plan: &StaticTransitionPlan<'_>,
+    row: &StaticResponseContinuation,
+    seat: StaticOriginId,
+) -> Result<bool, CraneliftBackendError> {
+    if row.effect_origin() == seat {
+        return Ok(true);
+    }
+    for input in row.effect_environment() {
+        let StaticResponseEffectInput::OperationArgument { origin, .. } = input else {
+            continue;
+        };
+        if plan.source_origins_in_owner_subtree(*origin)?.contains(&seat) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn inline_synthesized_seat_emission_owners(
     plan: &StaticTransitionPlan<'_>,
     seat: StaticOriginId,
@@ -990,12 +1015,11 @@ fn inline_synthesized_seat_emission_owners(
             Ok(responses) => responses,
             Err(_) => Vec::new(),
         };
-        owners.extend(
-            responses
-                .into_iter()
-                .filter(|response| response.effect_origin() == seat)
-                .map(|response| response.base_owner()),
-        );
+        for response in &responses {
+            if response_effect_emits_seat(plan, response, seat)? {
+                owners.push(response.base_owner());
+            }
+        }
         for row in plan.static_response_deferred() {
             let k_body = plan.deferred_response_k_body(row)?;
             let owns_seat = if row.effect_origin() == seat {
@@ -1033,13 +1057,11 @@ fn inline_synthesized_seat_emission_owners(
         // (units.rs emit_pending_vis_owner_loop: AmbientBodyAuthority::bind(
         // row.base_owner(), ..)). Read the same rows lowering reads.
         if let Some(protocol) = plan.pending_vis_settlements.protocol.as_ref() {
-            owners.extend(
-                protocol
-                    .members
-                    .values()
-                    .filter(|row| row.effect_origin() == seat)
-                    .map(|row| row.base_owner()),
-            );
+            for row in protocol.members.values() {
+                if response_effect_emits_seat(plan, row, seat)? {
+                    owners.push(row.base_owner());
+                }
+            }
             // A relay's operation arm is emitted by its response owner even
             // when no statically known successor row names that arm's Effect.
             // The closed table, not every global handler Match, supplies the
