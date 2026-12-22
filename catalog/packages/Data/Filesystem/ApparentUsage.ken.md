@@ -29,6 +29,8 @@ before processing the children, shares the resulting state with the next
 sibling, and does not visit the subtree of a seen directory.
 
 ```ken
+import Algorithm.Graphs.Dependency (contains)
+
 import Core.Classes.LawfulClasses (DecEq, IsTrue)
 
 import Core.Logic.Transport (cong, sym, trans)
@@ -38,6 +40,8 @@ import Data.Collections.Derived (list_append)
 import Data.Numeric.Binary (BinNat, BinZero, bin_add, nat_of_bin)
 
 import Data.Numeric.Nat.Arithmetic (add)
+
+import Data.Sums.Combinators (is_some)
 
 pub data Walk p k =
   WalkEnd
@@ -159,17 +163,7 @@ fn keep_directory
 pub fn walk_seen (k : Type) (d : DecEq k) (id : Option k) (seen : List k) : Bool =
   match id {
     None ↦ False;
-    Some key ↦ seen_member k d key seen
-  }
-
-fn seen_member (k : Type) (d : DecEq k) (key : k) (seen : List k) : Bool =
-  match seen {
-    Nil ↦ False;
-    Cons head rest ↦
-      match d.eq key head {
-        True ↦ True;
-        False ↦ seen_member k d key rest
-      }
+    Some key ↦ contains k d key seen
   }
 
 pub fn remember (k : Type) (id : Option k) (seen : List k) : List k =
@@ -218,10 +212,7 @@ pub fn checked (k : Type) (seen : List k) : Option (List k) = Some (List k) seen
 fn duplicate (k : Type) (u : Unit) : Option (List k) = None (List k)
 
 pub fn walk_distinct (p : Type) (k : Type) (d : DecEq k) (w : Walk p k) : Bool =
-  match walk_check p k d w (Nil k) {
-    None ↦ False;
-    Some seen ↦ True
-  }
+  is_some (List k) (walk_check p k d w (Nil k))
 
 pub fn walk_nat_sum (p : Type) (k : Type) (w : Walk p k) : Nat =
   match w {
@@ -590,12 +581,6 @@ theorem walk_prune_check
           Refl
   }
 
-fn check_passed (k : Type) (r : Option (List k)) : Bool =
-  match r {
-    None ↦ False;
-    Some seen ↦ True
-  }
-
 pub theorem walk_first_visits_distinct
       (p : Type) (k : Type) (d : DecEq k) (w : Walk p k)
     : IsTrue (walk_distinct p k d (first_visits p k d w)) =
@@ -608,7 +593,7 @@ pub theorem walk_first_visits_distinct
       Bool
       (walk_check p k d (kept_walk p k v) start)
       (checked k (kept_seen p k v))
-      (check_passed k)
+      (is_some (List k))
       (walk_prune_check p k d w start)
 
 theorem check_choose
@@ -627,17 +612,16 @@ theorem checked_not_duplicate
       (failed : Equal (Option (List k)) r (duplicate k MkUnit))
       (passed : Equal (Option (List k)) r (checked k end))
     : Bottom =
-  let
-    o : Type = Option (List k);
-    no : Option (List k) = duplicate k MkUnit
+  let no : Option (List k) =
+    duplicate k MkUnit
   in
     cong
-      o
+      (Option (List k))
       Bool
       no
       (checked k end)
-      (check_passed k)
-      (trans o no r (checked k end) (sym o r no failed) passed)
+      (is_some (List k))
+      (trans (Option (List k)) no r (checked k end) (sym (Option (List k)) r no failed) passed)
 
 theorem fixed_file
       (p : Type)
@@ -688,30 +672,38 @@ theorem fixed_file
       λfresh.
         λvalid.
           let
-            o : Type = Option (List k);
-            v : Type = WalkVisit p k;
             start : List k = remember k id seen;
             tail : Unit → Option (List k) = λunused. walk_check p k d rest start;
             flag : Bool = walk_seen k d id seen;
             verdict : Option (List k) = pick_check k flag tail;
             actual : WalkVisit p k = visit_from p k d rest start;
             wanted : WalkVisit p k = WalkVisited p k rest end;
-            advance : Equal o (tail MkUnit) (checked k end) =
+            advance : Equal (Option (List k)) (tail MkUnit) (checked k end) =
               trans
-                o
+                (Option (List k))
                 (tail MkUnit)
                 verdict
                 (checked k end)
-                (sym o verdict (tail MkUnit) (check_choose k flag False tail fresh))
+                (sym
+                  (Option (List k))
+                  verdict
+                  (tail MkUnit)
+                  (check_choose k flag False tail fresh))
                 valid
           in
             trans
-              v
+              (WalkVisit p k)
               (visit_from p k d (WalkFile p k path size id rest) seen)
               (keep_file p k path size id actual)
               (keep_file p k path size id wanted)
               (walk_keep_file p k d path size id rest seen fresh)
-              (cong v v actual wanted (keep_file p k path size id) (on_rest start end advance))
+              (cong
+                (WalkVisit p k)
+                (WalkVisit p k)
+                actual
+                wanted
+                (keep_file p k path size id)
+                (on_rest start end advance))
   }
 
 fn visits_fit (p : Type) (k : Type) (d : DecEq k) (w : Walk p k) : Omega =
@@ -752,7 +744,6 @@ theorem fixed_whole_directory
       λchild_eq.
         λvalid.
           let
-            v : Type = WalkVisit p k;
             start : List k = remember k id seen;
             inner : WalkVisit p k = visit_from p k d children start;
             child : WalkVisit p k = WalkVisited p k children next;
@@ -760,13 +751,13 @@ theorem fixed_whole_directory
             wanted : WalkVisit p k = WalkVisited p k rest end
           in
             trans
-              v
+              (WalkVisit p k)
               (keep_from_directory p k d path id children rest seen)
               (keep_directory p k path id child tail)
               (keep_directory p k path id child wanted)
               (cong
-                v
-                v
+                (WalkVisit p k)
+                (WalkVisit p k)
                 inner
                 child
                 (λverdict.
@@ -778,7 +769,13 @@ theorem fixed_whole_directory
                     verdict
                     (visit_from p k d rest (kept_seen p k verdict)))
                 (on_children start next child_eq))
-              (cong v v tail wanted (keep_directory p k path id child) (on_rest next end valid))
+              (cong
+                (WalkVisit p k)
+                (WalkVisit p k)
+                tail
+                wanted
+                (keep_directory p k path id child)
+                (on_rest next end valid))
   }
 
 theorem fixed_directory
@@ -827,25 +824,27 @@ theorem fixed_directory
       λfresh.
         λvalid.
           let
-            o : Type = Option (List k);
-            v : Type = WalkVisit p k;
             entry : Walk p k = WalkDirectory p k path id children rest;
             answer : Option (List k) = walk_check p k d children (remember k id seen);
             step : Unit → Option (List k) =
               λunused. check_then k answer (walk_check p k d rest);
             flag : Bool = walk_seen k d id seen;
             verdict : Option (List k) = pick_check k flag step;
-            advance : Equal o (step MkUnit) (checked k end) =
+            advance : Equal (Option (List k)) (step MkUnit) (checked k end) =
               trans
-                o
+                (Option (List k))
                 (step MkUnit)
                 verdict
                 (checked k end)
-                (sym o verdict (step MkUnit) (check_choose k flag False step fresh))
+                (sym
+                  (Option (List k))
+                  verdict
+                  (step MkUnit)
+                  (check_choose k flag False step fresh))
                 valid
           in
             trans
-              v
+              (WalkVisit p k)
               (visit_from p k d entry seen)
               (keep_from_directory p k d path id children rest seen)
               (WalkVisited p k entry end)
@@ -926,7 +925,7 @@ theorem fixed_checked_walk
 theorem fixed_from_pass
       (p : Type) (k : Type) (d : DecEq k) (w : Walk p k) (r : Option (List k))
     : Equal (Option (List k)) (walk_check p k d w (Nil k)) r
-      → IsTrue (check_passed k r)
+      → IsTrue (is_some (List k) r)
       → Equal (Walk p k) (first_visits p k d w) w =
   match r {
     None ↦ λchecked_result. λimpossible. absurd impossible;
