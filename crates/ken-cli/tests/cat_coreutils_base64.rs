@@ -343,19 +343,21 @@ fn decoding_ignores_line_feeds() {
 }
 
 /// AC-2. Promise class: normative compatibility vector for the exit code, the
-/// message and the empty stdout. GNU refused each of the first four texts
-/// with exit 1 and `base64: invalid input`.
-/// GNU printed `Ma` for `TWF=` and `M` for `TW=u` before refusing them, and
-/// decoded `TWE=TWFu`; the strict decoder refuses each text whole, so the
-/// tool prints nothing for any of them. These are the literate file's
-/// divergences.
+/// message and the empty stdout. GNU refused each of the first three texts
+/// with exit 1 and `base64: invalid input`, printing `M` for `TW=u` and
+/// `TW Fu` and `Ma` for `TWF=` first. GNU decoded the last two and exited 0: `TWE` to `Ma` and
+/// `TWE=TWFu` to `MaMan`. The strict decoder refuses each text whole, so the
+/// tool prints nothing for any of them. The partial output and the last two
+/// rows are the literate file's divergences. `short` is a last group without
+/// its padding whose fill bits are clear, so it isolates the unpadded-group
+/// refusal; `TWF` would also be refused for its fill bits.
 #[test]
 fn invalid_input_prints_nothing_and_exits_1() {
     let texts: [(&str, &[u8]); 5] = [
         ("pad_inside", b"TW=u"),
-        ("short", b"TWF"),
         ("space", b"TW Fu"),
         ("fill_bits", b"TWF="),
+        ("short", b"TWE"),
         ("pad_midstream", b"TWE=TWFu"),
     ];
     for (name, _) in texts {
