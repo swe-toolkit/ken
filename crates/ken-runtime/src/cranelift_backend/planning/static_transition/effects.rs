@@ -600,9 +600,9 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
 /// operation has no seat at that ordinal, which is an arity disagreement and
 /// is refused by the caller — never a seat that is exempt.
 ///
-/// The `Avail` column records per seat whether its exact `Int` is observable
-/// through the carrier ABI (`carried_exact_int`) or stays specialized-only
-/// (`exact_int`). A seat is widened only on a measured, quoted refusal.
+/// Every exact-`Int` seat admits either phase (`carried_exact_int`), and its
+/// emitter arm reads both with the same range rule. A seat of another kind is
+/// widened only on a measured, quoted refusal.
 fn host_effect_seat_contract(
     operation: ken_host::HostOpV1,
     slot: EffectSeatSlot,
@@ -720,11 +720,6 @@ fn host_effect_seat_contract(
         Need::ResourceScalar,
         Avail::EITHER_PHASE,
     );
-    let exact_int = (
-        Semantic::NarrowExactInt,
-        Need::ExactIntU64,
-        Avail::SPECIALIZED_ONLY,
-    );
     let carried_exact_int = (
         Semantic::NarrowExactInt,
         Need::ExactIntU64,
@@ -745,7 +740,7 @@ fn host_effect_seat_contract(
         (Op::SignalClaimOpen, 0) => Some((tag.0, tag.1, Avail::EITHER_PHASE)),
         (Op::ReadinessRegister, 5) | (Op::ReadinessDeregister | Op::ReadinessRearm | Op::EventCounterAdd, 1) => Some(carried_exact_int),
         (Op::ResolveName, 0) => Some(bytes),
-        (Op::ResolveName, 1) => Some(exact_int),
+        (Op::ResolveName, 1) => Some(carried_exact_int),
         (Op::NetListen | Op::NetConnect | Op::NetLocalAddress | Op::NetListenReusable, 0)
         | (Op::NetDatagramBind, 0)
         | (Op::NetDatagramSendTo | Op::NetDatagramSendToNonblocking, 5)
@@ -761,7 +756,7 @@ fn host_effect_seat_contract(
         | (Op::ConsoleWrite, 0)
         | (Op::ConsoleFlush, 0)
         | (Op::ConsoleIsTerminal, 0) => Some(tag),
-        (Op::ConsoleRead, 1) => Some(exact_int),
+        (Op::ConsoleRead, 1) => Some(carried_exact_int),
         // RT-EXACTINT-CARRIED-ENTROPY-COUNT: a bracket body after an FS
         // response reaches the count carried. narrow_positioned_int_seat
         // already reads it in either phase.

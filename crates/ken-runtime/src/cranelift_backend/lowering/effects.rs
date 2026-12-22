@@ -4769,8 +4769,8 @@ impl<'a> Lowering<'a> {
                     console_stream_tag,
                     "ConsoleRead has a malformed Stream operand",
                 )?;
-                let limit = seats.specialized(SEAT_1)?;
-                let (limit, valid) = self.narrow_native_int_u64(builder, limit)?;
+                let (limit, valid) =
+                    self.narrow_positioned_int_seat(builder, &seats, 1, "console read limit")?;
                 let invalid = builder.ins().icmp_imm(
                     cranelift_codegen::ir::condcodes::IntCC::Equal,
                     valid,

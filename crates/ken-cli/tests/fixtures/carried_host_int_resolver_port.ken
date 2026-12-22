@@ -1,0 +1,78 @@
+program capabilities FS APartial, Net Loopback, Resolve Table "./px11-resolver.hosts"
+
+import Capability.Net.Stream (SocketAddress, with_socket_connection)
+
+import Capability.Net.Resolve (resolve_name)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk)
+
+import Data.Numeric.FixedWidth (intToUInt16)
+
+-- Resolves `svc` with the port that the decimal argument names, then connects
+-- to the first address. Exit 20 when that connection is made; 41 when the
+-- resolution fails; 42 when the answer is empty; 43 when the connection fails;
+-- 76 when the argument is not a port.
+fn connected_body
+      (_stream : Resource ResourceKind.SocketStream)
+    : HostIO APartial (ResourceBodyResult Unit Unit) =
+  host_pure APartial (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+
+fn decimal (digits : List UInt8) (acc : Int) : Int =
+  match digits {
+    Nil ↦ acc;
+    Cons digit rest ↦
+      decimal rest (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int digit) (48 : Int)))
+  }
+
+fn connected_exit
+      (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
+    : ExitCode =
+  match outcome {
+    Ok (ResourceBracketOk _) ↦ ExitCode.Failure 20;
+    Ok _ ↦ ExitCode.Failure 44;
+    Err _ ↦ ExitCode.Failure 43
+  }
+
+proc resolve_then_connect
+      (cap : Cap APartial) (port : UInt16)
+    : HostIO APartial ExitCode
+    visits [Net, Resolve] =
+  host_bind
+    APartial
+    (Result ResourceError (List SocketAddress))
+    ExitCode
+    (resolve_name APartial cap (bytes_encode "svc") port)
+    (λresolved.
+      match resolved {
+        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 41);
+        Ok Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 42);
+        Ok (Cons address _) ↦
+          host_bind
+            APartial
+            (Result ResourceError (ResourceBracketResult Unit Unit))
+            ExitCode
+            (with_socket_connection APartial Unit Unit cap address connected_body)
+            (λoutcome. host_pure APartial ExitCode (connected_exit outcome))
+      })
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Net, Resolve] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 73);
+        Cons digits _ ↦
+          match intToUInt16 (decimal (bytes_to_list digits) (0 : Int)) {
+            None ↦ host_pure APartial ExitCode (ExitCode.Failure 76);
+            Some port ↦
+              match caps {
+                ProgramCaps.MkProgramCaps cap ↦ resolve_then_connect cap port
+              }
+          }
+      }
+  }
