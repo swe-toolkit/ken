@@ -50,6 +50,22 @@ priority = 100
 filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::cat_lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_4_of_4)'
 priority = 100
 
+# RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: these rows were renamed, so the
+# recorded timing table no longer weighs them. Start them first. Measured
+# locally: the line_service CLI sentinel 624 s; the two plan-ownership rows
+# 2,313 s combined; the supervisor plan-ownership row alone 1,752 s.
+[[profile.default.overrides]]
+filter = 'package(=ken-cli) & kind(=test) & test(=line_service_native_build_stops_at_the_unstaged_worker_realization)'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'package(=ken-cli) & kind(=test) & test(=line_service_moves_past_bracket_placement_to_unstaged_worker_realization)'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'package(=ken-cli) & kind(=test) & test(=supervisor_moves_past_bracket_placement_to_duplicate_deferred_response)'
+priority = 100
+
 # Run 47472736028 timed out this row at 360.082 s. Give it the runner's
 # full test-thread budget; remove this override after THAW-FIXTURE-COST lands.
 [[profile.default.overrides]]
