@@ -2,8 +2,9 @@
 
 Run each program separately, first with the reference interpreter and then
 as a native executable on a backend that supports `div_int`. Run each again
-with only the divisor changed to `2` as a non-faulting control. Only the
-third program requests an effect. Native build success alone is not a verdict.
+with only the divisor changed to `2` as a non-faulting control. The two
+fault/effect cases use a writable stdout captured as bytes. Native build
+success alone is not a verdict.
 
 The observation is a runtime division-by-zero fault versus normal completion,
 not the diagnostic wording or an exit number shared by both lanes. A build
@@ -60,7 +61,10 @@ fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial
 
 ## runtime/evaluation/strict-fault-precedes-later-effect
 
-- spec: `42 §2` and `§6.4`, `45 §4`, `18a §5.2` (`div_int`).
+- spec: `42 §2` and `§6.4`, `45 §4`, `18a §5.2` (`div_int`), `§5.7`
+  (`int_to_uint8_raw`), `§5.8` (`bytes_encode`), `36 §2.1` (Console Write),
+  `30-intrinsic-ledger` (host status for `ExitCode.Failure`). See also
+  [Console.Text] for byte output and [Process.Exit] §2 for the exit ABI.
 - given: the strict initializer precedes a console write; the continuation
   uses its result only after the write.
 
@@ -97,9 +101,60 @@ proc main
 - why: equal terminal fault outcomes alone cannot detect a backend that
   delays the strict initializer until after the write.
 
+## runtime/evaluation/strict-fault-preserves-prior-effect
+
+- spec: same as `strict-fault-precedes-later-effect`.
+- given: write `p` first. The write's continuation contains the same strict
+  initializer and later write as the preceding case.
+
+```ken
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stdout (bytes_encode "p")))
+    (λ_prefix.
+      let quotient =
+        div_int 6 0
+      in
+        host_bind
+          APartial
+          (Result IOError Unit)
+          ExitCode
+          (host_console
+            APartial
+            (Result IOError Unit)
+            (write ConsoleStream.Stdout (bytes_encode "x")))
+          (λ_written.
+            host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw quotient))))
+```
+
+- expect: both lanes write exactly `p` (no newline), then fault on the zero
+  divisor. Empty stdout loses the earlier write; `px` performs the later one.
+- control: with divisor `2`, both write exactly `px` and exit normally with
+  status 3. The same effects are reachable, and the control fixes their order.
+- why: this pins a nonempty prefix independently of the terminal fault. A
+  backend that moves the fault before `p` or after `x` fails the same test.
+
 ## Coverage boundary
 
-AC-1 compares single faults with an unread and a read result. The third
-case adds fault/effect ordering, not ordering between faults. None of the
-cases observes which of two independent faults propagates first; that
-rule in `42 §2` is not pinned here.
+AC-1 compares single faults with an unread and a read result. The two
+fault/effect cases add effect order, not ordering between faults. No case
+observes which of two independent faults propagates first; that rule in
+`42 §2` is not pinned here.
+
+[Console.Text]: ../../../catalog/packages/Capability/Console/Text.ken.md
+[Process.Exit]: ../../../catalog/packages/Capability/Process/Exit.ken.md
