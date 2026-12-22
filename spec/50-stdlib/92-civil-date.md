@@ -51,12 +51,18 @@ law without a signed arithmetic dependency. They extend beyond year 9999;
 only the two `UtcDateTime` input functions limit the year.
 
 The calendar repeats in 400-year eras. Each has 97 leap years and 146097
-days. The month at an ordinal is selected within its era. A calendar
-successor is defined independently of ordinal conversion: increment the
-day if it fits the current month, otherwise take day 1 of the next month;
-a December rollover advances the year, and the end of year 399 within an
-era advances the era. The widths are determined by the month lengths and
-leap rule in §1, not inferred from `date_of_day` or `civil_day_number`.
+days. The month at an ordinal is selected within its era. `civil_fields`
+exposes `CivilYmd year month day`: `year` is a `BinNat`, and `month` and
+`day` are one-based `Nat` fields. `civil_year` converts that binary year
+to `Int`.
+
+`civil_fields_next` is independent of ordinal conversion. It uses
+`civil_leap`, which tests divisibility by 4, 100 and 400, and `month_days`,
+which gives the twelve lengths in §1 (zero for a month outside 1–12).
+It increments the day if it fits, otherwise returns day 1 of the next
+month, or 1 January of the next year after December. It does not consult
+the conversion layout or the ordinal rank. The zero-day and field-step
+laws connect this rule to the fields returned by `date_of_day`.
 
 `weekday_of_day` reads the ordinal modulo seven, with day zero Saturday.
 `weekday_next` follows Saturday, Sunday, Monday, Tuesday, Wednesday,
@@ -95,6 +101,17 @@ clock bound assumes a second of the day below 86400. The clock recomposition
 law holds without the bound.
 
 ```ken ignore
+pub theorem civil_fields_zero
+    : Equal CivilFields
+        (civil_fields (date_of_day BinZero))
+        (CivilYmd BinZero (Suc Zero) (Suc Zero))
+
+pub theorem civil_fields_step
+      (n : BinNat)
+    : Equal CivilFields
+        (civil_fields (date_of_day (bin_add n (BinOf PosOne))))
+        (civil_fields_next (civil_fields (date_of_day n)))
+
 pub theorem civil_day_rank (n : BinNat) : Equal BinNat (civil_day_number (date_of_day n)) n
 
 pub theorem civil_day_step
@@ -126,9 +143,14 @@ pub theorem civil_weekday_step
         (weekday_next (weekday_of_day n))
 ```
 
+- `civil_fields_zero` anchors the readable fields at 0000-01-01.
+- `civil_fields_step` equates the fields at ordinal `n + 1` with the
+  independent Gregorian successor of the fields at `n`. Together with
+  the zero-day law, it fixes the fields for every binary ordinal,
+  including common centuries, leap centuries and era carry.
 - `civil_day_rank` lets the client recover the exact ordinal from a date.
-- `civil_day_step` forces the conversion to agree with calendar increments,
-  including ordinary and leap February, century changes and era carry.
+- `civil_day_step` relates ordinal conversion to the structural successor
+  on the layout. On its own it does not fix the Gregorian rule.
 - `civil_date_valid` rules out a missing month or a day past its width;
   `civil_month_in_year` and `civil_day_in_month` give the corresponding
   bounds on the actual projections. Month and day are positive by their

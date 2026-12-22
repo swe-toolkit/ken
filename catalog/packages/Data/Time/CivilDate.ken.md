@@ -1,35 +1,20 @@
 # Data.Time.CivilDate
 
-Convert whole Unix seconds to proleptic Gregorian UTC and back.
-
-## Contents
-
-- [Motivation](#motivation)
-- [Definition](#definition)
-- [Using it](#using-it)
-- [Laws & proofs](#laws--proofs)
-- [Design notes](#design-notes)
-- [References](#references)
-- [Trust & derivation](#trust--derivation)
+Pure proleptic Gregorian UTC conversion and rendering for [§92][spec].
 
 ## Motivation
 
-A wall clock supplies an elapsed time, not a calendar date. UTC removes
-time-zone rules from that conversion, but month boundaries still need the
-Gregorian leap rule. `utc_from_unix` turns a whole Unix second into calendar
-and clock fields. It distinguishes a time before year 0000 from a time after
-year 9999. `utc_from_fields` checks a civil input before `utc_to_unix` converts
-it back. The renderers take only a checked UTC value.
+A date utility needs a reliable mapping between whole Unix seconds and
+readable UTC fields. This package keeps clock reads, fractional operand
+parsing and formatting languages outside that mapping. It refuses times
+outside years 0000–9999 instead of emitting an extended year.
 
-## Definition
+## Public types and operations
 
-### Quotient, remainder, and one-step carry
-
-The binary division proof gives a balance equation and a strict bound on the
-remainder. Two such decompositions of the same number are equal: remove one
-copy of the divisor when both quotients are positive, and use the remainder
-bound when just one is zero. This makes the proofs of day and weekday carry
-independent of how binary division computes its result.
+The UTC entry points accept whole Unix seconds or validated civil fields.
+`CivilFields` exposes the binary year and one-based month and day. Its
+successor reads only the divisibility rule and the twelve month lengths.
+The calendar ordinal starts at 0000-01-01.
 
 ```ken
 import Capability.Parsing.Numeric (render_decimal)
@@ -40,7 +25,7 @@ import Core.Classes.LawfulClasses (IsTrue, bool_and, leq_nat)
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Numeric.Nat.Arithmetic (add, add_cancel_r, mul)
+import Data.Numeric.Nat.Arithmetic (add, add_cancel_r, mul, mul_add_distrib_r)
 
 import Data.Numeric.Nat.Order
   (lt_nat, leq_nat_add_left_bound, leq_nat_add_right_bound, leq_nat_mul_right_mono)
@@ -58,6 +43,456 @@ import Data.Numeric.Binary
     bin_of_nat,
     nat_of_bin)
 
+data CivilDay = EraDay BinNat Position
+
+data CivilClock = ClockFields BinNat BinNat BinNat
+
+data UtcDateTime = UtcFields CivilDay CivilClock Weekday
+
+pub data UtcRangeError = BeforeCivilRange | AfterCivilRange
+
+pub data CivilFields = CivilYmd BinNat Nat Nat
+
+pub data Weekday = Saturday | Sunday | Monday | Tuesday | Wednesday | Thursday | Friday
+
+export CivilDay
+
+export CivilClock
+
+export UtcDateTime
+
+export BeforeCivilRange, AfterCivilRange
+
+export CivilYmd
+
+export Saturday, Sunday, Monday, Tuesday, Wednesday, Thursday, Friday
+
+pub fn utc_from_unix (seconds : Int) : Result UtcRangeError UtcDateTime =
+  match leq_int (sub_int 0 epoch_shift) seconds {
+    False ↦ Err UtcRangeError UtcDateTime BeforeCivilRange;
+    True ↦
+      match leq_int seconds last_unix_second {
+        False ↦ Err UtcRangeError UtcDateTime AfterCivilRange;
+        True ↦
+          Ok
+            UtcRangeError
+            UtcDateTime
+            (utc_of_shifted (bounded_int_bits thirty_nine (add_int seconds epoch_shift)))
+      }
+  }
+
+pub fn utc_to_unix (utc : UtcDateTime) : Int =
+  let all_seconds : BinNat =
+    join_parts seconds_per_day (civil_day_number (utc_date utc)) (second_of_day (utc_clock utc))
+  in
+    sub_int (binary_to_int all_seconds) epoch_shift
+
+pub fn utc_from_fields
+      (year : Int) (month : Int) (day : Int) (hour : Int) (minute : Int) (second : Int)
+    : Option UtcDateTime =
+  match fields_in_range year month day hour minute second {
+    False ↦ None UtcDateTime;
+    True ↦
+      let
+        era : BinNat = bounded_int_bits thirty_nine (div_int year 400);
+        month_in_era : Int = add_int (mul_int (mod_int year 400) 12) (sub_int month 1);
+        slot : Nat = nat_of_bin (bounded_int_bits thirty_nine month_in_era);
+        date : CivilDay =
+          EraDay era (At slot (nat_of_bin (bounded_int_bits thirty_nine (sub_int day 1))));
+        clock : CivilClock =
+          ClockFields
+            (bounded_int_bits thirty_nine hour)
+            (bounded_int_bits thirty_nine minute)
+            (bounded_int_bits thirty_nine second)
+      in
+        match civil_day_valid date {
+          False ↦ None UtcDateTime;
+          True ↦
+            Some UtcDateTime (UtcFields date clock (weekday_of_day (civil_day_number date)))
+        }
+  }
+
+pub fn render_utc_default (utc : UtcDateTime) : Bytes =
+  let d : CivilDay =
+    utc_date utc
+  in
+    join_text
+      (Cons Bytes (weekday_abbrev (utc_weekday utc))
+      (Cons Bytes (b" ")
+      (Cons Bytes (month_abbrev d)
+      (Cons Bytes (b" ")
+      (Cons Bytes (space_day (natural_to_int (civil_month_day d)))
+      (Cons Bytes (b" ")
+      (Cons Bytes (utc_clock_text (utc_clock utc))
+      (Cons Bytes (b" UTC ")
+      (Cons Bytes (pad4 (civil_year d))
+      (Nil Bytes))))))))))
+
+pub fn render_utc_iso_seconds (utc : UtcDateTime) : Bytes =
+  join_text
+    (Cons Bytes (utc_date_text (utc_date utc))
+    (Cons Bytes (b"T")
+    (Cons Bytes (utc_clock_text (utc_clock utc))
+    (Cons Bytes (b"+00:00")
+    (Nil Bytes)))))
+
+pub fn render_utc_rfc_email (utc : UtcDateTime) : Bytes =
+  let d : CivilDay =
+    utc_date utc
+  in
+    join_text
+      (Cons Bytes (weekday_abbrev (utc_weekday utc))
+      (Cons Bytes (b", ")
+      (Cons Bytes (pad2 (natural_to_int (civil_month_day d)))
+      (Cons Bytes (b" ")
+      (Cons Bytes (month_abbrev d)
+      (Cons Bytes (b" ")
+      (Cons Bytes (pad4 (civil_year d))
+      (Cons Bytes (b" ")
+      (Cons Bytes (utc_clock_text (utc_clock utc))
+      (Cons Bytes (b" +0000")
+      (Nil Bytes)))))))))))
+
+pub fn utc_date (utc : UtcDateTime) : CivilDay =
+  match utc {
+    UtcFields d c w ↦ d
+  }
+
+pub fn utc_clock (utc : UtcDateTime) : CivilClock =
+  match utc {
+    UtcFields d c w ↦ c
+  }
+
+pub fn utc_weekday (utc : UtcDateTime) : Weekday =
+  match utc {
+    UtcFields d c w ↦ w
+  }
+
+pub fn utc_date_text (date : CivilDay) : Bytes =
+  join_text
+    (Cons Bytes (pad4 (civil_year date))
+    (Cons Bytes (b"-")
+    (Cons Bytes (pad2 (natural_to_int (civil_month date)))
+    (Cons Bytes (b"-")
+    (Cons Bytes (pad2 (natural_to_int (civil_month_day date)))
+    (Nil Bytes))))))
+
+pub fn utc_clock_text (clock : CivilClock) : Bytes =
+  join_text
+    (Cons Bytes (pad2 (binary_to_int (civil_hour clock)))
+    (Cons Bytes (b":")
+    (Cons Bytes (pad2 (binary_to_int (civil_minute clock)))
+    (Cons Bytes (b":")
+    (Cons Bytes (pad2 (binary_to_int (civil_second clock)))
+    (Nil Bytes))))))
+
+pub fn civil_fields (date : CivilDay) : CivilFields =
+  match date {
+    EraDay era pos ↦ fields_from_parts era (month_parts date) (civil_month_day date)
+  }
+
+pub fn civil_year (date : CivilDay) : Int = binary_to_int (civil_field_year (civil_fields date))
+
+pub fn civil_month (date : CivilDay) : Nat = Suc (civil_month_offset date)
+
+pub fn civil_month_day (date : CivilDay) : Nat =
+  match date {
+    EraDay era pos ↦
+      match pos {
+        At slot day ↦ Suc day;
+        Past over ↦ Suc Zero
+      }
+  }
+
+pub fn civil_month_length (date : CivilDay) : Nat =
+  match date {
+    EraDay era pos ↦
+      match pos {
+        At slot day ↦ width_at era_widths slot;
+        Past over ↦ Zero
+      }
+  }
+
+pub fn civil_ordinal_day (date : CivilDay) : Nat =
+  span_rank
+    (list_widths (year_layout (civil_leap_year (civil_year date))))
+    (civil_month_offset date)
+    (civil_month_day date)
+
+pub fn civil_leap (year : BinNat) : Bool =
+  match divides_year four_years_count year {
+    False ↦ False;
+    True ↦
+      match divides_year century_year_count year {
+        False ↦ True;
+        True ↦ divides_year era_year_count year
+      }
+  }
+
+pub fn civil_leap_year (year : Int) : Bool =
+  match eq_int (mod_int year 4) 0 {
+    False ↦ False;
+    True ↦
+      match eq_int (mod_int year 100) 0 {
+        False ↦ True;
+        True ↦ eq_int (mod_int year 400) 0
+      }
+  }
+
+pub fn month_days (leap : Bool) (month : Nat) : Nat =
+  match month {
+    Zero ↦ Zero;
+    Suc i ↦
+      match nth Nat i (gregorian_months leap) {
+        None ↦ Zero;
+        Some days ↦ days
+      }
+  }
+
+pub const civil_month_count : Nat = nat_of_bin (BinOf months_in_year)
+
+pub fn civil_fields_next (fields : CivilFields) : CivilFields =
+  match fields {
+    CivilYmd y m d ↦
+      match leq_nat (Suc d) (month_days (civil_leap y) m) {
+        True ↦ CivilYmd y m (Suc d);
+        False ↦ month_roll y m
+      }
+  }
+
+pub fn date_of_day (n : BinNat) : CivilDay = calendar_read era_widths cycle_days n
+
+pub fn civil_day_number (date : CivilDay) : BinNat = rank_binary era_widths cycle_days date
+
+pub fn civil_day_next (date : CivilDay) : CivilDay = successor_date era_widths date
+
+pub fn civil_day_valid (date : CivilDay) : Bool = date_valid_in era_widths date
+
+pub fn weekday_of_day (n : BinNat) : Weekday =
+  week_turn (nat_of_bin (rem (bin_divmod n seven_days)))
+
+pub fn weekday_next (w : Weekday) : Weekday =
+  match w {
+    Saturday ↦ Sunday;
+    Sunday ↦ Monday;
+    Monday ↦ Tuesday;
+    Tuesday ↦ Wednesday;
+    Wednesday ↦ Thursday;
+    Thursday ↦ Friday;
+    Friday ↦ Saturday
+  }
+
+pub fn weekday_abbrev (w : Weekday) : Bytes =
+  match w {
+    Saturday ↦ b"Sat";
+    Sunday ↦ b"Sun";
+    Monday ↦ b"Mon";
+    Tuesday ↦ b"Tue";
+    Wednesday ↦ b"Wed";
+    Thursday ↦ b"Thu";
+    Friday ↦ b"Fri"
+  }
+
+pub fn clock_of_second_of_day (n : BinNat) : CivilClock =
+  clock_from_hours (bin_divmod n seconds_per_hour)
+
+pub fn second_of_day (clock : CivilClock) : BinNat =
+  match clock {
+    ClockFields h m s ↦ join_parts seconds_per_hour h (join_parts seconds_per_minute m s)
+  }
+
+pub fn clock_second_in_range (seconds : BinNat) : Bool = bin_small seconds seconds_per_day
+
+pub fn civil_clock_valid (clock : CivilClock) : Bool =
+  match clock {
+    ClockFields h m s ↦
+      bool_and
+        (bin_small h hours_per_day)
+        (bool_and (bin_small m seconds_per_minute) (bin_small s seconds_per_minute))
+  }
+
+pub fn civil_hour (clock : CivilClock) : BinNat =
+  match clock {
+    ClockFields h m s ↦ h
+  }
+
+pub fn civil_minute (clock : CivilClock) : BinNat =
+  match clock {
+    ClockFields h m s ↦ m
+  }
+
+pub fn civil_second (clock : CivilClock) : BinNat =
+  match clock {
+    ClockFields h m s ↦ s
+  }
+```
+
+## Completion laws
+
+The zero ordinal has fields 0000-01-01, and advancing the ordinal by one
+advances those fields by the independent Gregorian rule. These laws hold
+for every binary ordinal; the signed entry points admit four-digit years.
+The bounds and arithmetic laws do not claim signed-`Int` or rendering
+proofs. The [seed] tests that boundary.
+
+```ken
+pub theorem civil_fields_zero
+    : Equal CivilFields
+        (civil_fields (date_of_day BinZero))
+        (CivilYmd BinZero (Suc Zero) (Suc Zero)) =
+  Refl
+
+pub theorem civil_fields_step
+      (n : BinNat)
+    : Equal CivilFields
+        (civil_fields (date_of_day (bin_add n (BinOf PosOne))))
+        (civil_fields_next (civil_fields (date_of_day n))) =
+  let
+    now : CivilDay = date_of_day n;
+    later : CivilDay = date_of_day (bin_next n);
+    next : CivilDay = civil_day_next now
+  in
+    trans
+      CivilFields
+      (civil_fields later)
+      (civil_fields next)
+      (civil_fields_next (civil_fields now))
+      (cong CivilDay CivilFields later next civil_fields (civil_day_step n))
+      (fields_rule_step now (civil_date_valid n))
+
+pub theorem civil_day_rank (n : BinNat) : Equal BinNat (civil_day_number (date_of_day n)) n =
+  let
+    date : CivilDay = date_of_day n;
+    ordinal : BinNat = civil_day_number date
+  in
+    bin_from_value
+      ordinal
+      n
+      (trans
+        Nat
+        (nat_of_bin ordinal)
+        (day_number date)
+        (nat_of_bin n)
+        (rank_binary_value era_widths cycle_days date)
+        (civil_day_inverse n))
+
+pub theorem civil_day_step
+      (n : BinNat)
+    : Equal CivilDay (date_of_day (bin_add n (BinOf PosOne))) (civil_day_next (date_of_day n)) =
+  calendar_step
+    era_widths
+    cycle_days
+    n
+    (rooted_cycle_size after_first_january m31)
+    (rooted_cycle_nonempty after_first_january m31 Proved)
+
+pub theorem civil_date_valid (n : BinNat) : IsTrue (civil_day_valid (date_of_day n)) =
+  date_validity era_widths cycle_days n (rooted_cycle_size after_first_january m31)
+
+pub theorem civil_month_in_year
+      (date : CivilDay)
+    : IsTrue (leq_nat (civil_month date) civil_month_count) =
+  match date {
+    EraDay era pos ↦ civil_month_bound_at era pos
+  }
+
+pub theorem civil_day_in_month
+      (n : BinNat)
+    : IsTrue (leq_nat (civil_month_day (date_of_day n)) (civil_month_length (date_of_day n))) =
+  month_day_bound (date_of_day n) (civil_date_valid n)
+
+pub theorem civil_clock_bounds
+      (seconds : BinNat) (inside : IsTrue (clock_second_in_range seconds))
+    : IsTrue (civil_clock_valid (clock_of_second_of_day seconds)) =
+  let
+    hm : (q : BinNat) × BinNat = bin_divmod seconds seconds_per_hour;
+    rm : BinNat = rem hm;
+    ms : (q : BinNat) × BinNat = bin_divmod rm seconds_per_minute;
+    facts_h : division seconds seconds_per_hour hm =
+      (proof division_view for bin_divmod) seconds seconds_per_hour;
+    facts_m : division rm seconds_per_minute ms =
+      (proof division_view for bin_divmod) rm seconds_per_minute;
+    hours : IsTrue (bin_small (quo hm) hours_per_day) =
+      parts_under
+        seconds
+        seconds_per_hour
+        hm
+        seconds_per_day
+        hours_per_day
+        (pred_small (nat_of_bin (BinOf seconds_per_hour)))
+        Proved
+        (product_size seconds_per_hour hours_per_day seconds_per_day hours_partition)
+        facts_h
+        inside;
+    minutes : IsTrue (bin_small (quo ms) seconds_per_minute) =
+      parts_under
+        rm
+        seconds_per_minute
+        ms
+        seconds_per_hour
+        seconds_per_minute
+        (pred_small (nat_of_bin (BinOf seconds_per_minute)))
+        Proved
+        (product_size seconds_per_minute seconds_per_minute seconds_per_hour minutes_partition)
+        facts_m
+        facts_h.2
+  in
+    (proof intro for bool_and)
+      (bin_small (quo hm) hours_per_day)
+      (bool_and (bin_small (quo ms) seconds_per_minute) (bin_small (rem ms) seconds_per_minute))
+      hours
+      ((proof intro for bool_and)
+        (bin_small (quo ms) seconds_per_minute)
+        (bin_small (rem ms) seconds_per_minute)
+        minutes
+        facts_m.2)
+
+pub theorem civil_clock_recompose
+      (seconds : BinNat)
+    : Equal BinNat (second_of_day (clock_of_second_of_day seconds)) seconds =
+  let
+    hm : (q : BinNat) × BinNat = bin_divmod seconds seconds_per_hour;
+    h : BinNat = quo hm;
+    remainder : BinNat = rem hm;
+    ms : (q : BinNat) × BinNat = bin_divmod remainder seconds_per_minute;
+    rest : BinNat = join_parts seconds_per_minute (quo ms) (rem ms);
+    min_spec : division remainder seconds_per_minute ms =
+      (proof division_view for bin_divmod) remainder seconds_per_minute;
+    hour_spec : division seconds seconds_per_hour hm =
+      (proof division_view for bin_divmod) seconds seconds_per_hour
+  in
+    trans
+      BinNat
+      (join_parts seconds_per_hour h rest)
+      (join_parts seconds_per_hour h remainder)
+      seconds
+      (cong
+        BinNat
+        BinNat
+        rest
+        remainder
+        (join_parts seconds_per_hour h)
+        (join_matches_division remainder seconds_per_minute ms min_spec))
+      (join_matches_division seconds seconds_per_hour hm hour_spec)
+
+pub theorem civil_weekday_step
+      (n : BinNat)
+    : Equal Weekday
+        (weekday_of_day (bin_add n (BinOf PosOne)))
+        (weekday_next (weekday_of_day n)) =
+  weekday_step_case
+    n
+    (lt_nat (Suc (nat_of_bin (rem (bin_divmod n seven_days)))) (nat_of_bin (BinOf seven_days)))
+    Refl
+```
+
+## Calendar arithmetic and proofs
+
+Binary division selects an era and a bounded day offset. The scan uses
+month widths from the fixed layout, and the rank sums the preceding
+widths. This structural step is not the Gregorian step law on its own.
+
+```ken
 fn quo (parts : (q : BinNat) × BinNat) : BinNat = parts.1
 
 fn rem (parts : (q : BinNat) × BinNat) : BinNat = parts.2
@@ -372,17 +807,7 @@ theorem carry_spec
           (cong Nat Nat (Suc r) size (add blocks) reaches_end)
           (cong Nat Nat (Suc q) q2 (mul size) (sym Nat q2 (Suc q) advances_q)))),
       positive)
-```
 
-### Locating a day within ordered months
-
-A cut returns either a day offset within a month or the residual after that
-month. A scan combines cuts to select a month and offset. Ranking sums the
-preceding month lengths, without consulting the scan. Successor increments
-the offset, or goes to the first day of the next month; it never calls the
-scan, rank, or conversion.
-
-```ken
 data Cut = Here Nat | After Nat
 
 fn advance_here (c : Cut) : Cut =
@@ -751,17 +1176,6 @@ theorem locate_cut_step
           (next_over w ws n j (locate ws j) facts (locate_step ws j))
           (following_successor w ws (locate ws j))
   }
-```
-
-### Splitting the calendar at 400-year boundaries
-
-The ordinal divides into a Gregorian era and its residual day. The local
-successor is lifted to that representation: when the last month ends, it
-advances the era and starts the new era on its first day. The proofs apply to
-any positive period whose size equals the sum of its month widths.
-
-```ken
-data CivilDay = EraDay BinNat Position
 
 fn day_at (ws : List Nat) (parts : (q : BinNat) × BinNat) : CivilDay =
   EraDay (quo parts) (locate ws (nat_of_bin (rem parts)))
@@ -1096,17 +1510,7 @@ theorem calendar_step
     positive
     (lt_nat (Suc (nat_of_bin (rem (bin_divmod n d)))) (nat_of_bin (BinOf d)))
     Refl
-```
 
-### The Gregorian month sequence
-
-Month lengths and the leap rule determine the layout: a four-year group
-begins with a leap year unless it opens a century that is not the start of an
-era. A century has this first group and 24 ordinary four-year groups. An era
-has one century starting with a leap year, then three without. Repetition
-computes the size by binary multiplication, not by counting unary days.
-
-```ken
 data CalendarLayout =
   MonthDays BinPos
   | CalendarJoin CalendarLayout CalendarLayout
@@ -1381,39 +1785,11 @@ theorem rooted_cycle_nonempty
   in
     trans Bool (lt_nat Zero s) (lt_nat Zero v) True (cong Nat Bool s v (lt_nat Zero) size) less
 
-pub data UtcRangeError = BeforeCivilRange | AfterCivilRange
-
-export BeforeCivilRange, AfterCivilRange
-
-export CivilDay
-
-pub fn date_of_day (n : BinNat) : CivilDay = calendar_read era_widths cycle_days n
-
 fn day_number (date : CivilDay) : Nat = calendar_rank era_widths cycle_days date
-
-pub fn civil_day_next (date : CivilDay) : CivilDay = successor_date era_widths date
 
 theorem civil_day_inverse (n : BinNat) : Equal Nat (day_number (date_of_day n)) (nat_of_bin n) =
   calendar_inverse era_widths cycle_days n
 
-pub theorem civil_day_step
-      (n : BinNat)
-    : Equal CivilDay (date_of_day (bin_add n (BinOf PosOne))) (civil_day_next (date_of_day n)) =
-  calendar_step
-    era_widths
-    cycle_days
-    n
-    (rooted_cycle_size after_first_january m31)
-    (rooted_cycle_nonempty after_first_january m31 Proved)
-```
-
-### Ranking and validity
-
-The public inverse sums in binary. Its meaning is the same as the structural
-rank used in the proofs. Validity rules out the scan's exhausted case for a
-binary division remainder within its period.
-
-```ken
 fn span_rank_binary (ws : List Nat) (i : Nat) (j : Nat) : BinNat =
   match ws {
     Nil ↦ bin_of_nat j;
@@ -1506,24 +1882,6 @@ theorem rank_binary_value
         (local_binary_value ws pos)
   }
 
-pub fn civil_day_number (date : CivilDay) : BinNat = rank_binary era_widths cycle_days date
-
-pub theorem civil_day_rank (n : BinNat) : Equal BinNat (civil_day_number (date_of_day n)) n =
-  let
-    date : CivilDay = date_of_day n;
-    ordinal : BinNat = civil_day_number date
-  in
-    bin_from_value
-      ordinal
-      n
-      (trans
-        Nat
-        (nat_of_bin ordinal)
-        (day_number date)
-        (nat_of_bin n)
-        (rank_binary_value era_widths cycle_days date)
-        (civil_day_inverse n))
-
 fn valid_position (ws : List Nat) (p : Position) : Bool =
   match p {
     At i j ↦ lt_nat j (width_at ws i);
@@ -1567,35 +1925,6 @@ theorem date_validity
   in
     position_valid ws r pos under (locate_value ws r)
 
-pub fn civil_day_valid (date : CivilDay) : Bool = date_valid_in era_widths date
-
-pub theorem civil_date_valid (n : BinNat) : IsTrue (civil_day_valid (date_of_day n)) =
-  date_validity era_widths cycle_days n (rooted_cycle_size after_first_january m31)
-```
-
-### Weekdays and clock fields
-
-Ordinal day zero was a Saturday. Weekdays cycle through the remainder modulo
-seven. The clock splits a within-day offset into full hours, then full
-minutes and seconds. Its bounds and recomposition use the same binary
-division facts as the date.
-
-```ken
-pub data Weekday = Saturday | Sunday | Monday | Tuesday | Wednesday | Thursday | Friday
-
-export Saturday, Sunday, Monday, Tuesday, Wednesday, Thursday, Friday
-
-pub fn weekday_next (w : Weekday) : Weekday =
-  match w {
-    Saturday ↦ Sunday;
-    Sunday ↦ Monday;
-    Monday ↦ Tuesday;
-    Tuesday ↦ Wednesday;
-    Wednesday ↦ Thursday;
-    Thursday ↦ Friday;
-    Friday ↦ Saturday
-  }
-
 fn week_turn (days : Nat) : Weekday =
   match days {
     Zero ↦ Saturday;
@@ -1603,9 +1932,6 @@ fn week_turn (days : Nat) : Weekday =
   }
 
 const seven_days : BinPos = PosBit True (PosBit True PosOne)
-
-pub fn weekday_of_day (n : BinNat) : Weekday =
-  week_turn (nat_of_bin (rem (bin_divmod n seven_days)))
 
 theorem weekday_stay
       (n : BinNat)
@@ -1704,16 +2030,6 @@ theorem weekday_step_case
     False ↦ weekday_carry n
   }
 
-pub theorem civil_weekday_step
-      (n : BinNat)
-    : Equal Weekday
-        (weekday_of_day (bin_add n (BinOf PosOne)))
-        (weekday_next (weekday_of_day n)) =
-  weekday_step_case
-    n
-    (lt_nat (Suc (nat_of_bin (rem (bin_divmod n seven_days)))) (nat_of_bin (BinOf seven_days)))
-    Refl
-
 const seconds_per_day : BinPos =
   (PosBit False
   (PosBit False
@@ -1752,40 +2068,13 @@ const seconds_per_minute : BinPos =
 
 const hours_per_day : BinPos = PosBit False (PosBit False (PosBit False (PosBit True PosOne)))
 
-data CivilClock = ClockFields BinNat BinNat BinNat
-
-export CivilClock
-
 fn clock_from_parts (h : BinNat) (ms : (q : BinNat) × BinNat) : CivilClock =
   ClockFields h (quo ms) (rem ms)
 
 fn clock_from_hours (hm : (q : BinNat) × BinNat) : CivilClock =
   clock_from_parts (quo hm) (bin_divmod (rem hm) seconds_per_minute)
 
-pub fn clock_of_second_of_day (n : BinNat) : CivilClock =
-  clock_from_hours (bin_divmod n seconds_per_hour)
-
-pub fn civil_hour (clock : CivilClock) : BinNat =
-  match clock {
-    ClockFields h m s ↦ h
-  }
-
-pub fn civil_minute (clock : CivilClock) : BinNat =
-  match clock {
-    ClockFields h m s ↦ m
-  }
-
-pub fn civil_second (clock : CivilClock) : BinNat =
-  match clock {
-    ClockFields h m s ↦ s
-  }
-
 fn join_parts (d : BinPos) (q : BinNat) (r : BinNat) : BinNat = bin_add (bin_mul (BinOf d) q) r
-
-pub fn second_of_day (clock : CivilClock) : BinNat =
-  match clock {
-    ClockFields h m s ↦ join_parts seconds_per_hour h (join_parts seconds_per_minute m s)
-  }
 
 theorem join_matches_division
       (n : BinNat) (d : BinPos) (parts : (q : BinNat) × BinNat) (spec : division n d parts)
@@ -1811,46 +2100,8 @@ theorem join_matches_division
         means
         (sym Nat n0 (add size (nat_of_bin r)) spec.1))
 
-pub theorem civil_clock_recompose
-      (seconds : BinNat)
-    : Equal BinNat (second_of_day (clock_of_second_of_day seconds)) seconds =
-  let
-    hm : (q : BinNat) × BinNat = bin_divmod seconds seconds_per_hour;
-    h : BinNat = quo hm;
-    remainder : BinNat = rem hm;
-    ms : (q : BinNat) × BinNat = bin_divmod remainder seconds_per_minute;
-    rest : BinNat = join_parts seconds_per_minute (quo ms) (rem ms);
-    min_spec : division remainder seconds_per_minute ms =
-      (proof division_view for bin_divmod) remainder seconds_per_minute;
-    hour_spec : division seconds seconds_per_hour hm =
-      (proof division_view for bin_divmod) seconds seconds_per_hour
-  in
-    trans
-      BinNat
-      (join_parts seconds_per_hour h rest)
-      (join_parts seconds_per_hour h remainder)
-      seconds
-      (cong
-        BinNat
-        BinNat
-        rest
-        remainder
-        (join_parts seconds_per_hour h)
-        (join_matches_division remainder seconds_per_minute ms min_spec))
-      (join_matches_division seconds seconds_per_hour hm hour_spec)
-
 fn bin_small (x : BinNat) (width : BinPos) : Bool =
   lt_nat (nat_of_bin x) (nat_of_bin (BinOf width))
-
-pub fn clock_second_in_range (seconds : BinNat) : Bool = bin_small seconds seconds_per_day
-
-pub fn civil_clock_valid (clock : CivilClock) : Bool =
-  match clock {
-    ClockFields h m s ↦
-      bool_and
-        (bin_small h hours_per_day)
-        (bool_and (bin_small m seconds_per_minute) (bin_small s seconds_per_minute))
-  }
 
 theorem under_product
       (n : Nat)
@@ -1999,60 +2250,6 @@ theorem minutes_partition
         (bin_mul (BinOf seconds_per_minute) (BinOf seconds_per_minute)) =
   Refl
 
-pub theorem civil_clock_bounds
-      (seconds : BinNat) (inside : IsTrue (clock_second_in_range seconds))
-    : IsTrue (civil_clock_valid (clock_of_second_of_day seconds)) =
-  let
-    hm : (q : BinNat) × BinNat = bin_divmod seconds seconds_per_hour;
-    rm : BinNat = rem hm;
-    ms : (q : BinNat) × BinNat = bin_divmod rm seconds_per_minute;
-    facts_h : division seconds seconds_per_hour hm =
-      (proof division_view for bin_divmod) seconds seconds_per_hour;
-    facts_m : division rm seconds_per_minute ms =
-      (proof division_view for bin_divmod) rm seconds_per_minute;
-    hours : IsTrue (bin_small (quo hm) hours_per_day) =
-      parts_under
-        seconds
-        seconds_per_hour
-        hm
-        seconds_per_day
-        hours_per_day
-        (pred_small (nat_of_bin (BinOf seconds_per_hour)))
-        Proved
-        (product_size seconds_per_hour hours_per_day seconds_per_day hours_partition)
-        facts_h
-        inside;
-    minutes : IsTrue (bin_small (quo ms) seconds_per_minute) =
-      parts_under
-        rm
-        seconds_per_minute
-        ms
-        seconds_per_hour
-        seconds_per_minute
-        (pred_small (nat_of_bin (BinOf seconds_per_minute)))
-        Proved
-        (product_size seconds_per_minute seconds_per_minute seconds_per_hour minutes_partition)
-        facts_m
-        facts_h.2
-  in
-    (proof intro for bool_and)
-      (bin_small (quo hm) hours_per_day)
-      (bool_and (bin_small (quo ms) seconds_per_minute) (bin_small (rem ms) seconds_per_minute))
-      hours
-      ((proof intro for bool_and)
-        (bin_small (quo ms) seconds_per_minute)
-        (bin_small (rem ms) seconds_per_minute)
-        minutes
-        facts_m.2)
-```
-
-### Whole-second boundary and renderers
-
-The signed boundary shifts accepted Unix seconds by the positive epoch
-offset. Its bounded bit fold consumes at most 39 bits. Once split into day
-and second of day, the conversion runs in the proof domain above.
-
-```ken
 const thirty_nine : Nat =
   nat_of_bin
     (BinOf (PosBit True (PosBit True (PosBit True (PosBit False (PosBit False PosOne))))))
@@ -2069,26 +2266,6 @@ fn month_parts (date : CivilDay) : (q : BinNat) × BinNat =
   }
 
 fn civil_month_offset (date : CivilDay) : Nat = nat_of_bin (rem (month_parts date))
-
-pub fn civil_month (date : CivilDay) : Nat = Suc (civil_month_offset date)
-
-pub fn civil_month_day (date : CivilDay) : Nat =
-  match date {
-    EraDay era pos ↦
-      match pos {
-        At slot day ↦ Suc day;
-        Past over ↦ Suc Zero
-      }
-  }
-
-pub fn civil_month_length (date : CivilDay) : Nat =
-  match date {
-    EraDay era pos ↦
-      match pos {
-        At slot day ↦ width_at era_widths slot;
-        Past over ↦ Zero
-      }
-  }
 
 theorem month_day_bound
       (date : CivilDay)
@@ -2108,11 +2285,6 @@ theorem month_day_bound_at
     Past over ↦ λfits. absurd fits
   }
 
-pub theorem civil_day_in_month
-      (n : BinNat)
-    : IsTrue (leq_nat (civil_month_day (date_of_day n)) (civil_month_length (date_of_day n))) =
-  month_day_bound (date_of_day n) (civil_date_valid n)
-
 theorem civil_month_bound_at
       (era : BinNat) (pos : Position)
     : IsTrue (leq_nat (civil_month (EraDay era pos)) (nat_of_bin (BinOf months_in_year))) =
@@ -2126,15 +2298,6 @@ theorem civil_month_bound_at
       (nat_of_bin (rem parts))
       (nat_of_bin (BinOf months_in_year))
       facts.2
-
-pub const civil_month_count : Nat = nat_of_bin (BinOf months_in_year)
-
-pub theorem civil_month_in_year
-      (date : CivilDay)
-    : IsTrue (leq_nat (civil_month date) civil_month_count) =
-  match date {
-    EraDay era pos ↦ civil_month_bound_at era pos
-  }
 
 fn with_low_bit (bit : Bool) (higher : BinNat) : BinNat =
   match higher {
@@ -2181,47 +2344,6 @@ fn natural_to_int (n : Nat) : Int =
     Suc more ↦ add_int 1 (natural_to_int more)
   }
 
-pub fn civil_year (date : CivilDay) : Int =
-  match date {
-    EraDay era pos ↦
-      add_int (mul_int 400 (binary_to_int era)) (binary_to_int (quo (month_parts date)))
-  }
-
-pub fn civil_leap_year (year : Int) : Bool =
-  match eq_int (mod_int year 4) 0 {
-    False ↦ False;
-    True ↦
-      match eq_int (mod_int year 100) 0 {
-        False ↦ True;
-        True ↦ eq_int (mod_int year 400) 0
-      }
-  }
-
-pub fn civil_ordinal_day (date : CivilDay) : Nat =
-  span_rank
-    (list_widths (year_layout (civil_leap_year (civil_year date))))
-    (civil_month_offset date)
-    (civil_month_day date)
-
-data UtcDateTime = UtcFields CivilDay CivilClock Weekday
-
-export UtcDateTime
-
-pub fn utc_date (utc : UtcDateTime) : CivilDay =
-  match utc {
-    UtcFields d c w ↦ d
-  }
-
-pub fn utc_clock (utc : UtcDateTime) : CivilClock =
-  match utc {
-    UtcFields d c w ↦ c
-  }
-
-pub fn utc_weekday (utc : UtcDateTime) : Weekday =
-  match utc {
-    UtcFields d c w ↦ w
-  }
-
 const epoch_shift : Int = 62167219200
 
 const last_unix_second : Int = 253402300799
@@ -2234,26 +2356,6 @@ fn utc_of_shifted (seconds : BinNat) : UtcDateTime =
     bin_divmod seconds seconds_per_day
   in
     from_day_clock (quo parts) (rem parts)
-
-pub fn utc_from_unix (seconds : Int) : Result UtcRangeError UtcDateTime =
-  match leq_int (sub_int 0 epoch_shift) seconds {
-    False ↦ Err UtcRangeError UtcDateTime BeforeCivilRange;
-    True ↦
-      match leq_int seconds last_unix_second {
-        False ↦ Err UtcRangeError UtcDateTime AfterCivilRange;
-        True ↦
-          Ok
-            UtcRangeError
-            UtcDateTime
-            (utc_of_shifted (bounded_int_bits thirty_nine (add_int seconds epoch_shift)))
-      }
-  }
-
-pub fn utc_to_unix (utc : UtcDateTime) : Int =
-  let all_seconds : BinNat =
-    join_parts seconds_per_day (civil_day_number (utc_date utc)) (second_of_day (utc_clock utc))
-  in
-    sub_int (binary_to_int all_seconds) epoch_shift
 
 fn int_in_range (lo : Int) (value : Int) (hi : Int) : Bool =
   bool_and (leq_int lo value) (leq_int value hi)
@@ -2270,31 +2372,6 @@ fn fields_in_range
         (bool_and
           (int_in_range 0 hour 23)
           (bool_and (int_in_range 0 minute 59) (int_in_range 0 second 59)))))
-
-pub fn utc_from_fields
-      (year : Int) (month : Int) (day : Int) (hour : Int) (minute : Int) (second : Int)
-    : Option UtcDateTime =
-  match fields_in_range year month day hour minute second {
-    False ↦ None UtcDateTime;
-    True ↦
-      let
-        era : BinNat = bounded_int_bits thirty_nine (div_int year 400);
-        month_in_era : Int = add_int (mul_int (mod_int year 400) 12) (sub_int month 1);
-        slot : Nat = nat_of_bin (bounded_int_bits thirty_nine month_in_era);
-        date : CivilDay =
-          EraDay era (At slot (nat_of_bin (bounded_int_bits thirty_nine (sub_int day 1))));
-        clock : CivilClock =
-          ClockFields
-            (bounded_int_bits thirty_nine hour)
-            (bounded_int_bits thirty_nine minute)
-            (bounded_int_bits thirty_nine second)
-      in
-        match civil_day_valid date {
-          False ↦ None UtcDateTime;
-          True ↦
-            Some UtcDateTime (UtcFields date clock (weekday_of_day (civil_day_number date)))
-        }
-  }
 
 fn decimal_bytes (n : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal n))
 
@@ -2334,81 +2411,11 @@ fn join_text (xs : List Bytes) : Bytes =
     Cons x rest ↦ bytes_concat x (join_text rest)
   }
 
-pub fn weekday_abbrev (w : Weekday) : Bytes =
-  match w {
-    Saturday ↦ b"Sat";
-    Sunday ↦ b"Sun";
-    Monday ↦ b"Mon";
-    Tuesday ↦ b"Tue";
-    Wednesday ↦ b"Wed";
-    Thursday ↦ b"Thu";
-    Friday ↦ b"Fri"
-  }
-
 fn month_abbrev (date : CivilDay) : Bytes =
   match nth Bytes (civil_month_offset date) month_names {
     None ↦ b"";
     Some name ↦ name
   }
-
-pub fn utc_clock_text (clock : CivilClock) : Bytes =
-  join_text
-    (Cons Bytes (pad2 (binary_to_int (civil_hour clock)))
-    (Cons Bytes (b":")
-    (Cons Bytes (pad2 (binary_to_int (civil_minute clock)))
-    (Cons Bytes (b":")
-    (Cons Bytes (pad2 (binary_to_int (civil_second clock)))
-    (Nil Bytes))))))
-
-pub fn utc_date_text (date : CivilDay) : Bytes =
-  join_text
-    (Cons Bytes (pad4 (civil_year date))
-    (Cons Bytes (b"-")
-    (Cons Bytes (pad2 (natural_to_int (civil_month date)))
-    (Cons Bytes (b"-")
-    (Cons Bytes (pad2 (natural_to_int (civil_month_day date)))
-    (Nil Bytes))))))
-
-pub fn render_utc_default (utc : UtcDateTime) : Bytes =
-  let d : CivilDay =
-    utc_date utc
-  in
-    join_text
-      (Cons Bytes (weekday_abbrev (utc_weekday utc))
-      (Cons Bytes (b" ")
-      (Cons Bytes (month_abbrev d)
-      (Cons Bytes (b" ")
-      (Cons Bytes (space_day (natural_to_int (civil_month_day d)))
-      (Cons Bytes (b" ")
-      (Cons Bytes (utc_clock_text (utc_clock utc))
-      (Cons Bytes (b" UTC ")
-      (Cons Bytes (pad4 (civil_year d))
-      (Nil Bytes))))))))))
-
-pub fn render_utc_iso_seconds (utc : UtcDateTime) : Bytes =
-  join_text
-    (Cons Bytes (utc_date_text (utc_date utc))
-    (Cons Bytes (b"T")
-    (Cons Bytes (utc_clock_text (utc_clock utc))
-    (Cons Bytes (b"+00:00")
-    (Nil Bytes)))))
-
-pub fn render_utc_rfc_email (utc : UtcDateTime) : Bytes =
-  let d : CivilDay =
-    utc_date utc
-  in
-    join_text
-      (Cons Bytes (weekday_abbrev (utc_weekday utc))
-      (Cons Bytes (b", ")
-      (Cons Bytes (pad2 (natural_to_int (civil_month_day d)))
-      (Cons Bytes (b" ")
-      (Cons Bytes (month_abbrev d)
-      (Cons Bytes (b" ")
-      (Cons Bytes (pad4 (civil_year d))
-      (Cons Bytes (b" ")
-      (Cons Bytes (utc_clock_text (utc_clock utc))
-      (Cons Bytes (b" +0000")
-      (Nil Bytes)))))))))))
 
 const month_names : List Bytes =
   (Cons Bytes (b"Jan")
@@ -2426,6 +2433,3333 @@ const month_names : List Bytes =
   (Nil Bytes)))))))))))))
 ```
 
+## Gregorian certificate
+
+The certificate checks the layout rather than generating it from the
+rule. It covers every slot by splitting joins and repeats, checking one
+year at a time, and transporting the three divisibility tests across
+400-year offsets. A separate slot-count argument checks the year carry.
+
+```ken
+const four_years_count : BinPos = (PosBit False (PosBit False PosOne))
+
+const century_year_count : BinPos =
+  (PosBit False (PosBit False (PosBit True (PosBit False (PosBit False (PosBit True PosOne))))))
+
+const field_era_year_count : BinPos =
+  (PosBit False
+  (PosBit False
+  (PosBit False
+  (PosBit False
+  (PosBit True
+  (PosBit False
+  (PosBit False
+  (PosBit True
+  PosOne))))))))
+
+const era_year_count : BinPos =
+  (PosBit False
+  (PosBit False
+  (PosBit False
+  (PosBit False
+  (PosBit True
+  (PosBit False
+  (PosBit False
+  (PosBit True
+  PosOne))))))))
+
+fn fields_from_parts (era : BinNat) (parts : (q : BinNat) × BinNat) (day : Nat) : CivilFields =
+  CivilYmd
+    (bin_add (bin_mul (BinOf field_era_year_count) era) (quo parts))
+    (Suc (nat_of_bin (rem parts)))
+    day
+
+fn civil_field_year (date : CivilFields) : BinNat =
+  match date {
+    CivilYmd y m d ↦ y
+  }
+
+fn divides_year (divisor : BinPos) (y : BinNat) : Bool =
+  match rem (bin_divmod y divisor) {
+    BinZero ↦ True;
+    BinOf positive ↦ False
+  }
+
+fn month_roll (year : BinNat) (month : Nat) : CivilFields =
+  month_roll_branch year month (lt_nat month civil_month_count)
+
+fn month_roll_branch (year : BinNat) (month : Nat) (fits : Bool) : CivilFields =
+  match fits {
+    True ↦ CivilYmd year (Suc month) (Suc Zero);
+    False ↦ CivilYmd (bin_next year) (Suc Zero) (Suc Zero)
+  }
+
+fn gregorian_months (leap : Bool) : List Nat =
+  let feb : BinPos =
+    match leap {
+      True ↦ m29;
+      False ↦ m28
+    }
+  in
+    Cons Nat (nat_of_bin (BinOf m31))
+    (Cons Nat (nat_of_bin (BinOf feb))
+    (Cons Nat (nat_of_bin (BinOf m31))
+    (Cons Nat (nat_of_bin (BinOf m30))
+    (Cons Nat (nat_of_bin (BinOf m31))
+    (Cons Nat (nat_of_bin (BinOf m30))
+    (Cons Nat (nat_of_bin (BinOf m31))
+    (Cons Nat (nat_of_bin (BinOf m31))
+    (Cons Nat (nat_of_bin (BinOf m30))
+    (Cons Nat (nat_of_bin (BinOf m31))
+    (Cons Nat (nat_of_bin (BinOf m30))
+    (Cons Nat (nat_of_bin (BinOf m31))
+    (Nil Nat))))))))))))
+
+fn shifted (n : BinNat) (d : BinPos) (groups : BinNat) : BinNat =
+  bin_add (bin_mul (BinOf d) groups) n
+
+theorem add_same_right
+      (a : Nat) (b : Nat) (k : Nat) (h : Equal Nat a b)
+    : Equal Nat (add a k) (add b k) =
+  cong Nat Nat a b (λv. add v k) h
+
+theorem mul_same_left
+      (d : Nat) (a : Nat) (b : Nat) (h : Equal Nat a b)
+    : Equal Nat (mul d a) (mul d b) =
+  cong Nat Nat a b (mul d) h
+
+theorem width_shift_value
+      (d : Nat) (a : Nat) (b : Nat) (r : Nat) (n : Nat) (given : Equal Nat n (add (mul d b) r))
+    : Equal Nat (add (mul d a) n) (add (mul d (add a b)) r) =
+  let
+    base : Nat = mul d a;
+    rest : Nat = mul d b;
+    all : Nat = mul d (add a b)
+  in
+    trans
+      Nat
+      (add base n)
+      (add base (add rest r))
+      (add all r)
+      (cong Nat Nat n (add rest r) (add base) given)
+      (trans
+        Nat
+        (add base (add rest r))
+        (add (add base rest) r)
+        (add all r)
+        ((proof assoc for add) base rest r)
+        (add_same_right
+          (add base rest)
+          all
+          r
+          (sym Nat all (add base rest) (mul_add_distrib_r d a b))))
+
+theorem shifted_parts
+      (d : BinPos)
+      (n : BinNat)
+      (blocks : BinNat)
+      (parts : (q : BinNat) × BinNat)
+      (facts : division n d parts)
+    : division (shifted n d blocks) d (day_parts (bin_add blocks (quo parts)) (rem parts)) =
+  let
+    db : BinNat = BinOf d;
+    d0 : Nat = nat_of_bin db;
+    n0 : Nat = nat_of_bin n;
+    b : Nat = nat_of_bin blocks;
+    q : Nat = nat_of_bin (quo parts);
+    r : Nat = nat_of_bin (rem parts);
+    combined : Nat = nat_of_bin (bin_add blocks (quo parts));
+    value : Nat = nat_of_bin (shifted n d blocks);
+    join_value : Equal Nat value (add (mul d0 b) n0) =
+      trans
+        Nat
+        value
+        (add (nat_of_bin (bin_mul db blocks)) n0)
+        (add (mul d0 b) n0)
+        ((proof value for bin_add) (bin_mul db blocks) n)
+        (add_same_right
+          (nat_of_bin (bin_mul db blocks))
+          (mul d0 b)
+          n0
+          ((proof value for bin_mul) db blocks));
+    product : Equal Nat (mul d0 (add b q)) (mul d0 combined) =
+      mul_same_left
+        d0
+        (add b q)
+        combined
+        (sym Nat combined (add b q) ((proof value for bin_add) blocks (quo parts)))
+  in
+    (trans
+      Nat
+      value
+      (add (mul d0 b) n0)
+      (add (mul d0 combined) r)
+      join_value
+      (trans
+        Nat
+        (add (mul d0 b) n0)
+        (add (mul d0 (add b q)) r)
+        (add (mul d0 combined) r)
+        (width_shift_value d0 b q r n0 facts.1)
+        (add_same_right (mul d0 (add b q)) (mul d0 combined) r product)),
+      facts.2)
+
+theorem rem_under_shift
+      (d : BinPos) (n : BinNat) (groups : BinNat)
+    : Equal BinNat (rem (bin_divmod (shifted n d groups) d)) (rem (bin_divmod n d)) =
+  let
+    p : (q : BinNat) × BinNat = bin_divmod n d;
+    q : BinNat = bin_add groups (quo p);
+    r : BinNat = rem p;
+    moved : BinNat = shifted n d groups;
+    prior : division n d p = (proof division_view for bin_divmod) n d;
+    eq : (quotients : Equal BinNat (quo (bin_divmod moved d)) q)
+      × Equal BinNat (rem (bin_divmod moved d)) r =
+      division_certifies moved d q r (shifted_parts d n groups p prior)
+  in
+    eq.2
+
+fn leap_from_divisibility (by_four : Bool) (by_hundred : Bool) (by_era : Bool) : Bool =
+  match by_four {
+    False ↦ False;
+    True ↦
+      match by_hundred {
+        False ↦ True;
+        True ↦ by_era
+      }
+  }
+
+fn binary_zero (n : BinNat) : Bool =
+  match n {
+    BinZero ↦ True;
+    BinOf q ↦ False
+  }
+
+fn abs_year (era : BinNat) (local : BinNat) : BinNat = shifted local era_year_count era
+
+theorem bin_mul_assoc_right
+      (a : BinNat) (b : BinNat) (c : BinNat)
+    : Equal BinNat (bin_mul (bin_mul a b) c) (bin_mul a (bin_mul b c)) =
+  let
+    x : Nat = nat_of_bin a;
+    y : Nat = nat_of_bin b;
+    z : Nat = nat_of_bin c;
+    ab : BinNat = bin_mul a b;
+    bc : BinNat = bin_mul b c;
+    l : BinNat = bin_mul ab c;
+    r : BinNat = bin_mul a bc;
+    ml : Nat = mul (mul x y) z;
+    mr : Nat = mul x (mul y z);
+    left : Equal Nat (nat_of_bin l) ml =
+      trans
+        Nat
+        (nat_of_bin l)
+        (mul (nat_of_bin ab) z)
+        ml
+        ((proof value for bin_mul) ab c)
+        (cong Nat Nat (nat_of_bin ab) (mul x y) (λn. mul n z) ((proof value for bin_mul) a b));
+    right : Equal Nat (nat_of_bin r) mr =
+      trans
+        Nat
+        (nat_of_bin r)
+        (mul x (nat_of_bin bc))
+        mr
+        ((proof value for bin_mul) a bc)
+        (mul_same_left x (nat_of_bin bc) (mul y z) ((proof value for bin_mul) b c));
+    assoc : Equal Nat ml mr = sym Nat mr ml ((proof assoc for mul) x y z)
+  in
+    bin_from_value
+      l
+      r
+      (trans
+        Nat
+        (nat_of_bin l)
+        ml
+        (nat_of_bin r)
+        left
+        (trans Nat ml mr (nat_of_bin r) assoc (sym Nat (nat_of_bin r) mr right)))
+
+theorem eras_divisible_by_four
+    : Equal BinNat
+        (BinOf era_year_count)
+        (bin_mul (BinOf four_years_count) (BinOf century_year_count)) =
+  Refl
+
+theorem eras_divisible_by_century
+    : Equal BinNat
+        (BinOf era_year_count)
+        (bin_mul (BinOf century_year_count) (BinOf four_years_count)) =
+  Refl
+
+theorem scaled_era_multiple
+      (era : BinNat)
+      (d : BinPos)
+      (factor : BinPos)
+      (cycle : Equal BinNat (BinOf era_year_count) (bin_mul (BinOf d) (BinOf factor)))
+    : Equal BinNat
+        (bin_mul (BinOf era_year_count) era)
+        (bin_mul (BinOf d) (bin_mul (BinOf factor) era)) =
+  let
+    count : BinNat = BinOf era_year_count;
+    other : BinNat = bin_mul (BinOf d) (BinOf factor)
+  in
+    trans
+      BinNat
+      (bin_mul count era)
+      (bin_mul other era)
+      (bin_mul (BinOf d) (bin_mul (BinOf factor) era))
+      (cong BinNat BinNat count other (λn. bin_mul n era) cycle)
+      (bin_mul_assoc_right (BinOf d) (BinOf factor) era)
+
+theorem shift_divisible
+      (d : BinPos) (n : BinNat) (groups : BinNat)
+    : Equal Bool (divides_year d (shifted n d groups)) (divides_year d n) =
+  cong
+    BinNat
+    Bool
+    (rem (bin_divmod (shifted n d groups) d))
+    (rem (bin_divmod n d))
+    binary_zero
+    (rem_under_shift d n groups)
+
+theorem divisor_under_era
+      (era : BinNat)
+      (local : BinNat)
+      (d : BinPos)
+      (factor : BinPos)
+      (cycle : Equal BinNat (BinOf era_year_count) (bin_mul (BinOf d) (BinOf factor)))
+    : Equal Bool (divides_year d (abs_year era local)) (divides_year d local) =
+  let
+    start : BinNat = bin_mul (BinOf era_year_count) era;
+    count : BinNat = bin_mul (BinOf factor) era;
+    scaled : BinNat = bin_mul (BinOf d) count
+  in
+    trans
+      Bool
+      (divides_year d (bin_add start local))
+      (divides_year d (bin_add scaled local))
+      (divides_year d local)
+      (cong
+        BinNat
+        Bool
+        start
+        scaled
+        (λn. divides_year d (bin_add n local))
+        (scaled_era_multiple era d factor cycle))
+      (shift_divisible d local count)
+
+theorem leap_transport
+      (a4 : Bool)
+      (a100 : Bool)
+      (a400 : Bool)
+      (b4 : Bool)
+      (b100 : Bool)
+      (b400 : Bool)
+      (div_four : Equal Bool a4 b4)
+      (div_century : Equal Bool a100 b100)
+      (div_era : Equal Bool a400 b400)
+    : Equal Bool (leap_from_divisibility a4 a100 a400) (leap_from_divisibility b4 b100 b400) =
+  trans
+    Bool
+    (leap_from_divisibility a4 a100 a400)
+    (leap_from_divisibility b4 a100 a400)
+    (leap_from_divisibility b4 b100 b400)
+    (cong Bool Bool a4 b4 (λb. leap_from_divisibility b a100 a400) div_four)
+    (trans
+      Bool
+      (leap_from_divisibility b4 a100 a400)
+      (leap_from_divisibility b4 b100 a400)
+      (leap_from_divisibility b4 b100 b400)
+      (cong Bool Bool a100 b100 (λb. leap_from_divisibility b4 b a400) div_century)
+      (cong Bool Bool a400 b400 (leap_from_divisibility b4 b100) div_era))
+
+theorem era_preserves_civil_leap
+      (era : BinNat) (local : BinNat)
+    : Equal Bool (civil_leap (abs_year era local)) (civil_leap local) =
+  let year : BinNat =
+    abs_year era local
+  in
+    leap_transport
+      (divides_year four_years_count year)
+      (divides_year century_year_count year)
+      (divides_year era_year_count year)
+      (divides_year four_years_count local)
+      (divides_year century_year_count local)
+      (divides_year era_year_count local)
+      (divisor_under_era era local four_years_count century_year_count eras_divisible_by_four)
+      (divisor_under_era
+        era
+        local
+        century_year_count
+        four_years_count
+        eras_divisible_by_century)
+      (shift_divisible era_year_count local era)
+
+theorem increment_under_offset
+      (n : BinNat) (offset : BinNat)
+    : Equal BinNat (bin_add offset (bin_next n)) (bin_next (bin_add offset n)) =
+  let
+    k : Nat = nat_of_bin offset;
+    x : Nat = nat_of_bin n;
+    l : BinNat = bin_add offset (bin_next n);
+    r : BinNat = bin_next (bin_add offset n);
+    a : Nat = add k (nat_of_bin (bin_next n));
+    b : Nat = Suc (add k x);
+    c : Nat = Suc (nat_of_bin (bin_add offset n))
+  in
+    bin_from_value
+      l
+      r
+      (trans
+        Nat
+        (nat_of_bin l)
+        a
+        (nat_of_bin r)
+        ((proof value for bin_add) offset (bin_next n))
+        (trans
+          Nat
+          a
+          b
+          (nat_of_bin r)
+          (cong Nat Nat (nat_of_bin (bin_next n)) (Suc x) (add k) (bin_next_value n))
+          (trans
+            Nat
+            b
+            c
+            (nat_of_bin r)
+            (cong
+              Nat
+              Nat
+              (add k x)
+              (nat_of_bin (bin_add offset n))
+              Suc
+              (sym
+                Nat
+                (nat_of_bin (bin_add offset n))
+                (add k x)
+                ((proof value for bin_add) offset n)))
+            (sym Nat (nat_of_bin r) c (bin_next_value (bin_add offset n))))))
+
+theorem year_in_era_step
+      (era : BinNat) (local : BinNat)
+    : Equal BinNat (abs_year era (bin_next local)) (bin_next (abs_year era local)) =
+  increment_under_offset local (bin_mul (BinOf era_year_count) era)
+
+theorem year_era_carry
+      (era : BinNat)
+    : Equal BinNat (abs_year (bin_next era) BinZero) (abs_year era (BinOf era_year_count)) =
+  let
+    cycle : BinNat = BinOf era_year_count;
+    l : BinNat = abs_year (bin_next era) BinZero;
+    r : BinNat = abs_year era cycle;
+    w : Nat = nat_of_bin cycle;
+    e : Nat = nat_of_bin era;
+    start : BinNat = bin_mul cycle era;
+    end : BinNat = bin_mul cycle (bin_next era);
+    point : Nat = add (mul w e) w;
+    val_end : Equal Nat (nat_of_bin end) point =
+      trans
+        Nat
+        (nat_of_bin end)
+        (mul w (nat_of_bin (bin_next era)))
+        point
+        ((proof value for bin_mul) cycle (bin_next era))
+        (mul_same_left w (nat_of_bin (bin_next era)) (Suc e) (bin_next_value era));
+    val_start : Equal Nat (nat_of_bin start) (mul w e) = (proof value for bin_mul) cycle era
+  in
+    bin_from_value
+      l
+      r
+      (trans
+        Nat
+        (nat_of_bin l)
+        (nat_of_bin end)
+        (nat_of_bin r)
+        ((proof value for bin_add) end BinZero)
+        (trans
+          Nat
+          (nat_of_bin end)
+          point
+          (nat_of_bin r)
+          val_end
+          (trans
+            Nat
+            point
+            (add (nat_of_bin start) w)
+            (nat_of_bin r)
+            (add_same_right
+              (mul w e)
+              (nat_of_bin start)
+              w
+              (sym Nat (nat_of_bin start) (mul w e) val_start))
+            (sym
+              Nat
+              (nat_of_bin r)
+              (add (nat_of_bin start) w)
+              ((proof value for bin_add) start cycle)))))
+
+fn first_of_month (year : BinNat) (month : Nat) : CivilFields = CivilYmd year month (Suc Zero)
+
+fn slot_month (p : (q : BinNat) × BinNat) : Nat = Suc (nat_of_bin (rem p))
+
+fn slot_date (era : BinNat) (i : BinNat) (d : Nat) : CivilFields =
+  fields_from_parts era (bin_divmod i months_in_year) d
+
+theorem slot_certifies
+      (i : BinNat)
+      (q : BinNat)
+      (r : BinNat)
+      (d : Nat)
+      (era : BinNat)
+      (correct : division i months_in_year (day_parts q r))
+    : Equal CivilFields (slot_date era i d) (CivilYmd (abs_year era q) (Suc (nat_of_bin r)) d) =
+  let
+    parts : (q : BinNat) × BinNat = bin_divmod i months_in_year;
+    has : (year : Equal BinNat (quo parts) q) × Equal BinNat (rem parts) r =
+      division_certifies i months_in_year q r correct;
+    actual_y : BinNat = quo parts;
+    actual_r : BinNat = rem parts;
+    built : CivilFields = CivilYmd (abs_year era q) (Suc (nat_of_bin actual_r)) d
+  in
+    trans
+      CivilFields
+      (slot_date era i d)
+      built
+      (CivilYmd (abs_year era q) (Suc (nat_of_bin r)) d)
+      (cong
+        BinNat
+        CivilFields
+        actual_y
+        q
+        (λy. CivilYmd (abs_year era y) (Suc (nat_of_bin actual_r)) d)
+        has.1)
+      (cong
+        BinNat
+        CivilFields
+        actual_r
+        r
+        (λm. CivilYmd (abs_year era q) (Suc (nat_of_bin m)) d)
+        has.2)
+
+theorem slot_next_matches
+      (era : BinNat) (i : BinNat)
+    : Equal CivilFields
+        (slot_date era (bin_next i) (Suc Zero))
+        (month_roll
+          (abs_year era (quo (bin_divmod i months_in_year)))
+          (slot_month (bin_divmod i months_in_year))) =
+  let
+    parts : (q : BinNat) × BinNat = bin_divmod i months_in_year;
+    valid : division i months_in_year parts =
+      (proof division_view for bin_divmod) i months_in_year
+  in
+    slot_next_at era i parts (lt_nat (slot_month parts) civil_month_count) valid Refl
+
+theorem slot_next_at
+      (era : BinNat) (i : BinNat) (p : (q : BinNat) × BinNat) (choice : Bool)
+    : division i months_in_year p
+      → Equal Bool (lt_nat (slot_month p) civil_month_count) choice
+      → Equal CivilFields
+        (slot_date era (bin_next i) (Suc Zero))
+        (month_roll (abs_year era (quo p)) (slot_month p)) =
+  match choice {
+    True ↦ λfacts stays. slot_next_inside era i p facts stays;
+    False ↦ λfacts rolls. slot_next_on_year era i p facts rolls
+  }
+
+theorem slot_next_inside
+      (era : BinNat)
+      (i : BinNat)
+      (p : (q : BinNat) × BinNat)
+      (facts : division i months_in_year p)
+      (fits : IsTrue (lt_nat (slot_month p) civil_month_count))
+    : Equal CivilFields
+        (slot_date era (bin_next i) (Suc Zero))
+        (month_roll (abs_year era (quo p)) (slot_month p)) =
+  let
+    year : BinNat = abs_year era (quo p);
+    r : BinNat = rem p;
+    m : Nat = slot_month p;
+    a : CivilFields = CivilYmd year (Suc (nat_of_bin (bin_next r))) (Suc Zero);
+    b : CivilFields = first_of_month year (Suc m);
+    mj : Bool = lt_nat m civil_month_count
+  in
+    trans
+      CivilFields
+      (slot_date era (bin_next i) (Suc Zero))
+      a
+      (month_roll year m)
+      (slot_certifies
+        (bin_next i)
+        (quo p)
+        (bin_next r)
+        (Suc Zero)
+        era
+        (stay_spec i months_in_year p facts fits))
+      (trans
+        CivilFields
+        a
+        b
+        (month_roll year m)
+        (cong
+          Nat
+          CivilFields
+          (nat_of_bin (bin_next r))
+          (Suc (nat_of_bin r))
+          (λv. first_of_month year (Suc v))
+          (bin_next_value r))
+        (cong Bool CivilFields True mj (month_roll_branch year m) (sym Bool mj True fits)))
+
+theorem slot_next_on_year
+      (era : BinNat)
+      (i : BinNat)
+      (p : (q : BinNat) × BinNat)
+      (facts : division i months_in_year p)
+      (rolls : Equal Bool (lt_nat (slot_month p) civil_month_count) False)
+    : Equal CivilFields
+        (slot_date era (bin_next i) (Suc Zero))
+        (month_roll (abs_year era (quo p)) (slot_month p)) =
+  let
+    y : BinNat = quo p;
+    year : BinNat = abs_year era y;
+    m : Nat = slot_month p;
+    a : CivilFields = first_of_month (abs_year era (bin_next y)) (Suc Zero);
+    b : CivilFields = first_of_month (bin_next year) (Suc Zero)
+  in
+    trans
+      CivilFields
+      (slot_date era (bin_next i) (Suc Zero))
+      a
+      (month_roll year m)
+      (slot_certifies
+        (bin_next i)
+        (bin_next y)
+        BinZero
+        (Suc Zero)
+        era
+        (carry_spec i months_in_year p facts rolls Proved))
+      (trans
+        CivilFields
+        a
+        b
+        (month_roll year m)
+        (cong
+          BinNat
+          CivilFields
+          (abs_year era (bin_next y))
+          (bin_next year)
+          (λv. first_of_month v (Suc Zero))
+          (year_in_era_step era y))
+        (cong
+          Bool
+          CivilFields
+          False
+          (lt_nat m civil_month_count)
+          (month_roll_branch year m)
+          (sym Bool (lt_nat m civil_month_count) False rolls)))
+
+theorem before_first_division
+      (d : BinPos) (n : BinNat)
+    : IsTrue (lt_nat (nat_of_bin n) (nat_of_bin (BinOf d)))
+      → division n d (day_parts BinZero n) =
+  λsmall.
+    (sym Nat (add Zero (nat_of_bin n)) (nat_of_bin n) ((proof zero_l for add) (nat_of_bin n)),
+      small)
+
+theorem small_residue
+      (d : BinPos) (n : BinNat) (small : IsTrue (lt_nat (nat_of_bin n) (nat_of_bin (BinOf d))))
+    : Equal BinNat (rem (bin_divmod n d)) n =
+  let both : (q : Equal BinNat (quo (bin_divmod n d)) BinZero)
+    × Equal BinNat (rem (bin_divmod n d)) n =
+    division_certifies n d BinZero n (before_first_division d n small)
+  in
+    both.2
+
+theorem small_nonzero_not_divisible
+      (d : BinPos)
+      (n : BinPos)
+      (small : IsTrue (lt_nat (nat_of_bin (BinOf n)) (nat_of_bin (BinOf d))))
+    : Equal Bool (divides_year d (BinOf n)) False =
+  cong
+    BinNat
+    Bool
+    (rem (bin_divmod (BinOf n) d))
+    (BinOf n)
+    binary_zero
+    (small_residue d (BinOf n) small)
+
+theorem shifted_leap_from_divisibility
+      (n : BinNat)
+      (four : Bool)
+      (century : Bool)
+      (cycle : Bool)
+      (a : Equal Bool (divides_year four_years_count n) four)
+      (b : Equal Bool (divides_year century_year_count n) century)
+      (c : Equal Bool (divides_year era_year_count n) cycle)
+    : Equal Bool (civil_leap n) (leap_from_divisibility four century cycle) =
+  leap_transport
+    (divides_year four_years_count n)
+    (divides_year century_year_count n)
+    (divides_year era_year_count n)
+    four
+    century
+    cycle
+    a
+    b
+    c
+
+theorem from_mod_four_nonzero
+      (n : BinNat) (not_four : Equal Bool (divides_year four_years_count n) False)
+    : Equal Bool (civil_leap n) False =
+  shifted_leap_from_divisibility
+    n
+    False
+    (divides_year century_year_count n)
+    (divides_year era_year_count n)
+    not_four
+    Refl
+    Refl
+
+theorem from_regular_fourth
+      (n : BinNat)
+      (by_four : Equal Bool (divides_year four_years_count n) True)
+      (not_century : Equal Bool (divides_year century_year_count n) False)
+    : Equal Bool (civil_leap n) True =
+  shifted_leap_from_divisibility
+    n
+    True
+    False
+    (divides_year era_year_count n)
+    by_four
+    not_century
+    Refl
+
+theorem within_four_common
+      (q : BinNat)
+      (offset : BinPos)
+      (small : IsTrue
+        (lt_nat (nat_of_bin (BinOf offset)) (nat_of_bin (BinOf four_years_count))))
+    : Equal Bool (civil_leap (shifted (BinOf offset) four_years_count q)) False =
+  let
+    d : BinPos = four_years_count;
+    r : BinNat = BinOf offset;
+    y : BinNat = shifted r d q
+  in
+    from_mod_four_nonzero
+      y
+      (trans
+        Bool
+        (divides_year d y)
+        (divides_year d r)
+        False
+        (shift_divisible d r q)
+        (small_nonzero_not_divisible d offset small))
+
+theorem shifted_multiple_of_four
+      (q : BinNat)
+    : Equal Bool (divides_year four_years_count (shifted BinZero four_years_count q)) True =
+  shift_divisible four_years_count BinZero q
+
+theorem noncentury_in_century
+      (c : BinNat)
+      (r : BinPos)
+      (small : IsTrue (lt_nat (nat_of_bin (BinOf r)) (nat_of_bin (BinOf century_year_count))))
+    : Equal Bool
+        (divides_year century_year_count (shifted (BinOf r) century_year_count c))
+        False =
+  let d : BinPos =
+    century_year_count
+  in
+    trans
+      Bool
+      (divides_year d (shifted (BinOf r) d c))
+      (divides_year d (BinOf r))
+      False
+      (shift_divisible d (BinOf r) c)
+      (small_nonzero_not_divisible d r small)
+
+theorem noncentury_fourth
+      (c : BinNat)
+      (r : BinPos)
+      (small : IsTrue (lt_nat (nat_of_bin (BinOf r)) (nat_of_bin (BinOf century_year_count))))
+      (multiple : Equal
+        Bool
+        (divides_year four_years_count (shifted (BinOf r) century_year_count c))
+        True)
+    : Equal Bool (civil_leap (shifted (BinOf r) century_year_count c)) True =
+  from_regular_fourth
+    (shifted (BinOf r) century_year_count c)
+    multiple
+    (noncentury_in_century c r small)
+
+fn span_count (ws : List Nat) : Nat =
+  match ws {
+    Nil ↦ Zero;
+    Cons w rest ↦ Suc (span_count rest)
+  }
+
+fn all_positive (ws : List Nat) : Omega =
+  match ws {
+    Nil ↦ Equal Nat Zero Zero;
+    Cons w rest ↦ (head : IsTrue (lt_nat Zero w)) × all_positive rest
+  }
+
+theorem first_nonempty
+      (w : Nat) (ws : List Nat)
+    : IsTrue (lt_nat Zero w) → Equal Position (first_span (Cons Nat w ws)) (At Zero Zero) =
+  match w {
+    Zero ↦ λno. absurd no;
+    Suc x ↦ λyes. Refl
+  }
+
+fn exit_month (i : Nat) (has_next : Bool) : Position =
+  match has_next {
+    True ↦ At (Suc i) Zero;
+    False ↦ Past Zero
+  }
+
+fn expected_span_next (i : Nat) (j : Nat) (fits : Bool) (has_next : Bool) : Position =
+  match fits {
+    True ↦ At i (Suc j);
+    False ↦ exit_month i has_next
+  }
+
+theorem span_head_change
+      (ws : List Nat) (j : Nat) (fits : Bool)
+    : all_positive ws
+      → Equal Position
+        (within_successor ws (Suc j) fits)
+        (expected_span_next Zero j fits (lt_nat Zero (span_count ws))) =
+  match fits {
+    True ↦ λpositive. Refl;
+    False ↦ span_head_roll ws
+  }
+
+theorem span_head_roll
+      (ws : List Nat)
+    : all_positive ws
+      → Equal Position
+        (following_span (first_span ws))
+        (exit_month Zero (lt_nat Zero (span_count ws))) =
+  match ws {
+    Nil ↦ empty_span_roll;
+    Cons w rest ↦
+      λpositive.
+        cong
+          Position
+          Position
+          (first_span (Cons Nat w rest))
+          (At Zero Zero)
+          following_span
+          (first_nonempty w rest positive.1)
+  }
+
+theorem empty_span_roll
+      (positive : all_positive (Nil Nat))
+    : Equal Position
+        (following_span (first_span (Nil Nat)))
+        (exit_month Zero (lt_nat Zero (span_count (Nil Nat)))) =
+  Proved
+
+theorem span_next_lift
+      (i : Nat) (j : Nat) (fits : Bool) (has_next : Bool)
+    : Equal Position
+        (following_span (expected_span_next i j fits has_next))
+        (expected_span_next (Suc i) j fits has_next) =
+  match fits {
+    True ↦ Refl;
+    False ↦
+      match has_next {
+        True ↦ Refl;
+        False ↦ Proved
+      }
+  }
+
+theorem span_next_from_width
+      (ws : List Nat) (i : Nat) (j : Nat)
+    : all_positive ws
+      → IsTrue (lt_nat j (width_at ws i))
+      → Equal Position
+        (span_successor ws i j)
+        (expected_span_next
+          i
+          j
+          (lt_nat (Suc j) (width_at ws i))
+          (lt_nat (Suc i) (span_count ws))) =
+  match ws {
+    Nil ↦ λpositive. no_zero_width i j;
+    Cons w rest ↦ span_next_from_head w rest i j
+  }
+
+theorem no_zero_width
+      (i : Nat) (j : Nat)
+    : IsTrue (lt_nat j Zero)
+      → Equal Position
+        (Past (Suc j))
+        (expected_span_next i j (lt_nat (Suc j) Zero) (lt_nat (Suc i) Zero)) =
+  match j {
+    Zero ↦ λno. absurd no;
+    Suc j0 ↦ λno. absurd no
+  }
+
+theorem span_next_from_head
+      (w : Nat) (rest : List Nat) (i : Nat) (j : Nat)
+    : all_positive (Cons Nat w rest)
+      → IsTrue (lt_nat j (width_at (Cons Nat w rest) i))
+      → Equal Position
+        (span_successor (Cons Nat w rest) i j)
+        (expected_span_next
+          i
+          j
+          (lt_nat (Suc j) (width_at (Cons Nat w rest) i))
+          (lt_nat (Suc i) (span_count (Cons Nat w rest)))) =
+  match i {
+    Zero ↦ λpositive was_in. span_head_change rest j (lt_nat (Suc j) w) positive.2;
+    Suc t ↦
+      λpositive was_in.
+        let
+          fits : Bool = lt_nat (Suc j) (width_at rest t);
+          has : Bool = lt_nat (Suc t) (span_count rest);
+          raw : Position = span_successor rest t j;
+          simple : Position = expected_span_next t j fits has
+        in
+          trans
+            Position
+            (following_span raw)
+            (following_span simple)
+            (expected_span_next (Suc t) j fits has)
+            (cong
+              Position
+              Position
+              raw
+              simple
+              following_span
+              (span_next_from_width rest t j positive.2 was_in))
+            (span_next_lift t j fits has)
+  }
+
+theorem span_index_in_bounds
+      (ws : List Nat) (i : Nat) (j : Nat)
+    : IsTrue (lt_nat j (width_at ws i)) → IsTrue (lt_nat i (span_count ws)) =
+  match ws {
+    Nil ↦ λwas_in. absurd (lt_zero_impossible j was_in);
+    Cons w rest ↦
+      match i {
+        Zero ↦ λwas_in. Proved;
+        Suc t ↦ λwas_in. span_index_in_bounds rest t j was_in
+      }
+  }
+
+theorem lt_zero_impossible (n : Nat) : IsTrue (lt_nat n Zero) → Bottom =
+  match n {
+    Zero ↦ λbad. bad;
+    Suc t ↦ λbad. bad
+  }
+
+const january : Nat = Suc Zero
+
+fn field_step_branch (y : BinNat) (m : Nat) (d : Nat) (fits : Bool) : CivilFields =
+  match fits {
+    True ↦ CivilYmd y m (Suc d);
+    False ↦ month_roll y m
+  }
+
+fn rule_width (era : BinNat) (i : Nat) : Nat =
+  let p : (q : BinNat) × BinNat =
+    bin_divmod (bin_of_nat i) months_in_year
+  in
+    month_days (civil_leap (abs_year era (quo p))) (slot_month p)
+
+fn slots_fields (era : BinNat) (i : Nat) (j : Nat) : CivilFields =
+  slot_date era (bin_of_nat i) (Suc j)
+
+theorem nat_bin_increment
+      (i : Nat)
+    : Equal BinNat (bin_of_nat (Suc i)) (bin_next (bin_of_nat i)) =
+  let
+    base : BinNat = bin_of_nat i;
+    l : BinNat = bin_of_nat (Suc i);
+    r : BinNat = bin_next base
+  in
+    bin_from_value
+      l
+      r
+      (trans
+        Nat
+        (nat_of_bin l)
+        (Suc i)
+        (nat_of_bin r)
+        ((proof value for bin_of_nat) (Suc i))
+        (sym
+          Nat
+          (nat_of_bin r)
+          (Suc i)
+          (trans
+            Nat
+            (nat_of_bin r)
+            (Suc (nat_of_bin base))
+            (Suc i)
+            (bin_next_value base)
+            (cong Nat Nat (nat_of_bin base) i Suc ((proof value for bin_of_nat) i)))))
+
+theorem next_slot_roll
+      (era : BinNat) (i : Nat)
+    : Equal CivilFields
+        (slot_date era (bin_of_nat (Suc i)) january)
+        (month_roll
+          (abs_year era (quo (bin_divmod (bin_of_nat i) months_in_year)))
+          (slot_month (bin_divmod (bin_of_nat i) months_in_year))) =
+  let
+    l : BinNat = bin_of_nat (Suc i);
+    base : BinNat = bin_of_nat i;
+    r : BinNat = bin_next base;
+    parts : (q : BinNat) × BinNat = bin_divmod base months_in_year
+  in
+    trans
+      CivilFields
+      (slot_date era l january)
+      (slot_date era r january)
+      (month_roll (abs_year era (quo parts)) (slot_month parts))
+      (cong BinNat CivilFields l r (λn. slot_date era n january) (nat_bin_increment i))
+      (slot_next_matches era base)
+
+theorem slot_january_value
+      (era : BinNat)
+    : Equal CivilFields
+        (slot_date era BinZero january)
+        (first_of_month (abs_year era BinZero) january) =
+  Refl
+
+theorem slot_overflow_value
+      (era : BinNat)
+    : Equal CivilFields
+        (slot_date era (bin_mul (BinOf months_in_year) (BinOf era_year_count)) january)
+        (first_of_month (abs_year era (BinOf era_year_count)) january) =
+  slot_certifies
+    (bin_mul (BinOf months_in_year) (BinOf era_year_count))
+    (BinOf era_year_count)
+    BinZero
+    january
+    era
+    ((proof value for bin_mul) (BinOf months_in_year) (BinOf era_year_count), Proved)
+
+theorem bin_recovers_slot
+      (i : Nat) (boundary : BinNat) (at_end : Equal Nat (Suc i) (nat_of_bin boundary))
+    : Equal BinNat (bin_of_nat (Suc i)) boundary =
+  let
+    x : BinNat = bin_of_nat (Suc i);
+    y : BinNat = bin_of_nat (nat_of_bin boundary)
+  in
+    trans
+      BinNat
+      x
+      y
+      boundary
+      (cong Nat BinNat (Suc i) (nat_of_bin boundary) bin_of_nat at_end)
+      ((proof value for nat_of_bin) boundary)
+
+theorem slot_substitute
+      (era : BinNat)
+      (i : Nat)
+      (boundary : BinNat)
+      (at_end : Equal Nat (Suc i) (nat_of_bin boundary))
+    : Equal CivilFields
+        (slot_date era boundary january)
+        (slot_date era (bin_of_nat (Suc i)) january) =
+  cong
+    BinNat
+    CivilFields
+    boundary
+    (bin_of_nat (Suc i))
+    (λn. slot_date era n january)
+    (sym BinNat (bin_of_nat (Suc i)) boundary (bin_recovers_slot i boundary at_end))
+
+theorem start_of_next_era
+      (era : BinNat)
+      (boundary : BinNat)
+      (projected : Equal
+        CivilFields
+        (slot_date era boundary january)
+        (first_of_month (abs_year era (BinOf era_year_count)) january))
+    : Equal CivilFields
+        (slot_date (bin_next era) BinZero january)
+        (slot_date era boundary january) =
+  let
+    future : BinNat = abs_year (bin_next era) BinZero;
+    juncture : BinNat = abs_year era (BinOf era_year_count);
+    lhs : CivilFields = slot_date (bin_next era) BinZero january;
+    rhs : CivilFields = slot_date era boundary january;
+    a : CivilFields = first_of_month future january;
+    b : CivilFields = first_of_month juncture january
+  in
+    trans
+      CivilFields
+      lhs
+      a
+      rhs
+      (slot_january_value (bin_next era))
+      (trans
+        CivilFields
+        a
+        b
+        rhs
+        (cong
+          BinNat
+          CivilFields
+          future
+          juncture
+          (λy. first_of_month y january)
+          (year_era_carry era))
+        (sym CivilFields rhs b projected))
+
+fn projected_at (era : BinNat) (pos : Position) : CivilFields = civil_fields (EraDay era pos)
+
+theorem rule_fit_agrees
+      (w : Nat) (rule : Nat) (j : Nat) (width : Equal Nat w rule)
+    : Equal Bool (lt_nat (Suc j) w) (leq_nat (Suc (Suc j)) rule) =
+  trans
+    Bool
+    (lt_nat (Suc j) w)
+    (lt_nat (Suc j) rule)
+    (leq_nat (Suc (Suc j)) rule)
+    (cong Nat Bool w rule (lt_nat (Suc j)) width)
+    (lt_as_suc_leq (Suc j) rule)
+
+theorem lt_as_suc_leq (a : Nat) (b : Nat) : Equal Bool (lt_nat a b) (leq_nat (Suc a) b) =
+  match b {
+    Zero ↦ Proved;
+    Suc c ↦ lt_as_suc_leq_right a c
+  }
+
+theorem lt_as_suc_leq_right (a : Nat) (b : Nat) : Equal Bool (lt_nat a (Suc b)) (leq_nat a b) =
+  match a {
+    Zero ↦ Proved;
+    Suc k ↦ lt_as_suc_leq k b
+  }
+
+theorem projection_step_choice
+      (ws : List Nat)
+      (era : BinNat)
+      (i : Nat)
+      (j : Nat)
+      (has_next : Bool)
+      (fits : Bool)
+      (boundary : BinNat)
+      (first : Equal Position (first_span ws) (At Zero Zero))
+      (known_end : Equal Nat (span_count ws) (nat_of_bin boundary))
+      (next_era : Equal
+        CivilFields
+        (slot_date (bin_next era) BinZero january)
+        (slot_date era boundary january))
+    : IsTrue (lt_nat i (span_count ws))
+      → Equal Bool (lt_nat (Suc i) (span_count ws)) has_next
+      → Equal CivilFields
+        (project_carry ws era (expected_span_next i j fits has_next))
+        (field_step_branch
+          (abs_year era (quo (slot_parts i)))
+          (slot_month (slot_parts i))
+          (Suc j)
+          fits) =
+  match fits {
+    True ↦ λvalid same. Refl;
+    False ↦ projection_roll_choice ws era i has_next boundary first known_end next_era
+  }
+
+fn slot_parts (i : Nat) : (q : BinNat) × BinNat = bin_divmod (bin_of_nat i) months_in_year
+
+fn project_carry (ws : List Nat) (era : BinNat) (pos : Position) : CivilFields =
+  civil_fields (carry_date ws era pos)
+
+theorem projection_roll_choice
+      (ws : List Nat)
+      (era : BinNat)
+      (i : Nat)
+      (has_next : Bool)
+      (boundary : BinNat)
+      (first : Equal Position (first_span ws) (At Zero Zero))
+      (known_end : Equal Nat (span_count ws) (nat_of_bin boundary))
+      (next_era : Equal
+        CivilFields
+        (slot_date (bin_next era) BinZero january)
+        (slot_date era boundary january))
+    : IsTrue (lt_nat i (span_count ws))
+      → Equal Bool (lt_nat (Suc i) (span_count ws)) has_next
+      → Equal CivilFields
+        (project_carry ws era (exit_month i has_next))
+        (month_roll (abs_year era (quo (slot_parts i))) (slot_month (slot_parts i))) =
+  match has_next {
+    True ↦ λvalid same. next_slot_roll era i;
+    False ↦
+      λvalid ended. projection_roll_era ws era i boundary first known_end next_era valid ended
+  }
+
+theorem projection_roll_era
+      (ws : List Nat)
+      (era : BinNat)
+      (i : Nat)
+      (boundary : BinNat)
+      (first : Equal Position (first_span ws) (At Zero Zero))
+      (known_end : Equal Nat (span_count ws) (nat_of_bin boundary))
+      (next_era : Equal
+        CivilFields
+        (slot_date (bin_next era) BinZero january)
+        (slot_date era boundary january))
+      (valid : IsTrue (lt_nat i (span_count ws)))
+      (ended : Equal Bool (lt_nat (Suc i) (span_count ws)) False)
+    : Equal CivilFields
+        (project_carry ws era (Past Zero))
+        (month_roll (abs_year era (quo (slot_parts i))) (slot_month (slot_parts i))) =
+  let
+    end_at : Equal Nat (Suc i) (nat_of_bin boundary) =
+      trans
+        Nat
+        (Suc i)
+        (span_count ws)
+        (nat_of_bin boundary)
+        (right_at_width i (span_count ws) valid ended)
+        known_end;
+    begin : CivilFields = slot_date (bin_next era) BinZero january;
+    moved : CivilFields = slot_date era (bin_of_nat (Suc i)) january;
+    expected : CivilFields =
+      month_roll (abs_year era (quo (slot_parts i))) (slot_month (slot_parts i))
+  in
+    trans
+      CivilFields
+      (project_carry ws era (Past Zero))
+      begin
+      expected
+      (cong
+        Position
+        CivilFields
+        (first_span ws)
+        (At Zero Zero)
+        (projected_at (bin_next era))
+        first)
+      (trans
+        CivilFields
+        begin
+        moved
+        expected
+        (trans
+          CivilFields
+          begin
+          (slot_date era boundary january)
+          moved
+          next_era
+          (slot_substitute era i boundary end_at))
+        (next_slot_roll era i))
+
+theorem fields_span_step
+      (ws : List Nat)
+      (era : BinNat)
+      (i : Nat)
+      (j : Nat)
+      (boundary : BinNat)
+      (positive : all_positive ws)
+      (first : Equal Position (first_span ws) (At Zero Zero))
+      (known_end : Equal Nat (span_count ws) (nat_of_bin boundary))
+      (next_era : Equal
+        CivilFields
+        (slot_date (bin_next era) BinZero january)
+        (slot_date era boundary january))
+      (valid : IsTrue (lt_nat j (width_at ws i)))
+      (length : Equal Nat (width_at ws i) (rule_width era i))
+    : Equal CivilFields
+        (civil_fields (successor_date ws (EraDay era (At i j))))
+        (civil_fields_next (slots_fields era i j)) =
+  let
+    raw : Position = span_successor ws i j;
+    fits : Bool = lt_nat (Suc j) (width_at ws i);
+    has : Bool = lt_nat (Suc i) (span_count ws);
+    simple : Position = expected_span_next i j fits has;
+    year : BinNat = abs_year era (quo (slot_parts i));
+    month : Nat = slot_month (slot_parts i);
+    d : Nat = Suc j;
+    mid : CivilFields = field_step_branch year month d fits;
+    good : Bool = leq_nat (Suc d) (rule_width era i)
+  in
+    trans
+      CivilFields
+      (project_carry ws era raw)
+      mid
+      (field_step_branch year month d good)
+      (trans
+        CivilFields
+        (project_carry ws era raw)
+        (project_carry ws era simple)
+        mid
+        (cong
+          Position
+          CivilFields
+          raw
+          simple
+          (project_carry ws era)
+          (span_next_from_width ws i j positive valid))
+        (projection_step_choice
+          ws
+          era
+          i
+          j
+          has
+          fits
+          boundary
+          first
+          known_end
+          next_era
+          (span_index_in_bounds ws i j valid)
+          (same_bool has)))
+      (cong
+        Bool
+        CivilFields
+        fits
+        good
+        (field_step_branch year month d)
+        (rule_fit_agrees (width_at ws i) (rule_width era i) j length))
+
+theorem fields_position_step
+      (ws : List Nat)
+      (era : BinNat)
+      (p : Position)
+      (boundary : BinNat)
+      (positive : all_positive ws)
+      (first : Equal Position (first_span ws) (At Zero Zero))
+      (known_end : Equal Nat (span_count ws) (nat_of_bin boundary))
+      (next_era : Equal
+        CivilFields
+        (slot_date (bin_next era) BinZero january)
+        (slot_date era boundary january))
+      (agree : (i : Nat)
+        → IsTrue
+        (lt_nat i (span_count ws))
+        → Equal
+        Nat
+        (width_at ws i)
+        (rule_width era i))
+    : IsTrue (valid_position ws p)
+      → Equal CivilFields
+        (civil_fields (successor_date ws (EraDay era p)))
+        (civil_fields_next (civil_fields (EraDay era p))) =
+  match p {
+    At i j ↦
+      λvalid.
+        fields_span_step
+          ws
+          era
+          i
+          j
+          boundary
+          positive
+          first
+          known_end
+          next_era
+          valid
+          (agree i (span_index_in_bounds ws i j valid));
+    Past r ↦ λimpossible. absurd impossible
+  }
+
+theorem same_bool (b : Bool) : Equal Bool b b = Refl
+
+theorem every_width_positive (shape : CalendarLayout) : all_positive (list_widths shape) =
+  match shape {
+    MonthDays days ↦ positive_month days;
+    CalendarJoin a b ↦
+      positive_append
+        (list_widths a)
+        (list_widths b)
+        (every_width_positive a)
+        (every_width_positive b);
+    CalendarRepeat n block ↦ positive_repeat n (list_widths block) (every_width_positive block)
+  }
+
+theorem pos_has_value (p : BinPos) : IsTrue (lt_nat Zero (nat_of_bin (BinOf p))) =
+  let zero_div : division BinZero p (bin_divmod BinZero p) =
+    (proof division_view for bin_divmod) BinZero p
+  in
+    zero_div.2
+
+theorem positive_month (p : BinPos) : all_positive (list_widths (MonthDays p)) =
+  (pos_has_value p, Proved)
+
+theorem positive_append
+      (a : List Nat) (b : List Nat)
+    : all_positive a → all_positive b → all_positive (list_append Nat a b) =
+  match a {
+    Nil ↦ λx y. y;
+    Cons w rest ↦ λx y. (x.1, positive_append rest b x.2 y)
+  }
+
+theorem positive_repeat
+      (n : Nat) (ws : List Nat)
+    : all_positive ws → all_positive (repeat_widths n ws) =
+  match n {
+    Zero ↦ λpositive. Proved;
+    Suc k ↦
+      λpositive.
+        positive_append ws (repeat_widths k ws) positive (positive_repeat k ws positive)
+  }
+
+fn layout_slots (shape : CalendarLayout) : BinNat =
+  match shape {
+    MonthDays days ↦ one_bin;
+    CalendarJoin a b ↦ bin_add (layout_slots b) (layout_slots a);
+    CalendarRepeat n block ↦ bin_mul (layout_slots block) (bin_of_nat n)
+  }
+
+theorem length_of_append
+      (a : List Nat) (b : List Nat)
+    : Equal Nat (span_count (list_append Nat a b)) (add (span_count b) (span_count a)) =
+  match a {
+    Nil ↦ Refl;
+    Cons w rest ↦
+      cong
+        Nat
+        Nat
+        (span_count (list_append Nat rest b))
+        (add (span_count b) (span_count rest))
+        Suc
+        (length_of_append rest b)
+  }
+
+theorem length_of_repeat
+      (n : Nat) (ws : List Nat)
+    : Equal Nat (span_count (repeat_widths n ws)) (mul (span_count ws) n) =
+  match n {
+    Zero ↦ Proved;
+    Suc k ↦
+      let
+        rest : List Nat = repeat_widths k ws;
+        a : Nat = span_count rest;
+        b : Nat = span_count ws;
+        prior : Nat = mul b k
+      in
+        trans
+          Nat
+          (span_count (list_append Nat ws rest))
+          (add a b)
+          (add prior b)
+          (length_of_append ws rest)
+          (add_same_right a prior b (length_of_repeat k ws))
+  }
+
+theorem layout_slot_value
+      (shape : CalendarLayout)
+    : Equal Nat (nat_of_bin (layout_slots shape)) (span_count (list_widths shape)) =
+  match shape {
+    MonthDays p ↦ Proved;
+    CalendarJoin a b ↦ count_join a b (layout_slot_value a) (layout_slot_value b);
+    CalendarRepeat n row ↦ count_repeat n row (layout_slot_value row)
+  }
+
+theorem count_join
+      (a : CalendarLayout)
+      (b : CalendarLayout)
+      (ha : Equal Nat (nat_of_bin (layout_slots a)) (span_count (list_widths a)))
+      (hb : Equal Nat (nat_of_bin (layout_slots b)) (span_count (list_widths b)))
+    : Equal Nat
+        (nat_of_bin (bin_add (layout_slots b) (layout_slots a)))
+        (span_count (list_append Nat (list_widths a) (list_widths b))) =
+  let
+    x : BinNat = layout_slots b;
+    y : BinNat = layout_slots a;
+    n : Nat = span_count (list_widths b);
+    m : Nat = span_count (list_widths a);
+    s : Nat = span_count (list_append Nat (list_widths a) (list_widths b));
+    na : Nat = nat_of_bin x;
+    nb : Nat = nat_of_bin y
+  in
+    trans
+      Nat
+      (nat_of_bin (bin_add x y))
+      (add na nb)
+      s
+      ((proof value for bin_add) x y)
+      (trans
+        Nat
+        (add na nb)
+        (add n nb)
+        s
+        (add_same_right na n nb hb)
+        (trans
+          Nat
+          (add n nb)
+          (add n m)
+          s
+          (cong Nat Nat nb m (add n) ha)
+          (sym Nat s (add n m) (length_of_append (list_widths a) (list_widths b)))))
+
+theorem count_repeat
+      (n : Nat)
+      (row : CalendarLayout)
+      (h : Equal Nat (nat_of_bin (layout_slots row)) (span_count (list_widths row)))
+    : Equal Nat
+        (nat_of_bin (bin_mul (layout_slots row) (bin_of_nat n)))
+        (span_count (repeat_widths n (list_widths row))) =
+  let
+    r : BinNat = layout_slots row;
+    k : BinNat = bin_of_nat n;
+    a : Nat = nat_of_bin r;
+    b : Nat = nat_of_bin k;
+    ws : List Nat = list_widths row;
+    w : Nat = span_count ws;
+    s : Nat = span_count (repeat_widths n ws)
+  in
+    trans
+      Nat
+      (nat_of_bin (bin_mul r k))
+      (mul a b)
+      s
+      ((proof value for bin_mul) r k)
+      (trans
+        Nat
+        (mul a b)
+        (mul a n)
+        s
+        (mul_same_left a b n ((proof value for bin_of_nat) n))
+        (trans
+          Nat
+          (mul a n)
+          (mul w n)
+          s
+          (cong Nat Nat a w (λv. mul v n) h)
+          (sym Nat s (mul w n) (length_of_repeat n ws))))
+
+theorem width_in_left
+      (ws : List Nat) (rest : List Nat) (i : Nat)
+    : IsTrue (lt_nat i (span_count ws))
+      → Equal Nat (width_at (list_append Nat ws rest) i) (width_at ws i) =
+  match ws {
+    Nil ↦ λbad. absurd (lt_zero_impossible i bad);
+    Cons w more ↦ width_in_left_head w more rest i
+  }
+
+theorem width_in_left_head
+      (w : Nat) (ws : List Nat) (rest : List Nat) (i : Nat)
+    : IsTrue (lt_nat i (span_count (Cons Nat w ws)))
+      → Equal Nat
+        (width_at (list_append Nat (Cons Nat w ws) rest) i)
+        (width_at (Cons Nat w ws) i) =
+  match i {
+    Zero ↦ λinside. Refl;
+    Suc j ↦ width_in_left ws rest j
+  }
+
+theorem width_after_left
+      (ws : List Nat) (rest : List Nat) (i : Nat)
+    : Equal Nat (width_at (list_append Nat ws rest) (add i (span_count ws))) (width_at rest i) =
+  match ws {
+    Nil ↦ Refl;
+    Cons w more ↦ width_after_left more rest i
+  }
+
+fn slots (shape : CalendarLayout) : Nat = span_count (list_widths shape)
+
+fn follows (f : Nat → Nat) (start : Nat) (shape : CalendarLayout) : Omega =
+  match shape {
+    MonthDays d ↦ Equal Nat (nat_of_bin (BinOf d)) (f start);
+    CalendarJoin a b ↦ (left : follows f start a) × follows f (add start (slots a)) b;
+    CalendarRepeat n block ↦
+      (k : Nat) → IsTrue (lt_nat k n) → follows f (add start (mul (slots block) k)) block
+  }
+
+theorem follow_rebase
+      (f : Nat → Nat)
+      (shape : CalendarLayout)
+      (x : Nat)
+      (y : Nat)
+      (same : Equal Nat x y)
+      (before : follows f x shape)
+    : follows f y shape =
+  J (λs _. follows f s shape) before same
+
+theorem width_rule_sound
+      (f : Nat → Nat) (shape : CalendarLayout) (start : Nat) (i : Nat)
+    : follows f start shape
+      → IsTrue (lt_nat i (slots shape))
+      → Equal Nat (width_at (list_widths shape) i) (f (add start i)) =
+  match shape {
+    MonthDays d ↦ single_width_sound f d start i;
+    CalendarJoin a b ↦
+      λknown small.
+        sound_append
+          f
+          (list_widths a)
+          (list_widths b)
+          start
+          i
+          (cut (slots a) i)
+          (cut_value (slots a) i)
+          small
+          (λk. width_rule_sound f a start k known.1)
+          (λk. width_rule_sound f b (add start (slots a)) k known.2);
+    CalendarRepeat n block ↦
+      λknown small.
+        sound_repeat
+          f
+          (list_widths block)
+          n
+          start
+          i
+          small
+          (λk at. λj. width_rule_sound f block (add start (mul (slots block) k)) j (known k at))
+  }
+
+theorem single_width_sound
+      (f : Nat → Nat) (d : BinPos) (start : Nat) (i : Nat)
+    : follows f start (MonthDays d)
+      → IsTrue (lt_nat i (Suc Zero))
+      → Equal Nat (width_at (list_widths (MonthDays d)) i) (f (add start i)) =
+  match i {
+    Zero ↦ λknown small. known;
+    Suc k ↦ λknown bad. absurd (lt_zero_impossible k bad)
+  }
+
+theorem right_offset
+      (start : Nat) (r : Nat) (left : Nat)
+    : Equal Nat (add (add start left) r) (add start (add r left)) =
+  trans
+    Nat
+    (add (add start left) r)
+    (add start (add left r))
+    (add start (add r left))
+    (sym
+      Nat
+      (add start (add left r))
+      (add (add start left) r)
+      ((proof assoc for add) start left r))
+    (cong Nat Nat (add left r) (add r left) (add start) ((proof comm for add) left r))
+
+theorem less_in_right
+      (r : Nat) (l : Nat) (t : Nat) (small : IsTrue (lt_nat (add r l) (add t l)))
+    : IsTrue (lt_nat r t) =
+  trans
+    Bool
+    (lt_nat r t)
+    (lt_nat (add r l) (add t l))
+    True
+    (sym Bool (lt_nat (add r l) (add t l)) (lt_nat r t) ((proof add_cancel_r for lt_nat) r t l))
+    small
+
+theorem sound_append
+      (f : Nat → Nat) (ws : List Nat) (rest : List Nat) (start : Nat) (i : Nat) (where_at : Cut)
+    : cut_meaning (span_count ws) i where_at
+      → IsTrue (lt_nat i (span_count (list_append Nat ws rest)))
+      → ((x : Nat)
+          → IsTrue
+          (lt_nat x (span_count ws))
+          → Equal
+          Nat
+          (width_at ws x)
+          (f (add start x)))
+      → ((x : Nat)
+          → IsTrue
+          (lt_nat x (span_count rest))
+          → Equal
+          Nat
+          (width_at rest x)
+          (f (add (add start (span_count ws)) x)))
+      → Equal Nat (width_at (list_append Nat ws rest) i) (f (add start i)) =
+  match where_at {
+    Here j ↦
+      λinfo small left right.
+        lookup_transports
+          f
+          (list_append Nat ws rest)
+          start
+          i
+          j
+          info.2
+          (trans
+            Nat
+            (width_at (list_append Nat ws rest) j)
+            (width_at ws j)
+            (f (add start j))
+            (width_in_left ws rest j info.1)
+            (left j info.1));
+    After j ↦
+      λoffset small left right. sound_appended_right f ws rest start i j offset small right
+  }
+
+theorem lookup_transports
+      (f : Nat → Nat)
+      (ws : List Nat)
+      (start : Nat)
+      (i : Nat)
+      (j : Nat)
+      (index : Equal Nat i j)
+      (proved : Equal Nat (width_at ws j) (f (add start j)))
+    : Equal Nat (width_at ws i) (f (add start i)) =
+  trans
+    Nat
+    (width_at ws i)
+    (width_at ws j)
+    (f (add start i))
+    (cong Nat Nat i j (width_at ws) index)
+    (trans
+      Nat
+      (width_at ws j)
+      (f (add start j))
+      (f (add start i))
+      proved
+      (cong Nat Nat j i (λk. f (add start k)) (sym Nat i j index)))
+
+theorem sound_appended_right
+      (f : Nat → Nat)
+      (ws : List Nat)
+      (rest : List Nat)
+      (start : Nat)
+      (i : Nat)
+      (r : Nat)
+      (offset : Equal Nat i (add r (span_count ws)))
+      (small : IsTrue (lt_nat i (span_count (list_append Nat ws rest))))
+      (right : (x : Nat)
+        → IsTrue
+        (lt_nat x (span_count rest))
+        → Equal
+        Nat
+        (width_at rest x)
+        (f (add (add start (span_count ws)) x)))
+    : Equal Nat (width_at (list_append Nat ws rest) i) (f (add start i)) =
+  let
+    left : Nat = span_count ws;
+    t : Nat = span_count rest;
+    whole : List Nat = list_append Nat ws rest;
+    k : Nat = add r left;
+    size : Nat = span_count whole;
+    actual : IsTrue (lt_nat k (add t left)) =
+      trans
+        Bool
+        (lt_nat k (add t left))
+        (lt_nat k size)
+        True
+        (cong
+          Nat
+          Bool
+          (add t left)
+          size
+          (lt_nat k)
+          (sym Nat size (add t left) (length_of_append ws rest)))
+        (trans
+          Bool
+          (lt_nat k size)
+          (lt_nat i size)
+          True
+          (cong Nat Bool k i (λn. lt_nat n size) (sym Nat i k offset))
+          small);
+    at_right : Equal Nat (width_at rest r) (f (add (add start left) r)) =
+      right r (less_in_right r left t actual)
+  in
+    lookup_transports
+      f
+      whole
+      start
+      i
+      k
+      offset
+      (trans
+        Nat
+        (width_at whole k)
+        (width_at rest r)
+        (f (add start k))
+        (width_after_left ws rest r)
+        (trans
+          Nat
+          (width_at rest r)
+          (f (add (add start left) r))
+          (f (add start k))
+          at_right
+          (cong Nat Nat (add (add start left) r) (add start k) f (right_offset start r left))))
+
+theorem sound_repeat
+      (f : Nat → Nat) (ws : List Nat) (n : Nat) (start : Nat) (i : Nat)
+    : IsTrue (lt_nat i (span_count (repeat_widths n ws)))
+      → ((k : Nat)
+          → IsTrue
+          (lt_nat k n)
+          → (j : Nat)
+          → IsTrue
+          (lt_nat j (span_count ws))
+          → Equal
+          Nat
+          (width_at ws j)
+          (f (add (add start (mul (span_count ws) k)) j)))
+      → Equal Nat (width_at (repeat_widths n ws) i) (f (add start i)) =
+  match n {
+    Zero ↦ λbad known. absurd (lt_zero_impossible i bad);
+    Suc m ↦ repeat_append_sound f ws m start i
+  }
+
+theorem repeat_append_sound
+      (f : Nat → Nat)
+      (ws : List Nat)
+      (m : Nat)
+      (start : Nat)
+      (i : Nat)
+      (small : IsTrue (lt_nat i (span_count (repeat_widths (Suc m) ws))))
+      (known : (k : Nat)
+        → IsTrue
+        (lt_nat k (Suc m))
+        → (j : Nat)
+        → IsTrue
+        (lt_nat j (span_count ws))
+        → Equal
+        Nat
+        (width_at ws j)
+        (f (add (add start (mul (span_count ws) k)) j)))
+    : Equal Nat (width_at (repeat_widths (Suc m) ws) i) (f (add start i)) =
+  let w : Nat =
+    span_count ws
+  in
+    sound_append
+      f
+      ws
+      (repeat_widths m ws)
+      start
+      i
+      (cut w i)
+      (cut_value w i)
+      small
+      (known Zero Proved)
+      (λk small_k.
+        sound_repeat
+          f
+          ws
+          m
+          (add start w)
+          k
+          small_k
+          (λb good j width.
+            trans
+              Nat
+              (width_at ws j)
+              (f (add (add start (mul w (Suc b))) j))
+              (f (add (add (add start w) (mul w b)) j))
+              (known (Suc b) good j width)
+              (cong
+                Nat
+                Nat
+                (add (add start (mul w (Suc b))) j)
+                (add (add (add start w) (mul w b)) j)
+                f
+                (sym
+                  Nat
+                  (add (add (add start w) (mul w b)) j)
+                  (add (add start (mul w (Suc b))) j)
+                  (add_same_right
+                    (add (add start w) (mul w b))
+                    (add start (mul w (Suc b)))
+                    j
+                    (right_offset start (mul w b) w))))))
+
+const twelve : Nat = nat_of_bin (BinOf months_in_year)
+
+fn month_index (year : BinNat) (month : BinNat) : Nat =
+  add (mul twelve (nat_of_bin year)) (nat_of_bin month)
+
+theorem month_index_decodes
+      (era : BinNat)
+      (year : BinNat)
+      (month : BinNat)
+      (small : IsTrue (lt_nat (nat_of_bin month) twelve))
+    : Equal Nat
+        (rule_width era (month_index year month))
+        (month_days (civil_leap (abs_year era year)) (Suc (nat_of_bin month))) =
+  let
+    i : Nat = month_index year month;
+    j : BinNat = bin_of_nat i;
+    p : (q : BinNat) × BinNat = bin_divmod j months_in_year;
+    facts : division j months_in_year (day_parts year month) =
+      (((proof value for bin_of_nat) i), small);
+    cert : (q : Equal BinNat (quo p) year) × Equal BinNat (rem p) month =
+      division_certifies j months_in_year year month facts;
+    y : BinNat = quo p;
+    r : BinNat = rem p;
+    w : Nat = Suc (nat_of_bin r);
+    m : Nat = Suc (nat_of_bin month);
+    a : Bool = civil_leap (abs_year era y);
+    b : Bool = civil_leap (abs_year era year)
+  in
+    trans
+      Nat
+      (month_days a w)
+      (month_days b w)
+      (month_days b m)
+      (cong BinNat Nat y year (λx. month_days (civil_leap (abs_year era x)) w) cert.1)
+      (cong BinNat Nat r month (λx. month_days b (Suc (nat_of_bin x))) cert.2)
+
+theorem month_matches
+      (era : BinNat)
+      (year : BinNat)
+      (month : BinNat)
+      (leap : Bool)
+      (d : BinPos)
+      (small : IsTrue (lt_nat (nat_of_bin month) twelve))
+      (leaps : Equal Bool (civil_leap year) leap)
+      (width : Equal Nat (nat_of_bin (BinOf d)) (month_days leap (Suc (nat_of_bin month))))
+    : follows (rule_width era) (month_index year month) (MonthDays d) =
+  let
+    w : Nat = nat_of_bin (BinOf d);
+    m : Nat = Suc (nat_of_bin month);
+    a : Bool = civil_leap (abs_year era year);
+    b : Bool = civil_leap year;
+    x : Nat = rule_width era (month_index year month)
+  in
+    trans
+      Nat
+      w
+      (month_days leap m)
+      x
+      width
+      (trans
+        Nat
+        (month_days leap m)
+        (month_days a m)
+        x
+        (cong
+          Bool
+          Nat
+          leap
+          a
+          (λc. month_days c m)
+          (sym Bool a leap (trans Bool a b leap (era_preserves_civil_leap era year) leaps)))
+        (sym Nat x (month_days a m) (month_index_decodes era year month small)))
+
+theorem jan_tail_true
+      (era : BinNat) (year : BinNat) (flag : Equal Bool (civil_leap year) True)
+    : follows (rule_width era) (month_index year one_bin) (after_january True) =
+  ((month_matches era year (BinOf PosOne) True m29 Proved flag Proved),
+    ((month_matches era year (BinOf (PosBit False PosOne)) True m31 Proved flag Proved),
+      ((month_matches era year (BinOf (PosBit True PosOne)) True m30 Proved flag Proved),
+        ((month_matches
+          era
+          year
+          (BinOf (PosBit False (PosBit False PosOne)))
+          True
+          m31
+          Proved
+          flag
+          Proved),
+          ((month_matches
+            era
+            year
+            (BinOf (PosBit True (PosBit False PosOne)))
+            True
+            m30
+            Proved
+            flag
+            Proved),
+            ((month_matches
+              era
+              year
+              (BinOf (PosBit False (PosBit True PosOne)))
+              True
+              m31
+              Proved
+              flag
+              Proved),
+              ((month_matches
+                era
+                year
+                (BinOf (PosBit True (PosBit True PosOne)))
+                True
+                m31
+                Proved
+                flag
+                Proved),
+                ((month_matches
+                  era
+                  year
+                  (BinOf (PosBit False (PosBit False (PosBit False PosOne))))
+                  True
+                  m30
+                  Proved
+                  flag
+                  Proved),
+                  ((month_matches
+                    era
+                    year
+                    (BinOf (PosBit True (PosBit False (PosBit False PosOne))))
+                    True
+                    m31
+                    Proved
+                    flag
+                    Proved),
+                    ((month_matches
+                      era
+                      year
+                      (BinOf (PosBit False (PosBit True (PosBit False PosOne))))
+                      True
+                      m30
+                      Proved
+                      flag
+                      Proved),
+                      (month_matches
+                        era
+                        year
+                        (BinOf (PosBit True (PosBit True (PosBit False PosOne))))
+                        True
+                        m31
+                        Proved
+                        flag
+                        Proved)))))))))))
+
+theorem jan_tail_false
+      (era : BinNat) (year : BinNat) (flag : Equal Bool (civil_leap year) False)
+    : follows (rule_width era) (month_index year one_bin) (after_january False) =
+  ((month_matches era year (BinOf PosOne) False m28 Proved flag Proved),
+    ((month_matches era year (BinOf (PosBit False PosOne)) False m31 Proved flag Proved),
+      ((month_matches era year (BinOf (PosBit True PosOne)) False m30 Proved flag Proved),
+        ((month_matches
+          era
+          year
+          (BinOf (PosBit False (PosBit False PosOne)))
+          False
+          m31
+          Proved
+          flag
+          Proved),
+          ((month_matches
+            era
+            year
+            (BinOf (PosBit True (PosBit False PosOne)))
+            False
+            m30
+            Proved
+            flag
+            Proved),
+            ((month_matches
+              era
+              year
+              (BinOf (PosBit False (PosBit True PosOne)))
+              False
+              m31
+              Proved
+              flag
+              Proved),
+              ((month_matches
+                era
+                year
+                (BinOf (PosBit True (PosBit True PosOne)))
+                False
+                m31
+                Proved
+                flag
+                Proved),
+                ((month_matches
+                  era
+                  year
+                  (BinOf (PosBit False (PosBit False (PosBit False PosOne))))
+                  False
+                  m30
+                  Proved
+                  flag
+                  Proved),
+                  ((month_matches
+                    era
+                    year
+                    (BinOf (PosBit True (PosBit False (PosBit False PosOne))))
+                    False
+                    m31
+                    Proved
+                    flag
+                    Proved),
+                    ((month_matches
+                      era
+                      year
+                      (BinOf (PosBit False (PosBit True (PosBit False PosOne))))
+                      False
+                      m30
+                      Proved
+                      flag
+                      Proved),
+                      (month_matches
+                        era
+                        year
+                        (BinOf (PosBit True (PosBit True (PosBit False PosOne))))
+                        False
+                        m31
+                        Proved
+                        flag
+                        Proved)))))))))))
+
+theorem jan_tail_rule
+      (era : BinNat) (year : BinNat) (leap : Bool)
+    : Equal Bool (civil_leap year) leap
+      → follows (rule_width era) (month_index year one_bin) (after_january leap) =
+  match leap {
+    True ↦ jan_tail_true era year;
+    False ↦ jan_tail_false era year
+  }
+
+theorem full_year_rule
+      (era : BinNat) (year : BinNat) (leap : Bool) (flag : Equal Bool (civil_leap year) leap)
+    : follows (rule_width era) (month_index year BinZero) (year_layout leap) =
+  (january_rule era year leap flag, jan_tail_rule era year leap flag)
+
+theorem january_rule
+      (era : BinNat) (year : BinNat) (leap : Bool)
+    : Equal Bool (civil_leap year) leap
+      → follows (rule_width era) (month_index year BinZero) (MonthDays m31) =
+  match leap {
+    True ↦ λflag. month_matches era year BinZero True m31 Proved flag Proved;
+    False ↦ λflag. month_matches era year BinZero False m31 Proved flag Proved
+  }
+
+theorem span_of
+      (shape : CalendarLayout)
+      (boundary : BinNat)
+      (known : Equal BinNat (layout_slots shape) boundary)
+    : Equal Nat (span_count (list_widths shape)) (nat_of_bin boundary) =
+  let
+    n : BinNat = layout_slots shape;
+    k : Nat = span_count (list_widths shape)
+  in
+    trans
+      Nat
+      k
+      (nat_of_bin n)
+      (nat_of_bin boundary)
+      (sym Nat (nat_of_bin n) k (layout_slot_value shape))
+      (cong BinNat Nat n boundary nat_of_bin known)
+
+fn year_index (year : Nat) : Nat = mul twelve year
+
+fn follows_yearwise (era : BinNat) (year : Nat) (shape : CalendarLayout) : Omega =
+  follows (rule_width era) (year_index year) shape
+
+theorem month_index_of_year
+      (n : Nat)
+    : Equal Nat (month_index (bin_of_nat n) BinZero) (year_index n) =
+  cong Nat Nat (nat_of_bin (bin_of_nat n)) n year_index ((proof value for bin_of_nat) n)
+
+theorem one_year_at
+      (era : BinNat)
+      (year : Nat)
+      (leap : Bool)
+      (flag : Equal Bool (civil_leap (bin_of_nat year)) leap)
+    : follows_yearwise era year (year_layout leap) =
+  follow_rebase
+    (rule_width era)
+    (year_layout leap)
+    (month_index (bin_of_nat year) BinZero)
+    (year_index year)
+    (month_index_of_year year)
+    (full_year_rule era (bin_of_nat year) leap flag)
+
+theorem slots_to_years
+      (shape : CalendarLayout)
+      (years : Nat)
+      (known : Equal
+        BinNat
+        (layout_slots shape)
+        (bin_mul (BinOf months_in_year) (bin_of_nat years)))
+    : Equal Nat (slots shape) (year_index years) =
+  let
+    q : BinNat = bin_mul (BinOf months_in_year) (bin_of_nat years);
+    n : Nat = nat_of_bin (bin_of_nat years)
+  in
+    trans
+      Nat
+      (slots shape)
+      (nat_of_bin q)
+      (year_index years)
+      (span_of shape q known)
+      (trans
+        Nat
+        (nat_of_bin q)
+        (mul twelve n)
+        (year_index years)
+        ((proof value for bin_mul) (BinOf months_in_year) (bin_of_nat years))
+        (cong Nat Nat n years year_index ((proof value for bin_of_nat) years)))
+
+theorem append_at_year
+      (era : BinNat)
+      (year : Nat)
+      (n : Nat)
+      (a : CalendarLayout)
+      (b : CalendarLayout)
+      (size : Equal Nat (slots a) (year_index n))
+      (left : follows_yearwise era year a)
+      (right : follows_yearwise era (add year n) b)
+    : follows_yearwise era year (CalendarJoin a b) =
+  let
+    start : Nat = year_index year;
+    w : Nat = slots a;
+    end : Nat = add start w
+  in
+    (left,
+      follow_rebase
+        (rule_width era)
+        b
+        (year_index (add year n))
+        end
+        (trans
+          Nat
+          (year_index (add year n))
+          (add start (year_index n))
+          end
+          (mul_add_distrib_r twelve year n)
+          (cong Nat Nat (year_index n) w (add start) (sym Nat w (year_index n) size)))
+        right)
+
+theorem repeat_at_year
+      (era : BinNat)
+      (year : Nat)
+      (years : Nat)
+      (n : Nat)
+      (shape : CalendarLayout)
+      (size : Equal Nat (slots shape) (year_index years))
+      (each : (k : Nat)
+        → IsTrue
+        (lt_nat k n)
+        → follows_yearwise
+        era
+        (add year (mul years k))
+        shape)
+    : follows_yearwise era year (CalendarRepeat n shape) =
+  λk in_range. repeat_year_at_k era year years shape size k (each k in_range)
+
+theorem repeat_year_at_k
+      (era : BinNat)
+      (year : Nat)
+      (years : Nat)
+      (shape : CalendarLayout)
+      (size : Equal Nat (slots shape) (year_index years))
+      (k : Nat)
+      (known : follows_yearwise era (add year (mul years k)) shape)
+    : follows (rule_width era) (add (year_index year) (mul (slots shape) k)) shape =
+  let
+    start : Nat = year_index year;
+    d : Nat = mul years k;
+    u : Nat = year_index (add year d);
+    v : Nat = year_index d;
+    w : Nat = mul (year_index years) k;
+    x : Nat = mul (slots shape) k;
+    aligned : Equal Nat u (add start x) =
+      trans
+        Nat
+        u
+        (add start v)
+        (add start x)
+        (mul_add_distrib_r twelve year d)
+        (cong
+          Nat
+          Nat
+          v
+          x
+          (add start)
+          (trans
+            Nat
+            v
+            w
+            x
+            ((proof assoc for mul) twelve years k)
+            (cong
+              Nat
+              Nat
+              (year_index years)
+              (slots shape)
+              (λz. mul z k)
+              (sym Nat (slots shape) (year_index years) size))))
+  in
+    follow_rebase (rule_width era) shape u (add start x) aligned known
+
+theorem year_rebase
+      (era : BinNat)
+      (x : Nat)
+      (y : Nat)
+      (shape : CalendarLayout)
+      (aligned : Equal Nat x y)
+      (known : follows_yearwise era x shape)
+    : follows_yearwise era y shape =
+  follow_rebase
+    (rule_width era)
+    shape
+    (year_index x)
+    (year_index y)
+    (cong Nat Nat x y year_index aligned)
+    known
+
+const four : Nat = nat_of_bin (BinOf four_years_count)
+
+const hundred : Nat = nat_of_bin (BinOf century_year_count)
+
+const four_hundred : Nat = nat_of_bin (BinOf era_year_count)
+
+const twenty_five : Nat = Suc twenty_four
+
+fn leap_at (year : Nat) : Bool = civil_leap (bin_of_nat year)
+
+fn nat_divides (d : BinPos) (year : Nat) : Bool = divides_year d (bin_of_nat year)
+
+theorem nat_shift_value
+      (d : BinPos) (r : Nat) (k : Nat)
+    : Equal BinNat
+        (bin_of_nat (add (mul (nat_of_bin (BinOf d)) k) r))
+        (shifted (bin_of_nat r) d (bin_of_nat k)) =
+  let
+    u : BinNat = BinOf d;
+    b : BinNat = bin_of_nat k;
+    c : BinNat = bin_of_nat r;
+    a : BinNat = bin_mul u b;
+    lhs : BinNat = bin_of_nat (add (mul (nat_of_bin u) k) r);
+    rhs : BinNat = shifted c d b;
+    w : Nat = nat_of_bin u;
+    x : Nat = nat_of_bin a;
+    y : Nat = nat_of_bin b;
+    z : Nat = nat_of_bin c;
+    want : Nat = add (mul w k) r;
+    moved : Equal Nat (nat_of_bin rhs) want =
+      trans
+        Nat
+        (nat_of_bin rhs)
+        (add x z)
+        want
+        ((proof value for bin_add) a c)
+        (trans
+          Nat
+          (add x z)
+          (add (mul w y) z)
+          want
+          (add_same_right x (mul w y) z ((proof value for bin_mul) u b))
+          (trans
+            Nat
+            (add (mul w y) z)
+            (add (mul w k) z)
+            want
+            (add_same_right
+              (mul w y)
+              (mul w k)
+              z
+              (mul_same_left w y k ((proof value for bin_of_nat) k)))
+            (cong Nat Nat z r (add (mul w k)) ((proof value for bin_of_nat) r))))
+  in
+    bin_from_value
+      lhs
+      rhs
+      (trans
+        Nat
+        (nat_of_bin lhs)
+        want
+        (nat_of_bin rhs)
+        ((proof value for bin_of_nat) want)
+        (sym Nat (nat_of_bin rhs) want moved))
+
+theorem nat_shift_preserves_division
+      (d : BinPos) (r : Nat) (k : Nat)
+    : Equal Bool (nat_divides d (add (mul (nat_of_bin (BinOf d)) k) r)) (nat_divides d r) =
+  let
+    n : Nat = add (mul (nat_of_bin (BinOf d)) k) r;
+    moved : BinNat = shifted (bin_of_nat r) d (bin_of_nat k)
+  in
+    trans
+      Bool
+      (nat_divides d n)
+      (divides_year d moved)
+      (nat_divides d r)
+      (cong BinNat Bool (bin_of_nat n) moved (divides_year d) (nat_shift_value d r k))
+      (shift_divisible d (bin_of_nat r) (bin_of_nat k))
+
+theorem nat_small_nonmultiple
+      (d : BinPos) (r : Nat) (small : IsTrue (lt_nat (Suc r) (nat_of_bin (BinOf d))))
+    : Equal Bool (nat_divides d (Suc r)) False =
+  nonmultiple_positive_residue
+    d
+    (bin_of_nat (Suc r))
+    r
+    ((proof value for bin_of_nat) (Suc r))
+    small
+
+theorem nonmultiple_positive_residue
+      (d : BinPos) (n : BinNat) (r : Nat)
+    : Equal Nat (nat_of_bin n) (Suc r)
+      → IsTrue (lt_nat (Suc r) (nat_of_bin (BinOf d)))
+      → Equal Bool (divides_year d n) False =
+  match n {
+    BinZero ↦ λabsent small. absurd (lt_has_no_successor_zero r absent);
+    BinOf p ↦
+      λeq small.
+        small_nonzero_not_divisible
+          d
+          p
+          (trans
+            Bool
+            (lt_nat (nat_of_bin (BinOf p)) (nat_of_bin (BinOf d)))
+            (lt_nat (Suc r) (nat_of_bin (BinOf d)))
+            True
+            (cong
+              Nat
+              Bool
+              (nat_of_bin (BinOf p))
+              (Suc r)
+              (λm. lt_nat m (nat_of_bin (BinOf d)))
+              eq)
+            small)
+  }
+
+theorem lt_has_no_successor_zero (r : Nat) (eq : Equal Nat Zero (Suc r)) : Bottom = eq
+
+theorem common_in_four
+      (q : Nat) (k : Nat) (small : IsTrue (lt_nat (Suc k) four))
+    : Equal Bool (leap_at (add (mul four q) (Suc k))) False =
+  let n : Nat =
+    add (mul four q) (Suc k)
+  in
+    from_mod_four_nonzero
+      (bin_of_nat n)
+      (trans
+        Bool
+        (nat_divides four_years_count n)
+        (nat_divides four_years_count (Suc k))
+        False
+        (nat_shift_preserves_division four_years_count (Suc k) q)
+        (nat_small_nonmultiple four_years_count k small))
+
+theorem divisible_by_four_at
+      (q : Nat)
+    : Equal Bool (nat_divides four_years_count (mul four q)) True =
+  nat_shift_preserves_division four_years_count Zero q
+
+theorem mul_preserves_lt_from_right
+      (a : Nat) (b : Nat) (k : Nat) (strict : IsTrue (lt_nat a b))
+    : IsTrue (lt_nat (mul (Suc k) a) (mul (Suc k) b)) =
+  let
+    d : Nat = Suc k;
+    l : Nat = mul d a;
+    r : Nat = mul d b;
+    c : Nat = mul a d;
+    t : Nat = mul b d;
+    after : Nat = mul (Suc a) d;
+    sum : Nat = add c d;
+    eq : Equal Nat after sum = mul_succ_left_on_right a k;
+    le1 : IsTrue (leq_nat (Suc c) sum) = leq_nat_add_left_bound c k;
+    le2 : IsTrue (leq_nat sum t) =
+      trans
+        Bool
+        (leq_nat sum t)
+        (leq_nat after t)
+        True
+        (cong Nat Bool sum after (λx. leq_nat x t) (sym Nat after sum eq))
+        (leq_nat_mul_right_mono (Suc a) b k ((proof to_leq_suc for lt_nat) a b strict));
+    st : IsTrue (lt_nat c t) =
+      (proof from_leq_suc for lt_nat) c t ((proof trans for leq_nat) (Suc c) sum t le1 le2)
+  in
+    trans
+      Bool
+      (lt_nat l r)
+      (lt_nat c r)
+      True
+      (cong Nat Bool l c (λx. lt_nat x r) ((proof comm for mul) d a))
+      (trans
+        Bool
+        (lt_nat c r)
+        (lt_nat c t)
+        True
+        (cong Nat Bool r t (lt_nat c) ((proof comm for mul) d b))
+        st)
+
+theorem mul_succ_left_on_right
+      (a : Nat) (k : Nat)
+    : Equal Nat (mul (Suc a) (Suc k)) (add (mul a (Suc k)) (Suc k)) =
+  let d : Nat =
+    Suc k
+  in
+    trans
+      Nat
+      (mul (Suc a) d)
+      (mul d (Suc a))
+      (add (mul a d) d)
+      ((proof comm for mul) (Suc a) d)
+      (add_same_right (mul d a) (mul a d) d ((proof comm for mul) d a))
+
+theorem not_divisible_for_positive
+      (d : BinPos)
+      (r : Nat)
+      (positive : IsTrue (lt_nat Zero r))
+      (small : IsTrue (lt_nat r (nat_of_bin (BinOf d))))
+    : Equal Bool (nat_divides d r) False =
+  nat_nonmultiple_at d r positive small
+
+theorem nat_nonmultiple_at
+      (d : BinPos) (r : Nat)
+    : IsTrue (lt_nat Zero r)
+      → IsTrue (lt_nat r (nat_of_bin (BinOf d)))
+      → Equal Bool (nat_divides d r) False =
+  match r {
+    Zero ↦ λbad small. absurd bad;
+    Suc k ↦ λyes small. nat_small_nonmultiple d k small
+  }
+
+theorem noncentury_in_four
+      (c : Nat) (k : Nat) (small : IsTrue (lt_nat k twenty_four))
+    : Equal Bool (leap_at (add (mul hundred c) (mul four (Suc k)))) True =
+  let
+    rem_year : Nat = mul four (Suc k);
+    n : Nat = add (mul hundred c) rem_year;
+    q : Nat = add (mul twenty_five c) (Suc k);
+    decomposed : Equal Nat n (mul four q) = century_plus_quarter c (Suc k);
+    by4 : IsTrue (nat_divides four_years_count n) =
+      trans
+        Bool
+        (nat_divides four_years_count n)
+        (nat_divides four_years_count (mul four q))
+        True
+        (cong Nat Bool n (mul four q) (nat_divides four_years_count) decomposed)
+        (divisible_by_four_at q);
+    by100 : Equal Bool (nat_divides century_year_count n) False =
+      trans
+        Bool
+        (nat_divides century_year_count n)
+        (nat_divides century_year_count rem_year)
+        False
+        (nat_shift_preserves_division century_year_count rem_year c)
+        (not_divisible_for_positive
+          century_year_count
+          rem_year
+          Proved
+          (mul_preserves_lt_from_right (Suc k) twenty_five three small))
+  in
+    from_regular_fourth (bin_of_nat n) by4 by100
+
+theorem century_plus_quarter
+      (c : Nat) (q : Nat)
+    : Equal Nat (add (mul hundred c) (mul four q)) (mul four (add (mul twenty_five c) q)) =
+  let
+    g : Nat = mul twenty_five c;
+    h : Nat = mul four q
+  in
+    trans
+      Nat
+      (add (mul hundred c) h)
+      (add (mul four g) h)
+      (mul four (add g q))
+      (add_same_right
+        (mul hundred c)
+        (mul four g)
+        h
+        (sym Nat (mul four g) (mul hundred c) ((proof assoc for mul) four twenty_five c)))
+      (sym Nat (mul four (add g q)) (add (mul four g) h) (mul_add_distrib_r four g q))
+
+const n11 : BinNat = BinOf (PosBit True (PosBit True (PosBit False PosOne)))
+
+const n48 : BinNat =
+  BinOf (PosBit False (PosBit False (PosBit False (PosBit False (PosBit True PosOne)))))
+
+const n1200 : BinNat = bin_mul (BinOf months_in_year) (BinOf century_year_count)
+
+theorem january_rest_slots
+      (leap : Bool)
+    : Equal BinNat (layout_slots (after_january leap)) n11 =
+  match leap {
+    True ↦ Refl;
+    False ↦ Refl
+  }
+
+theorem join_slot_counts
+      (a : CalendarLayout)
+      (b : CalendarLayout)
+      (x : BinNat)
+      (y : BinNat)
+      (ha : Equal BinNat (layout_slots a) x)
+      (hb : Equal BinNat (layout_slots b) y)
+    : Equal BinNat (layout_slots (CalendarJoin a b)) (bin_add y x) =
+  let
+    u : BinNat = layout_slots a;
+    v : BinNat = layout_slots b
+  in
+    trans
+      BinNat
+      (bin_add v u)
+      (bin_add y u)
+      (bin_add y x)
+      (cong BinNat BinNat v y (λn. bin_add n u) hb)
+      (cong BinNat BinNat u x (bin_add y) ha)
+
+theorem repeat_slot_counts
+      (n : Nat)
+      (shape : CalendarLayout)
+      (count : BinNat)
+      (agree : Equal BinNat (layout_slots shape) count)
+    : Equal BinNat (layout_slots (CalendarRepeat n shape)) (bin_mul count (bin_of_nat n)) =
+  cong BinNat BinNat (layout_slots shape) count (λv. bin_mul v (bin_of_nat n)) agree
+
+theorem year_slots
+      (leap : Bool)
+    : Equal BinNat (layout_slots (year_layout leap)) (BinOf months_in_year) =
+  join_slot_counts
+    (MonthDays m31)
+    (after_january leap)
+    one_bin
+    n11
+    Proved
+    (january_rest_slots leap)
+
+theorem quarter_slots (leap : Bool) : Equal BinNat (layout_slots (four_year_layout leap)) n48 =
+  let
+    n12 : BinNat = BinOf months_in_year;
+    y : CalendarLayout = year_layout False;
+    more : CalendarLayout = CalendarRepeat three y;
+    size : BinNat = bin_mul n12 (bin_of_nat three)
+  in
+    join_slot_counts
+      (year_layout leap)
+      more
+      n12
+      size
+      (year_slots leap)
+      (repeat_slot_counts three y n12 (year_slots False))
+
+theorem century_slots (leap : Bool) : Equal BinNat (layout_slots (century_layout leap)) n1200 =
+  let
+    block : CalendarLayout = four_year_layout True;
+    more : CalendarLayout = CalendarRepeat twenty_four block;
+    size : BinNat = bin_mul n48 (bin_of_nat twenty_four)
+  in
+    join_slot_counts
+      (four_year_layout leap)
+      more
+      n48
+      size
+      (quarter_slots leap)
+      (repeat_slot_counts twenty_four block n48 (quarter_slots True))
+
+theorem one_year_size
+      (leap : Bool)
+    : Equal Nat (slots (year_layout leap)) (year_index (Suc Zero)) =
+  slots_to_years (year_layout leap) (Suc Zero) (year_slots leap)
+
+theorem one_quarter_size
+      (leap : Bool)
+    : Equal Nat (slots (four_year_layout leap)) (year_index four) =
+  slots_to_years (four_year_layout leap) four (quarter_slots leap)
+
+theorem one_century_size
+      (leap : Bool)
+    : Equal Nat (slots (century_layout leap)) (year_index hundred) =
+  span_of (century_layout leap) n1200 (century_slots leap)
+
+theorem common_three
+      (era : BinNat) (q : Nat)
+    : follows_yearwise era (Suc (mul four q)) (CalendarRepeat three (year_layout False)) =
+  repeat_at_year
+    era
+    (Suc (mul four q))
+    (Suc Zero)
+    three
+    (year_layout False)
+    (one_year_size False)
+    (λk fits. common_quarter_tail era q k fits)
+
+theorem common_quarter_tail
+      (era : BinNat) (q : Nat) (k : Nat) (fits : IsTrue (lt_nat k three))
+    : follows_yearwise era (add (Suc (mul four q)) (mul (Suc Zero) k)) (year_layout False) =
+  let
+    t : Nat = mul four q;
+    real : Nat = add t (Suc k);
+    slot : Nat = add (Suc t) (mul (Suc Zero) k);
+    aligned : Equal Nat real slot =
+      trans
+        Nat
+        real
+        (add (Suc t) k)
+        slot
+        (sym Nat (add (Suc t) k) real (add_shift_successor t k))
+        (cong
+          Nat
+          Nat
+          k
+          (mul (Suc Zero) k)
+          (add (Suc t))
+          (sym Nat (mul (Suc Zero) k) k (one_mul_nat k)))
+  in
+    year_rebase
+      era
+      real
+      slot
+      (year_layout False)
+      aligned
+      (one_year_at era real False (common_in_four q k fits))
+
+theorem one_mul_nat (x : Nat) : Equal Nat (mul (Suc Zero) x) x =
+  trans
+    Nat
+    (mul (Suc Zero) x)
+    (mul x (Suc Zero))
+    x
+    ((proof comm for mul) (Suc Zero) x)
+    ((proof one_r for mul) x)
+
+theorem add_shift_successor (x : Nat) (k : Nat) : Equal Nat (add (Suc x) k) (add x (Suc k)) =
+  (proof suc_l for add) x k
+
+theorem four_at
+      (era : BinNat) (q : Nat) (leap : Bool) (flag : Equal Bool (leap_at (mul four q)) leap)
+    : follows_yearwise era (mul four q) (four_year_layout leap) =
+  append_at_year
+    era
+    (mul four q)
+    (Suc Zero)
+    (year_layout leap)
+    (CalendarRepeat three (year_layout False))
+    (one_year_size leap)
+    (one_year_at era (mul four q) leap flag)
+    (common_three era q)
+
+theorem four_at_offset
+      (era : BinNat) (c : Nat) (k : Nat) (small : IsTrue (lt_nat k twenty_four))
+    : follows_yearwise era
+        (add (add (mul hundred c) four) (mul four k))
+        (four_year_layout True) =
+  let
+    q : Nat = add (mul twenty_five c) (Suc k);
+    location : Nat = add (mul hundred c) (mul four (Suc k));
+    eq : Equal Nat location (mul four q) = century_plus_quarter c (Suc k);
+    proof_at_q : IsTrue (leap_at (mul four q)) =
+      trans
+        Bool
+        (leap_at (mul four q))
+        (leap_at location)
+        True
+        (cong Nat Bool (mul four q) location leap_at (sym Nat location (mul four q) eq))
+        (noncentury_in_four c k small);
+    requested : Nat = add (add (mul hundred c) four) (mul four k)
+  in
+    year_rebase
+      era
+      (mul four q)
+      requested
+      (four_year_layout True)
+      (trans
+        Nat
+        (mul four q)
+        location
+        requested
+        (sym Nat location (mul four q) eq)
+        (sym Nat requested location (right_offset (mul hundred c) (mul four k) four)))
+      (four_at era q True proof_at_q)
+
+theorem century_quarters
+      (era : BinNat) (c : Nat)
+    : follows_yearwise era
+        (add (mul hundred c) four)
+        (CalendarRepeat twenty_four (four_year_layout True)) =
+  repeat_at_year
+    era
+    (add (mul hundred c) four)
+    four
+    twenty_four
+    (four_year_layout True)
+    (one_quarter_size True)
+    (four_at_offset era c)
+
+theorem century_head
+      (era : BinNat) (c : Nat) (leap : Bool) (flag : Equal Bool (leap_at (mul hundred c)) leap)
+    : follows_yearwise era (mul hundred c) (four_year_layout leap) =
+  let
+    q : Nat = mul twenty_five c;
+    start : Nat = mul hundred c;
+    as_four : Nat = mul four q;
+    same : Equal Nat start as_four = century_plus_quarter c Zero
+  in
+    year_rebase
+      era
+      as_four
+      start
+      (four_year_layout leap)
+      (sym Nat start as_four same)
+      (four_at
+        era
+        q
+        leap
+        (trans
+          Bool
+          (leap_at as_four)
+          (leap_at start)
+          leap
+          (cong Nat Bool as_four start leap_at (sym Nat start as_four same))
+          flag))
+
+theorem century_at
+      (era : BinNat) (c : Nat) (leap : Bool) (flag : Equal Bool (leap_at (mul hundred c)) leap)
+    : follows_yearwise era (mul hundred c) (century_layout leap) =
+  append_at_year
+    era
+    (mul hundred c)
+    four
+    (four_year_layout leap)
+    (CalendarRepeat twenty_four (four_year_layout True))
+    (one_quarter_size leap)
+    (century_head era c leap flag)
+    (century_quarters era c)
+
+theorem common_century_when_after_first
+      (k : Nat) (small : IsTrue (lt_nat k three))
+    : Equal Bool (leap_at (mul hundred (Suc k))) False =
+  let
+    c : Nat = Suc k;
+    y : Nat = mul hundred c;
+    groups4 : Nat = mul twenty_five c;
+    as4 : Nat = mul four groups4;
+    by4 : IsTrue (nat_divides four_years_count y) =
+      trans
+        Bool
+        (nat_divides four_years_count y)
+        (nat_divides four_years_count as4)
+        True
+        (cong Nat Bool y as4 (nat_divides four_years_count) (century_plus_quarter c Zero))
+        (divisible_by_four_at groups4);
+    by100 : IsTrue (nat_divides century_year_count y) =
+      nat_shift_preserves_division century_year_count Zero c;
+    not400 : Equal Bool (nat_divides era_year_count y) False =
+      not_divisible_for_positive
+        era_year_count
+        y
+        Proved
+        (mul_preserves_lt_from_right c four (pred_small hundred) small)
+  in
+    shifted_leap_from_divisibility (bin_of_nat y) True True False by4 by100 not400
+
+theorem later_century_at
+      (era : BinNat) (k : Nat) (small : IsTrue (lt_nat k three))
+    : follows_yearwise era (add hundred (mul hundred k)) (century_layout False) =
+  let
+    actual : Nat = mul hundred (Suc k);
+    start : Nat = add hundred (mul hundred k)
+  in
+    year_rebase
+      era
+      actual
+      start
+      (century_layout False)
+      ((proof comm for add) (mul hundred k) hundred)
+      (century_at era (Suc k) False (common_century_when_after_first k small))
+
+theorem rest_centuries_rule
+      (era : BinNat)
+    : follows_yearwise era hundred (CalendarRepeat three (century_layout False)) =
+  repeat_at_year
+    era
+    hundred
+    hundred
+    three
+    (century_layout False)
+    (one_century_size False)
+    (later_century_at era)
+
+theorem tail_after_first_four
+      (era : BinNat)
+      (next_centuries : CalendarLayout)
+      (known : follows_yearwise era hundred next_centuries)
+    : follows_yearwise era four
+        (CalendarJoin (CalendarRepeat twenty_four (four_year_layout True)) next_centuries) =
+  append_at_year
+    era
+    four
+    (mul four twenty_four)
+    (CalendarRepeat twenty_four (four_year_layout True))
+    next_centuries
+    (repeat_span_years True twenty_four)
+    (century_quarters era Zero)
+    known
+
+theorem repeat_span_years
+      (leap : Bool) (n : Nat)
+    : Equal Nat (slots (CalendarRepeat n (four_year_layout leap))) (year_index (mul four n)) =
+  let
+    s : CalendarLayout = four_year_layout leap;
+    ws : List Nat = list_widths s;
+    w : Nat = slots s;
+    y : Nat = year_index four
+  in
+    trans
+      Nat
+      (slots (CalendarRepeat n s))
+      (mul w n)
+      (year_index (mul four n))
+      (length_of_repeat n ws)
+      (trans
+        Nat
+        (mul w n)
+        (mul y n)
+        (year_index (mul four n))
+        (cong Nat Nat w y (λv. mul v n) (one_quarter_size leap))
+        (sym Nat (year_index (mul four n)) (mul y n) ((proof assoc for mul) twelve four n)))
+
+theorem three_year_span
+      (leap : Bool) (n : Nat)
+    : Equal Nat (slots (CalendarRepeat n (year_layout leap))) (year_index n) =
+  let
+    s : CalendarLayout = year_layout leap;
+    ws : List Nat = list_widths s;
+    w : Nat = slots s
+  in
+    trans
+      Nat
+      (slots (CalendarRepeat n s))
+      (mul w n)
+      (year_index n)
+      (length_of_repeat n ws)
+      (cong Nat Nat w twelve (λv. mul v n) (year_slots_value leap))
+
+theorem year_slots_value (leap : Bool) : Equal Nat (slots (year_layout leap)) twelve =
+  span_of (year_layout leap) (BinOf months_in_year) (year_slots leap)
+
+theorem after_year_zero
+      (era : BinNat)
+      (remaining : CalendarLayout)
+      (tail_rule : follows_yearwise era four remaining)
+    : follows_yearwise era
+        (Suc Zero)
+        (CalendarJoin (CalendarRepeat three (year_layout False)) remaining) =
+  append_at_year
+    era
+    (Suc Zero)
+    three
+    (CalendarRepeat three (year_layout False))
+    remaining
+    (three_year_span False three)
+    (common_three era Zero)
+    tail_rule
+
+theorem after_first_month_rule
+      (era : BinNat)
+      (remaining : CalendarLayout)
+      (tail_rule : follows_yearwise era (Suc Zero) remaining)
+    : follows (rule_width era) (Suc Zero) (CalendarJoin (after_january True) remaining) =
+  (jan_tail_true era BinZero Proved, tail_rule)
+
+theorem initial_month_rule
+      (era : BinNat)
+      (remaining : CalendarLayout)
+      (rule : follows (rule_width era) (Suc Zero) remaining)
+    : follows (rule_width era) Zero (CalendarJoin (MonthDays m31) remaining) =
+  (january_rule era BinZero True Proved, rule)
+
+theorem bin_add_assoc
+      (a : BinNat) (b : BinNat) (c : BinNat)
+    : Equal BinNat (bin_add (bin_add a b) c) (bin_add a (bin_add b c)) =
+  let
+    x : Nat = nat_of_bin a;
+    y : Nat = nat_of_bin b;
+    z : Nat = nat_of_bin c;
+    ab : BinNat = bin_add a b;
+    bc : BinNat = bin_add b c;
+    l : BinNat = bin_add ab c;
+    r : BinNat = bin_add a bc;
+    u : Nat = add (add x y) z;
+    v : Nat = add x (add y z);
+    left : Equal Nat (nat_of_bin l) u =
+      trans
+        Nat
+        (nat_of_bin l)
+        (add (nat_of_bin ab) z)
+        u
+        ((proof value for bin_add) ab c)
+        (add_same_right (nat_of_bin ab) (add x y) z ((proof value for bin_add) a b));
+    right : Equal Nat (nat_of_bin r) v =
+      trans
+        Nat
+        (nat_of_bin r)
+        (add x (nat_of_bin bc))
+        v
+        ((proof value for bin_add) a bc)
+        (cong Nat Nat (nat_of_bin bc) (add y z) (add x) ((proof value for bin_add) b c))
+  in
+    bin_from_value
+      l
+      r
+      (trans
+        Nat
+        (nat_of_bin l)
+        u
+        (nat_of_bin r)
+        left
+        (trans
+          Nat
+          u
+          v
+          (nat_of_bin r)
+          (sym Nat v u ((proof assoc for add) x y z))
+          (sym Nat (nat_of_bin r) v right)))
+
+theorem bin_factor_add
+      (m : BinNat) (a : BinNat) (b : BinNat)
+    : Equal BinNat (bin_add (bin_mul m a) (bin_mul m b)) (bin_mul m (bin_add a b)) =
+  let
+    x : Nat = nat_of_bin m;
+    y : Nat = nat_of_bin a;
+    z : Nat = nat_of_bin b;
+    ma : BinNat = bin_mul m a;
+    mb : BinNat = bin_mul m b;
+    ab : BinNat = bin_add a b;
+    l : BinNat = bin_add ma mb;
+    r : BinNat = bin_mul m ab;
+    u : Nat = add (mul x y) (mul x z);
+    v : Nat = mul x (add y z);
+    left : Equal Nat (nat_of_bin l) u =
+      trans
+        Nat
+        (nat_of_bin l)
+        (add (nat_of_bin ma) (nat_of_bin mb))
+        u
+        ((proof value for bin_add) ma mb)
+        (trans
+          Nat
+          (add (nat_of_bin ma) (nat_of_bin mb))
+          (add (mul x y) (nat_of_bin mb))
+          u
+          (add_same_right
+            (nat_of_bin ma)
+            (mul x y)
+            (nat_of_bin mb)
+            ((proof value for bin_mul) m a))
+          (cong
+            Nat
+            Nat
+            (nat_of_bin mb)
+            (mul x z)
+            (add (mul x y))
+            ((proof value for bin_mul) m b)));
+    right : Equal Nat (nat_of_bin r) v =
+      trans
+        Nat
+        (nat_of_bin r)
+        (mul x (nat_of_bin ab))
+        v
+        ((proof value for bin_mul) m ab)
+        (mul_same_left x (nat_of_bin ab) (add y z) ((proof value for bin_add) a b))
+  in
+    bin_from_value
+      l
+      r
+      (trans
+        Nat
+        (nat_of_bin l)
+        u
+        (nat_of_bin r)
+        left
+        (trans
+          Nat
+          u
+          v
+          (nat_of_bin r)
+          (sym Nat v u (mul_add_distrib_r x y z))
+          (sym Nat (nat_of_bin r) v right)))
+
+theorem year_times_one (m : BinNat) : Equal BinNat (bin_mul m one_bin) m =
+  let
+    v : Nat = nat_of_bin m;
+    p : BinNat = bin_mul m one_bin
+  in
+    bin_from_value
+      p
+      m
+      (trans
+        Nat
+        (nat_of_bin p)
+        (mul v (Suc Zero))
+        v
+        ((proof value for bin_mul) m one_bin)
+        ((proof one_r for mul) v))
+
+theorem block_sum_then_year
+      (m : BinNat)
+      (a : BinNat)
+      (b : BinNat)
+      (c : BinNat)
+      (pre : BinNat)
+      (head : BinNat)
+      (first_year : Equal BinNat (bin_add pre head) m)
+    : Equal BinNat
+        (bin_add
+          (bin_add (bin_add (bin_add (bin_mul m a) (bin_mul m b)) (bin_mul m c)) pre)
+          head)
+        (bin_mul m (bin_add (bin_add (bin_add a b) c) one_bin)) =
+  let
+    q : BinNat = bin_add a b;
+    p : BinNat = bin_add q c;
+    ma : BinNat = bin_mul m a;
+    mb : BinNat = bin_mul m b;
+    mc : BinNat = bin_mul m c;
+    mp : BinNat = bin_mul m p;
+    mq : BinNat = bin_mul m q;
+    tail : BinNat = bin_add (bin_add ma mb) mc;
+    exact : BinNat = bin_mul m (bin_add p one_bin);
+    same_tail : Equal BinNat tail mp =
+      trans
+        BinNat
+        tail
+        (bin_add mq mc)
+        mp
+        (cong BinNat BinNat (bin_add ma mb) mq (λu. bin_add u mc) (bin_factor_add m a b))
+        (bin_factor_add m q c);
+    before : BinNat = bin_add (bin_add tail pre) head;
+    grouped : BinNat = bin_add tail (bin_add pre head);
+    joined : BinNat = bin_add tail m
+  in
+    trans
+      BinNat
+      before
+      grouped
+      exact
+      (bin_add_assoc tail pre head)
+      (trans
+        BinNat
+        grouped
+        joined
+        exact
+        (cong BinNat BinNat (bin_add pre head) m (bin_add tail) first_year)
+        (trans
+          BinNat
+          joined
+          (bin_add mp m)
+          exact
+          (cong BinNat BinNat tail mp (λu. bin_add u m) same_tail)
+          (trans
+            BinNat
+            (bin_add mp m)
+            (bin_add mp (bin_mul m one_bin))
+            exact
+            (cong
+              BinNat
+              BinNat
+              m
+              (bin_mul m one_bin)
+              (bin_add mp)
+              (sym BinNat (bin_mul m one_bin) m (year_times_one m)))
+            (bin_factor_add m p one_bin))))
+
+theorem project_by_boundary
+      (era : BinNat)
+      (boundary : BinNat)
+      (same : Equal BinNat boundary (bin_mul (BinOf months_in_year) (BinOf era_year_count)))
+    : Equal CivilFields
+        (slot_date era boundary january)
+        (first_of_month (abs_year era (BinOf era_year_count)) january) =
+  let edge : BinNat =
+    bin_mul (BinOf months_in_year) (BinOf era_year_count)
+  in
+    trans
+      CivilFields
+      (slot_date era boundary january)
+      (slot_date era edge january)
+      (first_of_month (abs_year era (BinOf era_year_count)) january)
+      (cong BinNat CivilFields boundary edge (λs. slot_date era s january) same)
+      (slot_overflow_value era)
+
+theorem boundary_combine
+      (m : BinNat)
+      (u : BinNat)
+      (v : BinNat)
+      (c : BinNat)
+      (k : BinNat)
+      (j : BinNat)
+      (p : BinNat)
+      (head : BinNat)
+      (n : BinNat)
+      (first_year : Equal BinNat (bin_add p head) m)
+      (years : Equal
+        BinNat
+        (bin_add (bin_add (bin_add (bin_mul u k) (bin_mul v j)) c) one_bin)
+        n)
+    : Equal BinNat
+        (bin_add
+          (bin_add
+            (bin_add
+              (bin_add (bin_mul (bin_mul m u) k) (bin_mul (bin_mul m v) j))
+              (bin_mul m c))
+            p)
+          head)
+        (bin_mul m n) =
+  let
+    a : BinNat = bin_mul u k;
+    b : BinNat = bin_mul v j;
+    l : BinNat = bin_mul (bin_mul m u) k;
+    r : BinNat = bin_mul (bin_mul m v) j;
+    f : BinNat → BinNat → BinNat =
+      λx y. bin_add (bin_add (bin_add (bin_add x y) (bin_mul m c)) p) head;
+    tally : BinNat = bin_add (bin_add (bin_add a b) c) one_bin
+  in
+    trans
+      BinNat
+      (f l r)
+      (f (bin_mul m a) r)
+      (bin_mul m n)
+      (cong BinNat BinNat l (bin_mul m a) (λx. f x r) (bin_mul_assoc_right m u k))
+      (trans
+        BinNat
+        (f (bin_mul m a) r)
+        (f (bin_mul m a) (bin_mul m b))
+        (bin_mul m n)
+        (cong BinNat BinNat r (bin_mul m b) (f (bin_mul m a)) (bin_mul_assoc_right m v j))
+        (trans
+          BinNat
+          (f (bin_mul m a) (bin_mul m b))
+          (bin_mul m tally)
+          (bin_mul m n)
+          (block_sum_then_year m a b c p head first_year)
+          (cong BinNat BinNat tally n (bin_mul m) years)))
+
+theorem step_for
+      (shape : CalendarLayout)
+      (era : BinNat)
+      (p : Position)
+      (boundary : BinNat)
+      (known : Equal BinNat (layout_slots shape) boundary)
+      (first : Equal Position (first_span (list_widths shape)) (At Zero Zero))
+      (projected : Equal
+        CivilFields
+        (slot_date era boundary january)
+        (first_of_month (abs_year era (BinOf era_year_count)) january))
+      (agree : (i : Nat)
+        → IsTrue
+        (lt_nat i (span_count (list_widths shape)))
+        → Equal
+        Nat
+        (width_at (list_widths shape) i)
+        (rule_width era i))
+    : IsTrue (valid_position (list_widths shape) p)
+      → Equal CivilFields
+        (civil_fields (successor_date (list_widths shape) (EraDay era p)))
+        (civil_fields_next (civil_fields (EraDay era p))) =
+  fields_position_step
+    (list_widths shape)
+    era
+    p
+    boundary
+    (every_width_positive shape)
+    first
+    (span_of shape boundary known)
+    (start_of_next_era era boundary projected)
+    agree
+
+theorem era_width_from_sound
+      (f : Nat → Nat)
+      (shape : CalendarLayout)
+      (i : Nat)
+      (small : IsTrue (lt_nat i (slots shape)))
+      (known : follows f Zero shape)
+    : Equal Nat (width_at (list_widths shape) i) (f i) =
+  trans
+    Nat
+    (width_at (list_widths shape) i)
+    (f (add Zero i))
+    (f i)
+    (width_rule_sound f shape Zero i known small)
+    (cong Nat Nat (add Zero i) i f ((proof zero_l for add) i))
+
+theorem fields_rule_step_here
+      (era : BinNat) (p : Position)
+    : IsTrue (valid_position era_widths p)
+      → Equal CivilFields
+        (civil_fields (civil_day_next (EraDay era p)))
+        (civil_fields_next (civil_fields (EraDay era p))) =
+  step_for
+    era_layout
+    era
+    p
+    (bin_add
+      (bin_add
+        (bin_add
+          (bin_add (bin_mul n1200 (bin_of_nat three)) (bin_mul n48 (bin_of_nat twenty_four)))
+          (bin_mul (BinOf months_in_year) (bin_of_nat three)))
+        n11)
+      one_bin)
+    (join_slot_counts
+      (MonthDays m31)
+      after_first_january
+      one_bin
+      (bin_add
+        (bin_add
+          (bin_add (bin_mul n1200 (bin_of_nat three)) (bin_mul n48 (bin_of_nat twenty_four)))
+          (bin_mul (BinOf months_in_year) (bin_of_nat three)))
+        n11)
+      Proved
+      (join_slot_counts
+        (after_january True)
+        (CalendarJoin (CalendarRepeat three (year_layout False))
+        (CalendarJoin (CalendarRepeat twenty_four (four_year_layout True))
+        (CalendarRepeat three (century_layout False))))
+        n11
+        (bin_add
+          (bin_add (bin_mul n1200 (bin_of_nat three)) (bin_mul n48 (bin_of_nat twenty_four)))
+          (bin_mul (BinOf months_in_year) (bin_of_nat three)))
+        (january_rest_slots True)
+        (join_slot_counts
+          (CalendarRepeat three (year_layout False))
+          (CalendarJoin
+            (CalendarRepeat twenty_four (four_year_layout True))
+            (CalendarRepeat three (century_layout False)))
+          (bin_mul (BinOf months_in_year) (bin_of_nat three))
+          (bin_add (bin_mul n1200 (bin_of_nat three)) (bin_mul n48 (bin_of_nat twenty_four)))
+          (repeat_slot_counts
+            three
+            (year_layout False)
+            (BinOf months_in_year)
+            (year_slots False))
+          (join_slot_counts
+            (CalendarRepeat twenty_four (four_year_layout True))
+            (CalendarRepeat three (century_layout False))
+            (bin_mul n48 (bin_of_nat twenty_four))
+            (bin_mul n1200 (bin_of_nat three))
+            (repeat_slot_counts twenty_four (four_year_layout True) n48 (quarter_slots True))
+            (repeat_slot_counts three (century_layout False) n1200 (century_slots False))))))
+    Refl
+    (project_by_boundary
+      era
+      (bin_add
+        (bin_add
+          (bin_add
+            (bin_add (bin_mul n1200 (bin_of_nat three)) (bin_mul n48 (bin_of_nat twenty_four)))
+            (bin_mul (BinOf months_in_year) (bin_of_nat three)))
+          n11)
+        one_bin)
+      (boundary_combine
+        (BinOf months_in_year)
+        (BinOf century_year_count)
+        (BinOf four_years_count)
+        (bin_of_nat three)
+        (bin_of_nat three)
+        (bin_of_nat twenty_four)
+        n11
+        one_bin
+        (BinOf era_year_count)
+        Refl
+        Refl))
+    (λi small.
+      era_width_from_sound
+        (rule_width era)
+        era_layout
+        i
+        small
+        (initial_month_rule
+          era
+          after_first_january
+          (after_first_month_rule
+            era
+            (CalendarJoin (CalendarRepeat three (year_layout False))
+            (CalendarJoin (CalendarRepeat twenty_four (four_year_layout True))
+            (CalendarRepeat three (century_layout False))))
+            (after_year_zero
+              era
+              (CalendarJoin
+                (CalendarRepeat twenty_four (four_year_layout True))
+                (CalendarRepeat three (century_layout False)))
+              (tail_after_first_four
+                era
+                (CalendarRepeat three (century_layout False))
+                (rest_centuries_rule era))))))
+
+theorem fields_rule_step
+      (date : CivilDay)
+    : IsTrue (civil_day_valid date)
+      → Equal CivilFields
+        (civil_fields (civil_day_next date))
+        (civil_fields_next (civil_fields date)) =
+  match date {
+    EraDay era p ↦ fields_rule_step_here era p
+  }
+```
+
 ## Using it
 
 A tool with a whole signed Unix second calls `utc_from_unix`. On `Ok`, it can
@@ -2434,17 +5768,6 @@ one of the three byte renderings. On `Err`, it can report which end of the
 admitted range was crossed. The package emits no line ending. After obtaining
 a validated UTC value from `utc_from_fields` or `utc_from_unix`, call
 `utc_to_unix` to recover the second.
-
-## Laws & proofs
-
-The [completion laws][spec] cover full day-rank inversion, the independent
-calendar step, month and day validity, clock bounds and recomposition, and
-weekday step. Each has a checked body in the definition. The day laws hold for
-every binary day ordinal; the Unix entry points impose the four-digit year
-range. The clock bounds assume a second offset below 86400; recomposition does
-not need that assumption. The laws concern the structural arithmetic, not an
-abstract signed-`Int` conversion theorem. The [seed] exercises the signed
-boundary and rendering byte for byte.
 
 ## Design notes
 
