@@ -904,7 +904,41 @@ fn define_binop<M: Module>(
         let fast_eligible = b.ins().band(both_small, op_valid);
         let small_fast = b.create_block();
         let general = b.create_block();
-        b.ins().brif(fast_eligible, small_fast, &[], general, &[]);
+        let not_small_fast = b.create_block();
+        b.ins()
+            .brif(fast_eligible, small_fast, &[], not_small_fast, &[]);
+
+        // Division of two Small operands. Divisors 0 and -1 are left to the
+        // general path: the machine divide faults on 0 and on i64::MIN / -1,
+        // and the general path refuses the first and promotes the second.
+        b.switch_to_block(not_small_fast);
+        let small_divmod = b.create_block();
+        let is_divmod = is_divmod_operation(&mut b, op);
+        let divisor_plus_one = b.ins().iadd_imm(p[5], 1);
+        let machine_divisor = b.ins().icmp_imm(
+            cranelift_codegen::ir::condcodes::IntCC::UnsignedGreaterThan,
+            divisor_plus_one,
+            1,
+        );
+        let small_divmod_eligible = b.ins().band(both_small, is_divmod);
+        let small_divmod_eligible = b.ins().band(small_divmod_eligible, machine_divisor);
+        b.ins()
+            .brif(small_divmod_eligible, small_divmod, &[], general, &[]);
+        b.switch_to_block(small_divmod);
+        let quotient = b.ins().sdiv(p[3], p[5]);
+        let multiple = b.ins().imul(quotient, p[5]);
+        let remainder = b.ins().isub(p[3], multiple);
+        let is_div = b.ins().icmp_imm(
+            cranelift_codegen::ir::condcodes::IntCC::Equal,
+            op,
+            BINOP_DIV,
+        );
+        let value = b.ins().select(is_div, quotient, remainder);
+        let zero = b.ins().iconst(types::I64, 0);
+        b.ins().store(MemFlags::trusted(), zero, output, 0);
+        b.ins().store(MemFlags::trusted(), value, output, 8);
+        b.ins().return_(&[zero]);
+
         b.switch_to_block(small_fast);
         let (add, add_overflow) = b.ins().sadd_overflow(p[3], p[5]);
         let (sub, sub_overflow) = b.ins().ssub_overflow(p[3], p[5]);
@@ -944,7 +978,7 @@ fn define_binop<M: Module>(
         let op_valid = b.ins().icmp_imm(
             cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThanOrEqual,
             op,
-            2,
+            BINOP_MOD,
         );
         let valid = b.ins().band(values_valid, op_valid);
         let prepare = b.create_block();
@@ -954,6 +988,31 @@ fn define_binop<M: Module>(
         b.switch_to_block(prepare);
         let lhs_len = b.ins().load(types::I64, MemFlags::trusted(), lhs, VIEW_LEN);
         let rhs_len = b.ins().load(types::I64, MemFlags::trusted(), rhs, VIEW_LEN);
+        let divmod = b.create_block();
+        let add_sub_mul = b.create_block();
+        let is_divmod = is_divmod_operation(&mut b, op);
+        b.ins().brif(is_divmod, divmod, &[], add_sub_mul, &[]);
+        b.switch_to_block(divmod);
+        emit_truncated_divmod(
+            &mut b,
+            ptr,
+            DivmodInputs {
+                arena,
+                op,
+                lhs,
+                lhs_len,
+                rhs,
+                rhs_len,
+                output,
+            },
+            DivmodCallees {
+                malloc,
+                free,
+                intern,
+            },
+            bad,
+        );
+        b.switch_to_block(add_sub_mul);
         let lhs_longer = b.ins().icmp(
             cranelift_codegen::ir::condcodes::IntCC::UnsignedGreaterThan,
             lhs_len,
@@ -1396,4 +1455,244 @@ fn define_binop<M: Module>(
         b.finalize();
     }
     finish(module, graph.binop, func)
+}
+
+/// `binop` operation codes for truncated division and its remainder. Codes 0,
+/// 1 and 2 are add, sub and mul.
+pub(crate) const BINOP_DIV: i64 = 3;
+pub(crate) const BINOP_MOD: i64 = 4;
+
+fn is_divmod_operation(
+    b: &mut FunctionBuilder<'_>,
+    op: cranelift_codegen::ir::Value,
+) -> cranelift_codegen::ir::Value {
+    let from_div = b.ins().iadd_imm(op, -BINOP_DIV);
+    b.ins().icmp_imm(
+        cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThanOrEqual,
+        from_div,
+        BINOP_MOD - BINOP_DIV,
+    )
+}
+
+struct DivmodInputs {
+    arena: cranelift_codegen::ir::Value,
+    op: cranelift_codegen::ir::Value,
+    lhs: cranelift_codegen::ir::Value,
+    lhs_len: cranelift_codegen::ir::Value,
+    rhs: cranelift_codegen::ir::Value,
+    rhs_len: cranelift_codegen::ir::Value,
+    output: cranelift_codegen::ir::Value,
+}
+
+struct DivmodCallees {
+    malloc: cranelift_codegen::ir::FuncRef,
+    free: cranelift_codegen::ir::FuncRef,
+    intern: cranelift_codegen::ir::FuncRef,
+}
+
+/// Exact division truncated toward zero, on canonical magnitude views.
+///
+/// Restoring long division, one dividend bit at a time from the top. The
+/// quotient's sign is the exclusive or of the operand signs and the remainder
+/// takes the dividend's sign; `intern` clears the sign of a zero. A zero
+/// divisor branches to `bad` before anything is allocated, so it returns the
+/// helper's ordinary failure status and never a value.
+///
+/// One buffer holds the remainder (`rhs_len + 1` limbs, because it is doubled
+/// before it is reduced) followed by the quotient (`lhs_len` limbs).
+fn emit_truncated_divmod(
+    b: &mut FunctionBuilder<'_>,
+    ptr: cranelift_codegen::ir::Type,
+    inputs: DivmodInputs,
+    callees: DivmodCallees,
+    bad: cranelift_codegen::ir::Block,
+) {
+    use cranelift_codegen::ir::condcodes::IntCC;
+    let DivmodInputs {
+        arena,
+        op,
+        lhs,
+        lhs_len,
+        rhs,
+        rhs_len,
+        output,
+    } = inputs;
+    let flags = MemFlags::trusted();
+    let lhs_limbs = b.ins().load(ptr, flags, lhs, VIEW_LIMBS);
+    let rhs_limbs = b.ins().load(ptr, flags, rhs, VIEW_LIMBS);
+
+    let rhs_first = b.ins().load(types::I64, flags, rhs_limbs, 0);
+    let one_limb = b.ins().icmp_imm(IntCC::Equal, rhs_len, 1);
+    let first_zero = b.ins().icmp_imm(IntCC::Equal, rhs_first, 0);
+    let zero_divisor = b.ins().band(one_limb, first_zero);
+    let allocate = b.create_block();
+    b.ins().brif(zero_divisor, bad, &[], allocate, &[]);
+
+    b.switch_to_block(allocate);
+    let remainder_len = b.ins().iadd_imm(rhs_len, 1);
+    let capacity = b.ins().iadd(remainder_len, lhs_len);
+    let bytes = b.ins().ishl_imm(capacity, 3);
+    let allocation = b.ins().call(callees.malloc, &[bytes]);
+    let remainder = b.inst_results(allocation)[0];
+    let allocated = b.ins().icmp_imm(IntCC::NotEqual, remainder, 0);
+    let clear = b.create_block();
+    b.append_block_param(clear, types::I64);
+    let zero = b.ins().iconst(types::I64, 0);
+    b.ins().brif(allocated, clear, &[zero.into()], bad, &[]);
+    b.switch_to_block(clear);
+    let index = b.block_params(clear)[0];
+    let cleared = b.ins().icmp(IntCC::Equal, index, capacity);
+    let start = b.create_block();
+    let clear_limb = b.create_block();
+    b.ins().brif(cleared, start, &[], clear_limb, &[]);
+    b.switch_to_block(clear_limb);
+    let offset = b.ins().ishl_imm(index, 3);
+    let address = b.ins().iadd(remainder, offset);
+    let zero = b.ins().iconst(types::I64, 0);
+    b.ins().store(flags, zero, address, 0);
+    let next = b.ins().iadd_imm(index, 1);
+    b.ins().jump(clear, &[next.into()]);
+
+    b.switch_to_block(start);
+    let quotient_offset = b.ins().ishl_imm(remainder_len, 3);
+    let quotient = b.ins().iadd(remainder, quotient_offset);
+    let bits = b.ins().ishl_imm(lhs_len, 6);
+    let next_bit = b.create_block();
+    b.append_block_param(next_bit, types::I64);
+    b.ins().jump(next_bit, &[bits.into()]);
+
+    b.switch_to_block(next_bit);
+    let remaining = b.block_params(next_bit)[0];
+    let exhausted = b.ins().icmp_imm(IntCC::Equal, remaining, 0);
+    let done = b.create_block();
+    let take_bit = b.create_block();
+    b.ins().brif(exhausted, done, &[], take_bit, &[]);
+
+    b.switch_to_block(take_bit);
+    let bit = b.ins().iadd_imm(remaining, -1);
+    let limb = b.ins().ushr_imm(bit, 6);
+    let limb_offset = b.ins().ishl_imm(limb, 3);
+    let shift = b.ins().band_imm(bit, 63);
+    let dividend_address = b.ins().iadd(lhs_limbs, limb_offset);
+    let dividend_limb = b.ins().load(types::I64, flags, dividend_address, 0);
+    let incoming = b.ins().ushr(dividend_limb, shift);
+    let incoming = b.ins().band_imm(incoming, 1);
+
+    // Double the remainder, bring the bit in, and find whether the divisor
+    // still fits: the borrow out of `remainder - divisor`.
+    let double = b.create_block();
+    b.append_block_param(double, types::I64);
+    b.append_block_param(double, types::I64);
+    b.append_block_param(double, types::I64);
+    let zero = b.ins().iconst(types::I64, 0);
+    b.ins()
+        .jump(double, &[zero.into(), incoming.into(), zero.into()]);
+    b.switch_to_block(double);
+    let index = b.block_params(double)[0];
+    let carry = b.block_params(double)[1];
+    let borrow = b.block_params(double)[2];
+    let doubled = b.ins().icmp(IntCC::Equal, index, remainder_len);
+    let compared = b.create_block();
+    let double_limb = b.create_block();
+    b.ins().brif(doubled, compared, &[], double_limb, &[]);
+    b.switch_to_block(double_limb);
+    let offset = b.ins().ishl_imm(index, 3);
+    let address = b.ins().iadd(remainder, offset);
+    let old = b.ins().load(types::I64, flags, address, 0);
+    let shifted = b.ins().ishl_imm(old, 1);
+    let shifted = b.ins().bor(shifted, carry);
+    b.ins().store(flags, shifted, address, 0);
+    let next_carry = b.ins().ushr_imm(old, 63);
+    let divisor_limb = divisor_limb_or_zero(b, rhs_limbs, rhs_len, index);
+    let (_, next_borrow) = subtract_with_borrow(b, shifted, divisor_limb, borrow);
+    let next = b.ins().iadd_imm(index, 1);
+    b.ins()
+        .jump(double, &[next.into(), next_carry.into(), next_borrow.into()]);
+
+    b.switch_to_block(compared);
+    let fits = b.ins().icmp_imm(IntCC::Equal, borrow, 0);
+    let reduce = b.create_block();
+    b.append_block_param(reduce, types::I64);
+    b.append_block_param(reduce, types::I64);
+    let zero = b.ins().iconst(types::I64, 0);
+    b.ins().brif(
+        fits,
+        reduce,
+        &[zero.into(), zero.into()],
+        next_bit,
+        &[bit.into()],
+    );
+    b.switch_to_block(reduce);
+    let index = b.block_params(reduce)[0];
+    let borrow = b.block_params(reduce)[1];
+    let reduced = b.ins().icmp(IntCC::Equal, index, remainder_len);
+    let set_bit = b.create_block();
+    let reduce_limb = b.create_block();
+    b.ins().brif(reduced, set_bit, &[], reduce_limb, &[]);
+    b.switch_to_block(reduce_limb);
+    let offset = b.ins().ishl_imm(index, 3);
+    let address = b.ins().iadd(remainder, offset);
+    let old = b.ins().load(types::I64, flags, address, 0);
+    let divisor_limb = divisor_limb_or_zero(b, rhs_limbs, rhs_len, index);
+    let (difference, next_borrow) = subtract_with_borrow(b, old, divisor_limb, borrow);
+    b.ins().store(flags, difference, address, 0);
+    let next = b.ins().iadd_imm(index, 1);
+    b.ins().jump(reduce, &[next.into(), next_borrow.into()]);
+    b.switch_to_block(set_bit);
+    let quotient_address = b.ins().iadd(quotient, limb_offset);
+    let old = b.ins().load(types::I64, flags, quotient_address, 0);
+    let one = b.ins().iconst(types::I64, 1);
+    let mask = b.ins().ishl(one, shift);
+    let new = b.ins().bor(old, mask);
+    b.ins().store(flags, new, quotient_address, 0);
+    b.ins().jump(next_bit, &[bit.into()]);
+
+    b.switch_to_block(done);
+    let lhs_sign = b.ins().load(types::I64, flags, lhs, VIEW_SIGN);
+    let rhs_sign = b.ins().load(types::I64, flags, rhs, VIEW_SIGN);
+    let quotient_sign = b.ins().bxor(lhs_sign, rhs_sign);
+    let is_div = b.ins().icmp_imm(IntCC::Equal, op, BINOP_DIV);
+    let sign = b.ins().select(is_div, quotient_sign, lhs_sign);
+    let limbs = b.ins().select(is_div, quotient, remainder);
+    let len = b.ins().select(is_div, lhs_len, remainder_len);
+    let call = b
+        .ins()
+        .call(callees.intern, &[arena, sign, limbs, len, output]);
+    let status = b.inst_results(call)[0];
+    b.ins().call(callees.free, &[remainder]);
+    b.ins().return_(&[status]);
+}
+
+/// The divisor's limb at `index`, or 0 for the remainder's extra top limb.
+fn divisor_limb_or_zero(
+    b: &mut FunctionBuilder<'_>,
+    rhs_limbs: cranelift_codegen::ir::Value,
+    rhs_len: cranelift_codegen::ir::Value,
+    index: cranelift_codegen::ir::Value,
+) -> cranelift_codegen::ir::Value {
+    use cranelift_codegen::ir::condcodes::IntCC;
+    let present = b.ins().icmp(IntCC::UnsignedLessThan, index, rhs_len);
+    let offset = b.ins().ishl_imm(index, 3);
+    let candidate = b.ins().iadd(rhs_limbs, offset);
+    let address = b.ins().select(present, candidate, rhs_limbs);
+    let loaded = b.ins().load(types::I64, MemFlags::trusted(), address, 0);
+    let zero = b.ins().iconst(types::I64, 0);
+    b.ins().select(present, loaded, zero)
+}
+
+/// `left - right - borrow` and the outgoing borrow, each borrow 0 or 1.
+fn subtract_with_borrow(
+    b: &mut FunctionBuilder<'_>,
+    left: cranelift_codegen::ir::Value,
+    right: cranelift_codegen::ir::Value,
+    borrow: cranelift_codegen::ir::Value,
+) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
+    use cranelift_codegen::ir::condcodes::IntCC;
+    let partial = b.ins().isub(left, right);
+    let first = b.ins().icmp(IntCC::UnsignedLessThan, left, right);
+    let difference = b.ins().isub(partial, borrow);
+    let second = b.ins().icmp(IntCC::UnsignedLessThan, partial, borrow);
+    let either = b.ins().bor(first, second);
+    let outgoing = b.ins().uextend(types::I64, either);
+    (difference, outgoing)
 }
