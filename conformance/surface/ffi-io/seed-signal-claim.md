@@ -245,12 +245,22 @@ periodic delivery or the sender pid.
 - expect: native build succeeds; both executions exit `0`. A lane that
   refuses Open or Take, returns `Completed` instead of `WouldBlock`, or
   fails to settle does not pass.
-- control: `stream_only_native_control_builds_and_exchanges_bytes` in the
-  [parity tests] still builds and exchanges bytes without signal claims
-  or readiness operations. Its success does not substitute for the
-  signal-only row.
+- control: run the [stream exchange control](#stream-exchange-control).
+  Its success does not substitute for the signal-only row.
 - why: this exercises both signal operations and the empty-read outcome
   without depending on delivery timing or a readiness operation.
+
+## Stream exchange control
+
+Native-build the [stream-only fixture]. In a fresh writable `FS AFull`
+root, create `px11-payload.bin` containing exactly the seven ASCII bytes
+`PX11ok!`, with no newline. Run the executable from that root with
+arguments `4` and `unused` (IPv4 loopback; the Unix path is not used).
+Expect a successful build and execution with exit status 0. The program
+returns success only after checking the received bytes against `PX11ok!`
+and observing EOF after write shutdown. The control uses neither
+readiness operations nor signal claims; it also applies to the signal C
+ABI case in `seed-readiness-wait.md`.
 
 ## Lifetime-plan coverage
 
@@ -279,3 +289,5 @@ routing difference, not a different Take rule for a pending signal.
   ../../../crates/ken-cli/tests/px12_readiness_wait/signal_acceptance.rs
 [signal-only fixture]:
   ../../../crates/ken-cli/tests/fixtures/px12_signal_claim_only.ken
+[stream-only fixture]:
+  ../../../crates/ken-cli/tests/fixtures/px11_stream_exchange.ken
