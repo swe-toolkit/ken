@@ -2264,16 +2264,15 @@ impl CheckedCallLedger {
                 }
             }
         }
-        // A template-only body is lowered only by the generated contexts that
-        // supersede it. Each context is its own Function and owes its own
-        // checked call, keyed by its typed generated-unit scope.
-        let template_only = plan.template_only_worker_bodies()?;
+        // Every generated context is its own Function: definition stages all of
+        // them (`stage_continuation_context_bodies`), so each owes its own
+        // checked call, keyed by its typed generated-unit scope. Whether some
+        // other Function also lowers the body does not matter (Architect
+        // evt_75ktfes0txjte): a body whose raw owner capturing workers replace
+        // is neither executable nor template-only.
         let units = plan.emittable_units()?;
         for context in plan.continuation_contexts()? {
             let body = context.worker_body_origin();
-            if !template_only.contains(&body) {
-                continue;
-            }
             let owner = context.raw_owner();
             let [unit] = units.iter().filter(|u| u.function() == owner).collect::<Vec<_>>()[..] else {
                 return Err(backend_module(LoweringCause::PlannerInvariant,
@@ -2537,6 +2536,17 @@ pub(in crate::cranelift_backend) struct CapturingWorkerDemand {
     pending: std::collections::VecDeque<FuncId>,
     /// Members of `C` whose Function was defined.
     defined: BTreeSet<FuncId>,
+    /// Members of `C` whose Function was defined, and whether each one's own
+    /// finished body realizes its published Result with no call's help. `Err`
+    /// says why not. A worker is never a `StagedResultBody`, so this is the
+    /// only realization fact a call of one can have
+    /// (RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION, Architect
+    /// evt_6mkqnbqm56qra).
+    ///
+    /// Known limit: a worker whose Result comes from a call has no fact, even
+    /// when that call's own Result is realized. A staged body that needs such
+    /// a worker's Result is refused at the realization graph's close.
+    self_realized: BTreeMap<FuncId, Result<(), String>>,
     drain: CapturingWorkerDrain,
     /// Set after the D2 drain: from then on a reference to an undefined
     /// member of `C` refuses rather than being deferred.
@@ -2627,6 +2637,40 @@ impl CapturingWorkerDemand {
             .collect::<Vec<_>>()
             .join(", ");
         format!("dead capturing workers excluded: [{names}]")
+    }
+}
+
+/// Whether a finished body realizes its published Result by itself: the staged
+/// bodies' own predicate, with no call's result word realized. The verdict
+/// depends on no other Function, so it is a constant to the realization fixed
+/// point. A body that fails is not an error here; it has no fact, and the
+/// realization graph refuses if a staged body needs one.
+fn self_realized_result(
+    func: &Function,
+    authorities: &BTreeMap<cranelift_codegen::ir::Value, GeneratedConstructorAuthority>,
+    call_obligations: &[PendingCallResultObligation],
+    publication: Option<FunctionResultPublication>,
+) -> Result<(), String> {
+    let publication = publication.ok_or("it publishes no Result")?;
+    let func = &IndexedFunction::new(func);
+    let prove = || -> Result<bool, CraneliftBackendError> {
+        verify_publication_and_terminals(func, publication, true)?;
+        let reachable = reachable_with_cuts(func, &BTreeSet::new())?;
+        let (valid, grounded) = prove_realized_value(
+            authorities,
+            call_obligations,
+            func,
+            func.cfg(),
+            &reachable,
+            &BTreeSet::new(),
+            publication.returned_word,
+        )?;
+        Ok(valid && grounded)
+    };
+    match prove() {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("its Result comes from a call".to_string()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -12772,6 +12816,8 @@ fn define_unit_body<M: Module>(
         unit.function, unit.body_occurrence
     ));
     compiler.open_aggregate_events(id)?;
+    let is_capturing_worker = compiler.worker_demand.candidates.contains_key(&id);
+    let mut worker_publication = None;
     // `D8o` — bound for this body's lifetime and released on exit, so no later
     // Function inherits it. ⛔ The domain is unchanged: `D5a`'s rule that an
     // ordinary predeclared unit body emits as itself.
@@ -13370,21 +13416,40 @@ fn define_unit_body<M: Module>(
             (word, None)
         };
         root_outcome = outcome;
-        if let Some(result) = result {
-            builder.ins().store(
-                MemFlags::trusted(),
-                result,
-                slots,
-                i32::try_from(result_offset).map_err(|_| {
+        let result_store = match result {
+            Some(result) => {
+                let result_offset = i32::try_from(result_offset).map_err(|_| {
                     backend_module(
                         LoweringCause::Capacity,
                         "abi result slot offset exceeds addressable range".to_string(),
                     )
-                })?,
-            );
-        }
+                })?;
+                let store = builder
+                    .ins()
+                    .store(MemFlags::trusted(), result, slots, result_offset);
+                Some((store, result, result_offset))
+            }
+            None => None,
+        };
         let status = builder.ins().iconst(types::I64, 0);
-        builder.ins().return_(&[status]);
+        let return_inst = builder.ins().return_(&[status]);
+        if is_capturing_worker {
+            if let Some((result_store, returned_word, result_offset)) = result_store {
+                worker_publication = Some(FunctionResultPublication {
+                    frame: slots,
+                    result_offset,
+                    trap_offset: i32::try_from(trap_offset).map_err(|_| {
+                        backend_module(
+                            LoweringCause::Capacity,
+                            "abi trap slot offset exceeds addressable range".to_string(),
+                        )
+                    })?,
+                    result_store,
+                    returned_word,
+                    return_inst,
+                });
+            }
+        }
         compiler.record_checked_frame_terminal(&builder, FrameTerminalKind::Normal)?;
         builder.seal_all_blocks();
         builder.finalize();
@@ -13465,6 +13530,15 @@ fn define_unit_body<M: Module>(
     let transfer_helper_ids =
         compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
     verify_cranelift_function(&func, module.isa())?;
+    if is_capturing_worker {
+        let verdict = self_realized_result(
+            &func,
+            &compiler.function_local.generated_constructor_authorities,
+            &compiler.function_local.pending_call_result_obligations,
+            worker_publication,
+        );
+        compiler.worker_demand.self_realized.insert(id, verdict);
+    }
     compiler.commit_aggregate_events()?;
     #[cfg(test)]
     scale_b_record_unit_body(&func);
@@ -14622,6 +14696,25 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
     // induction on dynamic call depth, so a recursive participant may assume
     // its own SCC. On an acyclic graph this equals the least fixed point.
     let mut realizations = candidates;
+    // A callee's realization is a fact about its own finished body, so it
+    // grounds every protocol-verified call of it, demanded or not: a staged
+    // body's from the fixed point, a capturing worker's from its definition.
+    // Both passes below read it here, so they cannot disagree about which call
+    // words are realized. A worker is never visible to `staged_unit`: it has
+    // no staged body that could prove a constructor identity.
+    let self_realized = &compiler.worker_demand.self_realized;
+    let callee_is_realized = |realizations: &[FinishedUnitResultRealization],
+                              target: FuncId|
+     -> Result<bool, CraneliftBackendError> {
+        if matches!(self_realized.get(&target), Some(Ok(()))) {
+            return Ok(true);
+        }
+        Ok(staged_unit(&staged, target)?.is_some_and(|target_unit| {
+            realizations
+                .iter()
+                .any(|realization| realization.target == target && realization.unit == target_unit)
+        }))
+    };
     loop {
         let mut removed = Vec::new();
         for (body, func) in staged.iter().zip(&indexed) {
@@ -14637,19 +14730,11 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
             let mut dependencies_ready = true;
             for obligation in &body.call_obligations {
                 let target = Lowering::decode_direct_callee(func, obligation.call)?;
-                // A callee's realization is a fact about its own finished
-                // body, so it grounds every protocol-verified call of it,
-                // demanded or not. Only a demanded call must wait for it.
-                let target_unit = if obligation.realization_required {
-                    Some(exact_staged_unit(&staged, target)?)
-                } else {
-                    staged_unit(&staged, target)?
-                };
-                let realized = target_unit.is_some_and(|target_unit| {
-                    realizations.iter().any(|realization| {
-                        realization.target == target && realization.unit == target_unit
-                    })
-                });
+                if obligation.realization_required {
+                    let _typed_target = exact_staged_unit(&staged, target)?;
+                }
+                // Only a demanded call must wait for its callee.
+                let realized = callee_is_realized(&realizations, target)?;
                 if obligation.realization_required && !realized {
                     dependencies_ready = false;
                     break;
@@ -14662,7 +14747,8 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
                 let reachable = reachable_with_cuts(func, &BTreeSet::new())?;
                 let cfg = func.cfg();
                 let (valid, grounded) = prove_realized_value(
-                    body,
+                    &body.authorities,
+                    &body.call_obligations,
                     func,
                     &cfg,
                     &reachable,
@@ -14726,13 +14812,30 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
                     })
             })
             .collect::<Vec<_>>();
-        return Err(backend_module(
-            LoweringCause::FinishedCode,
-            format!(
-                "the finished generated-Result realization graph is not closed: \
+        let mut message = format!(
+            "the finished generated-Result realization graph is not closed: \
              missing={missing_realizations:?}, details={details:?}"
-            ),
-        ));
+        );
+        // A missing body that calls a worker with no fact is refused for the
+        // worker's reason, which the graph itself does not hold.
+        let mut unrealized_workers = Vec::new();
+        for (body, func) in staged.iter().zip(&indexed) {
+            if !missing_realizations.contains(&body.target) {
+                continue;
+            }
+            for obligation in &body.call_obligations {
+                let target = Lowering::decode_direct_callee(func, obligation.call)?;
+                if let Some(Err(reason)) = self_realized.get(&target) {
+                    unrealized_workers.push((body.target, target, reason));
+                }
+            }
+        }
+        if !unrealized_workers.is_empty() {
+            message.push_str(&format!(
+                ", capturing workers with no realization={unrealized_workers:?}"
+            ));
+        }
+        return Err(backend_module(LoweringCause::FinishedCode, message));
     }
 
     let mut required = Vec::<(FuncId, ConstructorIdentity)>::new();
@@ -14789,13 +14892,7 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
                             break;
                         }
                         realized_call_words.insert(obligation.result_word);
-                    } else if staged_unit(&staged, target)?.is_some_and(|target_unit| {
-                        realizations.iter().any(|realization| {
-                            realization.unit == target_unit && realization.target == target
-                        })
-                    }) {
-                        // As in the realization pass: a callee's realization
-                        // grounds every protocol-verified call of it.
+                    } else if callee_is_realized(&realizations, target)? {
                         realized_call_words.insert(obligation.result_word);
                     }
                     let certificate = match obligation.identity {
@@ -16054,7 +16151,8 @@ fn publication_resolves_to_realized_calls(
 }
 
 fn prove_realized_value(
-    body: &StagedResultBody,
+    authorities: &BTreeMap<cranelift_codegen::ir::Value, GeneratedConstructorAuthority>,
+    call_obligations: &[PendingCallResultObligation],
     func: &IndexedFunction<'_>,
     cfg: &ControlFlowGraph,
     reachable: &BTreeSet<Block>,
@@ -16076,7 +16174,7 @@ fn prove_realized_value(
         if !seen.insert(value) {
             continue;
         }
-        if body.authorities.contains_key(&value) || realized_call_words.contains(&value) {
+        if authorities.contains_key(&value) || realized_call_words.contains(&value) {
             grounded = true;
             continue;
         }
@@ -16105,8 +16203,7 @@ fn prove_realized_value(
                 pending.push(right);
             }
             cranelift_codegen::ir::ValueDef::Result(_, _) => {
-                if body
-                    .call_obligations
+                if call_obligations
                     .iter()
                     .any(|obligation| obligation.result_word == value)
                 {
@@ -18100,6 +18197,145 @@ mod generated_result_protocol_verifier {
             )
             .expect("slot escape is decidable");
             assert_eq!(access.escaped, store_address);
+        }
+    }
+
+    /// What a worker-shaped body publishes as its Result.
+    #[derive(Clone, Copy, Debug)]
+    enum WorkerResult {
+        OwnWord,
+        CallWord,
+        OwnOrCallWord,
+        NarrowStore,
+        Nothing,
+    }
+
+    /// `self_realized_result` over a finished body with a capturing worker's
+    /// shape: one protocol call, then a store of the Result word to the
+    /// caller's frame and a status-0 return.
+    fn worker_verdict(published: WorkerResult) -> Result<(), String> {
+        let mut func = Function::new();
+        func.signature.call_conv = CallConv::SystemV;
+        func.signature
+            .params
+            .extend([AbiParam::new(types::I64), AbiParam::new(types::I64)]);
+        func.signature.returns.push(AbiParam::new(types::I64));
+        let callee = direct_callee(&mut func, FuncId::from_u32(77), 2);
+        let payload =
+            func.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 24, 3));
+        let mut context = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut func, &mut context);
+        let entry = builder.create_block();
+        let trap_read = builder.create_block();
+        let result_read = builder.create_block();
+        let failure = builder.create_block();
+        let own = builder.create_block();
+        let publish = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.append_block_param(publish, types::I64);
+        builder.switch_to_block(entry);
+        let frame = builder.block_params(entry)[0];
+        let services = builder.block_params(entry)[1];
+        let payload_address = builder.ins().stack_addr(types::I64, payload, 0);
+        let call = builder.ins().call(callee, &[payload_address, services]);
+        let status = builder.inst_results(call)[0];
+        let status_compare = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
+        let status_branch = builder
+            .ins()
+            .brif(status_compare, failure, &[], trap_read, &[]);
+        builder.switch_to_block(trap_read);
+        let trap_word = builder.ins().stack_load(types::I64, payload, 0);
+        let trap_compare = builder.ins().icmp_imm(IntCC::NotEqual, trap_word, 0);
+        let trap_branch = builder
+            .ins()
+            .brif(trap_compare, failure, &[], result_read, &[]);
+        builder.switch_to_block(failure);
+        let failed = builder.ins().iconst(types::I64, -1);
+        builder.ins().return_(&[failed]);
+        builder.switch_to_block(result_read);
+        let result_word = builder.ins().stack_load(types::I64, payload, 8);
+        match published {
+            WorkerResult::CallWord => builder.ins().jump(publish, &[result_word.into()]),
+            WorkerResult::OwnOrCallWord => {
+                builder
+                    .ins()
+                    .brif(result_word, publish, &[result_word.into()], own, &[])
+            }
+            _ => builder.ins().jump(own, &[]),
+        };
+        builder.switch_to_block(own);
+        let own_word = builder.ins().iconst(types::I64, 41);
+        builder.ins().jump(publish, &[own_word.into()]);
+        builder.switch_to_block(publish);
+        let returned_word = builder.block_params(publish)[0];
+        let form = match published {
+            WorkerResult::NarrowStore => StoreForm::Narrow32,
+            _ => StoreForm::Full,
+        };
+        store_form(&mut builder, form, returned_word, frame, 8);
+        let zero = builder.ins().iconst(types::I64, 0);
+        let return_inst = builder.ins().return_(&[zero]);
+        builder.seal_all_blocks();
+        builder.finalize();
+        let result_store = func
+            .layout
+            .block_insts(publish)
+            .find(|inst| func.dfg.insts[*inst].opcode().can_store())
+            .expect("the publish block stores");
+        let publication = FunctionResultPublication {
+            frame,
+            result_offset: 8,
+            trap_offset: 0,
+            result_store,
+            returned_word,
+            return_inst,
+        };
+        let obligation = PendingCallResultObligation {
+            identity: None,
+            realization_required: false,
+            call,
+            payload,
+            status,
+            status_compare,
+            status_branch,
+            trap_word,
+            trap_compare,
+            trap_branch,
+            result_word,
+            frame_bytes: 24,
+            trap_offset: 0,
+            result_offset: 8,
+        };
+        self_realized_result(
+            &func,
+            &BTreeMap::new(),
+            &[obligation],
+            (!matches!(published, WorkerResult::Nothing)).then_some(publication),
+        )
+    }
+
+    /// Promise class: durable invariant (Architect evt_6mkqnbqm56qra).
+    /// MEASURED: a body that publishes its own word is self-realized, though
+    /// it also makes a call; the same body publishing that call's word, on
+    /// every path or on one, is not, nor is one whose Result store is narrow
+    /// or absent. Each refusal names its reason.
+    /// CLAIMED: a capturing worker contributes a realization fact only when
+    /// its own finished body realizes its Result with no call's help.
+    /// THE GAP: the own word is a constant, not a generated constructor's.
+    #[test]
+    fn a_worker_is_self_realized_only_when_no_call_supplies_its_result() {
+        assert_eq!(worker_verdict(WorkerResult::OwnWord), Ok(()));
+        for (published, reason) in [
+            (WorkerResult::CallWord, "its Result comes from a call"),
+            (WorkerResult::OwnOrCallWord, "its Result comes from a call"),
+            (
+                WorkerResult::NarrowStore,
+                "does not bind its exact word/frame/store",
+            ),
+            (WorkerResult::Nothing, "it publishes no Result"),
+        ] {
+            let refusal = worker_verdict(published).expect_err("the worker has no fact");
+            assert!(refusal.contains(reason), "{published:?}: {refusal}");
         }
     }
 

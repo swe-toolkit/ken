@@ -37,12 +37,14 @@
 //! closure worker's Function only once an emitted instruction of a finished
 //! Function references it (Architect route ruling, demand-driven definition),
 //! so the copy with no emitted caller is never lowered and both pass the
-//! placement refusal. Each then stops at a wall that already stood behind it
+//! placement refusal. Each then stopped at a wall that already stood behind it
 //! (Architect evt_1cvh5z46h86vk, Steward evt_7xj9j5ejt5a5q): line_service at
-//! the unstaged-worker realization refusal, which
-//! RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION owns, and supervisor
-//! at the duplicate Deferred response row, which
-//! RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS owns.
+//! the unstaged-worker realization refusal, and supervisor at the duplicate
+//! Deferred response row, which RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS
+//! owns. RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION grounds a call
+//! of a worker whose own body realizes its Result, and plans the checked calls
+//! of every generated context (Architect evt_6mkqnbqm56qra,
+//! evt_75ktfes0txjte); line_service now builds to close.
 //! RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE transfers each bracket fixture's
 //! K through its row's own context (Architect evt_730zj5tw27tme), and the
 //! fixtures then stopped at the checked-IH capture refusal (aggregates.rs:5448).
@@ -358,10 +360,6 @@ fn assert_moves_past_placement(example: &str, boundary: fn(&str, &Observed)) -> 
             eprintln!("{example}: compilation {compilation}: capturing worker {worker:?}");
         }
     }
-    assert!(
-        !reissued.built,
-        "{example}: the native build was expected to refuse"
-    );
     assert_ne!(
         reissued.refusal, BRACKET_PLACEMENT_REFUSAL,
         "{example}: the dead copy's bracket settlement still refuses its placement"
@@ -444,68 +442,6 @@ const BRACKET_PLACEMENT_REFUSAL: &str = concat!(
     "bracket settlement is lowered outside its K call's emission placement"
 );
 
-/// The emitted text of the realization-graph refusal up to its missing
-/// Functions.
-const UNSTAGED_WORKER_REALIZATION_PREFIX: &str = concat!(
-    "ObjectEmission/checked_process_object: Cranelift backend failure: module operation ",
-    "failed: the finished generated-Result realization graph is not closed: missing=["
-);
-
-/// Transition pin; RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION owns
-/// the next move (Architect evt_1cvh5z46h86vk). Every Function the
-/// realization graph leaves unproven is a generated context, and each one's
-/// returned word is the result of a call: the call to its capturing worker,
-/// which is never a staged body and so has no realization fact. The
-/// Function identities and value numbers are not asserted.
-fn assert_unstaged_worker_realization_refusal(label: &str, observed: &Observed) {
-    assert_eq!(observed.code, "N0004", "{label}: {}", observed.refusal);
-    let rest = observed
-        .refusal
-        .strip_prefix(UNSTAGED_WORKER_REALIZATION_PREFIX)
-        .unwrap_or_else(|| panic!("{label}: {}", observed.refusal));
-    let (missing, details) = rest
-        .split_once("], details=[")
-        .unwrap_or_else(|| panic!("{label}: {}", observed.refusal));
-    let missing = missing.split(", ").collect::<Vec<_>>();
-    assert!(
-        !missing.is_empty() && missing.iter().all(|id| id.starts_with("funcid")),
-        "{label}: {}",
-        observed.refusal
-    );
-    for id in &missing {
-        assert_eq!(
-            details.matches(&format!("{id},")).count(),
-            1,
-            "{label}: {id} has one detail entry: {}",
-            observed.refusal
-        );
-    }
-    assert_eq!(
-        details.matches("funcid").count(),
-        missing.len(),
-        "{label}: {}",
-        observed.refusal
-    );
-    assert_eq!(
-        details.matches("(Context(ContinuationContextId(").count(),
-        missing.len(),
-        "{label}: every unproven Function is a generated context: {}",
-        observed.refusal
-    );
-    assert_eq!(
-        details.matches(", Some((v").count(),
-        missing.len(),
-        "{label}: every unproven context returns a word: {}",
-        observed.refusal
-    );
-    assert_eq!(
-        details.matches(", Result(inst").count(),
-        missing.len(),
-        "{label}: every returned word is a call's result: {}",
-        observed.refusal
-    );
-}
-
 /// The planner refusal for two Deferred response rows at one source Vis.
 const DUPLICATE_DEFERRED_RESPONSE_REFUSAL: &str = concat!(
     "ObjectEmission/checked_process_object: Cranelift backend failure: native static ",
@@ -517,6 +453,10 @@ const DUPLICATE_DEFERRED_RESPONSE_REFUSAL: &str = concat!(
 /// move (Architect evt_1cvh5z46h86vk). The planner writes the table this
 /// refusal reads; lowering only reads it.
 fn assert_duplicate_deferred_response_refusal(label: &str, observed: &Observed) {
+    assert!(
+        !observed.built,
+        "{label}: the native build was expected to refuse"
+    );
     assert_eq!(observed.code, "N0003", "{label}: {}", observed.refusal);
     assert_eq!(
         observed.refusal, DUPLICATE_DEFERRED_RESPONSE_REFUSAL,
@@ -524,7 +464,7 @@ fn assert_duplicate_deferred_response_refusal(label: &str, observed: &Observed) 
     );
 }
 
-/// The bracket fixture builds to close. The build moves past pending-call
+/// The fixture or example builds to close. The build moves past pending-call
 /// admission, the C4 worker disposition refusal, the value-position refusal,
 /// the bracket settlement (its K transfers through the row's own context) and
 /// the checked-IH captured environment, whose static argument run words are
@@ -612,34 +552,29 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
     }
 }
 
-// The first refusal is now N0004, the unstaged-worker realization refusal. The
-// name is the one CI's recorded timings look up.
+// line_service refuses nowhere now: it builds to close. The name is the one
+// CI's recorded timings look up.
 //
-// Transition sentinel, retired by
-// RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION, the WP that owns
-// the unstaged-worker realization refusal (Steward evt_7xj9j5ejt5a5q); the
-// table assertion is a durable invariant. MEASURED: the refusal, its code and
-// shape, the absence of the placement and C4 refusals, and the plan families
-// recorded while line_service builds, with and without the continuation
-// re-issue; the entry positions each static formal `next` projects to; the
-// pending-call admissions; and the per-worker definition table. CLAIMED: the
-// continuation, response and aggregate families are issued per
-// specialization, static closure response arguments are substituted,
-// closure-argument units are lowered under their own `ClosureArgument(S)`
-// owner, pending-call admission is issued once per copy, and a capturing
-// closure worker's Function is lowered only once an emitted instruction of a
-// finished Function references it (Architect route ruling, demand-driven
-// definition): a copy with no emitted caller is never lowered, so its bracket
-// settlement no longer refuses its placement, while every lowered worker has
-// a first emitting caller. The admission assertions are a durable invariant,
-// labelled at `assert_admitted_per_specialization`. THE GAP: the build stops
-// before close, so the row witnesses neither the close nor native parity, and
-// the table shows which workers were lowered, not that the dead ones are
-// unreachable at run time.
+// Durable invariant. MEASURED: the build outcome, the absence of the placement
+// and C4 refusals, and the plan families recorded while line_service builds,
+// with and without the continuation re-issue; the entry positions each static
+// formal `next` projects to; the pending-call admissions; and the per-worker
+// definition table. CLAIMED: the continuation, response and aggregate families
+// are issued per specialization, static closure response arguments are
+// substituted, closure-argument units are lowered under their own
+// `ClosureArgument(S)` owner, pending-call admission is issued once per copy,
+// and a capturing closure worker's Function is lowered only once an emitted
+// instruction of a finished Function references it (Architect route ruling,
+// demand-driven definition): a copy with no emitted caller is never lowered,
+// while every lowered worker has a first emitting caller. A generated context
+// that returns such a worker's Result, and the checked calls every generated
+// context emits, pass the closes that range over them. THE GAP: the artifact
+// is not run here; cat_linux_abi_exit_network_service compares it with the
+// interpreter. The table shows which workers were lowered, not that the dead
+// ones are unreachable at run time.
 #[test]
 fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
-    let observed =
-        assert_moves_past_placement("line_service", assert_unstaged_worker_realization_refusal);
+    let observed = assert_moves_past_placement("line_service", assert_builds_to_close);
     assert_not_applicable_per_specialization("line_service", &observed);
     assert!(
         !observed.worker_definitions.is_empty(),

@@ -35,5 +35,7 @@ This bounds tag allocation, not end-to-end service capacity. The shared buffer
 holds a reply of at most 66 bytes plus the ordinal's digits; this is not a
 large-transfer example.
 
-The example uses the interpreter. Native lowering of its HostIO-returning
-continuation is not supported yet.
+The example also builds with `ken native-build`, and the executable takes the
+same two arguments. It matches the interpreter on small workloads only: a
+longer run exhausts the native stack or the build profile's node limit, and
+the service dies. Use the interpreter for anything longer.

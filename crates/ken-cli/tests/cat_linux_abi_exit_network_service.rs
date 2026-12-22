@@ -15,10 +15,19 @@ use tempfile::TempDir;
 // Watchdogs fail the row; a timeout is never an EOF, reset, or reply.
 const START: Duration = Duration::from_secs(120);
 const IO: Duration = Duration::from_secs(20);
+// The native build took 601 s locally on a loaded machine.
+const BUILD: Duration = Duration::from_secs(2400);
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/line_service/line_service.ken")
+}
+
+/// What executes line_service: `ken run`, or a built native executable.
+#[derive(Clone, Copy)]
+enum Executor<'a> {
+    Interpreter,
+    Native(&'a Path),
 }
 
 struct Run {
@@ -127,21 +136,29 @@ impl Run {
         }
     }
 
+    /// line_service on `args`, in `root`.
+    fn line_service(executor: Executor<'_>, root: TempDir, args: &[&Path]) -> Self {
+        match executor {
+            Executor::Interpreter => {
+                let source = example();
+                let mut argv = vec![Path::new("run"), &source, Path::new("--")];
+                argv.extend(args);
+                Self::spawn(root, &argv)
+            }
+            Executor::Native(executable) => Self::spawn_program(root, executable, args),
+        }
+    }
+
     fn start(budget: &str) -> Self {
+        Self::start_on(Executor::Interpreter, budget)
+    }
+
+    fn start_on(executor: Executor<'_>, budget: &str) -> Self {
         // With no explicit FS root the CLI's execution-start cwd is the
         // authority root. Use a private, short, absolute path beneath it.
         let root = tempfile::tempdir_in("/tmp").unwrap();
         let socket = root.path().join("service.sock");
-        let mut run = Self::spawn(
-            root,
-            &[
-                Path::new("run"),
-                &example(),
-                Path::new("--"),
-                &socket,
-                Path::new(budget),
-            ],
-        );
+        let mut run = Self::line_service(executor, root, &[&socket, Path::new(budget)]);
         let deadline = Instant::now() + START;
         while !run.log("stdout").lines().any(|line| line == "serving") {
             assert!(
@@ -219,6 +236,18 @@ impl Peer {
 
     fn eof(&mut self) {
         assert_eq!(self.0.read(&mut [0]).expect("read EOF, not a timeout"), 0);
+    }
+
+    /// One whole reply line to `request`, as the peer received it.
+    fn answer(&mut self, request: &[u8], step: &str) -> Vec<u8> {
+        self.send(request)
+            .unwrap_or_else(|error| panic!("{step}: {error:?}"));
+        let mut line = Vec::new();
+        self.0
+            .read_until(b'\n', &mut line)
+            .unwrap_or_else(|error| panic!("{step}: {error}"));
+        assert_eq!(line.last(), Some(&b'\n'), "{step}: no reply, got {line:?}");
+        line
     }
 }
 
@@ -410,48 +439,133 @@ fn invalid_arguments_do_not_start_the_listener() {
     }
 }
 
-/// Transition sentinel, retired by
-/// RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION, the WP that owns the
-/// unstaged-worker realization refusal (Architect evt_1cvh5z46h86vk, Steward
-/// evt_7xj9j5ejt5a5q). MEASURED: exit 1 with that refusal's code and text, up
-/// to its generated Function list, as the first error, and no artifact.
-/// CLAIMED: the CLI build passes the bracket settlement's placement refusal
-/// (brackets.rs:478), where it stopped before
-/// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: the closure-argument copy no
-/// emitted instruction references is never lowered. It therefore also passes
-/// every earlier boundary: closure-argument owner validation, pending-call
-/// admission, the C4 planning refusal, the checked-template ledger's open, the
-/// checked recursive markers of `serve_loop`, the `int_to_uint16_raw`
-/// conversion and the value-position refusal.
-/// THE GAP: the refusal fires before the build closes, so this row witnesses
-/// neither the close nor native parity. The Function list is not asserted
-/// here; its shape is pinned in process by
-/// cat_rt_native_closure_argument_plan_ownership.
+/// Everything one run of line_service shows its caller and its peers.
+#[derive(Debug, Eq, PartialEq)]
+struct Transcript {
+    exit: Option<i32>,
+    stdout: String,
+    stderr: String,
+    /// Each reply line, in the order the requests were answered.
+    replies: Vec<Vec<u8>>,
+}
+
+impl Run {
+    fn transcript(&mut self, limit: Duration, replies: Vec<Vec<u8>>) -> Transcript {
+        let status = self.wait(limit);
+        Transcript {
+            exit: status.code(),
+            stdout: self.log("stdout"),
+            stderr: self.log("stderr"),
+            replies,
+        }
+    }
+}
+
+/// Two peers with interleaved and split requests and an empty one, then
+/// `signal`. Every request waits for the reply before it, so the order of
+/// events, and so the transcript, is the same on every run.
+fn interleaved_peers(executor: Executor<'_>, signal: libc::c_int) -> Transcript {
+    let mut run = Run::start_on(executor, "64");
+    let mut replies = Vec::new();
+    let mut a = run.client();
+    replies.push(a.answer(b"a1\n", "A's first request"));
+    let mut b = run.client();
+    replies.push(b.answer(b"b1\n", "B's first request"));
+    a.send(b"sp").unwrap();
+    replies.push(b.answer(b"next\n", "B with A's request still incomplete"));
+    replies.push(a.answer(b"lit\n", "A's split request"));
+    a.send(b"\n").unwrap();
+    a.eof();
+    replies.push(b.answer(b"last\n", "B after A's error"));
+    run.stop(signal);
+    b.eof();
+    run.transcript(IO, replies)
+}
+
+/// One request at the 64-byte limit, then one byte past it.
+fn line_limit(executor: Executor<'_>) -> Transcript {
+    let mut run = Run::start_on(executor, "64");
+    let mut a = run.client();
+    let mut limit = vec![b'q'; 64];
+    limit.push(b'\n');
+    let replies = vec![a.answer(&limit, "a 64-byte request")];
+    a.send(&[b'z'; 65]).unwrap();
+    a.eof();
+    run.stop(libc::SIGTERM);
+    run.transcript(IO, replies)
+}
+
+/// One accept and five replies, then an exhausted budget.
+fn exhausted_budget(executor: Executor<'_>) -> Transcript {
+    let mut run = Run::start_on(executor, "6");
+    let mut a = run.client();
+    let replies = (0..5)
+        .map(|n| a.answer(format!("n{n}\n").as_bytes(), "a request within budget"))
+        .collect();
+    run.transcript(IO, replies)
+}
+
+fn invalid_arguments(executor: Executor<'_>, args: &[&str]) -> Transcript {
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let args = args.iter().map(Path::new).collect::<Vec<_>>();
+    Run::line_service(executor, root, &args).transcript(START, Vec::new())
+}
+
+fn assert_native_matches_interpreter(
+    case: &str,
+    executable: &Path,
+    scenario: impl Fn(Executor<'_>) -> Transcript,
+) {
+    let interpreted = scenario(Executor::Interpreter);
+    let native = scenario(Executor::Native(executable));
+    assert_eq!(native, interpreted, "{case}: native, then interpreted");
+}
+
+/// Durable invariant. MEASURED: for one native build of line_service, the exit
+/// code, stdout, stderr and every reply line of each scenario, beside the same
+/// scenario under `ken run`: two interleaved peers ended by TERM and by INT, a
+/// request at and past the line limit, an exhausted budget, and three invalid
+/// argument lists.
+/// CLAIMED: line_service builds natively and matches the interpreter on these
+/// workloads. The rows above pin what that behavior is.
+/// GAP: parity is claimed for these workloads only. The native service runs
+/// out of stack or invocation nodes on a longer run that the interpreter
+/// serves; RT-NATIVE-TAIL-CALL-CYCLE-CONSTANT-STACK,
+/// RT-NATIVE-PER-ITERATION-NODE-RELEASE and
+/// RT-NATIVE-NODES-DOUBLE-PER-CONNECTION own that. No limit is asserted here.
+/// Effect traces are not compared.
 #[test]
-fn line_service_native_build_stops_at_the_unstaged_worker_realization() {
+fn line_service_native_build_matches_the_interpreter() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let artifacts = root.path().join("artifacts");
     fs::create_dir(&artifacts).unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
-    let mut run = Run::spawn(
+    let started = Instant::now();
+    let mut build = Run::spawn(
         root,
         &[Path::new("native-build"), &example(), &artifacts, &profile],
     );
-    let status = run.wait(Duration::from_secs(1200));
-    let stderr = run.log("stderr");
-    assert_eq!(status.code(), Some(1), "{stderr}");
-    let first_error = stderr
-        .lines()
-        .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("expected a native error, got {stderr:?}"));
+    let status = build.wait(BUILD);
+    eprintln!("line_service: native-build took {:?}", started.elapsed());
+    assert_eq!(status.code(), Some(0), "{}", build.log("stderr"));
+    let executable = PathBuf::from(build.log("stdout").trim());
     assert!(
-        first_error.starts_with(concat!(
-            "error[N0004]: ken native-build: ObjectEmission/checked_process_object: ",
-            "Cranelift backend failure: module operation failed: the finished ",
-            "generated-Result realization graph is not closed: missing=["
-        )),
-        "{first_error}"
+        executable.starts_with(&artifacts) && executable.is_file(),
+        "{executable:?}"
     );
-    assert_eq!(fs::read_dir(artifacts).unwrap().count(), 0);
+    for (case, signal) in [("TERM", libc::SIGTERM), ("INT", libc::SIGINT)] {
+        assert_native_matches_interpreter(case, &executable, |on| interleaved_peers(on, signal));
+    }
+    assert_native_matches_interpreter("line limit", &executable, line_limit);
+    assert_native_matches_interpreter("budget", &executable, exhausted_budget);
+    for args in [
+        &["/tmp/line.sock"][..],
+        &["/tmp/line.sock", "1x"],
+        &["service.sock", "6"],
+    ] {
+        assert_native_matches_interpreter(&format!("{args:?}"), &executable, |on| {
+            invalid_arguments(on, args)
+        });
+    }
 }
