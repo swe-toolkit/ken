@@ -47,8 +47,10 @@
 //! evt_75ktfes0txjte); line_service now builds to close.
 //! RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS records one Deferred row per
 //! source Vis (Architect evt_2a3hj30zf8j78), which moves supervisor to the
-//! pending-Vis worker capsule refusal, which
-//! RT-NATIVE-PENDING-VIS-WORKER-CAPSULE owns (Steward evt_4cge2t04ev1xr).
+//! pending-Vis worker capsule refusal. RT-NATIVE-PENDING-VIS-WORKER-CAPSULE
+//! replaces that refusal with a check of the worker and its words (Architect
+//! evt_6qdnv3nkv5z22) and retires supervisor's row here: supervisor builds, and
+//! `cat_linux_abi_exit_supervisor` runs it beside the interpreter.
 //! RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE transfers each bracket fixture's
 //! K through its row's own context (Architect evt_730zj5tw27tme), and the
 //! fixtures then stopped at the checked-IH capture refusal (aggregates.rs:5448).
@@ -446,25 +448,6 @@ const BRACKET_PLACEMENT_REFUSAL: &str = concat!(
     "bracket settlement is lowered outside its K call's emission placement"
 );
 
-/// The lowering refusal for a pending Vis whose K is a capturing worker: the
-/// pending-Vis frame has no planned place for the worker's own words.
-const PENDING_VIS_WORKER_CAPSULE_REFUSAL: &str = concat!(
-    "ObjectEmission/checked_process_object: Cranelift backend failure: module operation ",
-    "failed: a pending-Vis K names a capturing worker; the pending-Vis frame has no ",
-    "worker capsule layout"
-);
-
-/// Transition pin; RT-NATIVE-PENDING-VIS-WORKER-CAPSULE owns the next move
-/// (Steward evt_4cge2t04ev1xr).
-fn assert_pending_vis_worker_capsule_refusal(label: &str, observed: &Observed) {
-    assert!(
-        !observed.built,
-        "{label}: the native build was expected to refuse"
-    );
-    assert_eq!(observed.code, "N0003", "{label}: {}", observed.refusal);
-    assert_eq!(observed.refusal, PENDING_VIS_WORKER_CAPSULE_REFUSAL, "{label}");
-}
-
 /// The fixture or example builds to close. The build moves past pending-call
 /// admission, the C4 worker disposition refusal, the value-position refusal,
 /// the bracket settlement (its K transfers through the row's own context) and
@@ -594,26 +577,6 @@ fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
             );
         }
     }
-}
-
-// The first refusal is now the pending-Vis worker capsule refusal. The name is
-// the one CI's recorded timings look up.
-//
-// Transition sentinel, retired by RT-NATIVE-PENDING-VIS-WORKER-CAPSULE, the WP
-// that owns that refusal, the capture of supervisor's per-worker table and its
-// native parity (Steward evt_4cge2t04ev1xr). MEASURED: no prior family, C4 or
-// placement refusal, and no duplicate Deferred row; the exact pending-Vis
-// refusal. CLAIMED: the producer alternative sets and the covered
-// template-only overrides pass planning; a capturing closure worker's Function
-// is lowered only once an emitted instruction of a finished Function
-// references it (Architect route ruling, demand-driven definition), so the
-// copy with no emitted caller no longer refuses its bracket placement; and
-// several workers that emit one source Vis share its one Deferred row. THE
-// GAP: the refusal fires before the worker drains finish, so the row sees no
-// per-worker table, no close and no native parity.
-#[test]
-fn supervisor_refusal_moves_past_producer_alternative_sets() {
-    assert_moves_past_placement("supervisor", assert_pending_vis_worker_capsule_refusal);
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and

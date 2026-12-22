@@ -760,6 +760,20 @@ impl StaticResponseContinuation {
         self.k_ret_identity
     }
 
+    /// The capturing worker K's code is, or `None` for its source body.
+    pub(in crate::cranelift_backend) fn k_capturing_worker(
+        &self,
+    ) -> Option<ClosureArgumentSpecializationId> {
+        self.k_identity.token.worker.capturing_worker
+    }
+
+    /// K's capture words as its continuation key orders them.
+    pub(in crate::cranelift_backend) fn k_worker_words(
+        &self,
+    ) -> impl Iterator<Item = ContinuationWorkerCaptureSource> + '_ {
+        self.k_identity.token.worker.captures.iter().map(|capture| capture.source())
+    }
+
     pub(in crate::cranelift_backend) fn k_context(&self) -> ContinuationContextId {
         self.k_context
     }

@@ -51,10 +51,12 @@ filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::cat_lang_
 priority = 100
 
 # RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: the recorded timing table does
-# not know the line_service native row's new name, and the two plan-ownership
-# rows now build further than when it was recorded. Start all three first.
-# Measured locally: the native row 601 s to build; the two plan-ownership rows 2,313 s
-# combined; the supervisor plan-ownership row alone 1,752 s.
+# not know the line_service native row's new name, and line_service's
+# plan-ownership row now builds further than when it was recorded.
+# RT-NATIVE-PENDING-VIS-WORKER-CAPSULE adds the two native supervisor rows.
+# Start all four first. Measured locally, on a loaded machine: the line_service
+# native row 601 s to build; its plan-ownership row 945 s with four short rows;
+# the two supervisor rows 1,217 s to build each, 1,292 s side by side.
 [[profile.default.overrides]]
 filter = 'package(=ken-cli) & kind(=test) & test(=line_service_native_build_matches_the_interpreter)'
 priority = 100
@@ -64,7 +66,11 @@ filter = 'package(=ken-cli) & kind(=test) & test(=line_service_refusal_moves_pas
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'package(=ken-cli) & kind(=test) & test(=supervisor_refusal_moves_past_producer_alternative_sets)'
+filter = 'package(=ken-cli) & kind(=test) & test(=supervisor_native_build_matches_the_interpreter)'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'package(=ken-cli) & kind(=test) & test(=supervisor_native_twin_without_the_claim_dies_by_the_signal)'
 priority = 100
 
 # Run 47472736028 timed out this row at 360.082 s. Give it the runner's
