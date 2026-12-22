@@ -2758,9 +2758,39 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         )
     }
 
+    /// The target goes through a link, which is not its final component.
     fn fs_metadata_symlink_scenario() -> Scenario {
         fs_metadata_scenario(
             "abi-a2-fs-metadata-symlink-denied",
+            FS_METADATA_POLICY_SOURCE,
+            RightSet::METADATA,
+            vec![b"link/file.bin".to_vec()],
+            vec![
+                SeedNode {
+                    relative_path: b"data".to_vec(),
+                    kind: crate::SeedNodeKind::Directory,
+                },
+                SeedNode {
+                    relative_path: b"outside".to_vec(),
+                    kind: crate::SeedNodeKind::Directory,
+                },
+                SeedNode {
+                    relative_path: b"outside/file.bin".to_vec(),
+                    kind: crate::SeedNodeKind::File(b"five!".to_vec()),
+                },
+                SeedNode {
+                    relative_path: b"data/link".to_vec(),
+                    kind: crate::SeedNodeKind::Symlink(b"../outside".to_vec()),
+                },
+            ],
+            vec![b"link/file.bin".to_vec()],
+        )
+    }
+
+    /// The final component is itself a link, to a file outside the scope.
+    fn fs_metadata_leaf_symlink_scenario() -> Scenario {
+        fs_metadata_scenario(
+            "abi-a2-fs-metadata-leaf-symlink",
             FS_METADATA_POLICY_SOURCE,
             RightSet::METADATA,
             vec![b"link".to_vec()],
@@ -4566,9 +4596,11 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
     /// Promise class: durable invariant.
     ///
     /// MEASURED: the successful in-root scenario above performs two metadata
-    /// leaves, while escape, leaf-symlink-under-NoFollow, and missing-Metadata-
-    /// right inputs return their exact policy identities on both real lanes,
-    /// with zero post-resolution actions and byte-identical roots.
+    /// leaves, while escape, through-a-symlink-under-NoFollow, and
+    /// missing-Metadata-right inputs return their exact policy identities on
+    /// both real lanes, with zero post-resolution actions and byte-identical
+    /// roots. The same grant reports a leaf symlink as itself on both lanes:
+    /// kind Symlink and the length of its own target text.
     /// CLAIMED: native FsMetadata exercises the landed scoped-root, rights, and
     /// no-follow policy rather than bypassing it.
     /// THE GAP: symmetric refusals could survive a shared bypass; exact expected
@@ -4622,6 +4654,29 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
                                 == FileErrorCauseV1::Capability(expected.clone())
                 ));
             }
+        }
+
+        // One shared root, so the two lanes describe the same link and every
+        // canonical field must agree.
+        let run = execute_scenario_with_roots(
+            &fs_metadata_leaf_symlink_scenario(),
+            Some(SharedScenarioRoot::MetadataFixture),
+        )
+        .expect("leaf-symlink FsMetadata differential executes");
+        assert_eq!(run.interpreter.exit_status, 0);
+        assert_eq!(run.native.exit_status, 0);
+        for observation in [&run.interpreter, &run.native] {
+            let [event] = observation.effect_trace.as_slice() else {
+                panic!("the leaf-symlink scenario must emit one metadata event")
+            };
+            assert_eq!(event.operation, HostOpV1::FsMetadata);
+            let CanonicalOutcomeV1::Success(CanonicalReplyV1::FileMetadata(metadata)) =
+                &event.outcome
+            else {
+                panic!("a leaf symlink must be described: {:?}", event.outcome)
+            };
+            assert_eq!(metadata.kind, ken_host::FsNodeKindV1::Symlink);
+            assert_eq!(metadata.size, b"../outside.bin".len() as u64);
         }
     }
 

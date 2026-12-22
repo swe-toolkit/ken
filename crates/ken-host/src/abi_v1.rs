@@ -644,6 +644,13 @@ enum ReadTarget {
     Leaf(ScopedLeaf),
 }
 
+/// Whether a final symlink is refused or is itself the target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeafLink {
+    Refuse,
+    Itself,
+}
+
 impl ProcessHost {
     fn reject_symlink(parent: &RootedHandle, leaf: &PathComponent) -> Result<(), FileErrorCauseV1> {
         if crate::readlink_at(parent, leaf).is_ok() {
@@ -719,20 +726,25 @@ impl ProcessHost {
     fn parent(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ScopedLeaf, FileErrorCauseV1> {
         let (components, suffix) = Self::components(path)?;
         Self::require_leaf(&components)?;
-        Self::walk(grant, &components, suffix)
+        Self::walk(grant, &components, suffix, LeafLink::Refuse)
     }
 
     /// Resolve the target of an operation that only reads it (metadata,
     /// read, read-only open, directory open). A target with no named
     /// component is the grant's root: the held root handle, which the
     /// operation reopens read-only with `O_DIRECTORY`. No path component is
-    /// resolved for it, so it adds no symlink exposure.
-    fn read_target(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ReadTarget, FileErrorCauseV1> {
+    /// resolved for it, so it adds no symlink exposure. An operation that
+    /// only describes the entry passes `LeafLink::Itself`.
+    fn read_target(
+        grant: &CapabilityGrantV1,
+        path: &[u8],
+        leaf_link: LeafLink,
+    ) -> Result<ReadTarget, FileErrorCauseV1> {
         let (components, suffix) = Self::components(path)?;
         if components.is_empty() {
             return Self::root(grant).map(ReadTarget::Root);
         }
-        Self::walk(grant, &components, suffix).map(ReadTarget::Leaf)
+        Self::walk(grant, &components, suffix, leaf_link).map(ReadTarget::Leaf)
     }
 
     /// Resolve the target of an operation that creates, removes or moves
@@ -745,13 +757,14 @@ impl ProcessHost {
         if suffix == LeafSuffix::Dot {
             return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
         }
-        Self::walk(grant, &components, suffix)
+        Self::walk(grant, &components, suffix, LeafLink::Refuse)
     }
 
     fn walk(
         grant: &CapabilityGrantV1,
         components: &[&[u8]],
         suffix: LeafSuffix,
+        leaf_link: LeafLink,
     ) -> Result<ScopedLeaf, FileErrorCauseV1> {
         let mut current = Self::root(grant)?;
         for component in &components[..components.len() - 1] {
@@ -761,7 +774,11 @@ impl ProcessHost {
                 .map_err(host_error)?;
         }
         let leaf = PathComponent::new(components[components.len() - 1]).map_err(host_error)?;
-        Self::reject_symlink(&current, &leaf)?;
+        // `x/` and `x/.` ask for the directory a link names, so a link there
+        // is refused.
+        if leaf_link == LeafLink::Refuse || suffix != LeafSuffix::None {
+            Self::reject_symlink(&current, &leaf)?;
+        }
         Ok(ScopedLeaf {
             parent: current,
             leaf,
@@ -778,6 +795,16 @@ impl ProcessHost {
             OpenRequest::ReadDirectory
         } else {
             request
+        }
+    }
+
+    /// The leaf-open request for a target that is only described. It never
+    /// opens the leaf for reading.
+    fn metadata_request(target: &ScopedLeaf) -> OpenRequest {
+        if target.directory_leaf {
+            OpenRequest::MetadataDirectory
+        } else {
+            OpenRequest::Metadata
         }
     }
 
@@ -928,7 +955,7 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<Vec<u8>, FileErrorCauseV1> {
-        let handle = match Self::read_target(grant, path)? {
+        let handle = match Self::read_target(grant, path, LeafLink::Refuse)? {
             ReadTarget::Root(root) => crate::reopen_directory_v1(&root),
             ReadTarget::Leaf(target) => {
                 let request = Self::read_request(&target, OpenRequest::Read);
@@ -988,12 +1015,13 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<crate::FileMetadataV1, FileErrorCauseV1> {
-        let handle = match Self::read_target(grant, path)? {
+        let handle = match Self::read_target(grant, path, LeafLink::Itself)? {
             ReadTarget::Root(root) => crate::reopen_directory_v1(&root),
-            ReadTarget::Leaf(target) => {
-                let request = Self::read_request(&target, OpenRequest::Read);
-                crate::open_at(&target.parent, &target.leaf, request)
-            }
+            ReadTarget::Leaf(target) => crate::open_at(
+                &target.parent,
+                &target.leaf,
+                Self::metadata_request(&target),
+            ),
         }
         .map_err(host_error)?;
         crate::file_metadata_v1(&handle).map_err(host_error)
@@ -1004,7 +1032,7 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<crate::ResourceHandleV1, FileErrorCauseV1> {
-        match Self::read_target(grant, path)? {
+        match Self::read_target(grant, path, LeafLink::Refuse)? {
             ReadTarget::Root(root) => crate::reopen_directory_resource_v1(&root),
             ReadTarget::Leaf(ScopedLeaf { parent, leaf, .. }) => {
                 crate::open_resource_at_v1(&parent, &leaf, OpenRequest::ReadDirectory)
@@ -1100,7 +1128,11 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         mode: crate::FsOpenModeV1,
     ) -> Result<crate::ResourceHandleV1, FileErrorCauseV1> {
-        let target = match Self::read_target(grant, path)? {
+        let leaf_link = match mode {
+            crate::FsOpenModeV1::Metadata => LeafLink::Itself,
+            crate::FsOpenModeV1::Read | crate::FsOpenModeV1::WriteCreate(_) => LeafLink::Refuse,
+        };
+        let target = match Self::read_target(grant, path, leaf_link)? {
             ReadTarget::Root(root) => {
                 return match mode {
                     crate::FsOpenModeV1::Read | crate::FsOpenModeV1::Metadata => {
@@ -1114,9 +1146,8 @@ impl HostEffectBackendV1 for ProcessHost {
             ReadTarget::Leaf(target) => target,
         };
         let request = match mode {
-            crate::FsOpenModeV1::Read | crate::FsOpenModeV1::Metadata => {
-                Self::read_request(&target, OpenRequest::Read)
-            }
+            crate::FsOpenModeV1::Read => Self::read_request(&target, OpenRequest::Read),
+            crate::FsOpenModeV1::Metadata => Self::metadata_request(&target),
             crate::FsOpenModeV1::WriteCreate(_) if target.directory_leaf => {
                 return Err(Self::directory_leaf_write_refusal(&target));
             }

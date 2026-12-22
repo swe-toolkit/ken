@@ -17,6 +17,7 @@ struct FsEnv {
     read_bytes: ken_kernel::GlobalId,
     write_file: ken_kernel::GlobalId,
     change_mode: ken_kernel::GlobalId,
+    file_metadata: ken_kernel::GlobalId,
     afull: ken_kernel::GlobalId,
     create_or_truncate: ken_kernel::GlobalId,
     ok: ken_kernel::GlobalId,
@@ -34,6 +35,7 @@ fn fs_env() -> FsEnv {
         read_bytes: get("read_bytes"),
         write_file: get("write_file"),
         change_mode: get("change_mode"),
+        file_metadata: get("file_metadata"),
         afull: get("AFull"),
         create_or_truncate: get("CreatePolicy.CreateOrTruncate"),
         ok: console.ok_id,
@@ -48,11 +50,12 @@ enum DriverOp<'a> {
     Read,
     Write(&'a [u8]),
     ChangeMode(i64),
+    Metadata,
 }
 
 fn drive(
     env: &FsEnv,
-    host: &mut CaptureHost,
+    host: &mut impl HostHandler,
     cap: &Cap,
     path: &[u8],
     op: DriverOp<'_>,
@@ -62,6 +65,7 @@ fn drive(
         DriverOp::Read => env.read_bytes,
         DriverOp::Write(_) => env.write_file,
         DriverOp::ChangeMode(_) => env.change_mode,
+        DriverOp::Metadata => env.file_metadata,
     };
     let mut tree = ken_interp::eval(
         &[],
@@ -182,6 +186,135 @@ fn symlink_policy_pairs_reach_the_real_dispatch_and_resolver() {
     assert_err(&env, &denied);
     assert_eq!(host.fs_denials().last(), Some(&CapabilityDenied::SymlinkDenied));
     assert_eq!(host.fs_trace().len(), before);
+}
+
+/// `file_metadata` of `path` through the real dispatch, as its kind and size
+/// or its `IOError`.
+fn describe(env: &FsEnv, host: &mut impl HostHandler, cap: &Cap, path: &[u8]) -> String {
+    let EvalVal::Ctor { id, args, .. } = drive(env, host, cap, path, DriverOp::Metadata) else {
+        panic!("file_metadata returns a Result");
+    };
+    let Some(EvalVal::Ctor { args: fields, .. }) = args.last() else {
+        panic!("a Result carries one value");
+    };
+    let name = |value: Option<&EvalVal>, names: &[&str]| {
+        let Some(EvalVal::Ctor { id, .. }) = value else {
+            panic!("a named constructor: {value:?}");
+        };
+        names
+            .iter()
+            .find(|name| env.elab.globals.get(**name) == Some(id))
+            .unwrap_or_else(|| panic!("an expected constructor: {value:?}"))
+            .rsplit('.')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    if id == env.err {
+        return name(fields.last(), &["IOError.CapabilityDenied", "IOError.NotFound"]);
+    }
+    assert_eq!(id, env.ok);
+    let size = match fields.first() {
+        Some(EvalVal::Int(size)) => size.to_string(),
+        Some(EvalVal::BigInt(size)) => size.to_string(),
+        other => panic!("metadata starts with the size: {other:?}"),
+    };
+    let kinds = [
+        "FileKind.KFile",
+        "FileKind.KDirectory",
+        "FileKind.KSymlink",
+        "FileKind.KOther",
+    ];
+    format!("{} {size}", name(fields.get(1), &kinds))
+}
+
+/// Promise class: durable invariant (ADR 0017 §3b step 4).
+///
+/// MEASURED: through the real dispatch, `file_metadata` of the same tree on
+/// `CaptureHost` and on `PosixHost`. Under `NoFollow` a final link is
+/// reported as itself, with its own target text's length; under
+/// `FollowWithinScope` the same link describes the file it names. CLAIMED:
+/// the metadata open, which succeeds on a link, does not turn
+/// `FollowWithinScope` into `NoFollow`, and the model agrees with the real
+/// host. THE GAP: the native lane has no `FollowWithinScope` grant.
+#[test]
+fn metadata_reports_a_final_link_itself_or_follows_it_by_policy_on_both_hosts() {
+    let env = fs_env();
+    let mut capture = CaptureHost::new(Vec::new());
+    capture.insert_directory(b"dir1/real".to_vec());
+    capture.insert_file(b"dir1/real/x".to_vec(), b"seven77".to_vec());
+    capture.insert_file(b"dir1/x".to_vec(), b"seven77".to_vec());
+    capture.insert_file(b"o7".to_vec(), b"seven77".to_vec());
+    let directory = std::env::temp_dir().join(format!(
+        "ken-i5-metadata-link-policy-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(directory.join("dir1/real")).unwrap();
+    for file in ["dir1/real/x", "dir1/x", "o7"] {
+        std::fs::write(directory.join(file), b"seven77").unwrap();
+    }
+    for (link, target) in [
+        ("dir1/inside", "real/x"),
+        ("dir1/outside", "../o7"),
+        ("dir1/dangling", "gone"),
+        ("dir1/loop", "loop"),
+        ("dir1/alias", "real"),
+    ] {
+        capture.insert_symlink(link.as_bytes().to_vec(), target.as_bytes().to_vec());
+        std::os::unix::fs::symlink(target, directory.join(link)).unwrap();
+    }
+    let mut posix = ken_interp::PosixHost::new_at(&directory);
+
+    for (policy, rows) in [
+        (
+            SymlinkPolicy::NoFollow,
+            [
+                ("x", "KFile 7"),
+                ("inside", "KSymlink 6"),
+                ("outside", "KSymlink 5"),
+                ("dangling", "KSymlink 4"),
+                ("loop", "KSymlink 4"),
+                ("alias", "KSymlink 4"),
+                ("alias/", "CapabilityDenied"),
+                ("alias/.", "CapabilityDenied"),
+                ("alias/x", "CapabilityDenied"),
+            ],
+        ),
+        (
+            SymlinkPolicy::FollowWithinScope,
+            [
+                ("x", "KFile 7"),
+                ("inside", "KFile 7"),
+                ("outside", "CapabilityDenied"),
+                ("dangling", "NotFound"),
+                ("loop", "CapabilityDenied"),
+                ("alias", "KDirectory"),
+                ("alias/", "KDirectory"),
+                ("alias/.", "KDirectory"),
+                ("alias/x", "KFile 7"),
+            ],
+        ),
+    ] {
+        let model = capture
+            .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::METADATA, policy)
+            .unwrap();
+        let real = posix
+            .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::METADATA, policy)
+            .unwrap();
+        for (path, expected) in rows {
+            // A directory's size is the host's own, so only its kind is compared.
+            let shown = |found: String| match found.strip_prefix("KDirectory ") {
+                Some(_) => "KDirectory".to_string(),
+                None => found,
+            };
+            let on_model = shown(describe(&env, &mut capture, &model, path.as_bytes()));
+            let on_host = shown(describe(&env, &mut posix, &real, path.as_bytes()));
+            assert_eq!(on_model, expected, "CaptureHost {policy:?} {path}");
+            assert_eq!(on_host, expected, "PosixHost {policy:?} {path}");
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
