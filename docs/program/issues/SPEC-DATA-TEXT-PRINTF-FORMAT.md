@@ -31,8 +31,12 @@ reading an integer operand, and rendering a value into a padded field.
 | `printf '%d\n' 1x` | `1`, with `'1x': value not completely converted`, exit 1 |
 | `printf '%d\n' ''` | `0`, with `'': expected a numeric value`, exit 1 |
 | `printf '%d\n' 99999999999999999999` | `9223372036854775807`, with `Numerical result out of range`, exit 1 |
-| `printf '%y\n' 1`, `printf '%5%\n'` | `%y: invalid conversion specification`, exit 1 |
+| `printf '%y\n' 1` | no output, with `%y: invalid conversion specification`, exit 1 |
+| `printf '%5%\n'` | no output, with `%5%: invalid conversion specification`, exit 1 |
 | `printf x a b` | `x`, with a warning about excess arguments, exit 0 |
+
+The messages are GNU's, recorded for the client. The package returns which
+failure it was and the directive's bytes, not the text.
 
 - **`Data.Text.PercentTemplate` is not enough.** Its scanner knows no `*` and
   no `N$`, so it reads `%*d` as a complete directive ending in `*`. Chapter
