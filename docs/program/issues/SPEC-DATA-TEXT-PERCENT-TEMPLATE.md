@@ -23,7 +23,8 @@ segment is one of:
 - **literal text**, holding no `%`;
 - **a directive**: its flags, optional width, optional precision, modifiers
   and final byte;
-- **an incomplete directive**, when the template ends before the final byte.
+- **an unfinished directive**, with no final byte: the template ends first,
+  or, in `date` only, another `%` starts the next directive.
 
 The function decides where each directive starts and ends. What a directive
 prints, and what an unknown one does, stays with each tool.
@@ -34,36 +35,43 @@ The two dialects:
 
 | | `stat -c` | `date +` |
 |---|---|---|
-| Flags | `-`, `+`, space, `#`, `0`, `'` | `-`, `_`, `0`, `^`, `#`, `+` |
+| Flags | `-`, `+`, space, `#`, `0`, `'`, `I` | `-`, `_`, `0`, `^`, `#`, `+` |
 | Width | decimal digits | decimal digits |
 | Precision | `.` then digits, or `.` alone | none |
-| Modifiers | `H` or `L`, before `d` or `r` | `:` repeated, `E` or `O` |
+| Modifiers | `H` or `L`, before `d` or `r` | optional `E` or `O`, then optional `:` run before `z` |
+| `%` after a nonempty prefix | is the final byte | starts a new directive |
 
 Measured outputs that fix the boundaries (`probe` is a 3-byte file; the date
-is 9 February 2024):
+is 9 February 2024; `date` pads an unknown directive to its width):
 
 | Template | `stat -c` | `date +` |
 |---|---|---|
 | `%%` | `%` | `%` |
 | `x%` | `x%` | `x%` |
 | `%-` | error, names `%-` | `%-` |
-| `%5` | error, names `%5` | `%5` |
-| `%5%` | error, names `%5%` | `%5%` |
+| `%5` | error, names `%5` | `   %5` |
+| `%5%` | error, names `%5%` | `   %5%` |
+| `%5%Y` | error, names `%5%` | `   %52024` |
 | `%Q` | `?` | `%Q` |
-| `%5Q` | `?` | `%5Q` |
+| `%5Q` | `?` | `  %5Q` |
 
 - `stat -c '%_5s'` prints `?5s`: `_` is not a flag there, so it is the final
   byte. `date '+%_5d'` prints `    9`: `_` is a flag.
 - `stat -c '%.3X'` prints `1709168523.000`; `%.X` also has a precision.
-- `date '+%5:z'` prints `+0:00` and `%:d` prints `%:d`, so the colons come
-  after the width and belong to the directive's text.
+- `date '+%5:z'` prints `+0:00`, so colons come after the width. They are
+  modifiers only when `z` ends the run: `%10::d` prints `%10:` padded to ten
+  columns, then `:d`, while `%10::::z` pads the whole `%10::::z`.
 - `H` and `L` are modifiers only when `d` or `r` follows: `stat -c '%Hd'`
-  prints `0`, and `%Hs` prints `?s`, an unknown `H` and then a literal `s`.
+  prints the device's major number, and `%Hs` prints `?s`, an unknown `H` and
+  then a literal `s`.
 - `date` prints `%E5y`, `%EOy` and `%::::z` back unchanged, and `%5Ey` as
   `   24`.
 - Flags repeat and mix: `%--5s` in stat, `%-_d` and `%_-d` in date.
 - Both tools reproduce a directive's exact text, in an error or as output, so
   each segment must give back its own bytes.
+
+- `E` or `O` combines with a colon run after it, not before: `date '+%E:z'`
+  prints `+00:00`, and `%:Ez` prints `%:Ez`, a final `:` and then `Ez`.
 
 The author measures any further case the seed uses. If a fixed input is false
 on the landed base, stop and report the mismatch.
@@ -78,22 +86,26 @@ on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect).** Rules the home, the names, how a dialect is given
-  (two constants, or a record of byte classes), the carrier for width and
-  precision, which must not be Peano for a width such as `2000000000`, and
-  the law list. It covers at least:
+- **AC-0 (Architect), ruled `evt_42zfsm8dng5ht`.** Rules the home, the names,
+  how a dialect is given (two constants, or a record of byte classes), the
+  carrier for width and precision, which must not be Peano for a width such as
+  `2000000000`, and the law list. It covers at least:
   - **Lossless:** the segments' bytes, joined in order, are the template.
   - **Literal:** no literal segment holds `%`, none is empty, and no two are
     adjacent.
   - **Directive:** a directive's text starts with `%`, its flags are the
-    dialect's, and its final byte is the first byte that the dialect's
-    flags, width, precision and modifiers cannot take.
+    dialect's, and its final byte is the first byte that the dialect's flags,
+    width, precision and modifiers cannot take. An unfinished directive is
+    followed by the end of the template or, in `date`, by a segment that starts
+    with `%`.
 - **AC-1.** The chapter states the function and every law by public type, and
   the package proves the laws. CV and Architect review, then a Decision.
 - **AC-2.** The seed and the test carry every template above in both dialects,
-  as segments. Two mutants, each shown red and then restored: accepting `_`
-  as a stat flag reddens stat's `%_5s`, and dropping the colons from date's
-  modifiers reddens `%5:z`.
+  as segments. Add the ruling's five rows. Four mutants, each shown red and
+  then restored: accepting `_` as a stat flag reddens stat's `%_5s`, dropping
+  the colons from date's modifiers reddens `%5:z`, letting date take `%` as a
+  final byte reddens date's `%5%Y`, and giving date only the colon rule reddens
+  `%E:z`.
 
 ## Stop
 
