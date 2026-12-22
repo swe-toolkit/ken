@@ -16,6 +16,8 @@ pub(super) enum NativePrimitive {
     AddInt,
     SubInt,
     MulInt,
+    DivInt,
+    ModInt,
     EqInt,
     LeqInt,
     Uint8ToInt,
@@ -60,10 +62,12 @@ pub(super) enum OperandRoute {
 }
 
 impl NativePrimitive {
-    pub(super) const ALL: [Self; 27] = [
+    pub(super) const ALL: [Self; 29] = [
         Self::AddInt,
         Self::SubInt,
         Self::MulInt,
+        Self::DivInt,
+        Self::ModInt,
         Self::EqInt,
         Self::LeqInt,
         Self::Uint8ToInt,
@@ -96,6 +100,8 @@ impl NativePrimitive {
             Self::AddInt => "add_int",
             Self::SubInt => "sub_int",
             Self::MulInt => "mul_int",
+            Self::DivInt => "div_int",
+            Self::ModInt => "mod_int",
             Self::EqInt => "eq_int",
             Self::LeqInt => "leq_int",
             Self::Uint8ToInt => "uint8_to_int",
@@ -133,6 +139,8 @@ impl NativePrimitive {
             Self::AddInt => OperandRoute::Scalar(ScalarOperand::Int),
             Self::SubInt => OperandRoute::Scalar(ScalarOperand::Int),
             Self::MulInt => OperandRoute::Scalar(ScalarOperand::Int),
+            Self::DivInt => OperandRoute::Scalar(ScalarOperand::Int),
+            Self::ModInt => OperandRoute::Scalar(ScalarOperand::Int),
             Self::EqInt => OperandRoute::Scalar(ScalarOperand::Int),
             Self::LeqInt => OperandRoute::Scalar(ScalarOperand::Int),
             Self::Uint8ToInt => OperandRoute::Scalar(ScalarOperand::Int),
@@ -171,6 +179,8 @@ mod operand_table_tests {
             "add_int",
             "sub_int",
             "mul_int",
+            "div_int",
+            "mod_int",
             "eq_int",
             "leq_int",
             "uint8_to_int",
@@ -208,6 +218,8 @@ mod operand_table_tests {
             (NativePrimitive::AddInt, OperandRoute::Scalar(ScalarOperand::Int)),
             (NativePrimitive::SubInt, OperandRoute::Scalar(ScalarOperand::Int)),
             (NativePrimitive::MulInt, OperandRoute::Scalar(ScalarOperand::Int)),
+            (NativePrimitive::DivInt, OperandRoute::Scalar(ScalarOperand::Int)),
+            (NativePrimitive::ModInt, OperandRoute::Scalar(ScalarOperand::Int)),
             (NativePrimitive::EqInt, OperandRoute::Scalar(ScalarOperand::Int)),
             (NativePrimitive::LeqInt, OperandRoute::Scalar(ScalarOperand::Int)),
             (NativePrimitive::Uint8ToInt, OperandRoute::Scalar(ScalarOperand::Int)),
@@ -490,6 +502,16 @@ impl<'a> Lowering<'a> {
             NativePrimitive::MulInt => self.lower_int_binop(builder, native.symbol(), lowered_args, |lhs, rhs| {
                 lhs.checked_mul(rhs)
             }),
+            // Truncated toward zero, as ken-interp's `exact_int_divmod`. The
+            // helper returns a nonzero status for a zero divisor, so the
+            // status check below aborts and no value is produced. `None` here
+            // only means the result is not known while compiling.
+            NativePrimitive::DivInt => self.lower_int_binop(builder, native.symbol(), lowered_args, |lhs, rhs| {
+                lhs.checked_div(rhs)
+            }),
+            NativePrimitive::ModInt => self.lower_int_binop(builder, native.symbol(), lowered_args, |lhs, rhs| {
+                lhs.checked_rem(rhs)
+            }),
             NativePrimitive::EqInt => self.lower_int_cmp(
                 builder,
                 native.symbol(),
@@ -643,6 +665,8 @@ impl<'a> Lowering<'a> {
                 Some(NativePrimitive::AddInt) => 0,
                 Some(NativePrimitive::SubInt) => 1,
                 Some(NativePrimitive::MulInt) => 2,
+                Some(NativePrimitive::DivInt) => crate::native_int_clif::BINOP_DIV,
+                Some(NativePrimitive::ModInt) => crate::native_int_clif::BINOP_MOD,
                 _ => unreachable!("caller supplies exact Int arithmetic symbol"),
             },
         );

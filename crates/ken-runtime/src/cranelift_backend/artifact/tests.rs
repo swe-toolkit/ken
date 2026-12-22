@@ -399,3 +399,126 @@ fn px8i_local_helpers_reject_invalid_zero_stale_and_wrong_arena_slots() {
     assert_eq!(check(&mut second, crate::NATIVE_INT_BIG_TAG_V1, slot), -1);
     assert_eq!(check(&mut first, 9, slot), -1);
 }
+
+/// The emitted `binop` division, called directly on exact operand pairs.
+///
+/// Promise class: durable invariant. The law holds for any division algorithm
+/// that truncates toward zero.
+///
+/// MEASURED: for each pair `(a, b)` with `b` nonzero, `q` and `r` from the
+/// emitted helper satisfy `q * b + r = a`, `|r| < |b|`, and `r` is zero or has
+/// the sign of `a`. For `b = 0` both operations return the failure status and
+/// leave the output words untouched.
+/// CLAIMED: the helper computes division truncated toward zero on every
+/// magnitude; those three facts determine `q` and `r` uniquely.
+/// THE GAP: the law is checked on a fixed boundary set and a fixed
+/// pseudo-random sweep up to five limbs, not on all integers.
+#[test]
+fn emitted_division_satisfies_the_truncated_division_law() {
+    use crate::{RuntimeIntV1, Sign};
+    use std::cmp::Ordering;
+
+    type Pair = [u64; 2];
+    type Intern =
+        extern "C" fn(*mut crate::NativeIntArenaV1, u64, *const u64, u64, *mut Pair) -> i64;
+    type Binop =
+        extern "C" fn(*mut crate::NativeIntArenaV1, u64, u64, u64, u64, u64, *mut Pair) -> i64;
+    type Export = extern "C" fn(*mut crate::NativeIntArenaV1, u64, u64) -> i64;
+
+    let mut module = new_jit_module().expect("JIT module constructs");
+    let helpers = crate::native_int_clif::emit_native_int_local_graph(&mut module, false)
+        .expect("local helper graph emits");
+    module.finalize_definitions().expect("helpers finalize");
+    let intern: Intern = unsafe { mem::transmute(module.get_finalized_function(helpers.intern)) };
+    let binop: Binop = unsafe { mem::transmute(module.get_finalized_function(helpers.binop)) };
+    let export: Export = unsafe { mem::transmute(module.get_finalized_function(helpers.export)) };
+
+    let divide = |a: &RuntimeIntV1, b: &RuntimeIntV1, op: i64| -> Option<RuntimeIntV1> {
+        let mut arena = crate::NativeIntArenaV1::default();
+        let mut word = |value: &RuntimeIntV1| {
+            let (sign, limbs) = value.canonical_sign_and_limbs();
+            let mut pair = [u64::MAX; 2];
+            let status = intern(&mut arena, sign, limbs.as_ptr(), limbs.len() as u64, &mut pair);
+            assert_eq!(status, 0);
+            pair
+        };
+        let (a, b) = (word(a), word(b));
+        let mut output = [u64::MAX; 2];
+        let status = binop(&mut arena, op as u64, a[0], a[1], b[0], b[1], &mut output);
+        if status != 0 {
+            assert_eq!(output, [u64::MAX; 2], "a refusal writes no value");
+            return None;
+        }
+        assert_eq!(export(&mut arena, output[0], output[1]), 0);
+        Some(arena.decode_final_export().expect("the result is canonical"))
+    };
+
+    let int = |negative: bool, limbs: Vec<u64>| {
+        let sign = if negative { Sign::Negative } else { Sign::NonNegative };
+        RuntimeIntV1::from_canonical_parts(sign, limbs)
+    };
+    let zero = RuntimeIntV1::Small(0);
+    let magnitude = |value: &RuntimeIntV1| int(false, value.canonical_sign_and_limbs().1);
+
+    let mut values = [0, 1, 2, 3, 7, 10, i64::MAX, i64::MIN]
+        .into_iter()
+        .flat_map(|value: i64| [value, value.wrapping_neg()])
+        .map(RuntimeIntV1::Small)
+        .collect::<Vec<_>>();
+    for negative in [false, true] {
+        for limbs in [
+            vec![1 << 63],
+            vec![u64::MAX],
+            vec![0, 1],
+            vec![u64::MAX, u64::MAX],
+            vec![0, 0, 1],
+            vec![1, 0, 1 << 63],
+        ] {
+            values.push(int(negative, limbs));
+        }
+    }
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for round in 0..40 {
+        let limbs = (0..round % 5 + 1).map(|_| next()).collect::<Vec<_>>();
+        values.push(int(next() & 1 == 1, limbs));
+    }
+
+    for a in &values {
+        for b in &values {
+            let quotient = divide(a, b, crate::native_int_clif::BINOP_DIV);
+            let remainder = divide(a, b, crate::native_int_clif::BINOP_MOD);
+            if b.exact_cmp(&zero) == Ordering::Equal {
+                assert_eq!((quotient, remainder), (None, None), "{a} by zero");
+                continue;
+            }
+            let (Some(q), Some(r)) = (quotient, remainder) else {
+                panic!("{a} divided by {b} was refused");
+            };
+            assert_eq!(&q.mul(b).add(&r), a, "{a} = {q} * {b} + {r}");
+            assert_eq!(
+                magnitude(&r).exact_cmp(&magnitude(b)),
+                Ordering::Less,
+                "|{r}| < |{b}|"
+            );
+            assert!(
+                r == zero || r.canonical_sign_and_limbs().0 == a.canonical_sign_and_limbs().0,
+                "{r} has the sign of {a}"
+            );
+        }
+    }
+    assert_eq!(
+        divide(
+            &RuntimeIntV1::Small(i64::MIN),
+            &RuntimeIntV1::Small(-1),
+            crate::native_int_clif::BINOP_DIV,
+        ),
+        Some(int(false, vec![1 << 63])),
+        "the one Small quotient outside i64 is promoted, not refused"
+    );
+}
