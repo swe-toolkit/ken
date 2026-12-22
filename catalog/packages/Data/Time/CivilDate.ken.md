@@ -5048,7 +5048,16 @@ theorem one_quarter_size
 theorem one_century_size
       (leap : Bool)
     : Equal Nat (slots (century_layout leap)) (year_index hundred) =
-  span_of (century_layout leap) n1200 (century_slots leap)
+  trans
+    Nat
+    (slots (century_layout leap))
+    (nat_of_bin n1200)
+    (year_index hundred)
+    (span_of (century_layout leap) n1200 (century_slots leap))
+    century_months
+
+theorem century_months : Equal Nat (nat_of_bin n1200) (year_index hundred) =
+  (proof value for bin_mul) (BinOf months_in_year) (BinOf century_year_count)
 
 theorem common_three
       (era : BinNat) (q : Nat)
@@ -5192,47 +5201,97 @@ theorem century_at
     (century_head era c leap flag)
     (century_quarters era c)
 
-theorem common_century_when_after_first
-      (k : Nat) (small : IsTrue (lt_nat k three))
-    : Equal Bool (leap_at (mul hundred (Suc k))) False =
+theorem common_century
+      (c : Nat)
+      (positive : IsTrue (lt_nat Zero (mul hundred c)))
+      (small : IsTrue (lt_nat c four))
+    : Equal Bool (leap_at (mul hundred c)) False =
+  shifted_leap_from_divisibility
+    (bin_of_nat (mul hundred c))
+    True
+    True
+    False
+    (century_by4 c)
+    (century_by100 c)
+    (century_not400 c positive (century_below_era c small))
+
+theorem century_by4 (c : Nat) : Equal Bool (nat_divides four_years_count (mul hundred c)) True =
   let
-    c : Nat = Suc k;
     y : Nat = mul hundred c;
     groups4 : Nat = mul twenty_five c;
-    as4 : Nat = mul four groups4;
-    by4 : IsTrue (nat_divides four_years_count y) =
-      trans
-        Bool
-        (nat_divides four_years_count y)
-        (nat_divides four_years_count as4)
-        True
-        (cong Nat Bool y as4 (nat_divides four_years_count) (century_plus_quarter c Zero))
-        (divisible_by_four_at groups4);
-    by100 : IsTrue (nat_divides century_year_count y) =
-      nat_shift_preserves_division century_year_count Zero c;
-    not400 : Equal Bool (nat_divides era_year_count y) False =
-      not_divisible_for_positive
-        era_year_count
-        y
-        Proved
-        (mul_preserves_lt_from_right c four (pred_small hundred) small)
+    as4 : Nat = mul four groups4
   in
-    shifted_leap_from_divisibility (bin_of_nat y) True True False by4 by100 not400
+    trans
+      Bool
+      (nat_divides four_years_count y)
+      (nat_divides four_years_count as4)
+      True
+      (cong Nat Bool y as4 (nat_divides four_years_count) (century_plus_quarter c Zero))
+      (divisible_by_four_at groups4)
+
+theorem century_by100
+      (c : Nat)
+    : Equal Bool (nat_divides century_year_count (mul hundred c)) True =
+  nat_shift_preserves_division century_year_count Zero c
+
+theorem century_not400
+      (c : Nat)
+      (positive : IsTrue (lt_nat Zero (mul hundred c)))
+      (below : IsTrue (lt_nat (mul hundred c) (nat_of_bin (BinOf era_year_count))))
+    : Equal Bool (nat_divides era_year_count (mul hundred c)) False =
+  not_divisible_for_positive era_year_count (mul hundred c) positive below
+
+theorem four_centuries : Equal Nat (mul hundred four) (nat_of_bin (BinOf era_year_count)) =
+  sym
+    Nat
+    (nat_of_bin (bin_mul (BinOf century_year_count) (BinOf four_years_count)))
+    (mul hundred four)
+    ((proof value for bin_mul) (BinOf century_year_count) (BinOf four_years_count))
+
+theorem hundred_scales
+      (h : Nat)
+      (p : Nat)
+      (same : Equal Nat (Suc p) h)
+      (a : Nat)
+      (b : Nat)
+      (strict : IsTrue (lt_nat a b))
+    : IsTrue (lt_nat (mul h a) (mul h b)) =
+  J (λv _. IsTrue (lt_nat (mul v a) (mul v b))) (mul_preserves_lt_from_right a b p strict) same
+
+theorem century_below_era
+      (c : Nat) (small : IsTrue (lt_nat c four))
+    : IsTrue (lt_nat (mul hundred c) (nat_of_bin (BinOf era_year_count))) =
+  J
+    (λv _. IsTrue (lt_nat (mul hundred c) v))
+    (hundred_scales hundred (pred_small hundred) Proved c four small)
+    four_centuries
+
+theorem later_century_from
+      (era : BinNat)
+      (c : Nat)
+      (start : Nat)
+      (aligned : Equal Nat (mul hundred c) start)
+      (positive : IsTrue (lt_nat Zero (mul hundred c)))
+      (small : IsTrue (lt_nat c four))
+    : follows_yearwise era start (century_layout False) =
+  year_rebase
+    era
+    (mul hundred c)
+    start
+    (century_layout False)
+    aligned
+    (century_at era c False (common_century c positive small))
 
 theorem later_century_at
       (era : BinNat) (k : Nat) (small : IsTrue (lt_nat k three))
     : follows_yearwise era (add hundred (mul hundred k)) (century_layout False) =
-  let
-    actual : Nat = mul hundred (Suc k);
-    start : Nat = add hundred (mul hundred k)
-  in
-    year_rebase
-      era
-      actual
-      start
-      (century_layout False)
-      ((proof comm for add) (mul hundred k) hundred)
-      (century_at era (Suc k) False (common_century_when_after_first k small))
+  later_century_from
+    era
+    (Suc k)
+    (add hundred (mul hundred k))
+    ((proof comm for add) (mul hundred k) hundred)
+    Proved
+    small
 
 theorem rest_centuries_rule
       (era : BinNat)
