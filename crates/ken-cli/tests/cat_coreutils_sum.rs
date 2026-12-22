@@ -490,6 +490,22 @@ fn missing_its_is_double_quoted() {
     missing("it's", "\"it's\"");
 }
 
+/// GNU quotes a brace only when it is the whole name.
+#[test]
+fn missing_open_brace_is_single_quoted() {
+    missing("{", "'{'");
+}
+
+#[test]
+fn missing_close_brace_is_single_quoted() {
+    missing("}", "'}'");
+}
+
+#[test]
+fn missing_brace_pair_is_bare() {
+    missing("{}", "{}");
+}
+
 /// AC-2. Promise class: normative compatibility vector. The stderr lines are
 /// GNU 9.7's for a missing file and a directory; the exit codes are the
 /// scheme of the other example tools. A file that cannot be opened or read

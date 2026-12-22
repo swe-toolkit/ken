@@ -293,10 +293,11 @@ A value is 2^63 or more exactly when its `bin_width` is at least 64.
 
 To GNU, N may also be a list of tab stops: `,` and the blanks separate
 them, and `/` or `+` may stand before a number. The tool supports none of
-these, so an N that holds one gets the usage line. Any other octet that is
-not a digit is refused with GNU's message, which quotes N from the first
-such octet on. A number that is too large as well gets both messages, in
-GNU's order. The quoting is `quote_operand_list` from
+these, so an N that holds one gets the usage line, unless it also holds an
+invalid character or starts with a number that is too large. Any other octet
+that is not a digit is refused with GNU's message, which quotes N from the
+first such octet on. A number that is too large as well gets both messages,
+in GNU's order. The quoting is `quote_operand_list` from
 `Data.Text.OperandQuote`.
 
 ```ken

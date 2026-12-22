@@ -398,6 +398,11 @@ may also be `#` or `~`, and in single quotes otherwise, with each single
 quote written `'\''` and each run of control octets written as `$'...'`
 with C escapes.
 
+A failed release of FILE or of the read buffer prints the same line, with
+the text for the error the host gave. The
+[divergences](#divergences-from-gnu-sha256sum) list it as a path not
+measured against GNU.
+
 ```ken
 fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
   bytes_concat
@@ -424,15 +429,15 @@ fn reason (cause : IOError) : Bytes =
     IOError.Other _ ↦ t "Unrecognized error"
   }
 
--- A host error carries its IOError; every other resource failure is the
--- tool's own and has no errno.
+-- A host error and a failed release carry the host's IOError; every other
+-- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
     ResourceError.ResourceHostIO cause ↦ reason cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ _ ↦ t "Unrecognized error";
+    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -518,6 +523,12 @@ fn t (text : String) : Bytes = bytes_encode text
   symbolic link out of the working directory, and have no errno. An errno
   the tool does not map, and a resource failure that carries no host error,
   print `Unrecognized error`.
+- **A failed release.** If closing FILE or releasing the read buffer
+  fails, the tool prints `sha256sum: NAME: REASON` with the reason for the
+  host's error and no digest line for that FILE. It still digests the files
+  after it, and exits 1. This path was not measured against GNU, so the tool
+  claims no parity for it. It is reviewed, not pinned: no row of this tool's
+  test makes a release fail.
 - **Write errors.** A failed write to stdout prints `sha256sum: write
   error`, as GNU does, but ends the run at once. GNU buffers its output and
   reports the failure once it has read every FILE, so the messages for later

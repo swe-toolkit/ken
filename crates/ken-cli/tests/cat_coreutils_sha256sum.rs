@@ -227,6 +227,22 @@ fn missing_its_is_double_quoted() {
     missing("it's", b"\"it's\"");
 }
 
+/// GNU quotes a brace only when it is the whole name.
+#[test]
+fn missing_open_brace_is_single_quoted() {
+    missing("{", b"'{'");
+}
+
+#[test]
+fn missing_close_brace_is_single_quoted() {
+    missing("}", b"'}'");
+}
+
+#[test]
+fn missing_brace_pair_is_bare() {
+    missing("{}", b"{}");
+}
+
 /// `(` is not safe inside double quotes, so the single quote is escaped
 /// inside single quotes instead.
 #[test]
