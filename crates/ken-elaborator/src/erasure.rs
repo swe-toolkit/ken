@@ -6162,6 +6162,54 @@ fn lower_checked_host_computation(
     if matches!(term, CheckedCoreBodyTerm::Unreachable) {
         return Ok(lower_unreachable(&owner));
     }
+    // Normalization keeps a `let` only for a computation that can fault
+    // (`42 §2`): run it here, before the host computation it scopes.
+    if let CheckedCoreBodyTerm::Let {
+        value,
+        body,
+        erased_value: false,
+        ..
+    } = term
+    {
+        let mut value_path = path.to_vec();
+        value_path.push(17);
+        let mut body_path = path.to_vec();
+        body_path.push(18);
+        let inner = branch_remap
+            .cloned()
+            .unwrap_or_default()
+            .enter_binding(false);
+        let value = lower_checked_host_value(
+            value,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth,
+            spine,
+            branch_remap,
+            &value_path,
+            native_plans.as_deref_mut(),
+            parent_oriented_frame,
+        )?;
+        let body = lower_checked_host_computation(
+            body,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth + 1,
+            spine,
+            Some(&inner),
+            &body_path,
+            native_plans,
+            parent_oriented_frame,
+        )?;
+        return Ok(RuntimeExpr::Let {
+            value: Box::new(value),
+            body: Box::new(body),
+        });
+    }
     // R2 force site: a bare thunk formal of the owner in host-computation
     // position runs its closure here, again at every force.
     if native_plans
