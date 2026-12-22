@@ -60,11 +60,10 @@ It differs from GNU `sum` in these ways:
   a file name. `--` is not accepted either.
 - An unknown option, `--help` and `--version` included, exits 2 with usage.
   GNU exits 1 for an unknown option; this tool keeps the cksum scheme.
-- `REASON` is the system's wording for a missing file (`No such file or
-  directory`), a directory (`Is a directory`) and a file without read
-  permission (`Permission denied`), the three GNU was observed to print. Any
-  other failure is reported as `cannot read file`, where GNU prints the
-  system's reason.
+- `REASON` is the system's wording for the error, as in GNU. Ken's own
+  refusals, such as for an absolute path, `..` or a symbolic link, print
+  `Capability denied` or `Capability revoked`; GNU opens such a path. A
+  failure that carries no host error is reported as `cannot read file`.
 
 **Time and memory.** Run locally with the debug build of `ken` on a shared
 machine, one run at a time, the 108894-octet file took 22 to 25 s under either

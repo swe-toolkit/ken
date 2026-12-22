@@ -6,8 +6,10 @@
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 // A run of this tool on these fixtures took 12 to 35 s on a busy shared machine,
@@ -35,19 +37,28 @@ struct Ran {
 /// Runs sort in a fresh directory holding `files`, with `args` as its
 /// arguments and nothing on stdin.
 fn run(files: &[(&str, &[u8])], args: &[&str]) -> Ran {
-    run_with(files, args, b"", None, false)
+    run_with(files, args, b"", None, Out::Kept)
+}
+
+/// Where a run's stdout goes.
+#[derive(Clone, Copy, Debug)]
+enum Out {
+    Kept,
+    /// `/dev/full`, so every write fails with ENOSPC.
+    Full,
+    /// A stream whose other end is closed, so every write fails with EPIPE.
+    NoReader,
 }
 
 /// Runs sort with `stdin` on standard input. `read_cap` caps every
-/// positioned read at that many octets; `full_stdout` sends stdout to
-/// `/dev/full`, so every write to it fails. The directory also holds an empty
-/// directory `d`.
+/// positioned read at that many octets, and `to` says where stdout goes. The
+/// directory also holds an empty directory `d`.
 fn run_with(
     files: &[(&str, &[u8])],
     args: &[&str],
     stdin: &[u8],
     read_cap: Option<usize>,
-    full_stdout: bool,
+    to: Out,
 ) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     for (name, bytes) in files {
@@ -55,10 +66,18 @@ fn run_with(
     }
     std::fs::create_dir(dir.path().join("d")).unwrap();
     std::fs::write(dir.path().join("stdin"), stdin).unwrap();
-    let stdout = if full_stdout {
-        File::options().write(true).open("/dev/full").unwrap()
-    } else {
-        File::create(dir.path().join("stdout")).unwrap()
+    let stdout: Stdio = match to {
+        Out::Kept => File::create(dir.path().join("stdout")).unwrap().into(),
+        Out::Full => File::options()
+            .write(true)
+            .open("/dev/full")
+            .unwrap()
+            .into(),
+        Out::NoReader => {
+            let (writer, reader) = UnixStream::pair().unwrap();
+            drop(reader);
+            OwnedFd::from(writer).into()
+        }
     };
     let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
     command
@@ -90,10 +109,9 @@ fn run_with(
     eprintln!("sort {args:?}: {:?} (watchdog {RUN:?})", started.elapsed());
     Ran {
         code: status.code().expect("sort exited with a code"),
-        stdout: if full_stdout {
-            Vec::new()
-        } else {
-            std::fs::read(dir.path().join("stdout")).unwrap()
+        stdout: match to {
+            Out::Kept => std::fs::read(dir.path().join("stdout")).unwrap(),
+            Out::Full | Out::NoReader => Vec::new(),
         },
         stderr: std::fs::read(dir.path().join("stderr")).unwrap(),
     }
@@ -232,7 +250,7 @@ fn output_is_the_byte_order_of_the_records_without_their_lf() {
     );
     let expected = emitted(&records, &SORTED);
     for cap in [None, Some(SHORT)] {
-        let ran = run_with(&[("input", &input)], &["input"], b"", cap, false);
+        let ran = run_with(&[("input", &input)], &["input"], b"", cap, Out::Kept);
         assert_eq!(ran.code, 0, "{:?}", String::from_utf8_lossy(&ran.stderr));
         assert_eq!(
             ran.stdout,
@@ -384,7 +402,7 @@ fn stdin_is_read_by_default_and_through_a_dash() {
     let stdin = format!("z\n{long}\nb");
     let expected = format!("b|{long}|z|");
     assert_sorted(
-        &run_with(&[], &[], stdin.as_bytes(), None, false),
+        &run_with(&[], &[], stdin.as_bytes(), None, Out::Kept),
         &expected,
     );
     let mixed = run_with(
@@ -392,17 +410,20 @@ fn stdin_is_read_by_default_and_through_a_dash() {
         &["in", "-r", "-"],
         b"b\nd",
         None,
-        false,
+        Out::Kept,
     );
     assert_sorted(&mixed, "d|c|b|a|");
 }
 
 /// Promise class: normative compatibility vector; GNU's message and exit
 /// code. No line of a readable file is printed. A file that cannot be opened
-/// is reported before a directory that comes ahead of it.
+/// is reported before a directory that comes ahead of it. `IOError` does not
+/// name the errno of a name of 256 octets, ENAMETOOLONG.
 #[test]
 fn unreadable_files_are_reported_as_gnu_does() {
-    let rows: [(&[&str], &str); 4] = [
+    let long = "n".repeat(256);
+    let too_long = format!("sort: cannot read: {long}: File name too long\n");
+    let rows: [(&[&str], &str); 5] = [
         (
             &["in", "nope"],
             "sort: cannot read: nope: No such file or directory\n",
@@ -416,6 +437,7 @@ fn unreadable_files_are_reported_as_gnu_does() {
             &["a b", "nope"],
             "sort: cannot read: 'a b': No such file or directory\n",
         ),
+        (&["in", &long], &too_long),
     ];
     for (args, stderr) in rows {
         let ran = run(&[("in", b"b\na\n")], args);
@@ -425,18 +447,28 @@ fn unreadable_files_are_reported_as_gnu_does() {
     }
 }
 
-/// Promise class: normative compatibility vector; the tool's own usage line
-/// and its exit code for a failed write. An unknown letter refuses the
-/// cluster it is in.
+/// Promise class: normative compatibility vector; the tool's own usage line.
+/// An unknown letter refuses the cluster it is in.
 #[test]
-fn refused_options_and_failed_writes() {
+fn refused_options_print_the_usage_line() {
     for args in [&["-nx", "in"][..], &["--reverse", "in"][..]] {
         let usage = run(&[("in", b"b\na\n")], args);
         assert_eq!(usage.code, 2, "{args:?}");
         assert!(usage.stdout.is_empty());
         assert_eq!(usage.stderr, b"usage: sort [-nru] [FILE...]\n");
     }
+}
 
-    let full = run_with(&[("in", b"b\na\n")], &["in"], b"", None, true);
-    assert_eq!(full.code, 3, "{:?}", String::from_utf8_lossy(&full.stderr));
+/// Promise class: normative compatibility vector. The message is the one GNU
+/// prints when the output does not fit in its buffer; exit 3 is the tool's
+/// own. A reader that has gone away ends the run without a message.
+#[test]
+fn a_failed_write_says_why_unless_the_reader_has_gone() {
+    let full = "sort: write failed: 'standard output': No space left on device\n\
+                sort: write error\n";
+    for (to, stderr) in [(Out::Full, full), (Out::NoReader, "")] {
+        let ran = run_with(&[("in", b"b\na\n")], &["in"], b"", None, to);
+        assert_eq!(String::from_utf8_lossy(&ran.stderr), stderr, "{to:?}");
+        assert_eq!(ran.code, 3, "{to:?}");
+    }
 }

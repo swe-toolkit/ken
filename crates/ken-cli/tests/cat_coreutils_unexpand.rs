@@ -418,8 +418,7 @@ fn unreadable_operands_are_named_and_skipped() {
 
 /// Promise class: normative compatibility vector for stdout and the exit
 /// code, recorded from GNU with the same fault injected by `strace`. The
-/// message is GNU's up to the reason, where GNU says `Input/output error`:
-/// `IOError` has no name for EIO, a stated divergence. The first
+/// message is GNU's too, though `IOError` has no name for EIO. The first
 /// read of `long` ends in `ab` and three SP, and the second fails. The next
 /// file's five SP complete that run, so its line is red if the tool goes on
 /// from the state it had before `long`.
@@ -441,7 +440,7 @@ fn a_failed_read_keeps_the_state_of_the_octets_before_it() {
         &ran,
         1,
         expected.as_bytes(),
-        "unexpand: long: Unrecognized error\n",
+        "unexpand: long: Input/output error\n",
     );
 }
 
@@ -456,7 +455,7 @@ fn a_failed_close_keeps_the_state() {
         Some(Fault::Close("p")),
         false,
     );
-    assert_ran(&ran, 1, b"\t", "unexpand: p: Unrecognized error\n");
+    assert_ran(&ran, 1, b"\t", "unexpand: p: Input/output error\n");
 }
 
 /// Promise class: normative compatibility vector; GNU's messages and exit

@@ -326,6 +326,27 @@ fn a_command_that_cannot_run_exits_126() {
     );
 }
 
+/// Promise class: normative compatibility vector. A COMMAND that is a
+/// symbolic link to itself gives ELOOP, which `IOError` does not name.
+#[test]
+fn a_command_that_is_a_link_to_itself_exits_126() {
+    let (args, ran) = run_with(
+        |root| {
+            std::os::unix::fs::symlink("loop", root.join("loop")).unwrap();
+            vec!["-i".into(), "./loop".into()]
+        },
+        None,
+        false,
+    );
+    check(
+        &args,
+        &ran,
+        126,
+        b"",
+        b"env: './loop': Too many levels of symbolic links\n",
+    );
+}
+
 /// GNU `env` quotes a name in C-locale style, unlike `ls`.
 #[test]
 fn a_missing_name_is_quoted_as_gnu_env_quotes_it() {

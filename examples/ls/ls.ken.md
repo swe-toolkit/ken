@@ -49,6 +49,8 @@ import Capability.Filesystem.Authority (file_metadata, withDirectory)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
+import Capability.System.ErrorText (io_error_text)
+
 import Capability.System.IO (readDirectoryBatch)
 
 import Capability.System.Resource
@@ -422,13 +424,13 @@ proc report (headers : Bool) (found : Survey) : HostIO APartial ExitCode visits 
     MkSurvey files sections failed ↦
       host_bind
         APartial
-        Bool
+        (Result IOError Unit)
         ExitCode
         (put (lines (merge_sort Bytes bytes_ord_leq files)))
         (λwritten.
           match written {
-            False ↦ write_failed;
-            True ↦
+            Err cause ↦ write_failed cause;
+            Ok _ ↦
               list_sections
                 headers
                 (is_nonempty files)
@@ -455,13 +457,13 @@ proc list_sections
         Listed operand names ↦
           host_bind
             APartial
-            Bool
+            (Result IOError Unit)
             ExitCode
             (put (section_text headers printed operand names))
             (λwritten.
               match written {
-                False ↦ write_failed;
-                True ↦ list_sections headers True rest failed
+                Err cause ↦ write_failed cause;
+                Ok _ ↦ list_sections headers True rest failed
               })
       }
   }
@@ -506,25 +508,12 @@ fn is_nonempty (names : List Bytes) : Bool =
     Cons _ _ ↦ True
   }
 
--- Writes to stdout and says whether the write succeeded. Empty output is
--- not written.
-proc put (output : Bytes) : HostIO APartial Bool visits [Console] =
+-- Writes to stdout and returns the result of the write. Empty output is not
+-- written.
+proc put (output : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
   match eq_int (bytes_length output) (0 : Int) {
-    True ↦ host_pure APartial Bool True;
-    False ↦
-      host_bind
-        APartial
-        (Result IOError Unit)
-        Bool
-        (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
-        (λwritten.
-          host_pure
-            APartial
-            Bool
-            (match written {
-              Err _ ↦ False;
-              Ok _ ↦ True
-            }))
+    True ↦ host_pure APartial (Result IOError Unit) (Ok IOError Unit MkUnit);
+    False ↦ host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output)
   }
 
 -- Writes one line to stderr. A failure to write it is not reported.
@@ -552,23 +541,22 @@ one of `%+,-./:@]_`, except that the first octet may also be `#` or `~`.
 Otherwise it goes in single quotes, written by
 `shell_escape_body`: each single quote as `'\''`, and each run of control
 octets as `$'...'` with C escapes. Every other message that names an
-operand quotes it the same way. REASON is the C library's
-text for the error, except in three `IOError` cases that print the tool's
-own text. `CapabilityDenied` and `Revoked` are Ken's refusals with no errno
-of their own, and print `Capability denied` and `Capability revoked`.
-`Other` carries an errno the tool does not map, and prints `Unrecognized
-error`.
+operand quotes it the same way.
+
+REASON is the C library's text for the error, from
+`Capability.System.ErrorText`. Ken's own refusals have no errno, and print
+`Capability denied` and `Capability revoked`.
 
 ```ken
 fn cannot_access (operand : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     (t "ls: cannot access ")
-    (bytes_concat (shown operand) (bytes_concat (t ": ") (reason cause)))
+    (bytes_concat (shown operand) (bytes_concat (t ": ") (io_error_text cause)))
 
 fn cannot_open (operand : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     (t "ls: cannot open directory ")
-    (bytes_concat (shown operand) (bytes_concat (t ": ") (reason cause)))
+    (bytes_concat (shown operand) (bytes_concat (t ": ") (io_error_text cause)))
 
 -- GNU's spelling for a name in a message, which always quotes: the name in
 -- double quotes when `shell_escape_double` holds, otherwise in single quotes
@@ -587,23 +575,6 @@ fn shown (name : Bytes) : Bytes =
         False ↦ Cons UInt8 (39 : UInt8) (shell_escape_body False octets)
       })
 
-fn reason (cause : IOError) : Bytes =
-  match cause {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other _ ↦ t "Unrecognized error"
-  }
-
 fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
 
 fn t (text : String) : Bytes = bytes_encode text
@@ -615,7 +586,7 @@ fn t (text : String) : Bytes = bytes_encode text
 - **2:** An option was given, and stderr is the usage line. Or an operand
   was missing or a directory could not be opened or read, and stderr says
   which; the other operands were still listed. Or a write to stdout failed,
-  and stderr is `ls: write error`.
+  and stderr is `ls: write error: REASON`.
 
 ```ken
 proc finish (failed : Bool) : HostIO APartial ExitCode visits [Console] =
@@ -627,12 +598,12 @@ proc finish (failed : Bool) : HostIO APartial ExitCode visits [Console] =
       False ↦ ExitCode.Success
     })
 
-proc write_failed : HostIO APartial ExitCode visits [Console] =
+proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] =
   host_bind
     APartial
     Unit
     ExitCode
-    (say_error (t "ls: write error"))
+    (say_error (bytes_concat (t "ls: write error: ") (io_error_text cause)))
     (λ_. host_pure APartial ExitCode (ExitCode.Failure 2))
 ```
 
@@ -650,9 +621,11 @@ proc write_failed : HostIO APartial ExitCode visits [Console] =
   options, exits 2 with the usage line, where GNU accepts them. There is no
   column output; the tool prints what GNU prints when stdout is not a
   terminal.
-- **Messages.** A failed write prints `ls: write error` without the C
-  library's reason. A directory that fails part way through reading prints
-  `ls: reading directory NAME` and nothing of its listing.
+- **Messages.** An operand that cannot be examined for a reason other than a
+  missing file prints `ls: cannot open directory NAME`, where GNU prints
+  `ls: cannot access NAME`; a name that is too long is one. A directory that
+  fails part way through reading prints `ls: reading directory NAME` and
+  nothing of its listing.
 
 ## Authoring findings
 
@@ -673,7 +646,7 @@ proc write_failed : HostIO APartial ExitCode visits [Console] =
 - **A wildcard arm is refused at the top of a match.** A `match` whose last
   arm is `_ ↦` fails to elaborate with "non-constructor pattern in match
   (wildcard/var not yet supported at top level; use constructor patterns)",
-  so `open_failure` and `reason` list all thirteen `IOError` cases. A
+  so `open_failure` lists all thirteen `IOError` cases. A
   wildcard inside a constructor pattern, as in `Cons _ _`, is accepted.
 - **The native build accepts the entry but cannot emit it.**
   `ken native-build` reads `main` from the plain `ken` fence and checks the

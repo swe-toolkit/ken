@@ -25,6 +25,8 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, freeze)
 
+import Capability.System.ErrorText (io_error_text)
+
 import Capability.System.IO
   (ReadRangeComplete,
     ReadRangeEnd,
@@ -1164,30 +1166,9 @@ proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome vis
         APartial
         Outcome
         (match opened {
-          Err failure ↦ Unreadable (open_reason failure);
+          Err (MkFileError _ _ cause) ↦ Unreadable (io_error_text cause);
           Ok bracket ↦ bracket_outcome bracket
         }))
-
--- GNU's wording for the common reasons a FILE cannot be opened.
-fn open_reason (failure : FileError) : Bytes =
-  match failure {
-    MkFileError _ _ kind ↦
-      match kind {
-        IOError.NotFound ↦ t "No such file or directory";
-        IOError.PermissionDenied ↦ t "Permission denied";
-        IOError.CapabilityDenied ↦ t "read error";
-        IOError.BrokenPipe ↦ t "read error";
-        IOError.Interrupted ↦ t "read error";
-        IOError.AlreadyExists ↦ t "read error";
-        IOError.InvalidInput ↦ t "read error";
-        IOError.IsDirectory ↦ t "read error: Is a directory";
-        IOError.NotDirectory ↦ t "read error";
-        IOError.NotEmpty ↦ t "read error";
-        IOError.Unsupported ↦ t "read error";
-        IOError.Revoked ↦ t "read error";
-        IOError.Other _ ↦ t "read error"
-      }
-  }
 
 proc read_open
       (file : Resource ResourceKind.FsHandle)
@@ -1206,7 +1187,7 @@ proc read_open
           Unit
           Outcome
           (match buffered {
-            Err _ ↦ Unreadable (t "read error");
+            Err failure ↦ Unreadable (read_reason failure);
             Ok bracket ↦ bracket_outcome bracket
           })))
 
@@ -1267,15 +1248,15 @@ fn ended_outcome
     Err (ReadRangeStepFailed failure) ↦ Unreadable (read_reason failure)
   }
 
--- GNU's wording for a read that fails because FILE is a directory; any other
--- failed read says `read error`.
+-- GNU's wording for a failed read. A failure that carries no host error has
+-- no reason to add.
 fn read_reason (failure : ResourceError) : Bytes =
   match failure {
-    ResourceError.ResourceHostIO kind ↦ read_kind kind;
+    ResourceError.ResourceHostIO kind ↦ read_error kind;
     ResourceError.Closed ↦ t "read error";
     ResourceError.MalformedResource ↦ t "read error";
     ResourceError.RightNotHeld _ _ ↦ t "read error";
-    ResourceError.ReleaseFailed _ _ kind ↦ read_kind kind;
+    ResourceError.ReleaseFailed _ _ kind ↦ read_error kind;
     ResourceError.ResourceKindMismatch _ _ ↦ t "read error";
     ResourceError.BufferLimit ↦ t "read error";
     ResourceError.AllocationFailed ↦ t "read error";
@@ -1285,29 +1266,14 @@ fn read_reason (failure : ResourceError) : Bytes =
     ResourceError.MappingLimit ↦ t "read error"
   }
 
-fn read_kind (kind : IOError) : Bytes =
-  match kind {
-    IOError.IsDirectory ↦ t "read error: Is a directory";
-    IOError.NotFound ↦ t "read error";
-    IOError.PermissionDenied ↦ t "read error";
-    IOError.CapabilityDenied ↦ t "read error";
-    IOError.BrokenPipe ↦ t "read error";
-    IOError.Interrupted ↦ t "read error";
-    IOError.AlreadyExists ↦ t "read error";
-    IOError.InvalidInput ↦ t "read error";
-    IOError.NotDirectory ↦ t "read error";
-    IOError.NotEmpty ↦ t "read error";
-    IOError.Unsupported ↦ t "read error";
-    IOError.Revoked ↦ t "read error";
-    IOError.Other _ ↦ t "read error"
-  }
+fn read_error (cause : IOError) : Bytes = bytes_concat (t "read error: ") (io_error_text cause)
 
 fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
   match bracket {
     ResourceBracketOk outcome ↦ outcome;
     ResourceBracketBodyError _ ↦ Unreadable (t "read error");
-    ResourceBracketReleaseError _ ↦ Unreadable (t "read error");
-    ResourceBracketBodyAndReleaseError _ _ ↦ Unreadable (t "read error")
+    ResourceBracketReleaseError failure ↦ Unreadable (read_reason failure);
+    ResourceBracketBodyAndReleaseError _ failure ↦ Unreadable (read_reason failure)
   }
 
 -- Lists

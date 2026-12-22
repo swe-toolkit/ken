@@ -50,6 +50,8 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, freeze)
 
+import Capability.System.ErrorText (errno_text, io_error_errno, io_error_text)
+
 import Capability.System.IO
   (ReadRangeComplete,
     ReadRangeEnd,
@@ -849,7 +851,7 @@ proc read_stdin
           (read ConsoleStream.Stdin (4096 : Int)))
         (λobserved.
           match observed {
-            Err cause ↦ host_pure APartial Reading (read_failed (t "-") (reason cause));
+            Err cause ↦ host_pure APartial Reading (read_failed (t "-") (io_error_text cause));
             Ok ReadResult.Eof ↦ host_pure APartial Reading (Records (records seen));
             Ok (ReadResult.Chunk chunk) ↦ next (bytes_concat seen chunk)
           });
@@ -858,7 +860,7 @@ proc read_stdin
 
 -- Reached only after 2^54 reads.
 proc too_long (_seen : Bytes) : HostIO APartial Reading visits [Console] =
-  host_pure APartial Reading (read_failed (t "-") (t "File too large"))
+  host_pure APartial Reading (read_failed (t "-") file_too_large)
 
 const read_doublings : Nat = mul six (Suc (Suc (Suc six)))
 
@@ -890,7 +892,7 @@ proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Reading vis
         APartial
         Reading
         (match opened {
-          Err (MkFileError _ _ cause) ↦ cannot_read path (reason cause);
+          Err (MkFileError _ _ cause) ↦ cannot_read path (io_error_text cause);
           Ok bracket ↦
             match bracket_contents bracket {
               Whole contents ↦ Records (records contents);
@@ -970,8 +972,8 @@ fn ended_contents
     : Contents =
   match ended {
     Ok (ReadRangeEof _ contents) ↦ Whole contents;
-    Ok (ReadRangeComplete _) ↦ Unreadable (t "File too large");
-    Ok (ReadRangeShort _ _) ↦ Unreadable (t "File too large");
+    Ok (ReadRangeComplete _) ↦ Unreadable file_too_large;
+    Ok (ReadRangeShort _ _) ↦ Unreadable file_too_large;
     Err (ReadRangeFailed _ _ e) ↦ Unreadable (resource_reason e);
     Err (ReadRangeStepFailed e) ↦ Unreadable (resource_reason e)
   }
@@ -988,7 +990,10 @@ fn bracket_contents (bracket : ResourceBracketResult Unit Contents) : Contents =
 ## Output and messages
 
 Each line is written to stdout with one LF, the last one included. The first
-write that fails ends the run.
+write that fails ends the run and prints GNU's two lines, with the reason:
+
+    sort: write failed: 'standard output': No space left on device
+    sort: write error
 
 A file that cannot be opened prints `sort: cannot read: NAME: REASON`, and
 one that fails after the open, as a directory does, prints
@@ -1013,9 +1018,28 @@ proc emit (sorted : List Bytes) : HostIO APartial ExitCode visits [Console] =
           (write ConsoleStream.Stdout (bytes_concat first (t "\n"))))
         (λwritten.
           match written {
-            Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+            Err cause ↦ write_failed cause;
             Ok _ ↦ emit rest
           })
+  }
+
+-- A reader that has gone away ends the run without a message, as it ends GNU
+-- `sort`, which the signal SIGPIPE stops.
+proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] =
+  match is_broken_pipe cause {
+    True ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+    False ↦
+      complain
+        (bytes_concat
+          (t "sort: write failed: 'standard output': ")
+          (bytes_concat (io_error_text cause) (t "\nsort: write error")))
+        (ExitCode.Failure 3)
+  }
+
+fn is_broken_pipe (cause : IOError) : Bool =
+  match io_error_errno cause {
+    None ↦ False;
+    Some errno ↦ eq_int errno (32 : Int)
   }
 
 fn cannot_read (name : Bytes) (why : Bytes) : Reading =
@@ -1047,35 +1071,15 @@ proc complain (line : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits
           Ok _ ↦ code
         }))
 
--- The C library's text for each IOError, except three of the tool's own:
--- CapabilityDenied and Revoked have no errno, and Other carries an errno the
--- tool does not map.
-fn reason (cause : IOError) : Bytes =
-  match cause {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other _ ↦ t "Unrecognized error"
-  }
-
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
-    ResourceError.ResourceHostIO cause ↦ reason cause;
+    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
+    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -1085,6 +1089,8 @@ fn resource_reason (failure : ResourceError) : Bytes =
     ResourceError.MappingLimit ↦ t "Unrecognized error"
   }
 
+const file_too_large : Bytes = errno_text 27
+
 fn t (text : String) : Bytes = bytes_encode text
 ```
 
@@ -1093,7 +1099,8 @@ fn t (text : String) : Bytes = bytes_encode text
 - **0:** Every line was written.
 - **2:** An option was refused, or an input could not be opened or read.
   Stderr says which, and nothing is printed on stdout.
-- **3:** A console write failed. For stdout, stderr is empty.
+- **3:** A console write failed. For stdout, stderr says why, unless the
+  reader had gone away; then it is empty.
 
 ## Divergences from GNU
 
@@ -1103,18 +1110,22 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   the usage line, among them `-k`, `-t`, `-o` and the long names such as
   `--reverse`. GNU prints `sort: invalid option -- 'x'` for one it does not
   know, and also exits 2.
-- **Paths outside the grant.** The host refuses an absolute path, or one
-  that leaves the working directory through `..`, and the tool prints
-  `sort: cannot read: /tmp: Capability denied`. GNU opens such a path. The
-  refusal has no errno, so the text is the tool's own.
-- **An empty name** prints `sort: cannot read: '': Invalid argument`, the
-  host's refusal of an empty path. GNU prints `No such file or directory`.
+- **Paths outside the grant.** The host refuses an absolute path, one that
+  goes through `..` and one that is or goes through a symbolic link, and the
+  tool prints `sort: cannot read: /tmp: Capability denied`. GNU opens such a
+  path, or gives the error it meets on the way. The refusal has no errno,
+  so the text is Ken's own.
+- **An empty name** names the working directory to the host, so the tool
+  prints `sort: read failed: '': Is a directory`. GNU prints
+  `sort: cannot read: '': No such file or directory`.
 - **The order of the checks.** GNU checks that it can open every operand
   before it reads any. The tool reads each operand as it opens it, so it
   reads `-` to its end before it reports a later file as missing. The
   message and the exit code are the same.
-- **A failed write to stdout** exits 3 and prints nothing. GNU exits 2 and
-  prints `sort: write error`.
+- **A failed write to stdout** exits 3, where GNU exits 2. GNU's first line
+  says `fflush failed` instead of `write failed` when all the output fitted
+  in its buffer. When the reader has gone away, GNU is stopped by SIGPIPE;
+  the tool exits 3 without a message.
 - **A failed close** of a file or of the read buffer prints
   `sort: read failed: NAME: REASON` and exits 2. This was not measured
   against GNU, and no row of the test makes a close fail.
@@ -1155,5 +1166,3 @@ to this tool. A file of 2^53 octets or more is refused with
   are fields of `Ord_instance_Pair`, but `Ord_instance_Bytes.total` does
   not resolve from another file. The tool names the attached proofs, as in
   `proof total for bytes_ord_leq`.
-- **Error text is written here.** No catalog function turns an `IOError`
-  into the C library's text, so `reason` is local, as in the other tools.

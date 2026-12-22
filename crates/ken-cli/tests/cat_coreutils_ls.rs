@@ -7,9 +7,10 @@
 //! `ls` with `LC_ALL=C`, stdout not a terminal, on the same fixture and
 //! argv, not computed from the tool, with two exceptions, each the tool's
 //! own and a divergence `ls.ken.md` states. Options exit 2 with the usage
-//! line, where GNU accepts them. A failed write prints
-//! `ls: write error` without GNU's reason. The multi-batch listing is built
-//! in Rust; it is the sorted names, as GNU prints them.
+//! line, where GNU accepts them. An operand that cannot be examined
+//! prints `cannot open directory`, where GNU prints `cannot access`. The
+//! multi-batch listing is built in Rust; it is the sorted names, as GNU
+//! prints them.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
@@ -348,9 +349,30 @@ fn options_exit_2_with_usage() {
     }
 }
 
+/// Promise class: normative compatibility vector; GNU's message and exit
+/// code, with the C library's reason.
 #[test]
 fn a_failed_write_exits_2() {
     let ran = run_in(&["lsd"], |_| {}, true);
     assert_eq!(ran.code, 2);
-    assert_eq!(ran.stderr, b"ls: write error\n");
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stderr),
+        "ls: write error: No space left on device\n"
+    );
+}
+
+/// Promise class: normative compatibility vector for the reason and the exit
+/// code, which are GNU's; `cannot open directory` is the tool's own. A name of
+/// 256 octets gives ENAMETOOLONG, which `IOError` does not name, so a tool
+/// with its own table of the named causes has no text for it.
+#[test]
+fn an_errno_without_a_name_has_the_c_librarys_reason() {
+    let long = "n".repeat(256);
+    check(
+        &run(&[&long]),
+        &[&long],
+        2,
+        b"",
+        format!("ls: cannot open directory '{long}': File name too long\n").as_bytes(),
+    );
 }

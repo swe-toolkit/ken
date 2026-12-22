@@ -39,6 +39,8 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, freeze)
 
+import Capability.System.ErrorText (errno_text, io_error_text)
+
 import Capability.System.IO
   (ReadRangeComplete,
     ReadRangeEnd,
@@ -309,7 +311,7 @@ proc expand_file
       (expand_open initial size))
     (λopened.
       match opened {
-        Err (MkFileError _ _ cause) ↦ finish path (Unreadable (reason cause));
+        Err (MkFileError _ _ cause) ↦ finish path (Unreadable (io_error_text cause));
         Ok bracket ↦ finish path (bracket_outcome bracket)
       })
 
@@ -418,8 +420,8 @@ fn ended_outcome
     : Outcome =
   match ended {
     Ok (ReadRangeEof _ _) ↦ Printed;
-    Ok (ReadRangeComplete _) ↦ Unreadable (t "File too large");
-    Ok (ReadRangeShort _ _) ↦ Unreadable (t "File too large");
+    Ok (ReadRangeComplete _) ↦ Unreadable file_too_large;
+    Ok (ReadRangeShort _ _) ↦ Unreadable file_too_large;
     Err (ReadRangeFailed _ _ e) ↦ Unreadable (resource_reason e);
     Err (ReadRangeStepFailed (ExpandFreezeFailed e)) ↦ Unreadable (resource_reason e);
     Err (ReadRangeStepFailed (ExpandWriteFailed _)) ↦ WriteFailed
@@ -465,35 +467,15 @@ fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
     (t "expand: ")
     (bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") why))
 
--- The C library's text for each IOError, except three of the tool's own:
--- CapabilityDenied and Revoked have no errno, and Other carries an errno the
--- tool does not map.
-fn reason (cause : IOError) : Bytes =
-  match cause {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other _ ↦ t "Unrecognized error"
-  }
-
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
-    ResourceError.ResourceHostIO cause ↦ reason cause;
+    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
+    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -525,6 +507,8 @@ proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode vis
 
 fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
 
+const file_too_large : Bytes = errno_text 27
+
 fn t (text : String) : Bytes = bytes_encode text
 ```
 
@@ -536,7 +520,3 @@ fn t (text : String) : Bytes = bytes_encode text
 - **Per-tab cost.** Each converted HT costs time linear in its column in
   the package (a known finding, its repair framed for Foundation). The
   tests keep the number of tabs small; the tool does not work around it.
-- **Error text is written here.** No catalog function on this base turns an
-  `IOError` into the C library's text, so `reason` is local, copied from
-  `examples/sha256sum`, as it is in `examples/ls` and `examples/env`. Names
-  are quoted by `Data.Text.ShellEscape`.

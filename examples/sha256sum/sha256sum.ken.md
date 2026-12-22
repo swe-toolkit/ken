@@ -42,6 +42,8 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, freeze)
 
+import Capability.System.ErrorText (errno_text, io_error_text)
+
 import Capability.System.IO
   (ReadRangeComplete,
     ReadRangeEnd,
@@ -161,7 +163,7 @@ proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome vis
         APartial
         Outcome
         (match opened {
-          Err (MkFileError _ _ cause) ↦ Unreadable (reason cause);
+          Err (MkFileError _ _ cause) ↦ Unreadable (io_error_text cause);
           Ok bracket ↦ bracket_outcome bracket
         }))
 
@@ -244,8 +246,8 @@ fn ended_outcome
     : Outcome =
   match ended {
     Ok (ReadRangeEof _ chunks) ↦ Digested (sha256 (from_host (joined chunks (Nil UInt8))));
-    Ok (ReadRangeComplete _) ↦ Unreadable (t "File too large");
-    Ok (ReadRangeShort _ _) ↦ Unreadable (t "File too large");
+    Ok (ReadRangeComplete _) ↦ Unreadable file_too_large;
+    Ok (ReadRangeShort _ _) ↦ Unreadable file_too_large;
     Err (ReadRangeFailed _ _ e) ↦ Unreadable (resource_reason e);
     Err (ReadRangeStepFailed e) ↦ Unreadable (resource_reason e)
   }
@@ -409,35 +411,15 @@ fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
     (t "sha256sum: ")
     (bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") why))
 
--- The C library's text for each IOError, except three of the tool's own:
--- CapabilityDenied and Revoked have no errno, and Other carries an errno the
--- tool does not map.
-fn reason (cause : IOError) : Bytes =
-  match cause {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other _ ↦ t "Unrecognized error"
-  }
-
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
-    ResourceError.ResourceHostIO cause ↦ reason cause;
+    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
+    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -495,6 +477,8 @@ fn byte (code : Int) : UInt8 =
 
 fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
 
+const file_too_large : Bytes = errno_text 27
+
 fn t (text : String) : Bytes = bytes_encode text
 ```
 
@@ -515,14 +499,13 @@ fn t (text : String) : Bytes = bytes_encode text
   run with `usage: sha256sum [--] FILE...` and exit 1, before any FILE is
   read. A `-` after `--` is read as a file named `-`, where GNU reads
   standard input.
-- **The empty name.** An empty FILE prints `sha256sum: '': Invalid
-  argument`, the host's refusal of an empty path, where GNU prints `No such
-  file or directory`.
+- **The empty name.** An empty FILE names the working directory to the host,
+  so the tool prints `sha256sum: '': Is a directory`, where GNU prints `No
+  such file or directory`.
 - **Reasons without an errno.** `Capability denied` and `Capability
   revoked` are Ken's refusals, such as for an absolute path, `..` or a
-  symbolic link out of the working directory, and have no errno. An errno
-  the tool does not map, and a resource failure that carries no host error,
-  print `Unrecognized error`.
+  symbolic link, which GNU follows. They have no errno. A resource failure
+  that carries no host error prints `Unrecognized error`.
 - **A failed release.** If closing FILE or releasing the read buffer
   fails, the tool prints `sha256sum: NAME: REASON` with the reason for the
   host's error and no digest line for that FILE. It still digests the files
@@ -549,7 +532,3 @@ fn t (text : String) : Bytes = bytes_encode text
   unsupported dependent motive for `Nat` (lane
   `unsupported_dependent_motive`). Native is out of scope here, and the
   package is not changed.
-- **Error text is written here.** No catalog function turns an `IOError`
-  into the C library's text, so `reason` is local, as it is in
-  `examples/ls` and `examples/env`. Names are quoted by
-  `Data.Text.ShellEscape`.

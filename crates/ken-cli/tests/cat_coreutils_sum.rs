@@ -534,9 +534,9 @@ fn unreadable_files_are_named_and_the_rest_summed() {
     assert_eq!(full.code, 3, "{:?}", String::from_utf8_lossy(&full.stderr));
 }
 
-/// AC-2, a read that fails after the file opened. Promise class: durable
-/// invariant; the message is this tool's, since GNU's wording for EIO was not
-/// observed. MEASURED: with every read of `bad.bin` failing with EIO, the run
+/// AC-2, a read that fails after the file opened. Promise class: normative
+/// compatibility vector; GNU 9.7 printed the same line and exit code with the
+/// same error injected by `strace`. MEASURED: with every read of `bad.bin` failing with EIO, the run
 /// names it on stderr, still sums the file after it, and exits 1; the preload
 /// records that it refused at least one read; without the preload the same
 /// invocation sums all three files and exits 0. CLAIMED: a host read error
@@ -568,6 +568,6 @@ fn a_failed_read_is_named_and_the_rest_summed() {
     );
     assert_eq!(
         String::from_utf8_lossy(&ran.stderr),
-        "sum: bad.bin: cannot read file\n"
+        "sum: bad.bin: Input/output error\n"
     );
 }

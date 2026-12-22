@@ -64,6 +64,8 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze)
 
+import Capability.System.ErrorText (errno_text, io_error_text)
+
 import Capability.System.IO (readAt)
 
 import Capability.System.Resource
@@ -534,7 +536,7 @@ proc convert_source
 
 -- Reached only after 2^54 reads.
 fn too_long (_offset : Int) (state : UnexpandState) : HostIO APartial Outcome =
-  host_pure APartial Outcome (Unreadable state (t "File too large"))
+  host_pure APartial Outcome (Unreadable state file_too_large)
 
 const source_doublings : Nat = mul six (Suc (Suc (Suc six)))
 
@@ -577,7 +579,7 @@ proc convert_file
         APartial
         Outcome
         (match opened {
-          Err (MkFileError _ _ cause) ↦ Unreadable state (reason cause);
+          Err (MkFileError _ _ cause) ↦ Unreadable state (io_error_text cause);
           Ok bracket ↦ bracket_outcome state bracket
         }))
 
@@ -693,7 +695,7 @@ proc stdin_chunk (_offset : Int) : HostIO APartial Chunk visits [Console] =
         APartial
         Chunk
         (match observed {
-          Err cause ↦ ReadFailed (reason cause);
+          Err cause ↦ ReadFailed (io_error_text cause);
           Ok ReadResult.Eof ↦ EndOfInput;
           Ok (ReadResult.Chunk octets) ↦ Octets octets
         }))
@@ -755,35 +757,15 @@ fn unreadable_message (name : Bytes) (why : Bytes) : Bytes =
     (t "unexpand: ")
     (bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") why))
 
--- The C library's text for each IOError, except three of the tool's own:
--- CapabilityDenied and Revoked have no errno, and Other carries an errno the
--- tool does not map.
-fn reason (cause : IOError) : Bytes =
-  match cause {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other _ ↦ t "Unrecognized error"
-  }
-
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
-    ResourceError.ResourceHostIO cause ↦ reason cause;
+    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
+    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -792,6 +774,8 @@ fn resource_reason (failure : ResourceError) : Bytes =
     ResourceError.NoProgress ↦ t "Unrecognized error";
     ResourceError.MappingLimit ↦ t "Unrecognized error"
   }
+
+const file_too_large : Bytes = errno_text 27
 
 fn t (text : String) : Bytes = bytes_encode text
 ```
@@ -819,16 +803,15 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   does not finish. GNU stops with `memory exhausted`.
 - **A failed write** exits 3 without a message for stdout. GNU exits 1 and
   prints `unexpand: write error` with the reason.
-- **Paths outside the grant.** The host refuses an absolute path, or one
-  that leaves the working directory through `..`, and the tool prints
-  `unexpand: /tmp: Capability denied`. GNU opens such a path. The refusal
-  has no errno, so the text is the tool's own.
+- **Paths outside the grant.** The host refuses an absolute path, one that
+  goes through `..` and one that is or goes through a symbolic link, and the
+  tool prints `unexpand: /tmp: Capability denied`. GNU opens such a path, or
+  gives the error it meets on the way. The refusal has no errno, so the text
+  is Ken's own.
 - **An empty name** names the grant root to the host, so the tool prints
   `unexpand: '': Is a directory`. GNU prints `No such file or directory`.
 - **Closed standard input** reads as empty, and the exit is 0. GNU prints
   `unexpand: -: Bad file descriptor` twice and exits 1.
-- **Errors that `IOError` does not name**, such as `EIO`, print
-  `Unrecognized error`. GNU prints the C library's text.
 
 ## Authoring findings
 
@@ -852,9 +835,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   of 1000 was stopped after 75 s, on a busy machine where a short line took
   34 s. The test of the read boundary keeps its columns small with BS. The
   repair belongs to the package.
-- **Copied code.** `reason`, `resource_reason` and the options loop are
-  copied from `examples/sort`, `after` and `equals` from `examples/numfmt`,
-  and the standard input loop from both. No catalog function turns an
-  `IOError` into the C library's text, matches a literal against an
-  argument, or reads standard input to its end. The digits are read by
-  `Data.Numeric.Binary` instead of the arithmetic in `examples/expand`.
+- **Copied code.** `resource_reason` and the options loop are copied from
+  `examples/sort`, `after` and `equals` from `examples/numfmt`, and the
+  standard input loop from both. No catalog function matches a literal
+  against an argument, or reads standard input to its end. The digits are
+  read by `Data.Numeric.Binary` instead of the arithmetic in
+  `examples/expand`.

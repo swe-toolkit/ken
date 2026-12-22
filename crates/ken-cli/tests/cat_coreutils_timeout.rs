@@ -183,6 +183,23 @@ fn a_command_that_cannot_run_exits_126() {
     );
 }
 
+/// Promise class: normative compatibility vector. A COMMAND that is a
+/// symbolic link to itself gives ELOOP, which `IOError` does not name.
+#[test]
+fn a_command_that_is_a_link_to_itself_exits_126() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    std::os::unix::fs::symlink("loop", dir.path().join("loop")).unwrap();
+    let ran = run_in(dir.path(), &["5", "./loop"]);
+    assert_eq!(
+        (ran.code, ran.stderr.as_str()),
+        (
+            126,
+            "timeout: failed to run command './loop': Too many levels of symbolic links\n"
+        )
+    );
+    assert!(ran.stdout.is_empty());
+}
+
 /// Promise class: normative compatibility vector. A DURATION outside the
 /// grammar exits 125 with GNU's message and `Try` line.
 #[test]
