@@ -4112,6 +4112,7 @@ impl<'a> Lowering<'a> {
                                 | SynthesizedAggregateRoot::HostResultOk
                                 | SynthesizedAggregateRoot::UnitBoundaryEnvironment
                                 | SynthesizedAggregateRoot::RecursivePositionResidual
+                                | SynthesizedAggregateRoot::ClosureArgumentFlow
                                 | SynthesizedAggregateRoot::PrimitiveResult
                                 | SynthesizedAggregateRoot::KContextUnitAnswerRet => {
                                     return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -4177,6 +4178,7 @@ impl<'a> Lowering<'a> {
                                 | SynthesizedAggregateRoot::HostResultOk
                                 | SynthesizedAggregateRoot::UnitBoundaryEnvironment
                                 | SynthesizedAggregateRoot::RecursivePositionResidual
+                                | SynthesizedAggregateRoot::ClosureArgumentFlow
                                 | SynthesizedAggregateRoot::PrimitiveResult
                                 | SynthesizedAggregateRoot::KContextUnitAnswerRet => {
                                     return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -7695,11 +7697,12 @@ impl<'a> Lowering<'a> {
         /// Give each requested helper its FuncId and point the caller's import
         /// at it. Runs before the caller is verified and defined.
         pub(in crate::cranelift_backend) fn declare_transfer_helpers<M: Module>(
+            &mut self,
             module: &mut M,
             caller: &mut Function,
             pending: &[PendingTransferHelper],
         ) -> Result<Vec<FuncId>, CraneliftBackendError> {
-            pending
+            let ids = pending
                 .iter()
                 .map(|helper| {
                     let id = module
@@ -7718,7 +7721,9 @@ impl<'a> Lowering<'a> {
                     );
                     Ok(id)
                 })
-                .collect()
+                .collect::<Result<Vec<_>, _>>()?;
+            self.self_tail_calls.record_transfer_helpers(&ids);
+            Ok(ids)
         }
 
         /// Emit one helper body: the unchanged per-node emitter over the

@@ -3231,6 +3231,19 @@ fn prepare_native_program_from_elaborated(
     });
     // Read membership from the checked environment, not the barrier view.
     let type_level = native_body_type_level_folds(&env.env);
+    let bodies: Vec<_> = env
+        .env
+        .decls()
+        .filter_map(|decl| match decl {
+            Decl::Transparent { id, body, .. } => symbols
+                .get(id)
+                .is_some_and(|symbol| executable_declarations.contains(symbol))
+                .then_some((*id, body)),
+            _ => None,
+        })
+        .collect();
+    let faults =
+        crate::omega_erasure::FaultSet::of(&env.env, &normalization_env, &bodies, &type_level);
     // Recursive barriers give this normalization its own immutable environment.
     let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
     for symbol in &executable_declarations {
@@ -3264,6 +3277,7 @@ fn prepare_native_program_from_elaborated(
             &mut ken_kernel::Context::new(),
             body,
             &type_level,
+            &faults,
             &mut normalized_omega_memo,
         );
         // Extract only from the actual normalized body, before rewriting its

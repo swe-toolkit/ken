@@ -473,7 +473,38 @@ pub(super) struct ClosureArgumentPlan {
     pub(super) static_callees: BTreeMap<StaticOriginId, (StaticOriginId, u32)>,
     /// Capturing-closure workers by (declaration specialization, defining origin).
     pub(super) workers: BTreeMap<(ClosureArgumentSpecializationId, StaticOriginId), ClosureArgumentSpecializationId>,
+    /// Closed flow sets of changed callee formals (Architect
+    /// `evt_4makn5994pwaa`): (declaration origin, formal) to the sorted member
+    /// occurrences, each a `LexicalClosure` or a `DeclarationRef`.
+    pub(super) flows: BTreeMap<(StaticOriginId, u32), Vec<StaticOriginId>>,
+    /// Every callee `Var` occurrence of an admitted flow formal, direct or
+    /// reached through capture slots: the applications the labelled select
+    /// consumes.
+    pub(super) flow_applications: BTreeMap<StaticOriginId, ClosureArgumentFlowApplication>,
+    /// Member occurrences that are themselves the operand at a flow
+    /// position, to the flow they are constructed for.
+    pub(super) flow_operands: BTreeMap<StaticOriginId, (StaticOriginId, u32)>,
     unresolved: Option<(StaticOriginId, u32)>,
+}
+
+/// One application of a flow formal: its flow key and the number of lexical
+/// closures between the application and the declaration body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::cranelift_backend) struct ClosureArgumentFlowApplication {
+    pub(in crate::cranelift_backend) declaration: StaticOriginId,
+    pub(in crate::cranelift_backend) position: u32,
+    pub(in crate::cranelift_backend) depth: u32,
+}
+
+/// Upper bound on the members of one closure-argument flow set.
+const MAX_CLOSURE_ARGUMENT_FLOW_MEMBERS: usize = 64;
+
+/// What one self-call passes at one formal position.
+#[derive(Clone, Copy, Debug)]
+enum SelfCallArgument {
+    Unchanged,
+    Operand(StaticOriginId),
+    Missing,
 }
 use crate::RuntimeExpr;
 use crate::cranelift_backend::CraneliftBackendError;
@@ -499,7 +530,7 @@ enum Use {
 #[derive(Clone)]
 enum FormalScope {
     Declaration { arity: usize },
-    Closure { params: usize, captures: std::rc::Rc<Vec<Option<usize>>> },
+    Closure { params: usize, captures: std::rc::Rc<Vec<Option<usize>>>, level: u32 },
 }
 
 impl FormalScope {
@@ -507,9 +538,16 @@ impl FormalScope {
         let from_scope = (index as usize).checked_sub(depth)?;
         match self {
             Self::Declaration { arity } => formal_position(*arity, 0, from_scope as u32),
-            Self::Closure { params, captures } => {
+            Self::Closure { params, captures, .. } => {
                 captures.get(from_scope.checked_sub(*params)?).copied().flatten()
             }
+        }
+    }
+
+    fn level(&self) -> u32 {
+        match self {
+            Self::Declaration { .. } => 0,
+            Self::Closure { level, .. } => *level,
         }
     }
 }
@@ -523,12 +561,20 @@ struct CapturingClosure {
     slots: Vec<(u32, usize)>,
 }
 
+#[derive(Clone)]
 struct ClassifiedDeclaration {
     parameters: Vec<u32>,
+    /// Changed callee formals with no other use: flow candidates whose
+    /// admission is decided by the flow set.
+    flow_candidates: Vec<u32>,
+    /// For each self-call, what it passes at every formal position.
+    self_call_arguments: Vec<Vec<SelfCallArgument>>,
     self_calls: BTreeSet<StaticOriginId>,
     capturing: Vec<CapturingClosure>,
     /// Callee `Var` occurrences of each formal, inside capturing closures too.
     callees: Vec<(StaticOriginId, usize)>,
+    /// Callee `Var` occurrences of flow candidates, with closure depth.
+    flow_callees: Vec<(StaticOriginId, usize, u32)>,
 }
 
 fn classify_declaration(
@@ -543,8 +589,10 @@ fn classify_declaration(
         _ => return Err(planner_error("a callable declaration has no closure seed")),
     };
     let mut self_calls = BTreeSet::new();
+    let mut self_call_arguments = Vec::new();
     let mut capturing = Vec::new();
     let mut callees = Vec::new();
+    let mut callee_levels = Vec::new();
     let mut uses = vec![FormalUses::default(); arity];
     let body = plan.semantic.child_origin(declaration_origin, 0)?;
     let mut work = vec![(body, 0, Use::Other, FormalScope::Declaration { arity })];
@@ -559,6 +607,7 @@ fn classify_declaration(
                         Use::Callee => {
                             uses.callee = true;
                             callees.push((origin, position));
+                            callee_levels.push(scope.level());
                         }
                         Use::SelfArgument(expected) if position == expected => {}
                         Use::SelfArgument(_) | Use::Other => uses.other = true,
@@ -569,6 +618,17 @@ fn classify_declaration(
                 let self_call = matches!(callee.as_ref(), RuntimeExpr::DeclarationRef { symbol: target } if target == symbol);
                 if self_call {
                     self_calls.insert(plan.semantic.child_origin(origin, 0)?);
+                    self_call_arguments.push((0..arity).map(|position| {
+                        match (args.get(position), children.get(1 + position)) {
+                            (Some(RuntimeExpr::Var(index)), _)
+                                if scope.formal(depth, *index) == Some(position) =>
+                            {
+                                SelfCallArgument::Unchanged
+                            }
+                            (Some(_), Some(&operand)) => SelfCallArgument::Operand(operand),
+                            _ => SelfCallArgument::Missing,
+                        }
+                    }).collect::<Vec<_>>());
                     // Check the whole formal run, including missing arguments.
                     // Whether a position is a candidate is decided after the walk.
                     for (position, uses) in uses.iter_mut().enumerate() {
@@ -649,11 +709,18 @@ fn classify_declaration(
                             formal.map(|formal| (slot as u32, formal))
                         }).collect(),
                     });
+                    let level = scope.level().checked_add(1).ok_or_else(|| {
+                        planner_capacity_error("closure argument closure depth exhausted")
+                    })?;
                     work.push((
                         children[0],
                         0,
                         Use::Other,
-                        FormalScope::Closure { params: params.len(), captures: std::rc::Rc::new(slots) },
+                        FormalScope::Closure {
+                            params: params.len(),
+                            captures: std::rc::Rc::new(slots),
+                            level,
+                        },
                     ));
                 }
             }
@@ -677,7 +744,7 @@ fn classify_declaration(
             }
         }
     }
-    let parameters = classify_formals(symbol, uses)?;
+    let (parameters, flow_candidates) = classify_formals(symbol, uses)?;
     // A closure capturing only dynamic formals is an ordinary closure.
     let admitted = |formal: usize| parameters.iter().any(|&p| p as usize == formal);
     capturing.retain_mut(|closure| {
@@ -685,8 +752,23 @@ fn classify_declaration(
         !closure.slots.is_empty()
     });
     capturing.sort_by_key(|closure| closure.origin);
+    let mut flow_callees = callees
+        .iter()
+        .zip(&callee_levels)
+        .filter(|((_, formal), _)| flow_candidates.iter().any(|&p| p as usize == *formal))
+        .map(|(&(origin, formal), &level)| (origin, formal, level))
+        .collect::<Vec<_>>();
+    flow_callees.sort_unstable();
     callees.retain(|&(_, formal)| admitted(formal));
-    Ok(ClassifiedDeclaration { parameters, self_calls, capturing, callees })
+    Ok(ClassifiedDeclaration {
+        parameters,
+        flow_candidates,
+        self_call_arguments,
+        self_calls,
+        capturing,
+        callees,
+        flow_callees,
+    })
 }
 
 fn deeper(depth: usize, binders: usize) -> Result<usize, CraneliftBackendError> {
@@ -700,23 +782,43 @@ fn formal_position(arity: usize, depth: usize, index: u32) -> Option<usize> {
     arity.checked_sub(1)?.checked_sub(from_inner)
 }
 
+fn changed_self_argument_refusal(p: u32, symbol: &str) -> CraneliftBackendError {
+    unsupported(
+        LoweringCause::Fragment,
+        "ClosureArgument",
+        format!("parameter {p} of {symbol} is not passed unchanged at a recursive call"),
+    )
+}
+
 fn classify_formals(
     symbol: &str,
     uses: Vec<FormalUses>,
-) -> Result<Vec<u32>, CraneliftBackendError> {
+) -> Result<(Vec<u32>, Vec<u32>), CraneliftBackendError> {
     let mut admitted = Vec::new();
+    let mut flow_candidates = Vec::new();
     for (p, uses) in uses.into_iter().enumerate() {
         if !uses.callee {
             continue;
         }
+        let position = u32::try_from(p).map_err(|_| {
+            planner_capacity_error("closure argument parameter position exhausted")
+        })?;
         // Classification depends on the entire use population, not the
         // traversal order. In particular a replacement can also capture p.
+        // A changed callee formal with any other use keeps the refusal; one
+        // without is a flow candidate, admitted only by a closed flow set
+        // (Architect `evt_4makn5994pwaa`, class conditions (a)-(d)).
         if uses.changed_self_argument {
-            return Err(unsupported(
-                LoweringCause::Fragment,
-                "ClosureArgument",
-                format!("parameter {p} of {symbol} is not passed unchanged at a recursive call"),
-            ));
+            // Test-support mutation: restore the pre-flow refusal.
+            #[cfg(feature = "px8-ds-test-support")]
+            let restored = std::env::var_os("KEN_SPENT_FLOW_RESTORE_REFUSAL").is_some();
+            #[cfg(not(feature = "px8-ds-test-support"))]
+            let restored = false;
+            if uses.other || restored {
+                return Err(changed_self_argument_refusal(position, symbol));
+            }
+            flow_candidates.push(position);
+            continue;
         }
         // Captured is admitted only when every occurrence reached through the
         // capture slots is a callee or the unchanged self argument. A captured
@@ -729,12 +831,82 @@ fn classify_formals(
             ));
         }
         if !uses.other {
-            admitted.push(u32::try_from(p).map_err(|_| {
-                planner_capacity_error("closure argument parameter position exhausted")
-            })?);
+            admitted.push(position);
         }
     }
-    Ok(admitted)
+    Ok((admitted, flow_candidates))
+}
+
+/// Members of one flow formal: every closure passed at it by a changed
+/// self-call, and every argument arriving from a non-self call. A member is a
+/// `LexicalClosure` or a `DeclarationRef` occurrence; anything else, a
+/// reference to the declaration outside callee position, or a missing
+/// argument is out of class and keeps the original refusal.
+fn closure_argument_flow_members(
+    plan: &StaticTransitionPlan<'_>,
+    parents: &[Option<(StaticOriginId, usize)>],
+    symbol: &str,
+    classified: &ClassifiedDeclaration,
+    position: u32,
+    direct: &mut Vec<StaticOriginId>,
+) -> Result<Vec<StaticOriginId>, CraneliftBackendError> {
+    let out_of_class = || changed_self_argument_refusal(position, symbol);
+    let mut member = |operand: StaticOriginId| -> Result<Option<StaticOriginId>, CraneliftBackendError> {
+        let resolved = if matches!(plan.planned_occurrence_expr(operand)?, RuntimeExpr::DeclarationRef { .. }) {
+            Some(operand)
+        } else {
+            resolve_lexical_argument(plan, parents, operand)?
+        };
+        if resolved == Some(operand) {
+            direct.push(operand);
+        }
+        Ok(resolved)
+    };
+    let mut members = BTreeSet::new();
+    for arguments in &classified.self_call_arguments {
+        match arguments.get(position as usize) {
+            Some(SelfCallArgument::Unchanged) => {}
+            Some(SelfCallArgument::Operand(operand)) => {
+                members.insert(member(*operand)?.ok_or_else(out_of_class)?);
+            }
+            Some(SelfCallArgument::Missing) | None => return Err(out_of_class()),
+        }
+    }
+    for occurrence in plan.source_occurrences.iter().flatten() {
+        let RuntimeExpr::DeclarationRef { symbol: target } = occurrence.expr else {
+            continue;
+        };
+        if target.as_str() != symbol || classified.self_calls.contains(&occurrence.static_origin) {
+            continue;
+        }
+        let call = match parents[occurrence.static_origin.0 as usize] {
+            Some((parent, 0))
+                if matches!(plan.planned_occurrence_expr(parent)?, RuntimeExpr::Call { .. }) =>
+            {
+                parent
+            }
+            _ => return Err(out_of_class()),
+        };
+        let operand = *plan
+            .semantic
+            .child_origins(call)?
+            .get(1 + position as usize)
+            .ok_or_else(out_of_class)?;
+        members.insert(member(operand)?.ok_or_else(out_of_class)?);
+    }
+    // Condition (d) is a class condition: an oversized flow is out of class
+    // and keeps the original refusal (Architect `evt_33f3z0fvm7xtb`).
+    if members.len() > MAX_CLOSURE_ARGUMENT_FLOW_MEMBERS {
+        return Err(out_of_class());
+    }
+    // A changed self argument contributes a member occurrence inside the
+    // declaration's body, and a planned (reachable) declaration has a
+    // callee-position call outside it whose operand is a distinct
+    // occurrence. Fewer than two members is a planner fault, not a class.
+    if members.len() < 2 {
+        return Err(planner_error("a closure-argument flow lacks two members"));
+    }
+    Ok(members.into_iter().collect())
 }
 
 /// Upper bound on interned specializations. Nested capturing keys could
@@ -780,6 +952,7 @@ pub(super) fn plan_closure_arguments(
         }
     }
     let mut static_targets: BTreeMap<&str, StaticDeclaration> = BTreeMap::new();
+    let mut flow_declarations = Vec::new();
     // Complete classification before resolving any concrete call: R1/R3
     // cannot be shadowed by an earlier R2 from a different caller.
     for (symbol, &declaration_origin) in &plan.declaration_occurrences {
@@ -787,11 +960,49 @@ pub(super) fn plan_closure_arguments(
             continue;
         };
         let classified = classify_declaration(plan, declaration_origin, symbol)?;
+        if !classified.flow_candidates.is_empty() {
+            flow_declarations.push((symbol.as_str(), declaration_origin, classified.clone()));
+        }
         if !classified.parameters.is_empty() {
             static_targets.insert(
                 symbol.as_str(),
                 StaticDeclaration { declaration_origin, owner, classified },
             );
+        }
+    }
+    if !flow_declarations.is_empty() {
+        let parents = source_parents(plan)?;
+        for (symbol, declaration_origin, classified) in &flow_declarations {
+            for &position in &classified.flow_candidates {
+                let mut direct = Vec::new();
+                let members = closure_argument_flow_members(
+                    plan, &parents, symbol, classified, position, &mut direct,
+                )?;
+                result.flows.insert((*declaration_origin, position), members);
+                for operand in direct {
+                    let key = (*declaration_origin, position);
+                    if result.flow_operands.insert(operand, key).is_some_and(|old| old != key) {
+                        return Err(planner_error(
+                            "a closure-argument flow member is the operand of two flows",
+                        ));
+                    }
+                }
+                for &(origin, formal, depth) in &classified.flow_callees {
+                    if formal as u32 != position {
+                        continue;
+                    }
+                    let application = ClosureArgumentFlowApplication {
+                        declaration: *declaration_origin,
+                        position,
+                        depth,
+                    };
+                    if result.flow_applications.insert(origin, application).is_some() {
+                        return Err(planner_error(
+                            "a closure-argument flow application has two flows",
+                        ));
+                    }
+                }
+            }
         }
     }
     if static_targets.is_empty() {
@@ -812,20 +1023,7 @@ pub(super) fn plan_closure_arguments(
         }
     }
 
-    let mut parents = vec![None; plan.source_occurrences.len()];
-    for occurrence in plan.source_occurrences.iter().flatten() {
-        let parent = occurrence.static_origin;
-        for (position, &child) in plan.semantic.child_origins(parent)?.iter().enumerate() {
-            let seat = parents
-                .get_mut(child.0 as usize)
-                .ok_or_else(|| planner_error("closure argument child has no source seat"))?;
-            if seat.replace((parent, position)).is_some() {
-                return Err(planner_error(
-                    "closure argument child has two source parents",
-                ));
-            }
-        }
-    }
+    let parents = source_parents(plan)?;
     let mut interner = BTreeMap::new();
     let mut context_calls: BTreeMap<StaticOriginId, Vec<ContextCall<'_>>> = BTreeMap::new();
     'references: for occurrence in plan.source_occurrences.iter().flatten() {
@@ -946,6 +1144,27 @@ pub(super) fn plan_closure_arguments(
             })
     });
     Ok(result)
+}
+
+/// Each source occurrence's unique (parent, child position).
+fn source_parents(
+    plan: &StaticTransitionPlan<'_>,
+) -> Result<Vec<Option<(StaticOriginId, usize)>>, CraneliftBackendError> {
+    let mut parents = vec![None; plan.source_occurrences.len()];
+    for occurrence in plan.source_occurrences.iter().flatten() {
+        let parent = occurrence.static_origin;
+        for (position, &child) in plan.semantic.child_origins(parent)?.iter().enumerate() {
+            let seat = parents
+                .get_mut(child.0 as usize)
+                .ok_or_else(|| planner_error("closure argument child has no source seat"))?;
+            if seat.replace((parent, position)).is_some() {
+                return Err(planner_error(
+                    "closure argument child has two source parents",
+                ));
+            }
+        }
+    }
+    Ok(parents)
 }
 
 fn next_specialization_id(
@@ -1947,6 +2166,28 @@ impl StaticTransitionPlan<'_> {
         Ok(())
     }
 
+    /// Closed flow sets of admitted changed callee formals.
+    pub(in crate::cranelift_backend) fn closure_argument_flows(&self) -> &BTreeMap<(StaticOriginId, u32), Vec<StaticOriginId>> {
+        &self.closure_arguments.flows
+    }
+
+    /// The flow a callee `Var` occurrence applies, if it applies one.
+    pub(in crate::cranelift_backend) fn closure_argument_flow_application(
+        &self,
+        callee: StaticOriginId,
+    ) -> Option<ClosureArgumentFlowApplication> {
+        self.closure_arguments.flow_applications.get(&callee).copied()
+    }
+
+    /// The flow a member occurrence is constructed for, when it is itself the
+    /// operand at the flow position.
+    pub(in crate::cranelift_backend) fn closure_argument_flow_operand(
+        &self,
+        member: StaticOriginId,
+    ) -> Option<(StaticOriginId, u32)> {
+        self.closure_arguments.flow_operands.get(&member).copied()
+    }
+
     pub(super) fn validate_closure_argument_resolution(&self) -> Result<(), CraneliftBackendError> {
         if let Some((origin, p)) = self.closure_arguments.unresolved {
             let symbol = self.closure_argument_diagnostic_symbol(origin)?;
@@ -1955,6 +2196,30 @@ impl StaticTransitionPlan<'_> {
             )));
         }
         Ok(())
+    }
+
+    /// The declaration a unit is the body of, for observations. `None` for a
+    /// unit that is not a declaration's own body.
+    #[cfg(feature = "px8-ds-test-support")]
+    pub(in crate::cranelift_backend) fn declaration_of_unit(
+        &self,
+        definition: &AbiUnitDefinition,
+    ) -> Option<&str> {
+        let origin = match definition {
+            AbiUnitDefinition::CallableDeclaration { declaration_origin, .. } => *declaration_origin,
+            AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => {
+                let record = self.closure_argument_specialization(*specialization).ok()?;
+                match record.scope {
+                    ClosureArgumentScope::Declaration => record.declaration_origin,
+                    ClosureArgumentScope::CapturingClosure { .. } => return None,
+                }
+            }
+            AbiUnitDefinition::SchedulingEntry { .. }
+            | AbiUnitDefinition::ClosureBody { .. }
+            | AbiUnitDefinition::ContinuationSpecialization { .. }
+            | AbiUnitDefinition::StaticContinuationFusion { .. } => return None,
+        };
+        self.closure_argument_diagnostic_symbol(origin).ok()
     }
 
     fn closure_argument_diagnostic_symbol(&self, origin: StaticOriginId) -> Result<&str, CraneliftBackendError> {

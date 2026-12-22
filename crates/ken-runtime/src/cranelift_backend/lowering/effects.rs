@@ -41,6 +41,7 @@
 //! CAPACITY_PHASE_DISPATCH` as part of this transport.
 
 use crate::cranelift_backend::surface::LoweringCause;
+use crate::native_int_clif::{NARROW_FITS, NARROW_NEGATIVE, NARROW_TOO_LARGE};
 use super::*;
 
 // `masked_reply_response_bytes` stays in the retained `core.rs` (a sibling
@@ -1478,7 +1479,33 @@ impl<'a> Lowering<'a> {
             _ => Err(unsupported(LoweringCause::Fragment, "Effect", "operand is not a Bytes value")),
         }
     }
+    /// `(value, valid)`, where `valid` is 0 for every `Int` outside `u64`.
     pub(super) fn narrow_native_int_u64(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        value: &Lowered,
+    ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError>
+    {
+        let (value, status) = self.read_native_int_u64(builder, value)?;
+        Ok((value, Self::narrow_fits(builder, status)))
+    }
+
+    /// The one-bit view of a `NARROW_*` status, for an operation that refuses a
+    /// negative and an over-wide `Int` alike.
+    fn narrow_fits(
+        builder: &mut FunctionBuilder<'_>,
+        status: cranelift_codegen::ir::Value,
+    ) -> cranelift_codegen::ir::Value {
+        builder.ins().icmp_imm(
+            cranelift_codegen::ir::condcodes::IntCC::Equal,
+            status,
+            NARROW_FITS,
+        )
+    }
+
+    /// `(value, status)`, where `status` is a `NARROW_*` constant and `value` is
+    /// 0 unless the status is `NARROW_FITS`.
+    fn read_native_int_u64(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         value: &Lowered,
@@ -1500,20 +1527,20 @@ impl<'a> Lowering<'a> {
         let pointer_type = builder.func.dfg.value_type(arena);
         let output = builder.ins().stack_addr(pointer_type, output_slot, 0);
         // The helper writes the output only when it reports success. Keep the
-        // unused failure-path word initialized; `valid` remains the authority.
+        // unused failure-path word initialized; `status` remains the authority.
         let zero = builder.ins().iconst(types::I64, 0);
         builder.ins().stack_store(zero, output_slot, 0);
         let call = builder.ins().call(helper, &[arena, tag, *value, output]);
         let status = builder.inst_results(call)[0];
-        Self::require_one_of_i64(builder, status, &[0, 1]);
-        let valid =
-            builder
-                .ins()
-                .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::Equal, status, 0);
+        Self::require_one_of_i64(
+            builder,
+            status,
+            &[NARROW_FITS, NARROW_NEGATIVE, NARROW_TOO_LARGE],
+        );
         let value = builder
             .ins()
             .load(types::I64, MemFlags::trusted(), output, 0);
-        Ok((value, valid))
+        Ok((value, status))
     }
     /// **`RT-DECL-CLOSURE-PORT` `D7` — the CARRIED exact-`Int` narrowing, over
     /// the existing carrier ABI.** `(u64, valid)`, emitted, for a capacity that
@@ -1823,6 +1850,21 @@ impl<'a> Lowering<'a> {
         name: &'static str,
     ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError>
     {
+        let (value, status) = self.read_positioned_int_seat(builder, seats, index, name)?;
+        Ok((value, Self::narrow_fits(builder, status)))
+    }
+
+    /// [`Self::narrow_positioned_int_seat`] with the `NARROW_*` status in place
+    /// of `valid`, for an operation that treats a negative `Int` and one above
+    /// `u64` differently. This is where the phase dispatch is written.
+    fn read_positioned_int_seat(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        seats: &ClaimedEffectSeats<'_>,
+        index: u32,
+        name: &'static str,
+    ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError>
+    {
         let (seat, operand) = seats.operand(EffectSeatSlot::Argument(index))?;
         if matches!(seat.operation, ken_host::HostOpV1::ReadinessWait | ken_host::HostOpV1::MonotonicTimerArm | ken_host::HostOpV1::ClockSleepUntil) {
             if let LoweringOperand::Carried(word) = operand {
@@ -1849,19 +1891,19 @@ impl<'a> Lowering<'a> {
                 let count = self.emit_carrier_field_count(builder, reading)?;
                 Self::require_i64(builder, count, 1);
                 let nanoseconds = self.emit_carrier_field(builder, reading, 0)?;
-                return self.narrow_carried_int_u64(builder, nanoseconds);
+                return self.read_carried_int_u64(builder, nanoseconds);
             }
         }
         if matches!(seat.operation, ken_host::HostOpV1::ClockSleepUntil | ken_host::HostOpV1::ReadinessWait | ken_host::HostOpV1::MonotonicTimerArm) {
             let deadline = seats.specialized(EffectSeatSlot::Argument(index))?;
             let reading = self.checked_unary_effect_field(deadline, &self.process_symbols.mk_deadline)?;
             let nanoseconds = self.checked_unary_effect_field(reading, &self.process_symbols.mk_monotonic_instant)?.clone();
-            return self.narrow_native_int_u64(builder, &nanoseconds);
+            return self.read_native_int_u64(builder, &nanoseconds);
         }
         match operand {
             LoweringOperand::Specialized(value @ Lowered::Int { .. }) => {
                 let value = value.clone();
-                self.narrow_native_int_u64(builder, &value)
+                self.read_native_int_u64(builder, &value)
             }
             LoweringOperand::Specialized(_) => Err(unsupported(LoweringCause::Fragment,
                 "Effect",
@@ -1869,7 +1911,7 @@ impl<'a> Lowering<'a> {
             )),
             LoweringOperand::Carried(word) => {
                 let word = *word;
-                self.narrow_carried_int_u64(builder, word)
+                self.read_carried_int_u64(builder, word)
             }
             LoweringOperand::Residual(_) => Err(
                 CraneliftBackendError::ResidualRepresentationRequired {
@@ -1913,7 +1955,20 @@ impl<'a> Lowering<'a> {
         Ok((value, builder.ins().band(valid, within_host_width)))
     }
 
+    /// `(value, valid)`, where `valid` is 0 for every `Int` outside `u64`.
     pub(super) fn narrow_carried_int_u64(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        target: CarriedBoundaryWord,
+    ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError>
+    {
+        let (value, status) = self.read_carried_int_u64(builder, target)?;
+        Ok((value, Self::narrow_fits(builder, status)))
+    }
+
+    /// `(value, status)`, where `status` is a `NARROW_*` constant and `value` is
+    /// 0 unless the status is `NARROW_FITS`.
+    fn read_carried_int_u64(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         target: CarriedBoundaryWord,
@@ -2002,7 +2057,7 @@ impl<'a> Lowering<'a> {
         let out_of_range = builder.create_block();
         let done = builder.create_block();
         builder.append_block_param(done, types::I64);
-        builder.append_block_param(done, types::I8);
+        builder.append_block_param(done, types::I64);
         builder
             .ins()
             .brif(in_range, read_limb, &[], out_of_range, &[]);
@@ -2011,8 +2066,8 @@ impl<'a> Lowering<'a> {
         let value = builder
             .ins()
             .load(types::I64, MemFlags::trusted(), limbs, 0);
-        let valid = builder.ins().iconst(types::I8, 1);
-        builder.ins().jump(done, &[value.into(), valid.into()]);
+        let fits = builder.ins().iconst(types::I64, NARROW_FITS);
+        builder.ins().jump(done, &[value.into(), fits.into()]);
 
         // ⛔ The magnitude is NOT read here. A wide `Int` is refused on its
         // length before its limb table is touched, which is what makes "loading
@@ -2020,8 +2075,10 @@ impl<'a> Lowering<'a> {
         // than of the values a fixture happens to pass.
         builder.switch_to_block(out_of_range);
         let absent = builder.ins().iconst(types::I64, 0);
-        let invalid = builder.ins().iconst(types::I8, 0);
-        builder.ins().jump(done, &[absent.into(), invalid.into()]);
+        let negative = builder.ins().iconst(types::I64, NARROW_NEGATIVE);
+        let too_large = builder.ins().iconst(types::I64, NARROW_TOO_LARGE);
+        let status = builder.ins().select(non_negative, too_large, negative);
+        builder.ins().jump(done, &[absent.into(), status.into()]);
 
         builder.switch_to_block(done);
         Ok((builder.block_params(done)[0], builder.block_params(done)[1]))
@@ -4769,13 +4826,19 @@ impl<'a> Lowering<'a> {
                     console_stream_tag,
                     "ConsoleRead has a malformed Stream operand",
                 )?;
-                let limit = seats.specialized(SEAT_1)?;
-                let (limit, valid) = self.narrow_native_int_u64(builder, limit)?;
-                let invalid = builder.ins().icmp_imm(
-                    cranelift_codegen::ir::condcodes::IntCC::Equal,
-                    valid,
-                    0,
-                );
+                // Spec 38 §1.12: a negative size is refused before dispatch, and
+                // no size is too large. The request records a size above u64 as
+                // u64::MAX; the shared executor applies the limit.
+                use cranelift_codegen::ir::condcodes::IntCC;
+                let (size, status) =
+                    self.read_positioned_int_seat(builder, &seats, 1, "console read size")?;
+                let too_large =
+                    builder
+                        .ins()
+                        .icmp_imm(IntCC::Equal, status, NARROW_TOO_LARGE);
+                let most = builder.ins().iconst(types::I64, u64::MAX as i64);
+                let limit = builder.ins().select(too_large, most, size);
+                let invalid = builder.ins().icmp_imm(IntCC::Equal, status, NARROW_NEGATIVE);
                 let detail = builder
                     .ins()
                     .iconst(types::I64, IO_ERROR_INVALID_INPUT_DISCRIMINATOR);

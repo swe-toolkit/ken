@@ -187,16 +187,15 @@ impl HostHandler for ScriptedHost {
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// Transition sentinel: retire or retarget when native lowering accepts
-/// `read_range_doubling`'s inner self-call, which passes a fresh `spent`
-/// continuation (parameter 10) instead of its own. The same refusal reproduces
-/// on a plain `readRange` program, so it is a readRange boundary, not a
-/// tree_mirror one. A different first refusal is not evidence of this boundary.
-/// Source: RT-NATIVE-READ-RANGE-RECURSIVE-TEMPLATE-ENDPOINTS AC-1, which
-/// encodes recursive result endpoints relative to the owner's parameters and
-/// binds each shared callee endpoint once, and measured this as the next first
-/// refusal. This is a diagnostic transition sentinel, not a normative behavior
-/// vector.
+/// Transition sentinel: retire or retarget when native lowering closes the
+/// compile-time response specialization of `execute_actions`'s K capture
+/// (measured at origin 5979 on this WP's base). Before
+/// RT-NATIVE-READ-RANGE-SPENT-CONTINUATION-ARGUMENT Step 1 the first refusal
+/// was `read_range_doubling`'s parameter 10 (`spent`); Step 1 admits that
+/// formal as a closure-argument flow, and this is the measured next first
+/// refusal. Restoring the parameter-10 refusal reddens this row with that
+/// text. A different first refusal is not evidence of this boundary. This is
+/// a diagnostic transition sentinel, not a normative behavior vector.
 #[test]
 fn tree_mirror_native_refuses_read_range_spent_closure_argument() {
     use ken_runtime::boundary_resource_profile::{
@@ -239,13 +238,17 @@ fn tree_mirror_native_refuses_read_range_spent_closure_argument() {
                     profile,
                 )
                 .expect_err("native build now succeeds; replace this sentinel with parity rows");
-                assert_eq!(
-                    error.to_string(),
-                    concat!(
-                        "ObjectEmission/checked_process_object: unsupported runtime-IR ",
-                        "lowering: ClosureArgument: parameter 10 of ",
-                        "decl:native-program::Capability::System::IO::read_range_doubling ",
-                        "is not passed unchanged at a recursive call"
+                // The refusal names its origin ordinal between these two
+                // halves; an ordinal is a compiler-environment value, so the
+                // sentinel pins the text on both sides of it.
+                let refusal = error.to_string();
+                assert!(
+                    refusal.starts_with(concat!(
+                        "ObjectEmission/checked_process_object: Cranelift backend failure: ",
+                        "module operation failed: compile-time response specialization is ",
+                        "infeasible at "
+                    )) && refusal.ends_with(
+                        "): a K capture has no closed static source coordinate"
                     ),
                     "first native build refusal changed: {error:?}"
                 );

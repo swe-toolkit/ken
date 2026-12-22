@@ -950,10 +950,7 @@ impl<'a> Lowering<'a> {
             )?.ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a labelled invocation has no planner slot"))?.clone();
             let candidates = slot.flow.clone();
             let ordinal = self.residual_label_ordinal(builder, word, &slot)?;
-            let join = builder.create_block();
-            let CarriedBlockParam::Value(joined) = append_carried_block_param(
-                builder, join, Representation::Value,
-            ) else { unreachable!("labelled answer joins in the value plane") };
+            let mut arms = Vec::with_capacity(candidates.len());
             for (index, candidate) in candidates.iter().enumerate() {
                 let variant = slot.variant(*candidate)?.clone();
                 let label = u32::try_from(index).map_err(|_| unsupported(LoweringCause::Capacity,
@@ -981,34 +978,64 @@ impl<'a> Lowering<'a> {
                     .find(|unit| unit.id() == *candidate)
                     .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a labelled candidate has no worker unit"))?
                     .worker_body_origin();
+                arms.push((disposition, body));
+            }
+            self.emit_labelled_switch(builder, ordinal, arms.len(), |this, builder, index| {
+                let (disposition, body) = &arms[index];
+                if let Some(disposition) = disposition.as_ref() {
+                    let _ = this.assert_recursive_carrier_variant(builder, word, disposition)?;
+                } else {
+                    if word.slot() != RecursiveCarrierSlotKey::of(&slot) {
+                        return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a boxed candidate has a foreign slot key"));
+                    }
+                    let _ = this.decode_residual_child(builder, word)?;
+                }
+                let returned = arm(this, builder, *body, Some(word))?;
+                match returned {
+                    LoweringOperand::Carried(k) => Ok(k),
+                    // A Tail pass-through contributes its Child K, not the R.
+                    LoweringOperand::Residual(residual) =>
+                        this.decode_residual_child(builder, residual),
+                    LoweringOperand::Specialized(_) => Err(unsupported(LoweringCause::PlannerInvariant,
+                        "RecursiveResidual", "a labelled unit returned a specialized value across its ABI",
+                    )),
+                }
+            })
+        }
+
+        /// **The one labelled switch** (Architect `evt_4makn5994pwaa`: one
+        /// switch emitter, no parallel switch). `ordinal` is an issued label
+        /// already read from its carrier; arm `index` runs only when the label
+        /// equals `index`, and its answer joins in the value plane. An
+        /// unhandled label returns the trap word. Both the recursive-position
+        /// residual select and the closure-argument flow select emit through it.
+        pub(super) fn emit_labelled_switch<F>(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            ordinal: cranelift_codegen::ir::Value,
+            count: usize,
+            mut arm: F,
+        ) -> Result<LoweringOperand, CraneliftBackendError>
+        where
+            F: FnMut(&mut Self, &mut FunctionBuilder<'_>, usize)
+                -> Result<CarriedBoundaryWord, CraneliftBackendError>,
+        {
+            let join = builder.create_block();
+            let CarriedBlockParam::Value(joined) = append_carried_block_param(
+                builder, join, Representation::Value,
+            ) else { unreachable!("labelled answer joins in the value plane") };
+            for index in 0..count {
                 let selected = builder.create_block();
                 let next = builder.create_block();
                 let matched = builder.ins().icmp_imm(
                     cranelift_codegen::ir::condcodes::IntCC::Equal, ordinal,
                     i64::try_from(index).map_err(|_| unsupported(LoweringCause::Capacity,
-                        "RecursiveResidual", "a candidate label exceeds the carrier ABI",
+                        "LabelledSelect", "a candidate label exceeds the carrier ABI",
                     ))?,
                 );
                 builder.ins().brif(matched, selected, &[], next, &[]);
                 builder.switch_to_block(selected);
-                if let Some(disposition) = disposition.as_ref() {
-                    let _ = self.assert_recursive_carrier_variant(builder, word, disposition)?;
-                } else {
-                    if word.slot() != RecursiveCarrierSlotKey::of(&slot) {
-                        return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a boxed candidate has a foreign slot key"));
-                    }
-                    let _ = self.decode_residual_child(builder, word)?;
-                }
-                let returned = arm(self, builder, body, Some(word))?;
-                let answer = match returned {
-                    LoweringOperand::Carried(k) => k,
-                    // A Tail pass-through contributes its Child K, not the R.
-                    LoweringOperand::Residual(residual) =>
-                        self.decode_residual_child(builder, residual)?,
-                    LoweringOperand::Specialized(_) => return Err(unsupported(LoweringCause::PlannerInvariant,
-                        "RecursiveResidual", "a labelled unit returned a specialized value across its ABI",
-                    )),
-                };
+                let answer = arm(self, builder, index)?;
                 builder.ins().jump(join, &[answer.word.into()]);
                 builder.switch_to_block(next);
             }
@@ -2979,6 +3006,15 @@ impl<'a> Lowering<'a> {
             );
             let envelope = builder.ins().stack_addr(pointer_type, envelope, 0);
             let call = builder.ins().call(target.function, &[envelope, services]);
+            let callee = Self::decode_direct_callee(builder.func, call)?;
+            self.self_tail_calls.record_frame(
+                callee,
+                self_tail_call::UnitFrameLayout::new(
+                    &target.slots,
+                    &target.offsets,
+                    pending_region.is_some(),
+                )?,
+            );
             self.function_local.grafted_spine_calls.push(
                 PendingGraftedSpineCall::new(
                     call,
@@ -3748,4 +3784,269 @@ mod tests {
             );
         }
     }
+}
+
+/// The record tag of a closure-argument flow carrier `[Label, Child]`. It is
+/// distinct from the recursive-position residual's tag 1, so neither private
+/// record is mistaken for the other.
+const CLOSURE_ARGUMENT_FLOW_TAG: u64 = 2;
+use crate::cranelift_backend::planning::{ClosureArgumentFlowApplication, ClosureArgumentFlowRole};
+
+/// The fail-closed answer for an application of a flow formal that reached a
+/// route other than the labelled select (leader `evt_4v3ckhc6ffyxj`).
+/// A flow application reached by a lowering route other than the labelled
+/// select. The route is named so each guard's refusal is distinguishable.
+pub(super) fn closure_argument_flow_consumer_refusal(route: &str) -> CraneliftBackendError {
+    unsupported(
+        LoweringCause::Fragment,
+        "ClosureArgument",
+        format!(
+            "a closure-argument flow application on the {route} route is not rewritten to the labelled select"
+        ),
+    )
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    /// Test-support arm marker (env `KEN_SPENT_FLOW_ARM_MARKER` at compile
+    /// time): the imported `write` the selected arm calls before its member.
+    static FLOW_ARM_MARKER_WRITE: std::cell::Cell<Option<cranelift_module::FuncId>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Declare (or clear) the arm marker's imported `write` for one module.
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn declare_flow_arm_marker<M: cranelift_module::Module>(
+    module: &mut M,
+) -> Result<(), CraneliftBackendError> {
+    let declared = if std::env::var_os("KEN_SPENT_FLOW_ARM_MARKER").is_some() {
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.params.push(AbiParam::new(types::I64));
+        signature.params.push(AbiParam::new(pointer));
+        signature.params.push(AbiParam::new(types::I64));
+        signature.returns.push(AbiParam::new(types::I64));
+        Some(
+            module
+                .declare_function("write", cranelift_module::Linkage::Import, &signature)
+                .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?,
+        )
+    } else {
+        None
+    };
+    FLOW_ARM_MARKER_WRITE.with(|cell| cell.set(declared));
+    Ok(())
+}
+
+impl<'a> Lowering<'a> {
+        /// Construct the flow word of one lexical member at its own occurrence
+        /// (Architect `evt_33f3z0fvm7xtb` point 2). The member's paired
+        /// environment record is emitted unchanged and wrapped as
+        /// `[Label, Child]`. A member that captures a static closure argument
+        /// is refused here before anything is allocated, so no partial flow
+        /// word is ever written for it.
+        pub(super) fn closure_argument_flow_word(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            member: StaticOriginId,
+            spliced: &super::core::SplicedClosureCaptures,
+            worker: Option<ClosureArgumentSpecializationId>,
+        ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+            let owner = self.defining_emission_owner.ok_or_else(|| {
+                unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                    "a closure-argument flow member is constructed outside a declared owner")
+            })?;
+            let carrier = self.static_transition_plan
+                .closure_argument_flow_carrier(owner, member)?
+                .clone();
+            let environment = self.static_transition_plan
+                .boundary_closure_environment_by_record(carrier.child)?;
+            if environment.seat() != member || environment.owner() != owner {
+                return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                    "a closure-argument flow carrier names another member's environment record"));
+            }
+            // The select calls a member's body unit by its body origin, never a
+            // capturing worker, so a member that captures a static closure
+            // argument has no arm that could run it.
+            if worker.is_some() || environment.worker().is_some() {
+                return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
+                    "a closure-argument flow member capturing a static closure argument is not admitted"));
+            }
+            let child = self.emit_boundary_closure_environment(
+                builder, &environment, &spliced.operands, &spliced.words,
+            )?;
+            let record = carrier.record;
+            let label = i64::from(carrier.label);
+            let label_value = builder.ins().iconst(types::I64, label);
+            let label_word = self.transfer_into_carrier(builder, member,
+                &Lowered::Int { value: label_value, known: Some(label) })?;
+            let wrapped = self.emit_checked_aggregate_alloc(
+                builder, GovernedAllocationSite::CarriedConstructor,
+                record, PlannedAggregateShape::Record, BoundaryClass::Record,
+                carrier.roles().len(),
+            )?;
+            self.emit_carrier_store_tag_id(builder, wrapped, CLOSURE_ARGUMENT_FLOW_TAG)?;
+            self.emit_carrier_store_field(builder, wrapped,
+                carrier.role_index(ClosureArgumentFlowRole::Label)?, label_word)?;
+            self.emit_carrier_store_field(builder, wrapped,
+                carrier.role_index(ClosureArgumentFlowRole::Child)?, child)?;
+            Ok(wrapped)
+        }
+
+        /// Lower one application of a flow formal through the labelled select.
+        pub(super) fn lower_closure_argument_flow_application(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            parent: SourceParent,
+            application: ClosureArgumentFlowApplication,
+            callee: SourceOccurrence<'_>,
+            args: &[RuntimeExpr],
+            env: &[LoweringEnvironmentBinding],
+        ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let word = match self.lower_expr(builder, callee, env)? {
+                LoweringOperand::Carried(word) => word,
+                LoweringOperand::Residual(residual) => self.decode_residual_child(builder, residual)?,
+                LoweringOperand::Specialized(_) => {
+                    return Err(unsupported(
+                        LoweringCause::PlannerInvariant,
+                        "ClosureArgument",
+                        "a closure-argument flow formal is not bound to a carried boundary word",
+                    ))
+                }
+            };
+            let inputs = args
+                .iter()
+                .enumerate()
+                .map(|(position, arg)| {
+                    let arg = self.child_occurrence(parent, 1 + position, arg)?;
+                    self.lower_expr(builder, arg, env)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            self.with_grafted_spine_call_source(parent.static_origin, |this| {
+                this.emit_closure_argument_flow_select(builder, application, word, &inputs)
+            })
+        }
+
+        /// The closure-argument flow select: read the label of a flow of two
+        /// or more members and dispatch to that member's body unit with the
+        /// captures decoded from its paired environment record. Code identity
+        /// is compile-time; the runtime word supplies the label and captures.
+        fn emit_closure_argument_flow_select(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            application: ClosureArgumentFlowApplication,
+            word: CarriedBoundaryWord,
+            inputs: &[LoweringOperand],
+        ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let members = self.static_transition_plan
+                .closure_argument_flows()
+                .get(&(application.declaration, application.position))
+                .cloned()
+                .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                    "a closure-argument flow application names no flow"))?;
+            let mut arms = Vec::with_capacity(members.len());
+            for (ordinal, &member) in members.iter().enumerate() {
+                let carriers = self.static_transition_plan.closure_argument_flow_member_carriers(member);
+                let first = carriers.first().ok_or_else(|| unsupported(
+                    LoweringCause::PlannerInvariant, "ClosureArgument",
+                    "a closure-argument flow member has no exactly paired environment record",
+                ))?;
+                let environment = self.static_transition_plan
+                    .boundary_closure_environment_by_record(first.child)?;
+                for carrier in &carriers {
+                    let other = self.static_transition_plan
+                        .boundary_closure_environment_by_record(carrier.child)?;
+                    // An arm calls the member's body unit, never a capturing
+                    // worker, whichever owner constructed the member.
+                    if other.worker().is_some() {
+                        return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
+                            "a closure-argument flow member capturing a static closure argument is not admitted"));
+                    }
+                    if other.body_origin() != environment.body_origin()
+                        || other.params().len() != environment.params().len()
+                        || other.capture_words().len() != environment.capture_words().len()
+                        || u32::try_from(ordinal).ok() != Some(carrier.label)
+                    {
+                        return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                            "a closure-argument flow member's carriers disagree on its layout or label"));
+                    }
+                }
+                let child_index = first.role_index(ClosureArgumentFlowRole::Child)?;
+                arms.push((environment, child_index));
+            }
+            let arm = |this: &mut Self, builder: &mut FunctionBuilder<'_>, index: usize|
+                -> Result<CarriedBoundaryWord, CraneliftBackendError>
+            {
+                #[cfg(feature = "px8-ds-test-support")]
+                emit_flow_arm_marker(builder, application.depth, index);
+                // Test-support mutation: label `i` runs member `i + 1`'s arm.
+                #[cfg(feature = "px8-ds-test-support")]
+                let index = if std::env::var_os("KEN_SPENT_FLOW_ARM_SWAP").is_some() {
+                    (index + 1) % arms.len()
+                } else {
+                    index
+                };
+                let (environment, child_index) = &arms[index];
+                let environment_word = this.emit_carrier_field(builder, word, *child_index)?;
+                let mut call_inputs = inputs.to_vec();
+                for position in 0..environment.capture_words().len() {
+                    call_inputs.push(LoweringOperand::Carried(
+                        this.emit_carrier_field(builder, environment_word, position)?,
+                    ));
+                }
+                let returned = this.call_boundary_closure_environment(
+                    builder, environment.record(), environment.body_origin(), &call_inputs,
+                )?;
+                match returned {
+                    LoweringOperand::Carried(answer) => Ok(answer),
+                    LoweringOperand::Residual(residual) => this.decode_residual_child(builder, residual),
+                    LoweringOperand::Specialized(value) => {
+                        this.transfer_into_carrier(builder, environment.body_origin(), &value)
+                    }
+                }
+            };
+            let class = self.emit_carrier_class(builder, word)?;
+            Self::require_i64(builder, class, BoundaryClass::Record as i64);
+            let tag = self.emit_carrier_tag(builder, word)?;
+            Self::require_i64(builder, tag, CLOSURE_ARGUMENT_FLOW_TAG as i64);
+            let count = self.emit_carrier_field_count(builder, word)?;
+            Self::require_i64(builder, count, 2);
+            let label = self.emit_carrier_field(builder, word, 0)?;
+            let ordinal = Self::emit_carrier_label_ordinal(builder, label);
+            self.emit_labelled_switch(builder, ordinal, members.len(), arm)
+        }
+}
+
+/// Emit `write(2, "<depth><arm>\n", 3)` when the test-support arm marker is
+/// declared for this module; nothing otherwise.
+#[cfg(feature = "px8-ds-test-support")]
+fn emit_flow_arm_marker(builder: &mut FunctionBuilder<'_>, depth: u32, index: usize) {
+    let Some(id) = FLOW_ARM_MARKER_WRITE.with(std::cell::Cell::get) else {
+        return;
+    };
+    use cranelift_codegen::ir::{ExtFuncData, ExternalName, UserExternalName};
+    let name = builder.func.declare_imported_user_function(UserExternalName::new(0, id.as_u32()));
+    let mut signature = cranelift_codegen::ir::Signature::new(builder.func.signature.call_conv);
+    signature.params.push(AbiParam::new(types::I64));
+    signature.params.push(AbiParam::new(types::I64));
+    signature.params.push(AbiParam::new(types::I64));
+    signature.returns.push(AbiParam::new(types::I64));
+    let signature = builder.import_signature(signature);
+    let write = builder.import_function(ExtFuncData {
+        name: ExternalName::user(name),
+        signature,
+        colocated: false,
+    });
+    let slot = builder.create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+        cranelift_codegen::ir::StackSlotKind::ExplicitSlot, 8, 0,
+    ));
+    let bytes = i64::from(b'0'.saturating_add(u8::try_from(depth).unwrap_or(9).min(9)))
+        | (i64::from(b'a'.saturating_add(u8::try_from(index).unwrap_or(25).min(25))) << 8)
+        | (i64::from(b'\n') << 16);
+    let value = builder.ins().iconst(types::I64, bytes);
+    builder.ins().stack_store(value, slot, 0);
+    let address = builder.ins().stack_addr(types::I64, slot, 0);
+    let fd = builder.ins().iconst(types::I64, 2);
+    let length = builder.ins().iconst(types::I64, 3);
+    builder.ins().call(write, &[fd, address, length]);
 }

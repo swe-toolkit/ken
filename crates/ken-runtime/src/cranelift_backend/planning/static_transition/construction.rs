@@ -305,6 +305,7 @@ impl<'src> Planner<'src> {
                 join_results: Vec::new(),
                 case_emissions: Vec::new(),
                 aggregate_ownership: AggregateOwnershipTable::default(),
+                closure_argument_flow_carriers: Vec::new(),
                 k_call_placements: BTreeMap::new(),
                 pre_schema_transport_sources: BTreeSet::new(),
                 pre_schema_relay_promotions: BTreeSet::new(),
@@ -1641,6 +1642,9 @@ impl<'src> Planner<'src> {
         self.plan.per_emitter_materializations = materializations;
         self.plan.unclassified_materializations = unclassified;
         self.plan.validate_closure_argument_closed_keys()?;
+        self.plan.closure_argument_flow_carriers =
+            super::aggregates::issue_closure_argument_flow_carriers(&self.plan)?;
+        self.plan.validate_closure_argument_flow_records()?;
         self.plan.install_recursive_residual_record_identities()?;
         self.plan.recursive_carrier_slots = self.plan.build_recursive_carrier_slots()?;
         self.plan.checked_ih_continuation_inheritances =

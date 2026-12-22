@@ -1,0 +1,62 @@
+program capabilities FS AFull
+
+-- Reads standard input once with the size that the decimal argument names,
+-- which may start with a minus sign, and prints what the read answers.
+import Capability.Console.Text (read, write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+fn digits_value (acc : Int) (xs : List UInt8) : Int =
+  match xs {
+    Nil ↦ acc;
+    Cons d rest ↦
+      digits_value (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int d) (48 : Int))) rest
+  }
+
+fn signed_value (octets : List UInt8) : Int =
+  match octets {
+    Nil ↦ (0 : Int);
+    Cons first rest ↦
+      match eq_int (uint8_to_int first) (45 : Int) {
+        True ↦ sub_int (0 : Int) (digits_value (0 : Int) rest);
+        False ↦ digits_value (0 : Int) octets
+      }
+  }
+
+fn answer (outcome : Result IOError ReadResult) : Bytes =
+  match outcome {
+    Err IOError.InvalidInput ↦ bytes_encode "InvalidInput";
+    Err IOError.Unsupported ↦ bytes_encode "Unsupported";
+    Err _ ↦ bytes_encode "another error";
+    Ok ReadResult.Eof ↦ bytes_encode "eof";
+    Ok (ReadResult.Chunk octets) ↦ octets
+  }
+
+proc read_and_print
+      (stream : ConsoleStream) (size : Int)
+    : HostIO AFull ExitCode
+    visits [Console] =
+  host_bind
+    AFull
+    (Result IOError ReadResult)
+    ExitCode
+    (host_console AFull (Result IOError ReadResult) (read stream size))
+    (λoutcome.
+      host_bind
+        AFull
+        (Result IOError Unit)
+        ExitCode
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (answer outcome)))
+        (λ_. host_pure AFull ExitCode ExitCode.Success))
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+        Cons text _ ↦ read_and_print ConsoleStream.Stdin (signed_value (bytes_to_list text))
+      }
+  }

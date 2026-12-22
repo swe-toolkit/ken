@@ -71,6 +71,23 @@ past it too.
 - **AC-3.** Every new test has its `scripts/ci-read-sets.tsv` row. CI is
   green.
 
+## Residuals
+
+- **Source-machine guard** (Architect `evt_76y97pr2t70m`). Residual: the
+  source-machine `Call` guard has no witness. 14 probed shapes entered the
+  machine, and none sent a flow application to its `Call` arm. It can only
+  refuse programs whose changed callee formal the base refused at
+  96e50b4cd closure_arguments.rs:688: `flow_applications` is written only at
+  :973, for `flow_candidates`, which are gated at :785 on
+  `uses.changed_self_argument`. It is kept because removing it would lower a
+  flow application as an ordinary closure call on a `[Label, Child]`
+  carrier. The guard is `lowering/source.rs:3733-3744`. A rebase that moves
+  the gate at :785 or adds a second writer to `flow_applications` reopens
+  the ruling.
+- **Static captures** (Architect, on `69da898c1`). A flow member that captures
+  a static closure formal is refused at compile time. Admitting it needs a
+  select arm that calls the member's capturing worker by worker id.
+
 ## Stops
 
 Hand back if:

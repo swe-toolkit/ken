@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use super::abi::{self, AbiFrameHeader, AbiSlot, AbiUnitDefinition};
+use super::abi::{self, AbiCaptureProvenance, AbiFrameHeader, AbiSlot, AbiUnitDefinition};
 use super::occurrences::{origin_of, StaticOriginId};
 use super::{
     planner_error, CraneliftBackendError, EdgeKind, StaticNodeId, StaticTransitionPlan,
@@ -381,6 +381,62 @@ impl StaticTransitionPlan<'_> {
                     call_site_origin: worker.body_occurrence(),
                     kind: EmittableCallKind::StaticBody,
                 });
+            }
+        }
+        // Closure-argument flow selects (Architect `evt_33f3z0fvm7xtb`). Every
+        // emission holding an application of a flow formal calls each lexical
+        // member's body unit from the labelled select. The edge copies the
+        // member's existing static-body call identity; only the caller moves.
+        if !self.closure_arguments.flow_applications.is_empty() {
+            let mut flow_edges = Vec::new();
+            for unit in &units {
+                if self.closure_arguments.static_declarations.contains(&unit.function()) {
+                    continue;
+                }
+                let owned = self.emission_source_origins(unit.function(), unit.body_occurrence())?;
+                for (callee, application) in &self.closure_arguments.flow_applications {
+                    if !owned.contains(callee) {
+                        continue;
+                    }
+                    let members = self.closure_arguments.flows
+                        .get(&(application.declaration, application.position))
+                        .ok_or_else(|| planner_error("a closure-argument flow application names no flow"))?;
+                    for &member in members {
+                        if !matches!(
+                            self.planned_occurrence_expr(member)?,
+                            crate::RuntimeExpr::LexicalClosure { .. }
+                        ) {
+                            continue;
+                        }
+                        let bodies = units.iter().filter(|candidate| matches!(
+                            candidate.definition(),
+                            AbiUnitDefinition::ClosureBody {
+                                defining_origin,
+                                provenance: AbiCaptureProvenance::Lexical,
+                            } if defining_origin == member
+                        )).collect::<Vec<_>>();
+                        let [body] = bodies.as_slice() else {
+                            return Err(planner_error(
+                                "a closure-argument flow member has no exactly paired environment record",
+                            ));
+                        };
+                        let template = calls.iter().find(|call| {
+                            call.kind == EmittableCallKind::StaticBody && call.callee == body.function()
+                        }).copied().ok_or_else(|| planner_error(
+                            "a closure-argument flow member body has no static-body call identity",
+                        ))?;
+                        flow_edges.push(EmittableCallEdge { caller: unit.function(), ..template });
+                    }
+                }
+            }
+            for edge in flow_edges {
+                if !calls.iter().any(|call| {
+                    call.caller == edge.caller
+                        && call.kind == EmittableCallKind::StaticBody
+                        && call.call_site_origin == edge.call_site_origin
+                }) {
+                    calls.push(edge);
+                }
             }
         }
         calls.retain(|call| !self.closure_arguments.static_declarations.contains(&call.caller));

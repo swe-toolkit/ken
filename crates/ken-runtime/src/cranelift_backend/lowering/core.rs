@@ -3099,6 +3099,8 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     let selected_call_issue = module
         .declare_function("ken_selected_call_v1_issue", Linkage::Import, &ticket_sig)
         .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
+    #[cfg(feature = "px8-ds-test-support")]
+    super::calls::declare_flow_arm_marker(&mut module)?;
     let pointer = module.target_config().pointer_type();
     let mut declare_control_stack = |name, params: &[types::Type]| {
         let mut signature = module.make_signature();
@@ -3273,6 +3275,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         response_bracket_exits,
         deferred_bracket_owner_closes: Vec::new(),
         worker_demand: Default::default(),
+        self_tail_calls: Default::default(),
         bracket_view,
         bracket_clause_body: None,
         bracket_ledger,
@@ -3405,6 +3408,9 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         // first generated Function is defined, so every Function's
         // emitted capturing-worker references are read at its definition.
         super::units::open_capturing_worker_demand(&mut compiler, unit_bundle)?;
+        compiler
+            .self_tail_calls
+            .record_store_scalar(helpers.boundary_value_abi.store_scalar);
         super::units::define_static_continuation_fusion_bodies(
             &mut module,
             &mut compiler,
@@ -7164,6 +7170,14 @@ impl<'a> Lowering<'a> {
         let static_origin = parent.static_origin;
         let join_plan = self.consumed_join_plan_token(static_origin)?;
         let callee = self.child_occurrence(parent, 0, callee)?;
+        // A producer call has no labelled select route.
+        if self
+            .static_transition_plan
+            .closure_argument_flow_application(callee.static_origin)
+            .is_some()
+        {
+            return Err(super::calls::closure_argument_flow_consumer_refusal("producer-call"));
+        }
         let callee = self.lower_expr(builder, callee, producer_env)?;
         match callee {
             LoweringOperand::Specialized(Lowered::DeclarationClosure {
@@ -19346,6 +19360,14 @@ impl<'a> Lowering<'a> {
                 // as before, and the worker is `None`.
                 let spliced = self.lower_spliced_closure_captures(builder, parent, captures, env)?;
                 let worker = self.spliced_closure_worker(static_origin, &spliced)?;
+                // A closure-argument flow member constructed as the operand at
+                // its flow position becomes its flow word here, at its own
+                // occurrence (Architect `evt_33f3z0fvm7xtb` point 2).
+                if self.static_transition_plan.closure_argument_flow_operand(static_origin).is_some() {
+                    return self
+                        .closure_argument_flow_word(builder, static_origin, &spliced, worker)
+                        .map(LoweringOperand::Carried);
+                }
                 self.finish_lowered_lexical_closure(
                     static_origin,
                     body_origin,
@@ -19481,6 +19503,27 @@ impl<'a> Lowering<'a> {
         let static_origin = parent.static_origin;
         let join_plan = self.consumed_join_plan_token(static_origin)?;
         let callee = self.child_occurrence(parent, 0, callee)?;
+        // Every application of a closure-argument flow formal dispatches
+        // through the labelled select; any other route fails closed below.
+        let flow_application = self
+            .static_transition_plan
+            .closure_argument_flow_application(callee.static_origin);
+        #[cfg(feature = "px8-ds-test-support")]
+        let flow_application = flow_application.filter(|application| {
+            // Test-support mutation: leave the depth-2 capture application
+            // unrewritten.
+            application.depth != 2
+                || std::env::var_os("KEN_SPENT_FLOW_SKIP_DEPTH2_SELECT").is_none()
+        });
+        if let Some(application) = flow_application {
+            return self.lower_closure_argument_flow_application(
+                builder, parent, application, callee, args, env,
+            );
+        }
+        let flow_consumer = self
+            .static_transition_plan
+            .closure_argument_flow_application(callee.static_origin)
+            .is_some();
         // **`D3` -- THE SOLE CONSUMER of a static worker binding.**
         //
         // Only a `Call` whose callee is an exact `Var` resolving to
@@ -19977,6 +20020,10 @@ impl<'a> Lowering<'a> {
                     });
                 self.leave_oriented_semantic_region(installed.checked);
                 result
+            }
+            LoweringOperand::Specialized(_) | LoweringOperand::Carried(_)
+            | LoweringOperand::Residual(_) if flow_consumer => {
+                Err(super::calls::closure_argument_flow_consumer_refusal("direct-call"))
             }
             LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => {
                 Err(unsupported(LoweringCause::Fragment, "Call", "callee is not a closure"))
