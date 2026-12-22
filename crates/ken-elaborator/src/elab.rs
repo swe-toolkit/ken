@@ -22995,21 +22995,81 @@ fn ensure_written_type_is_a_type(
     signature: &Term,
     span: &Span,
 ) -> Result<(), ElabError> {
-    let sort =
-        kernel_infer_in_context_open(cx, &cx.ctx, signature).map_err(|error| match error {
-            CurrentKernelQueryError::View(error) => error,
-            CurrentKernelQueryError::Kernel(error) => ElabError::KernelRejected {
-                error,
-                span: span.clone(),
-            },
-        })?;
-    match whnf(cx.env, &cx.ctx, &sort) {
-        Term::Type(_) | Term::Omega(_) => Ok(()),
-        other => Err(ElabError::TypeMismatch {
-            span: span.clone(),
-            reason: format!("a written type must be a type, but it is classified by {other:?}"),
-        }),
+    let sort = kernel_infer_in_context_open(cx, &cx.ctx, signature);
+    let is_sort = |sort: &Term| {
+        matches!(whnf(cx.env, &cx.ctx, sort), Term::Type(_) | Term::Omega(_))
+    };
+    if sort.as_ref().is_ok_and(is_sort) || is_a_type_under_enclosing_lets(cx, signature) {
+        return Ok(());
     }
+    let sort = sort.map_err(|error| match error {
+        CurrentKernelQueryError::View(error) => error,
+        CurrentKernelQueryError::Kernel(error) => ElabError::KernelRejected {
+            error,
+            span: span.clone(),
+        },
+    })?;
+    let other = whnf(cx.env, &cx.ctx, &sort);
+    Err(ElabError::TypeMismatch {
+        span: span.clone(),
+        reason: format!("a written type must be a type, but it is classified by {other:?}"),
+    })
+}
+
+/// Whether the kernel accepts `written` as a type once it knows the values of
+/// the enclosing `let` binders (`18 §2`). `cx.ctx` holds such a binder as an
+/// assumption, so `let o : Type = Bool; p : Equal o x y = h` fails the plain
+/// query. A failure here leaves that query's own error to be reported.
+fn is_a_type_under_enclosing_lets(cx: &ElabCtx<'_>, written: &Term) -> bool {
+    close_over_enclosing_lets(cx, written)
+        .is_some_and(|(context, closed)| kernel_infer_raw(cx.env, &context, &closed).is_ok())
+}
+
+/// Close `Π (_ : written). Type 0`, which has a type only if `written` is one,
+/// over the context from the outermost `let` inwards: a `let` binder as
+/// `Term::Let`, any other binder as `Π`. A binder that nothing inside it
+/// mentions is dropped, so the kernel rechecks only the values `written`
+/// depends on. `None` outside every `let`.
+fn close_over_enclosing_lets(cx: &ElabCtx<'_>, written: &Term) -> Option<(Context, Term)> {
+    let lets = || cx.path_conditions.iter().filter(|frame| matches!(frame.kind, SplitKind::Let));
+    lets().next()?;
+    let view = active_premise_kernel_view_for_context(cx, &cx.ctx).ok()?;
+    let place = |term: &Term, original: usize, expanded: usize| {
+        let term = cx.metas.zonk_term(term);
+        match &view {
+            Some(view) => view.embedding.translate_from_original(&term, original, expanded).ok(),
+            None => Some(term),
+        }
+    };
+    let mut context = match &view {
+        Some(view) => view.context.clone(),
+        None => zonked_kernel_query_context(cx, &cx.ctx),
+    };
+    let mut values = HashMap::new();
+    for frame in lets() {
+        // The path condition of a `let` is `x = value`, stated under `x`.
+        let Term::Eq(_, _, value) = &frame.condition else { return None };
+        let original = frame.install_depth.checked_sub(1)?;
+        let at = view.as_ref().map_or(original, |view| view.embedding.original_to_expanded[original]);
+        let value = place(value, frame.install_depth, at + 1)?;
+        values.insert(at, lower_binders(&value, 1, 0).ok()?);
+    }
+    let outermost = *values.keys().min()?;
+    let mut closed =
+        Term::pi(place(written, cx.ctx.len(), context.len())?, Term::ty(Level::Zero));
+    while context.len() > outermost {
+        let ty = context.pop()?;
+        closed = match (lower_binders(&closed, 1, 0), values.remove(&context.len())) {
+            (Ok(lowered), _) => lowered,
+            (Err(_), Some(val)) => Term::Let {
+                ty: Box::new(ty),
+                val: Box::new(val),
+                body: Box::new(closed),
+            },
+            (Err(_), None) => Term::pi(ty, closed),
+        };
+    }
+    Some((context, closed))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
