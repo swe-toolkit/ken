@@ -425,6 +425,71 @@ fn options_choose_the_algorithm() {
     }
 }
 
+/// APP-COREUTILS-DIAGNOSTICS-ONTO-SHELL-ESCAPE AC-1. Promise class: durable
+/// invariant. GNU 9.7 accepts any unambiguous abbreviation of `--sysv`, and
+/// each chooses System V as `--sysv` does. Adding another long option that
+/// begins with `s` would make these ambiguous and turn the rows red, as it
+/// should.
+#[test]
+fn abbreviations_of_sysv_choose_system_v() {
+    let files: [(&str, &[u8]); 1] = [("a.txt", b"abc\n")];
+    for option in ["--s", "--sy", "--sys"] {
+        assert_sums(&files, &[option, "a.txt"], None, "304 1 a.txt\n");
+    }
+}
+
+/// The tool's own row, the README's named divergence: GNU 9.7 exits 1 for an
+/// unknown long option, with its own message. Promise class: durable
+/// invariant of this tool's usage scheme.
+#[test]
+fn an_unknown_long_option_still_prints_usage_and_exits_2() {
+    let files: [(&str, &[u8]); 1] = [("a.txt", b"abc\n")];
+    for args in [&["--sysvx", "a.txt"][..], &["--bogus", "a.txt"]] {
+        let ran = run(&files, args, Reads::Whole, false);
+        assert_eq!(ran.code, 2, "{args:?}");
+        assert!(ran.stdout.is_empty(), "{args:?}");
+        assert_eq!(ran.stderr, b"usage: sum [-r|-s] FILE...\n", "{args:?}");
+    }
+}
+
+/// Runs `sum NAME` on a name that does not exist and asserts GNU 9.7's line
+/// for it, `NAME` spelled `quoted`. GNU was run as `sum -- NAME`; this tool
+/// does not accept `--`, and none of these names begins with a dash.
+fn missing(name: &str, quoted: &str) {
+    let ran = run(&[], &[name], Reads::Whole, false);
+    assert_eq!(ran.code, 1, "{name:?}");
+    assert!(ran.stdout.is_empty(), "{name:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stderr),
+        format!("sum: {quoted}: No such file or directory\n")
+    );
+}
+
+// APP-COREUTILS-DIAGNOSTICS-ONTO-SHELL-ESCAPE AC-1. Promise class for each
+// `missing_*` row below: normative compatibility vector. The spelling is
+// what GNU coreutils 9.7 `sum -- NAME` printed with `LC_ALL=C`, the same as
+// `sha256sum`'s, and GNU's spelling is the contract.
+
+#[test]
+fn missing_abc_is_bare() {
+    missing("abc", "abc");
+}
+
+#[test]
+fn missing_a_hash_is_bare() {
+    missing("a#", "a#");
+}
+
+#[test]
+fn missing_a_colon_b_is_single_quoted() {
+    missing("a:b", "'a:b'");
+}
+
+#[test]
+fn missing_its_is_double_quoted() {
+    missing("it's", "\"it's\"");
+}
+
 /// AC-2. Promise class: normative compatibility vector. The stderr lines are
 /// GNU 9.7's for a missing file and a directory; the exit codes are the
 /// scheme of the other example tools. A file that cannot be opened or read

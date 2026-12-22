@@ -69,6 +69,8 @@ import Data.Numeric.FixedWidth (intToUInt8)
 
 import Protocol.Encoding.Sha256 (sha256)
 
+import Data.Text.ShellEscape (shell_escape_bytes)
+
 import Protocol.Encoding.Varint (Octet, from_host, octet_value)
 
 proc main
@@ -386,175 +388,20 @@ proc report
 A file that cannot be read prints `sha256sum: NAME: REASON`, GNU's message.
 REASON is the C library's text for the error the host gave, except in the
 cases the [divergences](#divergences-from-gnu-sha256sum) list. NAME is
-written bare when every octet is a letter, a digit or one of
-`#%+,-./@]_{}~` and it does not begin with `#` or `~`. Otherwise it is
-quoted as GNU quotes it in messages:
-
-- A name with no control octet (below 32, or 127 and above) goes in single
-  quotes, or in double quotes when it holds a single quote and none of `"`,
-  `$`, `\`, `` ` `` and `!`. In single quotes, each single quote is written
-  `'\''`.
-- A name with a control octet goes in single quotes, each single quote
-  written `'\''`, and each run of control octets is closed off and written
-  as `$'...'` with C escapes: `\a`, `\b`, `\t`, `\n`, `\v`, `\f` and `\r`,
-  and three octal digits for every other octet. A name ending in a control
-  run ends with that run's closing quote.
+written as `shell_escape_bytes` from `Data.Text.ShellEscape` writes it,
+which is how GNU quotes a name in messages. It is bare when every octet is
+a letter, a digit or one of `#%+,-./@]_{}~`, it does not begin with `#` or
+`~`, and it is not a lone `{` or `}`. Otherwise it is quoted: in double
+quotes when it has a single quote and every octet is a letter, a digit, a
+space, a single quote or one of `%+,-./:@]_`, and in single quotes
+otherwise, with each single quote written `'\''` and each run of control
+octets written as `$'...'` with C escapes.
 
 ```ken
 fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
-  bytes_concat (t "sha256sum: ") (bytes_concat (quoted name) (bytes_concat (t ": ") why))
-
-fn quoted (name : Bytes) : Bytes =
-  let octets =
-    bytes_to_list name
-  in
-    match needs_quotes octets {
-      False ↦ name;
-      True ↦
-        match any_byte is_control octets {
-          True ↦ list_to_bytes (Cons UInt8 (39 : UInt8) (single_quoted octets));
-          False ↦
-            match any_byte is_single_quote octets {
-              False ↦ list_to_bytes (Cons UInt8 (39 : UInt8) (single_quoted octets));
-              True ↦
-                match any_byte is_shell_special octets {
-                  False ↦
-                    list_to_bytes
-                      (Cons
-                        UInt8
-                        (34 : UInt8)
-                        (list_append UInt8 octets (Cons UInt8 (34 : UInt8) (Nil UInt8))));
-                  True ↦ list_to_bytes (Cons UInt8 (39 : UInt8) (single_quoted octets))
-                }
-            }
-        }
-    }
-
-fn needs_quotes (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ True;
-    Cons first _ ↦
-      match is_byte first (35 : Int) {
-        True ↦ True;
-        False ↦
-          match is_byte first (126 : Int) {
-            True ↦ True;
-            False ↦ any_byte is_unsafe octets
-          }
-      }
-  }
-
--- Inside single quotes: the octets, then the closing quote. A control octet
--- opens a $'...' run.
-fn single_quoted (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Cons UInt8 (39 : UInt8) (Nil UInt8);
-    Cons octet rest ↦
-      match is_control octet {
-        True ↦
-          Cons UInt8 (39 : UInt8)
-          (Cons UInt8 (36 : UInt8)
-          (Cons UInt8 (39 : UInt8)
-          (list_append UInt8 (c_escape (uint8_to_int octet)) (control_run rest))));
-        False ↦ plain octet (single_quoted rest)
-      }
-  }
-
--- Inside a $'...' run: each control octet escaped. The run is closed at the
--- end of the name, or before the next other octet, where single quotes open
--- again.
-fn control_run (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Cons UInt8 (39 : UInt8) (Nil UInt8);
-    Cons octet rest ↦
-      match is_control octet {
-        True ↦ list_append UInt8 (c_escape (uint8_to_int octet)) (control_run rest);
-        False ↦
-          Cons UInt8 (39 : UInt8) (Cons UInt8 (39 : UInt8) (plain octet (single_quoted rest)))
-      }
-  }
-
--- An octet inside single quotes, then `tail`: a single quote is written
--- '\''.
-fn plain (octet : UInt8) (tail : List UInt8) : List UInt8 =
-  match is_single_quote octet {
-    True ↦
-      Cons UInt8 (39 : UInt8)
-      (Cons UInt8 (92 : UInt8)
-      (Cons UInt8 (39 : UInt8)
-      (Cons UInt8 (39 : UInt8)
-      tail)));
-    False ↦ Cons UInt8 octet tail
-  }
-
-fn c_escape (code : Int) : List UInt8 =
-  match leq_int (7 : Int) code {
-    True ↦
-      match leq_int code (13 : Int) {
-        True ↦
-          Cons UInt8 (92 : UInt8)
-          (Cons UInt8 (nth_letter (sub_int code (7 : Int)) (bytes_to_list (t "abtnvfr")))
-          (Nil UInt8));
-        False ↦ octal code
-      };
-    False ↦ octal code
-  }
-
-fn octal (code : Int) : List UInt8 =
-  Cons UInt8 (92 : UInt8)
-  (Cons UInt8 (byte (add_int (48 : Int) (div_int code (64 : Int))))
-  (Cons UInt8 (byte (add_int (48 : Int) (mod_int (div_int code (8 : Int)) (8 : Int))))
-  (Cons UInt8 (byte (add_int (48 : Int) (mod_int code (8 : Int))))
-  (Nil UInt8))))
-
-fn nth_letter (index : Int) (letters : List UInt8) : UInt8 =
-  match letters {
-    Nil ↦ (63 : UInt8);
-    Cons letter rest ↦
-      match eq_int index (0 : Int) {
-        True ↦ letter;
-        False ↦ nth_letter (sub_int index (1 : Int)) rest
-      }
-  }
-
-fn is_control (octet : UInt8) : Bool =
-  let code =
-    uint8_to_int octet
-  in
-    match leq_int (32 : Int) code {
-      True ↦ leq_int (127 : Int) code;
-      False ↦ True
-    }
-
--- An octet that is not a letter, a digit or one of `#%+,-./@]_{}~`.
-fn is_unsafe (octet : UInt8) : Bool =
-  let code =
-    uint8_to_int octet
-  in
-    match in_range code (48 : Int) (57 : Int) {
-      True ↦ False;
-      False ↦
-        match in_range code (65 : Int) (90 : Int) {
-          True ↦ False;
-          False ↦
-            match in_range code (97 : Int) (122 : Int) {
-              True ↦ False;
-              False ↦
-                not (any_byte (λsafe. is_byte safe code) (bytes_to_list (t "#%+,-./@]_{}~")))
-            }
-        }
-    }
-
-fn in_range (code : Int) (low : Int) (high : Int) : Bool =
-  match leq_int low code {
-    True ↦ leq_int code high;
-    False ↦ False
-  }
-
-fn is_single_quote (octet : UInt8) : Bool = is_byte octet (39 : Int)
-
-fn is_shell_special (octet : UInt8) : Bool =
-  any_byte (λspecial. is_byte octet (uint8_to_int special)) (bytes_to_list (t "\"$\\`!"))
+  bytes_concat
+    (t "sha256sum: ")
+    (bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") why))
 
 -- The C library's text for each IOError, except three of the tool's own:
 -- CapabilityDenied and Revoked have no errno, and Other carries an errno the
@@ -632,12 +479,6 @@ fn any_byte (p : UInt8 → Bool) (octets : List UInt8) : Bool =
       }
   }
 
-fn not (value : Bool) : Bool =
-  match value {
-    True ↦ False;
-    False ↦ True
-  }
-
 -- The octet with this code; codes come from the digit and escape tables
 -- above and are always below 256.
 fn byte (code : Int) : UInt8 =
@@ -696,7 +537,7 @@ fn t (text : String) : Bytes = bytes_encode text
   unsupported dependent motive for `Nat` (lane
   `unsupported_dependent_motive`). Native is out of scope here, and the
   package is not changed.
-- **Error text and quoting are written here.** No catalog function turns an
-  `IOError` into the C library's text or quotes a name as GNU's messages
-  do, so `reason` and `quoted` are local, as they are in `examples/ls` and
-  `examples/env`.
+- **Error text is written here.** No catalog function turns an `IOError`
+  into the C library's text, so `reason` is local, as it is in
+  `examples/ls` and `examples/env`. Names are quoted by
+  `Data.Text.ShellEscape`.
