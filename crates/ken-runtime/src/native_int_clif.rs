@@ -32,6 +32,13 @@ pub(crate) const ARENA_FINAL_SMALL: i32 = 56;
 #[cfg(test)]
 pub(crate) const ARENA_BYTES: usize = 64;
 
+/// How an exact `Int` compares with `u64`. `ken_native_int_narrow_local` returns
+/// one of these, and the carried reader in `lowering/effects.rs` makes the same
+/// split.
+pub(crate) const NARROW_FITS: i64 = 0;
+pub(crate) const NARROW_NEGATIVE: i64 = 1;
+pub(crate) const NARROW_TOO_LARGE: i64 = 2;
+
 const ENTRY_NEXT: i32 = 0;
 const ENTRY_SLOT: i32 = 8;
 const ENTRY_SIGN: i32 = 16;
@@ -793,11 +800,13 @@ fn define_view_consumer<M: Module>(
             let limbs = b.ins().load(ptr, MemFlags::trusted(), view, VIEW_LIMBS);
             let word = b.ins().load(types::I64, MemFlags::trusted(), limbs, 0);
             b.ins().store(MemFlags::trusted(), word, p[3], 0);
-            let z = b.ins().iconst(types::I64, 0);
-            b.ins().return_(&[z]);
+            let fits = b.ins().iconst(types::I64, NARROW_FITS);
+            b.ins().return_(&[fits]);
             b.switch_to_block(range);
-            let one = b.ins().iconst(types::I64, 1);
-            b.ins().return_(&[one]);
+            let negative = b.ins().iconst(types::I64, NARROW_NEGATIVE);
+            let too_large = b.ins().iconst(types::I64, NARROW_TOO_LARGE);
+            let status = b.ins().select(sign_ok, too_large, negative);
+            b.ins().return_(&[status]);
         } else {
             b.ins()
                 .store(MemFlags::trusted(), tag, arena, ARENA_FINAL_TAG);

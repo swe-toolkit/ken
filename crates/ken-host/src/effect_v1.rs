@@ -470,6 +470,12 @@ impl HostOpV1 {
 /// while believing it received all of them.
 pub const MAX_ENTROPY_REQUEST_BYTES_V1: u64 = 1024;
 
+/// Upper bound on the octets one console read returns (spec 38 §1.12). A larger
+/// size is a shorter read, not a refusal, because a console read may already
+/// return fewer octets than it was asked for. The bound applies here, below the
+/// recorded request, so a trace holds the size the program asked for.
+pub const MAX_CONSOLE_READ_BYTES_V1: u64 = 65_536;
+
 /// Historical PX5 five-operation fixture vector. ABI-S3 AC-5 required
 /// preserving its exact contents, not just its length. The host catalog test
 /// pins those contents; Verify's five-op differential tests confirmation for
@@ -4076,7 +4082,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
     let mut consumed_settlements = Vec::new();
     let outcome = match (operation, request) {
         (HostOpV1::ConsoleRead, CanonicalRequestV1::ConsoleRead { stream, limit }) => backend
-            .console_read(*stream, *limit)
+            .console_read(*stream, (*limit).min(MAX_CONSOLE_READ_BYTES_V1))
             .map_err(SemanticErrorV1::Io),
         (HostOpV1::ConsoleWrite, CanonicalRequestV1::ConsoleWrite { stream, bytes }) => backend
             .console_write(*stream, bytes)

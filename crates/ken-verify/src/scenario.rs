@@ -3658,6 +3658,50 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         ));
     }
 
+    /// Promise class: durable invariant (spec 38 §1.12). MEASURED: one program
+    /// reads stdin with sizes -1, 65537 and 2^64, in that order. Both lanes
+    /// record exactly two events, whose limits are 65537 and `u64::MAX`; the
+    /// first answers the whole fixture and the second answers EOF. CLAIMED: a
+    /// trace holds the size the program asked for, not the limited one, and a
+    /// refused size records no event and consumes no input. THE GAP: the fixture
+    /// is shorter than the limit, so this row does not show the limit itself;
+    /// `ken-cli`'s `rt_console_read_size_limit_shared` does.
+    #[test]
+    fn console_read_traces_the_size_asked_for_in_both_lanes() {
+        const STDIN: &[u8] = &[0xff, b'a', 0];
+        const SOURCE: &str = r#"program capabilities FS AFull
+import Capability.Console.Text (read)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [Console] =
+  host_bind AFull (Result IOError ReadResult) ExitCode
+    (host_console AFull (Result IOError ReadResult)
+      (read ConsoleStream.Stdin (sub_int (0 : Int) (1 : Int))))
+    (\negative. match negative {
+      Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 41) ;
+      Err IOError.InvalidInput |->
+        host_bind AFull (Result IOError ReadResult) ExitCode
+          (host_console AFull (Result IOError ReadResult)
+            (read ConsoleStream.Stdin (65537 : Int)))
+          (\_above. host_bind AFull (Result IOError ReadResult) ExitCode
+            (host_console AFull (Result IOError ReadResult)
+              (read ConsoleStream.Stdin (18446744073709551616 : Int)))
+            (\_wide. host_pure AFull ExitCode ExitCode.Success)) ;
+      Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 42)
+    })
+"#;
+        let mut scenario = console_read_scenario();
+        scenario.entry.identity = "console-read-size-trace".to_string();
+        scenario.entry.package_name = "console-read-size-trace".to_string();
+        scenario.entry.source = SOURCE.to_string();
+        let run = execute_scenario(&scenario).expect("both real lanes produce observations");
+        for (lane, observation) in [("interpreter", &run.interpreter), ("native", &run.native)] {
+            assert_eq!(observation.exit_status, 0, "{lane}");
+        }
+        run.compare_console_read(STDIN, &[65_537, u64::MAX])
+            .expect("both lanes record the sizes asked for");
+    }
+
     mod directory_stream;
     mod fs_descriptor;
 

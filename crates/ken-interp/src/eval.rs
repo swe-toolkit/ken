@@ -5771,14 +5771,12 @@ fn decode_clock_request(
     }
 }
 
-fn read_limit(value: &EvalVal) -> Option<usize> {
-    const MAX_CONSOLE_READ: usize = 64 * 1024;
+/// The size a console read requests (spec 38 §1.12). `Some(None)` is a negative
+/// size, which is refused before dispatch. A size above `u64` is requested as
+/// `u64::MAX`; the shared executor applies the limit.
+fn read_limit(value: &EvalVal) -> Option<Option<u64>> {
     let n = eval_to_bigint(value)?;
-    if n.sign() == NumSign::Minus {
-        Some(0)
-    } else {
-        Some(n.to_usize().unwrap_or(usize::MAX).min(MAX_CONSOLE_READ))
-    }
+    Some((n.sign() != NumSign::Minus).then(|| u64::try_from(n).unwrap_or(u64::MAX)))
 }
 
 struct InterpreterHostBackend<'a, H: HostHandler> {
@@ -8411,21 +8409,30 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                                 let Some(limit) = op_args.get(1).and_then(read_limit) else {
                                     return Err(RunIoError::UnknownEffect(op));
                                 };
-                                ambient_dispatch(
-                                    ken_host::HostOpV1::ConsoleRead,
-                                    ken_host::CanonicalRequestV1::ConsoleRead {
-                                        stream: to_console_stream_v1(stream),
-                                        limit: limit as u64,
-                                    },
-                                    handler,
-                                    &mut resources,
-                                    ids,
-                                    clock_ids,
-                                    reply_slots.as_deref(),
-                                    store,
-                                    recorder.as_deref_mut(),
-                                )
-                                .map_err(|()| RunIoError::UnknownEffect(op.clone()))?
+                                if let Some(limit) = limit {
+                                    ambient_dispatch(
+                                        ken_host::HostOpV1::ConsoleRead,
+                                        ken_host::CanonicalRequestV1::ConsoleRead {
+                                            stream: to_console_stream_v1(stream),
+                                            limit,
+                                        },
+                                        handler,
+                                        &mut resources,
+                                        ids,
+                                        clock_ids,
+                                        reply_slots.as_deref(),
+                                        store,
+                                        recorder.as_deref_mut(),
+                                    )
+                                    .map_err(|()| RunIoError::UnknownEffect(op.clone()))?
+                                } else {
+                                    let error = io_error_identity_value(
+                                        ken_host::IoErrorIdentityV1::InvalidInput,
+                                        ids,
+                                        store,
+                                    );
+                                    make_result(false, error, reply_slots.as_deref(), ids, store)
+                                }
                             }
                             EvalVal::Ctor {
                                 id: op_id,

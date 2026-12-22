@@ -14,10 +14,8 @@
 //!
 //! **MEASURED:** both programs build, and each argument gives the expected
 //! result on both sides. **CLAIMED:** the two seats read a carried `Int` with
-//! its exact value. **GAP:** no row passes a size below 0 or above 65536, where
-//! the two lanes disagree, for a literal size as well as a computed one. The
-//! interpreter clamps the size. A native program does not, and it aborts when
-//! the host cannot allocate the size.
+//! its exact value. **GAP:** no row passes a size below 0 or above 65536;
+//! `rt_console_read_size_limit_shared.rs` covers those.
 //!
 //! **Control.** With either seat admitting only a specialized operand, that
 //! seat's native build stops with "needs ExactIntU64, which it cannot observe in

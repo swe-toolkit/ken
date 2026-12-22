@@ -1593,6 +1593,16 @@ constructor IDs, with a same-spelled source family unable to replace
 the native response. The CLI's `check`, `run` and `native-build` route
 switches belong to Increment 3b, not this vocabulary slice.
 
+`read stream n` performs at most one read, of at most `n` octets and
+never more than 65536. The size is an unbounded `Int`, and no size is
+refused for being too large. A negative `n` returns
+`Err IOError.InvalidInput` without reading, whatever the stream. For any
+other `n`, a stream other than `ConsoleStream.Stdin` returns
+`Err IOError.Unsupported`. `n = 0` returns an empty `Chunk` without
+reading, so it does not report end of input. For `n > 0`, `Chunk` holds
+at least one octet and may hold fewer than asked for, and `Eof` reports
+end of input. A caller that needs all the input reads until `Eof`.
+
 The existing exact checked FS result carriers `FileKind` (`KFile`,
 `KDirectory`, `KSymlink`, `KOther`), `FileMetadata` and `DirEntry`
 (`MkDirEntry Bytes FileKind`) also enter the scoped floor. Native
