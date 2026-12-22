@@ -944,6 +944,11 @@ impl Lowering<'_> {
                 "the grafted-spine builder was already closed".to_string(),
             )
         })?;
+        let mut builder = builder;
+        builder.exclude_undefined_scopes(
+            &self.worker_demand.dead_scopes(),
+            &self.worker_demand.dead_set_report(),
+        )?;
         let (graph, validation_inputs) = builder.finish()?;
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         graph.observe_actual_lowering_validation(validation_inputs);
@@ -2314,6 +2319,37 @@ impl CheckedCallLedger {
         }
     }
 
+    /// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (c): planned = consumed =
+    /// emitted ranges over defined Functions. A dead capturing worker's scope
+    /// owes no checked call; one that was consumed or emitted refuses.
+    fn exclude_dead_scopes(
+        &mut self,
+        dead: &BTreeSet<GraftedSpineFunctionScope>,
+        consumed: &BTreeSet<RecursiveCallKey>,
+        report: &str,
+    ) -> Result<BTreeSet<RecursiveCallKey>, CraneliftBackendError> {
+        let excluded = self
+            .planned
+            .iter()
+            .copied()
+            .filter(|(scope, _)| dead.contains(scope))
+            .collect::<BTreeSet<_>>();
+        for key in &excluded {
+            if consumed.contains(key) || self.emitted.contains_key(key) {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    format!(
+                        "checked recursive call {key:?} belongs to a capturing worker that was \
+                         never defined, yet it was consumed or emitted; {report}"
+                    ),
+                ));
+            }
+            self.planned.remove(key);
+            self.carriers.remove(key);
+        }
+        Ok(excluded)
+    }
+
     /// Remove only absent calls for which every carrier is witnessed dead
     /// by lowering's existing branch closeout. Missing carrier evidence, or
     /// an unwitnessed seat such as `LetAfterTrap`, leaves the obligation open.
@@ -2398,8 +2434,397 @@ impl Lowering<'_> {
         ctx: &mut cranelift_codegen::Context,
     ) -> Result<(), CraneliftBackendError> {
         self.recursive_call_markers.finish_function(id, &ctx.func)?;
+        // RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: every generated
+        // Function passes this seam, so the capturing workers it demands are
+        // read here, from its emitted instructions, before it is defined.
+        self.worker_demand.observe(id, &ctx.func, true)?;
         define_native_function(module, id, ctx)
     }
+}
+
+/// FuncIds a finished Function references by an emitted instruction.
+/// An ext_func that was declared but is never used by an instruction is not
+/// a reference (presence in the declared table is the forbidden proxy).
+fn emitted_func_refs(func: &Function) -> BTreeSet<FuncId> {
+    emitted_func_ref_kinds(func).into_keys().collect()
+}
+
+/// [`emitted_func_refs`], with the kind of the first instruction (in layout
+/// order) that references each FuncId. The per-worker table names it.
+fn emitted_func_ref_kinds(func: &Function) -> BTreeMap<FuncId, EmittedFuncRefKind> {
+    use cranelift_codegen::ir::{ExternalName, InstructionData};
+    let mut out = BTreeMap::new();
+    for block in func.layout.blocks() {
+        for inst in func.layout.block_insts(block) {
+            // cranelift 0.113: Call covers call and return_call; FuncAddr is
+            // func_addr. No other format carries a FuncRef.
+            let (func_ref, kind) = match func.dfg.insts[inst] {
+                InstructionData::Call { func_ref, .. } => (func_ref, EmittedFuncRefKind::Call),
+                InstructionData::FuncAddr { func_ref, .. } => {
+                    (func_ref, EmittedFuncRefKind::FuncAddr)
+                }
+                _ => continue,
+            };
+            let ExternalName::User(name) = func.dfg.ext_funcs[func_ref].name else {
+                continue;
+            };
+            let user = &func.params.user_named_funcs()[name];
+            if user.namespace != 0 {
+                continue; // helpers/data, not module functions
+            }
+            out.entry(FuncId::from_u32(user.index)).or_insert(kind);
+        }
+    }
+    out
+}
+
+/// The instruction kind that references a module function.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::cranelift_backend) enum EmittedFuncRefKind {
+    Call,
+    FuncAddr,
+}
+
+/// The window in which a capturing worker was first demanded.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::cranelift_backend) enum CapturingWorkerDrain {
+    /// Fusion bodies, non-worker unit bodies, and the workers they reach,
+    /// drained at the end of `define_unit_bodies`.
+    #[default]
+    D1,
+    /// Staged continuation, context and response-owner bodies, and the
+    /// workers they reach, drained before the staged bodies are defined.
+    D2,
+}
+
+/// **RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY — demand-driven definition
+/// of capturing-worker Functions.**
+///
+/// `C` is every executable capturing closure worker's `FuncId`. Every other
+/// generated Function is a root and is lowered as before. A member of `C` is
+/// lowered only once an emitted instruction of an already finished Function
+/// references it (`emitted_func_refs`); the worklist runs to a fixpoint at
+/// two drains. A member never referenced is never lowered and never defined:
+/// it stays declared `Local`, which every Function's
+/// `declare_capturing_workers_in_func` table still names, and no instruction
+/// uses it.
+///
+/// Liveness is read from what lowering emitted, never predicted from a
+/// planner fact: a declared ext_func is not a reference.
+#[derive(Default)]
+pub(in crate::cranelift_backend) struct CapturingWorkerDemand {
+    opened: bool,
+    /// `C`, with each worker's specialization and unit.
+    candidates: BTreeMap<FuncId, (ClosureArgumentSpecializationId, PredeclaredFunctionId)>,
+    /// The first emitting caller of each demanded member of `C`, the kind of
+    /// its referencing instruction, and the drain that lowered it.
+    demanded: BTreeMap<FuncId, (FuncId, EmittedFuncRefKind, CapturingWorkerDrain)>,
+    /// Demanded and not yet lowered, in demand order.
+    pending: std::collections::VecDeque<FuncId>,
+    /// Members of `C` whose Function was defined.
+    defined: BTreeSet<FuncId>,
+    drain: CapturingWorkerDrain,
+    /// Set after the D2 drain: from then on a reference to an undefined
+    /// member of `C` refuses rather than being deferred.
+    closed: bool,
+}
+
+impl CapturingWorkerDemand {
+    /// Record the members of `C` that `caller`'s emitted instructions
+    /// reference. `defines` is true when `caller` itself is being defined.
+    fn observe(
+        &mut self,
+        caller: FuncId,
+        func: &Function,
+        defines: bool,
+    ) -> Result<(), CraneliftBackendError> {
+        if !self.opened {
+            return Ok(());
+        }
+        if defines && self.candidates.contains_key(&caller) && !self.defined.insert(caller) {
+            return Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                format!("capturing worker {caller:?} was defined twice"),
+            ));
+        }
+        for (callee, kind) in emitted_func_ref_kinds(func) {
+            let Some(&(worker, unit)) = self.candidates.get(&callee) else {
+                continue;
+            };
+            if self.demanded.contains_key(&callee) {
+                continue;
+            }
+            if self.closed {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    format!(
+                        "Function {caller:?} references capturing worker {worker:?} ({unit:?}, \
+                         {callee:?}) after the last worker drain, and that worker was never defined"
+                    ),
+                ));
+            }
+            self.demanded.insert(callee, (caller, kind, self.drain));
+            self.pending.push_back(callee);
+        }
+        Ok(())
+    }
+
+    /// The members of `C` that were never defined, once both drains ran.
+    pub(in crate::cranelift_backend) fn dead_workers(
+        &self,
+    ) -> BTreeMap<FuncId, (ClosureArgumentSpecializationId, PredeclaredFunctionId)> {
+        if !self.closed {
+            return BTreeMap::new();
+        }
+        self.candidates
+            .iter()
+            .filter(|(id, _)| !self.defined.contains(*id))
+            .map(|(id, entry)| (*id, *entry))
+            .collect()
+    }
+
+    /// The grafted-spine scopes of the dead workers.
+    fn dead_scopes(&self) -> BTreeSet<GraftedSpineFunctionScope> {
+        self.dead_workers()
+            .values()
+            .map(|(_, unit)| GraftedSpineFunctionScope::Predeclared(*unit))
+            .collect()
+    }
+
+    /// The emission owners the dead workers would have been defined under:
+    /// `abi_unit_emission_owner` gives `ClosureArgument(S)` for every
+    /// closure-argument unit.
+    fn dead_emission_owners(&self) -> BTreeSet<ContinuationEmissionOwner> {
+        self.dead_workers()
+            .values()
+            .map(|(worker, _)| ContinuationEmissionOwner::ClosureArgument(*worker))
+            .collect()
+    }
+
+    /// The dead set by name, for a close's report.
+    pub(in crate::cranelift_backend) fn dead_set_report(&self) -> String {
+        let dead = self.dead_workers();
+        if dead.is_empty() {
+            return "no dead capturing workers".to_string();
+        }
+        let names = dead
+            .iter()
+            .map(|(id, (worker, unit))| format!("{worker:?}/{unit:?}/{id:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("dead capturing workers excluded: [{names}]")
+    }
+}
+
+/// Open the demand ledger over `C` before any generated Function is defined.
+pub(super) fn open_capturing_worker_demand(
+    compiler: &mut Lowering<'_>,
+    bundle: &UnitBundle,
+) -> Result<(), CraneliftBackendError> {
+    let targets = resolve_worker_targets(&compiler.static_transition_plan, bundle)?;
+    let mut candidates = BTreeMap::new();
+    for (worker, unit) in &targets.specialized_workers {
+        let id = bundle.function(*unit).ok_or_else(|| {
+            backend_module(
+                LoweringCause::PlannerInvariant,
+                "an executable capturing worker was never forward-declared".to_string(),
+            )
+        })?;
+        if candidates.insert(id, (*worker, *unit)).is_some() {
+            return Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                "two capturing workers share one module function".to_string(),
+            ));
+        }
+    }
+    compiler.worker_demand = CapturingWorkerDemand {
+        opened: true,
+        candidates,
+        ..CapturingWorkerDemand::default()
+    };
+    Ok(())
+}
+
+/// The capturing-worker units held back by `define_unit_bodies`, with the
+/// worker targets their bodies are lowered against.
+pub(super) struct DeferredCapturingWorkers {
+    units: BTreeMap<FuncId, OwnedUnitEmission>,
+    worker_targets: WorkerTargets,
+}
+
+/// Lower and define every demanded member of `C` until no new demand
+/// appears. Each defined worker passes `define_finished_function`, which
+/// records its own references.
+fn drain_capturing_worker_demand<M: Module>(
+    module: &mut M,
+    compiler: &mut Lowering<'_>,
+    helpers: ArtifactHelpers<'_>,
+    bundle: &UnitBundle,
+    call_edges: &CallEdgeTargets,
+    deferred: &mut DeferredCapturingWorkers,
+) -> Result<(), CraneliftBackendError> {
+    while let Some(id) = compiler.worker_demand.pending.pop_front() {
+        let unit = deferred.units.remove(&id).ok_or_else(|| {
+            backend_module(
+                LoweringCause::PlannerInvariant,
+                format!("demanded capturing worker {id:?} has no held unit body"),
+            )
+        })?;
+        let outcome = define_unit_body(
+            module,
+            compiler,
+            helpers,
+            unit,
+            id,
+            bundle,
+            call_edges,
+            &deferred.worker_targets,
+            false,
+            None,
+        )?;
+        if outcome.is_some() {
+            return Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                "a capturing worker claimed root result authority".to_string(),
+            ));
+        }
+        if !compiler.worker_demand.defined.contains(&id) {
+            return Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                format!("demanded capturing worker {id:?} was lowered but not defined"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Capturing workers first demanded by a staged continuation, context, or
+/// response-owner body. Each staged Function is finished when staged; its
+/// definition later at close_and_define adds no new reference.
+pub(super) fn staged_worker_demand(staged: &[StagedResultBody]) -> BTreeSet<FuncId> {
+    staged
+        .iter()
+        .flat_map(|body| emitted_func_refs(&body.func))
+        .collect()
+}
+
+/// **D2** — drain the workers the staged bodies demand, then close the
+/// ledger. Runs after `stage_static_response_owner_bodies` and before
+/// `close_and_define_staged_result_bodies`.
+pub(super) fn drain_staged_capturing_worker_demand<M: Module>(
+    module: &mut M,
+    compiler: &mut Lowering<'_>,
+    helpers: ArtifactHelpers<'_>,
+    bundle: &UnitBundle,
+    call_edges: &CallEdgeTargets,
+    staged: &[StagedResultBody],
+    mut deferred: DeferredCapturingWorkers,
+) -> Result<(), CraneliftBackendError> {
+    compiler.worker_demand.drain = CapturingWorkerDrain::D2;
+    for body in staged {
+        compiler
+            .worker_demand
+            .observe(body.target, &body.func, false)?;
+    }
+    let demand = staged_worker_demand(staged);
+    if demand.iter().any(|id| {
+        compiler.worker_demand.candidates.contains_key(id)
+            && !compiler.worker_demand.demanded.contains_key(id)
+    }) {
+        return Err(backend_module(
+            LoweringCause::PlannerInvariant,
+            "a staged body's worker reference escaped the demand ledger".to_string(),
+        ));
+    }
+    drain_capturing_worker_demand(module, compiler, helpers, bundle, call_edges, &mut deferred)?;
+    compiler.worker_demand.closed = true;
+    if deferred.units.len() != compiler.worker_demand.dead_workers().len()
+        || deferred
+            .units
+            .keys()
+            .any(|id| compiler.worker_demand.defined.contains(id))
+    {
+        return Err(backend_module(
+            LoweringCause::PlannerInvariant,
+            "the held capturing-worker bodies disagree with the dead set".to_string(),
+        ));
+    }
+    #[cfg(feature = "px8-ds-test-support")]
+    record_capturing_worker_definitions(&compiler.worker_demand);
+    Ok(())
+}
+
+/// One row of the per-worker definition table.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Debug)]
+pub struct CapturingWorkerDefinitionObservation {
+    pub worker: String,
+    pub unit: String,
+    pub function: String,
+    pub live: bool,
+    /// The first emitting caller's FuncId, for a live worker.
+    pub first_caller: Option<String>,
+    /// `call` or `func_addr`, for a live worker.
+    pub kind: Option<&'static str>,
+    /// `D1` or `D2`, for a live worker.
+    pub drain: Option<&'static str>,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static CAPTURING_WORKER_DEFINITIONS: std::cell::RefCell<
+        Option<Vec<Vec<CapturingWorkerDefinitionObservation>>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` and return, per compilation in it, the per-worker table.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_capturing_worker_definition_observations<T>(
+    f: impl FnOnce() -> T,
+) -> (T, Vec<Vec<CapturingWorkerDefinitionObservation>>) {
+    let prior = CAPTURING_WORKER_DEFINITIONS.with(|cell| cell.borrow_mut().replace(Vec::new()));
+    let out = f();
+    let rows = CAPTURING_WORKER_DEFINITIONS
+        .with(|cell| std::mem::replace(&mut *cell.borrow_mut(), prior))
+        .unwrap_or_default();
+    (out, rows)
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+fn record_capturing_worker_definitions(demand: &CapturingWorkerDemand) {
+    CAPTURING_WORKER_DEFINITIONS.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let Some(tables) = cell.as_mut() else {
+            return;
+        };
+        tables.push(
+            demand
+                .candidates
+                .iter()
+                .map(|(id, (worker, unit))| {
+                    let first = demand
+                        .demanded
+                        .get(id)
+                        .filter(|_| demand.defined.contains(id));
+                    CapturingWorkerDefinitionObservation {
+                        worker: format!("{worker:?}"),
+                        unit: format!("{unit:?}"),
+                        function: format!("{id:?}"),
+                        live: demand.defined.contains(id),
+                        first_caller: first.map(|(caller, _, _)| format!("{caller:?}")),
+                        kind: first.map(|(_, kind, _)| match kind {
+                            EmittedFuncRefKind::Call => "call",
+                            EmittedFuncRefKind::FuncAddr => "func_addr",
+                        }),
+                        drain: first.map(|(_, _, drain)| match drain {
+                            CapturingWorkerDrain::D1 => "D1",
+                            CapturingWorkerDrain::D2 => "D2",
+                        }),
+                    }
+                })
+                .collect(),
+        );
+    });
 }
 
 pub(in crate::cranelift_backend) fn resolve_call_edges(
@@ -6715,7 +7140,11 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
                 .response_bracket_exits
                 .contains_key(&emission.row.id())
             {
-                compiler.bracket_ledger.close_owner(emission.row.id())?;
+                // Closed after the D2 worker drain: a live Fw first demanded
+                // by a staged body may lower this owner's InPlace S.
+                compiler
+                    .deferred_bracket_owner_closes
+                    .push(emission.row.id());
             }
             let pending_vis_owner = match compiler
                 .response_owner_settlements
@@ -10088,6 +10517,29 @@ pub(super) struct ContinuationCandidateLedger {
 }
 
 impl ContinuationCandidateLedger {
+    /// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (c): totality ranges over
+    /// the candidates a defined Function could settle. An unsettled candidate
+    /// whose emission owner is a dead capturing worker is removed and
+    /// returned; a settled one stays and closes as before.
+    fn exclude_dead_owners(
+        &mut self,
+        dead: &BTreeSet<ContinuationEmissionOwner>,
+    ) -> BTreeSet<ContinuationCallIdentity> {
+        let excluded = self
+            .candidates
+            .iter()
+            .filter(|identity| {
+                dead.contains(&identity.emission_owner()) && !self.settled.contains_key(*identity)
+            })
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        for identity in &excluded {
+            self.candidates.remove(identity);
+            self.transport_candidates.remove(identity);
+        }
+        excluded
+    }
+
     fn open(plan: &StaticTransitionPlan<'_>) -> Result<Self, CraneliftBackendError> {
         // The SAME projection the claim ledger's `planned` is read from, so the
         // candidate population cannot drift from the population whose
@@ -10660,6 +11112,8 @@ impl ContinuationClaimLedger {
         plan: &StaticTransitionPlan<'_>,
         dispositions: &BTreeMap<ContinuationCallIdentity, CandidateDisposition>,
         lowered_construct_origins: &BTreeSet<StaticOriginId>,
+        dead_owners: &BTreeSet<ContinuationEmissionOwner>,
+        dead_report: &str,
     ) -> Result<(), CraneliftBackendError> {
         let owners = plan
             .static_response_owner_specializations()?
@@ -10709,9 +11163,13 @@ impl ContinuationClaimLedger {
                 // A relay-promoted owner or one with a statically unselected
                 // caller may be unentered, but only when no evaluator lowered
                 // its source Construct in any function.
+                // RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (c): a caller
+                // owned by a capturing worker that was never defined is the
+                // third unentered case, under the same source condition.
                 let unentered = (plan.has_pre_schema_relay_promotion(source, owner.selected_caller())
                     || dispositions.get(owner.selected_caller())
-                        == Some(&CandidateDisposition::StaticallyUnselected))
+                        == Some(&CandidateDisposition::StaticallyUnselected)
+                    || dead_owners.contains(&owner.selected_caller().emission_owner()))
                     && !lowered_construct_origins.contains(&source);
                 if !unentered {
                     #[cfg(feature = "px8-ds-test-support")]
@@ -10730,13 +11188,14 @@ impl ContinuationClaimLedger {
                         LoweringCause::PlannerInvariant,
                         format!(
                             "a forward-declared response owner has no verified selected incoming call: \
-                         owner={:?}, context={:?}, preexisting={}, caller={:?}, disposition={:?}, source_lowered={}",
+                         owner={:?}, context={:?}, preexisting={}, caller={:?}, disposition={:?}, source_lowered={}; {}",
                             owner.id(),
                             owner.k_context(),
                             owner.context_was_preexisting(),
                             owner.selected_caller(),
                             dispositions.get(owner.selected_caller()),
                             lowered_construct_origins.contains(&source),
+                            dead_report,
                         ),
                     ));
                 }
@@ -10758,6 +11217,44 @@ impl ContinuationClaimLedger {
             ));
         }
         Ok(())
+    }
+
+    /// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (c): `resolved = declared
+    /// = planned` ranges over the tokens a defined Function owns. A dead
+    /// capturing worker's Function declares its tokens and is never lowered,
+    /// so its tokens leave `planned` and `resolved` together; a dead-owned
+    /// token that some Function did declare, emit or discharge refuses.
+    fn exclude_dead_owners(
+        &mut self,
+        dead: &BTreeSet<ContinuationEmissionOwner>,
+        report: &str,
+    ) -> Result<BTreeSet<ContinuationCallIdentity>, CraneliftBackendError> {
+        let excluded = self
+            .planned
+            .iter()
+            .chain(self.resolved.keys())
+            .filter(|identity| dead.contains(&identity.emission_owner()))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        for identity in &excluded {
+            if self.declared.contains(identity)
+                || self.emitted.contains(identity)
+                || self.composed.contains(identity)
+                || self.transferred.contains(identity)
+                || matches!(self.claims.get(identity), Some(Some(_)))
+            {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    format!(
+                        "causal token {identity:?} is owned by a capturing worker that was never \
+                         defined, yet a Function declared, emitted or discharged it; {report}"
+                    ),
+                ));
+            }
+            self.planned.remove(identity);
+            self.resolved.remove(identity);
+        }
+        Ok(excluded)
     }
 
     pub(super) fn close(
@@ -11483,6 +11980,13 @@ pub(super) fn close_continuation_claim_ledger(
         )
     })?;
     compiler.function_local.require_static_closeout()?;
+    // RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (c): every population
+    // close below ranges over the Functions lowering defined. The dead set is
+    // empty until the D2 drain closes the demand ledger.
+    let dead_owners = compiler.worker_demand.dead_emission_owners();
+    let dead_scopes = compiler.worker_demand.dead_scopes();
+    let dead_report = compiler.worker_demand.dead_set_report();
+    let _excluded_candidates = candidates.exclude_dead_owners(&dead_owners);
     candidates.settle_statically_unselected(
         &compiler.static_transition_plan,
         &compiler.lowered_construct_origins,
@@ -11494,6 +11998,7 @@ pub(super) fn close_continuation_claim_ledger(
         backend_module(LoweringCause::PlannerInvariant,
             "the checked call ledger went missing".to_string())
     })?;
+    let _excluded_checked = ledger.exclude_dead_scopes(&dead_scopes, &consumed, &dead_report)?;
     ledger.disposition_statically_unselected(
         &consumed, &candidates.branch_closeout, &compiler.static_transition_plan)?;
     ledger.close(&consumed)?;
@@ -11520,6 +12025,8 @@ pub(super) fn close_continuation_claim_ledger(
             &compiler.static_transition_plan,
             &candidates.settled,
             &compiler.lowered_construct_origins,
+            &dead_owners,
+            &dead_report,
         )?;
     // `D2` — the order, and it is the mechanism rather than a style choice.
     // Totality and disjointness FIRST, then the derived subset, then the
@@ -11553,16 +12060,14 @@ pub(super) fn close_continuation_claim_ledger(
             )
         })?
         .close(&ordinary_touched)?;
-    compiler
-        .continuation_claims
-        .take()
-        .ok_or_else(|| {
-            backend_module(
-                LoweringCause::PlannerInvariant,
-                "the continuation claim ledger went missing".to_string(),
-            )
-        })?
-        .close(&call_obligations)
+    let mut claims = compiler.continuation_claims.take().ok_or_else(|| {
+        backend_module(
+            LoweringCause::PlannerInvariant,
+            "the continuation claim ledger went missing".to_string(),
+        )
+    })?;
+    let _excluded_tokens = claims.exclude_dead_owners(&dead_owners, &dead_report)?;
+    claims.close(&call_obligations)
 }
 
 /// **`D7` — close the aggregate allocation relation once, over the whole
@@ -11766,11 +12271,17 @@ pub(super) fn define_unit_bodies<M: Module>(
     bundle: &UnitBundle,
     call_edges: &CallEdgeTargets,
     staged_root_value: Option<&RuntimeValue>,
-) -> Result<RootUnitResult, CraneliftBackendError> {
+) -> Result<(RootUnitResult, DeferredCapturingWorkers), CraneliftBackendError> {
     let root = compiler
         .static_transition_plan
         .root_emittable_unit()?
         .function();
+    if !compiler.worker_demand.opened {
+        return Err(backend_module(
+            LoweringCause::PlannerInvariant,
+            "unit bodies were defined before the capturing-worker demand ledger opened".to_string(),
+        ));
+    }
     // `D4`: projected once, declared afresh into each generated function below.
     let worker_targets = resolve_worker_targets(&compiler.static_transition_plan, bundle)?;
     // `RT-DECL-CLOSURE-PORT` `D5` — opened here because this bundle pass is the
@@ -11802,6 +12313,9 @@ pub(super) fn define_unit_bodies<M: Module>(
             })
         })
         .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+    // RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: a capturing worker is
+    // held back, and lowered only once an emitted instruction demands it.
+    let mut deferred = BTreeMap::new();
     for unit in emissions {
         let id = bundle.function(unit.function).ok_or_else(|| {
             backend_module(
@@ -11810,6 +12324,16 @@ pub(super) fn define_unit_bodies<M: Module>(
             )
         })?;
         let is_root = root == unit.function;
+        if compiler.worker_demand.candidates.contains_key(&id) {
+            if is_root {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    "the root unit is a capturing closure worker".to_string(),
+                ));
+            }
+            deferred.insert(id, unit);
+            continue;
+        }
         let outcome = define_unit_body(
             module,
             compiler,
@@ -11838,12 +12362,27 @@ pub(super) fn define_unit_bodies<M: Module>(
     // it: generated contexts are staged after this pass and owe checked calls
     // for the template-only bodies they lower, so `close_continuation_claim_ledger`
     // runs the `D5` closeout once every generated Function has been lowered.
-    root_result.ok_or_else(|| {
+    let root_result = root_result.ok_or_else(|| {
         backend_module(
             LoweringCause::PlannerInvariant,
             "the emitted unit bundle did not define its recorded root".to_string(),
         )
-    })
+    })?;
+    if deferred.len() != compiler.worker_demand.candidates.len() {
+        return Err(backend_module(
+            LoweringCause::PlannerInvariant,
+            "the executable capturing-worker units disagree with the demand ledger".to_string(),
+        ));
+    }
+    // **D1** — the workers the fusion and non-worker unit bodies reach, in the
+    // same window as before.
+    let mut deferred = DeferredCapturingWorkers {
+        units: deferred,
+        worker_targets,
+    };
+    drain_capturing_worker_demand(module, compiler, helpers, bundle, call_edges, &mut deferred)?;
+    compiler.worker_demand.drain = CapturingWorkerDrain::D2;
+    Ok((root_result, deferred))
 }
 
 struct OwnedUnitEmission {

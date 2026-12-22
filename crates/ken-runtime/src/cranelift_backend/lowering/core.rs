@@ -3271,6 +3271,8 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         pending_vis_record_protocol,
         response_owner_settlements,
         response_bracket_exits,
+        deferred_bracket_owner_closes: Vec::new(),
+        worker_demand: Default::default(),
         bracket_view,
         bracket_clause_body: None,
         bracket_ledger,
@@ -3351,201 +3353,91 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     let unit_bundle = &unit_bundle;
     let call_edges = &call_edges;
     let root_result = {
-            // `RT-DECL-CLOSURE-PORT` `D5a` checkpoint 2, extended by
-            // `RT-CONTINUATION-EDGE-DISPOSITION` `D2` — THE ONE ARTIFACT
-            // LIFETIME, opened and closed HERE rather than inside any single
-            // definition pass.
-            //
-            // **Two sibling ledgers share it since `D2`**: the claim ledger
-            // opened just below, and the candidate ledger opened beside it.
-            // One lifetime, not one ledger and not one equality.
-            //
-            // ⛔ It used to open and close inside `define_unit_bodies`, which
-            // is the FIRST of the passes that declare, claim and emit causal
-            // calls. Its exact-set equality therefore ran while the
-            // generated-context pass had not yet had a chance to declare
-            // anything, and would report a planned token absent that was about
-            // to be discharged. ⇒ The defect was the *lifetime*, not the
-            // equality.
-            //
-            // The position is the whole deliverable. Both endpoints sit in
-            // this one block, around every pass that can own a causal token, so
-            // the global laws are visible in a single place instead of being a
-            // property a reader must reconstruct from three files. Since `D2`
-            // there are two of them over two populations -- `resolved =
-            // declared = planned` over the full planner set, and `discharged =
-            // claimed = call_obligations` over the derived subset -- preceded
-            // by the candidate ledger's totality check.
-            //
-            // There is deliberately no per-pass partial close and no MIRRORED
-            // ledger. The candidate ledger is not a mirror: it holds a
-            // different population, settled by different seats, and it exists
-            // so a candidate can authorize a binding without asserting a call.
-            // The passes accumulate into these two and they are checked once.
-            super::units::open_continuation_claim_ledger(&mut compiler, unit_bundle)?;
-            // `RT-LEXICAL-RECURSOR-CONSUMERS` `D2f` — define each fused
-            // region BEFORE the ordinary bodies, and the order is forced.
-            //
-            // The three operations on one region are `define`, `redirect`, and
-            // `take over`, and the takeover **consumes the claim**. The
-            // consumer's takeover happens inside its own body, so it runs in the
-            // pass below; a definition pass placed after it would find the claim
-            // already spent and could not read the region's authorities at all.
-            // This is therefore not a readability choice, unlike the two
-            // passes further down: the affine ledger orders these two.
-            //
-            // Every target was forward-declared in the one up-front bundle pass,
-            // so nothing here depends on a body existing yet — the fused body's
-            // own calls resolve through the same declared bundle every other
-            // generated `Function` uses.
-            super::units::define_static_continuation_fusion_bodies(
-                &mut module,
-                &mut compiler,
-                helpers,
-                unit_bundle,
-                call_edges,
-            )?;
-            let root_result = super::units::define_unit_bodies(
-                &mut module,
-                &mut compiler,
-                helpers,
-                unit_bundle,
-                call_edges,
-                staged_process_input,
-            )?;
-            // `D5a` checkpoint 4 step 3 — the reaching mutation for the
-            // shared artifact lifetime, and it is the checkpoint-2 defect
-            // itself: close after the FIRST definition pass, before any
-            // generated `Function` exists.
-            //
-            // **It moves the COMPOSITE closeout's window.** Since `D2` this
-            // call closes the candidate ledger's totality check and the claim
-            // ledger's two laws together, so the mutation varies when all of
-            // them are taken -- not one ledger and not one equality. Nothing
-            // about any of the laws themselves moves; only the window they are
-            // taken over, which is what keeps the refusal attributable to the
-            // lifetime. Candidates are genuinely unsettled at that point, so
-            // candidate totality is the refusal it reaches, and
-            // `ced_d2_the_composite_early_close_reaches_candidate_totality_on_the_generalized_owner_domain`
-            // is the control that pins it.
-            #[cfg(test)]
-            if d5a_route_mutation() == D5aRouteMutation::CloseLedgerAfterTheFirstPass {
-                record_d5a_route_application();
-                super::units::close_continuation_claim_ledger(&mut compiler)?;
-                // `D7` — the relation's enforced laws close here: every event
-                // maps to exactly one record, every committed pair is unique,
-                // every related record is in `P`, no body is built twice, and
-                // no event set is left open.
-                //
-                // ⚠ `image(R) ⊆ P`, deliberately not equality. `P` is a closed
-                // AUTHORIZATION population: it plans a record for every
-                // allocation-reachable node of every seat's tree under every
-                // emission owner the seat may be lowered by, while one
-                // compilation emits only the bodies it has. An unused record is
-                // lawful, and requiring equality refused ordinary programs by
-                // 1 to 132 records when measured.
-                let _aggregate_relation =
-                    super::units::close_aggregate_allocation_ledger(&mut compiler)?;
-                let _effect_seats = super::units::close_host_effect_seat_ledger(&mut compiler)?;
-            }
-            // Stage every generated Result participant before certifying any
-            // publication. A declaration or partially emitted function is not
-            // a finished authority for another generated caller.
-            let mut staged_result_bodies = super::units::stage_continuation_bodies(
-                &mut module,
-                &mut compiler,
-                helpers,
-                unit_bundle,
-            )?;
-            staged_result_bodies.extend(super::units::stage_continuation_context_bodies(
-                &mut module,
-                &mut compiler,
-                helpers,
-                unit_bundle,
-                call_edges,
-            )?);
-            let expected_response_owners = compiler
-                .static_transition_plan
-                .static_response_owner_specializations()?
-                .map_err(|infeasible| {
-                    backend_module(LoweringCause::Fragment, format!(
-                        "compile-time response specialization is infeasible at {:?}: {}",
-                        infeasible.vis_origin(),
-                        infeasible.reason(),
-                    ))
-                })?
-                .len();
-            let staged_response_owners = super::units::stage_static_response_owner_bodies(
-                &mut module,
-                &mut compiler,
-                helpers,
-                unit_bundle,
-                call_edges,
-            )?;
-            if staged_response_owners.len() != expected_response_owners {
-                return Err(backend_module(LoweringCause::PlannerInvariant, format!(
-                    "the response-owner body population is incomplete: expected \
-                     {expected_response_owners}, defined {}",
-                    staged_response_owners.len(),
-                )));
-            }
-            staged_result_bodies.extend(staged_response_owners);
-            super::units::close_and_define_staged_result_bodies(
-                &mut module,
-                &mut compiler,
-                helpers,
-                staged_result_bodies,
-            )?;
-            compiler.finish_grafted_spine_control_graph()?;
-            compiler.require_complete_join_plan_consumption()?;
-            compiler.require_complete_dynamic_splice_edge_consumption()?;
-            super::units::define_root_adapter(
-                &mut module,
-                &mut compiler,
-                helpers,
-                unit_bundle,
-                func_id,
-                process_mode,
-                project_public_scalar_root,
-            )?;
-            compiler.recursive_call_markers.close()?;
-            // Every generated `Function` that can own a causal token now exists
-            // and has recorded itself, so the composite closeout runs here.
-            //
-            // **Composite, not one equality.** Since `D2` this seat closes the
-            // candidate ledger first -- totality, then the derived
-            // `DirectCall union ComposedCall` subset -- and then the claim
-            // ledger's exact-set laws over TWO populations: `resolved =
-            // declared = planned` over the full planner population, and
-            // `discharged = claimed = call_obligations` over the derived
-            // subset. The singular phrasing this replaces predates `D2` and
-            // became false when the populations separated.
-            //
-            // ⚠ Closing right after the last definition pass and before the
-            // root adapter is the tempting spot. It is closed after the adapter
-            // instead: the adapter is itself a generated `Function`, and
-            // closing before it would make a causal ref declared there
-            // invisible to the laws rather than caught by them. It declares
-            // none today — that is a fact about the adapter, not a reason to
-            // narrow the window.
-            //
-            // `D2k-1b-i` — the conservation close sits beside the causal and
-            // fused-region ledgers because it answers the same shape of
-            // question: an obligation opened in one descent whose discharge can
-            // only be checked once every descent is done.
-            compiler.require_complete_static_worker_disposition()?;
-            // Every source definition and the root adapter has now run. This
-            // is representation closure, not the D0 equivalence observation.
-            compiler.bracket_ledger.close()?;
+        // `RT-DECL-CLOSURE-PORT` `D5a` checkpoint 2, extended by
+        // `RT-CONTINUATION-EDGE-DISPOSITION` `D2` — THE ONE ARTIFACT
+        // LIFETIME, opened and closed HERE rather than inside any single
+        // definition pass.
+        //
+        // **Two sibling ledgers share it since `D2`**: the claim ledger
+        // opened just below, and the candidate ledger opened beside it.
+        // One lifetime, not one ledger and not one equality.
+        //
+        // ⛔ It used to open and close inside `define_unit_bodies`, which
+        // is the FIRST of the passes that declare, claim and emit causal
+        // calls. Its exact-set equality therefore ran while the
+        // generated-context pass had not yet had a chance to declare
+        // anything, and would report a planned token absent that was about
+        // to be discharged. ⇒ The defect was the *lifetime*, not the
+        // equality.
+        //
+        // The position is the whole deliverable. Both endpoints sit in
+        // this one block, around every pass that can own a causal token, so
+        // the global laws are visible in a single place instead of being a
+        // property a reader must reconstruct from three files. Since `D2`
+        // there are two of them over two populations -- `resolved =
+        // declared = planned` over the full planner set, and `discharged =
+        // claimed = call_obligations` over the derived subset -- preceded
+        // by the candidate ledger's totality check.
+        //
+        // There is deliberately no per-pass partial close and no MIRRORED
+        // ledger. The candidate ledger is not a mirror: it holds a
+        // different population, settled by different seats, and it exists
+        // so a candidate can authorize a binding without asserting a call.
+        // The passes accumulate into these two and they are checked once.
+        super::units::open_continuation_claim_ledger(&mut compiler, unit_bundle)?;
+        // `RT-LEXICAL-RECURSOR-CONSUMERS` `D2f` — define each fused
+        // region BEFORE the ordinary bodies, and the order is forced.
+        //
+        // The three operations on one region are `define`, `redirect`, and
+        // `take over`, and the takeover **consumes the claim**. The
+        // consumer's takeover happens inside its own body, so it runs in the
+        // pass below; a definition pass placed after it would find the claim
+        // already spent and could not read the region's authorities at all.
+        // This is therefore not a readability choice, unlike the two
+        // passes further down: the affine ledger orders these two.
+        //
+        // Every target was forward-declared in the one up-front bundle pass,
+        // so nothing here depends on a body existing yet — the fused body's
+        // own calls resolve through the same declared bundle every other
+        // generated `Function` uses.
+        // RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: opened before the
+        // first generated Function is defined, so every Function's
+        // emitted capturing-worker references are read at its definition.
+        super::units::open_capturing_worker_demand(&mut compiler, unit_bundle)?;
+        super::units::define_static_continuation_fusion_bodies(
+            &mut module,
+            &mut compiler,
+            helpers,
+            unit_bundle,
+            call_edges,
+        )?;
+        let (root_result, deferred_workers) = super::units::define_unit_bodies(
+            &mut module,
+            &mut compiler,
+            helpers,
+            unit_bundle,
+            call_edges,
+            staged_process_input,
+        )?;
+        // `D5a` checkpoint 4 step 3 — the reaching mutation for the
+        // shared artifact lifetime, and it is the checkpoint-2 defect
+        // itself: close after the FIRST definition pass, before any
+        // generated `Function` exists.
+        //
+        // **It moves the COMPOSITE closeout's window.** Since `D2` this
+        // call closes the candidate ledger's totality check and the claim
+        // ledger's two laws together, so the mutation varies when all of
+        // them are taken -- not one ledger and not one equality. Nothing
+        // about any of the laws themselves moves; only the window they are
+        // taken over, which is what keeps the refusal attributable to the
+        // lifetime. Candidates are genuinely unsettled at that point, so
+        // candidate totality is the refusal it reaches, and
+        // `ced_d2_the_composite_early_close_reaches_candidate_totality_on_the_generalized_owner_domain`
+        // is the control that pins it.
+        #[cfg(test)]
+        if d5a_route_mutation() == D5aRouteMutation::CloseLedgerAfterTheFirstPass {
+            record_d5a_route_application();
             super::units::close_continuation_claim_ledger(&mut compiler)?;
-            // `D2f` — the fused-region ledger's four-way closeout: ownership,
-            // definition, redirect and takeover are each exactly the installed
-            // population. Closed here, beside the causal ledger and after every
-            // generated `Function` exists, so a region that was redirected but
-            // never taken over is caught rather than shipped.
-            if let Some(ledger) = compiler.fusion_claims.take() {
-                ledger.close()?;
-            }
             // `D7` — the relation's enforced laws close here: every event
             // maps to exactly one record, every committed pair is unique,
             // every related record is in `P`, no body is built twice, and
@@ -3560,9 +3452,145 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
             // 1 to 132 records when measured.
             let _aggregate_relation =
                 super::units::close_aggregate_allocation_ledger(&mut compiler)?;
-            // `D7` — planned seats against consumed seats, exactly.
             let _effect_seats = super::units::close_host_effect_seat_ledger(&mut compiler)?;
-            root_result
+        }
+        // Stage every generated Result participant before certifying any
+        // publication. A declaration or partially emitted function is not
+        // a finished authority for another generated caller.
+        let mut staged_result_bodies = super::units::stage_continuation_bodies(
+            &mut module,
+            &mut compiler,
+            helpers,
+            unit_bundle,
+        )?;
+        staged_result_bodies.extend(super::units::stage_continuation_context_bodies(
+            &mut module,
+            &mut compiler,
+            helpers,
+            unit_bundle,
+            call_edges,
+        )?);
+        let expected_response_owners = compiler
+            .static_transition_plan
+            .static_response_owner_specializations()?
+            .map_err(|infeasible| {
+                backend_module(
+                    LoweringCause::Fragment,
+                    format!(
+                        "compile-time response specialization is infeasible at {:?}: {}",
+                        infeasible.vis_origin(),
+                        infeasible.reason(),
+                    ),
+                )
+            })?
+            .len();
+        let staged_response_owners = super::units::stage_static_response_owner_bodies(
+            &mut module,
+            &mut compiler,
+            helpers,
+            unit_bundle,
+            call_edges,
+        )?;
+        if staged_response_owners.len() != expected_response_owners {
+            return Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                format!(
+                    "the response-owner body population is incomplete: expected \
+                     {expected_response_owners}, defined {}",
+                    staged_response_owners.len(),
+                ),
+            ));
+        }
+        staged_result_bodies.extend(staged_response_owners);
+        // RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY **D2**: the workers
+        // the staged bodies demand. Their Functions are finished when
+        // staged, so their references are read from the staged vector.
+        super::units::drain_staged_capturing_worker_demand(
+            &mut module,
+            &mut compiler,
+            helpers,
+            unit_bundle,
+            call_edges,
+            &staged_result_bodies,
+            deferred_workers,
+        )?;
+        // The owner-attributed bracket close, deferred past D2. The law,
+        // its message and its order across owners are unchanged.
+        for owner in std::mem::take(&mut compiler.deferred_bracket_owner_closes) {
+            compiler.bracket_ledger.close_owner(owner)?;
+        }
+        super::units::close_and_define_staged_result_bodies(
+            &mut module,
+            &mut compiler,
+            helpers,
+            staged_result_bodies,
+        )?;
+        compiler.finish_grafted_spine_control_graph()?;
+        compiler.require_complete_join_plan_consumption()?;
+        compiler.require_complete_dynamic_splice_edge_consumption()?;
+        super::units::define_root_adapter(
+            &mut module,
+            &mut compiler,
+            helpers,
+            unit_bundle,
+            func_id,
+            process_mode,
+            project_public_scalar_root,
+        )?;
+        compiler.recursive_call_markers.close()?;
+        // Every generated `Function` that can own a causal token now exists
+        // and has recorded itself, so the composite closeout runs here.
+        //
+        // **Composite, not one equality.** Since `D2` this seat closes the
+        // candidate ledger first -- totality, then the derived
+        // `DirectCall union ComposedCall` subset -- and then the claim
+        // ledger's exact-set laws over TWO populations: `resolved =
+        // declared = planned` over the full planner population, and
+        // `discharged = claimed = call_obligations` over the derived
+        // subset. The singular phrasing this replaces predates `D2` and
+        // became false when the populations separated.
+        //
+        // ⚠ Closing right after the last definition pass and before the
+        // root adapter is the tempting spot. It is closed after the adapter
+        // instead: the adapter is itself a generated `Function`, and
+        // closing before it would make a causal ref declared there
+        // invisible to the laws rather than caught by them. It declares
+        // none today — that is a fact about the adapter, not a reason to
+        // narrow the window.
+        //
+        // `D2k-1b-i` — the conservation close sits beside the causal and
+        // fused-region ledgers because it answers the same shape of
+        // question: an obligation opened in one descent whose discharge can
+        // only be checked once every descent is done.
+        compiler.require_complete_static_worker_disposition()?;
+        // Every source definition and the root adapter has now run. This
+        // is representation closure, not the D0 equivalence observation.
+        compiler.bracket_ledger.close()?;
+        super::units::close_continuation_claim_ledger(&mut compiler)?;
+        // `D2f` — the fused-region ledger's four-way closeout: ownership,
+        // definition, redirect and takeover are each exactly the installed
+        // population. Closed here, beside the causal ledger and after every
+        // generated `Function` exists, so a region that was redirected but
+        // never taken over is caught rather than shipped.
+        if let Some(ledger) = compiler.fusion_claims.take() {
+            ledger.close()?;
+        }
+        // `D7` — the relation's enforced laws close here: every event
+        // maps to exactly one record, every committed pair is unique,
+        // every related record is in `P`, no body is built twice, and
+        // no event set is left open.
+        //
+        // ⚠ `image(R) ⊆ P`, deliberately not equality. `P` is a closed
+        // AUTHORIZATION population: it plans a record for every
+        // allocation-reachable node of every seat's tree under every
+        // emission owner the seat may be lowered by, while one
+        // compilation emits only the bodies it has. An unused record is
+        // lawful, and requiring equality refused ordinary programs by
+        // 1 to 132 records when measured.
+        let _aggregate_relation = super::units::close_aggregate_allocation_ledger(&mut compiler)?;
+        // `D7` — planned seats against consumed seats, exactly.
+        let _effect_seats = super::units::close_host_effect_seat_ledger(&mut compiler)?;
+        root_result
     };
     let trap_catalog = compiler.static_transition_plan.trap_catalog();
     let carrier_identity_catalog = compiler.static_transition_plan.carrier_identity_catalog()?;

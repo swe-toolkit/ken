@@ -90,19 +90,18 @@ pub(crate) use artifact::api::{
 pub use lowering::joins::with_owner_vis_join_consumed;
 #[cfg(feature = "px8-ds-test-support")]
 pub use lowering::units::{
-    with_context_transfer_settlement_observations, ContextTransferSettlementObservation,
-    retained_unit_call_target_mutation_is_exact,
+    result_contract_layer_mutation_is_exact, retained_unit_call_target_mutation_is_exact,
     static_response_caller_retarget_mutation_is_exact,
-    result_contract_layer_mutation_is_exact, with_result_contract_layer_mutation,
-    ResultContractLayerMutation,
-    static_response_owner_body_mutation_is_exact,
-    with_generated_result_path_proof_mutation, GeneratedResultPathProofMutation,
-    with_retained_unit_call_target_mutation, with_static_response_caller_retarget_mutation,
-    with_relay_owner_coverage_refusal_observations, RelayOwnerCoverageRefusalObservation,
-    with_static_response_owner_body_mutation, with_rt_seed_response_metadata_observations,
-    with_pending_vis_nonmember_mutation, PendingVisNonmemberMutation,
-    RetainedUnitCallTargetMutation,
-    StaticResponseCallerRetargetMutation, StaticResponseOwnerBodyMutation,
+    static_response_owner_body_mutation_is_exact, with_capturing_worker_definition_observations,
+    with_context_transfer_settlement_observations, with_generated_result_path_proof_mutation,
+    with_pending_vis_nonmember_mutation, with_relay_owner_coverage_refusal_observations,
+    with_result_contract_layer_mutation, with_retained_unit_call_target_mutation,
+    with_rt_seed_response_metadata_observations, with_static_response_caller_retarget_mutation,
+    with_static_response_owner_body_mutation, CapturingWorkerDefinitionObservation,
+    ContextTransferSettlementObservation, GeneratedResultPathProofMutation,
+    PendingVisNonmemberMutation, RelayOwnerCoverageRefusalObservation, ResultContractLayerMutation,
+    RetainedUnitCallTargetMutation, StaticResponseCallerRetargetMutation,
+    StaticResponseOwnerBodyMutation,
 };
 #[cfg(feature = "casl-closure-argument-lexical-shift")]
 pub use lowering::with_closure_argument_lexical_index_shift;
