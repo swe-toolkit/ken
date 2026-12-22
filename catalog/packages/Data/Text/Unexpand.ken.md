@@ -50,11 +50,12 @@ The contract is spec §81,
 ### State and steps
 
 `MkUnexpandState e h p` holds the `Data.Text.Expand` state `e` for the input
-consumed, the number `h` of held SPs, and whether the previous input byte was
-a blank (`p`). Only SPs are ever held, so a count records them. A step
+consumed, the number `h` of held SPs, and a flag `p` that is true when the
+previous input byte was a blank or no byte of the current line has been
+consumed. Only SPs are ever held, so a count records them. A step
 `MkUnexpandStep emitted next` holds one call's emissions in order and the
 complete state for the next call. `unexpand_start` is the start of a line
-with nothing held.
+with nothing held and `p` true.
 
 `unexpand_ht` is ASCII HT, `0x09`. The SP byte is `expand_sp` from
 `Data.Text.Expand`; there is no second SP constant. A blank is SP or HT.
@@ -99,6 +100,11 @@ import Data.Text.Expand
     ExpandStep,
     MkExpandStep,
     expand_start,
+    expand_column,
+    expand_leading,
+    expand_on_stop,
+    expand_width,
+    coherent,
     expand_sp,
     is_tab,
     is_backspace,
@@ -109,7 +115,11 @@ import Data.Text.Expand
     expand_backspace,
     expand_other,
     expand_stops,
-    expand_chunked)
+    expand_chunked,
+    expand_start_coherent,
+    expand_preserves_coherence,
+    expand_on_stop_divides,
+    expand_divides_on_stop)
 
 import Data.Text.Fold (is_blank)
 
@@ -121,7 +131,7 @@ pub data UnexpandState = MkUnexpandState ExpandState Nat Bool
 
 export MkUnexpandState
 
-pub const unexpand_start : UnexpandState = MkUnexpandState expand_start Zero False
+pub const unexpand_start : UnexpandState = MkUnexpandState expand_start Zero True
 
 pub data UnexpandStep = MkUnexpandStep (List UInt8) UnexpandState
 
@@ -166,9 +176,9 @@ pub fn unexpand_byte
         p
         (input_sp b)
         (is_tab b)
-        (bool_or all (leading e))
-        (held_single tab_size (column e) h)
-        (on_stop tab_size (column_after tab_size e b))
+        (bool_or all (expand_leading e))
+        (held_single tab_size e h)
+        (expand_on_stop (next_expand (expand_byte False tab_size e b)))
   }
 ```
 
@@ -176,22 +186,18 @@ pub fn unexpand_byte
 
 Every byte advances the expansion state through `expand_byte False
 tab_size`, whatever the mode and the byte, so the column is always the
-column of `Data.Text.Expand`. `effective_spacing` treats a zero `tab_size`
-as one, and a stop is a column divisible by the spacing, column zero
-included.
-
-`stop_distance n c` counts the columns from `c` to the next stop after it.
-It recurses on the column: from column zero the next stop is `n` away, and
-from a later column it is one less than from the column before, or `n` again
-when that column was one short of a stop. `on_stop` reads stops off the
-count: column zero is a stop, and column `c + 1` is a stop when the distance
-from `c` is one. No division is needed.
+column of `Data.Text.Expand`. Both stop tests read the stop flag
+`expand_on_stop` that the expansion state carries: the incoming state's flag
+for a held single, and the returned state's flag for the byte's own column.
+Neither test walks the column, so the dispatch costs constant work beside
+the expansion step. `expand_width` is the effective width, which treats a
+zero `tab_size` as one.
 
 `unexpand_byte` computes each test once and passes the results to
 `unexpand_rule`: whether the byte is SP (`input_sp`), whether it is HT
 (`is_tab`), whether conversion is eligible (`all`, or the incoming leading
 flag), whether the state holds a single SP that sits on a stop
-(`held_single`), and whether the byte's own column is a stop. The SP test
+(`held_single`), and whether the byte reaches a stop. The SP test
 comes first, and only a byte that is not SP is tested for HT.
 
 - **An eligible SP.** After a held single, `with_ht` first emits an HT for
@@ -204,10 +210,10 @@ comes first, and only a byte that is not SP is tested for HT.
   the HT for it comes first.
 - **An ineligible blank.** `copy_blank` copies it and leaves the count.
 - **Any other byte.** The held SPs are flushed as SPs, then the byte is
-  copied. The count returns to zero and the previous byte is nonblank.
+  copied. The count returns to zero, and `p` is true exactly when the byte
+  is LF, which starts a new line. BS back to column zero does not set it.
 
-`held_spaces h` is `h` copies of `expand_sp`, and `leading` reads the leading
-flag of an expansion state.
+`held_spaces h` is `h` copies of `expand_sp`.
 
 ```ken
 fn unexpand_rule
@@ -245,7 +251,7 @@ fn unexpand_rule
         False ↦
           MkUnexpandStep
             (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))
-            (MkUnexpandState next Zero False)
+            (MkUnexpandState next Zero (is_newline b))
       }
   }
 
@@ -271,14 +277,6 @@ fn with_ht (step : UnexpandStep) : UnexpandStep =
     MkUnexpandStep emitted s ↦ MkUnexpandStep (Cons UInt8 unexpand_ht emitted) s
   }
 
-fn column_after (tab_size : Nat) (e : ExpandState) (b : UInt8) : Nat =
-  column (next_expand (expand_byte False tab_size e b))
-
-fn column (e : ExpandState) : Nat =
-  match e {
-    MkExpandState c l ↦ c
-  }
-
 fn next_expand (step : ExpandStep) : ExpandState =
   match step {
     MkExpandStep emitted s ↦ s
@@ -288,30 +286,8 @@ fn input_blank (b : UInt8) : Bool = bool_or (input_sp b) (is_tab b)
 
 fn input_sp (b : UInt8) : Bool = uint8_deceq_eq b expand_sp
 
-fn held_single (tab_size : Nat) (c : Nat) (h : Nat) : Bool =
-  bool_and (is_one h) (on_stop tab_size c)
-
-fn on_stop (tab_size : Nat) (c : Nat) : Bool =
-  match c {
-    Zero ↦ True;
-    Suc c2 ↦ is_one (stop_distance (effective_spacing tab_size) c2)
-  }
-
-fn stop_distance (n : Nat) (c : Nat) : Nat =
-  match c {
-    Zero ↦ n;
-    Suc c2 ↦ distance_after n (stop_distance n c2)
-  }
-
-fn distance_after (n : Nat) (g : Nat) : Nat =
-  match g {
-    Zero ↦ n;
-    Suc g1 ↦
-      match g1 {
-        Zero ↦ n;
-        Suc g2 ↦ g1
-      }
-  }
+fn held_single (tab_size : Nat) (e : ExpandState) (h : Nat) : Bool =
+  bool_and (is_one h) (expand_on_stop e)
 
 fn is_one (h : Nat) : Bool =
   match h {
@@ -323,21 +299,10 @@ fn is_one (h : Nat) : Bool =
       }
   }
 
-fn effective_spacing (tab_size : Nat) : Nat =
-  match tab_size {
-    Zero ↦ Suc Zero;
-    Suc k ↦ Suc k
-  }
-
 fn held_spaces (h : Nat) : List UInt8 =
   match h {
     Zero ↦ Nil UInt8;
     Suc k ↦ Cons UInt8 expand_sp (held_spaces k)
-  }
-
-fn leading (e : ExpandState) : Bool =
-  match e {
-    MkExpandState c l ↦ l
   }
 ```
 
@@ -420,13 +385,13 @@ fn unexpand_join_steps
   }
 
 fn l5_emissions
-      (all : Bool) (tab_size : Nat) (c : Nat) (l : Bool) (sp : UInt8) (b : UInt8)
+      (all : Bool) (tab_size : Nat) (e : ExpandState) (sp : UInt8) (b : UInt8)
     : List UInt8 =
   unexpand_emissions
     (unexpand_step
       all
       tab_size
-      (MkUnexpandState (MkExpandState c l) Zero False)
+      (MkUnexpandState e Zero False)
       (Cons UInt8 sp (Cons UInt8 b (Nil UInt8))))
 
 fn starts_with_unexpand_ht (xs : List UInt8) : Omega =
@@ -487,7 +452,7 @@ pub theorem unexpand_round_trip
       Zero
       True
       Zero
-      False
+      True
       Proved)
 ```
 
@@ -564,7 +529,8 @@ pub theorem unexpand_chunked
             (ujoin_state all tab_size b first))))
 ```
 
-**Bound.** From `unexpand_start`, the held count never exceeds the spacing.
+**Bound.** From `unexpand_start`, the held count never exceeds the effective
+width `expand_width tab_size`.
 
 ```ken
 pub theorem unexpand_bounded
@@ -572,7 +538,7 @@ pub theorem unexpand_bounded
     : IsTrue
         (leq_nat
           (unexpand_held (unexpand_step all tab_size unexpand_start xs))
-          (effective_spacing tab_size)) =
+          (expand_width tab_size)) =
   bounded_for
     all
     tab_size
@@ -586,78 +552,67 @@ pub theorem unexpand_bounded
       Proved)
 ```
 
-**A single blank.** From a state with nothing held after a nonblank, an
-eligible SP that reaches a stop stays SP when a nonblank follows. When a blank
-follows, and the step keeps the leading flag, the two-byte step starts with
-HT.
+**A single blank.** From a state with nothing held after a nonblank other
+than LF, an eligible SP that reaches a stop stays SP when a nonblank follows.
+When a blank follows, and the step keeps the leading flag, the two-byte step
+starts with HT. The stop is the flag of the returned `Data.Text.Expand`
+state.
 
 ```ken
 pub theorem unexpand_single_blank
       (all : Bool)
       (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
+      (e : ExpandState)
       (b : UInt8)
       (following : UInt8)
-      (c_prime : Nat)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
-      (eligible : IsTrue (bool_or all l))
-      (advanced : Equal Nat (column_after tab_size (MkExpandState c l) b) c_prime)
-      (stop : IsTrue (on_stop tab_size c_prime))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (stop : IsTrue (expand_on_stop (next_expand (expand_byte False tab_size e b))))
     : And
         ((nonblank : IsTrue (bool_not (input_blank following)))
           → Equal
           (List UInt8)
-          (l5_emissions all tab_size c l b following)
+          (l5_emissions all tab_size e b following)
           (Cons UInt8 expand_sp (Cons UInt8 following (Nil UInt8))))
         ((blank : IsTrue (input_blank following))
-          → (first : Equal
-            ExpandStep
-            (expand_byte False tab_size (MkExpandState c l) b)
-            (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l)))
+          → (kept : Equal
+            Bool
+            (expand_leading (next_expand (expand_byte False tab_size e b)))
+            (expand_leading e))
           → starts_with_unexpand_ht
-          (l5_emissions all tab_size c l b following)) =
+          (l5_emissions all tab_size e b following)) =
   let reached =
-    l5_first all tab_size c l b following c_prime sp_input eligible advanced stop
+    l5_first all tab_size e b following sp_input eligible stop
   in
-    (single_blank_then_nonblank all tab_size c l b following reached,
-      single_blank_then_blank all tab_size c l b following c_prime eligible stop reached)
+    (single_blank_then_nonblank all tab_size e b following reached,
+      single_blank_then_blank all tab_size e b following eligible stop reached)
 
 theorem single_blank_then_nonblank
       (all : Bool)
       (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
+      (e : ExpandState)
       (b : UInt8)
       (following : UInt8)
       (reached : Equal
         (List UInt8)
-        (l5_emissions all tab_size c l b following)
-        (after_held
-          all
-          tab_size
-          following
-          (next_expand (expand_byte False tab_size (MkExpandState c l) b))))
+        (l5_emissions all tab_size e b following)
+        (after_held all tab_size following (next_expand (expand_byte False tab_size e b))))
       (nonblank : IsTrue (bool_not (input_blank following)))
     : Equal
         (List UInt8)
-        (l5_emissions all tab_size c l b following)
+        (l5_emissions all tab_size e b following)
         (Cons UInt8 expand_sp (Cons UInt8 following (Nil UInt8))) =
   trans
     (List UInt8)
-    (l5_emissions all tab_size c l b following)
-    (after_held
-      all
-      tab_size
-      following
-      (next_expand (expand_byte False tab_size (MkExpandState c l) b)))
+    (l5_emissions all tab_size e b following)
+    (after_held all tab_size following (next_expand (expand_byte False tab_size e b)))
     (Cons UInt8 expand_sp (Cons UInt8 following (Nil UInt8)))
     reached
     (held_single_flushes
       all
       tab_size
       following
-      (next_expand (expand_byte False tab_size (MkExpandState c l) b))
+      (next_expand (expand_byte False tab_size e b))
       nonblank)
 
 theorem held_single_flushes
@@ -684,129 +639,95 @@ theorem held_single_flushes
       True
       (input_sp following)
       (is_tab following)
-      (bool_or all (leading next))
-      (held_single tab_size (column next) (Suc Zero))
-      (on_stop tab_size (column_after tab_size next following))
+      (bool_or all (expand_leading next))
+      (held_single tab_size next (Suc Zero))
+      (expand_on_stop (next_expand (expand_byte False tab_size next following)))
       nonblank)
 
 theorem single_blank_then_blank
       (all : Bool)
       (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
+      (e : ExpandState)
       (b : UInt8)
       (following : UInt8)
-      (c_prime : Nat)
-      (eligible : IsTrue (bool_or all l))
-      (stop : IsTrue (on_stop tab_size c_prime))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (stop : IsTrue (expand_on_stop (next_expand (expand_byte False tab_size e b))))
       (reached : Equal
         (List UInt8)
-        (l5_emissions all tab_size c l b following)
-        (after_held
-          all
-          tab_size
-          following
-          (next_expand (expand_byte False tab_size (MkExpandState c l) b))))
+        (l5_emissions all tab_size e b following)
+        (after_held all tab_size following (next_expand (expand_byte False tab_size e b))))
       (blank : IsTrue (input_blank following))
-      (first : Equal
-        ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l)))
-    : starts_with_unexpand_ht (l5_emissions all tab_size c l b following) =
+      (kept : Equal
+        Bool
+        (expand_leading (next_expand (expand_byte False tab_size e b)))
+        (expand_leading e))
+    : starts_with_unexpand_ht (l5_emissions all tab_size e b following) =
   J
     (λx _. starts_with_unexpand_ht x)
-    (held_single_converts all tab_size c l b following c_prime eligible stop blank first)
-    (sym
-      (List UInt8)
-      (l5_emissions all tab_size c l b following)
-      (after_held
-        all
-        tab_size
-        following
-        (next_expand (expand_byte False tab_size (MkExpandState c l) b)))
-      reached)
-
-theorem held_single_converts
-      (all : Bool)
-      (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
-      (b : UInt8)
-      (following : UInt8)
-      (c_prime : Nat)
-      (eligible : IsTrue (bool_or all l))
-      (stop : IsTrue (on_stop tab_size c_prime))
-      (blank : IsTrue (input_blank following))
-      (first : Equal
-        ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l)))
-    : starts_with_unexpand_ht
-        (after_held
-          all
-          tab_size
-          following
-          (next_expand (expand_byte False tab_size (MkExpandState c l) b))) =
-  J
-    (λe _. starts_with_unexpand_ht (after_held all tab_size following e))
     (second_converts
       following
-      (next_expand (expand_byte False tab_size (MkExpandState c_prime l) following))
+      (next_expand
+        (expand_byte False tab_size (next_expand (expand_byte False tab_size e b)) following))
       (input_sp following)
       (is_tab following)
-      (bool_or all l)
-      (on_stop tab_size c_prime)
-      (on_stop tab_size (column_after tab_size (MkExpandState c_prime l) following))
+      (bool_or all (expand_leading (next_expand (expand_byte False tab_size e b))))
+      (held_single tab_size (next_expand (expand_byte False tab_size e b)) (Suc Zero))
+      (expand_on_stop
+        (next_expand
+          (expand_byte
+            False
+            tab_size
+            (next_expand (expand_byte False tab_size e b))
+            following)))
       blank
-      eligible
+      (J
+        (λx _. IsTrue (bool_or all x))
+        eligible
+        (sym
+          Bool
+          (expand_leading (next_expand (expand_byte False tab_size e b)))
+          (expand_leading e)
+          kept))
       stop)
     (sym
-      ExpandState
-      (next_expand (expand_byte False tab_size (MkExpandState c l) b))
-      (MkExpandState c_prime l)
-      (cong
-        ExpandStep
-        ExpandState
-        (expand_byte False tab_size (MkExpandState c l) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState c_prime l))
-        next_expand
-        first))
+      (List UInt8)
+      (l5_emissions all tab_size e b following)
+      (after_held all tab_size following (next_expand (expand_byte False tab_size e b)))
+      reached)
 ```
 
-**Conversion.** After a blank, an eligible SP that reaches a stop emits one HT
-for its run, or two when a held single precedes it, and leaves nothing held.
+**Conversion.** After a blank or at a line start, an eligible SP that reaches a
+stop emits one HT for its run, or two when a held single precedes it, and leaves
+nothing held.
 
 ```ken
 pub theorem unexpand_converts
       (all : Bool)
       (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
+      (e : ExpandState)
       (h : Nat)
       (b : UInt8)
       (sp_input : IsTrue (input_sp b))
-      (eligible : IsTrue (bool_or all l))
-      (stop : IsTrue (on_stop tab_size (column_after tab_size (MkExpandState c l) b)))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (stop : IsTrue (expand_on_stop (next_expand (expand_byte False tab_size e b))))
     : And
         (Equal
           (List UInt8)
-          (unexpand_emissions
-            (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h True) b))
-          (l6_emissions (held_single tab_size c h)))
+          (unexpand_emissions (unexpand_byte all tab_size (MkUnexpandState e h True) b))
+          (l6_emissions (held_single tab_size e h)))
         (Equal
           Nat
-          (unexpand_held
-            (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h True) b))
+          (unexpand_held (unexpand_byte all tab_size (MkUnexpandState e h True) b))
           Zero) =
   rule_converts
     b
-    (next_expand (expand_byte False tab_size (MkExpandState c l) b))
+    (next_expand (expand_byte False tab_size e b))
     h
     (input_sp b)
     (is_tab b)
-    (bool_or all l)
-    (held_single tab_size c h)
-    (on_stop tab_size (column_after tab_size (MkExpandState c l) b))
+    (bool_or all (expand_leading e))
+    (held_single tab_size e h)
+    (expand_on_stop (next_expand (expand_byte False tab_size e b)))
     sp_input
     eligible
     stop
@@ -819,36 +740,33 @@ itself and leaves nothing held.
 pub theorem unexpand_tab_absorbs
       (all : Bool)
       (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
+      (e : ExpandState)
       (h : Nat)
       (p : Bool)
       (b : UInt8)
       (not_sp : IsTrue (bool_not (input_sp b)))
       (tab : IsTrue (is_tab b))
-      (eligible : IsTrue (bool_or all l))
-      (not_single : IsTrue (bool_not (held_single tab_size c h)))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (not_single : IsTrue (bool_not (held_single tab_size e h)))
     : And
         (Equal
           (List UInt8)
-          (unexpand_emissions
-            (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h p) b))
+          (unexpand_emissions (unexpand_byte all tab_size (MkUnexpandState e h p) b))
           (Cons UInt8 b (Nil UInt8)))
         (Equal
           Nat
-          (unexpand_held
-            (unexpand_byte all tab_size (MkUnexpandState (MkExpandState c l) h p) b))
+          (unexpand_held (unexpand_byte all tab_size (MkUnexpandState e h p) b))
           Zero) =
   rule_absorbs
     b
-    (next_expand (expand_byte False tab_size (MkExpandState c l) b))
+    (next_expand (expand_byte False tab_size e b))
     h
     p
     (input_sp b)
     (is_tab b)
-    (bool_or all l)
-    (held_single tab_size c h)
-    (on_stop tab_size (column_after tab_size (MkExpandState c l) b))
+    (bool_or all (expand_leading e))
+    (held_single tab_size e h)
+    (expand_on_stop (next_expand (expand_byte False tab_size e b)))
     not_sp
     tab
     eligible
@@ -861,26 +779,569 @@ copied as it is.
 ```ken
 pub theorem unexpand_leading_scope
       (tab_size : Nat)
-      (c : Nat)
+      (e : ExpandState)
       (h : Nat)
       (p : Bool)
       (b : UInt8)
+      (not_leading : Equal Bool (expand_leading e) False)
       (blank : IsTrue (input_blank b))
     : Equal
         (List UInt8)
-        (unexpand_emissions
-          (unexpand_byte False tab_size (MkUnexpandState (MkExpandState c False) h p) b))
+        (unexpand_emissions (unexpand_byte False tab_size (MkUnexpandState e h p) b))
         (Cons UInt8 b (Nil UInt8)) =
-  rule_copies
-    b
-    (next_expand (expand_byte False tab_size (MkExpandState c False) b))
-    h
-    p
-    (input_sp b)
-    (is_tab b)
-    (held_single tab_size c h)
-    (on_stop tab_size (column_after tab_size (MkExpandState c False) b))
-    blank
+  J
+    (λx _.
+      Equal
+        (List UInt8)
+        (unexpand_emissions
+          (unexpand_rule
+            b
+            (next_expand (expand_byte False tab_size e b))
+            h
+            p
+            (input_sp b)
+            (is_tab b)
+            x
+            (held_single tab_size e h)
+            (expand_on_stop (next_expand (expand_byte False tab_size e b)))))
+        (Cons UInt8 b (Nil UInt8)))
+    (rule_copies
+      b
+      (next_expand (expand_byte False tab_size e b))
+      h
+      p
+      (input_sp b)
+      (is_tab b)
+      (held_single tab_size e h)
+      (expand_on_stop (next_expand (expand_byte False tab_size e b)))
+      blank)
+    (sym Bool (bool_or False (expand_leading e)) False not_leading)
+```
+
+### Stops on coherent states
+
+The byte rules read the stop flag that `Data.Text.Expand` carries. The proofs
+of the round trip and the bound argue about columns instead, with the
+proof-side `on_stop`, which counts the distance to the next stop from the
+column alone. `stop_bridge` says the two agree on every coherent state, by
+the two bridge laws of `Data.Text.Expand` and `distance_divides`, which puts
+the column plus its distance on a multiple of the width. `steps_coherent`
+lifts `expand_preserves_coherence` from a byte to a chunk.
+
+A law of `Data.Text.Expand` may return a distance that this package cannot
+spell. `other_fields` and `back_fields` read the emissions, the column and the
+flag of such a step, and `state_ext` rebuilds a coherent state from its column
+and flag: two coherent states with the same column carry the same distance.
+`rep tab_size c l` is a coherent state at column `c` with flag `l`, whose
+distance is that of `c` SPs from the start of a line.
+
+```ken
+fn column_after (tab_size : Nat) (e : ExpandState) (b : UInt8) : Nat =
+  expand_column (next_expand (expand_byte False tab_size e b))
+
+fn on_stop (tab_size : Nat) (c : Nat) : Bool =
+  match c {
+    Zero ↦ True;
+    Suc c2 ↦ is_one (stop_distance (expand_width tab_size) c2)
+  }
+
+fn stop_distance (n : Nat) (c : Nat) : Nat =
+  match c {
+    Zero ↦ n;
+    Suc c2 ↦ distance_after n (stop_distance n c2)
+  }
+
+fn distance_after (n : Nat) (g : Nat) : Nat =
+  match g {
+    Zero ↦ n;
+    Suc g1 ↦
+      match g1 {
+        Zero ↦ n;
+        Suc g2 ↦ g1
+      }
+  }
+
+fn held_at (tab_size : Nat) (c : Nat) (h : Nat) : Bool =
+  bool_and (is_one h) (on_stop tab_size c)
+
+fn state_cache (e : ExpandState) : Nat =
+  match e {
+    MkExpandState c t l ↦ t
+  }
+
+fn rep (tab_size : Nat) (c : Nat) (l : Bool) : ExpandState =
+  MkExpandState
+    c
+    (state_cache (next_expand (expand_step False tab_size expand_start (held_spaces c))))
+    l
+
+theorem steps_coherent
+      (tab_size : Nat) (xs : List UInt8)
+    : (e : ExpandState)
+      → coherent tab_size e
+      → coherent tab_size (next_expand (expand_step False tab_size e xs)) =
+  match xs {
+    Nil ↦ λe. λvalid. valid;
+    Cons b rest ↦
+      λe.
+        λvalid.
+          J
+            (λx _. coherent tab_size x)
+            (steps_coherent
+              tab_size
+              rest
+              (next_expand (expand_byte False tab_size e b))
+              (expand_preserves_coherence False tab_size e b valid))
+            (sym
+              ExpandState
+              (next_expand (expand_from tab_size rest (expand_byte False tab_size e b)))
+              (next_expand
+                (expand_step
+                  False
+                  tab_size
+                  (next_expand (expand_byte False tab_size e b))
+                  rest))
+              (expand_from_next tab_size rest (expand_byte False tab_size e b)))
+  }
+
+theorem same_cache
+      (tab_size : Nat)
+      (c : Nat)
+      (t1 : Nat)
+      (t2 : Nat)
+      (l1 : Bool)
+      (l2 : Bool)
+      (v1 : coherent tab_size (MkExpandState c t1 l1))
+      (v2 : coherent tab_size (MkExpandState c t2 l2))
+    : Equal Nat t1 t2 =
+  J (λx _. Equal Nat t1 x → Equal Nat t1 t2) (λh. h) v2 v1
+
+theorem state_eq
+      (c1 : Nat)
+      (c2 : Nat)
+      (t1 : Nat)
+      (t2 : Nat)
+      (l1 : Bool)
+      (l2 : Bool)
+      (ec : Equal Nat c1 c2)
+      (et : Equal Nat t1 t2)
+      (el : Equal Bool l1 l2)
+    : Equal ExpandState (MkExpandState c1 t1 l1) (MkExpandState c2 t2 l2) =
+  J
+    (λc _. Equal ExpandState (MkExpandState c1 t1 l1) (MkExpandState c t2 l2))
+    (J
+      (λt _. Equal ExpandState (MkExpandState c1 t1 l1) (MkExpandState c1 t l2))
+      (J (λl _. Equal ExpandState (MkExpandState c1 t1 l1) (MkExpandState c1 t1 l)) Refl el)
+      et)
+    ec
+
+theorem state_ext
+      (tab_size : Nat) (e1 : ExpandState) (e2 : ExpandState)
+    : coherent tab_size e1
+      → coherent tab_size e2
+      → Equal Nat (expand_column e1) (expand_column e2)
+      → Equal Bool (expand_leading e1) (expand_leading e2)
+      → Equal ExpandState e1 e2 =
+  match e1 {
+    MkExpandState c1 t1 l1 ↦
+      match e2 {
+        MkExpandState c2 t2 l2 ↦
+          λv1.
+            λv2.
+              λec.
+                λel.
+                  state_eq
+                    c1
+                    c2
+                    t1
+                    t2
+                    l1
+                    l2
+                    ec
+                    (same_cache
+                      tab_size
+                      c2
+                      t1
+                      t2
+                      l1
+                      l2
+                      (J (λx _. coherent tab_size (MkExpandState x t1 l1)) v1 ec)
+                      v2)
+                    el
+      }
+  }
+
+theorem step_ext
+      (x : ExpandStep) (y : ExpandStep)
+    : Equal (List UInt8) (expand_emissions x) (expand_emissions y)
+      → Equal ExpandState (next_expand x) (next_expand y)
+      → Equal ExpandStep x y =
+  match x {
+    MkExpandStep e1 s1 ↦
+      match y {
+        MkExpandStep e2 s2 ↦ λee. λen. expand_parts e1 e2 s1 s2 ee en
+      }
+  }
+
+theorem other_fields
+      (tab_size : Nat)
+      (c : Nat)
+      (t : Nat)
+      (l : Bool)
+      (b : UInt8)
+      (not_newline : IsTrue (bool_not (is_newline b)))
+      (not_backspace : IsTrue (bool_not (is_backspace b)))
+      (not_tab : IsTrue (bool_not (is_tab b)))
+    : (emitted : Equal
+        (List UInt8)
+        (expand_emissions (expand_byte False tab_size (MkExpandState c t l) b))
+        (Cons UInt8 b (Nil UInt8)))
+      × (moved : Equal
+          Nat
+          (expand_column (next_expand (expand_byte False tab_size (MkExpandState c t l) b)))
+          (Suc c))
+      × Equal Bool
+        (expand_leading (next_expand (expand_byte False tab_size (MkExpandState c t l) b)))
+        (bool_and l (is_blank b)) =
+  let
+    step = expand_byte False tab_size (MkExpandState c t l) b;
+    given =
+      expand_other
+        False
+        tab_size
+        c
+        t
+        l
+        b
+        not_newline
+        not_backspace
+        (not_and_true (is_tab b) not_tab)
+  in
+    (J
+      (λst
+        _.Equal
+        (List UInt8)
+        (expand_emissions st)
+        (Cons UInt8 b (Nil UInt8))
+        → Equal
+        (List UInt8)
+        (expand_emissions step)
+        (Cons UInt8 b (Nil UInt8)))
+      (λh.h)
+      given
+      Refl,
+      J
+        (λst
+          _.Equal
+          Nat
+          (expand_column (next_expand st))
+          (Suc c)
+          → Equal
+          Nat
+          (expand_column (next_expand step))
+          (Suc c))
+        (λh.h)
+        given
+        Refl,
+      J
+        (λst
+          _.Equal
+          Bool
+          (expand_leading (next_expand st))
+          (bool_and l (is_blank b))
+          → Equal
+          Bool
+          (expand_leading (next_expand step))
+          (bool_and l (is_blank b)))
+        (λh.h)
+        given
+        Refl)
+
+theorem back_fields
+      (tab_size : Nat)
+      (c : Nat)
+      (t : Nat)
+      (l : Bool)
+      (b : UInt8)
+      (backspace : IsTrue (is_backspace b))
+      (not_newline : IsTrue (bool_not (is_newline b)))
+      (not_tab : IsTrue (bool_not (is_tab b)))
+    : (moved : Equal
+        Nat
+        (expand_column (next_expand (expand_byte False tab_size (MkExpandState c t l) b)))
+        (sub c (Suc Zero)))
+      × Equal Bool
+        (expand_leading (next_expand (expand_byte False tab_size (MkExpandState c t l) b)))
+        False =
+  let
+    step = expand_byte False tab_size (MkExpandState c t l) b;
+    given = expand_backspace False tab_size c t l b backspace not_newline not_tab
+  in
+    (J
+      (λst
+        _.Equal
+        Nat
+        (expand_column (next_expand st))
+        (sub c (Suc Zero))
+        → Equal
+        Nat
+        (expand_column (next_expand step))
+        (sub c (Suc Zero)))
+      (λh.h)
+      given
+      Refl,
+      J
+        (λst
+          _.Equal
+          Bool
+          (expand_leading (next_expand st))
+          False
+          → Equal
+          Bool
+          (expand_leading (next_expand step))
+          False)
+        (λh.h)
+        given
+        Proved)
+
+fn divides_next
+      (m : Nat) (c : Nat) (g : Nat)
+    : IsTrue (lt_nat Zero g)
+      → Divides (Suc m) (add c g)
+      → Divides (Suc m) (add (Suc c) (distance_after (Suc m) g)) =
+  match g {
+    Zero ↦ λpos. λdiv. absurd pos;
+    Suc g1 ↦
+      match g1 {
+        Zero ↦
+          λpos.
+            λdiv.
+              match div {
+                MkDivides q eq ↦
+                  MkDivides
+                    (Suc m)
+                    (add (Suc c) (Suc m))
+                    (Suc q)
+                    (cong Nat Nat (Suc c) (mul (Suc m) q) (λx. add x (Suc m)) eq)
+              };
+        Suc h ↦
+          λpos.
+            λdiv.
+              match div {
+                MkDivides q eq ↦
+                  MkDivides
+                    (Suc m)
+                    (add (Suc c) (Suc h))
+                    q
+                    (trans
+                      Nat
+                      (add (Suc c) (Suc h))
+                      (add c (Suc (Suc h)))
+                      (mul (Suc m) q)
+                      (cong
+                        Nat
+                        Nat
+                        (add (Suc c) h)
+                        (Suc (add c h))
+                        Suc
+                        ((proof suc_l for add) c h))
+                      eq)
+              }
+      }
+  }
+
+fn distance_divides (m : Nat) (c : Nat) : Divides (Suc m) (add c (stop_distance (Suc m) c)) =
+  match c {
+    Zero ↦ MkDivides (Suc m) (add Zero (Suc m)) (Suc Zero) Refl;
+    Suc c2 ↦
+      divides_next
+        m
+        c2
+        (stop_distance (Suc m) c2)
+        (stop_distance_positive m c2)
+        (distance_divides m c2)
+  }
+
+fn stop_divides
+      (m : Nat) (c : Nat)
+    : IsTrue (on_stop (Suc m) c) → Divides (expand_width (Suc m)) c =
+  match c {
+    Zero ↦ λstop. MkDivides (Suc m) Zero Zero Proved;
+    Suc c2 ↦
+      λstop.
+        J
+          (λd _. Divides (Suc m) (add c2 d))
+          (distance_divides m c2)
+          (one_of_is_one (stop_distance (Suc m) c2) stop)
+  }
+
+fn stop_true
+      (tab_size : Nat) (c : Nat)
+    : IsTrue (on_stop tab_size c) → Divides (expand_width tab_size) c =
+  match tab_size {
+    Zero ↦ stop_divides Zero c;
+    Suc m ↦ stop_divides m c
+  }
+
+theorem divides_on
+      (m : Nat) (c : Nat)
+    : Divides (expand_width (Suc m)) c → IsTrue (on_stop (Suc m) c) =
+  match c {
+    Zero ↦ λdiv. Proved;
+    Suc c2 ↦
+      λdiv.
+        J (λx _. IsTrue (is_one x)) Proved (unique_distance m c2 (Suc Zero) Proved Proved div)
+  }
+
+theorem stop_of_divides
+      (tab_size : Nat) (c : Nat)
+    : Divides (expand_width tab_size) c → IsTrue (on_stop tab_size c) =
+  match tab_size {
+    Zero ↦ divides_on Zero c;
+    Suc m ↦ divides_on m c
+  }
+
+theorem bool_iff
+      (x : Bool) (y : Bool)
+    : (IsTrue x → IsTrue y) → (IsTrue y → IsTrue x) → Equal Bool x y =
+  match x {
+    True ↦
+      match y {
+        True ↦ λto. λfrom. Proved;
+        False ↦ λto. λfrom. absurd (to Proved)
+      };
+    False ↦
+      match y {
+        True ↦ λto. λfrom. absurd (from Proved);
+        False ↦ λto. λfrom. Proved
+      }
+  }
+
+theorem stop_bridge
+      (tab_size : Nat) (e : ExpandState) (valid : coherent tab_size e)
+    : Equal Bool (expand_on_stop e) (on_stop tab_size (expand_column e)) =
+  bool_iff
+    (expand_on_stop e)
+    (on_stop tab_size (expand_column e))
+    (λstop.
+      stop_of_divides tab_size (expand_column e) (expand_on_stop_divides tab_size e valid stop))
+    (λstop. expand_divides_on_stop tab_size e valid (stop_true tab_size (expand_column e) stop))
+
+theorem single_bridge
+      (tab_size : Nat) (e : ExpandState) (h : Nat) (valid : coherent tab_size e)
+    : Equal Bool (held_at tab_size (expand_column e) h) (held_single tab_size e h) =
+  cong
+    Bool
+    Bool
+    (on_stop tab_size (expand_column e))
+    (expand_on_stop e)
+    (bool_and (is_one h))
+    (sym
+      Bool
+      (expand_on_stop e)
+      (on_stop tab_size (expand_column e))
+      (stop_bridge tab_size e valid))
+
+theorem after_bridge
+      (tab_size : Nat) (e : ExpandState) (b : UInt8) (valid : coherent tab_size e)
+    : Equal Bool
+        (on_stop tab_size (column_after tab_size e b))
+        (expand_on_stop (next_expand (expand_byte False tab_size e b))) =
+  sym
+    Bool
+    (expand_on_stop (next_expand (expand_byte False tab_size e b)))
+    (on_stop tab_size (column_after tab_size e b))
+    (stop_bridge
+      tab_size
+      (next_expand (expand_byte False tab_size e b))
+      (expand_preserves_coherence False tab_size e b valid))
+
+theorem coh_move
+      (tab_size : Nat) (e : ExpandState) (c : Nat) (l : Bool)
+    : coherent tab_size e
+      → Equal Nat (expand_column e) c
+      → coherent tab_size (MkExpandState c (state_cache e) l) =
+  match e {
+    MkExpandState c0 t0 l0 ↦
+      λvalid. λcol. J (λx _. coherent tab_size (MkExpandState x t0 l)) valid col
+  }
+
+theorem run_column
+      (f : Classifiers) (tab_size : Nat) (k : Nat)
+    : (e : ExpandState)
+      → Equal Nat
+        (expand_column (next_expand (expand_step False tab_size e (held_spaces k))))
+        (add (expand_column e) k) =
+  match k {
+    Zero ↦ λe. Refl;
+    Suc k2 ↦
+      λe.
+        match e {
+          MkExpandState c t l ↦
+            let
+              first = expand_byte False tab_size (MkExpandState c t l) expand_sp;
+              after = next_expand first
+            in
+              trans
+                Nat
+                (expand_column (next_expand (expand_from tab_size (held_spaces k2) first)))
+                (expand_column
+                  (next_expand (expand_step False tab_size after (held_spaces k2))))
+                (add c (Suc k2))
+                (cong
+                  ExpandState
+                  Nat
+                  (next_expand (expand_from tab_size (held_spaces k2) first))
+                  (next_expand (expand_step False tab_size after (held_spaces k2)))
+                  expand_column
+                  (expand_from_next tab_size (held_spaces k2) first))
+                (trans
+                  Nat
+                  (expand_column
+                    (next_expand (expand_step False tab_size after (held_spaces k2))))
+                  (add (expand_column after) k2)
+                  (add c (Suc k2))
+                  (run_column f tab_size k2 after)
+                  (trans
+                    Nat
+                    (add (expand_column after) k2)
+                    (add (Suc c) k2)
+                    (add c (Suc k2))
+                    (cong
+                      Nat
+                      Nat
+                      (expand_column after)
+                      (Suc c)
+                      (λx. add x k2)
+                      (other_fields
+                        tab_size
+                        c
+                        t
+                        l
+                        expand_sp
+                        (sp_not_newline_of f)
+                        (sp_not_backspace_of f)
+                        (sp_not_tab_of f)).2.1)
+                    ((proof suc_l for add) c k2)))
+        }
+  }
+
+theorem rep_coherent
+      (f : Classifiers) (tab_size : Nat) (c : Nat) (l : Bool)
+    : coherent tab_size (rep tab_size c l) =
+  coh_move
+    tab_size
+    (next_expand (expand_step False tab_size expand_start (held_spaces c)))
+    c
+    l
+    (steps_coherent tab_size (held_spaces c) expand_start (expand_start_coherent tab_size))
+    (trans
+      Nat
+      (expand_column (next_expand (expand_step False tab_size expand_start (held_spaces c))))
+      (add Zero c)
+      c
+      (run_column f tab_size c expand_start)
+      ((proof zero_l for add) c))
 ```
 
 ### Steps and columns
@@ -994,9 +1455,9 @@ theorem byte_column
         p
         (input_sp b)
         (is_tab b)
-        (bool_or all (leading e))
-        (held_single tab_size (column e) h)
-        (on_stop tab_size (column_after tab_size e b))
+        (bool_or all (expand_leading e))
+        (held_single tab_size e h)
+        (expand_on_stop (next_expand (expand_byte False tab_size e b)))
   }
 
 theorem glue_column
@@ -1339,8 +1800,9 @@ theorem ustep_from_parts
 
 These proofs compute the rules from input classifications alone. `sp_fact`
 transports a fact about `expand_sp` to an input byte that tests equal to it.
-`first_space_preserves` shows that an SP input advances the column by one and
-keeps the leading flag, given that SP is not HT and is blank.
+`first_space_preserves` shows that an SP input keeps the leading flag, given
+the classifier facts about SP that L1 also takes. It supplies the `kept`
+premise of `unexpand_single_blank`.
 
 ```ken
 theorem not_and_true (x : Bool) : IsTrue (bool_not x) → IsTrue (bool_not (bool_and x True)) =
@@ -1368,36 +1830,34 @@ theorem sp_fact
 
 theorem first_space_preserves
       (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
+      (e : ExpandState)
       (b : UInt8)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
-      (other : IsTrue
-        (bool_not (bool_and (is_tab b) True))
-        → Equal
-        ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) b)
-        (MkExpandStep
-          (Cons UInt8 b (Nil UInt8))
-          (MkExpandState (Suc c) (bool_and l (is_blank b)))))
+      (sp_not_newline : IsTrue (bool_not (is_newline expand_sp)))
+      (sp_not_backspace : IsTrue (bool_not (is_backspace expand_sp)))
       (sp_not_tab : IsTrue (bool_not (is_tab expand_sp)))
       (sp_blank : IsTrue (is_blank expand_sp))
-    : Equal ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) l)) =
-  trans
-    ExpandStep
-    (expand_byte False tab_size (MkExpandState c l) b)
-    (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) (bool_and l (is_blank b))))
-    (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) l))
-    (other (not_and_true (is_tab b) (sp_fact (λx. bool_not (is_tab x)) b sp_input sp_not_tab)))
-    (cong
-      Bool
-      ExpandStep
-      (bool_and l (is_blank b))
-      l
-      (λv. MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) v))
-      (and_true_right l (is_blank b) (sp_fact is_blank b sp_input sp_blank)))
+    : Equal Bool
+        (expand_leading (next_expand (expand_byte False tab_size e b)))
+        (expand_leading e) =
+  match e {
+    MkExpandState c t l ↦
+      trans
+        Bool
+        (expand_leading (next_expand (expand_byte False tab_size (MkExpandState c t l) b)))
+        (bool_and l (is_blank b))
+        l
+        (other_fields
+          tab_size
+          c
+          t
+          l
+          b
+          (sp_fact (λx.bool_not (is_newline x)) b sp_input sp_not_newline)
+          (sp_fact (λx.bool_not (is_backspace x)) b sp_input sp_not_backspace)
+          (sp_fact (λx.bool_not (is_tab x)) b sp_input sp_not_tab)).2.2
+        (and_true_right l (is_blank b) (sp_fact is_blank b sp_input sp_blank))
+  }
 
 theorem two_byte_emissions
       (all : Bool) (tab_size : Nat) (s : UnexpandState) (x : UInt8) (y : UInt8)
@@ -1563,30 +2023,23 @@ fn after_held
 theorem l5_first
       (all : Bool)
       (tab_size : Nat)
-      (c : Nat)
-      (l : Bool)
+      (e : ExpandState)
       (b : UInt8)
       (following : UInt8)
-      (c_prime : Nat)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
-      (eligible : IsTrue (bool_or all l))
-      (advanced : Equal Nat (column_after tab_size (MkExpandState c l) b) c_prime)
-      (stop : IsTrue (on_stop tab_size c_prime))
+      (eligible : IsTrue (bool_or all (expand_leading e)))
+      (stop : IsTrue (expand_on_stop (next_expand (expand_byte False tab_size e b))))
     : Equal
         (List UInt8)
-        (l5_emissions all tab_size c l b following)
-        (after_held
-          all
-          tab_size
-          following
-          (next_expand (expand_byte False tab_size (MkExpandState c l) b))) =
+        (l5_emissions all tab_size e b following)
+        (after_held all tab_size following (next_expand (expand_byte False tab_size e b))) =
   let
-    start = MkUnexpandState (MkExpandState c l) Zero False;
-    next = next_expand (expand_byte False tab_size (MkExpandState c l) b)
+    start = MkUnexpandState e Zero False;
+    next = next_expand (expand_byte False tab_size e b)
   in
     trans
       (List UInt8)
-      (l5_emissions all tab_size c l b following)
+      (l5_emissions all tab_size e b following)
       (after_first all tab_size following (unexpand_byte all tab_size start b))
       (after_held all tab_size following next)
       (two_byte_emissions all tab_size start b following)
@@ -1601,14 +2054,11 @@ theorem l5_first
           next
           (input_sp b)
           (is_tab b)
-          (bool_or all l)
-          (on_stop tab_size (column_after tab_size (MkExpandState c l) b))
+          (bool_or all (expand_leading e))
+          (expand_on_stop next)
           sp_input
           eligible
-          (J
-            (λx _. IsTrue (on_stop tab_size x))
-            stop
-            (sym Nat (column_after tab_size (MkExpandState c l) b) c_prime advanced))))
+          stop))
 
 theorem rule_converts
       (b : UInt8)
@@ -1720,7 +2170,7 @@ theorem rule_copies
 
 ### The round-trip invariant
 
-`canonical ca la h p` is a state whose held SPs started at the anchor column
+`canonical tab_size ca la h p` is a state whose held SPs started at the anchor column
 `ca` with leading flag `la`. `held_fits` says such a run is reachable: it
 follows a blank, conversion is eligible there, and the run stops short of the
 next stop. `round_ok` is what one byte preserves. Expanding its emissions and
@@ -1739,11 +2189,11 @@ fn held_fits (tab_size : Nat) (all : Bool) (ca : Nat) (la : Bool) (h : Nat) (p :
 fn run_fits (tab_size : Nat) (ca : Nat) (k : Nat) : Bool =
   match k {
     Zero ↦ True;
-    Suc j ↦ lt_nat (Suc (Suc j)) (stop_distance (effective_spacing tab_size) ca)
+    Suc j ↦ lt_nat (Suc (Suc j)) (stop_distance (expand_width tab_size) ca)
   }
 
-fn canonical (ca : Nat) (la : Bool) (h : Nat) (p : Bool) : UnexpandState =
-  MkUnexpandState (MkExpandState (add ca h) la) h p
+fn canonical (tab_size : Nat) (ca : Nat) (la : Bool) (h : Nat) (p : Bool) : UnexpandState =
+  MkUnexpandState (rep tab_size (add ca h) la) h p
 
 fn state_held (s : UnexpandState) : Nat =
   match s {
@@ -1756,7 +2206,7 @@ fn state_prev (s : UnexpandState) : Bool =
   }
 
 fn anchor_after (tab_size : Nat) (ca : Nat) (la : Bool) (step : UnexpandStep) : ExpandState =
-  next_expand (expand_step False tab_size (MkExpandState ca la) (unexpand_emissions step))
+  next_expand (expand_step False tab_size (rep tab_size ca la) (unexpand_emissions step))
 
 fn round_ok
       (all : Bool)
@@ -1772,8 +2222,8 @@ fn round_ok
       (held_fits
         tab_size
         all
-        (column (anchor_after tab_size ca la step))
-        (leading (anchor_after tab_size ca la step))
+        (expand_column (anchor_after tab_size ca la step))
+        (expand_leading (anchor_after tab_size ca la step))
         (state_held (unexpand_state step))
         (state_prev (unexpand_state step))))
     (Equal
@@ -1781,7 +2231,7 @@ fn round_ok
       (expand_step
         False
         tab_size
-        (MkExpandState ca la)
+        (rep tab_size ca la)
         (list_append
           UInt8
           (unexpand_emissions step)
@@ -1789,7 +2239,7 @@ fn round_ok
       (expand_step
         False
         tab_size
-        (MkExpandState ca la)
+        (rep tab_size ca la)
         (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))))
 
 theorem true_not_false (x : Bool) (yes : IsTrue x) (no : Equal Bool x False) : Bottom =
@@ -1812,12 +2262,12 @@ theorem space_is_sp
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 pre (Cons UInt8 expand_sp (Nil UInt8))))
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 pre (Cons UInt8 b (Nil UInt8)))) =
   cong
     UInt8
@@ -1828,7 +2278,7 @@ theorem space_is_sp
       expand_step
         False
         tab_size
-        (MkExpandState ca la)
+        (rep tab_size ca la)
         (list_append UInt8 pre (Cons UInt8 x (Nil UInt8))))
     (sym UInt8 b expand_sp (uint8_deceq_sound b expand_sp sp_input))
 
@@ -1840,31 +2290,31 @@ theorem spaces_then_sp
       (b : UInt8)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
     : Equal ExpandStep
-        (expand_step False tab_size (MkExpandState ca la) (held_spaces (Suc h)))
+        (expand_step False tab_size (rep tab_size ca la) (held_spaces (Suc h)))
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))) =
   trans
     ExpandStep
-    (expand_step False tab_size (MkExpandState ca la) (held_spaces (Suc h)))
+    (expand_step False tab_size (rep tab_size ca la) (held_spaces (Suc h)))
     (expand_step
       False
       tab_size
-      (MkExpandState ca la)
+      (rep tab_size ca la)
       (list_append UInt8 (held_spaces h) (held_spaces (Suc Zero))))
     (expand_step
       False
       tab_size
-      (MkExpandState ca la)
+      (rep tab_size ca la)
       (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8))))
     (cong
       (List UInt8)
       ExpandStep
       (held_spaces (Suc h))
       (list_append UInt8 (held_spaces h) (held_spaces (Suc Zero)))
-      (λx. expand_step False tab_size (MkExpandState ca la) x)
+      (λx. expand_step False tab_size (rep tab_size ca la) x)
       (sym
         (List UInt8)
         (list_append UInt8 (held_spaces h) (held_spaces (Suc Zero)))
@@ -1883,7 +2333,7 @@ theorem other_round
     : round_ok all tab_size ca la h b
         (MkUnexpandStep
           (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))
-          (MkUnexpandState next Zero False)) =
+          (MkUnexpandState next Zero (is_newline b))) =
   (Proved,
     cong
       (List UInt8)
@@ -1893,7 +2343,7 @@ theorem other_round
         (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))
         (Nil UInt8))
       (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))
-      (λx.expand_step False tab_size (MkExpandState ca la) x)
+      (λx.expand_step False tab_size (rep tab_size ca la) x)
       ((proof right_unit for list_append)
         UInt8
         (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))))
@@ -1936,21 +2386,21 @@ theorem absorb_round
       (b : UInt8)
       (next : ExpandState)
       (tab : IsTrue (is_tab b))
-      (run : IsTrue (lt_nat h (stop_distance (effective_spacing tab_size) ca)))
+      (run : IsTrue (lt_nat h (stop_distance (expand_width tab_size) ca)))
     : round_ok all tab_size ca la h b (absorb b next) =
   (Proved,
     trans
       ExpandStep
-      (expand_step False tab_size (MkExpandState ca la) (Cons UInt8 b (Nil UInt8)))
+      (expand_step False tab_size (rep tab_size ca la) (Cons UInt8 b (Nil UInt8)))
       (expand_step
         False
         tab_size
-        (MkExpandState ca la)
-        (held_spaces (stop_distance (effective_spacing tab_size) ca)))
+        (rep tab_size ca la)
+        (held_spaces (stop_distance (expand_width tab_size) ca)))
       (expand_step
         False
         tab_size
-        (MkExpandState ca la)
+        (rep tab_size ca la)
         (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8))))
       (input_tab_as_spaces
         f
@@ -1958,7 +2408,7 @@ theorem absorb_round
         ca
         la
         b
-        (stop_distance (effective_spacing tab_size) ca)
+        (stop_distance (expand_width tab_size) ca)
         tab
         Refl)
       (trans
@@ -1966,84 +2416,80 @@ theorem absorb_round
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
-          (held_spaces (stop_distance (effective_spacing tab_size) ca)))
+          (rep tab_size ca la)
+          (held_spaces (stop_distance (expand_width tab_size) ca)))
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append
             UInt8
             (held_spaces h)
-            (held_spaces (stop_distance (effective_spacing tab_size) (add ca h)))))
+            (held_spaces (stop_distance (expand_width tab_size) (add ca h)))))
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8))))
         (cong
           (List UInt8)
           ExpandStep
-          (held_spaces (stop_distance (effective_spacing tab_size) ca))
+          (held_spaces (stop_distance (expand_width tab_size) ca))
           (list_append
             UInt8
             (held_spaces h)
-            (held_spaces (stop_distance (effective_spacing tab_size) (add ca h))))
-          (λx.expand_step False tab_size (MkExpandState ca la) x)
+            (held_spaces (stop_distance (expand_width tab_size) (add ca h))))
+          (λx.expand_step False tab_size (rep tab_size ca la) x)
           (trans
             (List UInt8)
-            (held_spaces (stop_distance (effective_spacing tab_size) ca))
-            (held_spaces (add h (stop_distance (effective_spacing tab_size) (add ca h))))
+            (held_spaces (stop_distance (expand_width tab_size) ca))
+            (held_spaces (add h (stop_distance (expand_width tab_size) (add ca h))))
             (list_append
               UInt8
               (held_spaces h)
-              (held_spaces (stop_distance (effective_spacing tab_size) (add ca h))))
+              (held_spaces (stop_distance (expand_width tab_size) (add ca h))))
             (cong
               Nat
               (List UInt8)
-              (stop_distance (effective_spacing tab_size) ca)
-              (add h (stop_distance (effective_spacing tab_size) (add ca h)))
+              (stop_distance (expand_width tab_size) ca)
+              (add h (stop_distance (expand_width tab_size) (add ca h)))
               held_spaces
               (sym
                 Nat
-                (add h (stop_distance (effective_spacing tab_size) (add ca h)))
-                (stop_distance (effective_spacing tab_size) ca)
-                (distance_run (effective_spacing tab_size) ca h run)))
+                (add h (stop_distance (expand_width tab_size) (add ca h)))
+                (stop_distance (expand_width tab_size) ca)
+                (distance_run (expand_width tab_size) ca h run)))
             (sym
               (List UInt8)
               (list_append
                 UInt8
                 (held_spaces h)
-                (held_spaces (stop_distance (effective_spacing tab_size) (add ca h))))
-              (held_spaces (add h (stop_distance (effective_spacing tab_size) (add ca h))))
-              (spaces_add h (stop_distance (effective_spacing tab_size) (add ca h))))))
+                (held_spaces (stop_distance (expand_width tab_size) (add ca h))))
+              (held_spaces (add h (stop_distance (expand_width tab_size) (add ca h))))
+              (spaces_add h (stop_distance (expand_width tab_size) (add ca h))))))
         (ext_prefix
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (held_spaces h)
-          (held_spaces (stop_distance (effective_spacing tab_size) (add ca h)))
+          (held_spaces (stop_distance (expand_width tab_size) (add ca h)))
           (Cons UInt8 b (Nil UInt8))
-          (MkExpandState (add ca h) la)
+          (rep tab_size (add ca h) la)
           (spaces_next f tab_size ca la h)
           (sym
             ExpandStep
+            (expand_step False tab_size (rep tab_size (add ca h) la) (Cons UInt8 b (Nil UInt8)))
             (expand_step
               False
               tab_size
-              (MkExpandState (add ca h) la)
-              (Cons UInt8 b (Nil UInt8)))
-            (expand_step
-              False
-              tab_size
-              (MkExpandState (add ca h) la)
-              (held_spaces (stop_distance (effective_spacing tab_size) (add ca h))))
+              (rep tab_size (add ca h) la)
+              (held_spaces (stop_distance (expand_width tab_size) (add ca h))))
             (input_tab_as_spaces
               f
               tab_size
               (add ca h)
               la
               b
-              (stop_distance (effective_spacing tab_size) (add ca h))
+              (stop_distance (expand_width tab_size) (add ca h))
               tab
               Refl)))))
 
@@ -2055,12 +2501,12 @@ theorem single_tab_round
       (la : Bool)
       (b : UInt8)
       (next : ExpandState)
-      (one : Equal Nat (stop_distance (effective_spacing tab_size) ca) (Suc Zero))
+      (one : Equal Nat (stop_distance (expand_width tab_size) ca) (Suc Zero))
     : round_ok all tab_size ca la (Suc Zero) b (with_ht (absorb b next)) =
   (Proved,
     ext_append
       tab_size
-      (MkExpandState ca la)
+      (rep tab_size ca la)
       (Cons UInt8 unexpand_ht (Nil UInt8))
       (held_spaces (Suc Zero))
       (Cons UInt8 b (Nil UInt8))
@@ -2076,19 +2522,19 @@ theorem convert_round
       (b : UInt8)
       (next : ExpandState)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
-      (run : IsTrue (lt_nat h (stop_distance (effective_spacing tab_size) ca)))
-      (reaches : IsTrue (is_one (stop_distance (effective_spacing tab_size) (add ca h))))
+      (run : IsTrue (lt_nat h (stop_distance (expand_width tab_size) ca)))
+      (reaches : IsTrue (is_one (stop_distance (expand_width tab_size) (add ca h))))
     : round_ok all tab_size ca la h b
         (MkUnexpandStep (Cons UInt8 unexpand_ht (Nil UInt8)) (MkUnexpandState next Zero True)) =
   (Proved,
     trans
       ExpandStep
-      (expand_step False tab_size (MkExpandState ca la) (Cons UInt8 unexpand_ht (Nil UInt8)))
-      (expand_step False tab_size (MkExpandState ca la) (held_spaces (Suc h)))
+      (expand_step False tab_size (rep tab_size ca la) (Cons UInt8 unexpand_ht (Nil UInt8)))
+      (expand_step False tab_size (rep tab_size ca la) (held_spaces (Suc h)))
       (expand_step
         False
         tab_size
-        (MkExpandState ca la)
+        (rep tab_size ca la)
         (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8))))
       (ht_as_spaces
         f
@@ -2098,21 +2544,21 @@ theorem convert_round
         (Suc h)
         (trans
           Nat
-          (stop_distance (effective_spacing tab_size) ca)
-          (add h (stop_distance (effective_spacing tab_size) (add ca h)))
+          (stop_distance (expand_width tab_size) ca)
+          (add h (stop_distance (expand_width tab_size) (add ca h)))
           (Suc h)
           (sym
             Nat
-            (add h (stop_distance (effective_spacing tab_size) (add ca h)))
-            (stop_distance (effective_spacing tab_size) ca)
-            (distance_run (effective_spacing tab_size) ca h run))
+            (add h (stop_distance (expand_width tab_size) (add ca h)))
+            (stop_distance (expand_width tab_size) ca)
+            (distance_run (expand_width tab_size) ca h run))
           (cong
             Nat
             Nat
-            (stop_distance (effective_spacing tab_size) (add ca h))
+            (stop_distance (expand_width tab_size) (add ca h))
             (Suc Zero)
             (add h)
-            (one_of_is_one (stop_distance (effective_spacing tab_size) (add ca h)) reaches))))
+            (one_of_is_one (stop_distance (expand_width tab_size) (add ca h)) reaches))))
       (spaces_then_sp tab_size ca la h b sp_input))
 
 theorem hold_round
@@ -2139,7 +2585,7 @@ theorem hold_round
 theorem grow_fits
       (tab_size : Nat) (all : Bool) (ca : Nat) (la : Bool) (eligible : IsTrue (bool_or all la))
     : (h : Nat)
-      → IsTrue (lt_nat (Suc h) (stop_distance (effective_spacing tab_size) ca))
+      → IsTrue (lt_nat (Suc h) (stop_distance (expand_width tab_size) ca))
       → IsTrue (held_fits tab_size all ca la (Suc h) True) =
   λh.
     match h {
@@ -2148,7 +2594,7 @@ theorem grow_fits
         λbound.
           and_true
             (bool_or all la)
-            (lt_nat (Suc (Suc j)) (stop_distance (effective_spacing tab_size) ca))
+            (lt_nat (Suc (Suc j)) (stop_distance (expand_width tab_size) ca))
             eligible
             bound
     }
@@ -2163,8 +2609,8 @@ theorem grow_round
       (next : ExpandState)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
       (eligible : IsTrue (bool_or all la))
-      (run : IsTrue (lt_nat h (stop_distance (effective_spacing tab_size) ca)))
-      (open : Equal Bool (is_one (stop_distance (effective_spacing tab_size) (add ca h))) False)
+      (run : IsTrue (lt_nat h (stop_distance (expand_width tab_size) ca)))
+      (open : Equal Bool (is_one (stop_distance (expand_width tab_size) (add ca h))) False)
     : round_ok all tab_size ca la h b
         (MkUnexpandStep (Nil UInt8) (MkUnexpandState next (Suc h) True)) =
   (grow_fits
@@ -2174,7 +2620,7 @@ theorem grow_round
     la
     eligible
     h
-    (distance_grows (effective_spacing tab_size) ca h run open),
+    (distance_grows (expand_width tab_size) ca h run open),
     spaces_then_sp tab_size ca la h b sp_input)
 
 theorem single_convert_round
@@ -2186,8 +2632,8 @@ theorem single_convert_round
       (b : UInt8)
       (next : ExpandState)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
-      (one : Equal Nat (stop_distance (effective_spacing tab_size) ca) (Suc Zero))
-      (again : Equal Nat (stop_distance (effective_spacing tab_size) (Suc ca)) (Suc Zero))
+      (one : Equal Nat (stop_distance (expand_width tab_size) ca) (Suc Zero))
+      (again : Equal Nat (stop_distance (expand_width tab_size) (Suc ca)) (Suc Zero))
     : round_ok all tab_size ca la
         (Suc Zero)
         b
@@ -2195,7 +2641,7 @@ theorem single_convert_round
           (Cons UInt8 unexpand_ht (Cons UInt8 unexpand_ht (Nil UInt8)))
           (MkUnexpandState next Zero True)) =
   let
-    a = MkExpandState ca la;
+    a = rep tab_size ca la;
     ht = Cons UInt8 unexpand_ht (Nil UInt8);
     sp = held_spaces (Suc Zero)
   in
@@ -2217,7 +2663,7 @@ theorem single_convert_round
             sp
             ht
             sp
-            (MkExpandState (Suc ca) la)
+            (rep tab_size (Suc ca) la)
             (spaces_next f tab_size ca la (Suc Zero))
             (ht_as_spaces f tab_size (Suc ca) la (Suc Zero) again))
           (space_is_sp tab_size ca la sp b sp_input)))
@@ -2232,7 +2678,7 @@ theorem single_hold_round
       (next : ExpandState)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
       (eligible : IsTrue (bool_or all la))
-      (one : Equal Nat (stop_distance (effective_spacing tab_size) ca) (Suc Zero))
+      (one : Equal Nat (stop_distance (expand_width tab_size) ca) (Suc Zero))
     : round_ok all tab_size ca la
         (Suc Zero)
         b
@@ -2240,7 +2686,7 @@ theorem single_hold_round
           (Cons UInt8 unexpand_ht (Nil UInt8))
           (MkUnexpandState next (Suc Zero) True)) =
   let
-    a = MkExpandState ca la;
+    a = rep tab_size ca la;
     ht = Cons UInt8 unexpand_ht (Nil UInt8);
     sp = held_spaces (Suc Zero);
     as_spaces = ht_as_spaces f tab_size ca la (Suc Zero) one
@@ -2250,19 +2696,19 @@ theorem single_hold_round
       (and_true_r (bool_or all la) eligible)
       (sym
         Bool
-        (leading (next_expand (expand_step False tab_size a ht)))
+        (expand_leading (next_expand (expand_step False tab_size a ht)))
         la
         (cong
           ExpandState
           Bool
           (next_expand (expand_step False tab_size a ht))
-          (MkExpandState (add ca (Suc Zero)) la)
-          leading
+          (rep tab_size (add ca (Suc Zero)) la)
+          expand_leading
           (trans
             ExpandState
             (next_expand (expand_step False tab_size a ht))
             (next_expand (expand_step False tab_size a sp))
-            (MkExpandState (add ca (Suc Zero)) la)
+            (rep tab_size (add ca (Suc Zero)) la)
             (cong
               ExpandStep
               ExpandState
@@ -2289,24 +2735,24 @@ theorem stop_after_space
       (stop : Bool)
       (at_stop : Equal
         Bool
-        (on_stop tab_size (column_after tab_size (MkExpandState c la) b))
+        (on_stop tab_size (column_after tab_size (rep tab_size c la) b))
         stop)
-    : Equal Bool (is_one (stop_distance (effective_spacing tab_size) c)) stop =
+    : Equal Bool (is_one (stop_distance (expand_width tab_size) c)) stop =
   trans
     Bool
-    (is_one (stop_distance (effective_spacing tab_size) c))
-    (on_stop tab_size (column_after tab_size (MkExpandState c la) b))
+    (is_one (stop_distance (expand_width tab_size) c))
+    (on_stop tab_size (column_after tab_size (rep tab_size c la) b))
     stop
     (cong
       ExpandStep
       Bool
-      (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) la))
-      (expand_byte False tab_size (MkExpandState c la) b)
-      (λst. on_stop tab_size (column (next_expand st)))
+      (MkExpandStep (Cons UInt8 b (Nil UInt8)) (rep tab_size (Suc c) la))
+      (expand_byte False tab_size (rep tab_size c la) b)
+      (λst. on_stop tab_size (expand_column (next_expand st)))
       (sym
         ExpandStep
-        (expand_byte False tab_size (MkExpandState c la) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) la))
+        (expand_byte False tab_size (rep tab_size c la) b)
+        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (rep tab_size (Suc c) la))
         (sp_input_step f tab_size c la b sp_input)))
     at_stop
 
@@ -2321,8 +2767,8 @@ theorem stop_round
       (next : ExpandState)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
       (eligible : IsTrue (bool_or all la))
-      (run : IsTrue (lt_nat h (stop_distance (effective_spacing tab_size) ca)))
-      (reaches : IsTrue (is_one (stop_distance (effective_spacing tab_size) (add ca h))))
+      (run : IsTrue (lt_nat h (stop_distance (expand_width tab_size) ca)))
+      (reaches : IsTrue (is_one (stop_distance (expand_width tab_size) (add ca h))))
     : (p : Bool)
       → IsTrue (held_fits tab_size all ca la h p)
       → round_ok all tab_size ca la h b (space_rule next h p True) =
@@ -2341,7 +2787,7 @@ theorem round_open
       (b : UInt8)
       (h : Nat)
       (p : Bool)
-      (run : IsTrue (lt_nat h (stop_distance (effective_spacing tab_size) ca)))
+      (run : IsTrue (lt_nat h (stop_distance (expand_width tab_size) ca)))
       (fits : IsTrue (held_fits tab_size all ca la h p))
     : (sp : Bool)
       → Equal Bool (input_sp b) sp
@@ -2351,12 +2797,12 @@ theorem round_open
       → Equal Bool (bool_or all la) eligible
       → (stop : Bool)
       → Equal Bool
-        (on_stop tab_size (column_after tab_size (MkExpandState (add ca h) la) b))
+        (on_stop tab_size (column_after tab_size (rep tab_size (add ca h) la) b))
         stop
       → round_ok all tab_size ca la h b
         (unexpand_rule
           b
-          (next_expand (expand_byte False tab_size (MkExpandState (add ca h) la) b))
+          (next_expand (expand_byte False tab_size (rep tab_size (add ca h) la) b))
           h
           p
           sp
@@ -2387,7 +2833,7 @@ theorem round_open
                                 h
                                 b
                                 (next_expand
-                                  (expand_byte False tab_size (MkExpandState (add ca h) la) b))
+                                  (expand_byte False tab_size (rep tab_size (add ca h) la) b))
                                 es
                                 ee
                                 run
@@ -2404,7 +2850,7 @@ theorem round_open
                                 h
                                 b
                                 (next_expand
-                                  (expand_byte False tab_size (MkExpandState (add ca h) la) b))
+                                  (expand_byte False tab_size (rep tab_size (add ca h) la) b))
                                 es
                                 ee
                                 run
@@ -2422,7 +2868,7 @@ theorem round_open
                             p
                             b
                             (next_expand
-                              (expand_byte False tab_size (MkExpandState (add ca h) la) b))
+                              (expand_byte False tab_size (rep tab_size (add ca h) la) b))
                             h
                             fits
                             ee
@@ -2448,7 +2894,7 @@ theorem round_open
                                 h
                                 b
                                 (next_expand
-                                  (expand_byte False tab_size (MkExpandState (add ca h) la) b))
+                                  (expand_byte False tab_size (rep tab_size (add ca h) la) b))
                                 et
                                 run;
                       False ↦
@@ -2463,7 +2909,7 @@ theorem round_open
                                 p
                                 b
                                 (next_expand
-                                  (expand_byte False tab_size (MkExpandState (add ca h) la) b))
+                                  (expand_byte False tab_size (rep tab_size (add ca h) la) b))
                                 h
                                 fits
                                 ee
@@ -2482,7 +2928,7 @@ theorem round_open
                             h
                             b
                             (next_expand
-                              (expand_byte False tab_size (MkExpandState (add ca h) la) b))
+                              (expand_byte False tab_size (rep tab_size (add ca h) la) b))
             }
     }
 
@@ -2493,7 +2939,7 @@ theorem round_single
       (ca : Nat)
       (la : Bool)
       (b : UInt8)
-      (one : Equal Nat (stop_distance (effective_spacing tab_size) ca) (Suc Zero))
+      (one : Equal Nat (stop_distance (expand_width tab_size) ca) (Suc Zero))
       (eligible_now : IsTrue (bool_or all la))
     : (sp : Bool)
       → Equal Bool (input_sp b) sp
@@ -2503,14 +2949,14 @@ theorem round_single
       → Equal Bool (bool_or all la) eligible
       → (stop : Bool)
       → Equal Bool
-        (on_stop tab_size (column_after tab_size (MkExpandState (add ca (Suc Zero)) la) b))
+        (on_stop tab_size (column_after tab_size (rep tab_size (add ca (Suc Zero)) la) b))
         stop
       → round_ok all tab_size ca la
         (Suc Zero)
         b
         (unexpand_rule
           b
-          (next_expand (expand_byte False tab_size (MkExpandState (add ca (Suc Zero)) la) b))
+          (next_expand (expand_byte False tab_size (rep tab_size (add ca (Suc Zero)) la) b))
           (Suc Zero)
           True
           sp
@@ -2543,12 +2989,12 @@ theorem round_single
                                   (expand_byte
                                     False
                                     tab_size
-                                    (MkExpandState (add ca (Suc Zero)) la)
+                                    (rep tab_size (add ca (Suc Zero)) la)
                                     b))
                                 es
                                 one
                                 (one_of_is_one
-                                  (stop_distance (effective_spacing tab_size) (Suc ca))
+                                  (stop_distance (expand_width tab_size) (Suc ca))
                                   (stop_after_space
                                     f
                                     tab_size
@@ -2571,7 +3017,7 @@ theorem round_single
                                   (expand_byte
                                     False
                                     tab_size
-                                    (MkExpandState (add ca (Suc Zero)) la)
+                                    (rep tab_size (add ca (Suc Zero)) la)
                                     b))
                                 es
                                 eligible_now
@@ -2603,7 +3049,7 @@ theorem round_single
                                   (expand_byte
                                     False
                                     tab_size
-                                    (MkExpandState (add ca (Suc Zero)) la)
+                                    (rep tab_size (add ca (Suc Zero)) la)
                                     b))
                                 one;
                       False ↦
@@ -2627,7 +3073,7 @@ theorem round_single
                               (expand_byte
                                 False
                                 tab_size
-                                (MkExpandState (add ca (Suc Zero)) la)
+                                (rep tab_size (add ca (Suc Zero)) la)
                                 b))
             }
     }
@@ -2641,20 +3087,22 @@ theorem one_case
       (b : UInt8)
       (eligible_now : IsTrue (bool_or all la))
     : (single : Bool)
-      → Equal Bool (is_one (stop_distance (effective_spacing tab_size) ca)) single
+      → Equal Bool (is_one (stop_distance (expand_width tab_size) ca)) single
       → round_ok all tab_size ca la
         (Suc Zero)
         b
         (unexpand_rule
           b
-          (next_expand (expand_byte False tab_size (MkExpandState (add ca (Suc Zero)) la) b))
+          (next_expand (expand_byte False tab_size (rep tab_size (add ca (Suc Zero)) la) b))
           (Suc Zero)
           True
           (input_sp b)
           (is_tab b)
           (bool_or all la)
           single
-          (on_stop tab_size (column_after tab_size (MkExpandState (add ca (Suc Zero)) la) b))) =
+          (expand_on_stop
+            (next_expand
+              (expand_byte False tab_size (rep tab_size (add ca (Suc Zero)) la) b)))) =
   λsingle.
     match single {
       True ↦
@@ -2666,7 +3114,7 @@ theorem one_case
             ca
             la
             b
-            (one_of_is_one (stop_distance (effective_spacing tab_size) ca) is_single)
+            (one_of_is_one (stop_distance (expand_width tab_size) ca) is_single)
             eligible_now
             (input_sp b)
             Refl
@@ -2674,8 +3122,14 @@ theorem one_case
             Refl
             (bool_or all la)
             Refl
-            (on_stop tab_size (column_after tab_size (MkExpandState (add ca (Suc Zero)) la) b))
-            Refl;
+            (expand_on_stop
+              (next_expand
+                (expand_byte False tab_size (rep tab_size (add ca (Suc Zero)) la) b)))
+            (after_bridge
+              tab_size
+              (rep tab_size (add ca (Suc Zero)) la)
+              b
+              (rep_coherent f tab_size (add ca (Suc Zero)) la));
       False ↦
         λnot_single.
           round_open
@@ -2688,7 +3142,7 @@ theorem one_case
             (Suc Zero)
             True
             (one_lt
-              (stop_distance (effective_spacing tab_size) ca)
+              (stop_distance (expand_width tab_size) ca)
               (spacing_distance_positive tab_size ca)
               not_single)
             (and_true_r (bool_or all la) eligible_now)
@@ -2698,8 +3152,14 @@ theorem one_case
             Refl
             (bool_or all la)
             Refl
-            (on_stop tab_size (column_after tab_size (MkExpandState (add ca (Suc Zero)) la) b))
-            Refl
+            (expand_on_stop
+              (next_expand
+                (expand_byte False tab_size (rep tab_size (add ca (Suc Zero)) la) b)))
+            (after_bridge
+              tab_size
+              (rep tab_size (add ca (Suc Zero)) la)
+              b
+              (rep_coherent f tab_size (add ca (Suc Zero)) la))
     }
 
 theorem more_case
@@ -2709,7 +3169,7 @@ theorem more_case
       → round_ok all tab_size ca la
         (Suc k)
         b
-        (unexpand_byte all tab_size (canonical ca la (Suc k) True) b) =
+        (unexpand_byte all tab_size (canonical tab_size ca la (Suc k) True) b) =
   λk.
     match k {
       Zero ↦
@@ -2722,8 +3182,15 @@ theorem more_case
             la
             b
             (and_left (bool_or all la) True fits)
-            (is_one (stop_distance (effective_spacing tab_size) ca))
-            Refl;
+            (expand_on_stop (rep tab_size (add ca (Suc Zero)) la))
+            (sym
+              Bool
+              (expand_on_stop (rep tab_size (add ca (Suc Zero)) la))
+              (is_one (stop_distance (expand_width tab_size) ca))
+              (stop_bridge
+                tab_size
+                (rep tab_size (add ca (Suc Zero)) la)
+                (rep_coherent f tab_size (add ca (Suc Zero)) la)));
       Suc j ↦
         λfits.
           round_open
@@ -2737,7 +3204,7 @@ theorem more_case
             True
             (and_right
               (bool_or all la)
-              (lt_nat (Suc (Suc j)) (stop_distance (effective_spacing tab_size) ca))
+              (lt_nat (Suc (Suc j)) (stop_distance (expand_width tab_size) ca))
               fits)
             fits
             (input_sp b)
@@ -2746,10 +3213,14 @@ theorem more_case
             Refl
             (bool_or all la)
             Refl
-            (on_stop
+            (expand_on_stop
+              (next_expand
+                (expand_byte False tab_size (rep tab_size (add ca (Suc (Suc j))) la) b)))
+            (after_bridge
               tab_size
-              (column_after tab_size (MkExpandState (add ca (Suc (Suc j))) la) b))
-            Refl
+              (rep tab_size (add ca (Suc (Suc j))) la)
+              b
+              (rep_coherent f tab_size (add ca (Suc (Suc j))) la))
     }
 
 theorem byte_round
@@ -2762,7 +3233,8 @@ theorem byte_round
       (p : Bool)
     : (h : Nat)
       → IsTrue (held_fits tab_size all ca la h p)
-      → round_ok all tab_size ca la h b (unexpand_byte all tab_size (canonical ca la h p) b) =
+      → round_ok all tab_size ca la h b
+        (unexpand_byte all tab_size (canonical tab_size ca la h p) b) =
   λh.
     match h {
       Zero ↦
@@ -2784,8 +3256,13 @@ theorem byte_round
             Refl
             (bool_or all la)
             Refl
-            (on_stop tab_size (column_after tab_size (MkExpandState (add ca Zero) la) b))
-            Refl;
+            (expand_on_stop
+              (next_expand (expand_byte False tab_size (rep tab_size (add ca Zero) la) b)))
+            (after_bridge
+              tab_size
+              (rep tab_size (add ca Zero) la)
+              b
+              (rep_coherent f tab_size (add ca Zero) la));
       Suc k ↦
         match p {
           False ↦ λfits. absurd fits;
@@ -2829,11 +3306,16 @@ theorem ustate_eta
   }
 
 theorem estate_eta
-      (e : ExpandState)
-    : Equal ExpandState e (MkExpandState (column e) (leading e)) =
-  match e {
-    MkExpandState c l ↦ Refl
-  }
+      (f : Classifiers) (tab_size : Nat) (e : ExpandState) (valid : coherent tab_size e)
+    : Equal ExpandState e (rep tab_size (expand_column e) (expand_leading e)) =
+  state_ext
+    tab_size
+    e
+    (rep tab_size (expand_column e) (expand_leading e))
+    valid
+    (rep_coherent f tab_size (expand_column e) (expand_leading e))
+    Refl
+    Refl
 
 theorem joined_next
       (tab_size : Nat) (a : ExpandState) (u : List UInt8) (v : List UInt8)
@@ -2869,74 +3351,120 @@ theorem reached_state
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append
             UInt8
-            (unexpand_emissions (unexpand_byte all tab_size (canonical ca la h p) b))
+            (unexpand_emissions (unexpand_byte all tab_size (canonical tab_size ca la h p) b))
             (held_spaces
               (state_held
-                (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b))))))
+                (unexpand_state
+                  (unexpand_byte all tab_size (canonical tab_size ca la h p) b))))))
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))))
     : Equal UnexpandState
-        (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b))
+        (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b))
         (canonical
-          (column
-            (anchor_after tab_size ca la (unexpand_byte all tab_size (canonical ca la h p) b)))
-          (leading
-            (anchor_after tab_size ca la (unexpand_byte all tab_size (canonical ca la h p) b)))
-          (state_held (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b)))
-          (state_prev (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b)))) =
+          tab_size
+          (expand_column
+            (anchor_after
+              tab_size
+              ca
+              la
+              (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+          (expand_leading
+            (anchor_after
+              tab_size
+              ca
+              la
+              (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+          (state_held
+            (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+          (state_prev
+            (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))) =
   trans
     UnexpandState
-    (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b))
+    (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b))
     (MkUnexpandState
-      (state_column (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b)))
-      (state_held (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b)))
-      (state_prev (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b))))
+      (state_column
+        (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+      (state_held
+        (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+      (state_prev
+        (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b))))
     (canonical
-      (column
-        (anchor_after tab_size ca la (unexpand_byte all tab_size (canonical ca la h p) b)))
-      (leading
-        (anchor_after tab_size ca la (unexpand_byte all tab_size (canonical ca la h p) b)))
-      (state_held (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b)))
-      (state_prev (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b))))
-    (ustate_eta (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b)))
+      tab_size
+      (expand_column
+        (anchor_after
+          tab_size
+          ca
+          la
+          (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+      (expand_leading
+        (anchor_after
+          tab_size
+          ca
+          la
+          (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+      (state_held
+        (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+      (state_prev
+        (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b))))
+    (ustate_eta (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
     (cong
       ExpandState
       UnexpandState
-      (state_column (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b)))
-      (MkExpandState
+      (state_column
+        (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+      (rep
+        tab_size
         (add
-          (column
-            (anchor_after tab_size ca la (unexpand_byte all tab_size (canonical ca la h p) b)))
-          (state_held (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b))))
-        (leading
-          (anchor_after tab_size ca la (unexpand_byte all tab_size (canonical ca la h p) b))))
+          (expand_column
+            (anchor_after
+              tab_size
+              ca
+              la
+              (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+          (state_held
+            (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b))))
+        (expand_leading
+          (anchor_after
+            tab_size
+            ca
+            la
+            (unexpand_byte all tab_size (canonical tab_size ca la h p) b))))
       (λe.
         MkUnexpandState
           e
-          (state_held (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b)))
-          (state_prev (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b))))
+          (state_held
+            (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+          (state_prev
+            (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b))))
       (trans
         ExpandState
-        (state_column (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b)))
-        (next_expand (expand_byte False tab_size (MkExpandState (add ca h) la) b))
-        (MkExpandState
+        (state_column
+          (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+        (next_expand (expand_byte False tab_size (rep tab_size (add ca h) la) b))
+        (rep
+          tab_size
           (add
-            (column
+            (expand_column
               (anchor_after
                 tab_size
                 ca
                 la
-                (unexpand_byte all tab_size (canonical ca la h p) b)))
-            (state_held (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b))))
-          (leading
-            (anchor_after tab_size ca la (unexpand_byte all tab_size (canonical ca la h p) b))))
-        (byte_column all tab_size (canonical ca la h p) b)
+                (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
+            (state_held
+              (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b))))
+          (expand_leading
+            (anchor_after
+              tab_size
+              ca
+              la
+              (unexpand_byte all tab_size (canonical tab_size ca la h p) b))))
+        (byte_column all tab_size (canonical tab_size ca la h p) b)
         (reached_column
           f
           tab_size
@@ -2944,8 +3472,9 @@ theorem reached_state
           la
           h
           b
-          (unexpand_emissions (unexpand_byte all tab_size (canonical ca la h p) b))
-          (state_held (unexpand_state (unexpand_byte all tab_size (canonical ca la h p) b)))
+          (unexpand_emissions (unexpand_byte all tab_size (canonical tab_size ca la h p) b))
+          (state_held
+            (unexpand_state (unexpand_byte all tab_size (canonical tab_size ca la h p) b)))
           round)))
 
 theorem reached_column
@@ -2962,116 +3491,123 @@ theorem reached_column
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 emitted (held_spaces held)))
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))))
     : Equal ExpandState
-        (next_expand (expand_byte False tab_size (MkExpandState (add ca h) la) b))
-        (MkExpandState
+        (next_expand (expand_byte False tab_size (rep tab_size (add ca h) la) b))
+        (rep
+          tab_size
           (add
-            (column (next_expand (expand_step False tab_size (MkExpandState ca la) emitted)))
+            (expand_column
+              (next_expand (expand_step False tab_size (rep tab_size ca la) emitted)))
             held)
-          (leading (next_expand (expand_step False tab_size (MkExpandState ca la) emitted)))) =
+          (expand_leading
+            (next_expand (expand_step False tab_size (rep tab_size ca la) emitted)))) =
   trans
     ExpandState
-    (next_expand (expand_byte False tab_size (MkExpandState (add ca h) la) b))
+    (next_expand (expand_byte False tab_size (rep tab_size (add ca h) la) b))
     (next_expand
       (expand_step
         False
         tab_size
-        (MkExpandState ca la)
+        (rep tab_size ca la)
         (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))))
-    (MkExpandState
+    (rep
+      tab_size
       (add
-        (column (next_expand (expand_step False tab_size (MkExpandState ca la) emitted)))
+        (expand_column (next_expand (expand_step False tab_size (rep tab_size ca la) emitted)))
         held)
-      (leading (next_expand (expand_step False tab_size (MkExpandState ca la) emitted))))
+      (expand_leading (next_expand (expand_step False tab_size (rep tab_size ca la) emitted))))
     (sym
       ExpandState
       (next_expand
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))))
-      (next_expand (expand_byte False tab_size (MkExpandState (add ca h) la) b))
+      (next_expand (expand_byte False tab_size (rep tab_size (add ca h) la) b))
       (trans
         ExpandState
         (next_expand
           (expand_step
             False
             tab_size
-            (MkExpandState ca la)
+            (rep tab_size ca la)
             (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))))
         (next_expand
           (expand_step
             False
             tab_size
-            (next_expand (expand_step False tab_size (MkExpandState ca la) (held_spaces h)))
+            (next_expand (expand_step False tab_size (rep tab_size ca la) (held_spaces h)))
             (Cons UInt8 b (Nil UInt8))))
-        (next_expand (expand_byte False tab_size (MkExpandState (add ca h) la) b))
-        (joined_next tab_size (MkExpandState ca la) (held_spaces h) (Cons UInt8 b (Nil UInt8)))
+        (next_expand (expand_byte False tab_size (rep tab_size (add ca h) la) b))
+        (joined_next tab_size (rep tab_size ca la) (held_spaces h) (Cons UInt8 b (Nil UInt8)))
         (trans
           ExpandState
           (next_expand
             (expand_step
               False
               tab_size
-              (next_expand (expand_step False tab_size (MkExpandState ca la) (held_spaces h)))
+              (next_expand (expand_step False tab_size (rep tab_size ca la) (held_spaces h)))
               (Cons UInt8 b (Nil UInt8))))
           (next_expand
             (expand_step
               False
               tab_size
-              (MkExpandState (add ca h) la)
+              (rep tab_size (add ca h) la)
               (Cons UInt8 b (Nil UInt8))))
-          (next_expand (expand_byte False tab_size (MkExpandState (add ca h) la) b))
+          (next_expand (expand_byte False tab_size (rep tab_size (add ca h) la) b))
           (cong
             ExpandState
             ExpandState
-            (next_expand (expand_step False tab_size (MkExpandState ca la) (held_spaces h)))
-            (MkExpandState (add ca h) la)
+            (next_expand (expand_step False tab_size (rep tab_size ca la) (held_spaces h)))
+            (rep tab_size (add ca h) la)
             (λe. next_expand (expand_step False tab_size e (Cons UInt8 b (Nil UInt8))))
             (spaces_next f tab_size ca la h))
           (expand_from_next
             tab_size
             (Nil UInt8)
-            (expand_byte False tab_size (MkExpandState (add ca h) la) b)))))
+            (expand_byte False tab_size (rep tab_size (add ca h) la) b)))))
     (trans
       ExpandState
       (next_expand
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8)))))
       (next_expand
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 emitted (held_spaces held))))
-      (MkExpandState
+      (rep
+        tab_size
         (add
-          (column (next_expand (expand_step False tab_size (MkExpandState ca la) emitted)))
+          (expand_column
+            (next_expand (expand_step False tab_size (rep tab_size ca la) emitted)))
           held)
-        (leading (next_expand (expand_step False tab_size (MkExpandState ca la) emitted))))
+        (expand_leading
+          (next_expand (expand_step False tab_size (rep tab_size ca la) emitted))))
       (cong
         ExpandStep
         ExpandState
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8))))
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 emitted (held_spaces held)))
         next_expand
         (sym
@@ -3079,12 +3615,12 @@ theorem reached_column
           (expand_step
             False
             tab_size
-            (MkExpandState ca la)
+            (rep tab_size ca la)
             (list_append UInt8 emitted (held_spaces held)))
           (expand_step
             False
             tab_size
-            (MkExpandState ca la)
+            (rep tab_size ca la)
             (list_append UInt8 (held_spaces h) (Cons UInt8 b (Nil UInt8))))
           round))
       (trans
@@ -3093,59 +3629,77 @@ theorem reached_column
           (expand_step
             False
             tab_size
-            (MkExpandState ca la)
+            (rep tab_size ca la)
             (list_append UInt8 emitted (held_spaces held))))
         (next_expand
           (expand_step
             False
             tab_size
-            (next_expand (expand_step False tab_size (MkExpandState ca la) emitted))
+            (next_expand (expand_step False tab_size (rep tab_size ca la) emitted))
             (held_spaces held)))
-        (MkExpandState
+        (rep
+          tab_size
           (add
-            (column (next_expand (expand_step False tab_size (MkExpandState ca la) emitted)))
+            (expand_column
+              (next_expand (expand_step False tab_size (rep tab_size ca la) emitted)))
             held)
-          (leading (next_expand (expand_step False tab_size (MkExpandState ca la) emitted))))
-        (joined_next tab_size (MkExpandState ca la) emitted (held_spaces held))
+          (expand_leading
+            (next_expand (expand_step False tab_size (rep tab_size ca la) emitted))))
+        (joined_next tab_size (rep tab_size ca la) emitted (held_spaces held))
         (trans
           ExpandState
           (next_expand
             (expand_step
               False
               tab_size
-              (next_expand (expand_step False tab_size (MkExpandState ca la) emitted))
+              (next_expand (expand_step False tab_size (rep tab_size ca la) emitted))
               (held_spaces held)))
           (next_expand
             (expand_step
               False
               tab_size
-              (MkExpandState
-                (column
-                  (next_expand (expand_step False tab_size (MkExpandState ca la) emitted)))
-                (leading
-                  (next_expand (expand_step False tab_size (MkExpandState ca la) emitted))))
+              (rep
+                tab_size
+                (expand_column
+                  (next_expand (expand_step False tab_size (rep tab_size ca la) emitted)))
+                (expand_leading
+                  (next_expand (expand_step False tab_size (rep tab_size ca la) emitted))))
               (held_spaces held)))
-          (MkExpandState
+          (rep
+            tab_size
             (add
-              (column (next_expand (expand_step False tab_size (MkExpandState ca la) emitted)))
+              (expand_column
+                (next_expand (expand_step False tab_size (rep tab_size ca la) emitted)))
               held)
-            (leading (next_expand (expand_step False tab_size (MkExpandState ca la) emitted))))
+            (expand_leading
+              (next_expand (expand_step False tab_size (rep tab_size ca la) emitted))))
           (cong
             ExpandState
             ExpandState
-            (next_expand (expand_step False tab_size (MkExpandState ca la) emitted))
-            (MkExpandState
-              (column (next_expand (expand_step False tab_size (MkExpandState ca la) emitted)))
-              (leading
-                (next_expand (expand_step False tab_size (MkExpandState ca la) emitted))))
+            (next_expand (expand_step False tab_size (rep tab_size ca la) emitted))
+            (rep
+              tab_size
+              (expand_column
+                (next_expand (expand_step False tab_size (rep tab_size ca la) emitted)))
+              (expand_leading
+                (next_expand (expand_step False tab_size (rep tab_size ca la) emitted))))
             (λe. next_expand (expand_step False tab_size e (held_spaces held)))
             (estate_eta
-              (next_expand (expand_step False tab_size (MkExpandState ca la) emitted))))
+              f
+              tab_size
+              (next_expand (expand_step False tab_size (rep tab_size ca la) emitted))
+              (steps_coherent
+                tab_size
+                emitted
+                (rep tab_size ca la)
+                (rep_coherent f tab_size ca la))))
           (spaces_next
             f
             tab_size
-            (column (next_expand (expand_step False tab_size (MkExpandState ca la) emitted)))
-            (leading (next_expand (expand_step False tab_size (MkExpandState ca la) emitted)))
+            (expand_column
+              (next_expand (expand_step False tab_size (rep tab_size ca la) emitted)))
+            (expand_leading
+              (next_expand (expand_step False tab_size (rep tab_size ca la) emitted)))
             held))))
 
 theorem round_list
@@ -3159,12 +3713,12 @@ theorem round_list
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
-          (flushed (unexpand_step all tab_size (canonical ca la h p) xs)))
+          (rep tab_size ca la)
+          (flushed (unexpand_step all tab_size (canonical tab_size ca la h p) xs)))
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 (held_spaces h) xs)) =
   match xs {
     Nil ↦
@@ -3178,7 +3732,7 @@ theorem round_list
                   ExpandStep
                   (held_spaces h)
                   (list_append UInt8 (held_spaces h) (Nil UInt8))
-                  (λx. expand_step False tab_size (MkExpandState ca la) x)
+                  (λx. expand_step False tab_size (rep tab_size ca la) x)
                   (sym
                     (List UInt8)
                     (list_append UInt8 (held_spaces h) (Nil UInt8))
@@ -3225,12 +3779,12 @@ theorem round_cons
         (expand_step
           False
           tab_size
-          (MkExpandState ca1 la1)
-          (flushed (unexpand_step all tab_size (canonical ca1 la1 h1 p1) rest)))
+          (rep tab_size ca1 la1)
+          (flushed (unexpand_step all tab_size (canonical tab_size ca1 la1 h1 p1) rest)))
         (expand_step
           False
           tab_size
-          (MkExpandState ca1 la1)
+          (rep tab_size ca1 la1)
           (list_append UInt8 (held_spaces h1) rest)))
       (step_ok : round_ok
         all
@@ -3239,21 +3793,22 @@ theorem round_cons
         la
         h
         b
-        (unexpand_byte all tab_size (canonical ca la h p) b))
+        (unexpand_byte all tab_size (canonical tab_size ca la h p) b))
     : Equal ExpandStep
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
-          (flushed (unexpand_step all tab_size (canonical ca la h p) (Cons UInt8 b rest))))
+          (rep tab_size ca la)
+          (flushed
+            (unexpand_step all tab_size (canonical tab_size ca la h p) (Cons UInt8 b rest))))
         (expand_step
           False
           tab_size
-          (MkExpandState ca la)
+          (rep tab_size ca la)
           (list_append UInt8 (held_spaces h) (Cons UInt8 b rest))) =
   let
-    a = MkExpandState ca la;
-    step = unexpand_byte all tab_size (canonical ca la h p) b;
+    a = rep tab_size ca la;
+    step = unexpand_byte all tab_size (canonical tab_size ca la h p) b;
     emitted = unexpand_emissions step;
     after = unexpand_state step;
     held = state_held after;
@@ -3294,8 +3849,16 @@ theorem round_cons
           emitted
           (flushed (unexpand_step all tab_size after rest))
           (list_append UInt8 (held_spaces held) rest)
-          (MkExpandState (column anchor) (leading anchor))
-          (estate_eta anchor)
+          (rep tab_size (expand_column anchor) (expand_leading anchor))
+          (estate_eta
+            f
+            tab_size
+            anchor
+            (steps_coherent
+              tab_size
+              emitted
+              (rep tab_size ca la)
+              (rep_coherent f tab_size ca la)))
           (J
             (λs _.
               Equal
@@ -3303,18 +3866,28 @@ theorem round_cons
                 (expand_step
                   False
                   tab_size
-                  (MkExpandState (column anchor) (leading anchor))
+                  (rep tab_size (expand_column anchor) (expand_leading anchor))
                   (flushed (unexpand_step all tab_size s rest)))
                 (expand_step
                   False
                   tab_size
-                  (MkExpandState (column anchor) (leading anchor))
+                  (rep tab_size (expand_column anchor) (expand_leading anchor))
                   (list_append UInt8 (held_spaces held) rest)))
-            (ih (column anchor) (leading anchor) held (state_prev after) step_ok.1)
+            (ih
+              (expand_column anchor)
+              (expand_leading anchor)
+              held
+              (state_prev after)
+              step_ok.1)
             (sym
               UnexpandState
               after
-              (canonical (column anchor) (leading anchor) held (state_prev after))
+              (canonical
+                tab_size
+                (expand_column anchor)
+                (expand_leading anchor)
+                held
+                (state_prev after))
               (reached_state f all tab_size ca la h p b step_ok.2))))
         (trans
           ExpandStep
@@ -3471,9 +4044,7 @@ theorem newline_not_backspace
     (int_apart (10 : Int) (8 : Int) (λe. absurd e) (eq_int (10 : Int) (8 : Int)) Proved)
     (sym Int (uint8_to_int b) (10 : Int) (int_eq_sound (uint8_to_int b) (10 : Int) newline))
 
-theorem one_le_spacing
-      (tab_size : Nat)
-    : IsTrue (leq_nat (Suc Zero) (effective_spacing tab_size)) =
+theorem one_le_spacing (tab_size : Nat) : IsTrue (leq_nat (Suc Zero) (expand_width tab_size)) =
   match tab_size {
     Zero ↦ Proved;
     Suc k ↦ Proved
@@ -3529,7 +4100,7 @@ theorem left_cancel_one
 theorem gap_stop
       (tab_size : Nat) (c : Nat)
     : (d : Nat)
-      → Equal Nat (stop_distance (effective_spacing tab_size) c) d
+      → Equal Nat (stop_distance (expand_width tab_size) c) d
       → IsTrue (lt_nat Zero d)
       → IsTrue (on_stop tab_size (add c d)) =
   λd.
@@ -3543,34 +4114,34 @@ theorem gap_stop
               Proved
               (sym
                 Nat
-                (stop_distance (effective_spacing tab_size) (add c g))
+                (stop_distance (expand_width tab_size) (add c g))
                 (Suc Zero)
                 (left_cancel_one
                   g
-                  (stop_distance (effective_spacing tab_size) (add c g))
+                  (stop_distance (expand_width tab_size) (add c g))
                   (trans
                     Nat
-                    (add g (stop_distance (effective_spacing tab_size) (add c g)))
-                    (stop_distance (effective_spacing tab_size) c)
+                    (add g (stop_distance (expand_width tab_size) (add c g)))
+                    (stop_distance (expand_width tab_size) c)
                     (Suc g)
                     (distance_run
-                      (effective_spacing tab_size)
+                      (expand_width tab_size)
                       c
                       g
                       (J
                         (λx _. IsTrue (lt_nat g x))
                         ((proof self_suc for lt_nat) g)
-                        (sym Nat (stop_distance (effective_spacing tab_size) c) (Suc g) gap)))
+                        (sym Nat (stop_distance (expand_width tab_size) c) (Suc g) gap)))
                     gap)))
     }
 
 theorem stop_after_gap
       (tab_size : Nat) (c : Nat)
-    : IsTrue (on_stop tab_size (add c (stop_distance (effective_spacing tab_size) c))) =
+    : IsTrue (on_stop tab_size (add c (stop_distance (expand_width tab_size) c))) =
   gap_stop
     tab_size
     c
-    (stop_distance (effective_spacing tab_size) c)
+    (stop_distance (expand_width tab_size) c)
     Refl
     (spacing_distance_positive tab_size c)
 
@@ -3607,8 +4178,7 @@ theorem distance_bound
 
 theorem spacing_distance_bound
       (tab_size : Nat) (c : Nat)
-    : IsTrue
-        (leq_nat (stop_distance (effective_spacing tab_size) c) (effective_spacing tab_size)) =
+    : IsTrue (leq_nat (stop_distance (expand_width tab_size) c) (expand_width tab_size)) =
   match tab_size {
     Zero ↦ distance_bound Zero c;
     Suc k ↦ distance_bound k c
@@ -3632,8 +4202,7 @@ theorem after_below
 theorem not_stop_below
       (tab_size : Nat) (c : Nat)
     : Equal Bool (on_stop tab_size c) False
-      → IsTrue
-        (lt_nat (stop_distance (effective_spacing tab_size) c) (effective_spacing tab_size)) =
+      → IsTrue (lt_nat (stop_distance (expand_width tab_size) c) (expand_width tab_size)) =
   match c {
     Zero ↦ λopen. absurd open;
     Suc c0 ↦
@@ -3669,8 +4238,8 @@ fn on_fits (tab_size : Nat) (c : Nat) (h : Nat) : Bool =
           bool_and
             (bool_not (on_stop tab_size c))
             (leq_nat
-              (add (Suc (Suc j)) (stop_distance (effective_spacing tab_size) c))
-              (effective_spacing tab_size))
+              (add (Suc (Suc j)) (stop_distance (expand_width tab_size) c))
+              (expand_width tab_size))
       }
   }
 
@@ -3683,7 +4252,7 @@ fn back_fits (tab_size : Nat) (c : Nat) (h : Nat) : Bool =
         Suc j ↦
           bool_and
             (bool_not (on_stop tab_size c))
-            (leq_nat (Suc (Suc j)) (stop_distance (effective_spacing tab_size) c))
+            (leq_nat (Suc (Suc j)) (stop_distance (expand_width tab_size) c))
       }
   }
 
@@ -3691,16 +4260,20 @@ fn on_ok (tab_size : Nat) (all : Bool) (s : UnexpandState) : Bool =
   match s {
     MkUnexpandState e h p ↦
       bool_and
-        (leq_nat h (effective_spacing tab_size))
-        (bool_or (on_fits tab_size (column e) h) (bool_not (bool_or all (leading e))))
+        (leq_nat h (expand_width tab_size))
+        (bool_or
+          (on_fits tab_size (expand_column e) h)
+          (bool_not (bool_or all (expand_leading e))))
   }
 
 fn back_ok (tab_size : Nat) (all : Bool) (s : UnexpandState) : Bool =
   match s {
     MkUnexpandState e h p ↦
       bool_and
-        (leq_nat h (effective_spacing tab_size))
-        (bool_or (back_fits tab_size (column e) h) (bool_not (bool_or all (leading e))))
+        (leq_nat h (expand_width tab_size))
+        (bool_or
+          (back_fits tab_size (expand_column e) h)
+          (bool_not (bool_or all (expand_leading e))))
   }
 
 theorem stop_at
@@ -3726,26 +4299,6 @@ theorem stop_at
       (sym Nat (column_after tab_size e b) c2 reached))
     at_stop
 
-theorem column_of
-      (tab_size : Nat)
-      (e : ExpandState)
-      (b : UInt8)
-      (emitted : List UInt8)
-      (c2 : Nat)
-      (l2 : Bool)
-      (step : Equal
-        ExpandStep
-        (expand_byte False tab_size e b)
-        (MkExpandStep emitted (MkExpandState c2 l2)))
-    : Equal Nat (column_after tab_size e b) c2 =
-  cong
-    ExpandStep
-    Nat
-    (expand_byte False tab_size e b)
-    (MkExpandStep emitted (MkExpandState c2 l2))
-    (λst. column (next_expand st))
-    step
-
 theorem next_of
       (tab_size : Nat)
       (e : ExpandState)
@@ -3765,6 +4318,7 @@ theorem next_of
 theorem small_rule
       (tab_size : Nat)
       (c : Nat)
+      (t : Nat)
       (l : Bool)
       (b : UInt8)
       (h : Nat)
@@ -3772,7 +4326,7 @@ theorem small_rule
       (stops : IsTrue
         (input_sp b)
         → IsTrue
-        (on_stop tab_size (column_after tab_size (MkExpandState c l) b)))
+        (on_stop tab_size (column_after tab_size (MkExpandState c t l) b)))
       (ok : IsTrue (leq_nat h (Suc Zero)))
     : (sp : Bool)
       → Equal Bool (input_sp b) sp
@@ -3780,13 +4334,13 @@ theorem small_rule
       → (eligible : Bool)
       → (single : Bool)
       → (stop : Bool)
-      → Equal Bool (on_stop tab_size (column_after tab_size (MkExpandState c l) b)) stop
+      → Equal Bool (on_stop tab_size (column_after tab_size (MkExpandState c t l) b)) stop
       → IsTrue
         (small_ok
           (unexpand_state
             (unexpand_rule
               b
-              (next_expand (expand_byte False tab_size (MkExpandState c l) b))
+              (next_expand (expand_byte False tab_size (MkExpandState c t l) b))
               h
               p
               sp
@@ -3825,7 +4379,7 @@ theorem small_rule
                                   (true_not_false
                                     (on_stop
                                       tab_size
-                                      (column_after tab_size (MkExpandState c l) b))
+                                      (column_after tab_size (MkExpandState c t l) b))
                                     (stops es)
                                     est)
                           }
@@ -3855,11 +4409,11 @@ theorem on_grow
       (tab_size : Nat) (c : Nat)
     : (h : Nat)
       → IsTrue (on_fits tab_size c h)
-      → Equal Bool (held_single tab_size c h) False
-      → Equal Bool (is_one (stop_distance (effective_spacing tab_size) c)) False
+      → Equal Bool (held_at tab_size c h) False
+      → Equal Bool (is_one (stop_distance (expand_width tab_size) c)) False
       → IsTrue
         (bool_and
-          (leq_nat (Suc h) (effective_spacing tab_size))
+          (leq_nat (Suc h) (expand_width tab_size))
           (on_fits tab_size (Suc c) (Suc h))) =
   λh.
     match h {
@@ -3867,9 +4421,7 @@ theorem on_grow
         λfits.
           λnot_single.
             λopen.
-              and_true_r
-                (leq_nat (Suc Zero) (effective_spacing tab_size))
-                (one_le_spacing tab_size);
+              and_true_r (leq_nat (Suc Zero) (expand_width tab_size)) (one_le_spacing tab_size);
       Suc k ↦
         match k {
           Zero ↦
@@ -3880,15 +4432,15 @@ theorem on_grow
                     tab_size
                     c
                     (on_shift_le
-                      (effective_spacing tab_size)
+                      (expand_width tab_size)
                       (Suc Zero)
-                      (stop_distance (effective_spacing tab_size) c)
-                      (effective_spacing tab_size)
+                      (stop_distance (expand_width tab_size) c)
+                      (expand_width tab_size)
                       open
                       (spacing_distance_positive tab_size c)
                       (suc_below
-                        (stop_distance (effective_spacing tab_size) c)
-                        (effective_spacing tab_size)
+                        (stop_distance (expand_width tab_size) c)
+                        (expand_width tab_size)
                         (not_stop_below tab_size c not_single)))
                     open;
           Suc j ↦
@@ -3900,17 +4452,17 @@ theorem on_grow
                     c
                     (Suc (Suc j))
                     (on_shift_le
-                      (effective_spacing tab_size)
+                      (expand_width tab_size)
                       (Suc (Suc j))
-                      (stop_distance (effective_spacing tab_size) c)
-                      (effective_spacing tab_size)
+                      (stop_distance (expand_width tab_size) c)
+                      (expand_width tab_size)
                       open
                       (spacing_distance_positive tab_size c)
                       (and_right
                         (bool_not (on_stop tab_size c))
                         (leq_nat
-                          (add (Suc (Suc j)) (stop_distance (effective_spacing tab_size) c))
-                          (effective_spacing tab_size))
+                          (add (Suc (Suc j)) (stop_distance (expand_width tab_size) c))
+                          (expand_width tab_size))
                         fits))
                     open
         }
@@ -3970,12 +4522,12 @@ theorem on_two
       (c : Nat)
       (le : IsTrue
         (leq_nat
-          (add (Suc (Suc Zero)) (stop_distance (effective_spacing tab_size) (Suc c)))
-          (effective_spacing tab_size)))
-      (open : Equal Bool (is_one (stop_distance (effective_spacing tab_size) c)) False)
+          (add (Suc (Suc Zero)) (stop_distance (expand_width tab_size) (Suc c)))
+          (expand_width tab_size)))
+      (open : Equal Bool (is_one (stop_distance (expand_width tab_size) c)) False)
     : IsTrue
         (bool_and
-          (leq_nat (Suc (Suc Zero)) (effective_spacing tab_size))
+          (leq_nat (Suc (Suc Zero)) (expand_width tab_size))
           (on_fits tab_size (Suc c) (Suc (Suc Zero)))) =
   on_more tab_size c (Suc Zero) le open
 
@@ -3985,21 +4537,21 @@ theorem on_more
       (h : Nat)
       (le : IsTrue
         (leq_nat
-          (add (Suc h) (stop_distance (effective_spacing tab_size) (Suc c)))
-          (effective_spacing tab_size)))
-      (open : Equal Bool (is_one (stop_distance (effective_spacing tab_size) c)) False)
+          (add (Suc h) (stop_distance (expand_width tab_size) (Suc c)))
+          (expand_width tab_size)))
+      (open : Equal Bool (is_one (stop_distance (expand_width tab_size) c)) False)
     : IsTrue
         (bool_and
-          (leq_nat (Suc h) (effective_spacing tab_size))
+          (leq_nat (Suc h) (expand_width tab_size))
           (on_fits tab_size (Suc c) (Suc h))) =
   and_true
-    (leq_nat (Suc h) (effective_spacing tab_size))
+    (leq_nat (Suc h) (expand_width tab_size))
     (on_fits tab_size (Suc c) (Suc h))
     ((proof trans for leq_nat)
       (Suc h)
-      (add (Suc h) (stop_distance (effective_spacing tab_size) (Suc c)))
-      (effective_spacing tab_size)
-      (leq_nat_add_left_bound (Suc h) (stop_distance (effective_spacing tab_size) (Suc c)))
+      (add (Suc h) (stop_distance (expand_width tab_size) (Suc c)))
+      (expand_width tab_size)
+      (leq_nat_add_left_bound (Suc h) (stop_distance (expand_width tab_size) (Suc c)))
       le)
     (on_fits_more tab_size c h le open)
 
@@ -4008,9 +4560,9 @@ theorem on_fits_more
     : (h : Nat)
       → IsTrue
         (leq_nat
-          (add (Suc h) (stop_distance (effective_spacing tab_size) (Suc c)))
-          (effective_spacing tab_size))
-      → Equal Bool (is_one (stop_distance (effective_spacing tab_size) c)) False
+          (add (Suc h) (stop_distance (expand_width tab_size) (Suc c)))
+          (expand_width tab_size))
+      → Equal Bool (is_one (stop_distance (expand_width tab_size) c)) False
       → IsTrue (on_fits tab_size (Suc c) (Suc h)) =
   λh.
     match h {
@@ -4021,9 +4573,9 @@ theorem on_fits_more
             and_true
               (bool_not (on_stop tab_size (Suc c)))
               (leq_nat
-                (add (Suc (Suc j)) (stop_distance (effective_spacing tab_size) (Suc c)))
-                (effective_spacing tab_size))
-              (not_of_false (is_one (stop_distance (effective_spacing tab_size) c)) open)
+                (add (Suc (Suc j)) (stop_distance (expand_width tab_size) (Suc c)))
+                (expand_width tab_size))
+              (not_of_false (is_one (stop_distance (expand_width tab_size) c)) open)
               le
     }
 
@@ -4071,19 +4623,19 @@ theorem on_rule
       (all : Bool)
       (tab_size : Nat)
       (c : Nat)
+      (t : Nat)
       (l : Bool)
       (b : UInt8)
       (h : Nat)
       (p : Bool)
       (on_step : IsTrue
         (input_sp b)
-        → Equal
-        ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) b)
-        (MkExpandStep
-          (Cons UInt8 b (Nil UInt8))
-          (MkExpandState (Suc c) (bool_and l (is_blank b)))))
-      (ok : IsTrue (on_ok tab_size all (MkUnexpandState (MkExpandState c l) h p)))
+        → (moved : Equal Nat (column_after tab_size (MkExpandState c t l) b) (Suc c))
+        × Equal Bool
+          (expand_leading (next_expand (expand_byte False tab_size (MkExpandState c t l) b)))
+          (bool_and l (is_blank b)))
+      (valid : coherent tab_size (MkExpandState c t l))
+      (ok : IsTrue (on_ok tab_size all (MkUnexpandState (MkExpandState c t l) h p)))
     : (sp : Bool)
       → Equal Bool (input_sp b) sp
       → (tab : Bool)
@@ -4091,9 +4643,9 @@ theorem on_rule
       → (eligible : Bool)
       → Equal Bool (bool_or all l) eligible
       → (single : Bool)
-      → Equal Bool (held_single tab_size c h) single
+      → Equal Bool (held_at tab_size c h) single
       → (stop : Bool)
-      → Equal Bool (on_stop tab_size (column_after tab_size (MkExpandState c l) b)) stop
+      → Equal Bool (on_stop tab_size (column_after tab_size (MkExpandState c t l) b)) stop
       → IsTrue
         (on_ok
           tab_size
@@ -4101,7 +4653,7 @@ theorem on_rule
           (unexpand_state
             (unexpand_rule
               b
-              (next_expand (expand_byte False tab_size (MkExpandState c l) b))
+              (next_expand (expand_byte False tab_size (MkExpandState c t l) b))
               h
               p
               sp
@@ -4129,7 +4681,7 @@ theorem on_rule
                                   False ↦
                                     λest.
                                       and_true_r
-                                        (leq_nat (Suc Zero) (effective_spacing tab_size))
+                                        (leq_nat (Suc Zero) (expand_width tab_size))
                                         (one_le_spacing tab_size)
                                 };
                           False ↦
@@ -4142,20 +4694,24 @@ theorem on_rule
                                         True ↦ Proved;
                                         False ↦
                                           and_true_r
-                                            (leq_nat (Suc Zero) (effective_spacing tab_size))
+                                            (leq_nat (Suc Zero) (expand_width tab_size))
                                             (one_le_spacing tab_size)
                                       };
                                   False ↦
                                     λest.
-                                      J
-                                        (λx _.
-                                          IsTrue
-                                            (on_ok
-                                              tab_size
-                                              all
-                                              (MkUnexpandState x (Suc h) True)))
+                                      on_ok_move
+                                        tab_size
+                                        all
+                                        (next_expand
+                                          (expand_byte False tab_size (MkExpandState c t l) b))
+                                        (Suc h)
+                                        True
+                                        (Suc c)
+                                        (bool_and l (is_blank b))
+                                        (on_step es).1
+                                        (on_step es).2
                                         (and_or_left
-                                          (leq_nat (Suc h) (effective_spacing tab_size))
+                                          (leq_nat (Suc h) (expand_width tab_size))
                                           (on_fits tab_size (Suc c) (Suc h))
                                           (bool_not (bool_or all (bool_and l (is_blank b))))
                                           (on_grow
@@ -4166,37 +4722,18 @@ theorem on_rule
                                               (on_fits tab_size c h)
                                               all
                                               l
-                                              (leq_nat h (effective_spacing tab_size))
+                                              (leq_nat h (expand_width tab_size))
                                               ok
                                               ee)
                                             esg
                                             (stop_at
                                               tab_size
-                                              (MkExpandState c l)
+                                              (MkExpandState c t l)
                                               b
                                               (Suc c)
                                               False
-                                              (column_of
-                                                tab_size
-                                                (MkExpandState c l)
-                                                b
-                                                (Cons UInt8 b (Nil UInt8))
-                                                (Suc c)
-                                                (bool_and l (is_blank b))
-                                                (on_step es))
+                                              (on_step es).1
                                               est)))
-                                        (sym
-                                          ExpandState
-                                          (next_expand
-                                            (expand_byte False tab_size (MkExpandState c l) b))
-                                          (MkExpandState (Suc c) (bool_and l (is_blank b)))
-                                          (next_of
-                                            tab_size
-                                            (MkExpandState c l)
-                                            b
-                                            (Cons UInt8 b (Nil UInt8))
-                                            (MkExpandState (Suc c) (bool_and l (is_blank b)))
-                                            (on_step es)))
                                 }
                         };
                   False ↦
@@ -4205,33 +4742,30 @@ theorem on_rule
                         λesg.
                           λstop.
                             λest.
-                              J
-                                (λx _. IsTrue (on_ok tab_size all (MkUnexpandState x h True)))
+                              on_ok_move
+                                tab_size
+                                all
+                                (next_expand
+                                  (expand_byte False tab_size (MkExpandState c t l) b))
+                                h
+                                True
+                                (Suc c)
+                                (bool_and l (is_blank b))
+                                (on_step es).1
+                                (on_step es).2
                                 (and_true
-                                  (leq_nat h (effective_spacing tab_size))
+                                  (leq_nat h (expand_width tab_size))
                                   (bool_or
                                     (on_fits tab_size (Suc c) h)
                                     (bool_not (bool_or all (bool_and l (is_blank b)))))
                                   (and_left
-                                    (leq_nat h (effective_spacing tab_size))
+                                    (leq_nat h (expand_width tab_size))
                                     (bool_or (on_fits tab_size c h) (bool_not (bool_or all l)))
                                     ok)
                                   (or_right
                                     (on_fits tab_size (Suc c) h)
                                     (bool_not (bool_or all (bool_and l (is_blank b))))
                                     (inel_and all l (is_blank b) ee)))
-                                (sym
-                                  ExpandState
-                                  (next_expand
-                                    (expand_byte False tab_size (MkExpandState c l) b))
-                                  (MkExpandState (Suc c) (bool_and l (is_blank b)))
-                                  (next_of
-                                    tab_size
-                                    (MkExpandState c l)
-                                    b
-                                    (Cons UInt8 b (Nil UInt8))
-                                    (MkExpandState (Suc c) (bool_and l (is_blank b)))
-                                    (on_step es)))
                 };
       False ↦
         λes.
@@ -4267,7 +4801,7 @@ theorem on_rule
                                       (on_fits tab_size c h)
                                       (on_fits
                                         tab_size
-                                        (add c (stop_distance (effective_spacing tab_size) c))
+                                        (add c (stop_distance (expand_width tab_size) c))
                                         h)
                                       et
                                       ok
@@ -4275,27 +4809,30 @@ theorem on_rule
                                     (sym
                                       ExpandState
                                       (next_expand
-                                        (expand_byte False tab_size (MkExpandState c l) b))
+                                        (expand_byte False tab_size (MkExpandState c t l) b))
                                       (MkExpandState
-                                        (add c (stop_distance (effective_spacing tab_size) c))
+                                        (add c (stop_distance (expand_width tab_size) c))
+                                        Zero
                                         l)
                                       (next_of
                                         tab_size
-                                        (MkExpandState c l)
+                                        (MkExpandState c t l)
                                         b
-                                        (held_spaces
-                                          (stop_distance (effective_spacing tab_size) c))
+                                        (held_spaces (stop_distance (expand_width tab_size) c))
                                         (MkExpandState
-                                          (add c (stop_distance (effective_spacing tab_size) c))
+                                          (add c (stop_distance (expand_width tab_size) c))
+                                          Zero
                                           l)
                                         (ht_step
                                           tab_size
                                           c
+                                          t
                                           l
                                           b
                                           et
                                           (tab_not_newline b et)
-                                          (tab_not_backspace b et))))
+                                          (tab_not_backspace b et)
+                                          valid)))
                     };
               False ↦ λet. λeligible. λee. λsingle. λesg. λstop. λest. Proved
             }
@@ -4313,18 +4850,18 @@ theorem tab_copy_ok
       (tab : IsTrue (is_tab b))
       (ok : IsTrue
         (bool_and
-          (leq_nat h (effective_spacing tab_size))
+          (leq_nat h (expand_width tab_size))
           (bool_or fits_before (bool_not (bool_or all l)))))
       (ineligible : Equal Bool (bool_or all l) False)
     : IsTrue
         (bool_and
-          (leq_nat h (effective_spacing tab_size))
+          (leq_nat h (expand_width tab_size))
           (bool_or fits_after (bool_not (bool_or all l)))) =
   and_true
-    (leq_nat h (effective_spacing tab_size))
+    (leq_nat h (expand_width tab_size))
     (bool_or fits_after (bool_not (bool_or all l)))
     (and_left
-      (leq_nat h (effective_spacing tab_size))
+      (leq_nat h (expand_width tab_size))
       (bool_or fits_before (bool_not (bool_or all l)))
       ok)
     (or_right fits_after (bool_not (bool_or all l)) (not_of_false (bool_or all l) ineligible))
@@ -4361,35 +4898,35 @@ theorem back_up
       (tab_size : Nat)
       (y : Nat)
       (j : Nat)
-      (le : IsTrue (leq_nat (Suc (Suc j)) (stop_distance (effective_spacing tab_size) y)))
+      (le : IsTrue (leq_nat (Suc (Suc j)) (stop_distance (expand_width tab_size) y)))
       (open : Equal Bool (on_stop tab_size y) False)
     : IsTrue
         (bool_and
-          (leq_nat (Suc (Suc j)) (effective_spacing tab_size))
+          (leq_nat (Suc (Suc j)) (expand_width tab_size))
           (back_fits tab_size y (Suc (Suc j)))) =
   and_true
-    (leq_nat (Suc (Suc j)) (effective_spacing tab_size))
+    (leq_nat (Suc (Suc j)) (expand_width tab_size))
     (back_fits tab_size y (Suc (Suc j)))
     ((proof trans for leq_nat)
       (Suc (Suc j))
-      (stop_distance (effective_spacing tab_size) y)
-      (effective_spacing tab_size)
+      (stop_distance (expand_width tab_size) y)
+      (expand_width tab_size)
       le
       (spacing_distance_bound tab_size y))
     (and_true
       (bool_not (on_stop tab_size y))
-      (leq_nat (Suc (Suc j)) (stop_distance (effective_spacing tab_size) y))
+      (leq_nat (Suc (Suc j)) (stop_distance (expand_width tab_size) y))
       (not_of_false (on_stop tab_size y) open)
       le)
 
 theorem back_two
       (tab_size : Nat)
     : (c : Nat)
-      → Equal Bool (held_single tab_size c (Suc Zero)) False
+      → Equal Bool (held_at tab_size c (Suc Zero)) False
       → Equal Bool (on_stop tab_size (sub c (Suc Zero))) False
       → IsTrue
         (bool_and
-          (leq_nat (Suc (Suc Zero)) (effective_spacing tab_size))
+          (leq_nat (Suc (Suc Zero)) (expand_width tab_size))
           (back_fits tab_size (sub c (Suc Zero)) (Suc (Suc Zero)))) =
   λc.
     match c {
@@ -4402,7 +4939,7 @@ theorem back_two
               y
               Zero
               (two_le
-                (stop_distance (effective_spacing tab_size) y)
+                (stop_distance (expand_width tab_size) y)
                 (spacing_distance_positive tab_size y)
                 not_single)
               open
@@ -4415,7 +4952,7 @@ theorem back_more
       → Equal Bool (on_stop tab_size (sub c (Suc Zero))) False
       → IsTrue
         (bool_and
-          (leq_nat (Suc (Suc (Suc j))) (effective_spacing tab_size))
+          (leq_nat (Suc (Suc (Suc j))) (expand_width tab_size))
           (back_fits tab_size (sub c (Suc Zero)) (Suc (Suc (Suc j))))) =
   λc.
     match c {
@@ -4425,7 +4962,7 @@ theorem back_more
             absurd
               (and_left
                 (bool_not (on_stop tab_size Zero))
-                (leq_nat (Suc (Suc j)) (stop_distance (effective_spacing tab_size) Zero))
+                (leq_nat (Suc (Suc j)) (stop_distance (expand_width tab_size) Zero))
                 fits);
       Suc y ↦
         λfits.
@@ -4438,26 +4975,24 @@ theorem back_more
                 (λx _. IsTrue (leq_nat (Suc (Suc (Suc j))) x))
                 (and_right
                   (bool_not (on_stop tab_size (Suc y)))
-                  (leq_nat (Suc (Suc j)) (stop_distance (effective_spacing tab_size) (Suc y)))
+                  (leq_nat (Suc (Suc j)) (stop_distance (expand_width tab_size) (Suc y)))
                   fits)
                 (sym
                   Nat
-                  (stop_distance (effective_spacing tab_size) y)
+                  (stop_distance (expand_width tab_size) y)
                   (Suc
                     (distance_after
-                      (effective_spacing tab_size)
-                      (stop_distance (effective_spacing tab_size) y)))
+                      (expand_width tab_size)
+                      (stop_distance (expand_width tab_size) y)))
                   (after_back
-                    (effective_spacing tab_size)
-                    (stop_distance (effective_spacing tab_size) y)
+                    (expand_width tab_size)
+                    (stop_distance (expand_width tab_size) y)
                     (spacing_distance_positive tab_size y)
                     (false_of_not
-                      (is_one (stop_distance (effective_spacing tab_size) y))
+                      (is_one (stop_distance (expand_width tab_size) y))
                       (and_left
                         (bool_not (on_stop tab_size (Suc y)))
-                        (leq_nat
-                          (Suc (Suc j))
-                          (stop_distance (effective_spacing tab_size) (Suc y)))
+                        (leq_nat (Suc (Suc j)) (stop_distance (expand_width tab_size) (Suc y)))
                         fits)))))
               open
     }
@@ -4466,11 +5001,11 @@ theorem back_grow
       (tab_size : Nat) (c : Nat)
     : (h : Nat)
       → IsTrue (back_fits tab_size c h)
-      → Equal Bool (held_single tab_size c h) False
+      → Equal Bool (held_at tab_size c h) False
       → Equal Bool (on_stop tab_size (sub c (Suc Zero))) False
       → IsTrue
         (bool_and
-          (leq_nat (Suc h) (effective_spacing tab_size))
+          (leq_nat (Suc h) (expand_width tab_size))
           (back_fits tab_size (sub c (Suc Zero)) (Suc h))) =
   λh.
     match h {
@@ -4478,9 +5013,7 @@ theorem back_grow
         λfits.
           λnot_single.
             λopen.
-              and_true_r
-                (leq_nat (Suc Zero) (effective_spacing tab_size))
-                (one_le_spacing tab_size);
+              and_true_r (leq_nat (Suc Zero) (expand_width tab_size)) (one_le_spacing tab_size);
       Suc k ↦
         match k {
           Zero ↦ λfits. λnot_single. λopen. back_two tab_size c not_single open;
@@ -4492,17 +5025,19 @@ theorem back_rule
       (all : Bool)
       (tab_size : Nat)
       (c : Nat)
+      (t : Nat)
       (l : Bool)
       (b : UInt8)
       (h : Nat)
       (p : Bool)
       (back_step : IsTrue
         (input_sp b)
-        → Equal
-        ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (sub c (Suc Zero)) False)))
-      (ok : IsTrue (back_ok tab_size all (MkUnexpandState (MkExpandState c l) h p)))
+        → (moved : Equal Nat (column_after tab_size (MkExpandState c t l) b) (sub c (Suc Zero)))
+        × Equal Bool
+          (expand_leading (next_expand (expand_byte False tab_size (MkExpandState c t l) b)))
+          False)
+      (valid : coherent tab_size (MkExpandState c t l))
+      (ok : IsTrue (back_ok tab_size all (MkUnexpandState (MkExpandState c t l) h p)))
     : (sp : Bool)
       → Equal Bool (input_sp b) sp
       → (tab : Bool)
@@ -4510,9 +5045,9 @@ theorem back_rule
       → (eligible : Bool)
       → Equal Bool (bool_or all l) eligible
       → (single : Bool)
-      → Equal Bool (held_single tab_size c h) single
+      → Equal Bool (held_at tab_size c h) single
       → (stop : Bool)
-      → Equal Bool (on_stop tab_size (column_after tab_size (MkExpandState c l) b)) stop
+      → Equal Bool (on_stop tab_size (column_after tab_size (MkExpandState c t l) b)) stop
       → IsTrue
         (back_ok
           tab_size
@@ -4520,7 +5055,7 @@ theorem back_rule
           (unexpand_state
             (unexpand_rule
               b
-              (next_expand (expand_byte False tab_size (MkExpandState c l) b))
+              (next_expand (expand_byte False tab_size (MkExpandState c t l) b))
               h
               p
               sp
@@ -4548,7 +5083,7 @@ theorem back_rule
                                   False ↦
                                     λest.
                                       and_true_r
-                                        (leq_nat (Suc Zero) (effective_spacing tab_size))
+                                        (leq_nat (Suc Zero) (expand_width tab_size))
                                         (one_le_spacing tab_size)
                                 };
                           False ↦
@@ -4561,20 +5096,24 @@ theorem back_rule
                                         True ↦ Proved;
                                         False ↦
                                           and_true_r
-                                            (leq_nat (Suc Zero) (effective_spacing tab_size))
+                                            (leq_nat (Suc Zero) (expand_width tab_size))
                                             (one_le_spacing tab_size)
                                       };
                                   False ↦
                                     λest.
-                                      J
-                                        (λx _.
-                                          IsTrue
-                                            (back_ok
-                                              tab_size
-                                              all
-                                              (MkUnexpandState x (Suc h) True)))
+                                      back_ok_move
+                                        tab_size
+                                        all
+                                        (next_expand
+                                          (expand_byte False tab_size (MkExpandState c t l) b))
+                                        (Suc h)
+                                        True
+                                        (sub c (Suc Zero))
+                                        False
+                                        (back_step es).1
+                                        (back_step es).2
                                         (and_or_left
-                                          (leq_nat (Suc h) (effective_spacing tab_size))
+                                          (leq_nat (Suc h) (expand_width tab_size))
                                           (back_fits tab_size (sub c (Suc Zero)) (Suc h))
                                           (bool_not (bool_or all False))
                                           (back_grow
@@ -4585,37 +5124,18 @@ theorem back_rule
                                               (back_fits tab_size c h)
                                               all
                                               l
-                                              (leq_nat h (effective_spacing tab_size))
+                                              (leq_nat h (expand_width tab_size))
                                               ok
                                               ee)
                                             esg
                                             (stop_at
                                               tab_size
-                                              (MkExpandState c l)
+                                              (MkExpandState c t l)
                                               b
                                               (sub c (Suc Zero))
                                               False
-                                              (column_of
-                                                tab_size
-                                                (MkExpandState c l)
-                                                b
-                                                (Cons UInt8 b (Nil UInt8))
-                                                (sub c (Suc Zero))
-                                                False
-                                                (back_step es))
+                                              (back_step es).1
                                               est)))
-                                        (sym
-                                          ExpandState
-                                          (next_expand
-                                            (expand_byte False tab_size (MkExpandState c l) b))
-                                          (MkExpandState (sub c (Suc Zero)) False)
-                                          (next_of
-                                            tab_size
-                                            (MkExpandState c l)
-                                            b
-                                            (Cons UInt8 b (Nil UInt8))
-                                            (MkExpandState (sub c (Suc Zero)) False)
-                                            (back_step es)))
                                 }
                         };
                   False ↦
@@ -4624,15 +5144,24 @@ theorem back_rule
                         λesg.
                           λstop.
                             λest.
-                              J
-                                (λx _. IsTrue (back_ok tab_size all (MkUnexpandState x h True)))
+                              back_ok_move
+                                tab_size
+                                all
+                                (next_expand
+                                  (expand_byte False tab_size (MkExpandState c t l) b))
+                                h
+                                True
+                                (sub c (Suc Zero))
+                                False
+                                (back_step es).1
+                                (back_step es).2
                                 (and_true
-                                  (leq_nat h (effective_spacing tab_size))
+                                  (leq_nat h (expand_width tab_size))
                                   (bool_or
                                     (back_fits tab_size (sub c (Suc Zero)) h)
                                     (bool_not (bool_or all False)))
                                   (and_left
-                                    (leq_nat h (effective_spacing tab_size))
+                                    (leq_nat h (expand_width tab_size))
                                     (bool_or
                                       (back_fits tab_size c h)
                                       (bool_not (bool_or all l)))
@@ -4641,18 +5170,6 @@ theorem back_rule
                                     (back_fits tab_size (sub c (Suc Zero)) h)
                                     (bool_not (bool_or all False))
                                     (inel_false all l ee)))
-                                (sym
-                                  ExpandState
-                                  (next_expand
-                                    (expand_byte False tab_size (MkExpandState c l) b))
-                                  (MkExpandState (sub c (Suc Zero)) False)
-                                  (next_of
-                                    tab_size
-                                    (MkExpandState c l)
-                                    b
-                                    (Cons UInt8 b (Nil UInt8))
-                                    (MkExpandState (sub c (Suc Zero)) False)
-                                    (back_step es)))
                 };
       False ↦
         λes.
@@ -4688,7 +5205,7 @@ theorem back_rule
                                       (back_fits tab_size c h)
                                       (back_fits
                                         tab_size
-                                        (add c (stop_distance (effective_spacing tab_size) c))
+                                        (add c (stop_distance (expand_width tab_size) c))
                                         h)
                                       et
                                       ok
@@ -4696,27 +5213,30 @@ theorem back_rule
                                     (sym
                                       ExpandState
                                       (next_expand
-                                        (expand_byte False tab_size (MkExpandState c l) b))
+                                        (expand_byte False tab_size (MkExpandState c t l) b))
                                       (MkExpandState
-                                        (add c (stop_distance (effective_spacing tab_size) c))
+                                        (add c (stop_distance (expand_width tab_size) c))
+                                        Zero
                                         l)
                                       (next_of
                                         tab_size
-                                        (MkExpandState c l)
+                                        (MkExpandState c t l)
                                         b
-                                        (held_spaces
-                                          (stop_distance (effective_spacing tab_size) c))
+                                        (held_spaces (stop_distance (expand_width tab_size) c))
                                         (MkExpandState
-                                          (add c (stop_distance (effective_spacing tab_size) c))
+                                          (add c (stop_distance (expand_width tab_size) c))
+                                          Zero
                                           l)
                                         (ht_step
                                           tab_size
                                           c
+                                          t
                                           l
                                           b
                                           et
                                           (tab_not_newline b et)
-                                          (tab_not_backspace b et))))
+                                          (tab_not_backspace b et)
+                                          valid)))
                     };
               False ↦ λet. λeligible. λee. λsingle. λesg. λstop. λest. Proved
             }
@@ -4726,21 +5246,23 @@ theorem reset_stops
       (sp_newline : IsTrue (is_newline expand_sp))
       (tab_size : Nat)
       (c : Nat)
+      (t : Nat)
       (l : Bool)
       (b : UInt8)
+      (valid : coherent tab_size (MkExpandState c t l))
       (sp_input : IsTrue (input_sp b))
-    : IsTrue (on_stop tab_size (column_after tab_size (MkExpandState c l) b)) =
+    : IsTrue (on_stop tab_size (column_after tab_size (MkExpandState c t l) b)) =
   J
-    (λx _. IsTrue (on_stop tab_size (column (next_expand x))))
+    (λx _. IsTrue (on_stop tab_size (expand_column (next_expand x))))
     Proved
     (sym
       ExpandStep
-      (expand_byte False tab_size (MkExpandState c l) b)
+      (expand_byte False tab_size (MkExpandState c t l) b)
       (MkExpandStep (Cons UInt8 b (Nil UInt8)) expand_start)
       (expand_newline
         False
         tab_size
-        (MkExpandState c l)
+        (MkExpandState c t l)
         b
         (sp_fact is_newline b sp_input sp_newline)
         (newline_not_backspace b (sp_fact is_newline b sp_input sp_newline))
@@ -4750,65 +5272,77 @@ theorem tab_stops
       (sp_tab : IsTrue (is_tab expand_sp))
       (tab_size : Nat)
       (c : Nat)
+      (t : Nat)
       (l : Bool)
       (b : UInt8)
+      (valid : coherent tab_size (MkExpandState c t l))
       (sp_input : IsTrue (input_sp b))
-    : IsTrue (on_stop tab_size (column_after tab_size (MkExpandState c l) b)) =
+    : IsTrue (on_stop tab_size (column_after tab_size (MkExpandState c t l) b)) =
   J
-    (λx _. IsTrue (on_stop tab_size (column (next_expand x))))
+    (λx _. IsTrue (on_stop tab_size (expand_column (next_expand x))))
     (stop_after_gap tab_size c)
     (sym
       ExpandStep
-      (expand_byte False tab_size (MkExpandState c l) b)
+      (expand_byte False tab_size (MkExpandState c t l) b)
       (MkExpandStep
-        (held_spaces (stop_distance (effective_spacing tab_size) c))
-        (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l))
+        (held_spaces (stop_distance (expand_width tab_size) c))
+        (MkExpandState (add c (stop_distance (expand_width tab_size) c)) Zero l))
       (ht_step
         tab_size
         c
+        t
         l
         b
         (sp_fact is_tab b sp_input sp_tab)
         (tab_not_newline b (sp_fact is_tab b sp_input sp_tab))
-        (tab_not_backspace b (sp_fact is_tab b sp_input sp_tab))))
+        (tab_not_backspace b (sp_fact is_tab b sp_input sp_tab))
+        valid))
 
 theorem keep_small
       (all : Bool)
       (tab_size : Nat)
       (stops : (c : Nat)
+        → (t : Nat)
         → (l : Bool)
         → (b : UInt8)
+        → coherent
+        tab_size
+        (MkExpandState c t l)
         → IsTrue
         (input_sp b)
         → IsTrue
-        (on_stop tab_size (column_after tab_size (MkExpandState c l) b)))
+        (on_stop tab_size (column_after tab_size (MkExpandState c t l) b)))
     : (s : UnexpandState)
       → (b : UInt8)
+      → coherent tab_size (state_column s)
       → IsTrue (small_ok s)
       → IsTrue (small_ok (unexpand_state (unexpand_byte all tab_size s b))) =
   λs.
     match s {
       MkUnexpandState e h p ↦
         match e {
-          MkExpandState c l ↦
+          MkExpandState c t l ↦
             λb.
-              λok.
-                small_rule
-                  tab_size
-                  c
-                  l
-                  b
-                  h
-                  p
-                  (stops c l b)
-                  ok
-                  (input_sp b)
-                  Refl
-                  (is_tab b)
-                  (bool_or all l)
-                  (held_single tab_size c h)
-                  (on_stop tab_size (column_after tab_size (MkExpandState c l) b))
-                  Refl
+              λvalid.
+                λok.
+                  small_rule
+                    tab_size
+                    c
+                    t
+                    l
+                    b
+                    h
+                    p
+                    (stops c t l b valid)
+                    ok
+                    (input_sp b)
+                    Refl
+                    (is_tab b)
+                    (bool_or all l)
+                    (held_single tab_size (MkExpandState c t l) h)
+                    (expand_on_stop
+                      (next_expand (expand_byte False tab_size (MkExpandState c t l) b)))
+                    (after_bridge tab_size (MkExpandState c t l) b valid)
         }
     }
 
@@ -4820,46 +5354,49 @@ theorem keep_on
       (sp_not_backspace : IsTrue (bool_not (is_backspace expand_sp)))
     : (s : UnexpandState)
       → (b : UInt8)
+      → coherent tab_size (state_column s)
       → IsTrue (on_ok tab_size all s)
       → IsTrue (on_ok tab_size all (unexpand_state (unexpand_byte all tab_size s b))) =
   λs.
     match s {
       MkUnexpandState e h p ↦
         match e {
-          MkExpandState c l ↦
+          MkExpandState c t l ↦
             λb.
-              λok.
-                on_rule
-                  all
-                  tab_size
-                  c
-                  l
-                  b
-                  h
-                  p
-                  (λsp_input.
-                    expand_other
-                      False
-                      tab_size
-                      c
-                      l
-                      b
-                      (sp_fact (λx. bool_not (is_newline x)) b sp_input sp_not_newline)
-                      (sp_fact (λx. bool_not (is_backspace x)) b sp_input sp_not_backspace)
-                      (not_and_true
-                        (is_tab b)
-                        (sp_fact (λx. bool_not (is_tab x)) b sp_input sp_not_tab)))
-                  ok
-                  (input_sp b)
-                  Refl
-                  (is_tab b)
-                  Refl
-                  (bool_or all l)
-                  Refl
-                  (held_single tab_size c h)
-                  Refl
-                  (on_stop tab_size (column_after tab_size (MkExpandState c l) b))
-                  Refl
+              λvalid.
+                λok.
+                  on_rule
+                    all
+                    tab_size
+                    c
+                    t
+                    l
+                    b
+                    h
+                    p
+                    (λsp_input.
+                      (other_fields
+                        tab_size
+                        c
+                        t
+                        l
+                        b
+                        (sp_fact (λx.bool_not (is_newline x)) b sp_input sp_not_newline)
+                        (sp_fact (λx.bool_not (is_backspace x)) b sp_input sp_not_backspace)
+                        (sp_fact (λx.bool_not (is_tab x)) b sp_input sp_not_tab)).2)
+                    valid
+                    ok
+                    (input_sp b)
+                    Refl
+                    (is_tab b)
+                    Refl
+                    (bool_or all l)
+                    Refl
+                    (held_single tab_size (MkExpandState c t l) h)
+                    (single_bridge tab_size (MkExpandState c t l) h valid)
+                    (expand_on_stop
+                      (next_expand (expand_byte False tab_size (MkExpandState c t l) b)))
+                    (after_bridge tab_size (MkExpandState c t l) b valid)
         }
     }
 
@@ -4871,46 +5408,67 @@ theorem keep_back
       (sp_backspace : IsTrue (is_backspace expand_sp))
     : (s : UnexpandState)
       → (b : UInt8)
+      → coherent tab_size (state_column s)
       → IsTrue (back_ok tab_size all s)
       → IsTrue (back_ok tab_size all (unexpand_state (unexpand_byte all tab_size s b))) =
   λs.
     match s {
       MkUnexpandState e h p ↦
         match e {
-          MkExpandState c l ↦
+          MkExpandState c t l ↦
             λb.
-              λok.
-                back_rule
-                  all
-                  tab_size
-                  c
-                  l
-                  b
-                  h
-                  p
-                  (λsp_input.
-                    expand_backspace
-                      False
-                      tab_size
-                      c
-                      l
-                      b
-                      (sp_fact is_backspace b sp_input sp_backspace)
-                      (sp_fact (λx. bool_not (is_newline x)) b sp_input sp_not_newline)
-                      (sp_fact (λx. bool_not (is_tab x)) b sp_input sp_not_tab))
-                  ok
-                  (input_sp b)
-                  Refl
-                  (is_tab b)
-                  Refl
-                  (bool_or all l)
-                  Refl
-                  (held_single tab_size c h)
-                  Refl
-                  (on_stop tab_size (column_after tab_size (MkExpandState c l) b))
-                  Refl
+              λvalid.
+                λok.
+                  back_rule
+                    all
+                    tab_size
+                    c
+                    t
+                    l
+                    b
+                    h
+                    p
+                    (λsp_input.
+                      back_fields
+                        tab_size
+                        c
+                        t
+                        l
+                        b
+                        (sp_fact is_backspace b sp_input sp_backspace)
+                        (sp_fact (λx. bool_not (is_newline x)) b sp_input sp_not_newline)
+                        (sp_fact (λx. bool_not (is_tab x)) b sp_input sp_not_tab))
+                    valid
+                    ok
+                    (input_sp b)
+                    Refl
+                    (is_tab b)
+                    Refl
+                    (bool_or all l)
+                    Refl
+                    (held_single tab_size (MkExpandState c t l) h)
+                    (single_bridge tab_size (MkExpandState c t l) h valid)
+                    (expand_on_stop
+                      (next_expand (expand_byte False tab_size (MkExpandState c t l) b)))
+                    (after_bridge tab_size (MkExpandState c t l) b valid)
         }
     }
+
+theorem byte_coherent
+      (all : Bool)
+      (tab_size : Nat)
+      (s : UnexpandState)
+      (b : UInt8)
+      (valid : coherent tab_size (state_column s))
+    : coherent tab_size (state_column (unexpand_state (unexpand_byte all tab_size s b))) =
+  J
+    (λx _. coherent tab_size x)
+    (expand_preserves_coherence False tab_size (state_column s) b valid)
+    (sym
+      ExpandState
+      (state_column (unexpand_state (unexpand_byte all tab_size s b)))
+      (next_expand (expand_byte False tab_size (state_column s) b))
+      (byte_column all tab_size s b))
 
 theorem keeps_from
       (inv : UnexpandState → Bool)
@@ -4918,25 +5476,30 @@ theorem keeps_from
       (tab_size : Nat)
       (rest : List UInt8)
       (ih : (s : UnexpandState)
+        → coherent
+        tab_size
+        (state_column s)
         → IsTrue
         (inv s)
         → IsTrue
         (inv (unexpand_state (unexpand_step all tab_size s rest))))
     : (step : UnexpandStep)
+      → coherent tab_size (state_column (unexpand_state step))
       → IsTrue (inv (unexpand_state step))
       → IsTrue (inv (unexpand_state (unexpand_from all tab_size rest step))) =
   λstep.
     match step {
       MkUnexpandStep e1 s1 ↦
-        λok.
-          J
-            (λx _. IsTrue (inv x))
-            (ih s1 ok)
-            (sym
-              UnexpandState
-              (unexpand_state (unexpand_glue e1 (unexpand_step all tab_size s1 rest)))
-              (unexpand_state (unexpand_step all tab_size s1 rest))
-              (uglue_state e1 (unexpand_step all tab_size s1 rest)))
+        λvalid.
+          λok.
+            J
+              (λx _. IsTrue (inv x))
+              (ih s1 valid ok)
+              (sym
+                UnexpandState
+                (unexpand_state (unexpand_glue e1 (unexpand_step all tab_size s1 rest)))
+                (unexpand_state (unexpand_step all tab_size s1 rest))
+                (uglue_state e1 (unexpand_step all tab_size s1 rest)))
     }
 
 theorem keeps_list
@@ -4945,27 +5508,33 @@ theorem keeps_list
       (tab_size : Nat)
       (keep : (s : UnexpandState)
         → (b : UInt8)
+        → coherent
+        tab_size
+        (state_column s)
         → IsTrue
         (inv s)
         → IsTrue
         (inv (unexpand_state (unexpand_byte all tab_size s b))))
       (xs : List UInt8)
     : (s : UnexpandState)
+      → coherent tab_size (state_column s)
       → IsTrue (inv s)
       → IsTrue (inv (unexpand_state (unexpand_step all tab_size s xs))) =
   match xs {
-    Nil ↦ λs. λok. ok;
+    Nil ↦ λs. λvalid. λok. ok;
     Cons b rest ↦
       λs.
-        λok.
-          keeps_from
-            inv
-            all
-            tab_size
-            rest
-            (keeps_list inv all tab_size keep rest)
-            (unexpand_byte all tab_size s b)
-            (keep s b ok)
+        λvalid.
+          λok.
+            keeps_from
+              inv
+              all
+              tab_size
+              rest
+              (keeps_list inv all tab_size keep rest)
+              (unexpand_byte all tab_size s b)
+              (byte_coherent all tab_size s b valid)
+              (keep s b valid ok)
   }
 
 theorem held_bound
@@ -4975,10 +5544,10 @@ theorem held_bound
         → IsTrue
         (inv s)
         → IsTrue
-        (leq_nat (state_held s) (effective_spacing tab_size)))
+        (leq_nat (state_held s) (expand_width tab_size)))
     : (step : UnexpandStep)
       → IsTrue (inv (unexpand_state step))
-      → IsTrue (leq_nat (unexpand_held step) (effective_spacing tab_size)) =
+      → IsTrue (leq_nat (unexpand_held step) (expand_width tab_size)) =
   λstep.
     match step {
       MkUnexpandStep emitted s ↦
@@ -4993,6 +5562,9 @@ theorem bounded_by
       (tab_size : Nat)
       (keep : (s : UnexpandState)
         → (b : UInt8)
+        → coherent
+        tab_size
+        (state_column s)
         → IsTrue
         (inv s)
         → IsTrue
@@ -5001,27 +5573,83 @@ theorem bounded_by
         → IsTrue
         (inv s)
         → IsTrue
-        (leq_nat (state_held s) (effective_spacing tab_size)))
+        (leq_nat (state_held s) (expand_width tab_size)))
       (start : IsTrue (inv unexpand_start))
       (xs : List UInt8)
     : IsTrue
         (leq_nat
           (unexpand_held (unexpand_step all tab_size unexpand_start xs))
-          (effective_spacing tab_size)) =
+          (expand_width tab_size)) =
   held_bound
     inv
     tab_size
     bounds
     (unexpand_step all tab_size unexpand_start xs)
-    (keeps_list inv all tab_size keep xs unexpand_start start)
+    (keeps_list inv all tab_size keep xs unexpand_start (expand_start_coherent tab_size) start)
+
+theorem on_ok_move
+      (tab_size : Nat)
+      (all : Bool)
+      (e : ExpandState)
+      (h : Nat)
+      (p : Bool)
+      (c2 : Nat)
+      (l2 : Bool)
+      (ec : Equal Nat (expand_column e) c2)
+      (el : Equal Bool (expand_leading e) l2)
+      (ok : IsTrue (on_ok tab_size all (MkUnexpandState (MkExpandState c2 Zero l2) h p)))
+    : IsTrue (on_ok tab_size all (MkUnexpandState e h p)) =
+  J
+    (λx _.
+      IsTrue
+        (bool_and
+          (leq_nat h (expand_width tab_size))
+          (bool_or (on_fits tab_size x h) (bool_not (bool_or all (expand_leading e))))))
+    (J
+      (λy _.
+        IsTrue
+          (bool_and
+            (leq_nat h (expand_width tab_size))
+            (bool_or (on_fits tab_size c2 h) (bool_not (bool_or all y)))))
+      ok
+      (sym Bool (expand_leading e) l2 el))
+    (sym Nat (expand_column e) c2 ec)
+
+theorem back_ok_move
+      (tab_size : Nat)
+      (all : Bool)
+      (e : ExpandState)
+      (h : Nat)
+      (p : Bool)
+      (c2 : Nat)
+      (l2 : Bool)
+      (ec : Equal Nat (expand_column e) c2)
+      (el : Equal Bool (expand_leading e) l2)
+      (ok : IsTrue (back_ok tab_size all (MkUnexpandState (MkExpandState c2 Zero l2) h p)))
+    : IsTrue (back_ok tab_size all (MkUnexpandState e h p)) =
+  J
+    (λx _.
+      IsTrue
+        (bool_and
+          (leq_nat h (expand_width tab_size))
+          (bool_or (back_fits tab_size x h) (bool_not (bool_or all (expand_leading e))))))
+    (J
+      (λy _.
+        IsTrue
+          (bool_and
+            (leq_nat h (expand_width tab_size))
+            (bool_or (back_fits tab_size c2 h) (bool_not (bool_or all y)))))
+      ok
+      (sym Bool (expand_leading e) l2 el))
+    (sym Nat (expand_column e) c2 ec)
 
 theorem small_bound
       (tab_size : Nat) (s : UnexpandState) (ok : IsTrue (small_ok s))
-    : IsTrue (leq_nat (state_held s) (effective_spacing tab_size)) =
+    : IsTrue (leq_nat (state_held s) (expand_width tab_size)) =
   (proof trans for leq_nat)
     (state_held s)
     (Suc Zero)
-    (effective_spacing tab_size)
+    (expand_width tab_size)
     ok
     (one_le_spacing tab_size)
 
@@ -5029,14 +5657,16 @@ theorem on_bound
       (tab_size : Nat) (all : Bool)
     : (s : UnexpandState)
       → IsTrue (on_ok tab_size all s)
-      → IsTrue (leq_nat (state_held s) (effective_spacing tab_size)) =
+      → IsTrue (leq_nat (state_held s) (expand_width tab_size)) =
   λs.
     match s {
       MkUnexpandState e h p ↦
         λok.
           and_left
-            (leq_nat h (effective_spacing tab_size))
-            (bool_or (on_fits tab_size (column e) h) (bool_not (bool_or all (leading e))))
+            (leq_nat h (expand_width tab_size))
+            (bool_or
+              (on_fits tab_size (expand_column e) h)
+              (bool_not (bool_or all (expand_leading e))))
             ok
     }
 
@@ -5044,14 +5674,16 @@ theorem back_bound
       (tab_size : Nat) (all : Bool)
     : (s : UnexpandState)
       → IsTrue (back_ok tab_size all s)
-      → IsTrue (leq_nat (state_held s) (effective_spacing tab_size)) =
+      → IsTrue (leq_nat (state_held s) (expand_width tab_size)) =
   λs.
     match s {
       MkUnexpandState e h p ↦
         λok.
           and_left
-            (leq_nat h (effective_spacing tab_size))
-            (bool_or (back_fits tab_size (column e) h) (bool_not (bool_or all (leading e))))
+            (leq_nat h (expand_width tab_size))
+            (bool_or
+              (back_fits tab_size (expand_column e) h)
+              (bool_not (bool_or all (expand_leading e))))
             ok
     }
 
@@ -5060,7 +5692,7 @@ theorem bounded_for
     : IsTrue
         (leq_nat
           (unexpand_held (unexpand_step all tab_size unexpand_start xs))
-          (effective_spacing tab_size)) =
+          (expand_width tab_size)) =
   match move {
     MoveReset sp_newline ↦
       bounded_by
@@ -5182,34 +5814,69 @@ theorem tab_not_backspace
     (int_apart (9 : Int) (8 : Int) (λe. absurd e) (eq_int (9 : Int) (8 : Int)) Proved)
     (sym Int (uint8_to_int b) (9 : Int) (int_eq_sound (uint8_to_int b) (9 : Int) tab))
 
+theorem rep_other
+      (f : Classifiers)
+      (tab_size : Nat)
+      (c : Nat)
+      (l : Bool)
+      (b : UInt8)
+      (not_newline : IsTrue (bool_not (is_newline b)))
+      (not_backspace : IsTrue (bool_not (is_backspace b)))
+      (not_tab : IsTrue (bool_not (is_tab b)))
+      (blank : IsTrue (is_blank b))
+    : Equal ExpandStep
+        (expand_byte False tab_size (rep tab_size c l) b)
+        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (rep tab_size (Suc c) l)) =
+  let fields =
+    other_fields
+      tab_size
+      c
+      (state_cache (next_expand (expand_step False tab_size expand_start (held_spaces c))))
+      l
+      b
+      not_newline
+      not_backspace
+      not_tab
+  in
+    step_ext
+      (expand_byte False tab_size (rep tab_size c l) b)
+      (MkExpandStep (Cons UInt8 b (Nil UInt8)) (rep tab_size (Suc c) l))
+      fields.1
+      (state_ext
+        tab_size
+        (next_expand (expand_byte False tab_size (rep tab_size c l) b))
+        (rep tab_size (Suc c) l)
+        (expand_preserves_coherence
+          False
+          tab_size
+          (rep tab_size c l)
+          b
+          (rep_coherent f tab_size c l))
+        (rep_coherent f tab_size (Suc c) l)
+        fields.2.1
+        (trans
+          Bool
+          (expand_leading (next_expand (expand_byte False tab_size (rep tab_size c l) b)))
+          (bool_and l (is_blank b))
+          l
+          fields.2.2
+          (and_true_right l (is_blank b) blank)))
+
 theorem sp_step
       (f : Classifiers) (tab_size : Nat) (c : Nat) (l : Bool)
     : Equal ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) expand_sp)
-        (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) l)) =
-  trans
-    ExpandStep
-    (expand_byte False tab_size (MkExpandState c l) expand_sp)
-    (MkExpandStep
-      (Cons UInt8 expand_sp (Nil UInt8))
-      (MkExpandState (Suc c) (bool_and l (is_blank expand_sp))))
-    (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) l))
-    (expand_other
-      False
-      tab_size
-      c
-      l
-      expand_sp
-      (sp_not_newline_of f)
-      (sp_not_backspace_of f)
-      (not_and_true (is_tab expand_sp) (sp_not_tab_of f)))
-    (cong
-      Bool
-      ExpandStep
-      (bool_and l (is_blank expand_sp))
-      l
-      (λv. MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) v))
-      (and_true_right l (is_blank expand_sp) (sp_blank_of f)))
+        (expand_byte False tab_size (rep tab_size c l) expand_sp)
+        (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (rep tab_size (Suc c) l)) =
+  rep_other
+    f
+    tab_size
+    c
+    l
+    expand_sp
+    (sp_not_newline_of f)
+    (sp_not_backspace_of f)
+    (sp_not_tab_of f)
+    (sp_blank_of f)
 
 theorem sp_input_step
       (f : Classifiers)
@@ -5219,24 +5886,18 @@ theorem sp_input_step
       (b : UInt8)
       (sp_input : IsTrue (uint8_deceq_eq b expand_sp))
     : Equal ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) b)
-        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (MkExpandState (Suc c) l)) =
-  first_space_preserves
+        (expand_byte False tab_size (rep tab_size c l) b)
+        (MkExpandStep (Cons UInt8 b (Nil UInt8)) (rep tab_size (Suc c) l)) =
+  rep_other
+    f
     tab_size
     c
     l
     b
-    sp_input
-    (expand_other
-      False
-      tab_size
-      c
-      l
-      b
-      (sp_fact (λx. bool_not (is_newline x)) b sp_input (sp_not_newline_of f))
-      (sp_fact (λx. bool_not (is_backspace x)) b sp_input (sp_not_backspace_of f)))
-    (sp_not_tab_of f)
-    (sp_blank_of f)
+    (sp_fact (λx. bool_not (is_newline x)) b sp_input (sp_not_newline_of f))
+    (sp_fact (λx. bool_not (is_backspace x)) b sp_input (sp_not_backspace_of f))
+    (sp_fact (λx. bool_not (is_tab x)) b sp_input (sp_not_tab_of f))
+    (sp_fact is_blank b sp_input (sp_blank_of f))
 
 theorem cons_both
       (y1 : UInt8)
@@ -5302,19 +5963,22 @@ theorem expand_parts
 theorem ht_core
       (m : Nat)
       (c : Nat)
+      (t : Nat)
       (l : Bool)
-      (t : UInt8)
-      (tab : IsTrue (is_tab t))
-      (not_newline : IsTrue (bool_not (is_newline t)))
-      (not_backspace : IsTrue (bool_not (is_backspace t)))
+      (tb : UInt8)
+      (valid : coherent (Suc m) (MkExpandState c t l))
+      (tab : IsTrue (is_tab tb))
+      (not_newline : IsTrue (bool_not (is_newline tb)))
+      (not_backspace : IsTrue (bool_not (is_backspace tb)))
     : Equal ExpandStep
-        (expand_byte False (Suc m) (MkExpandState c l) t)
+        (expand_byte False (Suc m) (MkExpandState c t l) tb)
         (MkExpandStep
           (held_spaces (stop_distance (Suc m) c))
-          (MkExpandState (add c (stop_distance (Suc m) c)) l)) =
+          (MkExpandState (add c (stop_distance (Suc m) c)) Zero l)) =
   let
-    stops = expand_stops False (Suc m) c l t Proved tab Proved not_newline not_backspace;
-    step = expand_byte False (Suc m) (MkExpandState c l) t;
+    stops =
+      expand_stops False (Suc m) c t l tb valid Proved tab Proved not_newline not_backspace;
+    step = expand_byte False (Suc m) (MkExpandState c t l) tb;
     width = length UInt8 (expand_emissions step);
     gap = stop_distance (Suc m) c;
     width_gap = unique_distance m c width stops.2.1 stops.2.2.1 stops.2.2.2.1
@@ -5323,13 +5987,13 @@ theorem ht_core
       ExpandStep
       step
       (MkExpandStep (expand_emissions step) (next_expand step))
-      (MkExpandStep (held_spaces gap) (MkExpandState (add c gap) l))
+      (MkExpandStep (held_spaces gap) (MkExpandState (add c gap) Zero l))
       (expand_eta step)
       (expand_parts
         (expand_emissions step)
         (held_spaces gap)
         (next_expand step)
-        (MkExpandState (add c gap) l)
+        (MkExpandState (add c gap) Zero l)
         (trans
           (List UInt8)
           (expand_emissions step)
@@ -5340,35 +6004,94 @@ theorem ht_core
         (trans
           ExpandState
           (next_expand step)
-          (MkExpandState (add c width) l)
-          (MkExpandState (add c gap) l)
+          (MkExpandState (add c width) Zero l)
+          (MkExpandState (add c gap) Zero l)
           stops.2.2.2.2
-          (cong Nat ExpandState width gap (λx. MkExpandState (add c x) l) width_gap)))
+          (cong Nat ExpandState width gap (λx. MkExpandState (add c x) Zero l) width_gap)))
 
 theorem ht_step
       (tab_size : Nat)
       (c : Nat)
+      (t : Nat)
       (l : Bool)
-      (t : UInt8)
-      (tab : IsTrue (is_tab t))
-      (not_newline : IsTrue (bool_not (is_newline t)))
-      (not_backspace : IsTrue (bool_not (is_backspace t)))
-    : Equal ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) t)
+      (tb : UInt8)
+      (tab : IsTrue (is_tab tb))
+      (not_newline : IsTrue (bool_not (is_newline tb)))
+      (not_backspace : IsTrue (bool_not (is_backspace tb)))
+    : coherent tab_size (MkExpandState c t l)
+      → Equal ExpandStep
+        (expand_byte False tab_size (MkExpandState c t l) tb)
         (MkExpandStep
-          (held_spaces (stop_distance (effective_spacing tab_size) c))
-          (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l)) =
+          (held_spaces (stop_distance (expand_width tab_size) c))
+          (MkExpandState (add c (stop_distance (expand_width tab_size) c)) Zero l)) =
   match tab_size {
-    Zero ↦ ht_core Zero c l t tab not_newline not_backspace;
-    Suc k ↦ ht_core k c l t tab not_newline not_backspace
+    Zero ↦ λvalid. ht_core Zero c t l tb valid tab not_newline not_backspace;
+    Suc k ↦ λvalid. ht_core k c t l tb valid tab not_newline not_backspace
   }
+
+theorem rep_ht
+      (f : Classifiers)
+      (tab_size : Nat)
+      (c : Nat)
+      (l : Bool)
+      (tb : UInt8)
+      (tab : IsTrue (is_tab tb))
+      (not_newline : IsTrue (bool_not (is_newline tb)))
+      (not_backspace : IsTrue (bool_not (is_backspace tb)))
+    : Equal ExpandStep
+        (expand_byte False tab_size (rep tab_size c l) tb)
+        (MkExpandStep
+          (held_spaces (stop_distance (expand_width tab_size) c))
+          (rep tab_size (add c (stop_distance (expand_width tab_size) c)) l)) =
+  let
+    gap = stop_distance (expand_width tab_size) c;
+    step =
+      ht_step
+        tab_size
+        c
+        (state_cache (next_expand (expand_step False tab_size expand_start (held_spaces c))))
+        l
+        tb
+        tab
+        not_newline
+        not_backspace
+        (rep_coherent f tab_size c l)
+  in
+    trans
+      ExpandStep
+      (expand_byte False tab_size (rep tab_size c l) tb)
+      (MkExpandStep (held_spaces gap) (MkExpandState (add c gap) Zero l))
+      (MkExpandStep (held_spaces gap) (rep tab_size (add c gap) l))
+      step
+      (cong
+        ExpandState
+        ExpandStep
+        (MkExpandState (add c gap) Zero l)
+        (rep tab_size (add c gap) l)
+        (λx. MkExpandStep (held_spaces gap) x)
+        (state_ext
+          tab_size
+          (MkExpandState (add c gap) Zero l)
+          (rep tab_size (add c gap) l)
+          (J
+            (λst _. coherent tab_size (next_expand st))
+            (expand_preserves_coherence
+              False
+              tab_size
+              (rep tab_size c l)
+              tb
+              (rep_coherent f tab_size c l))
+            step)
+          (rep_coherent f tab_size (add c gap) l)
+          Refl
+          Refl))
 
 theorem spaces_run
       (f : Classifiers) (tab_size : Nat) (l : Bool) (k : Nat)
     : (c : Nat)
       → Equal ExpandStep
-        (expand_step False tab_size (MkExpandState c l) (held_spaces k))
-        (MkExpandStep (held_spaces k) (MkExpandState (add c k) l)) =
+        (expand_step False tab_size (rep tab_size c l) (held_spaces k))
+        (MkExpandStep (held_spaces k) (rep tab_size (add c k) l)) =
   match k {
     Zero ↦ λc. Refl;
     Suc k2 ↦
@@ -5378,30 +6101,30 @@ theorem spaces_run
           (expand_from
             tab_size
             (held_spaces k2)
-            (expand_byte False tab_size (MkExpandState c l) expand_sp))
+            (expand_byte False tab_size (rep tab_size c l) expand_sp))
           (expand_glue
             (Cons UInt8 expand_sp (Nil UInt8))
-            (expand_step False tab_size (MkExpandState (Suc c) l) (held_spaces k2)))
-          (MkExpandStep (held_spaces (Suc k2)) (MkExpandState (add c (Suc k2)) l))
+            (expand_step False tab_size (rep tab_size (Suc c) l) (held_spaces k2)))
+          (MkExpandStep (held_spaces (Suc k2)) (rep tab_size (add c (Suc k2)) l))
           (cong
             ExpandStep
             ExpandStep
-            (expand_byte False tab_size (MkExpandState c l) expand_sp)
-            (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (MkExpandState (Suc c) l))
+            (expand_byte False tab_size (rep tab_size c l) expand_sp)
+            (MkExpandStep (Cons UInt8 expand_sp (Nil UInt8)) (rep tab_size (Suc c) l))
             (expand_from tab_size (held_spaces k2))
             (sp_step f tab_size c l))
           (trans
             ExpandStep
             (expand_glue
               (Cons UInt8 expand_sp (Nil UInt8))
-              (expand_step False tab_size (MkExpandState (Suc c) l) (held_spaces k2)))
-            (MkExpandStep (held_spaces (Suc k2)) (MkExpandState (add (Suc c) k2) l))
-            (MkExpandStep (held_spaces (Suc k2)) (MkExpandState (add c (Suc k2)) l))
+              (expand_step False tab_size (rep tab_size (Suc c) l) (held_spaces k2)))
+            (MkExpandStep (held_spaces (Suc k2)) (rep tab_size (add (Suc c) k2) l))
+            (MkExpandStep (held_spaces (Suc k2)) (rep tab_size (add c (Suc k2)) l))
             (cong
               ExpandStep
               ExpandStep
-              (expand_step False tab_size (MkExpandState (Suc c) l) (held_spaces k2))
-              (MkExpandStep (held_spaces k2) (MkExpandState (add (Suc c) k2) l))
+              (expand_step False tab_size (rep tab_size (Suc c) l) (held_spaces k2))
+              (MkExpandStep (held_spaces k2) (rep tab_size (add (Suc c) k2) l))
               (expand_glue (Cons UInt8 expand_sp (Nil UInt8)))
               (spaces_run f tab_size l k2 (Suc c)))
             (cong
@@ -5409,20 +6132,20 @@ theorem spaces_run
               ExpandStep
               (add (Suc c) k2)
               (Suc (add c k2))
-              (λx. MkExpandStep (held_spaces (Suc k2)) (MkExpandState x l))
+              (λx. MkExpandStep (held_spaces (Suc k2)) (rep tab_size x l))
               ((proof suc_l for add) c k2)))
   }
 
 theorem spaces_next
       (f : Classifiers) (tab_size : Nat) (c : Nat) (l : Bool) (k : Nat)
     : Equal ExpandState
-        (next_expand (expand_step False tab_size (MkExpandState c l) (held_spaces k)))
-        (MkExpandState (add c k) l) =
+        (next_expand (expand_step False tab_size (rep tab_size c l) (held_spaces k)))
+        (rep tab_size (add c k) l) =
   cong
     ExpandStep
     ExpandState
-    (expand_step False tab_size (MkExpandState c l) (held_spaces k))
-    (MkExpandStep (held_spaces k) (MkExpandState (add c k) l))
+    (expand_step False tab_size (rep tab_size c l) (held_spaces k))
+    (MkExpandStep (held_spaces k) (rep tab_size (add c k) l))
     next_expand
     (spaces_run f tab_size l k c)
 
@@ -5606,47 +6329,47 @@ theorem tab_as_spaces
       (k : Nat)
       (step : Equal
         ExpandStep
-        (expand_byte False tab_size (MkExpandState c l) t)
+        (expand_byte False tab_size (rep tab_size c l) t)
         (MkExpandStep
-          (held_spaces (stop_distance (effective_spacing tab_size) c))
-          (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l)))
-      (gap : Equal Nat (stop_distance (effective_spacing tab_size) c) k)
+          (held_spaces (stop_distance (expand_width tab_size) c))
+          (rep tab_size (add c (stop_distance (expand_width tab_size) c)) l)))
+      (gap : Equal Nat (stop_distance (expand_width tab_size) c) k)
     : Equal ExpandStep
-        (expand_step False tab_size (MkExpandState c l) (Cons UInt8 t (Nil UInt8)))
-        (expand_step False tab_size (MkExpandState c l) (held_spaces k)) =
+        (expand_step False tab_size (rep tab_size c l) (Cons UInt8 t (Nil UInt8)))
+        (expand_step False tab_size (rep tab_size c l) (held_spaces k)) =
   trans
     ExpandStep
-    (expand_step False tab_size (MkExpandState c l) (Cons UInt8 t (Nil UInt8)))
+    (expand_step False tab_size (rep tab_size c l) (Cons UInt8 t (Nil UInt8)))
     (MkExpandStep
-      (held_spaces (stop_distance (effective_spacing tab_size) c))
-      (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l))
-    (expand_step False tab_size (MkExpandState c l) (held_spaces k))
+      (held_spaces (stop_distance (expand_width tab_size) c))
+      (rep tab_size (add c (stop_distance (expand_width tab_size) c)) l))
+    (expand_step False tab_size (rep tab_size c l) (held_spaces k))
     (single_byte
       tab_size
-      (MkExpandState c l)
+      (rep tab_size c l)
       t
-      (held_spaces (stop_distance (effective_spacing tab_size) c))
-      (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l)
+      (held_spaces (stop_distance (expand_width tab_size) c))
+      (rep tab_size (add c (stop_distance (expand_width tab_size) c)) l)
       step)
     (J
       (λx _.
         Equal
           ExpandStep
           (MkExpandStep
-            (held_spaces (stop_distance (effective_spacing tab_size) c))
-            (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l))
-          (expand_step False tab_size (MkExpandState c l) (held_spaces x)))
+            (held_spaces (stop_distance (expand_width tab_size) c))
+            (rep tab_size (add c (stop_distance (expand_width tab_size) c)) l))
+          (expand_step False tab_size (rep tab_size c l) (held_spaces x)))
       (sym
         ExpandStep
         (expand_step
           False
           tab_size
-          (MkExpandState c l)
-          (held_spaces (stop_distance (effective_spacing tab_size) c)))
+          (rep tab_size c l)
+          (held_spaces (stop_distance (expand_width tab_size) c)))
         (MkExpandStep
-          (held_spaces (stop_distance (effective_spacing tab_size) c))
-          (MkExpandState (add c (stop_distance (effective_spacing tab_size) c)) l))
-        (spaces_run f tab_size l (stop_distance (effective_spacing tab_size) c) c))
+          (held_spaces (stop_distance (expand_width tab_size) c))
+          (rep tab_size (add c (stop_distance (expand_width tab_size) c)) l))
+        (spaces_run f tab_size l (stop_distance (expand_width tab_size) c) c))
       gap)
 
 theorem ht_as_spaces
@@ -5655,10 +6378,10 @@ theorem ht_as_spaces
       (c : Nat)
       (l : Bool)
       (k : Nat)
-      (gap : Equal Nat (stop_distance (effective_spacing tab_size) c) k)
+      (gap : Equal Nat (stop_distance (expand_width tab_size) c) k)
     : Equal ExpandStep
-        (expand_step False tab_size (MkExpandState c l) (Cons UInt8 unexpand_ht (Nil UInt8)))
-        (expand_step False tab_size (MkExpandState c l) (held_spaces k)) =
+        (expand_step False tab_size (rep tab_size c l) (Cons UInt8 unexpand_ht (Nil UInt8)))
+        (expand_step False tab_size (rep tab_size c l) (held_spaces k)) =
   tab_as_spaces
     f
     tab_size
@@ -5666,7 +6389,8 @@ theorem ht_as_spaces
     l
     unexpand_ht
     k
-    (ht_step
+    (rep_ht
+      f
       tab_size
       c
       l
@@ -5684,10 +6408,10 @@ theorem input_tab_as_spaces
       (b : UInt8)
       (k : Nat)
       (tab : IsTrue (is_tab b))
-      (gap : Equal Nat (stop_distance (effective_spacing tab_size) c) k)
+      (gap : Equal Nat (stop_distance (expand_width tab_size) c) k)
     : Equal ExpandStep
-        (expand_step False tab_size (MkExpandState c l) (Cons UInt8 b (Nil UInt8)))
-        (expand_step False tab_size (MkExpandState c l) (held_spaces k)) =
+        (expand_step False tab_size (rep tab_size c l) (Cons UInt8 b (Nil UInt8)))
+        (expand_step False tab_size (rep tab_size c l) (held_spaces k)) =
   tab_as_spaces
     f
     tab_size
@@ -5695,7 +6419,7 @@ theorem input_tab_as_spaces
     l
     b
     k
-    (ht_step tab_size c l b tab (tab_not_newline b tab) (tab_not_backspace b tab))
+    (rep_ht f tab_size c l b tab (tab_not_newline b tab) (tab_not_backspace b tab))
     gap
 ```
 
@@ -5787,7 +6511,7 @@ theorem stop_distance_positive
 
 theorem spacing_distance_positive
       (tab_size : Nat) (c : Nat)
-    : IsTrue (lt_nat Zero (stop_distance (effective_spacing tab_size) c)) =
+    : IsTrue (lt_nat Zero (stop_distance (expand_width tab_size) c)) =
   match tab_size {
     Zero ↦ stop_distance_positive Zero c;
     Suc k ↦ stop_distance_positive k c
@@ -6112,10 +6836,21 @@ on a byte comparison refines only the occurrences written as that
 comparison. `unexpand_rule` takes the tests as arguments, and each proof
 passes the computed values to a lemma that splits on a variable.
 
-**Counting stops.** `stop_distance` counts down with the column instead of
-computing a remainder, so its facts follow by induction on the column.
+**The cache in the rules, the column in the proofs.** The byte rules read
+`expand_on_stop` and never count. The round trip and the bound argue about
+columns with the proof-side `on_stop` and `stop_distance`, which count down
+with the column instead of computing a remainder, so their facts follow by
+induction on the column. `stop_bridge` equates the two tests on every
+coherent state through the two bridge laws of `Data.Text.Expand`, and
+`steps_coherent` carries coherence from `unexpand_start` along any input.
 `unique_distance` is the one bridge to the divisibility form of
 `expand_stops`.
+
+**States rebuilt from their fields.** This package cannot spell the stop
+distance that `Data.Text.Expand` caches. `rep` builds a coherent state from a
+column and a leading flag, and `state_ext` shows that two coherent states
+with the same column and flag are equal. The round trip compares states in
+that form.
 
 **An anchor for the round trip.** A held run is compared from the column
 where it started, not from the current column. From there, the old held SPs
@@ -6159,35 +6894,40 @@ premises.
    `List UInt8` or `Nat`, or a case analysis on constructors. The column comes
    from `expand_byte`; SP is tested with `uint8_deceq_eq`, and the `Bytes`
    operation uses `bytes_to_list` and `list_to_bytes`. The package uses
-   `ExpandState`, `MkExpandState`, `ExpandStep`, `MkExpandStep`,
-   `expand_start`, `expand_sp`, `is_tab`, `is_backspace`, `expand_byte`,
-   `expand_step`, `expand_list` and the theorems `expand_newline`,
-   `expand_backspace`, `expand_other`, `expand_stops` and `expand_chunked`
-   from `Data.Text.Expand`; `is_newline` from `Data.Text.Lines`; `is_blank`
-   from `Data.Text.Fold`; `Divides` and `MkDivides` from
-   `Algorithm.Numeric.Gcd`; `list_append`, its `assoc` and `right_unit`
-   proofs, and `list_all` from `Data.Collections.Derived`; `length` from
-   `Data.Collections.List`; `add`, `add_cancel_r`, `mul` and the `zero_l`,
+   `ExpandState`, `MkExpandState`, `ExpandStep`, `MkExpandStep`, `expand_start`,
+   `expand_column`, `expand_leading`, `expand_on_stop`, `expand_width`,
+   `coherent`, `expand_sp`, `is_tab`, `is_backspace`, `expand_byte`,
+   `expand_step`, `expand_list`, the theorems `expand_newline`,
+   `expand_backspace`, `expand_other`, `expand_chunked`,
+   `expand_start_coherent`, `expand_preserves_coherence` and
+   `expand_divides_on_stop`, and the functions `expand_stops` and
+   `expand_on_stop_divides` from `Data.Text.Expand`; `is_newline` from
+   `Data.Text.Lines`; `is_blank` from `Data.Text.Fold`; `Divides` and
+   `MkDivides` from `Algorithm.Numeric.Gcd`; `list_append`, its `assoc` and
+   `right_unit` proofs, and `list_all` from `Data.Collections.Derived`; `length`
+   from `Data.Collections.List`; `add`, `add_cancel_r`, `mul` and the `zero_l`,
    `suc_l` and `comm` proofs for `add` from `Data.Numeric.Nat.Arithmetic`;
    `sub`, `lt_nat`, its order proofs, and `leq_nat_add_left_bound` from
    `Data.Numeric.Nat.Order`; `IsTrue`, `leq_nat` and its `refl`, `trans` and
    `antisym` proofs, `bool_and`, `bool_not`, `bool_or`, `uint8_deceq_eq` and
    `uint8_deceq_sound` from `Core.Classes.LawfulClasses`; `Both` from
-   `Core.Logic.And`; `And` from `Core.Logic.Conjunction`; and `cong`, `sym`
-   and `trans` from `Core.Logic.Transport`. Nothing in `Data.Text.Expand`
-   changes.
+   `Core.Logic.And`; `And` from `Core.Logic.Conjunction`; and `cong`, `sym` and
+   `trans` from `Core.Logic.Transport`.
 5. **`trusted_base()` delta.** **Zero.** The entry declares no postulate,
    `Axiom`, foreign declaration or primitive, and loading it leaves the
    `trusted_base()` identity set unchanged. The byte-disjointness lemmas use
    the prelude's `int_eq_sound`, which is already in the identity set. No law
    needs kernel conversion of `bytes_to_list` or `uint8_to_int`.
 6. **Proof families.** `unexpand_round_trip` rests on `round_list`,
-   `byte_round`, `reached_state`, `ht_as_spaces` and `unique_distance`.
+   `byte_round`, `reached_state`, `ht_as_spaces`, `unique_distance`, and the
+   coherence lemmas `rep_coherent`, `state_ext`, `estate_eta` and
+   `stop_bridge`.
    `unexpand_column_agreement` rests on `column_agree` and `byte_column`.
    `unexpand_chunked` rests on `ustep_parts`, `uchunk_emissions` and
-   `uchunk_state`. `unexpand_bounded` rests on `classify_move`, `bounded_by`
-   and the rule lemmas `small_rule`, `on_rule` and `back_rule`.
-   `unexpand_single_blank` rests on `first_space_preserves` and `l5_first`;
+   `uchunk_state`. `unexpand_bounded` rests on `classify_move`, `bounded_by`,
+   `byte_coherent`, `after_bridge` and the rule lemmas `small_rule`,
+   `on_rule` and `back_rule`. `unexpand_single_blank` rests on `l5_first`,
+   `held_single_flushes` and `second_converts`;
    `unexpand_converts`, `unexpand_tab_absorbs` and `unexpand_leading_scope`
    rest on `rule_converts`, `rule_absorbs` and `rule_copies`.
 7. **Consumers.** The coreutils `unexpand` client.

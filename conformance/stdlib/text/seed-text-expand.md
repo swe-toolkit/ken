@@ -2,7 +2,8 @@
 
 Format: [conformance case format](../../README.md).
 Spec: [§80](../../../spec/50-stdlib/80-tab-expansion.md).
-Frame: SPEC-DATA-TEXT-EXPAND AC-2 and Architect ruling `evt_sk2358b0ky3n`.
+Frames: SPEC-DATA-TEXT-EXPAND AC-2 (Architect ruling `evt_sk2358b0ky3n`)
+and CAT-DATA-TEXT-EXPAND-TAB-COST AC-3/AC-4 (joint spec and catalog cut).
 
 These are authored expectations, not executed results. All rows use tab
 spacing four. The byte notation uses `\x08` for BS, `\r` for CR, and `\t`
@@ -14,10 +15,11 @@ for HT. Spaces inside the quoted output are SP bytes.
 - given: with `initial = False`, feed `b"a\x08b\tc"` once or feed
   `b"a\x08b"` followed by `b"\tc"` with the returned state.
 - expect: both produce `b"a\x08b   c"`. The first split feed emits
-  `b"a\x08b"` and leaves column one: `a` advances, BS backs up, and
-  `b` advances again.
-- refused twin: reset only the column before the second feed. It
-  produces `b"a\x08b    c"`, which must fail the same byte comparison.
+  `b"a\x08b"` and leaves column one with `to_stop = 3`: `a` advances,
+  BS backs up, and `b` advances again.
+- refused twin: reset the column and its cache to zero before the second
+  feed, preserving `leading`. It produces `b"a\x08b    c"`, which must
+  fail the same byte comparison.
 - why: the next stop is three columns away at column one, but four
   columns away at the reset column zero.
 
@@ -28,9 +30,11 @@ for HT. Spaces inside the quoted output are SP bytes.
   its own single-byte step between the prefix `b"ab"` and suffix
   `b"c\td"`, carrying state at both boundaries.
 - expect: both produce `b"ab\rc    d"`. CR is copied and advances the
-  column to three; `c` advances it to four, so HT advances to eight.
-- refused twin: copy CR as before but replace its returned column with
-  zero. It produces `b"ab\rc   d"`, which must fail the same comparison.
+  column to three with `to_stop = 1`; `c` advances it to four, so HT
+  advances to eight.
+- refused twin: copy CR as before but replace its returned column and
+  cache with zero, preserving `leading`. It produces `b"ab\rc   d"`,
+  which must fail the same comparison.
 - why: the CR transition advances the column; it does not reset it like
   LF. The carried control uses the same explicit CR step as the twin.
 
@@ -58,7 +62,7 @@ const spacing : Nat = Suc (Suc (Suc (Suc Zero)))
 
 fn reset_column (s : ExpandState) : ExpandState =
   match s {
-    MkExpandState column leading ↦ MkExpandState Zero leading
+    MkExpandState column to_stop leading ↦ MkExpandState Zero Zero leading
   }
 
 fn continue_expand
