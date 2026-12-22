@@ -527,9 +527,11 @@ fn rtfp_plan() -> crate::OrientedSubcontinuationPlanV1 {
         arity: 1,
         local_telescope: Vec::new(),
         result_interface: oriented_test_interface(2),
-        callee_segment_site_id: 9,
-        // ⚠ Ascending `semantic_position`, exactly as `erasure.rs:1149` sorts.
-        callee_frame_templates: vec![RTFP_INNER_FRAME, RTFP_OUTER_FRAME],
+        callee_segments: vec![crate::CheckedCalleeSegmentV1 {
+            segment_site_id: 9,
+            // ⚠ Ascending `semantic_position`, exactly as `erasure.rs:1149` sorts.
+            frame_templates: vec![RTFP_INNER_FRAME, RTFP_OUTER_FRAME],
+        }],
         caller_interface: oriented_test_interface(2),
         // ⚠ `validate_marker_locations` rejects an empty occurrence list, so an
         // empty one would make every REJECTION control below green on a fixture
@@ -3965,8 +3967,10 @@ fn d5_mutual_template(
         arity: 1,
         local_telescope: vec![oriented_test_interface(1)],
         result_interface: oriented_test_interface(2),
-        callee_segment_site_id: callee_segment,
-        callee_frame_templates: vec![callee_frame],
+        callee_segments: vec![crate::CheckedCalleeSegmentV1 {
+            segment_site_id: callee_segment,
+            frame_templates: vec![callee_frame],
+        }],
         caller_interface: oriented_test_interface(2),
         runtime_marker_locations: vec![crate::CheckedRuntimeMarkerLocationV1 {
             declaration: declaration.to_string(),
@@ -4217,7 +4221,7 @@ fn d5_c4_checked_plan_mutations_each_reach_their_own_authority() {
         //
         // ⚠ The callee is moved **together with its frame binding**, on
         // purpose. Moving `callee` alone leaves the plan internally
-        // inconsistent (`callee_frame_templates` still names the other
+        // inconsistent (`callee_segments` still names the other
         // declaration's frame), so `validate` refuses first and the row would
         // measure the plan's consistency law instead of the transplant
         // ([[a-mutation-on-the-discriminator-input-measures-the-consistency-law-not-the-decision]]).
@@ -4227,8 +4231,10 @@ fn d5_c4_checked_plan_mutations_each_reach_their_own_authority() {
             "transplant (callee, self-consistent)",
             |a, _b| {
                 a.callee = D5_MUTUAL_A.to_string();
-                a.callee_frame_templates = vec![D5_MUTUAL_A_FRAME];
-                a.callee_segment_site_id = 10;
+                a.callee_segments = vec![crate::CheckedCalleeSegmentV1 {
+                    segment_site_id: 10,
+                    frame_templates: vec![D5_MUTUAL_A_FRAME],
+                }];
             },
             true,
             "callee or arity is stale",
@@ -4244,14 +4250,14 @@ fn d5_c4_checked_plan_mutations_each_reach_their_own_authority() {
         ),
         (
             "callee segment site",
-            |a, _b| a.callee_segment_site_id = 99,
+            |a, _b| a.callee_segments[0].segment_site_id = 99,
             true,
             "callee binding is inconsistent",
             "OrientedSubcontinuationPlanV1::validate",
         ),
         (
             "callee frame-template set",
-            |a, _b| a.callee_frame_templates = vec![D5_MUTUAL_A_FRAME],
+            |a, _b| a.callee_segments[0].frame_templates = vec![D5_MUTUAL_A_FRAME],
             true,
             "callee binding is inconsistent",
             "OrientedSubcontinuationPlanV1::validate",
@@ -4626,3 +4632,166 @@ fn d5_the_closeout_planned_set_comes_from_the_plan_not_from_the_emissions() {
 // witness and the declaration shape are all fine; the closure-field half proves
 // the escape prohibition.
 
+
+// ---- `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT` — selecting one checked callee
+// ---- segment per dynamic same-SCC invocation (Architect AC-0).
+//
+// The callee `mrs` opens two root segments, one per branch of a case split:
+// frame 20 (segment 20) and frame 21 (segment 21). The call row lists both as
+// checked alternatives, ascending by root `semantic_position`, so 20 is
+// alternative 0 and 21 alternative 1. A segment whose first checked layer is
+// frame 21 must instantiate alternative 1 exactly.
+
+#[cfg(test)]
+const MRS_FIRST_ROOT: u64 = 20;
+#[cfg(test)]
+const MRS_SECOND_ROOT: u64 = 21;
+
+#[cfg(test)]
+fn mrs_root(frame_id: u64, semantic_position: u64) -> crate::OrientedSubcontinuationFramePlanV1 {
+    let mut frame = rtfp_frame(frame_id, semantic_position, 0, 2, None);
+    frame.segment_site_id = frame_id;
+    frame.occurrence_binding_fingerprint =
+        crate::compiler_private_oriented_occurrence_binding_fingerprint(&frame);
+    frame
+}
+
+#[cfg(test)]
+fn mrs_plan() -> crate::OrientedSubcontinuationPlanV1 {
+    let mut plan = rtfp_plan();
+    plan.frames = vec![mrs_root(MRS_FIRST_ROOT, 0), mrs_root(MRS_SECOND_ROOT, 1)];
+    let call = &mut plan.recursive_calls[0];
+    call.callee_segments = vec![
+        crate::CheckedCalleeSegmentV1 {
+            segment_site_id: MRS_FIRST_ROOT,
+            frame_templates: vec![MRS_FIRST_ROOT],
+        },
+        crate::CheckedCalleeSegmentV1 {
+            segment_site_id: MRS_SECOND_ROOT,
+            frame_templates: vec![MRS_SECOND_ROOT],
+        },
+    ];
+    call.occurrence_binding_fingerprint =
+        crate::compiler_private_recursive_call_binding_fingerprint(call);
+    plan
+}
+
+/// A one-layer segment: its selection layer carries `root`, and no wrapper.
+#[cfg(test)]
+fn mrs_segment(root: Option<u64>) -> RecursorInvocationSegment {
+    let origin = RecursorProducerOriginId(70);
+    RecursorInvocationSegment::new(
+        origin,
+        0,
+        rtfp_layer(root, 1, RecursorLayerRole::SelectsOccurrence { origin }),
+        RecursorUnwindStack {
+            later_wrappers_in_construction_order: Vec::new(),
+        },
+        ContinuationCursorId(7),
+        None,
+        None,
+    )
+}
+
+#[cfg(test)]
+fn mrs_compose(
+    plan: &crate::OrientedSubcontinuationPlanV1,
+    root: Option<u64>,
+    selections: &mut BTreeMap<u64, u64>,
+) -> Result<InstalledOrientedSubcontinuationSegment, CraneliftBackendError> {
+    compose_oriented_subcontinuation_selecting(
+        Some(plan),
+        Some(rtfp_invocation()),
+        ContinuationActivationId(8),
+        mrs_segment(root),
+        Vec::new(),
+        selections,
+    )
+}
+
+#[cfg(test)]
+fn mrs_assert_installs(root: u64) {
+    let plan = mrs_plan();
+    plan.validate()
+        .expect("a two-alternative recursive call row validates");
+    let installed = mrs_compose(&plan, Some(root), &mut BTreeMap::new())
+        .unwrap_or_else(|error| panic!("the segment rooted at {root} installs: {error:?}"));
+    assert_eq!(
+        installed
+            .semantic_frames
+            .iter()
+            .filter_map(|frame| frame.checked_frame_id)
+            .collect::<Vec<_>>(),
+        vec![root],
+        "the installed segment is the alternative its root names"
+    );
+}
+
+/// Promise class: durable invariant. MEASURED: a plan whose call lists two
+/// root segments validates, and a segment opened at the first branch's root
+/// instantiates alternative 0 and installs. CLAIMED: the alternative is chosen
+/// by the segment's own first checked frame. THE GAP: the segment is composed
+/// directly; no CLI row routes a same-SCC invocation through segment
+/// instantiation (121 recursion fixtures swept, none did).
+#[test]
+fn mrs_first_branch_segment_instantiates_its_own_alternative() {
+    mrs_assert_installs(MRS_FIRST_ROOT);
+}
+
+/// Promise class: durable invariant. The second branch's segment instantiates
+/// alternative 1. This is the row AC-2 (b) reddens: a selection that always
+/// takes alternative 0 refuses it with "does not carry its exact checked frame
+/// sequence". Same gap as the first-branch row.
+#[test]
+fn mrs_second_branch_segment_instantiates_its_own_alternative() {
+    mrs_assert_installs(MRS_SECOND_ROOT);
+}
+
+/// Promise class: durable invariant. A segment with no checked frame identity
+/// names no alternative, and is refused rather than given a default one.
+#[test]
+fn mrs_a_segment_naming_no_alternative_is_refused() {
+    let plan = mrs_plan();
+    let reason = rtfp_reason(mrs_compose(&plan, None, &mut BTreeMap::new()));
+    assert!(
+        reason.contains("dynamic invocation selects no checked callee segment"),
+        "an unidentified segment must not fall back to an alternative: {reason}"
+    );
+}
+
+/// Promise class: durable invariant. One invocation instance instantiated by a
+/// second segment under a different alternative is refused, so a case split
+/// under a lambda that runs more than once fails closed. The same alternative
+/// twice is the ordinary re-entry and stays accepted.
+#[test]
+fn mrs_one_invocation_cannot_select_two_alternatives() {
+    let plan = mrs_plan();
+    let mut selections = BTreeMap::new();
+    mrs_compose(&plan, Some(MRS_FIRST_ROOT), &mut selections)
+        .expect("the first selection installs");
+    mrs_compose(&plan, Some(MRS_FIRST_ROOT), &mut selections)
+        .expect("the same alternative again installs");
+    let reason = rtfp_reason(mrs_compose(&plan, Some(MRS_SECOND_ROOT), &mut selections));
+    assert!(
+        reason.contains("one invocation selects two checked callee segments"),
+        "a second alternative for one invocation must be refused: {reason}"
+    );
+}
+
+/// Promise class: durable invariant. A one-alternative row selects that
+/// alternative whatever the segment presents, exactly as before the change: a
+/// segment rooted outside it is refused by the exact-coverage check, not by
+/// selection.
+#[test]
+fn mrs_a_single_alternative_row_keeps_exact_coverage() {
+    let plan = rtfp_plan();
+    let reason = rtfp_reason(rtfp_compose(
+        &plan,
+        rtfp_segment(Some(RTFP_INNER_FRAME), None),
+    ));
+    assert!(
+        reason.contains("does not carry its exact checked frame sequence")
+            || reason.contains("no checked frame identity"),
+        "a partial segment under one alternative is a coverage refusal: {reason}"
+    );
+}

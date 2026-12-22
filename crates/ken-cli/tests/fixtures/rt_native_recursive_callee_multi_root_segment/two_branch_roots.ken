@@ -1,0 +1,93 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk, withBuffer)
+
+fn count (xs : List Bytes) : Nat =
+  match xs {
+    Nil ↦ Zero;
+    Cons _x r ↦ Suc (count r)
+  }
+
+fn empty (xs : List Bytes) : Bool =
+  match xs {
+    Nil ↦ True;
+    Cons _x _r ↦ False
+  }
+
+-- Each arm of the Bool match holds its own root oriented match: the `match
+-- answer` under the continuation of `thaw`, whose branches call `loop`. The
+-- two roots open two segments, and each recursive call alternates the arm.
+-- A call made from the True arm passes 40, one from the False arm passes 60,
+-- and a Zero arm returns the accumulator, so the exit status names the arm
+-- the last recursive call entered.
+proc loop
+      (buffer : BufferHandle) (flag : Bool) (n : Nat) (acc : UInt8)
+    : HostIO AFull (ResourceBodyResult Unit UInt8)
+    visits [FS] =
+  match flag {
+    True ↦
+      match n {
+        Zero ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 acc);
+        Suc m ↦
+          host_bind
+            AFull
+            (Result ResourceError BufferSpan)
+            (ResourceBodyResult Unit UInt8)
+            (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+            (λanswer.
+              match answer {
+                Ok _ ↦ loop buffer False m (40 : UInt8);
+                Err _ ↦ loop buffer False m (41 : UInt8)
+              })
+      };
+    False ↦
+      match n {
+        Zero ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 acc);
+        Suc m ↦
+          host_bind
+            AFull
+            (Result ResourceError BufferSpan)
+            (ResourceBodyResult Unit UInt8)
+            (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+            (λanswer.
+              match answer {
+                Ok _ ↦ loop buffer True m (60 : UInt8);
+                Err _ ↦ loop buffer True m (61 : UInt8)
+              })
+      }
+  }
+
+-- No further argument starts in the True arm with n = 2; two more start in the
+-- False arm with n = 4. Either way the recursive calls pass through both roots.
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match input {
+    MkProcessInput arguments _environment _cwd ↦
+      match arguments {
+        Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+        Cons _argv0 rest ↦
+          host_bind
+            AFull
+            (Result ResourceError (ResourceBracketResult Unit UInt8))
+            ExitCode
+            (withBuffer
+              AFull
+              Unit
+              UInt8
+              (16 : Int)
+              (λbuffer. loop buffer (empty rest) (Suc (Suc (count rest))) (7 : UInt8)))
+            (λanswer.
+              match answer {
+                Ok (ResourceBracketOk v) ↦ host_pure AFull ExitCode (ExitCode.Failure v);
+                Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8));
+                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (2 : UInt8))
+              })
+      }
+  }

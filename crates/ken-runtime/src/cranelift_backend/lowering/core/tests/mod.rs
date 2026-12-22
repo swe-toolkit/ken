@@ -688,8 +688,10 @@ fn d5_call_template() -> crate::CheckedRecursiveInvocationTemplateV1 {
         arity: 1,
         local_telescope: vec![oriented_test_interface(1)],
         result_interface: oriented_test_interface(2),
-        callee_segment_site_id: 9,
-        callee_frame_templates: vec![D5_FRAME],
+        callee_segments: vec![crate::CheckedCalleeSegmentV1 {
+            segment_site_id: 9,
+            frame_templates: vec![D5_FRAME],
+        }],
         caller_interface: oriented_test_interface(2),
         runtime_marker_locations: vec![crate::CheckedRuntimeMarkerLocationV1 {
             declaration: D5_DECLARATION.to_string(),

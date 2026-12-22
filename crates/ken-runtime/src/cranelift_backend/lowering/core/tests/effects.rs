@@ -90,6 +90,7 @@ fn run_checked_bounded_nat_fixture(
         pending_recursive_call: None,
         pending_computational_ih_call: None,
         active_recursive_invocations: Vec::new(),
+        checked_callee_segment_selections: BTreeMap::new(),
         next_recursive_invocation_instance: 1,
         dynamic_splice_edges: BTreeMap::new(),
         next_dynamic_splice_edge: 1,

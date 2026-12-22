@@ -6790,12 +6790,13 @@ impl<'a> Lowering<'a> {
         });
         let sibling_position = invocation.sibling_position;
         let dynamic_splice_edges = self.take_dynamic_splice_edges(&invocation)?;
-        let installed = compose_oriented_subcontinuation(
+        let installed = compose_oriented_subcontinuation_selecting(
             self.oriented_subcontinuation_plan.as_ref(),
             checked_ih_invocation.or_else(|| self.active_recursive_invocations.last().copied()),
             activation,
             invocation,
             dynamic_splice_edges,
+            &mut self.checked_callee_segment_selections,
         )?;
         debug_assert_eq!(installed.activation, activation);
         debug_assert!(installed

@@ -3800,6 +3800,12 @@ struct Lowering<'a> {
     pending_recursive_call: Option<PendingCheckedRecursiveCall>,
     pending_computational_ih_call: Option<PendingCheckedIhCall>,
     active_recursive_invocations: Vec<CheckedRecursiveInvocationInstance>,
+    /// `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT` — the root frame of the
+    /// checked callee segment each dynamic same-SCC invocation selected,
+    /// keyed by its invocation instance. A second segment that instantiates
+    /// the same instance under a different alternative is refused, so a case
+    /// split under a lambda that runs more than once fails closed.
+    checked_callee_segment_selections: BTreeMap<u64, u64>,
     next_recursive_invocation_instance: u64,
     dynamic_splice_edges: BTreeMap<DynamicSpliceEdgeId, DynamicSpliceEdge>,
     next_dynamic_splice_edge: u64,
@@ -11364,21 +11370,23 @@ fn decompose_computational_recursor(
 fn checked_invocation_frame_templates(
     plan: &crate::OrientedSubcontinuationPlanV1,
     source: InvocationTemplateRef,
+    segment: &RecursorInvocationSegment,
 ) -> Result<Vec<u64>, CraneliftBackendError> {
     match source {
         // A same-SCC template carries no composition-time population, so a
         // composed segment on one covers exactly the ordinary sequence. That is
         // deliberate and fail-closed rather than an omission: an extra layer
         // there is refused by the exact-coverage check below, never absorbed.
-        InvocationTemplateRef::SameSccCall(call_template_id) => plan
-            .recursive_call(call_template_id)
-            .map(|call| call.callee_frame_templates.clone())
-            .ok_or_else(|| {
+        InvocationTemplateRef::SameSccCall(call_template_id) => {
+            let call = plan.recursive_call(call_template_id).ok_or_else(|| {
                 unsupported(LoweringCause::PlannerInvariant,
                     "OrientedSubcontinuationPlanV1",
                     "dynamic invocation has no checked same-SCC call template",
                 )
-            }),
+            })?;
+            select_checked_callee_segment(call, segment)
+                .map(|alternative| alternative.frame_templates.clone())
+        }
         InvocationTemplateRef::ComputationalIHCall(call_template_id) => plan
             .computational_ih_call(call_template_id)
             .map(|call| call.callee_frame_templates.clone())
@@ -11390,12 +11398,66 @@ fn checked_invocation_frame_templates(
             }),
     }
 }
+/// `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT` (Architect AC-0) — the checked
+/// callee segment a dynamic same-SCC invocation instantiates.
+///
+/// One alternative is returned as it is, so a callee with one root segment
+/// behaves exactly as before. With more than one, the first layer of the
+/// segment that carries a checked frame identity, in visit order (`selection`,
+/// then the later wrappers in construction order), names the alternative: the
+/// unique one that contains that frame. No such layer, or no alternative
+/// containing it, is a planner invariant failure, never a default choice. The
+/// exact-coverage and order checks in `instantiate_checked_invocation_segment`
+/// then run against the alternative selected here.
+fn select_checked_callee_segment<'p>(
+    call: &'p crate::CheckedRecursiveInvocationTemplateV1,
+    segment: &RecursorInvocationSegment,
+) -> Result<&'p crate::CheckedCalleeSegmentV1, CraneliftBackendError> {
+    if let [only] = call.callee_segments.as_slice() {
+        return Ok(only);
+    }
+    let first_checked_frame = std::iter::once(&segment.selection)
+        .chain(segment.unwind.later_wrappers_in_construction_order.iter())
+        .find_map(|layer| layer.checked_frame_id);
+    let mut containing = call.callee_segments.iter().filter(|alternative| {
+        first_checked_frame.is_some_and(|frame| alternative.frame_templates.contains(&frame))
+    });
+    match (containing.next(), containing.next()) {
+        (Some(alternative), None) => Ok(alternative),
+        _ => Err(unsupported(LoweringCause::PlannerInvariant,
+            "OrientedSubcontinuationPlanV1",
+            "dynamic invocation selects no checked callee segment",
+        )),
+    }
+}
 fn instantiate_checked_invocation_segment(
     plan: &crate::OrientedSubcontinuationPlanV1,
     invocation: CheckedRecursiveInvocationInstance,
     segment: &mut RecursorInvocationSegment,
+    selections: &mut BTreeMap<u64, u64>,
 ) -> Result<(), CraneliftBackendError> {
-    let frame_templates = checked_invocation_frame_templates(plan, invocation.source)?;
+    let frame_templates = checked_invocation_frame_templates(plan, invocation.source, segment)?;
+    if let InvocationTemplateRef::SameSccCall(_) = invocation.source {
+        // The selected alternative's root is its highest-`semantic_position`
+        // frame (`OrientedSubcontinuationPlanV1::validate`).
+        let root = frame_templates
+            .iter()
+            .copied()
+            .max_by_key(|frame_id| plan.frame(*frame_id).map(|frame| frame.semantic_position))
+            .expect("a validated callee segment is nonempty");
+        match selections.get(&invocation.invocation_instance_id) {
+            None => {
+                selections.insert(invocation.invocation_instance_id, root);
+            }
+            Some(selected) if *selected == root => {}
+            Some(_) => {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "OrientedSubcontinuationPlanV1",
+                    "one invocation selects two checked callee segments",
+                ));
+            }
+        }
+    }
     let expected = frame_templates.iter().copied().collect::<BTreeSet<_>>();
     let mut instantiated = BTreeSet::new();
     // ⭐ Set equality alone cannot see a PERMUTATION (`dec_s30rdnb1dvgk` item
@@ -11558,12 +11620,32 @@ fn px8ds_retired_flat_order_enabled() -> bool {
         false
     }
 }
+/// Test seam: composes with a fresh callee-segment selection record, which is
+/// what every unit fixture that composes one segment needs.
+#[cfg(test)]
 fn compose_oriented_subcontinuation(
+    plan: Option<&crate::OrientedSubcontinuationPlanV1>,
+    invocation: Option<CheckedRecursiveInvocationInstance>,
+    activation: ContinuationActivationId,
+    segment: RecursorInvocationSegment,
+    dynamic_splice_edges: Vec<DynamicSpliceEdge>,
+) -> Result<InstalledOrientedSubcontinuationSegment, CraneliftBackendError> {
+    compose_oriented_subcontinuation_selecting(
+        plan,
+        invocation,
+        activation,
+        segment,
+        dynamic_splice_edges,
+        &mut BTreeMap::new(),
+    )
+}
+fn compose_oriented_subcontinuation_selecting(
     plan: Option<&crate::OrientedSubcontinuationPlanV1>,
     invocation: Option<CheckedRecursiveInvocationInstance>,
     activation: ContinuationActivationId,
     mut segment: RecursorInvocationSegment,
     dynamic_splice_edges: Vec<DynamicSpliceEdge>,
+    selections: &mut BTreeMap<u64, u64>,
 ) -> Result<InstalledOrientedSubcontinuationSegment, CraneliftBackendError> {
     // `RT-LEXICAL-R3-FUSION-EMITTER` `D3` — the receipt travels ON the segment,
     // so composition is decided where the capability was spent rather than
@@ -11578,7 +11660,7 @@ fn compose_oriented_subcontinuation(
                 "dynamic invocation has no checked oriented plan",
             )
         })?;
-        instantiate_checked_invocation_segment(plan, invocation, &mut segment)?;
+        instantiate_checked_invocation_segment(plan, invocation, &mut segment, selections)?;
     }
     let producer_origin = segment.origin;
     let sibling_position = segment.sibling_position;
@@ -14512,7 +14594,12 @@ impl<'a> Lowering<'a> {
         // same operand `compose_oriented_subcontinuation` uses. Nothing ambient
         // is consulted, so marker consumption and composition cannot disagree
         // about which segment the splice built.
-        instantiate_checked_invocation_segment(plan, instance, invocation)?;
+        instantiate_checked_invocation_segment(
+            plan,
+            instance,
+            invocation,
+            &mut self.checked_callee_segment_selections,
+        )?;
         Ok(LoweringOperand::Specialized(value))
     }
 
