@@ -50,20 +50,21 @@ priority = 100
 filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::cat_lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_4_of_4)'
 priority = 100
 
-# RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: these rows were renamed, so the
-# recorded timing table no longer weighs them. Start them first. Measured
-# locally: the line_service CLI sentinel 624 s; the two plan-ownership rows
-# 2,313 s combined; the supervisor plan-ownership row alone 1,752 s.
+# RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: the recorded timing table does
+# not know the line_service CLI sentinel's new name, and the two plan-ownership
+# rows now build further than when it was recorded. Start all three first.
+# Measured locally: the sentinel 624 s; the two plan-ownership rows 2,313 s
+# combined; the supervisor plan-ownership row alone 1,752 s.
 [[profile.default.overrides]]
 filter = 'package(=ken-cli) & kind(=test) & test(=line_service_native_build_stops_at_the_unstaged_worker_realization)'
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'package(=ken-cli) & kind(=test) & test(=line_service_moves_past_bracket_placement_to_unstaged_worker_realization)'
+filter = 'package(=ken-cli) & kind(=test) & test(=line_service_refusal_moves_past_closure_argument_continuation_lowering)'
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'package(=ken-cli) & kind(=test) & test(=supervisor_moves_past_bracket_placement_to_duplicate_deferred_response)'
+filter = 'package(=ken-cli) & kind(=test) & test(=supervisor_refusal_moves_past_producer_alternative_sets)'
 priority = 100
 
 # Run 47472736028 timed out this row at 360.082 s. Give it the runner's

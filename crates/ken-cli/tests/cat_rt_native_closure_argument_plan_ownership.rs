@@ -611,6 +611,9 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
     }
 }
 
+// The first refusal is now N0004, the unstaged-worker realization refusal. The
+// name is the one CI's recorded timings look up.
+//
 // Transition sentinel, retired by
 // RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION, the WP that owns
 // the unstaged-worker realization refusal (Steward evt_7xj9j5ejt5a5q); the
@@ -633,7 +636,7 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
 // the table shows which workers were lowered, not that the dead ones are
 // unreachable at run time.
 #[test]
-fn line_service_moves_past_bracket_placement_to_unstaged_worker_realization() {
+fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
     let observed =
         assert_moves_past_placement("line_service", assert_unstaged_worker_realization_refusal);
     assert_not_applicable_per_specialization("line_service", &observed);
@@ -656,6 +659,9 @@ fn line_service_moves_past_bracket_placement_to_unstaged_worker_realization() {
     }
 }
 
+// The first refusal is now N0003, the duplicate Deferred response row. The name
+// is the one CI's recorded timings look up.
+//
 // Transition sentinel, retired by RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS,
 // the WP that owns the duplicate Deferred response row and the capture of
 // supervisor's per-worker table (Steward evt_7xj9j5ejt5a5q). MEASURED: no
@@ -668,7 +674,7 @@ fn line_service_moves_past_bracket_placement_to_unstaged_worker_realization() {
 // GAP: the planner refusal fires before the worker drains finish, so the row
 // sees no per-worker table, no close and no native parity.
 #[test]
-fn supervisor_moves_past_bracket_placement_to_duplicate_deferred_response() {
+fn supervisor_refusal_moves_past_producer_alternative_sets() {
     assert_moves_past_placement("supervisor", assert_duplicate_deferred_response_refusal);
 }
 
