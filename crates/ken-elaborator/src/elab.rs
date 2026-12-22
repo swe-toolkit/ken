@@ -5652,8 +5652,43 @@ enum IndexEquationMotive {
     },
     /// Some goal keeps its index, so there is nothing for the context convoy
     /// to rebind in it. Constructors share one motive and one list of convoy
-    /// arguments, so the whole match has to be planned without a convoy.
+    /// arguments, so the whole match has to be planned without a convoy. Also
+    /// returned, with `kept` empty, when a premise is in a larger universe
+    /// than a telescope goal.
     NeedsEmptyConvoy { kept: Vec<usize> },
+}
+
+/// The level of a function type from `domains` into a goal at `goal_level`,
+/// when a domain raises it above the goal's own. Universes are not cumulative
+/// (spec 12 §3), so a motive that wraps its goal in premises has to be stated
+/// at this level exactly.
+fn level_raised_by_premises<'t>(
+    cx: &ElabCtx<'_>,
+    ctx: &Context,
+    goal_level: &Level,
+    domains: impl IntoIterator<Item = &'t Term>,
+) -> Result<Option<Level>, ElabError> {
+    let mut raised = None;
+    for domain in domains {
+        let sort =
+            kernel_infer_in_context_current(cx, ctx, domain).map_err(|error| match error {
+                CurrentKernelQueryError::View(error) => error,
+                CurrentKernelQueryError::Kernel(error) => ElabError::Internal(format!(
+                    "large index convoy could not classify a carried premise: {error:?}"
+                )),
+            })?;
+        let (Term::Type(level) | Term::Omega(level)) = whnf(cx.env, ctx, &sort) else {
+            return Err(ElabError::Internal(
+                "large index convoy carries a premise that is not a type".into(),
+            ));
+        };
+        let current = raised.as_ref().unwrap_or(goal_level);
+        let joined = current.clone().max(level);
+        if !joined.equiv(current) {
+            raised = Some(joined.normalize());
+        }
+    }
+    Ok(raised)
 }
 
 /// Build a branch-specific coherent-frame motive by large-eliminating the one
@@ -5726,6 +5761,25 @@ fn build_index_equation_convoy_body(
     };
 
     let index_ty = subst_outer(&ind.indices[0], ind.params.len(), params, 0);
+    // Each selector branch is the goal behind its index equation and the
+    // carried premises, so the selector is typed at the level of all of them.
+    let (Term::Type(goal_level) | Term::Omega(goal_level)) = &goal_sort else {
+        return Ok(None);
+    };
+    let premises =
+        std::iter::once(&index_ty).chain(context_convoy.iter().map(|entry| &entry.ambient_ty));
+    let goal_sort = match level_raised_by_premises(cx, outer_ctx, goal_level, premises)? {
+        None => goal_sort,
+        // A telescope's conflict branch states the goal without the premises,
+        // so it stays at the goal's own level. Plan the goal in place instead.
+        Some(_) if return_telescope && !context_convoy.is_empty() => {
+            return Ok(Some(IndexEquationMotive::NeedsEmptyConvoy {
+                kept: Vec::new(),
+            }));
+        }
+        Some(level) if matches!(goal_sort, Term::Omega(_)) => Term::Omega(level),
+        Some(level) => Term::Type(level),
+    };
     let (index_head, index_params) = peel_app(&whnf(env, outer_ctx, &index_ty));
     let Term::IndFormer {
         id: index_family,
@@ -6394,8 +6448,7 @@ fn plan_coherent_frame_motive(
     // variable of that index that occurs anywhere else is left typed at the
     // concrete index the motive no longer names, so its motive is ill-typed.
     // The selector keeps the index and casts the matched value instead.
-    let strands_index = !cx.match_frames.is_empty()
-        && !index_abstractable
+    let strands_index = !index_abstractable
         && std::iter::once(&zonked_expected)
             .chain(probe_context_convoy.iter().map(|entry| &entry.ambient_ty))
             .any(|term| {
@@ -6407,8 +6460,7 @@ fn plan_coherent_frame_motive(
                     sentinel_region,
                 )
             });
-    let equation_convoy = (!cx.match_frames.is_empty()
-        && !index_abstractable
+    let equation_convoy = (!index_abstractable
         && ((has_nontrivial_coupled_sides && !carries_scrutinee) || strands_index))
         || forced_telescope_convoy;
     // Unless forced, the selector carries only the entries that depend on the
@@ -9582,6 +9634,13 @@ fn check_large_convoy_recursive_arm(
             goal_level
         }
     };
+    // The transported goal carries the moving fields and premises with it.
+    let carried = moving_fields
+        .iter()
+        .map(|(_, _, _, field_ty, _)| field_ty)
+        .chain(cast_convoy.iter().map(|(_, _, ty)| ty));
+    let goal_level =
+        level_raised_by_premises(cx, &cx.ctx, &goal_level, carried)?.unwrap_or(goal_level);
     let motive_body = Term::lam(
         leaf.index_ty.clone(),
         Term::lam(motive_evidence_domain.clone(), motive_result),
@@ -9621,6 +9680,10 @@ struct DependentConstructorFrame {
     expected_here: Term,
     convoy_refinements: Vec<(usize, Term, Term)>,
     hidden_result_premise_slot: Option<usize>,
+    /// How many leading `premise_domains` are index equations. An index whose
+    /// type mentions an earlier index has none, so this can be less than the
+    /// family's index count.
+    index_premise_count: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -9850,6 +9913,7 @@ fn build_dependent_constructor_frame(
         expected_here,
         convoy_refinements,
         hidden_result_premise_slot,
+        index_premise_count,
     }))
 }
 
@@ -11735,6 +11799,7 @@ fn check_match_dependent_mode<const MAY_REFINE_GROUP_RESULT: bool>(
             frame_try!(synthesize_omitted_index_method(
                 cx,
                 &premise_domains,
+                constructor_frame.index_premise_count,
                 &expected_here,
                 sentinel_region,
                 missing,
@@ -14409,6 +14474,7 @@ fn build_convoy_refined_type(
 fn synthesize_omitted_index_method(
     cx: &ElabCtx,
     premise_domains: &[Term],
+    index_premise_count: usize,
     expected_here: &Term,
     sentinel_region: usize,
     missing: MissingPatternWitness,
@@ -14416,7 +14482,10 @@ fn synthesize_omitted_index_method(
 ) -> Result<Term, ElabError> {
     let bottom = Term::const_(cx.env.bottom_id(), vec![]);
     let mut impossible_idx = None;
-    for (index, premise) in premise_domains.iter().enumerate() {
+    // Spec 34 §4.3: only an unsatisfiable index equation makes a constructor
+    // omittable. The index equations come first in the telescope; the carried
+    // premises after them are bound by the method but never excuse an arm.
+    for (index, premise) in premise_domains.iter().take(index_premise_count).enumerate() {
         let mut premise_ctx = cx.ctx.clone();
         premise_ctx.push(premise.clone());
         match kernel_check_in_context_current(cx, &premise_ctx, &Term::var(0), &bottom) {
@@ -28727,6 +28796,7 @@ fn finish_inferred_indexed_match(
         let omitted = synthesize_omitted_index_method(
             cx,
             &premises_under_ih,
+            premises_under_ih.len(),
             &weaken(result_ty, (field_count + ih_count) as i64),
             sentinel_region,
             missing_pattern_witness(cx, ctor.id),
