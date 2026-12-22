@@ -46,6 +46,14 @@ The same holds at a type stuck on a variable, with
 | `fn bad (c : Bool) : Int = (9 : T c)` | accepted | refused |
 | `fn bad (b : Bool) (c : Bool) : Int = match b { True ↦ (9 : T c); False ↦ 0 }` | accepted | refused |
 
+In a branch the kernel specializes only the branch's result type. Any
+other type stuck on the scrutinee stays stuck there, so
+`True ↦ (9 : T b)` under `match b` at `Int` passes today only because its
+ascription is erased (Architect `evt_2767v34q4sdhb`, seven programs). The
+doc comment on `literal_type_may_still_reduce` and the opening of
+`lang_numeric_literal_expected_type.rs` say otherwise. This WP corrects
+both with the text in that ruling.
+
 The WP this depends on refuses a wrong numeric literal only where the
 type's head can no longer change (Steward `evt_6kv6pye2twtgq`).
 
@@ -70,9 +78,9 @@ for each whether the check has already run.
 
 - **AC-1.** Every row in both tables gives its required outcome. A refusal
   in the first table is a surface error located on the ascribed term. The
-  AC-0 ruling says which layer reports the stuck rows. A right ascription
-  at a stuck type, such as `True ↦ (9 : T b)` under `match b`, stays
-  accepted.
+  AC-0 ruling says which layer reports the stuck rows, and whether a right
+  ascription at a stuck type, such as `True ↦ (9 : T b)` under `match b`,
+  stays accepted.
 - **AC-2.** Removing the check makes the accepted wrong rows accepted
   again.
 - **AC-3.** CI is green on the exact candidate, with no catalog or example
