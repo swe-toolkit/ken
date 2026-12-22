@@ -602,7 +602,7 @@ proc read_log
     visits [FS] =
   host_bind
     AFull
-    (Result (ReadRangeError Unit) (ReadRangeEnd Wire))
+    (Result (ReadRangeError Wire Unit) (ReadRangeEnd Wire))
     ReadLog
     (readRange AFull Unit Wire file buffer (0 : Int) size empty (log_chunk buffer))
     (λread.

@@ -343,7 +343,7 @@ proc expand_read
     visits [FS, Console] =
   host_bind
     APartial
-    (Result (ReadRangeError ExpandExit) (ReadRangeEnd ExpandState))
+    (Result (ReadRangeError ExpandState ExpandExit) (ReadRangeEnd ExpandState))
     (ResourceBodyResult Unit Outcome)
     (readRange
       APartial
@@ -414,13 +414,13 @@ proc expand_chunk
 -- 2^53 octets or more; neither is reachable below that size, and both fail
 -- closed.
 fn ended_outcome
-      (ended : Result (ReadRangeError ExpandExit) (ReadRangeEnd ExpandState))
+      (ended : Result (ReadRangeError ExpandState ExpandExit) (ReadRangeEnd ExpandState))
     : Outcome =
   match ended {
     Ok (ReadRangeEof _ _) ↦ Printed;
     Ok (ReadRangeComplete _) ↦ Unreadable (t "File too large");
     Ok (ReadRangeShort _ _) ↦ Unreadable (t "File too large");
-    Err (ReadRangeFailed e) ↦ Unreadable (resource_reason e);
+    Err (ReadRangeFailed _ _ e) ↦ Unreadable (resource_reason e);
     Err (ReadRangeStepFailed (ExpandFreezeFailed e)) ↦ Unreadable (resource_reason e);
     Err (ReadRangeStepFailed (ExpandWriteFailed _)) ↦ WriteFailed
   }

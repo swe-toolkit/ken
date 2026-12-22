@@ -212,7 +212,7 @@ fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
 -- How one file ended, with the state its last chunk left. Rendered: every
 -- chunk was written. Unreadable: the file could not be opened, a chunk could
 -- not be taken from the buffer, or a read failed; a read failure carries the
--- state the file started with, because readRange's failure holds no state.
+-- state the file started with, not the one readRange's failure holds.
 -- Unclosed: every chunk was written but the file could not be closed.
 -- Exceeded: the file is too long. WriteFailed: a write to stdout failed.
 -- Lost: the bracket failed in a way that carries no state; it does not occur
@@ -396,7 +396,7 @@ proc cat_read
     visits [FS, Console] =
   host_bind
     APartial
-    (Result (ReadRangeError CatExit) (ReadRangeEnd VisibleState))
+    (Result (ReadRangeError VisibleState CatExit) (ReadRangeEnd VisibleState))
     (ResourceBodyResult Unit Outcome)
     (readRange
       APartial
@@ -482,18 +482,18 @@ proc cat_chunk
 
 -- End of file is the only success. Complete or Short would mean the file has
 -- 2^53 octets or more; neither is reachable below that size, and both fail
--- closed. A read failure carries no state, so the file's starting state is
--- passed on: exact when the first read fails, and a known loss of a held
--- carriage return after progress (see the README).
+-- closed. A read failure passes on the file's starting state, not the one
+-- readRange's failure holds: exact when the first read fails, and a known
+-- loss of a held carriage return after progress (see the README).
 fn ended_outcome
       (start : VisibleState)
-      (ended : Result (ReadRangeError CatExit) (ReadRangeEnd VisibleState))
+      (ended : Result (ReadRangeError VisibleState CatExit) (ReadRangeEnd VisibleState))
     : Outcome =
   match ended {
     Ok (ReadRangeEof _ next) ↦ Rendered next;
     Ok (ReadRangeComplete next) ↦ Exceeded next;
     Ok (ReadRangeShort _ next) ↦ Exceeded next;
-    Err (ReadRangeFailed _) ↦ Unreadable start;
+    Err (ReadRangeFailed _ _ _) ↦ Unreadable start;
     Err (ReadRangeStepFailed (CatFreezeFailed next)) ↦ Unreadable next;
     Err (ReadRangeStepFailed CatWriteFailed) ↦ WriteFailed
   }

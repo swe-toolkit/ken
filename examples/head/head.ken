@@ -215,7 +215,7 @@ proc head_read
     visits [FS, Console] =
   host_bind
     APartial
-    (Result (ReadRangeError HeadExit) (ReadRangeEnd Nat))
+    (Result (ReadRangeError Nat HeadExit) (ReadRangeEnd Nat))
     (ResourceBodyResult Unit Outcome)
     (readRange APartial HeadExit Nat file buffer (0 : Int) range_length n (head_chunk buffer))
     (λended.
@@ -269,12 +269,12 @@ fn head_continue (remaining : Nat) : Result HeadExit Nat =
 
 -- Complete or Short would mean the file has 2^53 octets or more before its
 -- last owed line; neither is reachable below that size, and both fail closed.
-fn ended_outcome (ended : Result (ReadRangeError HeadExit) (ReadRangeEnd Nat)) : Outcome =
+fn ended_outcome (ended : Result (ReadRangeError Nat HeadExit) (ReadRangeEnd Nat)) : Outcome =
   match ended {
     Ok (ReadRangeEof _ _) ↦ Printed;
     Ok (ReadRangeComplete _) ↦ Exceeded;
     Ok (ReadRangeShort _ _) ↦ Exceeded;
-    Err (ReadRangeFailed _) ↦ Unreadable;
+    Err (ReadRangeFailed _ _ _) ↦ Unreadable;
     Err (ReadRangeStepFailed HeadDone) ↦ Printed;
     Err (ReadRangeStepFailed (HeadFreezeFailed _)) ↦ Unreadable;
     Err (ReadRangeStepFailed (HeadWriteFailed _)) ↦ WriteFailed

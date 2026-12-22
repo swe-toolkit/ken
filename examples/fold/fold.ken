@@ -341,7 +341,7 @@ proc fold_measure
     visits [FS, Console] =
   host_bind
     APartial
-    (Result (ReadRangeError FoldExit) (ReadRangeEnd Lengths))
+    (Result (ReadRangeError Lengths FoldExit) (ReadRangeEnd Lengths))
     (ResourceBodyResult Unit Outcome)
     (readRange
       APartial
@@ -359,7 +359,7 @@ proc fold_measure
           fold_read at_blanks (fold_width requested (longest_line seen)) file buffer;
         Ok (ReadRangeComplete _) ↦ body_outcome Exceeded;
         Ok (ReadRangeShort _ _) ↦ body_outcome Exceeded;
-        Err (ReadRangeFailed _) ↦ body_outcome Unreadable;
+        Err (ReadRangeFailed _ _ _) ↦ body_outcome Unreadable;
         Err (ReadRangeStepFailed (FoldFreezeFailed _)) ↦ body_outcome Unreadable;
         Err (ReadRangeStepFailed (FoldWriteFailed _)) ↦ body_outcome WriteFailed
       })
@@ -397,7 +397,7 @@ proc fold_read
     visits [FS, Console] =
   host_bind
     APartial
-    (Result (ReadRangeError FoldExit) (ReadRangeEnd FoldState))
+    (Result (ReadRangeError FoldState FoldExit) (ReadRangeEnd FoldState))
     (ResourceBodyResult Unit Outcome)
     (readRange
       APartial
@@ -482,7 +482,7 @@ proc emit (bytes : List UInt8) : HostIO APartial (Result IOError Unit) visits [C
 -- Complete or Short would mean the file has 2^53 octets or more; neither is
 -- reachable below that size, and both fail closed.
 proc ended_outcome
-      (ended : Result (ReadRangeError FoldExit) (ReadRangeEnd FoldState))
+      (ended : Result (ReadRangeError FoldState FoldExit) (ReadRangeEnd FoldState))
     : HostIO APartial Outcome
     visits [Console] =
   match ended {
@@ -502,7 +502,7 @@ proc ended_outcome
             }));
     Ok (ReadRangeComplete _) ↦ host_pure APartial Outcome Exceeded;
     Ok (ReadRangeShort _ _) ↦ host_pure APartial Outcome Exceeded;
-    Err (ReadRangeFailed _) ↦ host_pure APartial Outcome Unreadable;
+    Err (ReadRangeFailed _ _ _) ↦ host_pure APartial Outcome Unreadable;
     Err (ReadRangeStepFailed (FoldFreezeFailed _)) ↦ host_pure APartial Outcome Unreadable;
     Err (ReadRangeStepFailed (FoldWriteFailed _)) ↦ host_pure APartial Outcome WriteFailed
   }

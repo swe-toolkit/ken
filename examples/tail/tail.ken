@@ -241,7 +241,7 @@ proc read_all
     visits [FS] =
   host_bind
     APartial
-    (Result (ReadRangeError ResourceError) (ReadRangeEnd TailState))
+    (Result (ReadRangeError TailState ResourceError) (ReadRangeEnd TailState))
     (ResourceBodyResult Unit Outcome)
     (readRange
       APartial
@@ -282,13 +282,13 @@ proc read_chunk
 -- 2^53 octets or more; neither is reachable below that size, and both fail
 -- closed.
 fn ended_outcome
-      (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd TailState))
+      (ended : Result (ReadRangeError TailState ResourceError) (ReadRangeEnd TailState))
     : Outcome =
   match ended {
     Ok (ReadRangeEof _ state) ↦ Kept state;
     Ok (ReadRangeComplete _) ↦ Exceeded;
     Ok (ReadRangeShort _ _) ↦ Exceeded;
-    Err (ReadRangeFailed _) ↦ Unreadable;
+    Err (ReadRangeFailed _ _ _) ↦ Unreadable;
     Err (ReadRangeStepFailed _) ↦ Unreadable
   }
 
