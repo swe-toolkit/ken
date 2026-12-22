@@ -300,27 +300,32 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   read is meaningful only for Take, and a typed signal reply is never aliased
   to another operation.
 
-### `surface/ffi-io/signal-claim-c-abi-unavailability`
+### `surface/ffi-io/signal-claim-native-c-abi`
 
 - promise class: normative compatibility vector.
-- spec: `38 §1.16.4` and `§1.16.7`.
-- given: at the C ABI operation boundary, prepare a well-formed record for
-  `SignalClaimOpen` (`0x090D`) using
-  `SignalClaimOpenRequestV1 { signals }`, and for `SignalClaimTake`
-  (`0x090E`) using `SignalClaimRequestV1 { claim }`. Use nonzero fields.
-  Query each catalog/probe entry, `require_native_operation_v1`, and the
-  native request decoder separately. Inspect the `ResourceKind.SignalClaim`
-  catalog row and submit `CanonicalReplyV1::SignalReceived(User1)` to the
-  C ABI reply reifier.
-- expect: both operations are `unavailable`. Open has one `uint64_t signals`
-  field; Take has one `uint64_t claim` field. The kind catalog tag is 13.
-  Each gate call returns `OperationUnavailable` and each decoder returns
-  `Err(-3)`. C ABI reply reification does not support `SignalReceived`. The
-  stream-only native control builds and exchanges bytes.
-- control: the stream-only control rules out blanket refusal; separate valid
-  records make the Open and Take refusal independently observable.
-- why: each appended operation reaches its own C ABI catalog row, gate and
-  decoder; the host request's `u8` mask is not the C record's `uint64_t` field.
+- spec: `38 §1.16.4` and `§1.16.7`; see the [signal C ABI vectors] and
+  [host C ABI catalog].
+- given: query the catalog/probe entry and `require_native_operation_v1`
+  separately for Open (`0x090D`) and Take (`0x090E`). Decode
+  `SignalClaimOpenRequestV1 { signals: 20 }` and
+  `SignalClaimRequestV1 { claim: 19 }` independently. Inspect the
+  `ResourceKind.SignalClaim` tag and reify all five `SignalReceived` values
+  and `WouldBlock` at the C ABI boundary.
+- expect: both entries are `native` and pass the gate. Open has one
+  `uint64_t signals` field and yields the canonical `u8` mask 20 with no
+  resource input or authority operand. Take has one `uint64_t claim` field
+  and yields `Target(claim)` for token 19 and the operand-free `SignalClaimTake`
+  request. The kind tag is 13.
+- expect: `SignalReceived` yields C `HostReplyV1` tag 15 and detail 0–4, in
+  `Signal` constructor order; `WouldBlock` yields tag 14 and zero detail.
+  Neither reply carries bytes. The adjacent wire case retains its distinct
+  canonical wire tags.
+- control: the existing stream-only native control still builds and exchanges
+  bytes. Each valid record independently exercises its operation's gate and
+  decoder. Open with `signals: 256` refuses at decode rather than truncating
+  the `uint64_t` field into the canonical `u8` mask.
+- why: the gate, field layout, decoded request and reply tags are separate
+  observations. Success on one operation does not stand in for the other.
 
 ### `surface/ffi-io/event-counter-native-c-abi`
 
@@ -970,9 +975,16 @@ interpretation follows Spec Leader clarification
 wait order and single initial zero-timeout poll follow clarification
 `evt_3dp1jsk39tkcg`, which supersedes the corresponding earlier AC-0
 details. The `EPOLLERR`-only mask remains an explicit unwitnessed gap; no
-case claims to cover it. SignalClaim wire and C ABI expectations follow
-Architect AC-0 `evt_3rtqj6cb0hpae` and reviewed Spec child
+case claims to cover it. SignalClaim wire expectations follow Architect AC-0
+`evt_3rtqj6cb0hpae` and reviewed Spec child
 `b15902e210af1a050c6dfeb558b8f0538d56b254` (`evt_4r87enpyvd1aj`) on base
-`3ac4e7e754d17346235a9fd9a82b757d57b2897d`. These are authored expectations,
-not official conformance-runner results. No tests, builds, or seed execution
-were run for this child. No CI, publication, or landing result is claimed.
+`3ac4e7e754d17346235a9fd9a82b757d57b2897d`. The native signal C ABI case cites
+`signal_claim_native_request_and_reply_known_answers` and the landed catalog;
+its stream-only control cites the [signal-claim seed]. These are authored
+expectations, not official conformance-runner results. No tests, builds, or
+seed execution were run for this child. No CI, publication, or landing
+result is claimed.
+
+[signal C ABI vectors]: ../../../crates/ken-host/src/abi_v1/px11_inc1_tests.rs
+[host C ABI catalog]: ../../../crates/ken-host/effect_abi_v1.catalog
+[signal-claim seed]: seed-signal-claim.md

@@ -1088,9 +1088,12 @@ paths terminate the process; they leave no live edge state for a child.
 Ignoring SIGPIPE allows a closed stdout to reach the existing
 `IOError.BrokenPipe` result path, rather than terminating the program by
 SIGPIPE. Both `ken run` and the C-started artifact have their own tested
-closed-stdout path. The C-started artifact changes no signal mask and
-never holds a signal claim. The claim mechanism does not change the
-inherited dispositions for the five claimable signals (§1.16.7).
+closed-stdout path. C startup leaves the inherited signal mask unchanged.
+A native program may add blocks while a signal claim is live; release
+removes only the blocks that claim added (§1.16.7; [claim owner]). The
+claim keeps the inherited dispositions for the five claimable signals.
+The [native posture test] covers execution without a claim; the
+[signal-claim tests] check child masks and disposition after release.
 The CLI parent's termination re-raise still resets the disposition
 as specified below.
 
@@ -3647,34 +3650,45 @@ descriptor. Wrap only a `ResourceHostIO` cause with `MkSystemError`,
 using `ReadinessOp` with the matching case, `SignalClaimResource`, the
 original `IOError` and `NoSafeContext`. No `IOError` case is added.
 
-**Lane and C ABI.** Both operations are nonambient and
-`RepresentedUnavailable`, admitted by `executor_admits` only on the
-interpreter lane. They require no grant. They have no Cranelift
-consumers or native emitters. The native `N0001` refusal in §1.16.4
-applies with codes 2317 and 2318. To distinguish that refusal, use a
-checked signal-only program with no other unavailable operation. It
-must refuse at either code; planner order does not guarantee which.
-Adding `readiness_wait` does not introduce an unavailable-lane refusal:
-`ReadinessWait` (`FSOp.2308`) is `NativeTested` under §1.16.4. A mixed
-program with another represented-unavailable operation can refuse at
-that operation instead of at the signal claim. The interpreter's ability
-to receive a signal is independent of this native refusal.
+**Lane and C ABI.** `SignalClaimOpen` and `SignalClaimTake` are nonambient
+and `NativeTested`, admitted for interpreter and native execution without a
+grant ([host operation registry]). Both lanes use the opening, taking and
+release rules above. A quiet claim returns `WouldBlock` in either lane
+([quiet-claim parity test]); a claim may also be registered for native
+readiness ([signal-claim tests]). Signal delivery to a native artifact goes
+directly to that process, not through the `ken run` parent (§1.10).
+Availability of these operations does not imply native support for other
+operations a program uses.
 
-The C ABI catalog appends these `unavailable` rows after
-`MonotonicTimerTake`:
+The [C ABI catalog] places these `native` rows after `MonotonicTimerTake`:
 
 | Operation | Code | Request record | Fields |
 |---|---|---|---|
 | `SignalClaimOpen` | `090D` | `SignalClaimOpenRequestV1` | `uint64_t signals;` |
 | `SignalClaimTake` | `090E` | `SignalClaimRequestV1` | `uint64_t claim;` |
 
-The C ABI gate returns `OperationUnavailable` and the native request
-decoder returns `Err(-3)`. `SignalReceived` is unsupported in C ABI
-reply reification, like `EventCount`. Extend the exhaustive unavailable
-arms and resource-kind role under §1.16.4's census; no native-tested
-or consumer rows are added. There is no native signal claim, and the
-C-started artifact's posture does not change. The claim uses no signal
-handler, kernel rule or postulate.
+The native operation gate admits both. Open decodes with no resource
+input and converts the field to the canonical `u8` mask, rejecting a value
+that does not fit before the host checks the set. Take decodes with
+`Target(claim)` and no canonical request operand. In `HostReplyV1`,
+`SignalReceived` uses tag 15 with the signal index (0–4) in `detail`;
+`WouldBlock` uses tag 14 with zero detail. These are C ABI tags, not the
+canonical wire tags above. Take maps them to the checked `Completed`
+and `WouldBlock` alternatives, respectively ([C ABI vectors] and
+[native signal lowering]). The claim uses no signal handler, kernel rule
+or postulate.
+
+[native posture test]:
+  ../../crates/ken-cli/tests/abi_s5_terminal_signal_disposition.rs
+[signal-claim tests]:
+  ../../crates/ken-cli/tests/px12_readiness_wait/signal_acceptance.rs
+[quiet-claim parity test]: ../../crates/ken-cli/tests/px12_readiness_wait.rs
+[claim owner]: ../../crates/ken-host/src/effect_v1/signal.rs
+[host operation registry]: ../../crates/ken-host/src/effect_v1.rs
+[C ABI catalog]: ../../crates/ken-host/effect_abi_v1.catalog
+[C ABI vectors]: ../../crates/ken-host/src/abi_v1/px11_inc1_tests.rs
+[native signal lowering]:
+  ../../crates/ken-runtime/src/cranelift_backend/lowering/effects.rs
 
 ## 2. The FFI surface — the `foreign` declaration
 
