@@ -1,0 +1,83 @@
+---
+id: LANG-NATIVE-ARGUMENT-EVALUATED-ONCE
+title: "The native build substitutes an argument into every use of its parameter, so a value that comes from a run-time branch is compiled once per use and may run once per use. Keep the argument bound, as call-by-value requires"
+status: ready
+owner: language
+size: M
+tier: T1
+gate: architect
+depends_on: [RT-NATIVE-NODES-DOUBLE-PER-CONNECTION]
+blocks: []
+github: null
+origin: "Architect evt_3ay8jd9rjv2m0, measured while reviewing SPEC-DATA-TEXT-PRINTF-FORMAT: a program that reads and prints one number took 650 s to build natively and was 17.1 MB. Steward-framed 2026-12-22."
+---
+
+# A native argument is evaluated once
+
+## Objective
+
+In a native build, `f (g x)` compiles `g x` once and runs it once, however
+many times `f` uses its parameter.
+
+## Fixed inputs (main `e60f526ca`)
+
+- **Contract.** Spec 42 §2: application arguments and `let` bindings are
+  evaluated eagerly, and "a bound result is evaluated once and reused".
+- **Measured by the Architect.** With `as_box` a function that branches at run
+  time and `thrice` one that uses its parameter three times, native code size
+  is 1,334,635 for one use, 1,423,963 for `thrice (as_box x)`, and 1,345,579
+  when the caller matches on the box first and passes the bound part.
+  Programs and commands: branch `architect/argument-once-probe`, commit
+  `6bfbd638772bca316580bbb833fe86002e601eb5`, `probes/argument-once/`
+  (`k1_once`, `k2_thrice`, `k4_bound`; read the README on `k3_match`). The
+  branch is for reference and does not land.
+- An earlier reproducer whose `as_box` returned a constructor without
+  branching showed no growth.
+- **`RT-NATIVE-NODES-DOUBLE-PER-CONNECTION` (`23c9968d8`) builds the mechanism
+  and does not cover this case.** Its `normalize_runtime_body` binds a value
+  used more than once only when evaluating it can lead back into the
+  definition being normalized. The Architect measured the same three sizes on
+  its reference, to within 1 KB. The implementer adds that a repeated argument
+  whose value is a function or a host computation is still copied.
+- **Probable site, read and not tested.** The native driver
+  (`compiler_driver.rs:3262`) passes each executable body to
+  `normalize_runtime_body` (`omega_erasure.rs:392`). That calls the kernel's
+  `whnf`, which contracts a redex by substitution. An argument that does not
+  reduce to a constructor is therefore copied into each use. Checked core and
+  erasure already carry a `Let` term.
+
+Treat anchors as perishable. If a fixed input is false on the landed base,
+stop and report the mismatch; do not build around it.
+
+## Deliverable
+
+**AC-0, to the Architect before code.** Confirm the site by printing the
+normalized body of the reproducer. Measure whether the copies also run more
+than once: count the work of `as_box` for one, two and three uses, and for a
+chain of functions that each use their parameter twice. Propose the rule for
+which arguments stay bound. The default widens the landed rule from recursive
+values to every argument that is not a value after reduction and is used more
+than once at run time.
+
+Then the repair. The kernel does not change.
+
+## Acceptance
+
+- **AC-1.** For the reproducer, `as_box` is lowered once and runs once. The
+  control is the same program on the base, which must show three.
+- **AC-2.** The chain of doubling functions grows linearly in code and in work.
+- **AC-3.** Native output matches the interpreter on both programs. The named
+  native rows for bracket regions and staged results, listed in the AC-0
+  answer, stay green.
+- **AC-4.** CI is green.
+
+## Stop
+
+- Keeping the argument bound hides a redex that a landed native program needs
+  in order to build. Report the program and the redex.
+- The repair needs a change to the kernel or to its conversion.
+
+Checks: 4 fired: `Let` is a term of checked core and erasure handles it
+(`erasure.rs:5651`, `:8643`); whether every lowering route accepts one is
+AC-0's to show. 8 fired: a reproducer without the run-time branch shows no
+growth, so the branch is part of the condition.
