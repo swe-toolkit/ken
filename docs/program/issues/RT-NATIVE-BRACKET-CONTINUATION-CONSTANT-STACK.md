@@ -87,7 +87,11 @@ settlement contract. The silent exit 1 on CapacityExhausted
 
 ## Hard-stop inventory
 
-§1a count 0.
+§1a count 1.
+
+1. The pin refused c3's calls at `sshr_imm` and `ushr_imm` — keyed on a
+   hand-written opcode list; now keyed on "computed from operands only"
+   (Architect `evt_727qvgvd3ra56`).
 
 Checks: 8 fired: the first frame's control passed at 20000 iterations with
 400 bytes of growth each, so it could not show constant stack; each row
