@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PER-ITERATION-NODE-RELEASE
 title: "A native loop never releases the invocation nodes its finished iterations used, so a long-running loop stops with exit 1 when the node budget runs out. Release what the next iteration cannot reach"
-status: draft
+status: ready
 owner: runtime
 size: L
 tier: T1
@@ -28,20 +28,21 @@ bounded. Its output equals the interpreter's.
   profile four times larger gives four times the iterations.
 - The Architect found no release path for invocation nodes. ADR 0012
   describes bump allocation with a whole-arena reset and no GC.
-- line_service and supervisor have not been measured.
+- `line_service` on the 65,536-node profile with an unlimited stack
+  (`evt_yn6dghge6ec4`): one connection serves 38 short requests at about 1,700
+  nodes each, or 3 requests of 64 bytes at about 18,700 each, then exits 1.
+  Growth per connection is `RT-NATIVE-NODES-DOUBLE-PER-CONNECTION`. supervisor
+  does not build yet.
 
 Treat anchors as perishable. If a fixed input is false on the landed
 base, stop and report the mismatch; do not build around it.
 
 ## Order of work
 
-1. Once line_service or supervisor builds native, measure its nodes per
-   request. The result sets how urgent this is, and goes to the Architect
-   with step 2.
-2. **AC-0 (Architect).** The release mechanism: when an iteration's nodes
+1. **AC-0 (Architect).** The release mechanism: when an iteration's nodes
    are released, how the values the next iteration reaches survive, and
    what happens to bracket and host-effect state that spans the release.
-3. The ring builds the ruled mechanism.
+2. The ring builds the ruled mechanism.
 
 ## Acceptance
 
@@ -58,5 +59,4 @@ tracing collector, or a new trusted primitive.
 
 Checks: 8 fired: AC-1 alone passes when live data is released early and
 not read again, so AC-2 pins the opposite failure. 6 fired: the node count
-is measured on c3 only; step 1 measures the exit programs before the
-design is ruled.
+is measured on c3 and `line_service`; supervisor is not measured.
