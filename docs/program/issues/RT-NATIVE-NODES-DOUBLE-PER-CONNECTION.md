@@ -6,7 +6,7 @@ owner: runtime
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION]
+depends_on: [RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION, RT-NATIVE-STRICT-FAULT-ORDER]
 blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
 origin: "runtime-implementer evt_yn6dghge6ec4, measured on the STAGED-RESULT WIP ba2d92b00; Steward scope decision evt_362bckrxzycqq. L1: a native service must outlive a handful of clients, and no practical profile gets past a doubling. Steward-framed 2026-12-22."
@@ -41,6 +41,11 @@ Evidence and drivers: `/workspaces/ken/tmp/staged-worker-realization/`
 
 Treat anchors as perishable. If a fixed input is false on the landed base,
 stop and report the mismatch; do not build around it.
+
+**AC-0 is ruled (`evt_p9hn4jr6stae`).** Native preparation copied a recursive
+call into every use of a parameter; bind it instead, in `StrictHead`, which
+`RT-NATIVE-STRICT-FAULT-ORDER` brings. The stack that stops an 8 MiB service
+belongs to `RT-NATIVE-TAIL-CALL-CYCLE-CONSTANT-STACK`.
 
 ## Order of work
 
