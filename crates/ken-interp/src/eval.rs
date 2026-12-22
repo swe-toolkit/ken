@@ -1184,10 +1184,16 @@ fn cast_reduce(a_ty: EvalVal, b_ty: EvalVal, eq: EvalVal, val: EvalVal) -> EvalV
 /// `cast A B e a` with C6's parameters-only push (`16 §3.2`, inductive
 /// case): when `A` and `B` are the same family at agreeing indices and `a` is
 /// constructor-headed, the reduct is the constructor re-applied at `B`'s
-/// parameters with its fields unchanged, provided every field's type agrees
-/// under both parameter lists (else Unknown, as the kernel is stuck). This is
+/// parameters. A field whose type agrees under both parameter lists is
+/// unchanged, and one whose types differ only where the value layer cannot
+/// compare them is cast (else Unknown, as the kernel is stuck). This is
 /// `ken-kernel` `cast_at_inductive`'s no-index-change branch. Parameters are
 /// read from `B`, never compared, so a closure parameter is not inspected.
+/// Between two function types the cast is pushed through the function.
+///
+/// A cast between two different pair types stays Unknown. Erasure stores a
+/// refined value `(x, proof)` as `x` and leaves its pair type unmarked, so a
+/// push through a pair could take the components of `x` for the pair's own.
 fn cast_reduce_in(
     a_ty: EvalVal,
     b_ty: EvalVal,
@@ -1203,12 +1209,61 @@ fn cast_reduce_in(
     {
         return cast_reduce(a_ty, b_ty, eq, val);
     }
-    cast_push_params(&a_ty, &b_ty, &val, globals, store).unwrap_or(EvalVal::Unknown)
+    match (&a_ty, &b_ty) {
+        (EvalVal::PiTy { .. }, EvalVal::PiTy { .. }) => {
+            cast_push_pi(&a_ty, &b_ty, eq, val, store).unwrap_or(EvalVal::Unknown)
+        }
+        _ => cast_push_params(&a_ty, &b_ty, eq, &val, globals, store).unwrap_or(EvalVal::Unknown),
+    }
+}
+
+/// `16 §3.2`, function types:
+/// `λx. (λy. cast (C1 y) (C2 x) e (f y)) (cast A2 A1 e x)`, as an ordinary
+/// closure over the endpoints' values. `y` binds the argument's cast so that it
+/// runs once per application. An argument cast that is stuck reaches `f` as
+/// Unknown, so a function that ignores its argument still returns.
+fn cast_push_pi(
+    a_ty: &EvalVal,
+    b_ty: &EvalVal,
+    eq: EvalVal,
+    f: EvalVal,
+    store: &mut EvalStore,
+) -> Option<EvalVal> {
+    let (
+        EvalVal::PiTy {
+            dom: a1,
+            cod: c1,
+            env: e1,
+        },
+        EvalVal::PiTy {
+            dom: a2,
+            cod: c2,
+            env: e2,
+        },
+    ) = (a_ty, b_ty)
+    else {
+        return None;
+    };
+    let c1 = make_closure(c1, e1.clone(), store);
+    let c2 = make_closure(c2, e2.clone(), store);
+    let var = |i| Box::new(Term::var(i));
+    // Under x: A1 6, A2 5, C1 4, C2 3, f 2, e 1, x 0. Under x, y: one more, y 0.
+    let back = Term::Cast(var(5), var(6), var(1), var(0));
+    let result = Term::Cast(
+        Box::new(Term::app(Term::var(5), Term::var(0))),
+        Box::new(Term::app(Term::var(4), Term::var(1))),
+        var(2),
+        Box::new(Term::app(Term::var(3), Term::var(0))),
+    );
+    let body = Term::app(Term::lam(Term::var(6), result), back);
+    let captured = vec![(**a1).clone(), (**a2).clone(), c1, c2, f, eq];
+    Some(make_closure(&body, Rc::new(captured), store))
 }
 
 fn cast_push_params(
     a_ty: &EvalVal,
     b_ty: &EvalVal,
+    eq: EvalVal,
     val: &EvalVal,
     globals: &GlobalEnv,
     store: &mut EvalStore,
@@ -1257,11 +1312,24 @@ fn cast_push_params(
     for (field_ty, field) in decl.args.iter().zip(fields.iter()) {
         let from = eval(&source_env, field_ty, globals, store);
         let to = eval(&target_env, field_ty, globals, store);
-        if !eq_type_eq(&from, &to) {
+        let moved = if eq_type_eq(&from, &to) {
+            field.clone()
+        } else if !values_agree(&from, &to, true)
+            // A plain difference stays stuck, as in the kernel. A field that
+            // holds the family again, directly or inside another type, would
+            // recurse here once per cell; a function's cast waits for its call.
+            || (!matches!(field_ty, Term::Pi(..))
+                && ken_kernel::inductive::occurs(*family, field_ty))
+        {
+            return None;
+        } else {
+            cast_reduce_in(from, to, eq.clone(), field.clone(), globals, store)
+        };
+        if matches!(moved, EvalVal::Unknown) {
             return None;
         }
         source_env.push(field.clone());
-        target_env.push(field.clone());
+        target_env.push(moved);
     }
     for (index, expected) in decl.target_indices.iter().zip(target[m..].iter()) {
         if !eq_type_eq(&eval(&target_env, index, globals, store), expected) {
@@ -1269,7 +1337,7 @@ fn cast_push_params(
         }
     }
     let mut rebuilt = target[..m].to_vec();
-    rebuilt.extend(fields.iter().cloned());
+    rebuilt.extend(target_env.drain(m..));
     Some(make_ctor(ctor, rebuilt, store))
 }
 
@@ -1359,9 +1427,10 @@ fn eq_type_eq(a: &EvalVal, b: &EvalVal) -> bool {
     values_agree(a, b, false)
 }
 
-/// Structural agreement in which a function-value pair is not refuted: the
-/// value layer can neither confirm nor deny it (`42 §1`), so a checked cast's
-/// typing is the only evidence. Every other position must still agree.
+/// Structural agreement in which a pair of function values, or of function types
+/// with agreeing domains, is not refuted: the value layer can neither confirm
+/// nor deny it (`42 §1`), so a checked cast's typing is the only evidence. Every
+/// other position must still agree.
 fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
     // Pairs still to compare. Compound values push their components, so a
     // long constructor spine is walked on the heap, not the native stack.
@@ -1437,6 +1506,12 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
                 work.push((&**ad, &**bd));
                 work.extend(ae.iter().zip(be.iter()));
                 ac == bc && ae.len() == be.len()
+            }
+            // The value layer cannot settle whether two codomains agree, so
+            // like two functions these are at most not refuted.
+            (EvalVal::PiTy { dom: ad, .. }, EvalVal::PiTy { dom: bd, .. }) => {
+                work.push((&**ad, &**bd));
+                up_to_closures
             }
             (
                 EvalVal::Ctor {
