@@ -382,6 +382,83 @@ fn annotated_action_type_is_result_type_mismatch() {
         if reason.contains("annotated result type differs from the action's result type")));
 }
 
+/// Promise class: durable invariant (18 §2, 36 §2.4). MEASURED: with
+/// `o : Type = Unit`, `Result IOError o` annotates an action that returns
+/// `Result IOError Unit`; with `o : Type = Bool` it is the refusal above.
+/// CLAIMED: the annotation is compared knowing the enclosing `let` values.
+#[test]
+fn an_annotated_result_type_may_use_an_enclosing_let_value() {
+    let source = |name: &str, value: &str| {
+        format!(
+            "proc {name} : HostIO APartial ExitCode visits [Console] = \
+             let o : Type = {value} in \
+             let p : Result IOError o = \
+               host_console APartial (Result IOError Unit) \
+                 (write ConsoleStream.Stdout (bytes_encode \"a\")) in \
+               host_program APartial (print_line \"b\")"
+        )
+    };
+    let mut env = selected_env(&[
+        ("Capability.Console.Text", "write, print_line"),
+        ("Capability.Process.Exit", "host_console, host_program"),
+    ]);
+    let error = env
+        .elaborate_decl(&source("at_bool", "Bool"))
+        .expect_err("the action returns a Unit result");
+    assert!(matches!(error, ElabError::TypeMismatch { reason, .. }
+        if reason.contains("annotated result type differs from the action's result type")));
+    env.elaborate_decl(&source("at_unit", "Unit"))
+        .expect("the annotation is the action's result type");
+}
+
+/// Promise class: durable invariant (18 §2, 36 §2.4). MEASURED: a performed
+/// result annotated `Result (Triple o Bool) Int` under `o : U = Bool`, with
+/// `U : Type 1 = Type 0`, is matched by a nested pattern whose compiled arms
+/// are checked in the constructor's own context; with `o : U = Int` the
+/// annotation is refused. CLAIMED: neither the annotation nor the nested arm
+/// check loses the enclosing `let` values. THE GAP: the row above isolates the
+/// annotation; the arm check has no refusal of its own here.
+#[test]
+fn a_performed_result_typed_by_an_enclosing_let_is_matched_by_a_nested_pattern() {
+    let source = |name: &str, value: &str| {
+        format!(
+            "proc {name} (p : Result (Triple Bool Bool) Int) : \
+             HostIO APartial Int visits [Console] = \
+             let U : Type 1 = Type 0 in \
+             let o : U = {value} in \
+             let q : Result (Triple o Bool) Int = \
+               host_bind APartial (Result IOError Unit) (Result (Triple Bool Bool) Int) \
+                 (host_console APartial (Result IOError Unit) \
+                   (write ConsoleStream.Stdout (bytes_encode \"a\"))) \
+                 (\\_. host_pure APartial (Result (Triple Bool Bool) Int) p) in \
+               host_pure APartial Int (match q {{ \
+                 Err (MkTriple n _ _) |-> n; Err (Other _) |-> (1 : Int); Ok n |-> n }})"
+        )
+    };
+    let mut env = selected_env(&[
+        ("Capability.Console.Text", "write"),
+        (
+            "Capability.Process.Exit",
+            "host_bind, host_console, host_pure",
+        ),
+    ]);
+    env.elaborate_file(
+        "data Triple (s : Type) (f : Type) : Type where { \
+           MkTriple : Int -> s -> f -> Triple s f; Other : f -> Triple s f }",
+    )
+    .expect("the nested pattern's family");
+    let error = env
+        .elaborate_decl(&source("at_int", "Int"))
+        .expect_err("the action returns a `Triple Bool Bool` result");
+    assert!(
+        matches!(&error, ElabError::TypeMismatch { reason, .. }
+            if reason.contains("annotated result type differs from the action's result type")),
+        "{error:?}"
+    );
+    env.elaborate_decl(&source("at_bool", "Bool"))
+        .expect("the annotation is the action's result type");
+}
+
 /// Promise class: durable invariant (36 §2.4). The public standalone
 /// expression API used by REPL evaluation/type routes must reach the same
 /// checked bind identity as declaration elaboration, with the first write

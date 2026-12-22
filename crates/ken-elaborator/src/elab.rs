@@ -971,6 +971,12 @@ struct ElabCtx<'e> {
     decl_param_latents: Vec<(String, crate::effects::RowType)>,
     /// Local let rows keyed by stable bottom-relative context position.
     let_latents: Vec<(usize, crate::effects::RowType)>,
+    /// The value of each enclosing `let` binder, keyed by its bottom-relative
+    /// context position and scoped before it. `ctx` holds the binder as an
+    /// assumption, so a query that fails there is asked again with these
+    /// values (`holds_under_enclosing_lets`). A performed `let`'s binder is a
+    /// continuation's parameter and has none.
+    let_values: Vec<(usize, Term)>,
     /// Per entered match: (context base, virtual base, arm-stack base,
     /// scrutinee latent).
     match_entry_latents: Vec<(usize, usize, usize, crate::effects::RowType)>,
@@ -1240,6 +1246,7 @@ impl<'e> ElabCtx<'e> {
             effect_rows: None,
             decl_param_latents: Vec::new(),
             let_latents: Vec::new(),
+            let_values: Vec::new(),
             match_entry_latents: Vec::new(),
             match_arm_latents: Vec::new(),
             provenance: None,
@@ -2369,7 +2376,9 @@ fn prepare_performed_let_rhs(
         return Ok(None);
     };
     let binder_ty = if let Some(annotation) = annotation {
-        if !convert_type(cx.env, &cx.ctx, &cx.metas.zonk_term(&annotation), &tree.2) {
+        if !convert_type(cx.env, &cx.ctx, &cx.metas.zonk_term(&annotation), &tree.2)
+            && !types_agree_under_enclosing_lets(cx, &annotation, &tree.2)
+        {
             return Err(ElabError::TypeMismatch {
                 span: span.clone(),
                 reason: "annotated result type differs from the action's result type".into(),
@@ -3636,7 +3645,7 @@ fn check(cx: &mut ElabCtx, expr: &RExpr, expected: &Term, _span: &Span) -> Resul
         // an `RCon` on scope miss (never registered as a real global), so
         // this must be checked BEFORE the generic `RCon` global lookup.
         RExpr::RCon(name, rspan) if name == SUGAR_REFL => {
-            check_refl_sugar(cx.env, &cx.ctx, expected, rspan)
+            check_refl_sugar(cx, expected, rspan)
         }
         // `Axiom` — an EXPLICIT, visible postulate of the expected type
         // (`declare_postulate`, `Decl::Opaque`). The honest surface spelling
@@ -3929,15 +3938,14 @@ fn check_match_result_unsequenced(
     }
 }
 
+/// Prove the goal of a written `Refl`. Its sides may agree only by the value
+/// of an enclosing `let`, which `cx.ctx` lacks, so a refusal is asked again
+/// with the enclosing values before it is reported.
 #[inline(never)]
-fn check_refl_sugar(
-    env: &GlobalEnv,
-    ctx: &Context,
-    expected: &Term,
-    span: &Span,
-) -> Result<Term, ElabError> {
+fn check_refl_sugar(cx: &ElabCtx<'_>, expected: &Term, span: &Span) -> Result<Term, ElabError> {
+    let (env, ctx) = (&*cx.env, &cx.ctx);
     let exp_wh = whnf(env, ctx, expected);
-    if matches!(exp_wh, Term::Eq(..))
+    let assuming_lets = if matches!(exp_wh, Term::Eq(..))
         || (matches!(exp_wh, Term::Sigma(..)) && states_equality(env, ctx, expected))
         || (matches!(exp_wh, Term::Pi(..)) && recorded_eq_endpoints(env, ctx, expected).is_some())
     {
@@ -3947,7 +3955,19 @@ fn check_refl_sugar(
             span: span.clone(),
             reason: "Refl expects an `Eq`-shaped goal".into(),
         })
+    };
+    assuming_lets.or_else(|error| refl_under_enclosing_lets(cx, expected).ok_or(error))
+}
+
+/// `Refl` at the left side of the goal as written, if the kernel accepts it
+/// once the enclosing `let` values are known.
+fn refl_under_enclosing_lets(cx: &ElabCtx<'_>, expected: &Term) -> Option<Term> {
+    if cx.let_values.is_empty() {
+        return None;
     }
+    let (_, left, _) = recorded_eq_endpoints(cx.env, &cx.ctx, expected)?;
+    let proof = Term::Refl(Box::new(left));
+    kernel_check_current(cx, &proof, expected).is_ok().then_some(proof)
 }
 
 #[inline(never)]
@@ -13855,23 +13875,33 @@ fn active_premise_kernel_view_for_context_with(
             original_prefix_len,
             context.len(),
         )?;
-        let classifier = kernel_infer_raw(cx.env, &context, &relocated_domain).map_err(|error| {
-            ElabError::Internal(format!(
-                "active premise expanded context contains an ill-typed domain: {error:?}"
-            ))
-        })?;
-        match whnf(cx.env, &context, &classifier) {
-            Term::Type(_) | Term::Omega(_) => {}
-            other => {
-                return Err(ElabError::Internal(format!(
-                    "active premise expanded context domain is classified by neither Type nor Omega, found {other:?}"
-                )))
+        if let Err(error) = expanded_domain_is_a_type(cx, &context, &relocated_domain) {
+            // A binder type may need the value of an enclosing `let`, which
+            // this context lacks. The queries over the view ask again with it.
+            if cx.let_values.is_empty() {
+                return Err(error);
             }
         }
         context.push(relocated_domain);
     }
 
     Ok(Some(ActivePremiseKernelView { context, embedding }))
+}
+
+fn expanded_domain_is_a_type(
+    cx: &ElabCtx<'_>, context: &Context, domain: &Term,
+) -> Result<(), ElabError> {
+    let classifier = kernel_infer_raw(cx.env, context, domain).map_err(|error| {
+        ElabError::Internal(format!(
+            "active premise expanded context contains an ill-typed domain: {error:?}"
+        ))
+    })?;
+    match whnf(cx.env, context, &classifier) {
+        Term::Type(_) | Term::Omega(_) => Ok(()),
+        other => Err(ElabError::Internal(format!(
+            "active premise expanded context domain is classified by neither Type nor Omega, found {other:?}"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -13890,12 +13920,33 @@ fn zonked_kernel_query_context_with(cx: &ElabCtx<'_>, context: &Context, default
     Context::from_types(context.types().map(|ty| cx.metas.zonk_term_with(ty, default)))
 }
 
+/// Check original owner-local operands at `original_context`. The contexts
+/// here hold a `let` binder as an assumption, so a kernel refusal is asked
+/// again with the enclosing `let` values, as `18 §2` checks a `let` body. The
+/// first refusal is the one reported.
+#[inline(never)]
+fn kernel_check_in_context_current(
+    cx: &ElabCtx<'_>,
+    original_context: &Context,
+    checked: &Term,
+    expected: &Term,
+) -> Result<(), CurrentKernelQueryError> {
+    kernel_check_assuming_lets(cx, original_context, checked, expected).or_else(|error| {
+        let refused = matches!(error, CurrentKernelQueryError::Kernel(_));
+        if refused && checks_under_enclosing_lets(cx, original_context, checked, expected) {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    })
+}
+
 /// Check original owner-local operands in a disposable premise-expanded view.
 /// No translated operand or context entry is returned.
 /// Even without a premise frame, the kernel must see resolved level terms in
 /// both the local telescope and the operands (`39 §5.7`).
 #[inline(never)]
-fn kernel_check_in_context_current(
+fn kernel_check_assuming_lets(
     cx: &ElabCtx<'_>,
     original_context: &Context,
     checked: &Term,
@@ -23077,19 +23128,53 @@ fn ensure_written_type_is_a_type(
 /// assumption, so `let o : Type = Bool; p : Equal o x y = h` fails the plain
 /// query. A failure here leaves that query's own error to be reported.
 fn is_a_type_under_enclosing_lets(cx: &ElabCtx<'_>, written: &Term) -> bool {
-    close_over_enclosing_lets(cx, written)
-        .is_some_and(|(context, closed)| kernel_infer_raw(cx.env, &context, &closed).is_ok())
+    holds_under_enclosing_lets(cx, &cx.ctx, || Term::pi(written.clone(), Term::ty(Level::Zero)))
 }
 
-/// Close `Π (_ : written). Type 0`, which has a type only if `written` is one,
-/// over the context from the outermost `let` inwards: a `let` binder as
-/// `Term::Let`, any other binder as `Π`. A binder that nothing inside it
-/// mentions is dropped, so the kernel rechecks only the values `written`
-/// depends on. `None` outside every `let`.
-fn close_over_enclosing_lets(cx: &ElabCtx<'_>, written: &Term) -> Option<(Context, Term)> {
-    let lets = || cx.path_conditions.iter().filter(|frame| matches!(frame.kind, SplitKind::Let));
-    lets().next()?;
-    let view = active_premise_kernel_view_for_context(cx, &cx.ctx).ok()?;
+/// Whether `checked : expected` in `context` once the enclosing `let` values
+/// are known.
+fn checks_under_enclosing_lets(
+    cx: &ElabCtx<'_>, context: &Context, checked: &Term, expected: &Term,
+) -> bool {
+    holds_under_enclosing_lets(cx, context, || Term::Let {
+        ty: Box::new(expected.clone()),
+        val: Box::new(checked.clone()),
+        body: Box::new(Term::ty(Level::Zero)),
+    })
+}
+
+/// Whether two types convert once the enclosing `let` values are known: the
+/// identity function on `left` then has type `left → right`.
+#[inline(never)]
+fn types_agree_under_enclosing_lets(cx: &ElabCtx<'_>, left: &Term, right: &Term) -> bool {
+    checks_under_enclosing_lets(
+        cx,
+        &cx.ctx,
+        &Term::lam(left.clone(), Term::var(0)),
+        &Term::pi(left.clone(), weaken(right, 1)),
+    )
+}
+
+/// Ask the kernel a question that depends on the enclosing `let` values. The
+/// question is a term that is a type exactly when the answer is yes. Outside
+/// every `let` it is not built.
+#[inline(never)]
+fn holds_under_enclosing_lets(
+    cx: &ElabCtx<'_>, context: &Context, question: impl FnOnce() -> Term,
+) -> bool {
+    !cx.let_values.is_empty()
+        && close_over_enclosing_lets(cx, context, &question())
+            .is_some_and(|(context, closed)| kernel_infer_raw(cx.env, &context, &closed).is_ok())
+}
+
+/// Close `question` over `original_context` from the outermost `let` inwards: a
+/// `let` binder as `Term::Let`, any other binder as `Π`. A binder that nothing
+/// inside it mentions is dropped, so the kernel rechecks only the values
+/// `question` depends on.
+fn close_over_enclosing_lets(
+    cx: &ElabCtx<'_>, original_context: &Context, question: &Term,
+) -> Option<(Context, Term)> {
+    let view = active_premise_kernel_view_for_context(cx, original_context).ok()?;
     let place = |term: &Term, original: usize, expanded: usize| {
         let term = cx.metas.zonk_term(term);
         match &view {
@@ -23099,20 +23184,18 @@ fn close_over_enclosing_lets(cx: &ElabCtx<'_>, written: &Term) -> Option<(Contex
     };
     let mut context = match &view {
         Some(view) => view.context.clone(),
-        None => zonked_kernel_query_context(cx, &cx.ctx),
+        None => zonked_kernel_query_context(cx, original_context),
     };
     let mut values = HashMap::new();
-    for frame in lets() {
-        // The path condition of a `let` is `x = value`, stated under `x`.
-        let Term::Eq(_, _, value) = &frame.condition else { return None };
-        let original = frame.install_depth.checked_sub(1)?;
-        let at = view.as_ref().map_or(original, |view| view.embedding.original_to_expanded[original]);
-        let value = place(value, frame.install_depth, at + 1)?;
-        values.insert(at, lower_binders(&value, 1, 0).ok()?);
+    for (position, value) in &cx.let_values {
+        if *position >= original_context.len() {
+            break;
+        }
+        let at = view.as_ref().map_or(*position, |view| view.embedding.original_to_expanded[*position]);
+        values.insert(at, place(value, *position, at)?);
     }
     let outermost = *values.keys().min()?;
-    let mut closed =
-        Term::pi(place(written, cx.ctx.len(), context.len())?, Term::ty(Level::Zero));
+    let mut closed = place(question, original_context.len(), context.len())?;
     while context.len() > outermost {
         let ty = context.pop()?;
         closed = match (lower_binders(&closed, 1, 0), values.remove(&context.len())) {

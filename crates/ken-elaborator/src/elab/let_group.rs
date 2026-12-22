@@ -316,6 +316,7 @@ impl<'e> Level<'e> {
         let latent = let_latent(cx, self.ty_opt, self.rhs, &rhs_ty, false);
         cx.push_match_binder(rhs_ty.clone(), MatchBinderOrigin::UserLocal);
         cx.push_let_latent(latent);
+        cx.let_values.push((cx.ctx.len() - 1, rhs_core.clone()));
         let path_base = cx.path_conditions.len();
         if let Some(equation) = &equation {
             cx.push_path(equation.clone(), cx.ctx.len(), SplitKind::Let);
@@ -342,6 +343,7 @@ impl<'e> Level<'e> {
         }
         cx.ctx.pop();
         cx.pop_let_latent();
+        cx.let_values.pop().expect("local let value is balanced with its binder");
         let (body_core, body_ty) = body?;
         let (body_core, body_ty) = match equation.filter(|_| convoy) {
             Some(equation) =>
