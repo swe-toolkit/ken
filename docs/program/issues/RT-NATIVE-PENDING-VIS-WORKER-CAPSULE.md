@@ -60,7 +60,8 @@ stop and report the mismatch.
 - **AC-1.** `supervisor` reaches `close` natively, and a row asserts
   `assert_native_matches_interpreter`. The per-worker table is recorded in the
   handoff. `supervisor` recurses inside its child bracket, so this row needs
-  STAGED-RESULT.
+  STAGED-RESULT. The row may start the process on a stated 64 MiB stack
+  (`evt_3jtyc2wyb6w26`); the exit node requires the default.
 - **AC-2.** A small Ken program whose pending K names a capturing worker runs
   natively with the interpreter's output. It is refused on the base.
 - **AC-3.** Mutations: storing two of the worker's words in swapped order,

@@ -57,8 +57,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   text stays `Capability denied`, a stated divergence.)
 - **AC-3.** Each tool's landed test passes, and a changed expected text is
   listed with GNU's output beside it.
-- **AC-4.** One tool's native build time is reported before and after, on the
-  same machine. CI is green.
+- **AC-4.** The native build time of a small client that reports a missing
+  file's reason is given before and after, on the same machine. CI is green.
+  (Amended 2026-12-22: no tool builds natively on the base, `evt_4ymb89pm5r9mc`.)
 - **Mutation.** Restoring one tool's `Other _` arm reddens its
   256-octet row.
 
