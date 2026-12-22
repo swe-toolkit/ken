@@ -296,13 +296,98 @@ fn deep_index_shape_fixture(last_index_dependent: bool) -> (GlobalEnv, Term, Ter
     (env, source, target, value, rebuilt)
 }
 
-/// Transition sentinel: four consecutively dependent indices currently leave
-/// Eq Type neutral. If the equality builder later supports that telescope,
-/// review this case and replace the neutral witness rather than deleting the
-/// shape condition. Removing only that condition makes this cast reduce.
+/// Four consecutively dependent indices: the later equalities need a cast whose
+/// value is itself a cast, so this decomposes only if a cast reduces its value.
 #[test]
-fn index_cast_waits_for_neutral_four_index_type_equality_without_projection() {
-    let (mut env, source, target, value, _) = deep_index_shape_fixture(true);
+fn index_cast_with_four_dependent_indices_reduces() {
+    let (mut env, source, target, value, rebuilt) = deep_index_shape_fixture(true);
+    let ctx = Context::new();
+    let eq = Term::Eq(
+        Box::new(Term::Type(Level::zero())),
+        Box::new(source.clone()),
+        Box::new(target.clone()),
+    );
+    let reduct = whnf(&env, &ctx, &eq);
+    assert!(matches!(reduct, Term::Sigma(..)));
+    assert!(infer(&env, &ctx, &reduct).is_ok());
+    let (ctx, redex) = cast(&mut env, source, target, value);
+    assert_eq!(assert_reduct_checks(&env, &ctx, &redex), rebuilt);
+}
+
+/// Transition sentinel for `inductive_eq_has_telescope`. The first index is a
+/// bare `λ`, so the third index's type `Box (f n)` holds an applied `λ`, which
+/// `infer` cannot type, and the equality builder leaves Eq Type neutral. Every
+/// changed index is constructor-headed and the rebuilt indices match the target,
+/// so removing only the shape condition makes this cast reduce. If the builder
+/// later types that index, replace the witness; do not delete the condition.
+#[test]
+fn index_cast_waits_for_neutral_type_equality_at_a_lambda_index() {
+    let mut env = GlobalEnv::new();
+    let nat_id = declare_inductive(&mut env, |id| InductiveSpec {
+        level_params: vec![],
+        params: vec![],
+        indices: vec![],
+        level: Level::zero(),
+        constructors: vec![
+            CtorSpec {
+                args: vec![],
+                target_indices: vec![],
+            },
+            CtorSpec {
+                args: vec![Term::indformer(id, vec![])],
+                target_indices: vec![],
+            },
+        ],
+    })
+    .unwrap();
+    let nat = Term::indformer(nat_id, vec![]);
+    let suc = ctor(&env, nat_id, 1, vec![]);
+    let n0 = opaque(&mut env, "lambda_n0", nat.clone());
+    let n1 = opaque(&mut env, "lambda_n1", nat.clone());
+    let box_id = family(
+        &mut env,
+        vec![],
+        vec![],
+        vec![nat.clone()],
+        vec![CtorSpec {
+            args: vec![nat.clone()],
+            target_indices: vec![Term::app(suc.clone(), Term::var(0))],
+        }],
+    );
+    let mk_box = ctor(&env, box_id, 0, vec![]);
+    let identity = Term::lam(nat.clone(), Term::var(0));
+    // D : (f : Nat -> Nat) (n : Nat) (b : Box (f n)) -> Type
+    let indexed = family(
+        &mut env,
+        vec![],
+        vec![],
+        vec![
+            Term::pi(nat.clone(), nat.clone()),
+            nat.clone(),
+            Term::app(
+                Term::indformer(box_id, vec![]),
+                Term::app(Term::var(1), Term::var(0)),
+            ),
+        ],
+        vec![CtorSpec {
+            args: vec![nat],
+            target_indices: vec![
+                identity.clone(),
+                Term::app(suc.clone(), Term::var(0)),
+                Term::app(mk_box.clone(), Term::var(0)),
+            ],
+        }],
+    );
+    let at = |n: &Term| {
+        [
+            identity.clone(),
+            Term::app(suc.clone(), n.clone()),
+            Term::app(mk_box.clone(), n.clone()),
+        ]
+        .into_iter()
+        .fold(Term::indformer(indexed, vec![]), Term::app)
+    };
+    let (source, target) = (at(&n0), at(&n1));
     let ctx = Context::new();
     let eq = Term::Eq(
         Box::new(Term::Type(Level::zero())),
@@ -311,7 +396,10 @@ fn index_cast_waits_for_neutral_four_index_type_equality_without_projection() {
     );
     assert_eq!(infer(&env, &ctx, &eq), Ok(Term::Omega(Level::zero().suc())));
     assert_eq!(whnf(&env, &ctx, &eq), eq, "no index telescope");
-    let (ctx, redex) = cast(&mut env, source, target, value);
+    let mk = ctor(&env, indexed, 0, vec![]);
+    let rebuilt = Term::app(mk.clone(), n1);
+    assert!(check(&env, &ctx, &rebuilt, &target).is_ok());
+    let (ctx, redex) = cast(&mut env, source, target, Term::app(mk, n0));
     assert_stuck(&env, &ctx, &redex);
 }
 
