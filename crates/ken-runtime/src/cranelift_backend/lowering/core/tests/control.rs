@@ -635,6 +635,7 @@ pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(s
             carried_resume_wiring: Default::default(),
             record_region_capacity: None,
             selected_call_consume: None,
+            text_nfc: None,
             host_dispatch_context: None,
             services_pointer: None,
             ownerless_boundary_arena: false,
@@ -861,6 +862,7 @@ fn run_px8j_malformed_recursor_consumer(
             carried_resume_wiring: Default::default(),
             record_region_capacity: None,
             selected_call_consume: None,
+            text_nfc: None,
             host_dispatch_context: None,
             services_pointer: None,
             ownerless_boundary_arena: false,
@@ -2974,6 +2976,7 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
             carried_resume_wiring: Default::default(),
             record_region_capacity: None,
             selected_call_consume: None,
+            text_nfc: None,
             host_dispatch_context: None,
             services_pointer: None,
             ownerless_boundary_arena: false,
@@ -3434,6 +3437,7 @@ fn compiled_module_declarations_account_for_every_fixture_emitter() {
             "ken_activation_v1_record_region_capacity",
             "ken_selected_call_v1_consume",
             "ken_selected_call_v1_issue",
+            "ken_text_v1_nfc",
             "malloc",
         ]
         .into_iter()

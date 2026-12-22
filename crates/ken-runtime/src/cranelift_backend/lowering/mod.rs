@@ -1296,6 +1296,7 @@ struct ArtifactHelpers<'h> {
     control_stack: ControlStackHelpers<FuncId>,
     record_region_capacity: FuncId,
     selected_call_consume: FuncId,
+    text_nfc: FuncId,
     native_int: &'h crate::native_int_clif::NativeIntLocalFuncs,
     boundary_value_abi: &'h crate::boundary_value_clif::BoundaryLocalFuncs,
 }
@@ -1343,6 +1344,7 @@ impl ArtifactHelpers<'_> {
             selected_call_consume: Some(
                 module.declare_func_in_func(self.selected_call_consume, func),
             ),
+            text_nfc: Some(module.declare_func_in_func(self.text_nfc, func)),
             // ⛔ Dataflow results, not identities: `None` here is correct, and
             // each function derives its own from its entry block.
             host_dispatch_context: None,
@@ -1574,6 +1576,7 @@ struct FunctionLocalRefs {
     carried_resume_wiring: CarriedResumeWiring,
     record_region_capacity: Option<FuncRef>,
     selected_call_consume: Option<FuncRef>,
+    text_nfc: Option<FuncRef>,
     host_dispatch_context: Option<cranelift_codegen::ir::Value>,
     services_pointer: Option<cranelift_codegen::ir::Value>,
     /// Test rigs only: the boundary arena was bound from a raw parameter with

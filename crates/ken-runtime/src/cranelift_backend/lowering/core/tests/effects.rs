@@ -158,6 +158,7 @@ fn run_checked_bounded_nat_fixture(
             carried_resume_wiring: Default::default(),
             record_region_capacity: None,
             selected_call_consume: None,
+            text_nfc: None,
             host_dispatch_context: None,
             services_pointer: None,
             ownerless_boundary_arena: false,

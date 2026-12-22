@@ -3148,6 +3148,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     let selected_call_consume = module
         .declare_function("ken_selected_call_v1_consume", Linkage::Import, &consume_sig)
         .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
+    let text_nfc = primitive::declare_text_nfc(&mut module)?;
     // ⭐ `RT-FNSPLIT-B2F` `D1` — forward-declare the WHOLE target-unit bundle
     // before any body (root or unit) is defined. A unit body may call any other
     // unit, so declaring every signature first is what makes the call graph
@@ -3205,6 +3206,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         control_stack,
         record_region_capacity,
         selected_call_consume,
+        text_nfc,
         native_int: &native_int,
         boundary_value_abi: &boundary_value_abi,
     };

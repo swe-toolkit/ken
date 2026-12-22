@@ -267,6 +267,7 @@ canonical_runtime_roles! {
     file_kind_socket => "KSocket",
     file_kind_block_device => "KBlockDevice",
     file_kind_char_device => "KCharDevice",
+    utf8_invalid => "InvalidUtf8",
 }
 
 /// A zeroed placeholder `PreludeEnv` for `ElabEnv` construction. `GlobalId(0)`

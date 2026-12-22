@@ -1,0 +1,184 @@
+program capabilities FS AFull
+
+-- Text made at run time. The first argument's first letter picks the job, and
+-- the answer is written to standard output with nothing added.
+--
+--   r NUMBER       the signed decimal NUMBER, read and rendered again
+--   k NUMBER       the same with a literal '=' in front of the run-time digits
+--   c CODE...      the String of these decimal scalars, in order
+--   o NUMBER       '<', then a scalar chosen by whether NUMBER is 3, then '>'.
+--                  The choice is written inside the list, so the compiler sees
+--                  a list of fixed length with one run-time element
+--   l CODE TEXT    one copy of one scalar for each octet of TEXT
+--   a LEFT RIGHT   LEFT and RIGHT decoded and joined as Strings
+--   v TEXT         each scalar of TEXT in decimal, one space after each
+--   d TEXT         TEXT decoded and encoded again, or "invalid"
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Core.Classes.LawfulClasses (charToInt, intToChar)
+
+fn digits_value (acc : Int) (xs : List UInt8) : Int =
+  match xs {
+    Nil ↦ acc;
+    Cons d rest ↦
+      digits_value (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int d) (48 : Int))) rest
+  }
+
+fn number (text : Bytes) : Int = digits_value (0 : Int) (bytes_to_list text)
+
+fn char_or_zero (code : Int) : Char =
+  match intToChar code {
+    Some ch ↦ ch;
+    None ↦ '0'
+  }
+
+-- One digit for each element of the fuel is always enough.
+fn digits_onto (fuel : List UInt8) (value : Int) (tail : List Char) : List Char =
+  match fuel {
+    Nil ↦ tail;
+    Cons _ more ↦
+      match eq_int value (0 : Int) {
+        True ↦ tail;
+        False ↦
+          digits_onto
+            more
+            (div_int value (10 : Int))
+            (Cons Char (char_or_zero (add_int (mod_int value (10 : Int)) (48 : Int))) tail)
+      }
+  }
+
+fn magnitude (fuel : List UInt8) (value : Int) : List Char =
+  match eq_int value (0 : Int) {
+    True ↦ Cons Char '0' (Nil Char);
+    False ↦ digits_onto fuel value (Nil Char)
+  }
+
+fn decimal_chars (octets : List UInt8) : List Char =
+  match octets {
+    Nil ↦ Nil Char;
+    Cons first rest ↦
+      match eq_int (uint8_to_int first) (45 : Int) {
+        True ↦ Cons Char '-' (magnitude rest (digits_value (0 : Int) rest));
+        False ↦ magnitude octets (digits_value (0 : Int) octets)
+      }
+  }
+
+fn scalars (codes : List Bytes) : List Char =
+  match codes {
+    Nil ↦ Nil Char;
+    Cons code rest ↦ Cons Char (char_or_zero (number code)) (scalars rest)
+  }
+
+fn copies (octets : List UInt8) (scalar : Char) (tail : List Char) : List Char =
+  match octets {
+    Nil ↦ tail;
+    Cons _ more ↦ copies more scalar (Cons Char scalar tail)
+  }
+
+fn append_chars (left : List Char) (right : List Char) : List Char =
+  match left {
+    Nil ↦ right;
+    Cons c rest ↦ Cons Char c (append_chars rest right)
+  }
+
+fn append_text (left : String) (right : String) : String =
+  list_char_to_string (append_chars (string_to_list_char left) (string_to_list_char right))
+
+fn decoded (text : Bytes) : String =
+  match bytes_decode text {
+    Err _ ↦ "invalid";
+    Ok string ↦ string
+  }
+
+-- Six decimal digits hold every scalar.
+fn code_onto (code : Int) (tail : List Char) : List Char =
+  digits_onto (bytes_to_list (bytes_encode "000000")) code tail
+
+fn codes_text (chars : List Char) : List Char =
+  match chars {
+    Nil ↦ Nil Char;
+    Cons c rest ↦ code_onto (charToInt c) (Cons Char ' ' (codes_text rest))
+  }
+
+fn encoded (chars : List Char) : Bytes = bytes_encode (list_char_to_string chars)
+
+fn with_one (job : Int) (first : Bytes) (rest : List Bytes) : Bytes =
+  match eq_int job (114 : Int) {
+    True ↦ encoded (decimal_chars (bytes_to_list first));
+    False ↦
+      match eq_int job (107 : Int) {
+        True ↦ encoded (Cons Char '=' (decimal_chars (bytes_to_list first)));
+        False ↦
+          match eq_int job (99 : Int) {
+            True ↦ encoded (scalars (Cons Bytes first rest));
+            False ↦
+              match eq_int job (111 : Int) {
+                True ↦
+                  encoded
+                    (Cons Char '<'
+                    (Cons
+                      Char
+                      (match eq_int (number first) (3 : Int) {
+                        True ↦ '中';
+                        False ↦ 'n'
+                      })
+                    (Cons Char '>'
+                    (Nil Char))));
+                False ↦
+                  match eq_int job (118 : Int) {
+                    True ↦ encoded (codes_text (string_to_list_char (decoded first)));
+                    False ↦ bytes_encode (decoded first)
+                  }
+              }
+          }
+      }
+  }
+
+fn with_two (job : Int) (first : Bytes) (second : Bytes) (rest : List Bytes) : Bytes =
+  match eq_int job (108 : Int) {
+    True ↦ encoded (copies (bytes_to_list second) (char_or_zero (number first)) (Nil Char));
+    False ↦
+      match eq_int job (97 : Int) {
+        True ↦ bytes_encode (append_text (decoded first) (decoded second));
+        False ↦ with_one job first (Cons Bytes second rest)
+      }
+  }
+
+fn answer (job : Int) (arguments : List Bytes) : Bytes =
+  match arguments {
+    Nil ↦ encoded (scalars (Nil Bytes));
+    Cons first rest ↦
+      match rest {
+        Nil ↦ with_one job first (Nil Bytes);
+        Cons second more ↦ with_two job first second more
+      }
+  }
+
+fn selected (arguments : List Bytes) : Bytes =
+  match arguments {
+    Nil ↦ bytes_encode "no job";
+    Cons job rest ↦
+      match bytes_to_list job {
+        Nil ↦ bytes_encode "no job";
+        Cons letter _ ↦ answer (uint8_to_int letter) rest
+      }
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      host_bind
+        AFull
+        (Result IOError Unit)
+        ExitCode
+        (host_console
+          AFull
+          (Result IOError Unit)
+          (write ConsoleStream.Stdout (selected arguments)))
+        (λ_. host_pure AFull ExitCode ExitCode.Success)
+  }

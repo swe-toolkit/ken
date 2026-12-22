@@ -16,6 +16,7 @@ pub mod invocation_tickets;
 pub mod ir;
 pub mod native_int;
 pub mod store;
+pub mod text;
 pub mod values;
 
 pub use activation_abi::*;
@@ -27,5 +28,6 @@ pub use canonical::Canonical;
 pub use hash::fnv1a_64;
 pub use ir::*;
 pub use native_int::*;
+pub use text::*;
 pub use store::{InternResult, Space, Store, StoreStats};
 pub use values::{Sign, Value};

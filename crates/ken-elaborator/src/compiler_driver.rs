@@ -3771,6 +3771,7 @@ fn emit_native_program_preparation(
                 px12_readiness_symbols: host_spine.px12_readiness_symbols.clone().map(|symbol| symbol.to_string()),
                 px12_nonblocking_symbols: host_spine.px12_nonblocking_symbols.clone().map(|symbol| symbol.to_string()),
                 px12_signal_symbols: host_spine.px12_signal_symbols.clone().map(|symbol| symbol.to_string()),
+                utf8_invalid: host_spine.utf8_invalid.to_string(),
                 resource_kind_symbols: host_spine.resource_kind_symbols.clone().map(|symbol| symbol.to_string()),
                 io_errors: host_spine
                     .io_errors
@@ -5039,6 +5040,7 @@ fn checked_host_spine_v1(
             resolve_id(prelude.px12_signal_ids[3])?,
             resolve_id(prelude.px12_signal_ids[4])?,
         ],
+        utf8_invalid: resolve_id(roles.utf8_invalid)?,
         process_take_pipe_write_constructor: resolve_id(prelude.px10_op_ids[3])?,
         // Order is the contract — the roster documents it at the capture site.
         io_errors: [
@@ -5328,6 +5330,8 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         &spine.file_kind_socket,
         &spine.file_kind_block_device,
         &spine.file_kind_char_device,
+        // The bytes_decode error appends after every host role, as in the decoder.
+        &spine.utf8_invalid,
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());
@@ -10864,6 +10868,7 @@ mod d1b_role_c1_roster_identity {
             ("result_ok", record.spine.result_ok.clone()),
             ("option_some", record.spine.option_some.clone()),
             ("option_none", record.spine.option_none.clone()),
+            ("utf8_invalid", record.spine.utf8_invalid.clone()),
             ("file_error", record.spine.file_error.clone()),
             (
                 "file_operation_read",
