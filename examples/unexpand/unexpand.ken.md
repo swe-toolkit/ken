@@ -815,13 +815,12 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 ## Authoring findings
 
-- **`readRange` loses the state when a read fails.** On this base its
-  `ReadRangeFailed` holds only the error, so a tool that carries a state
-  across files cannot go on from the octets it had converted.
-  `examples/cat` records that as a known defect. This tool needs a loop of
-  its own for standard input, and `convert_source` runs that loop over
-  `readAt` for files too, where the state stays in reach. A `readRange`
-  that returned the state, over any source of chunks, would replace it.
+- **`readRange` does not cover standard input.** Its `ReadRangeFailed`
+  returns the state it reached, so for files alone this tool could go on from
+  the octets it had converted. Standard input needs a loop of the tool's own,
+  and `convert_source` runs that loop over `readAt` for files too, so that
+  both share one path. A `readRange` over any source of chunks would replace
+  it.
 - **A failed release drops the body's value.** `withResource` returns the
   body's error beside the release error, but not the body's value. A client
   that needs the value has to return it as an error, as `convert_file` does.
