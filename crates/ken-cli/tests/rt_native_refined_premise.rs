@@ -173,6 +173,30 @@ fn a_transport_over_a_refined_call_that_can_fault_is_computed() {
     );
 }
 
+/// Promise class: durable invariant. MEASURED: the transport also builds and
+/// prints what the interpreter prints when a division runs before it and the
+/// transport itself cannot fault. CLAIMED: once nothing that can fault is left,
+/// the order-preserving reduction computes a transport as the ordinary one
+/// does. THE GAP: the division succeeds.
+#[test]
+fn a_transport_that_runs_after_a_division_is_computed() {
+    let declarations = format!(
+        "{SMALL}fn two (n : Nat) (k : Nat) (p : Holds (small k)) : Nat =\n  \
+         match n {{ Zero ↦ Suc (Suc Zero); Suc m ↦ two m k p }}\n\
+         fn s (n : Nat) (k : Nat) (x : Int) (p : Holds (small (Suc k))) : Nat =\n  \
+         match n {{\n    \
+         Zero ↦ Zero;\n    \
+         Suc m ↦ match m {{\n      \
+         Zero ↦ let d : Int = div_int (6 : Int) x in J (λ_ _. Nat) (two m k p) (addZ_id m);\n      \
+         Suc q ↦ s q k x p\n    }}\n  }}\n"
+    );
+    assert_two_ticks(
+        "after a division",
+        &declarations,
+        "s (Suc (Suc (Suc Zero))) Zero (1 : Int) (ssame (Suc Zero))",
+    );
+}
+
 /// Promise class: durable invariant. MEASURED: when the transport changes an
 /// index, so that the refined call stays under a cast, the program builds and
 /// prints what the interpreter prints. CLAIMED: erasure is planned at the types
