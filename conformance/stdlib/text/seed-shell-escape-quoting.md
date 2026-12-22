@@ -1,8 +1,9 @@
 # Data.Text.ShellEscape conformance seed
 
 Spec: `spec/50-stdlib/87-shell-escape-quoting.md`.
-Frame: `SPEC-TEXT-SHELL-ESCAPE-QUOTING`, AC-2.
-Chapter and package checkpoint: `2a7edbc156ecdf4fad03b8a2df2e97b37c967517`.
+Frames: `SPEC-TEXT-SHELL-ESCAPE-QUOTING`, AC-2, and
+`CAT-TEXT-SHELL-ESCAPE-LEADING-HASH-TILDE`, AC-1.
+Original chapter and package checkpoint: `2a7edbc156ecdf4fad03b8a2df2e97b37c967517`.
 
 This structured seed specifies library values, not complete diagnostic
 lines or client behavior. In the tables, input columns are hexadecimal
@@ -87,6 +88,32 @@ layer of escaping. The columns are separated by `→`, which is not output.
 - gap: the absence of nonprintable bytes here leaves the run state untested.
 - why: `it's` and `a'(b` distinguish the two respective quoting modes.
 
+## stdlib/text/shell-escape-quoting/leading-hash-tilde
+
+- spec: §2 and §5 (double-quoted and single-quoted laws).
+- promise class: normative compatibility vector.
+- given: these inputs to `shell_escape_needs_quote`, `shell_escape_double`
+  and `shell_escape_list`.
+- expect: needs-quote is true for each; double-quote eligibility and exact
+  output bytes are as follows.
+
+```text
+operand octets     double  output
+23 61 27           true    "#a'"
+7e 27 62           true    "~'b"
+7e 2f 69 74 27 73  true    "~/it's"
+61 27 23 62        false   'a'\''#b'
+23 27 61 23        false   '#'\''a#'
+```
+
+- measured: GNU 9.7 `ls` and `sha256sum` returned the five output spellings
+  with `LC_ALL=C` and `QUOTING_STYLE=shell-escape`. The Boolean columns are
+  Ken guard expectations, not fields in the GNU diagnostics.
+- claimed: only the first position admits `#` or `~` for double quoting.
+- gap: the rows do not classify every input with multiple special bytes.
+- why: treating no position specially misquotes `#a'` and `~/it's`;
+  treating every position specially misquotes `a'#b` and `#'a#`.
+
 ## stdlib/text/shell-escape-quoting/run-boundaries
 
 - spec: §3 and §5 (body-nil, tick, plain, reopen, enter and run laws).
@@ -170,8 +197,11 @@ The author verified the frame's 20 explicit GNU values and both printable
 sweeps by running GNU coreutils 9.7 `sha256sum -- NAME` with `LC_ALL=C` in
 an empty temporary directory. The operand spelling was taken from the
 bytes between the diagnostic prefix and the missing-file suffix. AC-0
-records the additional transition and escape observations. This was binary
-I/O only; no GNU, Yon, or other reference implementation source was
-consulted, and no material under `local/refs/` was accessed. This is author
-provenance, not a CV contact statement. The seed is a structured corpus
-artifact; it is not itself an executed seed runner.
+records the additional transition and escape observations. For the five
+leading-hash-tilde rows, the author also ran GNU 9.7 `ls -- NAME` and
+`sha256sum -- NAME` in an empty directory and compared the operand bytes
+between each prefix and missing-file suffix. This was binary I/O only;
+no GNU, Yon, or other reference implementation source was consulted, and
+no material under `local/refs/` was accessed. This is author provenance,
+not a CV contact statement. The seed is a structured corpus artifact; it
+is not itself an executed seed runner.

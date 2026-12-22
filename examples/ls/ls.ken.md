@@ -546,9 +546,10 @@ The messages are GNU's: `ls: cannot access NAME: REASON` for an operand
 that does not exist, and `ls: cannot open directory NAME: REASON` for a
 directory that cannot be opened. NAME is always quoted, as GNU quotes it in
 messages, from the public parts of `Data.Text.ShellEscape`. It goes in
-double quotes when `shell_escape_double` holds: it has a single quote, and
-every octet is a letter, a digit, a space, a single quote or one of
-`%+,-./:@]_`. Otherwise it goes in single quotes, written by
+double quotes when `shell_escape_double` holds: it has an apostrophe, and
+every octet is an ASCII letter, an ASCII digit, a space, an apostrophe, or
+one of `%+,-./:@]_`, except that the first octet may also be `#` or `~`.
+Otherwise it goes in single quotes, written by
 `shell_escape_body`: each single quote as `'\''`, and each run of control
 octets as `$'...'` with C escapes. Every other message that names an
 operand quotes it the same way. REASON is the C library's

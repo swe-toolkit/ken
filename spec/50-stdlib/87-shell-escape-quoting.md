@@ -34,10 +34,12 @@ inspect the whole list:
   an always-quote byte, a leading `#` or `~`, or a lone `{` or `}`. The
   always-quote bytes are all nonprintable bytes, space, apostrophe, and
   ``! " $ & ( ) * : ; < = > ? [ \ ^ ` |``.
-- `shell_escape_double` holds when the operand contains an apostrophe
-  and every other byte is an ASCII letter, an ASCII digit, space, or one
-  of `% + , - . / : @ ] _`. Another apostrophe is permitted. In particular,
-  `:` prevents bare rendering but does not prevent double quotes.
+- `shell_escape_double` holds when the operand contains an apostrophe and
+  every byte is an ASCII letter, an ASCII digit, a space, an apostrophe,
+  or one of `% + , - . / : @ ] _`, except that the first byte may also be
+  `#` or `~`. A later `#` or `~` prevents double quoting even if the first
+  byte is one of those markers. In particular, `:` prevents bare rendering
+  but does not prevent double quotes.
 
 The list renderer uses the first applicable case:
 
