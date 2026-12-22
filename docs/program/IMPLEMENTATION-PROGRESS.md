@@ -24,7 +24,7 @@ the committed file matches the generator's output.
 
 ## Last generated
 
-2026-12-22 22:08:43Z — from 1798 issue file(s) in `docs/program/issues/`.
+2026-12-22 22:22:44Z — from 1798 issue file(s) in `docs/program/issues/`.
 
 ## Work-item status
 

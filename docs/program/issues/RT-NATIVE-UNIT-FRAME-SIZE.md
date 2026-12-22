@@ -36,9 +36,10 @@ Base: `84386576a` with DUPLICATE-DEFERRED `877de4b67`, STAGED-RESULT
 - In both programs a unit's frame grows with its code. That is a correlation;
   the cause is not known.
 
-The growth for each launch is a separate defect, owned by
-`RT-NATIVE-TAIL-CALL-CYCLE-CONSTANT-STACK`. One launch already needs more than
-8 MiB, so that repair alone is not enough.
+The growth for each launch belongs here too (`evt_1da8ndyj6k3gw`).
+`run_actions` recurses inside `withChild`'s body and the release runs
+afterwards, so it is not a tail-call cycle. Those frames stay, and only smaller
+ones help.
 
 Evidence: `/workspaces/ken/tmp/pending-capsule/` (`steward-frames.py` reads
 the frames, `minstack.py` measures the stack). If a fixed input is false on
@@ -50,14 +51,25 @@ AC-0, to the Architect before code: which Ken functions the nine units are,
 what fills their frames (named slots, or values Cranelift spills), and why one
 unit has 8 MiB of code. Then the repair at that cause.
 
+**Ruled in `evt_6d2vh7xze0kbp`, in two candidates.**
+
+- **R1** leaves out a dispatch arm that can only refuse, under the ruling's
+  three conditions. It meets AC-1 and lands first, after
+  `RT-NATIVE-PENDING-VIS-WORKER-CAPSULE`.
+- **R2** merges stack slots whose uses never overlap, as the last pass, and
+  checks the merge on the finished code. It meets AC-2 and follows
+  `RT-NATIVE-TAIL-CALL-CYCLE-CONSTANT-STACK`, whose held functions it covers.
+
+The ruling's unit rows and reverts are acceptance rows.
+
 ## Acceptance
 
 - **AC-1.** `supervisor` with one child and no restart exits 0 on a stated
   4 MiB stack, and its output equals the interpreter's. It is SIGSEGV at the
   base.
-- **AC-2.** No unit of `supervisor` or `line_service` has a frame above
-  64 KiB, or the handoff names each that does and why. The object's code size
-  is reported before and after.
+- **AC-2.** No function of `supervisor` or `line_service` has more than 64 KiB
+  of named stack slots after the merge. The handoff also gives the real frames,
+  read from the machine code, and the object's code size before and after.
 - **AC-3.** The landed native rows pass, and CI is green.
 - **Mutation.** Undoing the repair reddens AC-1.
 
