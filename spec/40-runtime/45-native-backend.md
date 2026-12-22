@@ -145,14 +145,17 @@ the primary correctness discipline (`AC2`), and it is what makes BE-NotInTCB
 (§2) safe: the backend does not have to be *trusted* to be correct, because
 every divergence from the oracle is a **loud, catchable** failure.
 
-> **Contract BE-Differential (`AC2`).** For any closed core term `t` whose
-> result is a **closure-free comparable ground observation** (canonical data or
-> a comparable immediate), evaluating `t` through the interpreter and through
-> the native backend must produce **extensionally equal K3 values** under
-> `41 §4`. On any
-> disagreement, **the interpreter is right by definition** (`42 §5`); the
-> backend is the defect. The backend earns trust by agreement over the corpus,
-> not by inspection.
+> **Contract BE-Differential (`AC2`).** For a closed term in the supported
+> native fragment, compare the outcomes of evaluation in both lanes. When
+> evaluation succeeds with **closure-free comparable ground observations**
+> (canonical data or comparable immediates), the results must be
+> **extensionally equal K3 values** under `41 §4`. The same comparison
+> applies to the outcomes of the ground probes below. If reference
+> evaluation ends in a runtime fault instead, native execution must end
+> in the same specified fault (`42 §2`), not return a value.
+> A compile-time refusal is not that runtime outcome; a lane's diagnostic
+> text and process-status encoding need not be identical. On disagreement
+> the interpreter is the oracle (`42 §5`).
 
 A result containing a callable at any depth is not a direct comparable ground
 observation. The differential harness projects to such callables as needed,
@@ -163,28 +166,15 @@ compare closure slots, pointers, canonical bytes, or code/environment
 identities. This discipline does not require extensional function equality or
 a decision procedure for it.
 
-**The layers-may-differ boundary (the discriminating line).** The backend is
-**allowed** to differ from the interpreter in **internal strategy** — a
-different evaluation order among independent subterms, a different instruction
-schedule, its own register/stack discipline — because totality makes evaluation
-order **meaning-preserving** (`42 §2`: every program terminates, so strict and
-lazy compute the same value; "different layers, allowed to differ" bounds this
-to the **unobservable**). It is **not** allowed to differ in **observable
-value**. So the corpus discriminates on exactly this line:
-
-- A backend divergence that changes an **observable value** — a different
-  result, a different constructor, a wrong `Int`, an
-  evaluated-that-should-not-have-been effect — **must be rejected** by the
-  differential corpus.
-- An **unobservable-internal** difference — a different internal evaluation
-  order that reaches the **same** K3 value — is **admitted** (it is not a bug;
-  forbidding it would over-constrain the backend).
-
-This pair is the seed of the `conformance/runtime/backend/` corpus: it is not
-"does the backend compile," it is "does the backend's *value* agree with the
-oracle's, while its *internals* are free." **Determinism and canonicity carry**
-(`42 §2`): a closure-free comparable ground observation must be deterministic
-(same term → same value) and canonical, exactly as in the interpreter.
+**The layers-may-differ boundary.** Independent subterms may be reordered,
+for example in a pure, fault-free computation. The backend may change its
+instruction schedule or storage discipline, but it must preserve the
+reference outcomes and effect order (`42 §2`, `42 §6.4`). Returning normally
+after dropping an unread fault, reporting the later of two independent
+faults, or introducing a fault from an untaken branch is a disagreement,
+just as returning a different `Int` is. Equal values alone do not excuse a
+change in effects. On successful ground evaluation, determinism and
+canonicity still apply (`42 §3.6–7`).
 
 The corpus is only as strong as the terms it runs; the **producer** side (the
 real differential harness against the landed interpreter, `crates/ken-interp`)
