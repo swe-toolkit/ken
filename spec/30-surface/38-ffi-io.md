@@ -1689,9 +1689,8 @@ signature is homed by analogy.
 > declared `Net` grant no longer refuses a native build. The four
 > datagram operations of §1.13.1 and three option-family operations of
 > §1.13.2 are also `NativeTested`. The §1.13.3 resolver operation is also
-> `NativeTested`. PX12-NONBLOCKING Inc A adds the interpreter-only
-> operations of §1.13.4 without changing the blocking operations'
-> availability. No seed execution, official conformance, CI, publication,
+> `NativeTested`, and so are the five nonblocking operations of
+> §1.13.4. No seed execution, official conformance, CI, publication,
 > landing or trusted-base measurement is claimed by this Spec addition.
 
 `SocketAddress` is a closed, opaque three-arm type: IPv4 carries four
@@ -2322,7 +2321,7 @@ facility is authorized.
 
 #### 1.13.4 Per-call nonblocking sockets (PX12-NONBLOCKING Inc A)
 
-> **Status: contract specified for host and interpreter lanes.**
+> **Status: contract specified for host, interpreter and native lanes.**
 > Architect AC-0 `evt_2as5012690knp` reports scratch Linux socket probes
 > and a checked outcome/bracket composition on base `ca20ff477`. These
 > are not evidence of an assembled candidate, official seed execution,
@@ -2424,9 +2423,10 @@ accept could report `IOError.Other 11`. There is no further recovery here.
 
 On `WouldBlock`, the host records only `[(Target, listener)]`, mints no
 stream, runs no body and emits no stream release. On completion, the
-acquisition binds the accepted `SocketStream` at role `File` and the
-existing `private_net_after_acquire` runs the body and settles the stream
-via `ResourceRelease`. Wrap a successful settlement's
+acquisition binds the accepted `SocketStream` at role `File`, and the
+`Completed` arm of `with_socket_accept_nonblocking` runs the body and
+settles the stream via `ResourceRelease`, as the blocking accept does.
+Wrap a successful settlement's
 `ResourceBracketResult` in `Completed`, preserving its body and release
 cases; a settlement `Err` stays `Err`. The exported lifetime plan for
 that stream is bound at `NetAcceptNonblocking`, role `File`; the listener
@@ -2472,20 +2472,15 @@ The interpreter reifies the nullary reply as `Ok` of
 beside `ReadProgress` before `FSOp` and `fs_resp`; the operation
 constructors remain private.
 
-**Native refusal and integration.** These host operations are nonambient
-and `RepresentedUnavailable`. The shared executor admits them through its
-explicit interpreter-only `executor_admits` roster. They are absent from
-`CRANELIFT_HOST_EFFECT_CONSUMERS_V1` and have no native emitters. The
-existing `represented_unavailable_lane` check in returned-`Vis` planning
-and effect lowering refuses a native build that uses them with `N0001`
-(`native.fragment`, `LoweringCause::Fragment`):
-`effect <owner>::FSOp.<code> is a represented unavailable lane`, where
-the operation's decimal code is in the table above. The C ABI's
-`require_native_operation_v1` returns `OperationUnavailable`, and the
-native request decoder returns `Err(-3)`. The native-tested and native
-consumer rosters gain no rows; only exhaustive unavailable arms are
-needed in native planning, lowering and roles. Existing stream-only
-native programs remain admitted.
+**Native lane and integration.** These host operations are nonambient
+and `NativeTested`. Each C ABI request reuses its blocking counterpart's
+record and decodes to its own nonblocking request. The completed reply
+uses the counterpart's reply tag; `WouldBlock` has reply tag 14 with a
+zero detail word. The native decoder admits those two tags and the two
+error tags, checks a payload only under the completed tag, and builds
+`Nonblocking.Completed` or `Nonblocking.WouldBlock` under `Ok` from the
+checked constructor IDs. A native program reports the same outcomes as
+the checked interpreter.
 
 As in §1.16.4, deliver the host operations, checked surface and package
 homes together. Reconcile the op and lane inventories, shape and wire

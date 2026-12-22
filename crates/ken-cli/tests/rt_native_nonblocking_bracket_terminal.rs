@@ -1,4 +1,4 @@
-//! Native bracket planning precedes the unavailable nonblocking accept lane.
+//! A bracket acquired by a nonblocking accept plans, builds and runs natively.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 use std::fs;
@@ -9,14 +9,13 @@ const SOURCE: &str = include_str!("fixtures/rt_native_nonblocking_bracket_termin
 const PROFILE: &str =
     include_str!("fixtures/rt_native_nested_inductive_recursion_trap/profile.json");
 
-/// Promise class: transition sentinel for the current host operation catalog.
-/// Measured: the native build reaches the unavailable NetAcceptNonblocking
-/// lane instead of either earlier bracket refusal. Claimed: the nested
-/// Completed bracket passed the collector and static region planner. The
-/// causal controls are the same source without A and without B. This row
-/// does not claim that a native artifact can execute the operation.
+/// Promise class: durable invariant. Measured: the native build succeeds and
+/// the artifact exits 0 after one accept with no waiting peer. Claimed: the
+/// nested Completed bracket passes the collector and the static region planner.
+/// Gap: no peer connects, so the bracket body does not run here; the stream
+/// row in `px12_nonblocking_native.rs` runs it.
 #[test]
-fn completed_bracket_reaches_unavailable_nonblocking_accept() {
+fn completed_bracket_builds_and_runs_a_nonblocking_accept() {
     let scratch = tempfile::tempdir().expect("scratch directory");
     let source = scratch.path().join("main.ken");
     let artifacts = scratch.path().join("native");
@@ -44,22 +43,16 @@ fn completed_bracket_reaches_unavailable_nonblocking_accept() {
         .output()
         .expect("native-build command");
     let stderr = std::str::from_utf8(&output.stderr).expect("UTF-8 diagnostic");
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(!stderr.contains("E0084"), "{stderr}");
-    assert!(!stderr.contains("body bypasses settlement"), "{stderr}");
-    assert!(
-        stderr.lines().any(|line| {
-            line.starts_with("error[N0001]:")
-                && line.contains("ObjectEmission/checked_process_object")
-                && line.contains(
-                    "effect decl:native-program::FSOp.1807 is a represented unavailable lane",
-                )
-        }),
-        "{stderr}"
-    );
-    assert!(output.stdout.is_empty());
-    assert!(fs::read_dir(artifacts)
-        .expect("artifact directory")
-        .next()
-        .is_none());
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let executable = std::str::from_utf8(&output.stdout)
+        .expect("UTF-8 artifact path")
+        .trim();
+    let run = Command::new("timeout")
+        .args(["--kill-after=5s", "30s", executable])
+        .arg(scratch.path().join("listener.sock"))
+        .current_dir(scratch.path())
+        .output()
+        .expect("native artifact");
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    assert!(run.stdout.is_empty() && run.stderr.is_empty(), "{run:?}");
 }

@@ -3979,33 +3979,19 @@ mod tests {
         assert!(err.reason.contains("stale or missing"));
     }
 
-    /// Promise class: transition sentinel, named for the PX11
-    /// interpreter-only boundary. MEASURED: the RepresentedUnavailable host
-    /// operations are the resolver and readiness operations.
-    /// CLAIMED: this is the unavailable input set for the effect-policy
-    /// report. THE GAP: this tests classification, not report behavior per
-    /// operation. The roster narrows as resolver and readiness native parity
-    /// land.
+    /// Promise class: transition sentinel. MEASURED: no host operation is
+    /// RepresentedUnavailable. CLAIMED: the effect-policy report has no
+    /// unavailable input. THE GAP: this tests classification, not report
+    /// behavior. It retires when an operation lands interpreter-first.
     #[test]
-    fn represented_unavailable_host_operations_match_the_px11_interpreter_boundary() {
+    fn no_host_operation_is_represented_unavailable() {
         let unavailable = ken_host::HostOpV1::ALL
             .into_iter()
             .filter(|op| {
                 op.availability() == ken_host::HostOpAvailabilityV1::RepresentedUnavailable
             })
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(
-            unavailable,
-            [
-                ken_host::HostOpV1::NetAcceptNonblocking,
-                ken_host::HostOpV1::NetReceiveNonblocking,
-                ken_host::HostOpV1::NetSendNonblocking,
-                ken_host::HostOpV1::NetDatagramSendToNonblocking,
-                ken_host::HostOpV1::NetDatagramReceiveFromNonblocking,
-            ]
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>()
-        );
+        assert_eq!(unavailable, std::collections::BTreeSet::new());
     }
 
     #[test]

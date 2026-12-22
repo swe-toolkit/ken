@@ -3073,7 +3073,9 @@ unsafe fn decode_native_request_v1(
                 CanonicalRequestV1::ReadinessWait { deadline },
             )
         }
-        HostOpV1::NetAccept if request_size == std::mem::size_of::<NetAcceptRequestV1>() => {
+        HostOpV1::NetAccept | HostOpV1::NetAcceptNonblocking
+            if request_size == std::mem::size_of::<NetAcceptRequestV1>() =>
+        {
             if !request.cast::<NetAcceptRequestV1>().is_aligned() {
                 return Err(-1);
             }
@@ -3083,7 +3085,11 @@ unsafe fn decode_native_request_v1(
                 crate::ResourceInputsV1::Target(crate::ResourceTokenV1::from_erased_identity(
                     wire.listener,
                 )),
-                CanonicalRequestV1::NetAccept,
+                if op == HostOpV1::NetAcceptNonblocking {
+                    CanonicalRequestV1::NetAcceptNonblocking
+                } else {
+                    CanonicalRequestV1::NetAccept
+                },
             )
         }
         HostOpV1::NetConnect if request_size == std::mem::size_of::<NetConnectRequestV1>() => {
@@ -3100,7 +3106,9 @@ unsafe fn decode_native_request_v1(
                 CanonicalRequestV1::NetConnect { address },
             )
         }
-        HostOpV1::NetReceive if request_size == std::mem::size_of::<NetReceiveRequestV1>() => {
+        HostOpV1::NetReceive | HostOpV1::NetReceiveNonblocking
+            if request_size == std::mem::size_of::<NetReceiveRequestV1>() =>
+        {
             if !request.cast::<NetReceiveRequestV1>().is_aligned() {
                 return Err(-1);
             }
@@ -3111,13 +3119,22 @@ unsafe fn decode_native_request_v1(
                     file: crate::ResourceTokenV1::from_erased_identity(wire.stream),
                     buffer: crate::ResourceTokenV1::from_erased_identity(wire.buffer),
                 },
-                CanonicalRequestV1::NetReceive {
-                    buffer_start: wire.buffer_start,
-                    length: wire.length,
+                if op == HostOpV1::NetReceiveNonblocking {
+                    CanonicalRequestV1::NetReceiveNonblocking {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                    }
+                } else {
+                    CanonicalRequestV1::NetReceive {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                    }
                 },
             )
         }
-        HostOpV1::NetSend if request_size == std::mem::size_of::<NetSendRequestV1>() => {
+        HostOpV1::NetSend | HostOpV1::NetSendNonblocking
+            if request_size == std::mem::size_of::<NetSendRequestV1>() =>
+        {
             if !request.cast::<NetSendRequestV1>().is_aligned() {
                 return Err(-1);
             }
@@ -3129,9 +3146,16 @@ unsafe fn decode_native_request_v1(
                     target_buffer: crate::ResourceTokenV1::from_erased_identity(wire.buffer),
                     span_origin: crate::ResourceTokenV1::from_erased_identity(wire.span_origin),
                 },
-                CanonicalRequestV1::NetSend {
-                    buffer_start: wire.buffer_start,
-                    length: wire.length,
+                if op == HostOpV1::NetSendNonblocking {
+                    CanonicalRequestV1::NetSendNonblocking {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                    }
+                } else {
+                    CanonicalRequestV1::NetSend {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                    }
                 },
             )
         }
@@ -3212,7 +3236,9 @@ unsafe fn decode_native_request_v1(
                 CanonicalRequestV1::NetDatagramBind { address },
             )
         }
-        HostOpV1::NetDatagramReceiveFrom if request_size == std::mem::size_of::<NetDatagramReceiveFromRequestV1>() => {
+        HostOpV1::NetDatagramReceiveFrom | HostOpV1::NetDatagramReceiveFromNonblocking
+            if request_size == std::mem::size_of::<NetDatagramReceiveFromRequestV1>() =>
+        {
             if !request.cast::<NetDatagramReceiveFromRequestV1>().is_aligned() {
                 return Err(-1);
             }
@@ -3223,17 +3249,27 @@ unsafe fn decode_native_request_v1(
                     file: crate::ResourceTokenV1::from_erased_identity(wire.socket),
                     buffer: crate::ResourceTokenV1::from_erased_identity(wire.buffer),
                 },
-                CanonicalRequestV1::NetDatagramReceiveFrom {
-                    buffer_start: wire.buffer_start,
-                    length: wire.length,
+                if op == HostOpV1::NetDatagramReceiveFromNonblocking {
+                    CanonicalRequestV1::NetDatagramReceiveFromNonblocking {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                    }
+                } else {
+                    CanonicalRequestV1::NetDatagramReceiveFrom {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                    }
                 },
             )
         }
-        HostOpV1::NetDatagramSendTo if request_size == std::mem::size_of::<NetDatagramSendToRequestV1>() => {
+        HostOpV1::NetDatagramSendTo | HostOpV1::NetDatagramSendToNonblocking
+            if request_size == std::mem::size_of::<NetDatagramSendToRequestV1>() =>
+        {
             if !request.cast::<NetDatagramSendToRequestV1>().is_aligned() {
                 return Err(-1);
             }
             let wire = unsafe { &*request.cast::<NetDatagramSendToRequestV1>() };
+            let peer = unsafe { decode_native_socket_address_v1(&wire.peer) }.ok_or(-1)?;
             (
                 None,
                 crate::ResourceInputsV1::FileBufferSpan {
@@ -3241,10 +3277,18 @@ unsafe fn decode_native_request_v1(
                     target_buffer: crate::ResourceTokenV1::from_erased_identity(wire.buffer),
                     span_origin: crate::ResourceTokenV1::from_erased_identity(wire.span_origin),
                 },
-                CanonicalRequestV1::NetDatagramSendTo {
-                    buffer_start: wire.buffer_start,
-                    length: wire.length,
-                    peer: unsafe { decode_native_socket_address_v1(&wire.peer) }.ok_or(-1)?,
+                if op == HostOpV1::NetDatagramSendToNonblocking {
+                    CanonicalRequestV1::NetDatagramSendToNonblocking {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                        peer,
+                    }
+                } else {
+                    CanonicalRequestV1::NetDatagramSendTo {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                        peer,
+                    }
                 },
             )
         }

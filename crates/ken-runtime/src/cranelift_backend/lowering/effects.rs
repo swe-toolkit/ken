@@ -3428,6 +3428,50 @@ impl<'a> Lowering<'a> {
         }))
     }
 
+    /// Wrap a nonblocking socket operation's decoded payload in `Nonblocking`.
+    ///
+    /// `completed` holds only for the blocking counterpart's own reply tag. The
+    /// returned success value also covers `WouldBlock`, which is an `Ok` result.
+    fn wrap_nonblocking_reply(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        operation: ken_host::HostOpV1,
+        detail: cranelift_codegen::ir::Value,
+        completed: cranelift_codegen::ir::Value,
+        would_block: cranelift_codegen::ir::Value,
+        payload: Lowered,
+        origin: StaticOriginId,
+        root: &SynthesizedAggregatePath,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<(cranelift_codegen::ir::Value, Lowered), CraneliftBackendError> {
+        use SynthesizedFixedConstructorRole as R;
+        use cranelift_codegen::ir::condcodes::IntCC;
+
+        let payload = match operation {
+            ken_host::HostOpV1::NetAcceptNonblocking => SynthesizedArgument::ReplyMintedResource(payload),
+            ken_host::HostOpV1::NetReceiveNonblocking
+            | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => SynthesizedArgument::Dynamic(payload),
+            ken_host::HostOpV1::NetSendNonblocking
+            | ken_host::HostOpV1::NetDatagramSendToNonblocking => SynthesizedArgument::Nested(payload),
+            _ => return Err(unsupported(
+                LoweringCause::PlannerInvariant,
+                "Effect",
+                format!("{operation:?} has no nonblocking reply"),
+            )),
+        };
+        let no_detail = builder.ins().icmp_imm(IntCC::Equal, detail, 0);
+        Self::require_when(builder, would_block, no_detail);
+        let discriminator = builder.ins().uextend(types::I64, would_block);
+        let alternatives = vec![
+            self.synthesized_dynamic_alternative(origin, root, 0, 0, R::NonblockingCompleted,
+                self.process_symbols.px12_nonblocking_symbols[0].clone(), vec![payload], seats)?,
+            self.synthesized_dynamic_alternative(origin, root, 1, 1, R::NonblockingWouldBlock,
+                self.process_symbols.px12_nonblocking_symbols[1].clone(), Vec::new(), seats)?,
+        ];
+        let success = builder.ins().bor(completed, would_block);
+        Ok((success, Lowered::DynamicConstructor(DynamicConstructorV1 { discriminator, alternatives })))
+    }
+
     fn lower_signal_claim_take_reply(
         &self,
         builder: &mut FunctionBuilder<'_>,
@@ -5503,7 +5547,7 @@ impl<'a> Lowering<'a> {
                     builder.ins().stack_store(value, request, request_offset(index));
                 }
             }
-            ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetShutdown => {
+            ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetAcceptNonblocking | ken_host::HostOpV1::NetShutdown => {
                 let token = self.lower_resource_token_seat(builder, seats.operand(SEAT_0)?.1,
                     "socket resource operation", "socket")?;
                 builder.ins().stack_store(token, request, request_offset(0));
@@ -5583,8 +5627,8 @@ impl<'a> Lowering<'a> {
                 }
             }
             ken_host::HostOpV1::FsReadAt | ken_host::HostOpV1::FsWriteAt
-            | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
-            | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramReceiveFrom => {
+            | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking
+            | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking | ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => {
                 if capability.is_some() {
                     return Err(unsupported(LoweringCause::Fragment,
                         "Effect",
@@ -5616,8 +5660,8 @@ impl<'a> Lowering<'a> {
                 // narrow-failure lane below. No second carried `Int` decode is
                 // spelled.
                 let stream = matches!(operation,
-                    ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
-                    | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramReceiveFrom);
+                    ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking
+                    | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking | ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking);
                 let (file_offset, file_offset_valid) = if stream {
                     (builder.ins().iconst(types::I64, 0), builder.ins().iconst(types::I64, 1))
                 } else {
@@ -5658,7 +5702,7 @@ impl<'a> Lowering<'a> {
                     .ins()
                     .iconst(types::I64, RESOURCE_ERROR_INVALID_BOUNDS);
                 record_narrow_failure(builder, bounds_invalid, resource_error_reply_tag, detail);
-                if matches!(operation, ken_host::HostOpV1::FsWriteAt | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetDatagramSendTo) {
+                if matches!(operation, ken_host::HostOpV1::FsWriteAt | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking) {
                     // PX8-SPAN-PROV: `FsWriteAt` carries the trailing
                     // `span_origin` acquisition token; `FsReadAt` mints the span
                     // and has no origin operand.
@@ -5673,7 +5717,7 @@ impl<'a> Lowering<'a> {
                     } else {
                         vec![file, buffer, file_offset, buffer_start, length, span_origin]
                     };
-                    if operation == ken_host::HostOpV1::NetDatagramSendTo {
+                    if matches!(operation, ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking) {
                         let payload = self.wire_socket_constructor_seat(builder, &seats, EffectSeatSlot::Argument(5))?;
                         let [family, pointer, length, port, outcome, valid] = payload.as_slice() else {
                             return Err(unsupported(LoweringCause::PlannerInvariant, "Effect", "socket address route did not return six values"));
@@ -5898,6 +5942,13 @@ impl<'a> Lowering<'a> {
             self.reconcile_host_result_root(static_origin, &ok_root, &instant)?;
             Ok(LoweringOperand::Specialized(instant))
         } else {
+            let nonblocking = matches!(operation,
+                ken_host::HostOpV1::NetAcceptNonblocking
+                | ken_host::HostOpV1::NetReceiveNonblocking
+                | ken_host::HostOpV1::NetSendNonblocking
+                | ken_host::HostOpV1::NetDatagramSendToNonblocking
+                | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking);
+            // The blocking counterpart's completed tag, for a nonblocking one.
             let success_tag = match operation {
                 ken_host::HostOpV1::ConsoleRead | ken_host::HostOpV1::EntropyRandomBytes => wire.reply_bytes_tag,
                 ken_host::HostOpV1::FsReadFile | ken_host::HostOpV1::FsReadDirectoryBatch => {
@@ -5915,7 +5966,7 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::NetListen
                 | ken_host::HostOpV1::NetConnect
                 | ken_host::HostOpV1::NetListenReusable
-                | ken_host::HostOpV1::NetAccept
+                | ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetAcceptNonblocking
                 | ken_host::HostOpV1::NetDatagramBind
                 | ken_host::HostOpV1::MappingAllocate
                 | ken_host::HostOpV1::MappingAcquireFile => {
@@ -5924,11 +5975,11 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::BufferFreeze | ken_host::HostOpV1::MappingReadView => {
                     wire.reply_bytes_tag
                 }
-                ken_host::HostOpV1::FsReadAt | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive => wire.reply_read_progress_tag,
-                ken_host::HostOpV1::FsWriteAt | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend => wire.reply_write_progress_tag,
+                ken_host::HostOpV1::FsReadAt | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking => wire.reply_read_progress_tag,
+                ken_host::HostOpV1::FsWriteAt | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking => wire.reply_write_progress_tag,
                 ken_host::HostOpV1::ProcessWait => wire.reply_child_exit_tag,
                 ken_host::HostOpV1::NetLocalAddress | ken_host::HostOpV1::NetDatagramLocalAddress => wire.reply_socket_address_tag,
-                ken_host::HostOpV1::NetDatagramReceiveFrom => wire.reply_datagram_receipt_tag,
+                ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => wire.reply_datagram_receipt_tag,
                 ken_host::HostOpV1::ResolveName => wire.reply_socket_addresses_tag,
                 ken_host::HostOpV1::ReadinessWait => wire.reply_readiness_tag,
                 ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::SignalClaimOpen
@@ -5939,6 +5990,12 @@ impl<'a> Lowering<'a> {
                 _ => wire.reply_unit_tag,
             } as i64;
             let accepted_tags = match operation {
+                _ if nonblocking => vec![
+                    success_tag,
+                    wire.reply_would_block_tag as i64,
+                    wire.reply_error_tag as i64,
+                    wire.reply_resource_error_tag as i64,
+                ],
                 ken_host::HostOpV1::ConsoleRead => vec![
                     wire.reply_bytes_tag as i64,
                     wire.reply_unit_tag as i64,
@@ -6285,12 +6342,12 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::FsSync
                     | ken_host::HostOpV1::NetListen
                     | ken_host::HostOpV1::NetConnect
-                    | ken_host::HostOpV1::NetAccept
+                    | ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetAcceptNonblocking
                     | ken_host::HostOpV1::NetShutdown
                     | ken_host::HostOpV1::NetLocalAddress
                     | ken_host::HostOpV1::NetDatagramBind
-                    | ken_host::HostOpV1::NetDatagramSendTo
-                    | ken_host::HostOpV1::NetDatagramReceiveFrom
+                    | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking
+                    | ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking
                     | ken_host::HostOpV1::NetDatagramLocalAddress
                     | ken_host::HostOpV1::NetListenReusable
                     | ken_host::HostOpV1::NetStreamOptionSet
@@ -6310,8 +6367,8 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::MonotonicTimerArm
                 | ken_host::HostOpV1::MonotonicTimerDisarm
                 | ken_host::HostOpV1::MonotonicTimerTake
-                    | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
-                    | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
+                    | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking
+                    | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking
                     | ken_host::HostOpV1::ProcessPlanOpen
             ) {
                 let generic = builder.ins().icmp_imm(
@@ -6703,6 +6760,14 @@ impl<'a> Lowering<'a> {
                 self.emit_carrier_store_field(builder, result, 0, selected_value)?;
                 return Ok(LoweringOperand::Carried(result));
             }
+            // `success` stays "completed" while a nonblocking payload is decoded,
+            // so no payload check runs on a WouldBlock reply.
+            let result_ok_root = ok_root;
+            let ok_root = if nonblocking {
+                result_ok_root.alternative(0).field(0)
+            } else {
+                result_ok_root.clone()
+            };
             let ok = if operation == ken_host::HostOpV1::ConsoleRead {
                 let is_chunk = builder.ins().icmp_imm(
                     cranelift_codegen::ir::condcodes::IntCC::Equal,
@@ -6793,7 +6858,7 @@ impl<'a> Lowering<'a> {
                 operation,
                 ken_host::HostOpV1::BufferAllocate
                     | ken_host::HostOpV1::NetListen
-                    | ken_host::HostOpV1::NetAccept
+                    | ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetAcceptNonblocking
                     | ken_host::HostOpV1::NetConnect
                     | ken_host::HostOpV1::NetListenReusable
                     | ken_host::HostOpV1::NetDatagramBind
@@ -6895,12 +6960,12 @@ impl<'a> Lowering<'a> {
             } else if matches!(operation, ken_host::HostOpV1::NetLocalAddress | ken_host::HostOpV1::NetDatagramLocalAddress) {
                 self.lower_socket_address_reply(builder, pointer_type, reply, &wire,
                     static_origin, &ok_root, &seats, detail, success)?
-            } else if operation == ken_host::HostOpV1::NetDatagramReceiveFrom {
+            } else if matches!(operation, ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking) {
                 self.lower_datagram_receipt(builder, pointer_type, reply, &wire,
                     static_origin, &ok_root, &seats, success, detail,
                     positioned_bounds.expect("datagram receive narrows request bounds"))?
             } else if matches!(operation,
-                ken_host::HostOpV1::FsReadAt | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive) {
+                ken_host::HostOpV1::FsReadAt | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking) {
                 let reply_data = builder.ins().stack_load(
                     pointer_type,
                     reply,
@@ -6968,7 +7033,7 @@ impl<'a> Lowering<'a> {
                 // splitting them ships a diff that greens nothing.
                 let span_argument =
                     self.site_operand_argument(builder, static_origin,
-                        if matches!(operation, ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive) { 1 } else { 2 }, &seats)?;
+                        if matches!(operation, ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking) { 1 } else { 2 }, &seats)?;
                 let span = self.synthesized_constructor(
                     static_origin,
                     &ok_root.alternative(1).field(0),
@@ -7035,7 +7100,7 @@ impl<'a> Lowering<'a> {
                     ],
                 })
             } else if matches!(operation,
-                ken_host::HostOpV1::FsWriteAt | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend) {
+                ken_host::HostOpV1::FsWriteAt | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking) {
                 let (request_start, request_length) = positioned_bounds
                     .expect("positioned request bounds were narrowed before dispatch");
                 let effective_request = builder.ins().stack_load(
@@ -7088,7 +7153,20 @@ impl<'a> Lowering<'a> {
             // returned straight into the host result with nothing above them,
             // so the population equality is asked for here explicitly.
             self.reconcile_host_result_root(static_origin, &error_root, &error)?;
-            self.reconcile_host_result_root(static_origin, &ok_root, &ok)?;
+            let (success, ok) = if nonblocking {
+                let would_block = builder.ins().icmp_imm(
+                    cranelift_codegen::ir::condcodes::IntCC::Equal,
+                    tag,
+                    wire.reply_would_block_tag as i64,
+                );
+                self.wrap_nonblocking_reply(
+                    builder, operation, detail, success, would_block, ok,
+                    static_origin, &result_ok_root, &seats,
+                )?
+            } else {
+                (success, ok)
+            };
+            self.reconcile_host_result_root(static_origin, &result_ok_root, &ok)?;
             Ok(LoweringOperand::Specialized(Lowered::HostResult {
                 success,
                 error: Box::new(error),

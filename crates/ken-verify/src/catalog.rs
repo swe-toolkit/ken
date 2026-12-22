@@ -387,19 +387,8 @@ mod tests {
             all
         );
         assert!(native.is_disjoint(&unavailable));
-        // Transition sentinel: these operations remain deferred until native parity.
-        assert_eq!(
-            unavailable,
-            [
-                HostOpV1::NetAcceptNonblocking,
-                HostOpV1::NetReceiveNonblocking,
-                HostOpV1::NetSendNonblocking,
-                HostOpV1::NetDatagramSendToNonblocking,
-                HostOpV1::NetDatagramReceiveFromNonblocking,
-            ]
-            .into_iter()
-            .collect::<BTreeSet<_>>()
-        );
+        // Transition sentinel: retires when an operation lands interpreter-first.
+        assert_eq!(unavailable, BTreeSet::new());
         assert!(unavailable.into_iter().all(|operation| {
             operation.availability() == HostOpAvailabilityV1::RepresentedUnavailable
                 && !native.contains(&operation)

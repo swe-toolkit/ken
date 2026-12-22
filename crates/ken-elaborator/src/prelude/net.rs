@@ -480,18 +480,21 @@ pub(super) fn register_prelude_net(elab: &mut ElabEnv) -> Result<(), ElabError> 
                     (WouldBlock (ResourceBracketResult e r)));
                 Completed stream |-> bind (Coproduct (FSOp a) AmbientOp)
                   (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
-                  (Result ResourceError (ResourceBracketResult e r))
+                  (ResourceBodyResult e r)
                   (Result ResourceError (Nonblocking (ResourceBracketResult e r)))
-                  (private_net_after_acquire a e r ResourceKind.SocketStream body
-                    (Ok ResourceError (Resource ResourceKind.SocketStream) stream))
-                  (\settled. match settled {
-                    Err error |-> private_net_error a (Nonblocking (ResourceBracketResult e r)) error;
-                    Ok bracket |-> Ret (Coproduct (FSOp a) AmbientOp)
+                  (body stream)
+                  (\body_result. Vis (Coproduct (FSOp a) AmbientOp)
+                    (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                    (Result ResourceError (Nonblocking (ResourceBracketResult e r)))
+                    (InL (FSOp a) AmbientOp (PrivateBracketRelease a ResourceKind.SocketStream stream))
+                    (\settled. Ret (Coproduct (FSOp a) AmbientOp)
                       (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
                       (Result ResourceError (Nonblocking (ResourceBracketResult e r)))
-                      (Ok ResourceError (Nonblocking (ResourceBracketResult e r))
-                        (Completed (ResourceBracketResult e r) bracket))
-                  })
+                      (match resource_settle_result_for ResourceError e r body_result settled {
+                        Err error |-> Err ResourceError (Nonblocking (ResourceBracketResult e r)) error;
+                        Ok bracket |-> Ok ResourceError (Nonblocking (ResourceBracketResult e r))
+                          (Completed (ResourceBracketResult e r) bracket)
+                      })))
               }
             })
     "#,

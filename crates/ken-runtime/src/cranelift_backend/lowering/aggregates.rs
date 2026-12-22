@@ -671,6 +671,8 @@ pub(super) enum SynthesizedArgument {
         value: Lowered,
         source: SiteOperandSource,
     },
+    /// A resource token this invocation's host reply minted.
+    ReplyMintedResource(Lowered),
     /// A referent produced by the host reply and copied into persistent storage.
     /// This is neither a scalar nor an effect-seat operand.
     HostResponseReferent {
@@ -738,7 +740,8 @@ impl SynthesizedArgument {
         match self {
             Self::Scalar(value) | Self::Nested(value) | Self::Dynamic(value) => Ok(value),
             Self::SiteOperand { value, .. }
-            | Self::HostResponseReferent { value, .. } => Ok(value),
+            | Self::HostResponseReferent { value, .. }
+            | Self::ReplyMintedResource(value) => Ok(value),
             Self::WorkerCaptureOperand { .. }
             | Self::CheckedIhEntryInput { .. }
             | Self::WorkerRunWord { .. } => Err(unsupported(LoweringCause::PlannerInvariant,
@@ -755,7 +758,8 @@ impl SynthesizedArgument {
                 lowered_value_kind(value)
             }
             Self::SiteOperand { value, .. }
-            | Self::HostResponseReferent { value, .. } => lowered_value_kind(value),
+            | Self::HostResponseReferent { value, .. }
+            | Self::ReplyMintedResource(value) => lowered_value_kind(value),
             Self::WorkerCaptureOperand { value, .. }
             | Self::CheckedIhEntryInput { value, .. }
             | Self::WorkerRunWord { value, .. } => match value {
@@ -4021,6 +4025,10 @@ impl<'a> Lowering<'a> {
                             }
                         }
                     }
+                    (
+                        SynthesizedAggregateNode::ReplyMintedResource,
+                        SynthesizedArgument::ReplyMintedResource(Lowered::ResourceToken { .. }),
+                    ) => true,
                     // The reply-generated referent has its own source and its
                     // own exact persistent disposition. It never consults the
                     // effect-seat operand vector.
