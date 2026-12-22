@@ -87,6 +87,12 @@ Hand back if:
   checks, or weaken the endpoint check for every call;
 - the repair needs a kernel, surface or catalog-semantics change.
 
+## Symptom inventory
+
+1. D2 call-local refusal sat at the seed builder: keyed on
+   closure-collector membership (every reachable recursive call), not
+   plan-row membership (calls whose callee owns frames).
+
 Checks: 4 fired: the refusal string occurs once in the code
 (`oriented_subcontinuation_plan.rs:632`). Its two equalities name the
 three interfaces AC-0 must report. 8 fired: an ordinal template swap and

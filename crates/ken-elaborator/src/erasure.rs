@@ -2644,7 +2644,19 @@ pub(crate) struct CheckedRecursiveInvocationSeed {
     /// Outer to inner: which fresh eta binders have no runtime operand.
     pub eta_erased_parameters: Vec<bool>,
     pub local_telescope: Vec<ken_runtime::CheckedAnswerInterfaceV1>,
-    pub result_interface: ken_runtime::CheckedAnswerInterfaceV1,
+    pub result_endpoint: RecursiveResultEndpoint,
+}
+
+/// A recursive call's checked result, as the shared callee endpoint sees it.
+/// The bytes are reachable only through `OwnerRelative`, so a consumer cannot
+/// read an endpoint without handling the call-local case.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RecursiveResultEndpoint {
+    /// Result normalized, absence-checked, and shifted by -k onto the owner's
+    /// parameter telescope (k = |call_context| - owner_parameter_depth).
+    OwnerRelative(ken_runtime::CheckedAnswerInterfaceV1),
+    /// The normalized result mentions one of the k call-local binders.
+    CallLocal,
 }
 
 struct RecursiveInvocationOccurrence {
@@ -3921,6 +3933,10 @@ impl OrientedSubcontinuationPlanCollector {
             "every supplied computational IH call template is consumed exactly once"
         );
         let mut recursive_calls = Vec::with_capacity(pending_recursive_calls.len());
+        // The final callee frame is static code shared by every call to that
+        // callee, so its endpoint is bound once and never rewritten per call.
+        let mut bound_callee_endpoints =
+            BTreeMap::<u64, ken_runtime::CheckedAnswerInterfaceV1>::new();
         for (seed, occurrence_path, parent_frame) in pending_recursive_calls {
             let mut callee_frames = self
                 .frames
@@ -3943,6 +3959,16 @@ impl OrientedSubcontinuationPlanCollector {
                 // Runtime marker.
                 continue;
             }
+            let result_interface = match &seed.result_endpoint {
+                RecursiveResultEndpoint::OwnerRelative(interface) => interface.clone(),
+                RecursiveResultEndpoint::CallLocal => {
+                    return Err(expression_lowering_error(
+                        &seed.callee,
+                        "checked_oriented_marker_location",
+                        "recursive call result depends on a call-local binder",
+                    ));
+                }
+            };
             let segment_site_id = self
                 .frames
                 .iter()
@@ -3967,22 +3993,38 @@ impl OrientedSubcontinuationPlanCollector {
             }
 
             // The kernel-inferred fully-applied result is the endpoint
-            // authority for the reusable callee template.  Rebind the final
-            // static frame endpoint before sealing occurrence fingerprints.
+            // authority for the reusable callee template.  The first call to
+            // a callee binds the final static frame endpoint before sealing
+            // occurrence fingerprints; every later call must agree with it.
             let last_id = *callee_frames.last().expect("callee segment nonempty");
-            let last = self
-                .frames
-                .iter_mut()
-                .find(|frame| frame.frame_id == last_id)
-                .expect("callee final frame exists");
-            last.output_interface = seed.result_interface.clone();
-            last.occurrence_binding_fingerprint =
-                ken_runtime::compiler_private_oriented_occurrence_binding_fingerprint(last);
+            match bound_callee_endpoints.get(&last_id) {
+                Some(bound) if *bound != result_interface => {
+                    return Err(expression_lowering_error(
+                        &seed.callee,
+                        "checked_oriented_marker_location",
+                        "recursive call templates disagree on the callee endpoint",
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    bound_callee_endpoints.insert(last_id, result_interface.clone());
+                    let last = self
+                        .frames
+                        .iter_mut()
+                        .find(|frame| frame.frame_id == last_id)
+                        .expect("callee final frame exists");
+                    last.output_interface = result_interface.clone();
+                    last.occurrence_binding_fingerprint =
+                        ken_runtime::compiler_private_oriented_occurrence_binding_fingerprint(
+                            last,
+                        );
+                }
+            }
 
             let caller_interface = parent_frame
                 .and_then(|id| self.frames.iter().find(|frame| frame.frame_id == id))
                 .map(|frame| frame.input_interface.clone())
-                .unwrap_or_else(|| seed.result_interface.clone());
+                .unwrap_or_else(|| result_interface.clone());
             let mut call = ken_runtime::CheckedRecursiveInvocationTemplateV1 {
                 call_template_id: seed.call_template_id,
                 declaration: seed.owner.to_string(),
@@ -3994,7 +4036,7 @@ impl OrientedSubcontinuationPlanCollector {
                 admission: seed.admission,
                 arity: seed.arity as u64,
                 local_telescope: seed.local_telescope,
-                result_interface: seed.result_interface,
+                result_interface,
                 callee_segment_site_id: segment_site_id,
                 callee_frame_templates: callee_frames,
                 caller_interface,
@@ -12597,6 +12639,166 @@ mod px7l_tests {
         );
     }
 
+    // -- READ-RANGE AC-1: one shared callee endpoint, bound once ------------
+    //
+    // Promise class: durable invariant. Two recursive calls to one callee
+    // share that callee's final static frame. Its endpoint is bound by the
+    // first call and must agree with every later call's owner-relative
+    // result; a call-local result is refused only where it would reach a plan
+    // row. No interface byte value is pinned: each row compares interfaces
+    // the fixture mints against each other.
+
+    fn endpoint(tag: &[u8]) -> ken_runtime::CheckedAnswerInterfaceV1 {
+        let mut canonical = ken_runtime::CHECKED_ANSWER_INTERFACE_V1_HEADER.to_vec();
+        canonical.extend_from_slice(tag);
+        ken_runtime::CheckedAnswerInterfaceV1::new(canonical).expect("header-prefixed interface")
+    }
+
+    fn self_call_seed(
+        owner: &StableSymbol,
+        call_template_id: u64,
+        result_endpoint: RecursiveResultEndpoint,
+    ) -> CheckedRecursiveInvocationSeed {
+        CheckedRecursiveInvocationSeed {
+            call_template_id,
+            owner: owner.clone(),
+            checked_node_id: call_template_id as u32,
+            callee: owner.clone(),
+            level_instantiation: Vec::new(),
+            recursion_group: owner.clone(),
+            scc_index: 0,
+            admission: 1,
+            arity: 1,
+            eta_erased_parameters: Vec::new(),
+            local_telescope: Vec::new(),
+            result_endpoint,
+        }
+    }
+
+    /// Finish a plan in which `ping` owns one oriented frame when `framed`,
+    /// and calls itself once per supplied endpoint, in that order.
+    /// The refusal `finish` raises for an endpoint conflict at the callee.
+    /// These rows call the owner itself, so the callee is `ping`.
+    fn endpoint_refusal(reason: &str) -> ErasureError {
+        expression_lowering_error(
+            &StableSymbol::declaration("rr-endpoint", &[], "ping"),
+            "checked_oriented_marker_location",
+            reason,
+        )
+    }
+
+    fn finish_self_calls(
+        framed: bool,
+        endpoints: Vec<RecursiveResultEndpoint>,
+    ) -> Result<ken_runtime::OrientedSubcontinuationPlanV1, ErasureError> {
+        let owner = StableSymbol::declaration("rr-endpoint", &[], "ping");
+        let mut collector = OrientedSubcontinuationPlanCollector::default();
+        if framed {
+            let frame = collector
+                .begin_match(&owner, &[0], None, &oriented_match_view("P0", 0))
+                .unwrap()
+                .unwrap();
+            collector
+                .finish_match(frame, &oriented_runtime_frame("p0"))
+                .unwrap();
+        }
+        let pending = endpoints
+            .into_iter()
+            .enumerate()
+            .map(|(index, result)| {
+                (
+                    self_call_seed(&owner, index as u64, result),
+                    vec![0, index as u64 + 1],
+                    None,
+                )
+            })
+            .collect::<Vec<_>>();
+        let consumed = (0..pending.len() as u64).collect::<BTreeSet<_>>();
+        collector.finish(
+            BTreeMap::new(),
+            consumed,
+            pending,
+            BTreeMap::new(),
+            BTreeMap::new(),
+            BTreeSet::new(),
+            BTreeSet::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn agreeing_self_calls_bind_the_shared_endpoint_once_and_validate() {
+        let shared = endpoint(b"owner-relative result");
+        let mut plan = finish_self_calls(
+            true,
+            vec![
+                RecursiveResultEndpoint::OwnerRelative(shared.clone()),
+                RecursiveResultEndpoint::OwnerRelative(shared.clone()),
+            ],
+        )
+        .expect("two calls with one owner-relative result agree");
+        let [frame] = plan.frames.as_slice() else {
+            panic!("ping owns one oriented frame")
+        };
+        assert_eq!(frame.output_interface, shared);
+        assert_eq!(plan.recursive_calls.len(), 2);
+        for call in &mut plan.recursive_calls {
+            assert_eq!(call.callee_frame_templates, vec![frame.frame_id]);
+            assert_eq!(call.result_interface, shared);
+            // Bind the one Runtime occurrence the marker binder would, so the
+            // unchanged plan validator can judge the endpoints.
+            call.runtime_marker_locations = vec![ken_runtime::CheckedRuntimeMarkerLocationV1 {
+                declaration: call.declaration.clone(),
+                runtime_path: call.checked_occurrence_path.clone(),
+            }];
+            call.occurrence_binding_fingerprint =
+                ken_runtime::compiler_private_recursive_call_binding_fingerprint(call);
+        }
+        plan.validate()
+            .expect("both calls compose with the endpoint bound once");
+    }
+
+    #[test]
+    fn disagreeing_self_calls_refuse_in_either_order() {
+        let first = endpoint(b"first result");
+        let second = endpoint(b"second result");
+        for (a, b) in [(&first, &second), (&second, &first)] {
+            assert_eq!(
+                finish_self_calls(
+                    true,
+                    vec![
+                        RecursiveResultEndpoint::OwnerRelative(a.clone()),
+                        RecursiveResultEndpoint::OwnerRelative(b.clone()),
+                    ],
+                )
+                .unwrap_err(),
+                endpoint_refusal("recursive call templates disagree on the callee endpoint")
+            );
+        }
+    }
+
+    #[test]
+    fn call_local_result_refuses_only_at_a_framed_callee() {
+        for endpoints in [
+            vec![RecursiveResultEndpoint::CallLocal],
+            vec![
+                RecursiveResultEndpoint::OwnerRelative(endpoint(b"owner-relative result")),
+                RecursiveResultEndpoint::CallLocal,
+            ],
+        ] {
+            assert_eq!(
+                finish_self_calls(true, endpoints).unwrap_err(),
+                endpoint_refusal("recursive call result depends on a call-local binder")
+            );
+        }
+        // A frameless callee keeps its bare recursive IR and receives no plan
+        // row, so a call-local result there is never compared and must pass.
+        let plan = finish_self_calls(false, vec![RecursiveResultEndpoint::CallLocal])
+            .expect("a frameless call-local result reaches no plan row");
+        assert!(plan.recursive_calls.is_empty());
+    }
+
     fn family(name: &str) -> StableSymbol {
         StableSymbol::declaration("px7l", &[], name)
     }
@@ -13294,7 +13496,7 @@ mod px7l_tests {
             arity: 1 + eta.len(),
             eta_erased_parameters: eta.to_vec(),
             local_telescope: Vec::new(),
-            result_interface: interface,
+            result_endpoint: RecursiveResultEndpoint::OwnerRelative(interface),
         };
         let term = CheckedCoreBodyTerm::Application {
             function: Box::new(CheckedCoreBodyTerm::RecursiveDeclarationCall(view)),
