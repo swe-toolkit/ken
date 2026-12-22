@@ -127,9 +127,10 @@ struct ErasureScope {
 pub struct EvalStore {
     /// The underlying K3 content-addressed heap.
     pub k3: Store,
-    /// Maps closure body Term (by content equality) to a sequential `code_id`.
-    /// Same body Term → same code_id; distinct bodies → distinct ids, no collisions.
-    code_ids: HashMap<Term, u64>,
+    /// The one shared copy of each closure body, keyed by content equality,
+    /// with its sequential `code_id`. Same body Term → same allocation and same
+    /// code_id; distinct bodies → distinct ids, no collisions.
+    code_ids: HashMap<Rc<Term>, u64>,
     next_code_id: u64,
     /// Checked erased bodies, live only inside one outermost [`eval`].
     erasure_scope: Option<ErasureScope>,
@@ -201,16 +202,19 @@ impl EvalStore {
         self.capacity_error.take()
     }
 
-    /// Assign (or retrieve) a unique sequential `code_id` for a closure body.
-    /// Same body Term (by structural equality) always maps to the same id.
-    fn assign_code_id(&mut self, body: &Term) -> u64 {
-        if let Some(&id) = self.code_ids.get(body) {
-            return id;
+    /// The shared copy of a closure body and its unique sequential `code_id`.
+    /// Structurally equal bodies always get the same allocation and id, so a
+    /// recursion that leaves one closure pending per step holds one body, not
+    /// one per step.
+    fn share_code(&mut self, body: &Term) -> (Rc<Term>, u64) {
+        if let Some((shared, &id)) = self.code_ids.get_key_value(body) {
+            return (shared.clone(), id);
         }
         let id = self.next_code_id;
         self.next_code_id += 1;
-        self.code_ids.insert(body.clone(), id);
-        id
+        let shared = Rc::new(body.clone());
+        self.code_ids.insert(shared.clone(), id);
+        (shared, id)
     }
 
     /// Forward to the K3 store for slot statistics.
@@ -342,7 +346,7 @@ pub enum EvalVal {
         snd: PairPart,
     },
     /// Ordinary closure `⟨λ(x:A).t ; ρ⟩`; refused at publication.
-    /// `code_id` is assigned by `EvalStore::assign_code_id` — a sequential integer
+    /// `code_id` is assigned by `EvalStore::share_code` — a sequential integer
     /// keyed on the body `Term` by structural equality, so distinct bodies always
     /// produce distinct ids with no collision (not a digest/hash of Debug output).
     Closure {
@@ -772,9 +776,10 @@ fn make_pair(fst: EvalVal, snd: EvalVal, _store: &mut EvalStore) -> EvalVal {
     }
 }
 
-/// Build a closure with a `code_id` for its body Term, for evaluator use only.
-fn make_closure(body: Rc<Term>, captured: Rc<Env>, store: &mut EvalStore) -> EvalVal {
-    let code_id = store.assign_code_id(&body);
+/// Build a closure over the store's shared copy of `body`, for evaluator use
+/// only.
+fn make_closure(body: &Term, captured: Rc<Env>, store: &mut EvalStore) -> EvalVal {
+    let (body, code_id) = store.share_code(body);
     EvalVal::Closure {
         body,
         captured,
