@@ -1,0 +1,4 @@
+crates/ken-cli/tests/cat_coreutils_tee.rs	catalog/packages/	ken-cli::cat_coreutils_tee
+crates/ken-cli/tests/cat_coreutils_tee.rs	examples/tee/tee.ken.md	ken-cli::cat_coreutils_tee
+crates/ken-cli/tests/cat_coreutils_tee.rs	membership:examples	ken-cli::cat_coreutils_tee
+crates/ken-cli/tests/cat_coreutils_tee.rs	membership:examples/tee	ken-cli::cat_coreutils_tee
