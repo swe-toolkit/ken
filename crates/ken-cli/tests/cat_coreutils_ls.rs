@@ -311,6 +311,22 @@ fn an_empty_operand_is_reported_as_missing() {
     );
 }
 
+/// RT-FS-METADATA-WITHOUT-READ-OPEN AC-2: a FIFO operand is a file operand,
+/// and naming it does not wait for a writer.
+#[test]
+fn a_fifo_operand_prints_its_name_without_waiting_for_a_writer() {
+    let args = ["p", "lsd/d"];
+    let ran = run_in(
+        &args,
+        |root| {
+            let made = Command::new("mkfifo").arg(root.join("p")).status().unwrap();
+            assert!(made.success(), "mkfifo");
+        },
+        false,
+    );
+    check(&ran, &args, 0, b"p\n\nlsd/d:\nx\n", b"");
+}
+
 #[test]
 fn option_spellings_match_gnu() {
     lists(&["--", "lsd/d"], b"x\n");

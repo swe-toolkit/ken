@@ -3957,7 +3957,15 @@ impl HostHandler for PosixHost {
                     }
                     return Ok(Resolution::Parent(current, component));
                 }
-                let request = if !last || op == FsOpKind::Enumerate || directory_leaf {
+                // Metadata only describes its leaf, so it never opens the
+                // leaf for reading.
+                let request = if last && op == FsOpKind::Metadata {
+                    if directory_leaf {
+                        HostOpenRequest::MetadataDirectory
+                    } else {
+                        HostOpenRequest::Metadata
+                    }
+                } else if !last || op == FsOpKind::Enumerate || directory_leaf {
                     HostOpenRequest::ReadDirectory
                 } else if writes_leaf {
                     HostOpenRequest::ReadWrite
@@ -3979,6 +3987,25 @@ impl HostHandler for PosixHost {
                     }
                 } else {
                     openat_handle(&current, &component, request)
+                };
+                // The metadata open succeeds on a symlink. `NoFollow` reports
+                // that link itself; `FollowWithinScope` still follows it, so
+                // hand it to the error arm below, which reads the link.
+                let opened = match opened {
+                    Ok(handle)
+                        if last
+                            && op == FsOpKind::Metadata
+                            && symlink == capabilities::SymlinkPolicy::FollowWithinScope =>
+                    {
+                        match ken_host::file_metadata_v1(&handle) {
+                            Ok(found) if found.kind == ken_host::FsNodeKindV1::Symlink => {
+                                Err(io::Error::other("the final component is a symlink"))
+                            }
+                            Ok(_) => Ok(handle),
+                            Err(error) => Err(error.into_io_error()),
+                        }
+                    }
+                    other => other,
                 };
                 match opened {
                     Ok(handle) => {
@@ -4774,6 +4801,11 @@ impl HostHandler for CaptureHost {
             match self.fs_nodes.get(&child) {
                 Some(VirtualFsNode::Symlink(target)) => {
                     if symlink == capabilities::SymlinkPolicy::NoFollow {
+                        // Metadata describes a final link itself. `link/`
+                        // asks for the directory it names, so it is refused.
+                        if last && op == FsOpKind::Metadata && !directory_leaf {
+                            return Ok(Resolution::Existing(child));
+                        }
                         return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
                     }
                     symlink_hops += 1;
@@ -5704,20 +5736,34 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         }
         let leaf = ken_host::PathComponent::new(leaf)
             .map_err(|error| host_error_v1(error.into_io_error()))?;
-        if ken_host::readlink_at(&parent, &leaf).is_ok() {
+        // Under `NoFollow` an open for metadata reports a final link as
+        // itself. `link/` asks for the directory it names, so it is refused.
+        // A resource open never follows a link, so `FollowWithinScope`, which
+        // asks for the link's target, is refused as well.
+        let describes_link = request == ken_host::OpenRequest::Metadata
+            && !target.directory_leaf()
+            && grant.capability.scope().symlink == capabilities::SymlinkPolicy::NoFollow;
+        if !describes_link && ken_host::readlink_at(&parent, &leaf).is_ok() {
             return Err(ken_host::FileErrorCauseV1::Capability(
                 ken_host::CapabilityDeniedV1::SymlinkDenied,
             ));
         }
         let request = if target.directory_leaf() {
             match request {
+                ken_host::OpenRequest::Metadata | ken_host::OpenRequest::MetadataDirectory => {
+                    ken_host::OpenRequest::MetadataDirectory
+                }
                 ken_host::OpenRequest::Read | ken_host::OpenRequest::ReadDirectory => {
                     ken_host::OpenRequest::ReadDirectory
                 }
                 // A write or create through `x/` never opens or creates a
                 // regular file; a probe that needs no permission on the leaf
                 // only names the refusal.
-                _ => {
+                ken_host::OpenRequest::ReadWrite
+                | ken_host::OpenRequest::CreateNew
+                | ken_host::OpenRequest::CreateOrTruncate
+                | ken_host::OpenRequest::CreateOrKeep
+                | ken_host::OpenRequest::AppendOrCreate => {
                     return Err(match ken_host::probe_directory_at(&parent, &leaf) {
                         Ok(()) => {
                             ken_host::FileErrorCauseV1::Io(ken_host::IoErrorIdentityV1::IsDirectory)
@@ -5744,7 +5790,9 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
     ) -> Result<ken_host::ResourceHandleV1, ken_host::FileErrorCauseV1> {
         if !matches!(
             request,
-            ken_host::OpenRequest::Read | ken_host::OpenRequest::ReadDirectory
+            ken_host::OpenRequest::Read
+                | ken_host::OpenRequest::ReadDirectory
+                | ken_host::OpenRequest::Metadata
         ) {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
@@ -6120,9 +6168,8 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         mode: ken_host::FsOpenModeV1,
     ) -> Result<ken_host::ResourceHandleV1, ken_host::FileErrorCauseV1> {
         let request = match mode {
-            ken_host::FsOpenModeV1::Read | ken_host::FsOpenModeV1::Metadata => {
-                ken_host::OpenRequest::Read
-            }
+            ken_host::FsOpenModeV1::Read => ken_host::OpenRequest::Read,
+            ken_host::FsOpenModeV1::Metadata => ken_host::OpenRequest::Metadata,
             ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateNew) => {
                 ken_host::OpenRequest::CreateNew
             }
@@ -12220,6 +12267,61 @@ mod trailing_slash_directory_leaf_tests {
 
     fn io(identity: ken_host::IoErrorIdentityV1) -> Option<ken_host::FileErrorCauseV1> {
         Some(ken_host::FileErrorCauseV1::Io(identity))
+    }
+
+    /// Promise class: durable invariant (ADR 0017 §3b step 4).
+    ///
+    /// MEASURED: through the shared typed dispatcher into the interpreter's
+    /// production backend, an open for metadata of a link to a file in scope
+    /// succeeds under `NoFollow` and is refused as a symlink under
+    /// `FollowWithinScope`; the file itself opens under both. CLAIMED: a
+    /// resource open never answers `FollowWithinScope` with the link instead
+    /// of its target. THE GAP: following the link there is not implemented,
+    /// and the native lane has no `FollowWithinScope` grant.
+    #[test]
+    fn a_metadata_open_reports_a_final_link_only_under_no_follow() {
+        for (policy, link) in [
+            (capabilities::SymlinkPolicy::NoFollow, None),
+            (
+                capabilities::SymlinkPolicy::FollowWithinScope,
+                Some(ken_host::FileErrorCauseV1::Capability(
+                    ken_host::CapabilityDeniedV1::SymlinkDenied,
+                )),
+            ),
+        ] {
+            let mut lane = Lane::new("metadata-policy");
+            std::os::unix::fs::symlink("one", lane.directory.join("link")).unwrap();
+            let capability = lane
+                .host
+                .mint_scoped_fs_cap(
+                    capabilities::AUTH_FULL,
+                    b".",
+                    capabilities::RightSet::METADATA,
+                    policy,
+                )
+                .unwrap();
+            let grant = ken_host::CapabilityGrantV1::mint_root(
+                ken_host::program_caps_fs_trace_identity_v1(),
+                capability,
+                &mut lane.revocation,
+            );
+            lane.token = lane.capabilities.insert(grant);
+            for (path, refused) in [(b"one".as_slice(), None), (b"link", link)] {
+                let outcome = lane.run(
+                    ken_host::HostOpV1::FsOpen,
+                    ken_host::CanonicalRequestV1::FsOpen {
+                        path: path.to_vec(),
+                        mode: ken_host::FsOpenModeV1::Metadata,
+                    },
+                );
+                assert_eq!(
+                    matches!(outcome, ken_host::CanonicalOutcomeV1::Success(_)),
+                    refused.is_none(),
+                    "{policy:?} {path:?}: {outcome:?}"
+                );
+                assert_eq!(file_error_cause(&outcome), refused, "{policy:?} {path:?}");
+            }
+        }
     }
 
     /// The write, create-new and append requests for `path`, in that order.

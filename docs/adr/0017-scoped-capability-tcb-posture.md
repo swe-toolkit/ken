@@ -201,7 +201,10 @@ checking in order, all fail-closed:
    → `SymlinkDenied`; under `FollowWithinScope` → resolve and re-verify still
    beneath the root, else `ScopeEscape`. On Linux this is
    `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` where available, with an
-   `openat(O_NOFOLLOW)` per-component fallback otherwise;
+   `openat(O_NOFOLLOW)` per-component fallback otherwise. Under `NoFollow`, an
+   operation that only describes an entry (`file_metadata`, or an open for
+   metadata) reports a final symlink component as itself instead, unless a
+   trailing `/` or `/.` asks for the directory it names;
 5. success returns the directory-relative fd the driver performs the op on.
 
 **The check-and-use-share-the-fd property — the thing that actually makes it

@@ -1630,7 +1630,8 @@ Linux `statx` result for an already-opened file or handle. The fields are,
 in order:
 
 1. Size in bytes (`Int`), required from `STATX_SIZE`.
-2. Kind (`FileKind`), required from `STATX_TYPE`.
+2. Kind (`FileKind`), required from `STATX_TYPE`. A FIFO reported by
+   `STATX_TYPE` has kind `FileKind.KOther`.
 3. Mode (`Option Int`): `stx_mode & 0o7777` when `STATX_MODE` is set,
    regardless of file kind.
 4. Hard-link count (`Option Int`), reported by `STATX_NLINK`.
@@ -1656,6 +1657,12 @@ fails without returning a partial or fabricated record. `file_metadata`
 returns a `FileError` with `FileOperation.OpMetadata`, `Some path`, and
 `IOError.Unsupported`; `resourceMetadata` returns
 `ResourceHostIO IOError.Unsupported`.
+
+A metadata open requires no read access to the final entry and does not
+wait for a FIFO writer; under `NoFollow` it reports a final symlink as
+itself but returns `CapabilityDenied` for a symlink with trailing `/` or
+`/.`, or for any earlier-component symlink, and the same behavior applies
+to `ResourceOpenMode.ResourceMetadata`.
 
 Seven checked FS wrappers (`append_file`, `change_mode`, `create_directory`,
 `remove_directory`, `remove_file`, `rename_file` and `file_metadata`) are homed in

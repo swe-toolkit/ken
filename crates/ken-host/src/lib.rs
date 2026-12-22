@@ -321,6 +321,8 @@ mod linux {
         let flags = match request {
             OpenRequest::Read => OFlags::RDONLY | OFlags::NOFOLLOW,
             OpenRequest::ReadDirectory => OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+            OpenRequest::Metadata => OFlags::PATH | OFlags::NOFOLLOW,
+            OpenRequest::MetadataDirectory => OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW,
             OpenRequest::ReadWrite => OFlags::RDWR | OFlags::NOFOLLOW,
             OpenRequest::CreateNew => {
                 OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW
@@ -362,6 +364,8 @@ mod linux {
         let flags = match request {
             OpenRequest::Read => OFlags::RDONLY | OFlags::NOFOLLOW,
             OpenRequest::ReadDirectory => OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+            OpenRequest::Metadata => OFlags::PATH | OFlags::NOFOLLOW,
+            OpenRequest::MetadataDirectory => OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW,
             OpenRequest::ReadWrite => OFlags::RDWR | OFlags::NOFOLLOW,
             OpenRequest::CreateNew => {
                 OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW
@@ -729,6 +733,13 @@ impl PathComponent {
 pub enum OpenRequest {
     Read,
     ReadDirectory,
+    /// Pin the entry only to describe it (`O_PATH`). It needs no permission
+    /// on the entry, does not wait for a FIFO's writer, and opens a symlink
+    /// itself instead of failing.
+    Metadata,
+    /// `Metadata` for a leaf spelled as a directory: anything else, a
+    /// symlink included, is `ENOTDIR`.
+    MetadataDirectory,
     ReadWrite,
     CreateNew,
     CreateOrTruncate,
@@ -1383,10 +1394,10 @@ mod tests {
         let dir = TempRoot(dir);
         let path = dir.0.join("entry");
         match request {
-            OpenRequest::Read | OpenRequest::ReadWrite => {
+            OpenRequest::Read | OpenRequest::ReadWrite | OpenRequest::Metadata => {
                 std::fs::write(&path, b"fixture").expect("create file fixture");
             }
-            OpenRequest::ReadDirectory => {
+            OpenRequest::ReadDirectory | OpenRequest::MetadataDirectory => {
                 std::fs::create_dir(&path).expect("create directory fixture");
             }
             OpenRequest::CreateNew
@@ -1418,6 +1429,8 @@ mod tests {
     resource_open_cloexec_rows! {
         resource_open_cloexec_read => Read,
         resource_open_cloexec_read_directory => ReadDirectory,
+        resource_open_cloexec_metadata => Metadata,
+        resource_open_cloexec_metadata_directory => MetadataDirectory,
         resource_open_cloexec_read_write => ReadWrite,
         resource_open_cloexec_create_new => CreateNew,
         resource_open_cloexec_create_or_truncate => CreateOrTruncate,
