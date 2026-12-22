@@ -63,6 +63,9 @@ Amended again 2026-12-22 on the Architect's ruling `evt_733r1djb8kb8c`, after
 CI on `10b1b21a9`: also `record_index_sigma_closure.rs` (one extra arm; its
 assertion stays) and `crates/ken-cli/tests/lang_elab_native_stack_depth.rs`
 (three rows, their depths and comments).
+Amended a third time 2026-12-22 on the ruling `evt_7dxhs2ddhgcdf`, corrected in
+`evt_2ja3b3a4cqrxr`: also one native test file under `crates/ken-cli/tests/`,
+with its fixtures and read-set row, for AC-7.
 
 ## Deliverable
 
@@ -91,14 +94,25 @@ for items 2 and 3. Item 1's repair is the guard lift above.
   back `E0060` on the complete match.
 - **AC-6.** The ruling's census: for each program whose outermost match changed
   plan, acceptance, native build and output, and check time, old against new.
+- **AC-7.** The matches that take the selector are chosen by what the coupled
+  motive rebinds, for matches at every depth, unless the ruling's fallback
+  applies.
+  - `t1`, `t3` and `pair`, each called from a recursive function, build
+    natively and equal `ken run`.
+  - The two `Q` rows check with trust unchanged, outermost and inside a match.
+  - Reverts, as corrected in `evt_2ja3b3a4cqrxr`: without the
+    `goal_is_rebased` gate, `pair` is red. Without the gate and the `rebound`
+    filter, `t1`, `t3` and `pair` are red. With only the indices and the
+    scrutinee in `rebound`, both `Q` rows are red. Dropping only the filter
+    reddens no known row; the handoff states that gap.
 
 ## Stop
 
-Hand back if a repair needs a kernel change, if a landed row other than `p5`
-and the four that the ruling names changes result, or if a source the base
-refused with a user error becomes accepted. The stops in `evt_733r1djb8kb8c`
-apply too. A mutually recursive function that omits a required arm is now
-refused on purpose.
+Hand back if a repair needs a kernel change, if a landed row other than `p5` and
+the four that the ruling names changes result, or if a source the base refused
+with a user error becomes accepted. The stops in `evt_733r1djb8kb8c` and
+`evt_7dxhs2ddhgcdf` apply too. A mutually recursive function that omits a
+required arm is now refused on purpose.
 
 Checks: 4 fired: the three programs are the Architect's measured rows; the
 Steward did not run them. 7 fired: this WP is the sibling sweep of the
