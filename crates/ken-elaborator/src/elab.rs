@@ -5663,6 +5663,8 @@ enum IndexEquationMotive {
 /// built only from that branch's already-peeled equality leaves. A forced
 /// scrutinee index may additionally rebase coupled return-telescope arguments
 /// into the constructor's predecessor frame before method construction.
+/// `keep_goal` declines that rebasing: a return telescope is then an ordinary
+/// goal that stays at the scrutinee's own index.
 fn build_index_equation_convoy_body(
     cx: &ElabCtx<'_>,
     outer_ctx: &Context,
@@ -5677,6 +5679,7 @@ fn build_index_equation_convoy_body(
     sentinel_region: usize,
     split_span: &Span,
     admit_type_goal: bool,
+    keep_goal: bool,
 ) -> Result<Option<IndexEquationMotive>, ElabError> {
     let env: &GlobalEnv = &*cx.env;
     if ind.indices.len() != 1 || scrut_indices.len() != 1 {
@@ -5708,7 +5711,7 @@ fn build_index_equation_convoy_body(
             };
             (false, Term::Omega(goal_level))
         }
-        Term::Pi(_, _) => {
+        Term::Pi(_, _) if !keep_goal => {
             let Some(goal_sort) = admitted(classify(original_expected, "return telescope")?) else {
                 return Ok(None);
             };
@@ -6421,7 +6424,7 @@ fn plan_coherent_frame_motive(
             .collect()
     };
     if equation_convoy {
-        let build = |convoy: &[ConvoyEntry]| {
+        let build = |convoy: &[ConvoyEntry], keep_goal: bool| {
             build_index_equation_convoy_body(
                 cx,
                 &zonked_ctx,
@@ -6436,18 +6439,34 @@ fn plan_coherent_frame_motive(
                 sentinel_region,
                 span,
                 strands_index,
+                keep_goal,
             )
         };
-        let (built, context_convoy) = match build(&selector_convoy)? {
+        let (built, context_convoy) = match build(&selector_convoy, false)? {
+            // The coupled route's motive would be ill-typed here. Keep the
+            // whole goal at the scrutinee's index and carry the entries that
+            // depend on the scrutinee through the cast of the matched value.
+            Some(IndexEquationMotive::NeedsEmptyConvoy { .. })
+                if carries_scrutinee && strands_index =>
+            {
+                let carriers: Vec<ConvoyEntry> = probe_context_convoy
+                    .iter()
+                    .zip(&scrutinee_carriers)
+                    .filter(|(_, carries)| **carries)
+                    .map(|(entry, _)| entry.clone())
+                    .collect();
+                (build(&carriers, true)?, carriers)
+            }
             // A convoy that carries the scrutinee still has work to do, so
-            // this route cannot drop it and leaves the match to the next one.
+            // this route cannot drop it. No index variable is stranded, so
+            // the coupled route's motive is well-typed and takes the match.
             Some(IndexEquationMotive::NeedsEmptyConvoy { .. }) if carries_scrutinee => {
                 (None, selector_convoy)
             }
             Some(IndexEquationMotive::NeedsEmptyConvoy { kept: first }) => {
                 // Every decision is taken again: the first pass relied on
                 // rebinding that no longer happens.
-                let built = build(&[])?;
+                let built = build(&[], false)?;
                 if let Some(IndexEquationMotive::Body { kept, .. }) = &built {
                     if !first.iter().all(|ordinal| kept.contains(ordinal)) {
                         return Err(ElabError::Internal(
