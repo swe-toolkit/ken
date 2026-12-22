@@ -55,11 +55,16 @@ stop and report the mismatch; do not build around it.
 
 `crates/ken-elaborator/src/elab.rs` and one test file with its
 `scripts/ci-read-sets.d/<test-stem>.tsv` row. No kernel or `catalog/` change.
+Amended 2026-12-22 (`evt_7vnxzpc8eg10d`): also
+`crates/ken-elaborator/tests/lang_convoy_c1_after_c2_dependency.rs`, where `p5`
+becomes an accepting row with two wrong-leaf refusal twins. `p5` is a valid
+theorem (Architect `evt_6zym3rtktm1p0`).
 
 ## Deliverable
 
-All three repaired on one branch. They are independent: if one hard-stops, hand
-off the finished ones as a cut rather than holding them.
+All three repaired on one branch. If one hard-stops, hand off the finished ones
+as a cut rather than holding them, except that item 1 must not land without
+item 2.
 
 AC-0 to the Architect before code: the measured cause of item 2 and the repair
 for items 2 and 3. Item 1's repair is the guard lift above.
@@ -79,8 +84,8 @@ for items 2 and 3. Item 1's repair is the guard lift above.
 ## Stop
 
 Hand back if a repair needs a kernel change, if lifting the guard changes the
-result of a landed row, or if a source the base refused with a user error
-becomes accepted.
+result of a landed row other than `p5`, or if a source the base refused with a
+user error becomes accepted.
 
 Checks: 4 fired: the three programs are the Architect's measured rows; the
 Steward did not run them. 7 fired: this WP is the sibling sweep of the

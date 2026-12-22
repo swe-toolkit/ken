@@ -68,9 +68,11 @@ main migrated and building.
   of the failed read and the accumulated state. It is red if the arm passes
   the initial state or offset 0. Use the fault QA used for the CAT repro
   (thread of `evt_46ryesx487kje`), or record why another fault is needed.
-- **AC-2.** The existing `cat_system_io_read_range.rs` rows and each migrated
-  example's named test binary pass unchanged in expected output. Name the
-  binaries in the handoff.
+- **AC-2.** The `cat_system_io_read_range.rs` rows pass unchanged. Every
+  migrated example passes `ken check`. The example test binaries run in CI,
+  unchanged in expected output; name the ones you also ran locally. A full
+  local sweep of them is not required (amended 2026-12-22,
+  `evt_2vgaec9ntr7vw`).
 - CI green.
 
 ## Stop conditions
