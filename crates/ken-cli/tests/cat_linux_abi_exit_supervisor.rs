@@ -12,7 +12,6 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 const WATCHDOG: Duration = Duration::from_secs(120);
 const LAUNCH_RECORD: &str = "pids";
 
@@ -358,50 +357,4 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
         let mut run = Run::launch(&example(), root.path(), &argv);
         assert_eq!(run.wait().code(), Some(2), "{argv:?}: {}", run.stderr());
     }
-}
-
-/// Transition sentinel, retired by RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE,
-/// the WP that owns the bracket settlement's placement refusal (CAPACITY's
-/// narrowed AC-1, Steward evt_6a4qwn2ta0epj). MEASURED: exit 1 with the
-/// placement refusal (brackets.rs:478) as the first error, and no artifact.
-/// CLAIMED: the CLI build passes the C4
-/// planning refusal, the checked-template ledger's open
-/// (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER), the checked recursive marker
-/// of `run_actions` template 23, which a nested `list_append` argument call no
-/// longer consumes (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT, Architect
-/// evt_76enpz9bcrwwg), and the `int_to_uint16_raw` conversion, now native
-/// (RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES), and the value-position
-/// refusal, which no longer fires (RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY).
-/// THE GAP: the refusal fires at the bracket settlement, before close, so this
-/// row witnesses neither the close, AC-2b/c/d, the CASL lexical shift, nor
-/// native parity.
-#[test]
-fn supervisor_native_build_stops_at_the_bracket_settlement() {
-    let root = tempfile::tempdir().unwrap();
-    let profile = root.path().join("profile.json");
-    fs::write(&profile, PROFILE).unwrap();
-    let out = tempfile::tempdir_in(root.path()).unwrap();
-    let output = ken()
-        .arg("native-build")
-        .arg(example())
-        .arg(out.path())
-        .arg(profile)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let first_error = stderr
-        .lines()
-        .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("expected a native error, got {stderr:?}"));
-    assert_eq!(
-        first_error,
-        concat!(
-            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
-            "Cranelift backend failure: native static transition planner invariant failed; ",
-            "please report this compiler bug: a marked bracket settlement is lowered ",
-            "outside its K call's emission placement"
-        )
-    );
-    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
 }

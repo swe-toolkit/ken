@@ -410,31 +410,25 @@ fn invalid_arguments_do_not_start_the_listener() {
     }
 }
 
-/// Transition sentinel, retired by RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE,
-/// the WP that owns the bracket settlement's placement refusal, as on
-/// supervisor (CAPACITY's narrowed AC-1, Steward evt_6a4qwn2ta0epj).
-/// MEASURED: exit 1 with the placement refusal (brackets.rs:478) as the first
-/// error, and no artifact. CLAIMED: the CLI build passes
-/// closure-argument owner validation, pending-call admission, now issued once
-/// per closure-argument copy
-/// (RT-NATIVE-CLOSURE-ARGUMENT-PENDING-ADMISSION-OWNERSHIP), the C4 planning
-/// refusal, whose coverage admits a capturing-closure specialization's
-/// templates under its enclosing declaration copy (Architect
-/// evt_1ex0p5wjccphz), and the checked-template ledger's open, which now
-/// represents templates 32 and 33 (carried only by template-only body 4001)
-/// once per generated context that lowers it
-/// (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER, Architect evt_4ypsry4skvbt1),
-/// and the checked recursive markers of `serve_loop`, which nested argument
-/// calls such as the inlined `mul` no longer consume
-/// (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT, Architect evt_76enpz9bcrwwg), and
-/// the `int_to_uint16_raw` conversion, now native
-/// (RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES), and the value-position
-/// refusal, which no longer fires (RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY).
-/// THE GAP: the refusal fires at the bracket settlement, before close, so this
-/// row witnesses neither the close, AC-2b/c/d, the CASL lexical shift, nor
-/// native parity.
+/// Transition sentinel, retired by
+/// RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION, the WP that owns the
+/// unstaged-worker realization refusal (Architect evt_1cvh5z46h86vk, Steward
+/// evt_7xj9j5ejt5a5q). MEASURED: exit 1 with that refusal's code and text, up
+/// to its generated Function list, as the first error, and no artifact.
+/// CLAIMED: the CLI build passes the bracket settlement's placement refusal
+/// (brackets.rs:478), where it stopped before
+/// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: the closure-argument copy no
+/// emitted instruction references is never lowered. It therefore also passes
+/// every earlier boundary: closure-argument owner validation, pending-call
+/// admission, the C4 planning refusal, the checked-template ledger's open, the
+/// checked recursive markers of `serve_loop`, the `int_to_uint16_raw`
+/// conversion and the value-position refusal.
+/// THE GAP: the refusal fires before the build closes, so this row witnesses
+/// neither the close nor native parity. The Function list is not asserted
+/// here; its shape is pinned in process by
+/// cat_rt_native_closure_argument_plan_ownership.
 #[test]
-fn line_service_native_build_stops_at_the_bracket_settlement() {
+fn line_service_native_build_stops_at_the_unstaged_worker_realization() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let artifacts = root.path().join("artifacts");
     fs::create_dir(&artifacts).unwrap();
@@ -451,14 +445,13 @@ fn line_service_native_build_stops_at_the_bracket_settlement() {
         .lines()
         .find(|line| line.starts_with("error["))
         .unwrap_or_else(|| panic!("expected a native error, got {stderr:?}"));
-    assert_eq!(
-        first_error,
-        concat!(
-            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
-            "Cranelift backend failure: native static transition planner invariant failed; ",
-            "please report this compiler bug: a marked bracket settlement is lowered ",
-            "outside its K call's emission placement"
-        )
+    assert!(
+        first_error.starts_with(concat!(
+            "error[N0004]: ken native-build: ObjectEmission/checked_process_object: ",
+            "Cranelift backend failure: module operation failed: the finished ",
+            "generated-Result realization graph is not closed: missing=["
+        )),
+        "{first_error}"
     );
     assert_eq!(fs::read_dir(artifacts).unwrap().count(), 0);
 }
