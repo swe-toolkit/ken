@@ -207,6 +207,39 @@ fn positional_sweeps_select_exact_guards_and_spellings() {
     check_rows(&rows, None);
 }
 
+/// Normative compatibility vectors: §87.2 and the leading-hash-tilde seed.
+/// The first byte can admit either marker; later markers still exclude
+/// double quoting even when the first byte is eligible.
+#[test]
+fn leading_hash_and_tilde_admit_double_quotes_only_in_first_position() {
+    let rows = [
+        Row::new(
+            "leading hash with apostrophe",
+            b"#a'",
+            true,
+            true,
+            b"\"#a'\"",
+        ),
+        Row::new(
+            "leading tilde with apostrophe",
+            b"~'b",
+            true,
+            true,
+            b"\"~'b\"",
+        ),
+        Row::new("leading tilde path", b"~/it's", true, true, b"\"~/it's\""),
+        Row::new("interior hash", b"a'#b", true, false, br"'a'\''#b'"),
+        Row::new(
+            "leading and trailing hash",
+            b"#'a#",
+            true,
+            false,
+            br"'#'\''a#'",
+        ),
+    ];
+    check_rows(&rows, None);
+}
+
 /// Normative compatibility vectors: AC-2 plus state transitions on either
 /// side of a control run (§87.3). NUL rows are Ken-defined (§87.4). Here the
 /// exact comparator and printable predicate inspect evaluated output, with

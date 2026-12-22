@@ -41,7 +41,15 @@ pub fn shell_escape_needs_quote (xs : List UInt8) : Bool =
   }
 
 pub fn shell_escape_double (xs : List UInt8) : Bool =
-  bool_and (any_byte is_tick xs) (bool_not (any_byte double_unsafe xs))
+  match xs {
+    Nil ↦ False;
+    Cons b rest ↦
+      bool_and
+        (any_byte is_tick xs)
+        (bool_and
+          (bool_or (one_of b leading_special) (bool_not (double_unsafe b)))
+          (bool_not (any_byte double_unsafe rest)))
+  }
 
 pub fn shell_escape_body (dollar : Bool) (xs : List UInt8) : List UInt8 =
   match xs {
@@ -388,6 +396,9 @@ pub theorem shell_escape_control_def
 ```
 
 ## Design notes
+
+The double-quote guard requires an apostrophe and admits `#` and `~` only
+as the first byte. The remaining bytes use the usual double-quote set.
 
 The body starts with an already open quote and writes its closing delimiter.
 The state passed to the recursive call is `True` precisely after a
