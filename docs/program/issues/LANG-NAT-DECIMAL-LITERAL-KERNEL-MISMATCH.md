@@ -41,6 +41,9 @@ Measured with the ken binary built at 4a015087a, on a scratch module:
   `check_refined_number_literal`. A type that may still reduce inside a
   `let` body or a match branch is left to the kernel (Architect
   `evt_76s01j53eb5xp`).
+- **Ascription at a stuck type is out** (Steward `evt_6kv6pye2twtgq`):
+  main accepts it for any term, and
+  `LANG-ELAB-TYPE-ASCRIPTION-NOT-ENFORCED` owns it.
 - The stale `Nat` literal prose in `examples/sleep/sleep.ken.md` and the
   comment in `cat_ds5b_dependent_match_refinement_acceptance.rs` are in
   scope, text only.

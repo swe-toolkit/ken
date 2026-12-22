@@ -37,7 +37,22 @@ and not an unsound one. `infer_ascription` (`elab.rs:14878`) checks the
 term at the ascribed type, `check` leaves the mismatch to the kernel, and
 the ascription is then erased before the kernel sees it.
 
-Wrong numeric literals are already refused by the WP this depends on.
+The same holds at a type stuck on a variable, with
+`fn T (c : Bool) : Type = match c { True ↦ Int; False ↦ Nat }`:
+
+| source | today | required |
+|---|---|---|
+| `fn bad (i : Int) (c : Bool) : Int = (i : T c)` | accepted | refused |
+| `fn bad (c : Bool) : Int = (9 : T c)` | accepted | refused |
+| `fn bad (b : Bool) (c : Bool) : Int = match b { True ↦ (9 : T c); False ↦ 0 }` | accepted | refused |
+
+The WP this depends on refuses a wrong numeric literal only where the
+type's head can no longer change (Steward `evt_6kv6pye2twtgq`).
+
+Probes, and a discarded patch that is a lead and not a design, are in
+`/workspaces/ken/tmp/language-ascription-probes/`. That patch fully
+normalizes a type and used 13 GB on `natprobe5/r4_match_field.ken`. Run
+every probe under `ulimit -v 6000000`.
 
 Treat anchors as perishable. If a fixed input is false on the landed
 base, stop and report the mismatch; do not build around it.
@@ -53,9 +68,13 @@ for each whether the check has already run.
 
 ## Acceptance
 
-- **AC-1.** Every row in the table gives its required outcome. The four
-  refusals are surface errors located on the ascribed term.
-- **AC-2.** Removing the check makes the first three rows accepted again.
+- **AC-1.** Every row in both tables gives its required outcome. A refusal
+  in the first table is a surface error located on the ascribed term. The
+  AC-0 ruling says which layer reports the stuck rows. A right ascription
+  at a stuck type, such as `True ↦ (9 : T b)` under `match b`, stays
+  accepted.
+- **AC-2.** Removing the check makes the accepted wrong rows accepted
+  again.
 - **AC-3.** CI is green on the exact candidate, with no catalog or example
   source changed.
 
@@ -64,7 +83,7 @@ for each whether the check has already run.
 Hand back if a program on `main` that is accepted today is refused, and
 its ascription is right.
 
-Checks: 4 fired: all five rows were run. 2 fired: read `infer_ascription`
-and found three more sites that strip an ascription. 8 fired: the fourth
-row is refused today by the kernel, so it cannot show the repair on its
-own.
+Checks: 4 fired: every row of both tables was run on a main build. 2 fired:
+read `infer_ascription` and found three more sites that strip an ascription. 8
+fired: the fourth row is refused today by the kernel, so it cannot show the
+repair on its own.

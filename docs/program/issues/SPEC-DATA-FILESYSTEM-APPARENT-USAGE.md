@@ -34,21 +34,22 @@ bytes), `a/f5` (5 bytes), `a/sym` (a symlink to `f5`, size 2),
 - **Directories count zero.** A directory's own `st_size` (4096 on ext4,
   60 or 100 on tmpfs) is never added. An empty directory reports `0`.
   The whole tree reports `1510`, which is 3 + 5 + 2 + 1500.
-- **First visit owns a shared identity.** In readdir order `c` came
-  before `a`: `du -b` gave `5 c`, `1500 a/b`, `1502 a`, `1510 .`, so the
-  hard link was counted under `c` and not under `a`. The seen set spans
-  operands: `du -b a c` gave `1507 a` then `0 c`. A non-directory
-  operand already seen prints no line at all (`du -b a/f5 c/hard5`
-  printed only `5 a/f5`).
+- **A seen identity is skipped whole.** With `-l` off, an entry whose
+  identity was already seen is skipped, whether it is a file, a symlink or
+  a directory: no line, nothing added to any total, and nothing below it
+  visited. The seen set spans operands. In readdir order `c` came before
+  `a`: `du -b` gave `5 c`, `1500 a/b`, `1502 a`, `1510 .`. A new
+  directory whose content was all seen still prints: `du -b a c` ends
+  with `0 c`.
 - **`-l` counts every link.** `du -lb` gave `1507 a` and `1515 .`.
 - **Postorder, children in walk order.** Each directory line follows the
   lines of its descendants. Sibling order is the order the walk delivers,
   which is the filesystem's readdir order: tmpfs listed `top3, c, a`.
   The contract takes the order as input and does not sort.
 - **Line forms.** Without `-a`, only directories and operands get a line;
-  `-a` adds one per non-directory entry. `-s` gives one line per operand.
-  `-c` adds a final `N total` line equal to the sum of operand totals.
-  The separator is a tab.
+  `-a` adds one per non-directory entry. `-s` gives one line per operand
+  not skipped. `-c` adds a final `N total` line equal to the sum of
+  operand totals. The separator is a tab.
 - **Symlinks are not followed.** `a/sym` counts as its own length, 2.
 
 Treat anchors as perishable. If a fixed input is false on the landed
@@ -56,16 +57,14 @@ base, stop and report the mismatch; do not build around it. Rows not
 measured above (identity absent, `-a` with dedup, `-c` with dedup) are
 the author's to measure and record.
 
-## Carrier
+## Contract shape
 
-Sizes and totals use the canonical binary natural that the HUMAN-SIZE
-package uses (Architect `evt_6np8kreaa6p0d`), so a total feeds
-`human_size` directly; laws keep their `Nat` meaning through
-`nat_of_bin`. The identity is the pair device and inode. Inode is
-`Option Int` on the host (`spec/30-surface/38-ffi-io.md`, the
-`MkFileMetadata` field list): the author states what an absent identity
-means and measures it if GNU has an observable answer. The shape of the
-walked tree is the author's, subject to the Architect.
+The Architect's ruling `evt_55s55e716psvt`, sections 2 to 4, fixes the
+`Walk` type, `first_visits`, `walk_total` and `walk_lines`. The identity
+key is device major, device minor and inode. An absent identity never
+matches and is never recorded; that is Ken's choice, with no GNU row.
+Sizes and totals use the binary natural of the HUMAN-SIZE package
+(Architect `evt_6np8kreaa6p0d`).
 
 ## Scope
 
@@ -77,14 +76,12 @@ host operation, no change to `FileMetadata`.
 
 1. The fixed inputs above, run as seed rows through the checked function
    (`ken run` or the package's test), print GNU's lines byte-for-byte,
-   including `0 c` across operands and the missing line for a seen
-   file operand.
-2. Completion laws include at least: a directory's total is the sum of
-   its children's totals, with the directory itself counted as zero; with
-   `-l` off, every identity contributes to exactly one line, the first in
-   walk order; with `-l` on, the root total is the plain sum. A law that
-   holds when every entry is counted again, or when directories count
-   their own size, fails this AC.
+   with the seven directory-identity rows of `evt_5060harwxnbd3` and the
+   hard-link row of `evt_25bm2q4e90er9`. `du -b a/b a` gives `1500 a/b`
+   then `7 a`; an implementation that skips repeated files only fails it.
+2. The completion laws are the seven in section 5 of
+   `evt_55s55e716psvt`: skip, keep, distinct, fixed point, directory
+   total, operand sum, and meaning.
 3. CV Spec vote and Architect review at the exact SHA.
 
 ## Stop condition
