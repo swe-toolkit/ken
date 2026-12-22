@@ -1,20 +1,20 @@
-//! APP-COREUTILS-SORT-UNIQ: `examples/sort/sort.ken` on a real host, through
-//! `ken run`.
+//! `examples/sort/sort.ken.md` on a real host, through `ken run`.
 //!
-//! The expected order is a constant recorded from `LC_ALL=C sort` on the
-//! fixture's bytes, not computed from the Ken packages the tool calls.
+//! Every expected output is a constant recorded from GNU `sort` 9.7 with
+//! `LC_ALL=C` on the fixture's bytes, not computed from the Ken packages the
+//! tool calls.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-// A run of this tool on these fixtures took about 10 s locally, checking
-// included. Twelve times that absorbs a shared CI runner.
-const RUN: Duration = Duration::from_secs(120);
+// A run of this tool on these fixtures took 12 to 35 s on a busy shared machine,
+// checking included. The watchdog leaves room for a shared CI runner.
+const RUN: Duration = Duration::from_secs(240);
 
-// The tool's buffer capacity, `chunk_capacity` in sort.ken. A full-transfer
+// The tool's buffer capacity, `chunk_capacity` in sort.ken.md. A full-transfer
 // host splits a file at these offsets.
 const CHUNK: usize = 4096;
 
@@ -23,7 +23,7 @@ const CHUNK: usize = 4096;
 const SHORT: usize = 61;
 
 fn tool() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sort/sort.ken")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sort/sort.ken.md")
 }
 
 struct Ran {
@@ -33,13 +33,28 @@ struct Ran {
 }
 
 /// Runs sort in a fresh directory holding `files`, with `args` as its
-/// operands. `read_cap` caps every positioned read at that many octets;
-/// `full_stdout` sends stdout to `/dev/full`, so every write to it fails.
-fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_stdout: bool) -> Ran {
+/// arguments and nothing on stdin.
+fn run(files: &[(&str, &[u8])], args: &[&str]) -> Ran {
+    run_with(files, args, b"", None, false)
+}
+
+/// Runs sort with `stdin` on standard input. `read_cap` caps every
+/// positioned read at that many octets; `full_stdout` sends stdout to
+/// `/dev/full`, so every write to it fails. The directory also holds an empty
+/// directory `d`.
+fn run_with(
+    files: &[(&str, &[u8])],
+    args: &[&str],
+    stdin: &[u8],
+    read_cap: Option<usize>,
+    full_stdout: bool,
+) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     for (name, bytes) in files {
         std::fs::write(dir.path().join(name), bytes).unwrap();
     }
+    std::fs::create_dir(dir.path().join("d")).unwrap();
+    std::fs::write(dir.path().join("stdin"), stdin).unwrap();
     let stdout = if full_stdout {
         File::options().write(true).open("/dev/full").unwrap()
     } else {
@@ -53,7 +68,7 @@ fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_std
         .args(args)
         .current_dir(dir.path())
         .env_remove("RUST_MIN_STACK")
-        .stdin(Stdio::null())
+        .stdin(File::open(dir.path().join("stdin")).unwrap())
         .stdout(stdout)
         .stderr(File::create(dir.path().join("stderr")).unwrap());
     if let Some(cap) = read_cap {
@@ -72,7 +87,7 @@ fn run(files: &[(&str, &[u8])], args: &[&str], read_cap: Option<usize>, full_std
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    eprintln!("sort: {:?} (watchdog {RUN:?})", started.elapsed());
+    eprintln!("sort {args:?}: {:?} (watchdog {RUN:?})", started.elapsed());
     Ran {
         code: status.code().expect("sort exited with a code"),
         stdout: if full_stdout {
@@ -190,8 +205,8 @@ fn lf_kept_order(records: &[Vec<u8>]) -> Vec<usize> {
     order
 }
 
-/// AC-1. Promise class: normative compatibility vector; the order is the
-/// contract, `LC_ALL=C sort` on these bytes. MEASURED: stdout against the
+/// Promise class: normative compatibility vector; the order is the contract,
+/// `LC_ALL=C sort` on these bytes. MEASURED: stdout against the
 /// recorded order, at the natural 4096-octet boundaries and at 61-octet
 /// ones. CLAIMED: sort prints the file's records, each without its LF, in
 /// byte order, wherever the reads split them. THE GAP: the order constant
@@ -217,7 +232,7 @@ fn output_is_the_byte_order_of_the_records_without_their_lf() {
     );
     let expected = emitted(&records, &SORTED);
     for cap in [None, Some(SHORT)] {
-        let ran = run(&[("input", &input)], &["input"], cap, false);
+        let ran = run_with(&[("input", &input)], &["input"], b"", cap, false);
         assert_eq!(ran.code, 0, "{:?}", String::from_utf8_lossy(&ran.stderr));
         assert_eq!(
             ran.stdout,
@@ -229,16 +244,16 @@ fn output_is_the_byte_order_of_the_records_without_their_lf() {
     }
 }
 
-/// AC-3. Promise class: durable invariant. An empty file has no records, so
+/// Promise class: durable invariant. An empty file has no records, so
 /// sort prints nothing and succeeds; a file of one LF has one empty record.
 #[test]
 fn empty_file_prints_nothing() {
-    let ran = run(&[("empty", b"")], &["empty"], None, false);
+    let ran = run(&[("empty", b"")], &["empty"]);
     assert_eq!(ran.code, 0, "{:?}", String::from_utf8_lossy(&ran.stderr));
     assert!(ran.stdout.is_empty());
     assert!(ran.stderr.is_empty());
 
-    let blank = run(&[("blank", b"\n")], &["blank"], None, false);
+    let blank = run(&[("blank", b"\n")], &["blank"]);
     assert_eq!(
         blank.code,
         0,
@@ -248,23 +263,180 @@ fn empty_file_prints_nothing() {
     assert_eq!(blank.stdout, b"\n");
 }
 
-/// AC-3. Promise class: normative compatibility vector; the exit codes and
-/// messages are wc's scheme. 2 for an invalid invocation, 1 for an
-/// unreadable file, 3 when stdout fails.
+/// The frame's eighteen lines, in input order.
+const MEASURED: &[u8] =
+    b"10\n9\n-3\n+4\nabc\n\n 2\n09\n1.5\n1.25\n-0\n0\n1,000\n2x\n-\n--5\n.5\n9\n";
+
+/// Asserts that sort succeeds, prints `expected` and leaves stderr empty.
+/// `|` stands for LF in `expected`.
+fn assert_sorted(ran: &Ran, expected: &str) {
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).replace('\n', "|"),
+        expected,
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(ran.code, 0);
+    assert!(ran.stderr.is_empty());
+}
+
+/// Promise class of the six rows below: normative compatibility vector; the
+/// output of GNU `sort` on `MEASURED` is the contract.
+fn measured_row(option: &str, expected: &str) {
+    assert_sorted(&run(&[("in", MEASURED)], &[option, "in"]), expected);
+}
+
+/// The lines whose number is zero are ordered by their bytes, so the empty
+/// line moves in front of `+4` and `abc` behind `0`.
 #[test]
-fn exit_codes_follow_the_wc_scheme() {
-    for args in [&[][..], &["here", "here"][..]] {
-        let usage = run(&[("here", b"b\na\n")], args, None, false);
+fn numeric_order_breaks_ties_by_bytes() {
+    measured_row(
+        "-n",
+        "-3||+4|-|--5|-0|0|abc|.5|1,000|1.25|1.5| 2|2x|09|9|9|10|",
+    );
+}
+
+/// The reverse of the row above, line by line: `-r` turns the comparison of
+/// bytes around too.
+#[test]
+fn reverse_turns_the_tie_break_around() {
+    measured_row(
+        "-rn",
+        "10|9|9|09|2x| 2|1.5|1.25|1,000|.5|abc|0|-0|--5|-|+4||-3|",
+    );
+}
+
+/// One line for each number, the first in the input: `+4` for zero, ` 2`
+/// before `2x` and `9` before `09`.
+#[test]
+fn unique_keeps_the_first_line_of_each_number() {
+    measured_row("-un", "-3|+4|.5|1,000|1.25|1.5| 2|9|10|");
+}
+
+/// The same nine lines in reverse: `-r` does not change which line is kept.
+#[test]
+fn unique_keeps_the_first_line_under_reverse() {
+    measured_row("-run", "10|9| 2|1.5|1.25|1,000|.5|+4|-3|");
+}
+
+#[test]
+fn reverse_alone_is_the_reverse_byte_order() {
+    measured_row(
+        "-r",
+        "abc|9|9|2x|10|1.5|1.25|1,000|09|0|.5|-3|-0|--5|-|+4| 2||",
+    );
+}
+
+#[test]
+fn unique_alone_drops_equal_lines() {
+    measured_row(
+        "-u",
+        "| 2|+4|-|--5|-0|-3|.5|0|09|1,000|1.25|1.5|10|2x|9|abc|",
+    );
+}
+
+/// Promise class: normative compatibility vector, recorded from GNU. The
+/// lines vary what the measured rows hold fixed: negative numbers of
+/// different lengths and fractions, blanks before a sign, leading and
+/// trailing zeros, a lone sign and point, an exponent, and numbers too long
+/// for a machine word that differ in their last digit.
+#[test]
+fn numbers_compare_by_value_at_any_length() {
+    let lines = b"123456789012345678901234567891\n-1.25\n-10\n12.000\n\t-1.2\n\
+        123456789012345678901234567890\n00012\n-.\n1e2\n-.5\n.\n12\n-9\n0.05\n0.5\n-\n";
+    let forward = run(&[("in", lines)], &["-n", "in"]);
+    assert_sorted(
+        &forward,
+        "-10|-9|-1.25|\t-1.2|-.5|-|-.|.|0.05|0.5|1e2|00012|12|12.000|\
+         123456789012345678901234567890|123456789012345678901234567891|",
+    );
+    let reverse = run(&[("in", lines)], &["-nr", "in"]);
+    assert_sorted(
+        &reverse,
+        "123456789012345678901234567891|123456789012345678901234567890|\
+         12.000|12|00012|1e2|0.5|0.05|.|-.|-|-.5|\t-1.2|-1.25|-9|-10|",
+    );
+}
+
+/// Promise class: normative compatibility vector, recorded from GNU. The
+/// lines of all files are one input. The first file's last line has no LF
+/// and does not join the next file's first; the options stand apart, on both
+/// sides of the operands, and repeat. `-u` keeps `09` and `zeta`, which are
+/// first only because their file is.
+#[test]
+fn files_are_sorted_together() {
+    let files: &[(&str, &[u8])] = &[("two", b"zeta\n09"), ("in", MEASURED)];
+    assert_sorted(
+        &run(files, &["-n", "two", "-u", "in", "-n"]),
+        "-3|zeta|.5|1,000|1.25|1.5| 2|09|10|",
+    );
+    // After `--`, `-r` is a file.
+    let dashed: &[(&str, &[u8])] = &[("-r", b"b\n"), ("in", b"a\nc")];
+    assert_sorted(&run(dashed, &["--", "-r", "in"]), "a|b|c|");
+}
+
+/// Promise class: normative compatibility vector. With no operand, and for
+/// `-`, the lines come from stdin. The input spans two of the tool's
+/// 4096-octet reads, with the boundary inside a line.
+#[test]
+fn stdin_is_read_by_default_and_through_a_dash() {
+    let long = "m".repeat(CHUNK);
+    let stdin = format!("z\n{long}\nb");
+    let expected = format!("b|{long}|z|");
+    assert_sorted(
+        &run_with(&[], &[], stdin.as_bytes(), None, false),
+        &expected,
+    );
+    let mixed = run_with(
+        &[("in", b"c\na\n")],
+        &["in", "-r", "-"],
+        b"b\nd",
+        None,
+        false,
+    );
+    assert_sorted(&mixed, "d|c|b|a|");
+}
+
+/// Promise class: normative compatibility vector; GNU's message and exit
+/// code. No line of a readable file is printed. A file that cannot be opened
+/// is reported before a directory that comes ahead of it.
+#[test]
+fn unreadable_files_are_reported_as_gnu_does() {
+    let rows: [(&[&str], &str); 4] = [
+        (
+            &["in", "nope"],
+            "sort: cannot read: nope: No such file or directory\n",
+        ),
+        (&["in", "d"], "sort: read failed: d: Is a directory\n"),
+        (
+            &["d", "d/noex"],
+            "sort: cannot read: d/noex: No such file or directory\n",
+        ),
+        (
+            &["a b", "nope"],
+            "sort: cannot read: 'a b': No such file or directory\n",
+        ),
+    ];
+    for (args, stderr) in rows {
+        let ran = run(&[("in", b"b\na\n")], args);
+        assert_eq!(String::from_utf8_lossy(&ran.stderr), stderr, "{args:?}");
+        assert_eq!(ran.code, 2, "{args:?}");
+        assert!(ran.stdout.is_empty(), "{args:?}");
+    }
+}
+
+/// Promise class: normative compatibility vector; the tool's own usage line
+/// and its exit code for a failed write. An unknown letter refuses the
+/// cluster it is in.
+#[test]
+fn refused_options_and_failed_writes() {
+    for args in [&["-nx", "in"][..], &["--reverse", "in"][..]] {
+        let usage = run(&[("in", b"b\na\n")], args);
         assert_eq!(usage.code, 2, "{args:?}");
         assert!(usage.stdout.is_empty());
-        assert_eq!(usage.stderr, b"usage: sort FILE\n");
+        assert_eq!(usage.stderr, b"usage: sort [-nru] [FILE...]\n");
     }
 
-    let missing = run(&[], &["missing"], None, false);
-    assert_eq!(missing.code, 1);
-    assert!(missing.stdout.is_empty());
-    assert_eq!(missing.stderr, b"cannot read file: missing\n");
-
-    let full = run(&[("here", b"b\na\n")], &["here"], None, true);
+    let full = run_with(&[("in", b"b\na\n")], &["in"], b"", None, true);
     assert_eq!(full.code, 3, "{:?}", String::from_utf8_lossy(&full.stderr));
 }
