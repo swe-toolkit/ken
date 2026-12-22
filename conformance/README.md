@@ -364,10 +364,11 @@ claim with no conformance case is a claim no one can rely on
   semantics-invisible reclamation, logical-space isolation + escape survival,
   no stale alias/false merge, and no semantic lattice dependency.
 - `runtime/backend/seed-backend.md` — X3a native backend **differential
-  equivalence** (`45`): the interpreter-is-oracle rule (same closed term through
-  both → identical closure-free comparable ground observations; callable
-  results are reached by selected projections/applications, never closure
-  identity; interpreter right by definition, `42 §5`), the
+  equivalence** (`45`): the interpreter is the oracle (`42 §5`). Compare
+  closure-free ground observations, using selected applications and
+  projections for callable results, never closure identity. Compare covered
+  runtime faults and their preceding effects as well (`42 §2`); capacity
+  limits remain profile-specific (`44 §2`). The entry also covers the
   **observable/unobservable** discriminating pair (an observation divergence
   **rejects** / an unobservable-internal strategy difference **admits**, `42 §2`
   layers-may-differ), the **not-in-TCB** posture (a codegen bug is a wrong
@@ -377,6 +378,8 @@ claim with no conformance case is a claim no one can rely on
   corpus: the interpreter half is landed (`crates/ken-interp`), the backend half
   is `(oracle)`/X3-build-deferred; target-agnostic (`OQ-backend-target` stays
   operator-open).
+- `runtime/evaluation/seed-strict-faults.md` — unread and read strict
+  zero-divisor faults and the fault-before-effect observation (`42 §2`).
 - `stdlib/mirror-verification/seed-mirror-verification.md` — APP-TREE-VERIFY
   checksum folding, exact manifest-line prefixes and separator parsing, and
   strict display-path escape behavior. The seed does not assert the

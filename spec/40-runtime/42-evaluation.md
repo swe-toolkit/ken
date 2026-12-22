@@ -131,12 +131,20 @@ in every lane. A specified handler still applies; `unknown` and ordinary
 error values such as `Result` constructors are not runtime faults. This rule
 does not force erased positions, untaken branches, or unforced thunks.
 
+Resource exhaustion (`43 §2`, case 5) is outside this rule. Conforming
+runtimes may use different amounts of storage (`44 §2`), so lanes need not
+reach a limit at the same point, or at all. A backend may omit otherwise
+unobservable unread work whose only possible failure is exhaustion. A limit
+that is reached still fails loudly as `44 §2` requires.
+
 If two independent strict subterms would fault, the first in the reference
 left-to-right evaluation is the fault that propagates; evaluation does not
-continue to the later subterm past that fault. A backend may omit or reorder
+continue to the later subterm past that fault. The effects performed before
+the fault are exactly those the reference evaluation performs before it, in
+the same order; no later effect is performed. A backend may omit or reorder
 work only if it preserves these observations and the specified effect order
 (§6.4). In particular, unreadness alone is not a reason to drop a computation
-that can fault.
+that can raise a fault covered by this rule.
 
 ## 3. The evaluation algorithm
 

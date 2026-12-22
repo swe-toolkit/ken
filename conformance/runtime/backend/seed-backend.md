@@ -39,25 +39,23 @@ so no case names or assumes a target.
 
 ## Reading these cases — the X3-backend disciplines
 
-**The observable is a closure-free comparable ground observation; the
-unobservable is strategy and representation (`42 §2`, `45 §4`).** Canonical
-data is compared extensionally and comparable scalars by their declared
-operation. If a result
-contains a callable at any depth, the harness selects well-typed
-projections/applications and compares only the closure-free observations they
-produce. What a backend is free to differ in (relative to the interpreter, or
-the kernel's WHNF) is
-**strategy and internal representation**: reduction/evaluation order
-(meaning-preserving in the total core, `42 §2`), closure encoding, and storage
-or sharing policy — the **unobservable internals**. The `42 §2` rule is
-exact: layers may differ internally but must agree on closure-free comparable
-ground observations, directly or through selected probes. So the corpus's
-discriminating boundary (§BD2) is **observation divergence rejects / an
-unobservable-internal difference admits** — a non-degenerate pair on that
-boundary (COORDINATION §7). (`@ct`
-**timing** is order-sensitive, but that is a **separate** discipline delegated
-to `Ward` (`61 §5a.6`), not the value differential — this corpus pins
-**observation** equivalence, not timing.)
+**Compare outcomes, not internal strategy (`42 §2`, `45 §4`).** Compare
+canonical data extensionally and comparable scalars by their declared
+operation. For a result with a callable at any depth, compare the
+closure-free observations from selected well-typed projections or
+applications, not the closure representation. A runtime fault covered by
+`42 §2` must also agree with the reference, including the effects performed
+before it. The [strict-fault seed] pins this with an unread binding and an
+effect that must not precede the fault. Resource exhaustion follows `44 §2`,
+not fault parity across different resource profiles.
+
+A backend may change evaluation order for pure, fault-free values and may
+use different closure encodings or private storage policies. The BD2 cases
+contrast an observable divergence, which rejects, with an unobservable
+internal difference, which admits. `@ct` timing remains a separate
+discipline delegated to Ward (`61 §5a.6`).
+
+[strict-fault seed]: ../evaluation/seed-strict-faults.md
 
 **The backend is a TESTED surface, not a TRUSTED one — get the trust level
 right (`42 §5`, reflect-don't-extend).** Because the backend runs
@@ -137,20 +135,14 @@ cases pin the **discipline**; the runs are the build ring's.
 
 ### runtime/backend/unobservable-internal-difference-admitted (oracle)
 - spec: `45 §4` (BE-Differential), `42 §2` (layers-may-differ bound)
-- given: a backend that differs from the interpreter only in **unobservable
-  internals** — a different (meaning-preserving) reduction/evaluation order, a
-  different closure encoding, or a different internal heap layout — but
-  computes the **same** closure-free ground observations for `t`
-- expect: the corpus **admits** it — observational agreement holds, so the
-  difference
-  is **within** the `42 §2` layers-may-differ bound; strategy is not a
-  conformance property
-- why: (oracle) BD2 — the admit arm. The corpus must **not** over-constrain
-  the backend to the interpreter's internal strategy (that would reject a
-  valid, faster codegen). The discriminator is **value equality**, keyed on
-  the `42 §2` boundary — the dual of BD2-obs; together they are the
-  non-degenerate pair. (A single reject-only or admit-only case is
-  green-vs-green under a boundary drawn at the wrong layer.)
+- given: a pure, fault-free computation `t`. A backend changes the order
+  of independent subterms, closure encoding, or internal heap layout but
+  computes the **same** closure-free ground observations for `t`.
+- expect: the corpus **admits** it. Observational agreement holds, so the
+  difference is within the `42 §2` layers-may-differ bound.
+- why: this is BD2's admit arm, paired with its wrong-value reject arm.
+  Value equality distinguishes the two for these pure, fault-free inputs;
+  it does not suffice when covered faults or effects are observable.
 
 ## BD3 — the backend is not in the type-soundness TCB (AC1) (soundness)
 

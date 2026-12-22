@@ -151,8 +151,8 @@ every divergence from the oracle is a **loud, catchable** failure.
 > (canonical data or comparable immediates), the results must be
 > **extensionally equal K3 values** under `41 §4`. The same comparison
 > applies to the outcomes of the ground probes below. If reference
-> evaluation ends in a runtime fault instead, native execution must end
-> in the same specified fault (`42 §2`), not return a value.
+> evaluation instead ends in a runtime fault covered by `42 §2`, native
+> execution must end in the same specified fault, not return a value.
 > A compile-time refusal is not that runtime outcome; a lane's diagnostic
 > text and process-status encoding need not be identical. On disagreement
 > the interpreter is the oracle (`42 §5`).
@@ -171,10 +171,11 @@ for example in a pure, fault-free computation. The backend may change its
 instruction schedule or storage discipline, but it must preserve the
 reference outcomes and effect order (`42 §2`, `42 §6.4`). Returning normally
 after dropping an unread fault, reporting the later of two independent
-faults, or introducing a fault from an untaken branch is a disagreement,
-just as returning a different `Int` is. Equal values alone do not excuse a
-change in effects. On successful ground evaluation, determinism and
-canonicity still apply (`42 §3.6–7`).
+faults, introducing a fault from an untaken branch, or performing an effect
+that the reference evaluation never reaches because it faulted first are
+disagreements, just as returning a different `Int` is. Equal values alone
+do not excuse a change in effects. On successful ground evaluation,
+determinism and canonicity still apply (`42 §3.6–7`).
 
 The corpus is only as strong as the terms it runs; the **producer** side (the
 real differential harness against the landed interpreter, `crates/ken-interp`)
