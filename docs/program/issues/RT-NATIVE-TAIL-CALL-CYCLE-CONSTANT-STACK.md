@@ -25,8 +25,10 @@ constant native stack, with output equal to the interpreter's.
   `serve_loop`, `run_actions` and a generated closure, back to `serve_loop`,
   once per argv element. It exits 7 at 8,497 iterations and gets SIGSEGV at
   8,498.
-- The two services do not build yet, so their limits are not measured. In
-  their finished CLIF, `supervise_loop` and `serve_loop` are on cycles
+- `line_service` with an 8 MiB stack serves 15 short requests on one
+  connection and then gets SIGSEGV, at about 0.5 MiB each; 16 MiB gives 32
+  (`evt_yn6dghge6ec4`). supervisor does not build yet.
+- In the services' finished CLIF, `supervise_loop` and `serve_loop` are on cycles
   through `run_actions` and generated closures, and line_service has further
   cycles through `close_live`. `tails.py` in the same directory lists them.
 - Every unit and closure uses Cranelift's `SystemV` calling convention.
