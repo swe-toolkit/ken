@@ -925,7 +925,7 @@ proc read_whole
     visits [FS] =
   host_bind
     APartial
-    (Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    (Result (ReadRangeError Bytes ResourceError) (ReadRangeEnd Bytes))
     (ResourceBodyResult Unit Contents)
     (readRange
       APartial
@@ -966,13 +966,13 @@ proc read_chunk
 -- 2^53 octets or more; neither is reachable below that size, and both fail
 -- closed.
 fn ended_contents
-      (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+      (ended : Result (ReadRangeError Bytes ResourceError) (ReadRangeEnd Bytes))
     : Contents =
   match ended {
     Ok (ReadRangeEof _ contents) ↦ Whole contents;
     Ok (ReadRangeComplete _) ↦ Unreadable (t "File too large");
     Ok (ReadRangeShort _ _) ↦ Unreadable (t "File too large");
-    Err (ReadRangeFailed e) ↦ Unreadable (resource_reason e);
+    Err (ReadRangeFailed _ _ e) ↦ Unreadable (resource_reason e);
     Err (ReadRangeStepFailed e) ↦ Unreadable (resource_reason e)
   }
 

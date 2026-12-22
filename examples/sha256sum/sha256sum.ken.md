@@ -192,7 +192,7 @@ proc read_chunks
     visits [FS] =
   host_bind
     APartial
-    (Result (ReadRangeError ResourceError) (ReadRangeEnd (List Bytes)))
+    (Result (ReadRangeError (List Bytes) ResourceError) (ReadRangeEnd (List Bytes)))
     (ResourceBodyResult Unit Outcome)
     (readRange
       APartial
@@ -240,13 +240,13 @@ fn joined (chunks : List Bytes) (tail : List UInt8) : List UInt8 =
 -- 2^53 octets or more; neither is reachable below that size, and both fail
 -- closed.
 fn ended_outcome
-      (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd (List Bytes)))
+      (ended : Result (ReadRangeError (List Bytes) ResourceError) (ReadRangeEnd (List Bytes)))
     : Outcome =
   match ended {
     Ok (ReadRangeEof _ chunks) ↦ Digested (sha256 (from_host (joined chunks (Nil UInt8))));
     Ok (ReadRangeComplete _) ↦ Unreadable (t "File too large");
     Ok (ReadRangeShort _ _) ↦ Unreadable (t "File too large");
-    Err (ReadRangeFailed e) ↦ Unreadable (resource_reason e);
+    Err (ReadRangeFailed _ _ e) ↦ Unreadable (resource_reason e);
     Err (ReadRangeStepFailed e) ↦ Unreadable (resource_reason e)
   }
 

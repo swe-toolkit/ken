@@ -509,7 +509,7 @@ proc file_fold_body
     visits [FS] =
   host_bind
     a
-    (Result (ReadRangeError ResourceError) (ReadRangeEnd state))
+    (Result (ReadRangeError state ResourceError) (ReadRangeEnd state))
     (ResourceBodyResult ResourceError (FileFold state))
     (readRange
       a
@@ -561,13 +561,13 @@ pub fn file_fold_opened
   }
 
 pub fn file_fold_ended
-      (state : Type) (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd state))
+      (state : Type) (ended : Result (ReadRangeError state ResourceError) (ReadRangeEnd state))
     : FileFold state =
   match ended {
     Ok (ReadRangeEof _ acc) ↦ FileFolded state acc;
     Ok (ReadRangeComplete _) ↦ FileExceeded state;
     Ok (ReadRangeShort _ _) ↦ FileExceeded state;
-    Err (ReadRangeFailed e) ↦ FileUnreadable state e;
+    Err (ReadRangeFailed _ _ e) ↦ FileUnreadable state e;
     Err (ReadRangeStepFailed e) ↦ FileUnreadable state e
   }
 
@@ -588,7 +588,7 @@ pub theorem file_fold_eof_folds
         (file_fold_ended
           state
           (Ok
-            (ReadRangeError ResourceError)
+            (ReadRangeError state ResourceError)
             (ReadRangeEnd state)
             (ReadRangeEof state reached acc)))
         (FileFolded state acc) =
@@ -601,7 +601,7 @@ pub theorem file_fold_complete_exceeds
         (file_fold_ended
           state
           (Ok
-            (ReadRangeError ResourceError)
+            (ReadRangeError state ResourceError)
             (ReadRangeEnd state)
             (ReadRangeComplete state acc)))
         (FileExceeded state) =
@@ -614,7 +614,7 @@ pub theorem file_fold_short_exceeds
         (file_fold_ended
           state
           (Ok
-            (ReadRangeError ResourceError)
+            (ReadRangeError state ResourceError)
             (ReadRangeEnd state)
             (ReadRangeShort state reached acc)))
         (FileExceeded state) =
@@ -634,15 +634,15 @@ pub theorem file_fold_open_failed_unopenable
   Refl
 
 pub theorem file_fold_failed_unreadable
-      (state : Type) (error : ResourceError)
+      (state : Type) (reached : Int) (acc : state) (error : ResourceError)
     : Equal
         (FileFold state)
         (file_fold_ended
           state
           (Err
-            (ReadRangeError ResourceError)
+            (ReadRangeError state ResourceError)
             (ReadRangeEnd state)
-            (ReadRangeFailed ResourceError error)))
+            (ReadRangeFailed state ResourceError reached acc error)))
         (FileUnreadable state error) =
   Refl
 
@@ -653,9 +653,9 @@ pub theorem file_fold_step_failed_unreadable
         (file_fold_ended
           state
           (Err
-            (ReadRangeError ResourceError)
+            (ReadRangeError state ResourceError)
             (ReadRangeEnd state)
-            (ReadRangeStepFailed ResourceError error)))
+            (ReadRangeStepFailed state ResourceError error)))
         (FileUnreadable state error) =
   Refl
 
@@ -709,8 +709,11 @@ The loop ends in one of three results. `ReadRangeComplete` means the offset
 reached `offset + length`. `ReadRangeEof reached acc` means the host reported
 end of file first; that is a result, not an error, because the host reported
 no error. `ReadRangeShort reached acc` means the loop's bound ran out before
-the end. A host failure is `ReadRangeFailed`, and a failure the step returns
-is `ReadRangeStepFailed`; neither is retried. A negative length reaches
+the end. A host failure is `ReadRangeFailed at acc error`: `at` is the
+offset of the read that failed and `acc` is the state the last step returned,
+or `initial` if no chunk was stepped, so a client that carries state past the
+range can continue from it. A failure the step returns is
+`ReadRangeStepFailed`. Neither is retried. A negative length reaches
 `readAt` as a request with invalid bounds and fails closed there.
 
 The bound depends on neither the range nor the buffer. The loop is structural
@@ -740,9 +743,9 @@ pub data ReadRangeEnd (state : Type) : Type where {
   ReadRangeShort : Int → state → ReadRangeEnd state
 }
 
-pub data ReadRangeError (failure : Type) : Type where {
-  ReadRangeFailed : ResourceError → ReadRangeError failure;
-  ReadRangeStepFailed : failure → ReadRangeError failure
+pub data ReadRangeError (state : Type) (failure : Type) : Type where {
+  ReadRangeFailed : Int → state → ResourceError → ReadRangeError state failure;
+  ReadRangeStepFailed : failure → ReadRangeError state failure
 }
 
 pub proc readRange
@@ -755,14 +758,17 @@ pub proc readRange
       (length : Int)
       (initial : state)
       (step : Int → state → BufferSpan → HostIO a (Result failure state))
-    : HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state))
+    : HostIO a (Result (ReadRangeError state failure) (ReadRangeEnd state))
     visits [FS] =
   match eq_int length (0 : Int) {
     True ↦
       host_pure
         a
-        (Result (ReadRangeError failure) (ReadRangeEnd state))
-        (Ok (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeComplete state initial));
+        (Result (ReadRangeError state failure) (ReadRangeEnd state))
+        (Ok
+          (ReadRangeError state failure)
+          (ReadRangeEnd state)
+          (ReadRangeComplete state initial));
     False ↦
       read_range_doubling
         a
@@ -790,8 +796,12 @@ proc read_range_doubling
       (depth : Nat)
       (offset : Int)
       (acc : state)
-      (spent : Int → state → HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state)))
-    : HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state))
+      (spent : Int
+        → state
+        → HostIO
+        a
+        (Result (ReadRangeError state failure) (ReadRangeEnd state)))
+    : HostIO a (Result (ReadRangeError state failure) (ReadRangeEnd state))
     visits [FS] =
   match depth {
     Zero ↦
@@ -799,8 +809,11 @@ proc read_range_doubling
         True ↦
           host_pure
             a
-            (Result (ReadRangeError failure) (ReadRangeEnd state))
-            (Ok (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeComplete state acc));
+            (Result (ReadRangeError state failure) (ReadRangeEnd state))
+            (Ok
+              (ReadRangeError state failure)
+              (ReadRangeEnd state)
+              (ReadRangeComplete state acc));
         False ↦
           read_range_chunk
             a
@@ -845,42 +858,48 @@ proc read_range_chunk
         → TransferCount
         → HostIO
         a
-        (Result (ReadRangeError failure) (ReadRangeEnd state)))
-    : HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state))
+        (Result (ReadRangeError state failure) (ReadRangeEnd state)))
+    : HostIO a (Result (ReadRangeError state failure) (ReadRangeEnd state))
     visits [FS] =
   host_bind
     a
     (Result ResourceError ReadProgress)
-    (Result (ReadRangeError failure) (ReadRangeEnd state))
+    (Result (ReadRangeError state failure) (ReadRangeEnd state))
     (readAt a file offset buffer (MkBufferWindow (0 : Int) (sub_int end offset)))
     (λobserved.
       match observed {
         Err error ↦
           host_pure
             a
-            (Result (ReadRangeError failure) (ReadRangeEnd state))
-            (Err (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeFailed failure error));
+            (Result (ReadRangeError state failure) (ReadRangeEnd state))
+            (Err
+              (ReadRangeError state failure)
+              (ReadRangeEnd state)
+              (ReadRangeFailed state failure offset acc error));
         Ok ReadProgress.ReadEof ↦
           host_pure
             a
-            (Result (ReadRangeError failure) (ReadRangeEnd state))
-            (Ok (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeEof state offset acc));
+            (Result (ReadRangeError state failure) (ReadRangeEnd state))
+            (Ok
+              (ReadRangeError state failure)
+              (ReadRangeEnd state)
+              (ReadRangeEof state offset acc));
         Ok (ReadProgress.ReadSome span count) ↦
           host_bind
             a
             (Result failure state)
-            (Result (ReadRangeError failure) (ReadRangeEnd state))
+            (Result (ReadRangeError state failure) (ReadRangeEnd state))
             (step offset acc span)
             (λstepped.
               match stepped {
                 Err problem ↦
                   host_pure
                     a
-                    (Result (ReadRangeError failure) (ReadRangeEnd state))
+                    (Result (ReadRangeError state failure) (ReadRangeEnd state))
                     (Err
-                      (ReadRangeError failure)
+                      (ReadRangeError state failure)
                       (ReadRangeEnd state)
-                      (ReadRangeStepFailed failure problem));
+                      (ReadRangeStepFailed state failure problem));
                 Ok updated ↦ next (add_int offset (transfer_count_int count)) updated count
               })
       })
@@ -889,19 +908,22 @@ proc read_range_chunk
 -- Complete there and Short only with octets left.
 proc read_range_spent
       (a : Auth) (failure : Type) (state : Type) (end : Int) (offset : Int) (acc : state)
-    : HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state))
+    : HostIO a (Result (ReadRangeError state failure) (ReadRangeEnd state))
     visits [FS] =
   match eq_int offset end {
     True ↦
       host_pure
         a
-        (Result (ReadRangeError failure) (ReadRangeEnd state))
-        (Ok (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeComplete state acc));
+        (Result (ReadRangeError state failure) (ReadRangeEnd state))
+        (Ok (ReadRangeError state failure) (ReadRangeEnd state) (ReadRangeComplete state acc));
     False ↦
       host_pure
         a
-        (Result (ReadRangeError failure) (ReadRangeEnd state))
-        (Ok (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeShort state offset acc))
+        (Result (ReadRangeError state failure) (ReadRangeEnd state))
+        (Ok
+          (ReadRangeError state failure)
+          (ReadRangeEnd state)
+          (ReadRangeShort state offset acc))
   }
 
 -- 2^54 leaves: the first power of two at least 10^16.
@@ -927,18 +949,18 @@ pub theorem read_range_zero_length
       (step : Int → state → BufferSpan → HostIO a (Result failure state))
       (empty : Equal Bool (eq_int length no_octets) True)
     : Equal
-        (HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state)))
+        (HostIO a (Result (ReadRangeError state failure) (ReadRangeEnd state)))
         (readRange a failure state file buffer offset length initial step)
         (host_pure
           a
-          (Result (ReadRangeError failure) (ReadRangeEnd state))
+          (Result (ReadRangeError state failure) (ReadRangeEnd state))
           (Ok
-            (ReadRangeError failure)
+            (ReadRangeError state failure)
             (ReadRangeEnd state)
             (ReadRangeComplete state initial))) =
   cong
     Bool
-    (HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state)))
+    (HostIO a (Result (ReadRangeError state failure) (ReadRangeEnd state)))
     (eq_int length no_octets)
     True
     (λzero.
@@ -946,9 +968,9 @@ pub theorem read_range_zero_length
         True ↦
           host_pure
             a
-            (Result (ReadRangeError failure) (ReadRangeEnd state))
+            (Result (ReadRangeError state failure) (ReadRangeEnd state))
             (Ok
-              (ReadRangeError failure)
+              (ReadRangeError state failure)
               (ReadRangeEnd state)
               (ReadRangeComplete state initial));
         False ↦

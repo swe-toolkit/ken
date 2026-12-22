@@ -749,7 +749,7 @@ proc copy_small
     visits [FS] =
   host_bind
     AFull
-    (Result (ReadRangeError Bytes) (ReadRangeEnd Int))
+    (Result (ReadRangeError Int Bytes) (ReadRangeEnd Int))
     CopyBody
     (readRange
       AFull
@@ -763,7 +763,7 @@ proc copy_small
       (write_chunk target buffer))
     (λcopied.
       match copied {
-        Err (ReadRangeFailed _) ↦ copy_error "positioned read failed";
+        Err (ReadRangeFailed _ _ _) ↦ copy_error "positioned read failed";
         Err (ReadRangeStepFailed detail) ↦
           host_pure AFull CopyBody (ResourceBodyErr Bytes Int detail);
         Ok (ReadRangeComplete sum) ↦ host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum);

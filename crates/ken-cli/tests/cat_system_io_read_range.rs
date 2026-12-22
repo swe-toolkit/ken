@@ -47,16 +47,84 @@ ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
 "#,
     )
     .unwrap();
+    compile_preload(&source, &library, &[format!("-DCAP={cap}")]);
+    library
+}
+
+// A test-side host read failure, the fault QA injected for the
+// APP-COREUTILS-CAT repro: the first positioned read of `input.bin` that
+// transfers octets succeeds, and every later one fails with `EIO`. Reads of
+// any other file pass through, so `ken run` still loads the fixture.
+fn failing_pread_preload(dir: &Path) -> PathBuf {
+    let source = dir.join("failing_pread.c");
+    let library = dir.join("libfailing_pread.so");
+    std::fs::write(
+        &source,
+        r#"#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+static int transferred;
+
+static int is_input(int fd) {
+  char link[64];
+  char path[4096];
+  snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+  ssize_t n = readlink(link, path, sizeof path - 1);
+  if (n <= 0) return 0;
+  path[n] = 0;
+  const char *suffix = "/input.bin";
+  size_t length = strlen(suffix);
+  return (size_t)n >= length && strcmp(path + n - length, suffix) == 0;
+}
+
+static int fails(int fd) {
+  if (transferred && is_input(fd)) {
+    errno = EIO;
+    return 1;
+  }
+  return 0;
+}
+
+static ssize_t note(int fd, ssize_t result) {
+  if (result > 0 && is_input(fd)) transferred = 1;
+  return result;
+}
+
+ssize_t pread(int fd, void *buf, size_t count, off_t offset) {
+  static ssize_t (*next)(int, void *, size_t, off_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "pread");
+  if (fails(fd)) return -1;
+  return note(fd, next(fd, buf, count, offset));
+}
+
+ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
+  static ssize_t (*next)(int, void *, size_t, off64_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "pread64");
+  if (fails(fd)) return -1;
+  return note(fd, next(fd, buf, count, offset));
+}
+"#,
+    )
+    .unwrap();
+    compile_preload(&source, &library, &[]);
+    library
+}
+
+fn compile_preload(source: &Path, library: &Path, defines: &[String]) {
     let status = Command::new("cc")
-        .arg(format!("-DCAP={cap}"))
+        .args(defines)
         .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(&source)
+        .arg(library)
+        .arg(source)
         .arg("-ldl")
         .status()
-        .expect("compile the short-pread preload");
-    assert!(status.success(), "short-pread preload compilation failed");
-    library
+        .expect("compile a pread preload");
+    assert!(status.success(), "{} compilation failed", source.display());
 }
 
 /// Runs the fixture over `input` with a 4-octet buffer (`narrow`) or a
@@ -74,6 +142,18 @@ fn run_fixture(input: &[u8], mode: &str, short_reads: bool) -> String {
 /// Runs the fixture in `mode` over `input`, with every positioned read capped
 /// at `cap` octets when given; returns stdout.
 fn run_capped(input: &[u8], mode: &str, cap: Option<usize>) -> String {
+    run_preloaded(input, mode, |dir| {
+        cap.map(|cap| short_pread_preload(dir, cap))
+    })
+}
+
+/// Runs the fixture in `mode` over `input` under the preload `preload` builds
+/// in the run's directory, if any; returns stdout.
+fn run_preloaded(
+    input: &[u8],
+    mode: &str,
+    preload: impl FnOnce(&Path) -> Option<PathBuf>,
+) -> String {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     std::fs::write(dir.path().join("input.bin"), input).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
@@ -87,8 +167,8 @@ fn run_capped(input: &[u8], mode: &str, cap: Option<usize>) -> String {
         .stdin(Stdio::null())
         .stdout(File::create(dir.path().join("stdout")).unwrap())
         .stderr(File::create(dir.path().join("stderr")).unwrap());
-    if let Some(cap) = cap {
-        command.env("LD_PRELOAD", short_pread_preload(dir.path(), cap));
+    if let Some(library) = preload(dir.path()) {
+        command.env("LD_PRELOAD", library);
     }
     let started = Instant::now();
     let mut child = command.spawn().expect("spawn ken run");
@@ -341,4 +421,23 @@ fn forced_short_reads_through_a_narrow_buffer_complete_in_order() {
 #[test]
 fn zero_length_range_completes_without_a_chunk() {
     assert_eq!(run_fixture(TEN, "zero", false), "complete\n");
+}
+
+/// SOURCE: CAT-SYSTEM-IO-READ-RANGE-FAILED-STATE AC-1 (Architect ruling
+/// evt_46ryesx487kje item 1: `ReadRangeFailed` carries the offset and the
+/// state).
+/// MEASURED: the 9-octet range from offset 1 through a 4-octet buffer, under
+/// QA's APP-COREUTILS-CAT fault: the first read of `input.bin` returns
+/// `bcde`, and the second, at offset 5, fails with `EIO`.
+/// CLAIMED: the result is `ReadRangeFailed` at 5, the offset of the read that
+/// failed, carrying the state the step returned for the chunk before it
+/// (durable invariant). An arm that passed the initial state would print
+/// `failed 5`; one that passed offset 0 or the range's start would print
+/// `failed 0` or `failed 1`.
+/// GAP: one failure after one chunk; a failure on the first read, where the
+/// state is still the initial one, is not exercised.
+#[test]
+fn host_failure_after_a_chunk_carries_its_offset_and_state() {
+    let out = run_preloaded(TEN, "short", |dir| Some(failing_pread_preload(dir)));
+    assert_eq!(out, "failed 5 1:bcde\n");
 }

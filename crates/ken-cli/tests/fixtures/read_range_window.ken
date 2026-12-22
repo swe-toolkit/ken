@@ -7,6 +7,8 @@ program capabilities FS AFull
 -- starting with `z` reads zero octets at offset 1 instead, one starting with
 -- `l` reads 65 octets, 3 * 16 + 17, through the 16-octet buffer, and one
 -- starting with `h` asks for 10^12 octets from offset 0 through it.
+-- A host read failure prints `failed <offset>` with the chunks stepped
+-- before it.
 import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
@@ -68,9 +70,10 @@ proc note_chunk
                   (bytes_concat (decimal offset) (bytes_concat (t ":") octets)))))
       })
 
-fn report (ended : Result (ReadRangeError Unit) (ReadRangeEnd Bytes)) : Bytes =
+fn report (ended : Result (ReadRangeError Bytes Unit) (ReadRangeEnd Bytes)) : Bytes =
   match ended {
-    Err (ReadRangeFailed _) ↦ t "failed";
+    Err (ReadRangeFailed reached seen _) ↦
+      bytes_concat (t "failed ") (bytes_concat (decimal reached) seen);
     Err (ReadRangeStepFailed _) ↦ t "step failed";
     Ok (ReadRangeComplete seen) ↦ bytes_concat (t "complete") seen;
     Ok (ReadRangeEof reached seen) ↦
@@ -90,7 +93,7 @@ proc read_window
     visits [FS] =
   host_bind
     AFull
-    (Result (ReadRangeError Unit) (ReadRangeEnd Bytes))
+    (Result (ReadRangeError Bytes Unit) (ReadRangeEnd Bytes))
     Body
     (readRange AFull Unit Bytes file buffer offset length (t "") (note_chunk buffer))
     (λended. host_pure AFull Body (ResourceBodyOk Unit Bytes (report ended)))

@@ -365,7 +365,7 @@ proc tr_read
     visits [FS, Console] =
   host_bind
     APartial
-    (Result (ReadRangeError TrExit) (ReadRangeEnd SqueezeState))
+    (Result (ReadRangeError SqueezeState TrExit) (ReadRangeEnd SqueezeState))
     (ResourceBodyResult Unit Outcome)
     (readRange
       APartial
@@ -435,13 +435,13 @@ proc tr_chunk
 -- 2^53 octets or more; neither is reachable below that size, and both fail
 -- closed.
 fn ended_outcome
-      (ended : Result (ReadRangeError TrExit) (ReadRangeEnd SqueezeState))
+      (ended : Result (ReadRangeError SqueezeState TrExit) (ReadRangeEnd SqueezeState))
     : Outcome =
   match ended {
     Ok (ReadRangeEof _ _) ↦ Printed;
     Ok (ReadRangeComplete _) ↦ Exceeded;
     Ok (ReadRangeShort _ _) ↦ Exceeded;
-    Err (ReadRangeFailed _) ↦ Unreadable;
+    Err (ReadRangeFailed _ _ _) ↦ Unreadable;
     Err (ReadRangeStepFailed (TrFreezeFailed _)) ↦ Unreadable;
     Err (ReadRangeStepFailed (TrWriteFailed _)) ↦ WriteFailed
   }
