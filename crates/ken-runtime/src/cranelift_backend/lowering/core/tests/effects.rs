@@ -6184,8 +6184,10 @@ fn ac1_a_specialized_constructor_scrutinee_still_selects_and_delivers() {
 /// not.
 /// **CLAIMED:** the original `D5` pair, ABI-A2's carried append/rename seats,
 /// ABI-S6's Mapping write payload, PX10 B2's Open Arg0 (F argv/null/live and
-/// R-NODES) and Push Arg2/3 (native smoke, operation-pair and F rows), and
-/// BufferThaw Arg2 (carried thaw payload) are activated, and no others.
+/// R-NODES) and Push Arg2/3 (native smoke, operation-pair and F rows),
+/// BufferThaw Arg2 (carried thaw payload), and ResolveName Arg0 (a name from a
+/// program argument, `ken-cli`'s `rt_native_resolve_name_carried_name`) are
+/// activated, and no others.
 /// **THE GAP this closes:** a forbidden list only reddens on a seat someone
 /// thought to name. This scans the authoritative population and asserts the
 /// whole partition, so a new byte-span seat, or a later flip of one nobody
@@ -6198,9 +6200,7 @@ fn ac1_a_specialized_constructor_scrutinee_still_selects_and_delivers() {
 ///
 /// The `SPECIALIZED_ONLY` side is not a gap in the observer. `D5` measured the
 /// original four and ABI-A2's real artifacts measure append, metadata, and
-/// rename paths. PX11 resolver parity exercises specialized literal names at
-/// ResolveName Arg0; the carried word in that test is the returned address at
-/// NetConnect, not a carried resolver name.
+/// rename paths.
 /// FsRename destination is the additional directly observed
 /// carried span. PX10 B2's F argv/null/live rows witness carried Open Arg0;
 /// native smoke, operation-pair and F rows independently witness carried Push
@@ -6251,6 +6251,7 @@ fn ac_4_byte_span_seats_are_activated_exactly_where_evidence_proved_them() {
             (ken_host::HostOpV1::ProcessPlanOpen, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::ProcessPlanPush, EffectSeatSlot::Argument(2)),
             (ken_host::HostOpV1::ProcessPlanPush, EffectSeatSlot::Argument(3)),
+            (ken_host::HostOpV1::ResolveName, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::ConsoleWrite, EffectSeatSlot::Argument(1)),
             (ken_host::HostOpV1::FsWriteFile, EffectSeatSlot::Argument(2)),
             (ken_host::HostOpV1::FsAppendFile, EffectSeatSlot::Argument(1)),
@@ -6266,7 +6267,6 @@ fn ac_4_byte_span_seats_are_activated_exactly_where_evidence_proved_them() {
     assert_eq!(
         specialized_only,
         vec![
-            (ken_host::HostOpV1::ResolveName, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::FsReadFile, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::FsWriteFile, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::FsAppendFile, EffectSeatSlot::Argument(0)),

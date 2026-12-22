@@ -739,7 +739,10 @@ fn host_effect_seat_contract(
         // Open folds the checked list in either phase.
         (Op::SignalClaimOpen, 0) => Some((tag.0, tag.1, Avail::EITHER_PHASE)),
         (Op::ReadinessRegister, 5) | (Op::ReadinessDeregister | Op::ReadinessRearm | Op::EventCounterAdd, 1) => Some(carried_exact_int),
-        (Op::ResolveName, 0) => Some(bytes),
+        // A name from a program argument arrives carried. Unlike the file paths
+        // below, it has no second use: a lookup fails with a `ResourceError`,
+        // which holds no name.
+        (Op::ResolveName, 0) => Some(carried_bytes),
         (Op::ResolveName, 1) => Some(carried_exact_int),
         (Op::NetListen | Op::NetConnect | Op::NetLocalAddress | Op::NetListenReusable, 0)
         | (Op::NetDatagramBind, 0)
