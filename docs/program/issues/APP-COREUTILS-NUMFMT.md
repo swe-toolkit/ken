@@ -38,8 +38,9 @@ one number per line from standard input.
     - `--to=si`: `0 999 1.0k 1.1k 1.1k 1.1k 1.2k 10k 1.1M 1.1M 19E`;
     - `--to=iec`: `0 999 1000 1023 1.0K 1.1K 1.1K 9.8K 1023K 1.0M 16E`;
     - `--to=iec-i`: as iec with `i` after each unit letter.
-  - Each result ends with LF. Standard input `1000` LF `2048` LF with
-    `--to=iec` prints `1000` LF `2.0K` LF.
+  - Each operand's result ends with LF. A result read from standard
+    input ends with LF exactly when its input line did. Standard input
+    `1000` LF `2048` LF with `--to=iec` prints `1000` LF `2.0K` LF.
   - The first invalid number prints `numfmt: invalid number: 'X'` on
     standard error and exits 2; earlier results are already printed and
     later ones are not (`1000 abc 2000` prints `1.0k` only). The same
