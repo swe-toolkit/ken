@@ -454,18 +454,40 @@ bound.
   0700 with `Net Unix`, as a user whom permission bits bind. Bind
   `R/svc.sock` and keep its listener descriptor open. In fresh runs, after
   minting the capability, do one of: nothing; set `R` to mode 0311; set `R`
-  to mode 0444; set `R` to mode 0000; or unlink its socket path and remove
-  `R` while retaining the listener descriptor. Attempt `NetListen` at
-  `R/made.sock` and `NetConnect` to `R/svc.sock`.
-- expect: unchanged and with mode 0311, both succeed. With mode 0444 and
-  0000, both return exactly `ResourceHostIO IOError.PermissionDenied`. With
-  `R` removed, both return exactly `ResourceHostIO IOError.CapabilityDenied`.
+  to mode 0555; set `R` to mode 0444; set `R` to mode 0000; or unlink its
+  socket path and remove `R` while retaining the listener descriptor.
+  Attempt `NetListen` at `R/made.sock` and `NetConnect` to `R/svc.sock`.
+- expect: unchanged and with mode 0311, both succeed. With mode 0555, connect
+  succeeds and listen returns exactly
+  `ResourceHostIO IOError.PermissionDenied`. With mode 0444 and 0000, both
+  return exactly `ResourceHostIO IOError.PermissionDenied`. With `R` removed,
+  both return exactly `ResourceHostIO IOError.CapabilityDenied`.
 - controls: the address, operations and Net class are fixed; only root
   permission or existence changes.
 - why: the walk searches the root and does not read it, so a missing read
   permission is no error. A missing search permission is the host's own
   refusal, distinct from the `CapabilityDenied` of a root that no longer has
-  a path.
+  a path. A listener also creates a name in its parent, so it needs write
+  permission there.
+
+### surface/ffi-io/socket-unix-subdirectory-permission
+
+- promise class: durable invariant.
+- spec: §1.13 Unix root errors.
+- given: mint `FS AFull` for root `R` of mode 0700 with `Net Unix`, as a user
+  whom permission bits bind. `R` holds directory `d`, which holds directory
+  `e`; both have mode 0700. Bind `R/d/svc.sock` and `R/d/e/svc.sock` and keep
+  both listener descriptors open. In fresh runs, set `d` to mode 0700, 0311,
+  0555, 0444 or 0000. Attempt `NetListen` at `R/d/made.sock` and at
+  `R/d/e/made.sock`, and `NetConnect` to `R/d/svc.sock` and to
+  `R/d/e/svc.sock`.
+- expect: with mode 0700 and 0311, all four succeed. With mode 0555, only the
+  listen at `R/d/made.sock` fails. With mode 0444 and 0000, all four fail.
+  Every failure is exactly `ResourceHostIO IOError.PermissionDenied`.
+- controls: the root, its mode, the operations and the Net class are fixed;
+  only the mode of `d` changes.
+- why: a directory the path goes through needs search permission and nothing
+  else. Write permission matters only on a listener's own parent.
 
 ### surface/ffi-io/socket-unix-default-root-is-execution-start-cwd
 

@@ -1791,8 +1791,8 @@ and a non-directory parent returns `IOError.NotDirectory`. Resolution needs
 search permission on the root and on each directory below it that the path
 goes through, and never read permission. Missing search permission on any
 of them returns `IOError.PermissionDenied`, as does a listener whose parent
-directory does not permit writing. A deleted root, or one for which the
-host reports no absolute path, returns `IOError.CapabilityDenied`.
+directory does not permit writing. A deleted root returns
+`IOError.CapabilityDenied`.
 
 On a revoked originating grant, `NetAccept`, `NetReceive`, `NetSend`,
 `NetShutdown` and `NetLocalAddress` return the delivered FS/Net

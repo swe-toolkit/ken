@@ -1521,12 +1521,14 @@ mod tests {
     }
 
     /// Promise class: durable invariant. MEASURED: listen and connect under a
-    /// root whose mode changes after it is opened, as a user whom permission
-    /// bits bind. CLAIMED: resolution searches the root and never reads it, and
-    /// a missing permission is `PermissionDenied`, not `CapabilityDenied`. THE
-    /// GAP: every row changes the root itself, not a directory below it.
+    /// root, in a directory below it and through that directory, as the changed
+    /// directory's mode varies, as a user whom permission bits bind. CLAIMED:
+    /// resolution searches the root and each directory on the path and never
+    /// reads them, and a missing permission is `PermissionDenied`, not
+    /// `CapabilityDenied`. THE GAP: one user who owns every directory; group
+    /// and other bits are not exercised.
     #[test]
-    fn a_root_needs_search_permission_and_not_read_permission() {
+    fn unix_resolution_needs_search_permission_and_not_read_permission() {
         use std::os::unix::fs::PermissionsExt;
         let set_mode = |path: &std::path::Path, mode| {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
@@ -1545,27 +1547,38 @@ mod tests {
             "precondition: a plain read open of a mode-000 file is refused"
         );
         let root = dir.root();
-        let _live = listen(&root, &dir.unix("svc.sock")).unwrap();
+        std::fs::create_dir_all(dir.0.join("d/e")).unwrap();
         let denied = Err(IoErrorIdentityV1::PermissionDenied);
-        for (mode, listens, connects) in [
-            (0o700, Ok(()), Ok(())),
-            (0o311, Ok(()), Ok(())),
-            (0o555, denied, Ok(())),
-            (0o444, denied, denied),
-            (0o000, denied, denied),
-        ] {
-            set_mode(&dir.0, mode);
-            let listened = listen(&root, &dir.unix("made.sock")).map(drop);
-            let connected = connect(&root, &dir.unix("svc.sock")).map(drop);
-            // Restored before an assertion can fail, so the directory is
-            // always removed.
-            set_mode(&dir.0, 0o700);
-            let _ = std::fs::remove_file(dir.0.join("made.sock"));
-            assert_eq!(
-                (listened, connected),
-                (listens, connects),
-                "mode {mode:03o}"
-            );
+        // The directory whose mode changes, the sockets' parent, and whether a
+        // listener is admitted when that directory may only be read and
+        // searched.
+        for (changed, parent, listens_at_555) in
+            [("", "", denied), ("d", "d/", denied), ("d", "d/e/", Ok(()))]
+        {
+            let changed = dir.0.join(changed);
+            let served = dir.unix(&format!("{parent}svc.sock"));
+            let made = format!("{parent}made.sock");
+            let _live = listen(&root, &served).unwrap();
+            for (mode, listens, connects) in [
+                (0o700, Ok(()), Ok(())),
+                (0o311, Ok(()), Ok(())),
+                (0o555, listens_at_555, Ok(())),
+                (0o444, denied, denied),
+                (0o000, denied, denied),
+            ] {
+                set_mode(&changed, mode);
+                let listened = listen(&root, &dir.unix(&made)).map(drop);
+                let connected = connect(&root, &served).map(drop);
+                // Restored before an assertion can fail, so the directory is
+                // always removed.
+                set_mode(&changed, 0o700);
+                let _ = std::fs::remove_file(dir.0.join(&made));
+                assert_eq!(
+                    (listened, connected),
+                    (listens, connects),
+                    "{changed:?} with mode {mode:03o}, sockets in R/{parent}"
+                );
+            }
         }
     }
 
