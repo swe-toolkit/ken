@@ -282,16 +282,19 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - promise class: normative compatibility vector.
 - spec: `38 §1.16.4` and `§1.16.7`.
 - given: at the canonical request boundary, encode and decode
-  `SignalClaimOpen { signals }` and `SignalClaimTake`. Exercise each of the
-  five `SignalV1` reply values through `SignalReceived` and test reply
-  admission for both operations.
+  `SignalClaimOpen { signals }` and `SignalClaimTake`. Encode and decode
+  Open's `ResourceAcquired` reply with kind `ResourceKind.SignalClaim`.
+  Exercise each of the five `SignalV1` reply values through
+  `SignalReceived` and test reply admission for both operations.
 - expect: Open and Take use codes `0x090D` and `0x090E` (2317 and 2318),
   with request tags 77 and 78. Open has no resource input; Take binds
   `Target(claim)`. Open's canonical request carries a `u8` set whose bit `i`
   names the `SignalV1` constructor at index `i`; `[User1]` is bit 2. Take has
-  no request operand. Open accepts `ResourceAcquired` with kind
-  `ResourceKind.SignalClaim`. The `SignalReceived` reply uses tag 23 and indices
-  0 through 4 for `Hangup`, `Interrupt`, `User1`, `User2` and `Terminate`.
+  no request operand. Open accepts `ResourceAcquired`; its resource-kind
+  field encodes `ResourceKind.SignalClaim` as byte 13 and decodes byte 13
+  as that kind (see the [wire codec]). The `SignalReceived` reply uses tag 23
+  and indices 0 through 4 for `Hangup`, `Interrupt`, `User1`, `User2` and
+  `Terminate`.
 - expect: `SignalReceived` and `WouldBlock` are admitted only for
   `SignalClaimTake`; Open refuses both. Take refuses `ResourceAcquired`.
   `SignalClaimOpen` refuses `SignalReceived`, and reply index 5 is malformed.
@@ -314,30 +317,34 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   `ken_host_dispatch_v1` with code `0x090D` and the aligned
   `SignalClaimOpenRequestV1` record of size 8 with
   `uint64_t signals = 1 << index`, and an aligned `HostReplyV1` buffer.
-- expect: dispatch returns 0; the reply has tag 4 (resource). Save its
-  `detail` as an opaque claim token, without requiring a numeric value.
-  Use that exact token in the aligned `SignalClaimRequestV1` record of
-  size 8 (`uint64_t claim`) for all subsequent calls with code `0x090E`.
-- expect: the first Take, before any delivery, returns dispatch status 0,
-  reply tag 14, zero detail and `bytes.len = 0`. On the same thread after
-  Open and the quiet Take, use `raise` to deliver the current fixture's
-  signal to itself. The next Take returns status 0, reply tag 15, detail
-  equal to the current index, and `bytes.len = 0`. One more Take returns
-  to status 0 and tag 14 with zero detail and no bytes. Clean up with
-  `ken_host_invocation_v1_destroy`. Compare named fields, not padding,
-  pointer values, or internal
-  request representations.
-- control: in a fresh invocation, dispatch Open with the same C record
-  size and `signals = 256`. Dispatch returns `-1` (malformed request),
-  not unavailable and not a successful dispatch carrying a host error.
-  Truncating to zero and asking the host to open an empty set would instead
-  reach the host's typed `InvalidInput` path. After this refusal Open with
-  `signals = 4` and a quiet Take on its returned token still succeed as above.
+- expect: Open dispatch succeeds and the reply represents
+  `ResourceAcquired` for the signal claim. Save the opaque claim token from
+  `detail`. Use that exact token in the aligned `SignalClaimRequestV1`
+  record of size 8 (`uint64_t claim`) for all subsequent calls with code
+  `0x090E`. Use the linked ABI's conventions to interpret dispatch status
+  and generic acquired/error replies; their numbers are not expectations
+  here. The C Open reply carries the token, not a separate kind field;
+  the adjacent wire case checks the `SignalClaim` kind tag 13.
+- expect: the first Take, before any delivery, dispatches successfully
+  and returns reply tag 14, zero detail and `bytes.len = 0`. On the same
+  thread after Open and the quiet Take, use `raise` to deliver the current
+  fixture's signal to itself. The next Take dispatches successfully and
+  returns tag 15, detail equal to the current index, and `bytes.len = 0`.
+  One more Take succeeds and returns tag 14 with zero detail and no bytes.
+  Clean up with `ken_host_invocation_v1_destroy`. Compare named fields,
+  not padding, pointer values, or internal request representations.
+- control: in a fresh invocation dispatch Open with the same C record
+  size and `signals = 256`. Expect malformed-request refusal at dispatch,
+  not unavailability or a successful dispatch carrying a host error. An
+  otherwise identical Open with `signals = 0` dispatches successfully
+  with a host `InvalidInput` reply (surfaced as `ResourceHostIO
+  IOError.InvalidInput` in §1.16.7). This distinguishes rejection from
+  truncation to an empty set without comparing numeric dispatch statuses.
+  Open with `signals = 4` and a quiet Take on its token still succeed.
 - control: run the shared [stream exchange control] without signal claims.
 - why: a valid Open returns the token that makes a valid Take possible;
   refusal of either call, a wrong signal index, or an incorrect empty-read
-  tag is visible through the C ABI. Unlike the kind tag 13 in §1.16.7,
-  Open's `detail` is an opaque token, not a resource-kind number.
+  tag is visible through the C ABI.
 
 ### `surface/ffi-io/event-counter-native-c-abi`
 
@@ -998,4 +1005,5 @@ seed execution, CI, publication or landing result is claimed here.
 
 [host C ABI catalog]: ../../../crates/ken-host/effect_abi_v1.catalog
 [native C dispatcher]: ../../../crates/ken-host/src/abi_v1.rs
+[wire codec]: ../../../crates/ken-host/src/effect_wire.rs
 [stream exchange control]: seed-signal-claim.md#stream-exchange-control
