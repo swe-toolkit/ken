@@ -1,0 +1,244 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (print_line)
+
+import Capability.Process.Exit (host_bind, host_console, host_program_then, host_pure)
+
+-- Each answer passes through a cast between two function types, or between two
+-- types that hold a function. Its theorem states the value the kernel computes.
+data Fin : Nat → Type where {
+  FZero : (n : Nat) → Fin (Suc n);
+  FSuc : (n : Nat) → Fin n → Fin (Suc n)
+}
+
+data Opt (a : Type) : Type where {
+  Non : Opt a;
+  Som : a → Opt a
+}
+
+fn value (n : Nat) (x : Fin n) : Nat =
+  match x {
+    FZero m ↦ Zero;
+    FSuc m i ↦ Suc (value m i)
+  }
+
+theorem same (n : Nat) : Equal Nat n n = Refl
+
+theorem same_type (t : Type) : Eq Type t t = Refl
+
+fn transport (a : Type) (b : Type) (e : Eq Type a b) (x : a) : b = J (λt _. t) x e
+
+const one : Nat = Suc Zero
+
+const two : Nat = Suc one
+
+const three : Nat = Suc two
+
+const at0 : Fin three = FZero two
+
+const at1 : Fin three = FSuc two (FZero one)
+
+const at2 : Fin three = FSuc two (FSuc one (FZero Zero))
+
+fn to_nat (n : Nat) (x : Fin n) (y : Fin n) : Fin n → Nat =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ λz. Suc Zero;
+        FSuc _ j ↦ λz. Suc Zero
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ λz. Suc Zero;
+        FSuc _ j ↦ λz. Suc Zero
+      }
+  }
+
+const framed : Nat = to_nat three at0 at0 at2
+
+theorem framed_is : Equal Nat framed (Suc Zero) = same (Suc Zero)
+
+fn from_nat (n : Nat) (x : Fin n) (y : Fin n) : Nat → Fin n =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ λz. FZero m;
+        FSuc _ j ↦ λz. FSuc m j
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ λz. FSuc m i;
+        FSuc _ j ↦ λz. FSuc m j
+      }
+  }
+
+const twin : Nat = value three (from_nat three at1 at2 Zero)
+
+theorem twin_is : Equal Nat twin (Suc (Suc Zero)) = same (Suc (Suc Zero))
+
+fn itself (n : Nat) (x : Fin n) (y : Fin n) : Fin n → Fin n =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ λz. z;
+        FSuc _ j ↦ λz. z
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ λz. z;
+        FSuc _ j ↦ λz. z
+      }
+  }
+
+const both_sides : Nat = value three (itself three at0 at2 at1)
+
+theorem both_sides_is : Equal Nat both_sides (Suc Zero) = same (Suc Zero)
+
+fn with_proof (n : Nat) (x : Fin n) (y : Fin n) : (z : Fin n) → Equal (Fin n) z z → Nat =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ λz q. value (Suc m) z;
+        FSuc _ j ↦ λz q. value (Suc m) z
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ λz q. value (Suc m) z;
+        FSuc _ j ↦ λz q. value (Suc m) z
+      }
+  }
+
+const proof_argument : Nat = with_proof three at0 at1 at2 Refl
+
+theorem proof_argument_is : Equal Nat proof_argument (Suc (Suc Zero)) = same (Suc (Suc Zero))
+
+fn inside (n : Nat) (x : Fin n) (y : Fin n) : Opt (Fin n → Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ Som (Fin (Suc m) → Nat) (λz. value (Suc m) z);
+        FSuc _ j ↦ Som (Fin (Suc m) → Nat) (λz. value (Suc m) z)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ Som (Fin (Suc m) → Nat) (λz. value (Suc m) z);
+        FSuc _ j ↦ Som (Fin (Suc m) → Nat) (λz. value (Suc m) z)
+      }
+  }
+
+const in_option : Nat =
+  match inside three at0 at1 {
+    Non ↦ Zero;
+    Som g ↦ g at2
+  }
+
+theorem in_option_is : Equal Nat in_option (Suc (Suc Zero)) = same (Suc (Suc Zero))
+
+fn inside_twice (n : Nat) (x : Fin n) (y : Fin n) : Opt (Opt (Fin n → Nat)) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ Som (Opt (Fin (Suc m) → Nat)) (Som (Fin (Suc m) → Nat) (λz. value (Suc m) z));
+        FSuc _ j ↦ Som (Opt (Fin (Suc m) → Nat)) (Som (Fin (Suc m) → Nat) (λz. value (Suc m) z))
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ Som (Opt (Fin (Suc m) → Nat)) (Som (Fin (Suc m) → Nat) (λz. value (Suc m) z));
+        FSuc _ j ↦ Som (Opt (Fin (Suc m) → Nat)) (Som (Fin (Suc m) → Nat) (λz. value (Suc m) z))
+      }
+  }
+
+const in_two_options : Nat =
+  match inside_twice three at0 at1 {
+    Non ↦ Zero;
+    Som inner ↦
+      match inner {
+        Non ↦ Zero;
+        Som g ↦ g at2
+      }
+  }
+
+theorem in_two_options_is : Equal Nat in_two_options (Suc (Suc Zero)) = same (Suc (Suc Zero))
+
+fn Number (u : Nat) : Type = Nat
+
+theorem same_option : Eq Type (Opt (Nat → Nat)) (Opt (Nat → Number Zero)) =
+  same_type (Opt (Nat → Nat))
+
+const respelled : Nat =
+  match transport
+    (Opt (Nat → Nat))
+    (Opt (Nat → Number Zero))
+    same_option
+    (Som (Nat → Nat) (λz.Suc z)) {
+    Non ↦ Zero;
+    Som g ↦ g Zero
+  }
+
+theorem respelled_is : Equal Nat respelled (Suc Zero) = same (Suc Zero)
+
+proc ticks (n : Nat) : HostIO APartial Unit visits [Console] =
+  match n {
+    Zero ↦ host_pure APartial Unit MkUnit;
+    Suc m ↦
+      host_bind
+        APartial
+        Unit
+        Unit
+        (host_console APartial Unit (print_line "tick"))
+        (λ_. ticks m)
+  }
+
+proc show (name : String) (n : Nat) : HostIO APartial Unit visits [Console] =
+  host_bind APartial Unit Unit (host_console APartial Unit (print_line name)) (λ_. ticks n)
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  host_bind
+    APartial
+    Unit
+    ExitCode
+    (show "framed" framed)
+    (λ_.
+      host_bind
+        APartial
+        Unit
+        ExitCode
+        (show "twin" twin)
+        (λ_.
+          host_bind
+            APartial
+            Unit
+            ExitCode
+            (show "both sides" both_sides)
+            (λ_.
+              host_bind
+                APartial
+                Unit
+                ExitCode
+                (show "proof argument" proof_argument)
+                (λ_.
+                  host_bind
+                    APartial
+                    Unit
+                    ExitCode
+                    (show "in option" in_option)
+                    (λ_.
+                      host_bind
+                        APartial
+                        Unit
+                        ExitCode
+                        (show "in two options" in_two_options)
+                        (λ_.
+                          host_bind
+                            APartial
+                            Unit
+                            ExitCode
+                            (show "respelled" respelled)
+                            (λ_.
+                              host_program_then
+                                APartial
+                                (print_line "end")
+                                ExitCode.Success)))))))
