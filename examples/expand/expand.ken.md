@@ -451,9 +451,9 @@ GNU quotes a name in messages. It is bare when every octet is a letter, a
 digit or one of `#%+,-./@]_{}~`, it does not begin with `#` or `~`, and it
 is not a lone `{` or `}`. Otherwise it is quoted: in double quotes when it
 has a single quote and every octet is a letter, a digit, a space, a single
-quote or one of `%+,-./:@]_`, and in single quotes otherwise, with each
-single quote written `'\''` and each run of control octets written as
-`$'...'` with C escapes.
+quote or one of `%+,-./:@]_`, except that the first octet may also be `#` or
+`~`, and in single quotes otherwise, with each single quote written `'\''`
+and each run of control octets written as `$'...'` with C escapes.
 
 A failed release of FILE or of the read buffer prints the same line, with
 the text for the error the host gave. The README lists it as a path not

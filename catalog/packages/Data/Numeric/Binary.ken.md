@@ -251,7 +251,7 @@ fn pos_sub (a : BinPos) (b : BinNat) : BinNat =
       }
   }
 
-fn bin_sub (a : BinNat) (b : BinNat) : BinNat =
+pub fn bin_sub (a : BinNat) (b : BinNat) : BinNat =
   match a {
     BinZero ↦ BinZero;
     BinOf p ↦ pos_sub p b
@@ -1476,7 +1476,7 @@ theorem pos_sub_value
       }
   }
 
-theorem bin_sub_value
+pub proof value for bin_sub
       (a : BinNat) (b : BinNat)
     : IsTrue (leq_nat (nat_of_bin b) (nat_of_bin a))
       → Equal Nat (add (nat_of_bin (bin_sub a b)) (nat_of_bin b)) (nat_of_bin a) =
@@ -1751,7 +1751,10 @@ theorem digit_step_correct
             rem : BinNat = bin_sub candidate d;
             r : Nat = nat_of_bin rem;
             exact : Equal Nat (add r divisor) c =
-              bin_sub_value candidate d (comparison_reflects d candidate True measured);
+              (proof value for bin_sub)
+                candidate
+                d
+                (comparison_reflects d candidate True measured);
             local : Equal Nat (add (mul divisor (Suc twice_q)) r) n =
               trans
                 Nat
