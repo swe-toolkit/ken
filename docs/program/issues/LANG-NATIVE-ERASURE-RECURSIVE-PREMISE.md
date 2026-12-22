@@ -42,16 +42,17 @@ stop and report it.
 
 The Ω-erasure planner accepts what the kernel admitted in this shape.
 
-AC-0 to the Architect before code: the measured cause and the repair.
+AC-0 is ruled (`evt_5wa565pv5hbg3`): the view with opaque recursive functions
+decides what unfolds, and the checked environment decides what is well typed.
+Build the ruling's repairs R1, R2 and R3 with its seven rows.
 
 ## Acceptance
 
-- **AC-1.** The `J` program, which passes `p` to a recursive call inside a `J`,
-  builds natively and prints what `ken run` prints. It is red at the base with
-  `E0065`. Each of the three programs above moves from `E0065` to `E0075`
-  `unsupported_dependent_motive`, and a row pins that refusal. (Amended
-  2026-12-22 on `evt_5bytfw8q6hktf`: the native build of the three goes to a
-  successor.)
+- **AC-1.** `q1_stuck_j`, `c1_dep_j` and `f1_eta` (sources and reddening
+  reverts in the ruling, `evt_5wa565pv5hbg3`) build natively and print what
+  `ken run` prints. Each is red at the base. The three programs above stay as
+  sentinels at `E0075` `unsupported_dependent_motive`; their native build is
+  `LANG-NATIVE-DEPENDENT-MOTIVE-ERASED-PREMISE`. (Amended 2026-12-22.)
 - **AC-2.** The three forms that build today still build with unchanged
   output. Reverting the repair reddens AC-1.
 - **AC-3.** The planner still refuses a plan whose premise has the wrong type;
