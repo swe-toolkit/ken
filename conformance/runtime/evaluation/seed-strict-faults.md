@@ -32,7 +32,8 @@ fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial
 
 ## runtime/evaluation/read-strict-division-faults
 
-- spec: same as `unread-strict-division-faults`
+- spec: same as `unread-strict-division-faults`; also `18a §5.4` for
+  `eq_int 3 3` in the nonzero control.
 - given: the same initializer, now used to select the exit result.
 
 ```ken
@@ -56,3 +57,9 @@ fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial
 - why: reading the result changes neither the strict position nor the fault.
   The twin separates a defect that discards unread computation from a defect
   in division itself.
+
+## Coverage boundary
+
+AC-1 compares single faults with an unread and a read result. Neither case
+observes which of two independent faults propagates first; that ordering
+rule in `42 §2` is not pinned here.
