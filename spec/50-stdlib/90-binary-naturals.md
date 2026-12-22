@@ -27,6 +27,7 @@ pub fn bin_of_nat (n : Nat) : BinNat
 pub fn bin_width (b : BinNat) : Nat
 pub fn bin_add (a : BinNat) (b : BinNat) : BinNat
 pub fn bin_mul (a : BinNat) (b : BinNat) : BinNat
+pub fn bin_sub (a : BinNat) (b : BinNat) : BinNat
 pub fn bin_leq (a : BinNat) (b : BinNat) : Bool
 pub fn bin_divmod (n : BinNat) (d : BinPos) : (q : BinNat) × BinNat
 pub fn bin_of_digits (bytes : List UInt8) : BinNat
@@ -58,6 +59,7 @@ is `D = N (BinOf d)`. Each of these laws has a checked proof in the package.
 | `bin_width::bounds` | Let `w = bin_width b`. If `w = 0`, `N b = 0`; otherwise `2^(w−1) ≤ N b < 2^w`. |
 | `bin_add::value` | `N (bin_add a b) = add (N a) (N b)` |
 | `bin_mul::value` | `N (bin_mul a b) = mul (N a) (N b)` |
+| `bin_sub::value` | If `N b ≤ N a`, then `add (N (bin_sub a b)) (N b) = N a`; [§97](97-printf-format.md) uses this difference for unsigned wrap. |
 | `bin_leq::value` | `bin_leq a b = leq_nat (N a) (N b)` |
 | `bin_divmod::value` | For `(q, r) = bin_divmod n d`, `N n = add (mul (N q) D) (N r)` and `N r < D`. |
 | `bin_of_digits::value` | `N (bin_of_digits bytes)` is the `Nat` decimal fold of `bytes`, with step `acc ↦ 10·acc + digit_value byte`. |
