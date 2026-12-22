@@ -23,6 +23,14 @@ import Data.Binary.Sum
   (bsd_sum, bsd_sum_from, sysv_sum, sysv_total_from, sysv_finish,
    sum_blocks)
 import Data.Collections.Derived (list_append)
+import Data.Numeric.Nat.Arithmetic (mul)
+
+const two : Nat = Suc (Suc Zero)
+const five : Nat = Suc (Suc (Suc two))
+const eight : Nat = Suc (Suc (Suc five))
+const ten : Nat = mul two five
+const sixteen : Nat = mul two eight
+const count256 : Nat = mul sixteen sixteen
 
 fn repeat_u8 (byte : UInt8) (count : Nat) : List UInt8 =
   match count {
@@ -33,10 +41,10 @@ fn repeat_u8 (byte : UInt8) (count : Nat) : List UInt8 =
 const empty_input : List UInt8 = Nil UInt8
 const abc_lf : List UInt8 = bytes_to_list b"abc\n"
 const cba_lf : List UInt8 = bytes_to_list b"cba\n"
-const z256 : List UInt8 = repeat_u8 (0x7A : UInt8) (256 : Nat)
-const q513 : List UInt8 = repeat_u8 (0x71 : UInt8) (513 : Nat)
-const q1000 : List UInt8 = repeat_u8 (0x71 : UInt8) (1000 : Nat)
-const q25 : List UInt8 = repeat_u8 (0x71 : UInt8) (25 : Nat)
+const z256 : List UInt8 = repeat_u8 (0x7A : UInt8) count256
+const q513 : List UInt8 = repeat_u8 (0x71 : UInt8) (Suc (mul two count256))
+const q1000 : List UInt8 = repeat_u8 (0x71 : UInt8) (mul ten (mul ten ten))
+const q25 : List UInt8 = repeat_u8 (0x71 : UInt8) (mul five five)
 const q1025 : List UInt8 = list_append UInt8 q1000 q25
 ```
 

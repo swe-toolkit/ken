@@ -66,9 +66,11 @@ In the C-locale `-b` reports pinned by the seed, decimal bytes precede a
 tab, the path label, and a newline. A human-size client can supply a
 binary total to [§89](89-human-size.md) when it satisfies that domain.
 The package itself has no options, output policy, or path construction.
-Walking, symlink metadata acquisition, and diagnostics are client work;
-opening a symlink through the current `file_metadata` capability follows
-it and cannot supply the physical link's own length.
+Walking, metadata acquisition, and diagnostics are client work. Under
+`NoFollow`, `file_metadata` on a final symlink without a trailing `/` or
+`/.` reports the link's own kind and length. The disallowed suffixes and
+any earlier-component symlink yield `CapabilityDenied` (see
+[§38 §1.12](../30-surface/38-ffi-io.md#112-strict-isolated-io-vocabulary-increment-3a)).
 
 ## 3. Proof notation
 

@@ -3,7 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ken_elaborator::layout::{comment_trivia, display_width, format_ken, CANONICAL_WIDTH};
-use ken_elaborator::lossless::parse_lossless;
+use ken_elaborator::lexer::Token;
+use ken_elaborator::lossless::{parse_lossless, SourceToken};
 use ken_elaborator::resolve::resolve_decls;
 use ken_elaborator::{extract_ken_md, format_ken_md, KenMdFenceRole};
 
@@ -362,17 +363,125 @@ fn token_shape(source: &str) -> Vec<String> {
 }
 
 fn check_unit_width(label: &str, formatted: &str) {
-    for (line_index, line) in formatted.lines().enumerate() {
-        assert!(
-            display_width(line) <= CANONICAL_WIDTH || indivisible_overflow(line),
-            "{label}: breakable line {} is {} columns: {line}",
-            line_index + 1,
+    if let Some((number, line)) = first_breakable_overflow(formatted) {
+        panic!(
+            "{label}: breakable line {number} is {} columns: {line}",
             display_width(line)
         );
     }
 }
 
-fn indivisible_overflow(line: &str) -> bool {
-    line.split_whitespace()
-        .any(|word| display_width(word) > CANONICAL_WIDTH)
+/// The first line over the canonical width that nothing indivisible explains
+/// (`31 §1d`), with its 1-based number. The lexer decides what is indivisible:
+/// a string literal is one token however many spaces it holds.
+fn first_breakable_overflow(formatted: &str) -> Option<(usize, &str)> {
+    if formatted
+        .lines()
+        .all(|line| display_width(line) <= CANONICAL_WIDTH)
+    {
+        return None;
+    }
+    let parsed = parse_lossless(formatted).expect("formatted output must parse");
+    let mut start = 0usize;
+    for (index, line) in formatted.split_inclusive('\n').enumerate() {
+        let range = start..start + line.len();
+        start = range.end;
+        // Only the part of a token on this line counts, so the end of a
+        // multi-line literal does not excuse the short tokens after it.
+        let indivisible = |token: &SourceToken| {
+            let (from, to) = (
+                token.span.start.max(range.start),
+                token.span.end.min(range.end),
+            );
+            is_identifier_or_literal(&token.kind)
+                && from < to
+                && display_width(&formatted[from..to]) > CANONICAL_WIDTH
+        };
+        if display_width(line) > CANONICAL_WIDTH && !parsed.tokens().iter().any(indivisible) {
+            return Some((index + 1, line.trim_end()));
+        }
+    }
+    None
+}
+
+fn is_identifier_or_literal(token: &Token) -> bool {
+    matches!(
+        token,
+        Token::Ident(_)
+            | Token::ConId(_)
+            | Token::Str(_)
+            | Token::CharLit(_)
+            | Token::ByteStr(_)
+            | Token::Nat(_)
+            | Token::IntLit(_)
+            | Token::FloatLit(_)
+            | Token::Float32Lit(_)
+            | Token::DecimalLit(..)
+    )
+}
+
+/// Promise class: durable invariant (`31 §1d`: only an indivisible identifier
+/// or literal may exceed the width).
+/// MEASURED: over-width sources whose tokens are known are accepted when one
+/// identifier or literal is itself over the width, and refused otherwise.
+/// CLAIMED: the corpus width check refuses exactly the lines the formatter
+/// could have broken. THE GAP: the check reads token widths, not the layout,
+/// so a literal under the width that indentation pushes over it is refused.
+#[test]
+fn only_an_over_width_identifier_or_literal_explains_an_over_width_line() {
+    let long_text = "word ".repeat(30);
+    let long_name = "n".repeat(120);
+    let short_words = "word ".repeat(30);
+    let accepted = [
+        ("fits", "const a : Int = b\n".to_owned()),
+        (
+            "long literal with spaces",
+            format!("const a : String =\n  \"{long_text}\"\n"),
+        ),
+        (
+            "long byte literal with spaces",
+            format!("const a : Bytes =\n  b\"{long_text}\"\n"),
+        ),
+        (
+            "long identifier",
+            format!("const a : Int =\n  {long_name}\n"),
+        ),
+        (
+            "long line inside a multi-line literal",
+            format!("const a : String =\n  \"\"\"x\n{long_text}\n\"\"\"\n"),
+        ),
+    ];
+    for (row, source) in &accepted {
+        assert_eq!(first_breakable_overflow(source), None, "{row}");
+    }
+
+    let refused = [
+        (
+            "short tokens",
+            2,
+            format!("const a : Int =\n  f {short_words}\n"),
+        ),
+        (
+            "short literal among short tokens",
+            2,
+            format!("const a : Int =\n  f \"two words\" {short_words}\n"),
+        ),
+        (
+            "short tokens without a space between them",
+            2,
+            format!("const a : Int =\n  f{}\n", "(word)".repeat(30)),
+        ),
+        (
+            "short tokens after a multi-line literal",
+            3,
+            format!("const a : Int =\n  f \"\"\"{long_text}\nend\"\"\" {short_words}\n"),
+        ),
+    ];
+    for (row, number, source) in &refused {
+        assert_eq!(
+            first_breakable_overflow(source).map(|(number, _)| number),
+            Some(*number),
+            "{row}"
+        );
+    }
 }

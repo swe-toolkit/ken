@@ -1044,6 +1044,20 @@ selector is specified in §1.4, not §2.
 - [Visible rendering of bytes](85-visible-bytes.md) — `Data.Text.Visible`
   specifies caret and high-byte forms, tab and end markers, and the CR
   held across chunks and files for `cat -E` without `-v`.
+- [Duration text](86-duration-text.md) — exact decimal duration parsing.
+- [Diagnostic operand quoting](86-operand-quoting.md) — render raw bytes
+  for diagnostics in the C locale.
+- [Shell-escape operand quoting](87-shell-escape-quoting.md) — render raw
+  bytes in GNU's `shell-escape` style.
+- [Signal operand](88-signal-operand.md) — resolve a signal number or name.
+- [Human-readable size scaling](89-human-size.md) — SI and IEC size text
+  with upward rounding.
+- [Binary natural numbers](90-binary-naturals.md) — structural binary
+  arithmetic and its relation to `Nat`.
+- [Apparent disk usage](91-apparent-usage.md) — aggregate a supplied walk
+  with optional identity-based deduplication.
+- [Backslash escapes](96-backslash-escape.md) — decode bytes for `echo -e`
+  and two `printf` dialects, with explicit stopping and errors.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 

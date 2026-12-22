@@ -1701,11 +1701,15 @@ the LF, HT and BS results as arguments, and the proofs pass the computed
 values to lemmas that split on a variable. The kernel never needs to compute
 `uint8_to_int` on an unknown byte.
 
-**A cached distance.** The state carries the distance to the next stop, less
-one, beside the column. Each byte updates it in constant work: an ordinary
-byte counts it down and wraps at a stop, an HT sets it to zero, and a BS
-counts it up unless that would pass a stop, where the true column decides.
-Recounting from the column on every HT made a long line of tabs quadratic.
+**A cached distance.** The state carries the distance to the next stop,
+with zero at a stop, beside the column. An ordinary byte counts it down
+in constant work and wraps to `m` when starting at a stop. A converting
+HT costs work proportional to its gap and sets the distance to zero.
+At a positive column, BS compares the distance with `m`: it wraps to zero
+when the distance is already `m` and counts up otherwise, taking at most
+work proportional to one spacing. The column is tested only to leave BS
+at column zero in place. Recounting from the column on every converting HT
+made a long line of tabs quadratic.
 `coherent` says the cache equals `countdown` of the column, and the four
 coherence laws carry that from `expand_start` through every byte and relate
 the stop flag to divisibility, so a client reasons about columns without

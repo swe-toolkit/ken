@@ -53,6 +53,21 @@ pub struct OrientedSubcontinuationFramePlanV1 {
     pub control_witness: OrientedControlWitnessV1,
 }
 
+/// One root segment a recursive callee can open: its segment site and the
+/// checked frames of that segment.
+///
+/// `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT` (Architect AC-0). A callee whose
+/// root oriented matches sit in different case branches of one checked
+/// `match` opens a different segment on each path. The caller's marker is
+/// consumed, and its invocation identity minted, before the callee picks a
+/// branch, so the call row lists every root segment as a checked
+/// alternative and each dynamic invocation instantiates exactly one of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedCalleeSegmentV1 {
+    pub segment_site_id: u64,
+    pub frame_templates: Vec<u64>,
+}
+
 /// One reusable checked edge at a complete same-SCC application occurrence.
 /// The template is static; native lowering mints a fresh affine invocation
 /// identity each time it consumes the matching Runtime marker.
@@ -69,8 +84,10 @@ pub struct CheckedRecursiveInvocationTemplateV1 {
     pub arity: u64,
     pub local_telescope: Vec<CheckedAnswerInterfaceV1>,
     pub result_interface: CheckedAnswerInterfaceV1,
-    pub callee_segment_site_id: u64,
-    pub callee_frame_templates: Vec<u64>,
+    /// Every root segment of the callee, in ascending order of the
+    /// `semantic_position` of each alternative's root frame. Within an
+    /// alternative, frames ascend by `semantic_position`, so the root is last.
+    pub callee_segments: Vec<CheckedCalleeSegmentV1>,
     pub caller_interface: CheckedAnswerInterfaceV1,
     pub runtime_marker_locations: Vec<CheckedRuntimeMarkerLocationV1>,
     pub occurrence_binding_fingerprint: u64,
@@ -184,7 +201,11 @@ impl OrientedSubcontinuationPlanV1 {
     /// A `4`-encoded plan does not carry that length prefix, so decoding one
     /// under these rules would read the following field as a count. The version
     /// is what turns that into a refusal instead of a misparse.
-    pub const REPRESENTATION_RULE_VERSION: u32 = 6;
+    ///
+    /// Bumped to `7` by `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT`, which
+    /// replaced the recursive call's single callee segment with a counted list
+    /// of checked alternatives.
+    pub const REPRESENTATION_RULE_VERSION: u32 = 7;
 
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut out = ORIENTED_SUBCONTINUATION_PLAN_V1_HEADER.to_vec();
@@ -234,11 +255,7 @@ impl OrientedSubcontinuationPlanV1 {
                 put_bytes(&mut out, &entry.canonical);
             }
             put_bytes(&mut out, &call.result_interface.canonical);
-            put_u64(&mut out, call.callee_segment_site_id);
-            put_u64(&mut out, call.callee_frame_templates.len() as u64);
-            for frame in &call.callee_frame_templates {
-                put_u64(&mut out, *frame);
-            }
+            put_callee_segments(&mut out, &call.callee_segments);
             put_bytes(&mut out, &call.caller_interface.canonical);
             put_marker_locations(&mut out, &call.runtime_marker_locations);
             put_u64(&mut out, call.occurrence_binding_fingerprint);
@@ -402,13 +419,7 @@ impl OrientedSubcontinuationPlanV1 {
                 )?);
             }
             let result_interface = CheckedAnswerInterfaceV1::new(take_bytes(&mut bytes)?.to_vec())?;
-            let callee_segment_site_id = take_u64(&mut bytes)?;
-            let frame_count = usize::try_from(take_u64(&mut bytes)?)
-                .map_err(|_| "recursive invocation frame count overflows usize")?;
-            let mut callee_frame_templates = Vec::with_capacity(frame_count);
-            for _ in 0..frame_count {
-                callee_frame_templates.push(take_u64(&mut bytes)?);
-            }
+            let callee_segments = take_callee_segments(&mut bytes)?;
             let caller_interface = CheckedAnswerInterfaceV1::new(take_bytes(&mut bytes)?.to_vec())?;
             let runtime_marker_locations = take_marker_locations(&mut bytes)?;
             let occurrence_binding_fingerprint = take_u64(&mut bytes)?;
@@ -424,8 +435,7 @@ impl OrientedSubcontinuationPlanV1 {
                 arity,
                 local_telescope,
                 result_interface,
-                callee_segment_site_id,
-                callee_frame_templates,
+                callee_segments,
                 caller_interface,
                 runtime_marker_locations,
                 occurrence_binding_fingerprint,
@@ -594,7 +604,7 @@ impl OrientedSubcontinuationPlanV1 {
             if !call_ids.insert(call.call_template_id) {
                 return Err("OrientedSubcontinuationPlanV1 repeats a recursive call template");
             }
-            if call.arity == 0 || call.callee_frame_templates.is_empty() {
+            if call.arity == 0 || call.callee_segments.is_empty() {
                 return Err("recursive call template is partial or has no callee segment");
             }
             validate_marker_locations(&call.declaration, &call.runtime_marker_locations)?;
@@ -603,33 +613,58 @@ impl OrientedSubcontinuationPlanV1 {
             {
                 return Err("recursive call template occurrence binding is inconsistent");
             }
-            for frame_id in &call.callee_frame_templates {
-                let frame = self
-                    .frames
-                    .iter()
-                    .find(|frame| frame.frame_id == *frame_id)
-                    .ok_or("recursive call template names a stale callee frame")?;
-                if frame.segment_site_id != call.callee_segment_site_id
-                    || frame.declaration != call.callee
+            // `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT` — every alternative is
+            // a whole checked segment of the callee, each opens at its own
+            // distinguished root, and together they are every callee frame,
+            // so an alternative cannot be dropped, merged or invented.
+            let mut segment_sites = BTreeSet::new();
+            let mut covered = BTreeSet::new();
+            for alternative in &call.callee_segments {
+                if alternative.frame_templates.is_empty() {
+                    return Err("recursive call template has an empty callee segment");
+                }
+                if !segment_sites.insert(alternative.segment_site_id) {
+                    return Err("recursive call template repeats a callee segment");
+                }
+                let mut callee_frames = Vec::with_capacity(alternative.frame_templates.len());
+                for frame_id in &alternative.frame_templates {
+                    let frame = self
+                        .frames
+                        .iter()
+                        .find(|frame| frame.frame_id == *frame_id)
+                        .ok_or("recursive call template names a stale callee frame")?;
+                    if frame.segment_site_id != alternative.segment_site_id
+                        || frame.declaration != call.callee
+                    {
+                        return Err("recursive call template callee binding is inconsistent");
+                    }
+                    if !covered.insert(*frame_id) {
+                        return Err("recursive call template repeats a callee frame");
+                    }
+                    callee_frames.push(frame);
+                }
+                callee_frames.sort_by_key(|frame| frame.semantic_position);
+                let (root, inner) = callee_frames.split_last().expect("nonempty alternative");
+                if root.control_witness != OrientedControlWitnessV1::DistinguishedRoot
+                    || inner.iter().any(|frame| {
+                        frame.control_witness == OrientedControlWitnessV1::DistinguishedRoot
+                    })
                 {
-                    return Err("recursive call template callee binding is inconsistent");
+                    return Err("recursive call template callee segment has no single root");
+                }
+                if root.output_interface != call.result_interface
+                    || call.result_interface != call.caller_interface
+                {
+                    return Err("recursive call template checked endpoints do not compose");
                 }
             }
-            let mut callee_frames = call
-                .callee_frame_templates
+            if self
+                .frames
                 .iter()
-                .map(|id| {
-                    self.frames
-                        .iter()
-                        .find(|frame| frame.frame_id == *id)
-                        .unwrap()
-                })
-                .collect::<Vec<_>>();
-            callee_frames.sort_by_key(|frame| frame.semantic_position);
-            if callee_frames.last().unwrap().output_interface != call.result_interface
-                || call.result_interface != call.caller_interface
+                .filter(|frame| frame.declaration == call.callee)
+                .any(|frame| !covered.contains(&frame.frame_id))
             {
-                return Err("recursive call template checked endpoints do not compose");
+                return Err("recursive call template omits a callee segment");
             }
         }
         let mut slot_ids = BTreeSet::new();
@@ -973,10 +1008,7 @@ pub fn compiler_private_recursive_call_binding_fingerprint(
         put_bytes(&mut bytes, &entry.canonical);
     }
     put_bytes(&mut bytes, &call.result_interface.canonical);
-    put_u64(&mut bytes, call.callee_segment_site_id);
-    for frame in &call.callee_frame_templates {
-        put_u64(&mut bytes, *frame);
-    }
+    put_callee_segments(&mut bytes, &call.callee_segments);
     put_bytes(&mut bytes, &call.caller_interface.canonical);
     put_marker_locations(&mut bytes, &call.runtime_marker_locations);
     fnv1a_64(&bytes)
@@ -1068,6 +1100,38 @@ fn put_marker_locations(out: &mut Vec<u8>, locations: &[CheckedRuntimeMarkerLoca
             put_u64(out, *edge);
         }
     }
+}
+
+/// `count`, then per alternative `segment_site_id, len, frames...`.
+fn put_callee_segments(out: &mut Vec<u8>, segments: &[CheckedCalleeSegmentV1]) {
+    put_u64(out, segments.len() as u64);
+    for segment in segments {
+        put_u64(out, segment.segment_site_id);
+        put_u64(out, segment.frame_templates.len() as u64);
+        for frame in &segment.frame_templates {
+            put_u64(out, *frame);
+        }
+    }
+}
+
+fn take_callee_segments(bytes: &mut &[u8]) -> Result<Vec<CheckedCalleeSegmentV1>, &'static str> {
+    let count = usize::try_from(take_u64(bytes)?)
+        .map_err(|_| "recursive invocation callee segment count overflows usize")?;
+    let mut segments = Vec::with_capacity(count);
+    for _ in 0..count {
+        let segment_site_id = take_u64(bytes)?;
+        let frame_count = usize::try_from(take_u64(bytes)?)
+            .map_err(|_| "recursive invocation frame count overflows usize")?;
+        let mut frame_templates = Vec::with_capacity(frame_count);
+        for _ in 0..frame_count {
+            frame_templates.push(take_u64(bytes)?);
+        }
+        segments.push(CheckedCalleeSegmentV1 {
+            segment_site_id,
+            frame_templates,
+        });
+    }
+    Ok(segments)
 }
 
 fn take_marker_locations(
@@ -1637,6 +1701,205 @@ mod tests {
         assert_eq!(
             swapped.validate(),
             Err("computational IH call parent edge is inconsistent")
+        );
+    }
+    // ---- `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT` — the recursive call row's
+    // ---- checked callee alternatives.
+
+    /// A callee `pkg::rec` with two root segments: frame 0 (segment 0), and
+    /// frames 1 under 2 (segment 2). Alternative order is by root position.
+    fn multi_root_plan() -> OrientedSubcontinuationPlanV1 {
+        let mut frames = vec![frame(0, None), frame(1, Some(2)), frame(2, None)];
+        for frame in &mut frames {
+            frame.declaration = "pkg::rec".to_string();
+            frame.segment_site_id = if frame.frame_id == 0 { 0 } else { 2 };
+            if frame.control_witness == OrientedControlWitnessV1::DistinguishedRoot {
+                frame.output_interface = interface(b"answer");
+            }
+            frame.occurrence_binding_fingerprint =
+                compiler_private_oriented_occurrence_binding_fingerprint(frame);
+        }
+        let mut call = CheckedRecursiveInvocationTemplateV1 {
+            call_template_id: 40,
+            declaration: "pkg::rec".to_string(),
+            checked_occurrence_path: vec![1, 0, 1, 1],
+            callee: "pkg::rec".to_string(),
+            level_instantiation: Vec::new(),
+            recursion_group: "scc:pkg::rec".to_string(),
+            scc_index: 0,
+            admission: 1,
+            arity: 1,
+            local_telescope: Vec::new(),
+            result_interface: interface(b"answer"),
+            callee_segments: vec![
+                CheckedCalleeSegmentV1 {
+                    segment_site_id: 0,
+                    frame_templates: vec![0],
+                },
+                CheckedCalleeSegmentV1 {
+                    segment_site_id: 2,
+                    frame_templates: vec![1, 2],
+                },
+            ],
+            caller_interface: interface(b"answer"),
+            runtime_marker_locations: vec![CheckedRuntimeMarkerLocationV1 {
+                declaration: "pkg::rec".to_string(),
+                runtime_path: vec![4],
+            }],
+            occurrence_binding_fingerprint: 0,
+        };
+        call.occurrence_binding_fingerprint =
+            compiler_private_recursive_call_binding_fingerprint(&call);
+        OrientedSubcontinuationPlanV1 {
+            representation_rule_version: OrientedSubcontinuationPlanV1::REPRESENTATION_RULE_VERSION,
+            frames,
+            recursive_calls: vec![call],
+            computational_ih_slots: Vec::new(),
+            computational_ih_calls: Vec::new(),
+        }
+    }
+
+    fn edit_call(
+        edit: impl FnOnce(&mut CheckedRecursiveInvocationTemplateV1),
+    ) -> Result<(), &'static str> {
+        let mut plan = multi_root_plan();
+        let call = &mut plan.recursive_calls[0];
+        edit(call);
+        call.occurrence_binding_fingerprint =
+            compiler_private_recursive_call_binding_fingerprint(call);
+        plan.validate()
+    }
+
+    /// Promise class: durable invariant. The canonical bytes carry
+    /// representation rule 7, and a recursive call carries its alternatives,
+    /// between its result and caller interfaces, as a counted list in order:
+    /// segment site, frame count, then the frames.
+    #[test]
+    fn multi_root_recursive_call_wire_layout() {
+        let plan = multi_root_plan();
+        let bytes = plan.canonical_bytes();
+        let header = ORIENTED_SUBCONTINUATION_PLAN_V1_HEADER;
+        assert_eq!(&bytes[..header.len()], header);
+        assert_eq!(&bytes[header.len()..header.len() + 4], &7u32.to_be_bytes()[..]);
+        let call = &plan.recursive_calls[0];
+        let field = |canonical: &[u8]| {
+            let mut out = (canonical.len() as u64).to_be_bytes().to_vec();
+            out.extend_from_slice(canonical);
+            out
+        };
+        let mut expected = field(&call.result_interface.canonical);
+        for word in [2u64, 0, 1, 0, 2, 2, 1, 2] {
+            expected.extend_from_slice(&word.to_be_bytes());
+        }
+        expected.extend(field(&call.caller_interface.canonical));
+        assert_eq!(
+            bytes
+                .windows(expected.len())
+                .filter(|window| *window == expected.as_slice())
+                .count(),
+            1
+        );
+    }
+
+    /// Promise class: durable invariant. Every alternative, in order, survives
+    /// canonical transport and validates.
+    #[test]
+    fn multi_root_recursive_call_round_trips() {
+        let plan = multi_root_plan();
+        plan.validate().expect("the two-alternative row validates");
+        assert_eq!(
+            OrientedSubcontinuationPlanV1::decode(&plan.canonical_bytes()).unwrap(),
+            plan
+        );
+    }
+
+    /// Promise class: durable invariant. The occurrence binding covers every
+    /// alternative and their order: reordering them, or moving a frame between
+    /// them, changes the fingerprint.
+    #[test]
+    fn multi_root_binding_covers_every_alternative_in_order() {
+        let plan = multi_root_plan();
+        let call = &plan.recursive_calls[0];
+        let mut reordered = call.clone();
+        reordered.callee_segments.reverse();
+        let mut dropped = call.clone();
+        dropped.callee_segments.truncate(1);
+        let original = compiler_private_recursive_call_binding_fingerprint(call);
+        assert_ne!(
+            original,
+            compiler_private_recursive_call_binding_fingerprint(&reordered)
+        );
+        assert_ne!(
+            original,
+            compiler_private_recursive_call_binding_fingerprint(&dropped)
+        );
+    }
+
+    /// Promise class: durable invariant. Each way an alternative list could
+    /// drop, merge, repeat or invent a segment is refused by `validate`.
+    #[test]
+    fn multi_root_row_refuses_every_inconsistent_alternative_list() {
+        assert_eq!(
+            edit_call(|call| call.callee_segments.truncate(1)),
+            Err("recursive call template omits a callee segment"),
+            "dropping an alternative"
+        );
+        assert_eq!(
+            edit_call(|call| call.callee_segments.clear()),
+            Err("recursive call template is partial or has no callee segment"),
+            "no alternative"
+        );
+        assert_eq!(
+            edit_call(|call| call.callee_segments[0].frame_templates.clear()),
+            Err("recursive call template has an empty callee segment"),
+            "an empty alternative"
+        );
+        assert_eq!(
+            edit_call(|call| {
+                let first = call.callee_segments[0].clone();
+                call.callee_segments.push(first);
+            }),
+            Err("recursive call template repeats a callee segment"),
+            "a repeated alternative"
+        );
+        assert_eq!(
+            edit_call(|call| {
+                call.callee_segments = vec![CheckedCalleeSegmentV1 {
+                    segment_site_id: 2,
+                    frame_templates: vec![0, 1, 2],
+                }];
+            }),
+            Err("recursive call template callee binding is inconsistent"),
+            "merging two segments under one site"
+        );
+        assert_eq!(
+            edit_call(|call| call.callee_segments[1].frame_templates = vec![1]),
+            Err("recursive call template callee segment has no single root"),
+            "an alternative without its root"
+        );
+        assert_eq!(
+            edit_call(|call| call.callee_segments[1].frame_templates.push(1)),
+            Err("recursive call template repeats a callee frame"),
+            "a frame listed twice"
+        );
+    }
+
+    /// Promise class: durable invariant. Each alternative's root must end at the
+    /// call's result interface, not only the last one.
+    #[test]
+    fn multi_root_row_checks_every_root_endpoint() {
+        let mut plan = multi_root_plan();
+        let root = plan
+            .frames
+            .iter_mut()
+            .find(|frame| frame.frame_id == 0)
+            .unwrap();
+        root.output_interface = interface(b"other");
+        root.occurrence_binding_fingerprint =
+            compiler_private_oriented_occurrence_binding_fingerprint(root);
+        assert_eq!(
+            plan.validate(),
+            Err("recursive call template checked endpoints do not compose")
         );
     }
 }
