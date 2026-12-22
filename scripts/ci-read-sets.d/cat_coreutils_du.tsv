@@ -1,0 +1,4 @@
+crates/ken-cli/tests/cat_coreutils_du.rs	catalog/packages/	ken-cli::cat_coreutils_du
+crates/ken-cli/tests/cat_coreutils_du.rs	examples/du/du.ken.md	ken-cli::cat_coreutils_du
+crates/ken-cli/tests/cat_coreutils_du.rs	membership:examples	ken-cli::cat_coreutils_du
+crates/ken-cli/tests/cat_coreutils_du.rs	membership:examples/du	ken-cli::cat_coreutils_du
