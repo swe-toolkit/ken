@@ -8,7 +8,7 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, freeze)
 
-import Capability.System.ErrorText (io_error_text)
+import Capability.System.ErrorText (io_error_text, resource_io_error)
 
 import Capability.System.IO
   (ReadRangeComplete,
@@ -316,7 +316,7 @@ proc sum_open
           Unit
           Outcome
           (match buffered {
-            Err failure ↦ Unreadable (resource_reason failure);
+            Err failure ↦ Unreadable (resource_io_error failure);
             Ok bracket ↦ bracket_outcome bracket
           })))
 
@@ -391,32 +391,16 @@ fn ended_outcome
     Ok (ReadRangeEof _ (MkSum state size)) ↦ Summed state size;
     Ok (ReadRangeComplete _) ↦ Exceeded;
     Ok (ReadRangeShort _ _) ↦ Exceeded;
-    Err (ReadRangeFailed _ _ failure) ↦ Unreadable (resource_reason failure);
-    Err (ReadRangeStepFailed failure) ↦ Unreadable (resource_reason failure)
+    Err (ReadRangeFailed _ _ failure) ↦ Unreadable (resource_io_error failure);
+    Err (ReadRangeStepFailed failure) ↦ Unreadable (resource_io_error failure)
   }
 
 fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
   match bracket {
     ResourceBracketOk outcome ↦ outcome;
     ResourceBracketBodyError _ ↦ Unreadable (None IOError);
-    ResourceBracketReleaseError failure ↦ Unreadable (resource_reason failure);
-    ResourceBracketBodyAndReleaseError _ failure ↦ Unreadable (resource_reason failure)
-  }
-
-fn resource_reason (failure : ResourceError) : Option IOError =
-  match failure {
-    ResourceError.ResourceHostIO kind ↦ Some IOError kind;
-    ResourceError.Closed ↦ None IOError;
-    ResourceError.MalformedResource ↦ None IOError;
-    ResourceError.RightNotHeld _ _ ↦ None IOError;
-    ResourceError.ReleaseFailed _ _ kind ↦ Some IOError kind;
-    ResourceError.ResourceKindMismatch _ _ ↦ None IOError;
-    ResourceError.BufferLimit ↦ None IOError;
-    ResourceError.AllocationFailed ↦ None IOError;
-    ResourceError.InvalidOffset ↦ None IOError;
-    ResourceError.InvalidBounds ↦ None IOError;
-    ResourceError.NoProgress ↦ None IOError;
-    ResourceError.MappingLimit ↦ None IOError
+    ResourceBracketReleaseError failure ↦ Unreadable (resource_io_error failure);
+    ResourceBracketBodyAndReleaseError _ failure ↦ Unreadable (resource_io_error failure)
   }
 
 -- The host's reason in the system's words. A failure that carries no host

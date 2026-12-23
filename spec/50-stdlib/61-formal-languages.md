@@ -3,7 +3,7 @@
 > Status: **DRAFT v0 (SPEC-FORMAL-LANGUAGES-DFA-CONTRACT;
 > SPEC-FORMAL-LANGUAGES-FINITE-REACHABILITY-CONTRACT;
 > SPEC-FORMAL-LANGUAGES-NFA-CONTRACT;
-> SPEC-FORMAL-LANGUAGES-REGEX-CONTRACT;
+> SPEC-FORMAL-LANGUAGES-REGEX-CONTRACT; SPEC-FORMAL-LANGUAGES-LINEAR-MATCHER;
 > SPEC-FORMAL-LANGUAGES-MINIMISATION-CONTRACT;
 > SPEC-FORMAL-LANGUAGES-LEXER-BRIDGE-CONTRACT).** Sections 1–3 specify
 > Dfa, finite reachability, and Nfa; section 4 specifies Regex; section 5
@@ -621,39 +621,38 @@ change, or `trusted_base()` entry is introduced.
 The checked development in the Architect's D0 ruling establishes this
 contract's feasibility, not that any §3 package or theorem has landed.
 
-## 4. Regular expressions and derivative matching
+## 4. Regular expressions and linear matching
 
 `Algorithm.FormalLanguages.Regex` is an optional, explicitly imported
-package. A regular expression denotes a language of finite `List a` words
-without deciding equality of alphabet symbols. A separate matcher decides
-membership when the caller supplies `DecEq a`; no finite alphabet, finite
-state certificate, or state equality is required. The denotation is defined
-independently of the matcher, so the checked laws compare two distinct
-constructions rather than validating a computation against itself.
+package. It decides whether a finite word belongs to the language of an
+expression, or whether some contiguous part belongs to it. It also finds
+the length of the longest accepted prefix. These operations agree with an
+independent Ω denotation. The marked tree is bounded by the expression,
+not by the length of the supplied word.
 
 ### 4.1 Carrier and independent Ω denotation
 
-The public carrier and its six exported constructors are ordinary checked
-inductive data. `Fail` denotes no word, `Eps` only the empty word, `Sym c`
-only the one-symbol word containing `c`, `Alt` either language, `Cat` word
-concatenation, and `Star` finite repetition, including zero repetitions.
-`Fail` avoids reusing the `Empty` spelling already owned by
-`Core.Logic.EmptyDec` for a different type (`../30-surface/30 §4`).
-Forming `Regex a` imposes no `DecEq a`, `Finite a`, or ordering constraint.
+`Regex c` is ordinary inductive data, with one class value of type `c` per
+`Sym`. The caller supplies `has : c → a → Bool` to interpret the class
+values on alphabet symbols of type `a`. For literals, use `c = a` with an
+equality test as `has`. A class for all symbols or all except one can occupy
+one atom: no enumeration of symbols is required. There is no function
+field in `Sym` and no `DecEq`, finite-alphabet, or ordering constraint.
 
 ```ken
-pub data Regex a =
-  Fail | Eps | Sym a | Alt (Regex a) (Regex a)
-  | Cat (Regex a) (Regex a) | Star (Regex a)
+pub data Regex c =
+  Fail | Eps | Sym c | Alt (Regex c) (Regex c)
+  | Cat (Regex c) (Regex c) | Star (Regex c)
 export Fail, Eps, Sym, Alt, Cat, Star
 ```
 
-Two public, `Type`-sorted evidence families make concatenation and finite
+Public, `Type`-sorted evidence families make concatenation and finite
 repetition inspectable before truncation. `Split` witnesses a particular
 factorisation `w = u ++ v` with a proof for each side. `Pieces` witnesses a
 finite list of words whose concatenation is `w`, with a proof that each word
-satisfies `p`. Their constructors are exported because they occur in the
-reduct of the public language predicate.
+satisfies `p`. An `Infix` witnesses a contiguous matching part, with a
+prefix and suffix that reconstruct `w`. The constructors are exported so
+clients can build these witnesses independently of the decisions.
 
 ```ken
 pub data Split
@@ -673,176 +672,175 @@ pub data Pieces
 }
 export MkPieces
 
-pub fn regex_lang (a : Type) (r : Regex a) : List a → Omega
+pub data Infix
+  (a : Type) (p : List a → Omega) (w : List a) : Type where {
+  MkInfix : (before : List a) → (found : List a) → (after : List a) →
+    Equal (List a) (list_append a before (list_append a found after)) w →
+    p found → Infix a p w
+}
+export MkInfix
+
+pub fn regex_lang
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) : List a → Omega
 ```
 
-`regex_lang a r w` is structurally defined by `r`; the following equations
-fix its result. `Fail` gives `Bottom` on every word. `Eps` gives
-`Equal (List a) w (Nil a)`. `Sym c` gives `Bottom` on `Nil`, and on
-`Cons a x rest` gives
-`‖ And (Equal a x c) (Equal (List a) rest (Nil a)) ‖`.
-`Alt r1 r2` gives
-`‖ Or (regex_lang a r1 w) (regex_lang a r2 w) ‖`;
-`Cat r1 r2` gives
-`‖ Split a (regex_lang a r1) (regex_lang a r2) w ‖`;
-`Star r1` gives `‖ Pieces a (regex_lang a r1) w ‖`.
-The `Nil` list of pieces witnesses the empty word for every `Star`, even
-when `r1 = Fail`; empty pieces do not force a nonempty match.
+`regex_lang a c has r w` is defined by recursion on `r`, without either
+Boolean decision or its state:
 
-The two reusable list operations in those evidence types belong in
-`Data.Collections.Derived`, beside `list_append`, **not** inside Regex:
+- `Fail` gives `Bottom`; `Eps` gives `Equal (List a) w (Nil a)`.
+- `Sym s` gives `Bottom` on `Nil`. On `Cons a x rest` it gives
+  `‖ And (Equal Bool (has s x) True) (Equal (List a) rest (Nil a)) ‖`.
+- `Alt l r` gives `‖ Or (regex_lang a c has l w) (regex_lang a c has r w) ‖`.
+- `Cat l r` gives
+  `‖ Split a (regex_lang a c has l) (regex_lang a c has r) w ‖`.
+- `Star r` gives `‖ Pieces a (regex_lang a c has r) w ‖`. The empty list of
+  pieces witnesses the empty word, even for `Star Fail`. Empty pieces are
+  allowed and add no symbols.
 
-```ken
-pub fn list_concat (a : Type) (ws : List (List a)) : List a
-pub fn list_all (t : Type) (p : t → Omega) (xs : List t) : Omega
-```
+`list_append`, `list_concat`, and the Ω predicate `list_all` are the shared
+operations in `Data.Collections.Derived`:
 
-`list_concat a [] = []` and
-`list_concat a (u :: us) = list_append a u (list_concat a us)`.
-`list_all t p [] = Equal Bool True True`, and
-`list_all t p (y :: ys) = ‖ And (p y) (list_all t p ys) ‖`.
-Thus `list_all` is an Ω predicate, not a Boolean decision or a product
-of propositions stored in `Pair`. For level-zero `a : Type`, the equalities
-in `Split` and `Pieces` inhabit `Omega`; the families themselves are
-ordinary `Type`. `Or` and `And` are proof-relevant `Type` families whose
-truncations inhabit `Omega`. Only their truncated propositions, and proofs
-of propositions, are proof-irrelevant; no witness or list of pieces is
-smuggled into Ω. The `List a → Omega` predicates and the theorem
-implications below land at the predicative maximum of their level-zero
-domains and Ω codomains.
+- `list_concat a [] = []`, and
+  `list_concat a (u :: us) = list_append a u (list_concat a us)`.
+- `list_all t p [] = Equal Bool True True`, and
+  `list_all t p (y :: ys) = ‖ And (p y) (list_all t p ys) ‖`.
 
-### 4.2 Nullability, derivative, and finite-word decision
+At `a : Type` and `c : Type` (level zero), the list equalities and checked
+propositions inhabit Ω at level zero. `Split`, `Pieces`, `Infix`, `And`,
+and `Or` carry evidence in `Type`; truncation gives a proposition, hiding
+the particular witness. Proof irrelevance applies to proofs, not to the
+propositions themselves.
 
-The three public operations have these types and behavior:
+### 4.2 Whole-word matching and infix search
 
 ```ken
-pub fn nullable (a : Type) (r : Regex a) : Bool
-pub fn deriv (a : Type) (d : DecEq a) (x : a) (r : Regex a) : Regex a
 pub fn regex_matches
-  (a : Type) (d : DecEq a) (r : Regex a) (w : List a) : Bool
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) : Bool
+pub fn regex_search
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) : Bool
 ```
 
-`nullable` is `False` on `Fail` and `Sym`, `True` on `Eps` and `Star`,
-`bool_or` of its operands on `Alt`, and `bool_and` of its operands on
-`Cat`. It is a structural Boolean computation; it uses no alphabet
-equality. Write `guard b r = r` when `b = True` and `Fail` otherwise;
-this is a private abbreviation, not a public operation.
+`regex_matches` starts at the beginning and accepts exactly when a match
+reaches the end of the word. `regex_search` also starts a fresh attempt at
+each symbol without discarding earlier attempts, and stops as soon as one
+accepts. If the expression accepts the empty word, search returns `True`
+without consuming a symbol, including on an empty input. Search is an
+operation, not a rewrite requiring an all-symbol class in `c`.
 
-`deriv d x` computes the left quotient by symbol `x`. Its `Fail` and
-`Eps` cases produce `Fail`. Its `Sym c` case produces
-`guard (d.eq x c) Eps`. Its `Alt r1 r2` case is the alternation of
-`deriv d x r1` and `deriv d x r2`. Its `Cat r1 r2` case is the alternation
-of `Cat (deriv d x r1) r2` and
-`guard (nullable r1) (deriv d x r2)`; the second alternative exists only
-when the left expression accepts the empty word. Its `Star r1` case is
-`Cat (deriv d x r1) (Star r1)`. These equations specify the language of
-the returned expression; no simplification or canonical syntax is promised.
+The state has the expression's shape with a fixed number of Booleans per
+node, whatever the word. One mark per atom records whether it just matched
+the last symbol. Inner nodes store whether a match can end there and, where
+not constant, whether they accept the empty word. A step visits each node
+once, using the stored summaries without rewalking its children. Erasure
+of the initial state gives `r`, and a private checked invariant equates
+its erasure before and after any step. Thus no step grows the state.
 
-`regex_matches d r [] = nullable r` and
-`regex_matches d r (x :: xs) = regex_matches d (deriv d x r) xs`.
-The word's structural descent makes the matcher total on finite inputs;
-this is not a claim that repeatedly generated derivative expressions have
-a finite quotient or bounded representation. `DecEq a` is an explicit
-**value**, not an inferred constraint: it is needed by `deriv`'s `Sym`
-case and consequently by `regex_matches`, but neither the carrier,
-`regex_lang`, nor `nullable` requires it. Symbol matching uses both
-`d.sound` and `d.complete`; an `Eq a` Boolean equivalence alone does
-not connect its result to Ken's `Equal a` proposition.
+For `m` expression nodes and `n` symbols, the algorithm uses `O(m)`
+initialization and at most `n` steps of `O(m)` work, plus the cost of at
+most one `has` application per atom per step. This is a work bound on the
+algorithm and a bound on the state representation, not a claim about total
+allocation, runtime reclamation, or the cost of `has`.
 
-### 4.3 Six checked laws
-
-The following six public laws are proved theorems over the **same exported**
-definitions. `Equal Bool ... True` is a checked Ω proposition, not an
-informal true result. For `a : Type` at level zero, each implication
-below inhabits Ω. None is an `Axiom`, an unfilled obligation, a test result,
-or a theorem about a second specification-only matcher.
+#### Longest accepted prefix
 
 ```ken
-pub theorem nullable_sound (a : Type) (r : Regex a) :
-  Equal Bool (nullable a r) True → regex_lang a r (Nil a)
+pub fn regex_longest_prefix
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) : Option Nat
 
-pub theorem nullable_complete (a : Type) (r : Regex a) :
-  regex_lang a r (Nil a) → Equal Bool (nullable a r) True
+pub data PrefixOf (a : Type) (p : List a → Omega) (w : List a) (n : Nat) : Type where {
+  MkPrefixOf : (found : List a) → (after : List a) →
+    Equal (List a) (list_append a found after) w →
+    Equal Nat (length a found) n → p found → PrefixOf a p w n
+}
+export MkPrefixOf
+```
 
-pub theorem deriv_sound (a : Type) (d : DecEq a) (x : a) (r : Regex a) :
-  (w : List a) →
-  regex_lang a (deriv a d x r) w → regex_lang a r (Cons a x w)
+`Some n` gives the number of symbols in the longest prefix of `w` that
+belongs to `regex_lang a c has r`. `Some Zero` is a match of the empty
+prefix; `None` means no prefix is accepted. `PrefixOf` witnesses prefix
+membership independently of the scan. Its truncation inhabits Ω at level
+zero, like the truncation of `Infix`.
 
-pub theorem deriv_complete (a : Type) (d : DecEq a) (x : a) (r : Regex a) :
-  (w : List a) →
-  regex_lang a r (Cons a x w) → regex_lang a (deriv a d x r) w
+The observer uses the same transitions and entry point as whole-word
+matching. It checks empty acceptance before the first symbol and records
+the latest accepting length as it scans. It visits each symbol once, even
+if it finds an accepting prefix before the end. Beyond the marked tree,
+it keeps the current length and the best length so far, not a list of
+states or prefixes. Advancing the `Nat` counter and recording an accepting
+length add constant structural work per step; the bound above otherwise
+applies unchanged.
 
+### 4.3 Completion laws
+
+The package is complete when the four Boolean decision laws and the
+three prefix laws have checked proofs at zero added trust. The equalities
+and implications below inhabit Ω at level zero. The denotation and the
+witness families are independent of the decision procedures.
+
+```ken
 pub theorem regex_matches_sound
-  (a : Type) (d : DecEq a) (r : Regex a) (w : List a) :
-  Equal Bool (regex_matches a d r w) True → regex_lang a r w
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) :
+  Equal Bool (regex_matches a c has r w) True → regex_lang a c has r w
 
 pub theorem regex_matches_complete
-  (a : Type) (d : DecEq a) (r : Regex a) (w : List a) :
-  regex_lang a r w → Equal Bool (regex_matches a d r w) True
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) :
+  regex_lang a c has r w → Equal Bool (regex_matches a c has r w) True
+
+pub theorem regex_search_sound
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) :
+  Equal Bool (regex_search a c has r w) True → ‖ Infix a (regex_lang a c has r) w ‖
+
+pub theorem regex_search_complete
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) :
+  ‖ Infix a (regex_lang a c has r) w ‖ → Equal Bool (regex_search a c has r w) True
 ```
 
-`nullable_sound` and `nullable_complete` equate empty-word denotation with
-nullability. `deriv_sound` and `deriv_complete` equate acceptance of
-`x :: w` with acceptance of `w` by the derivative, in **both**
-directions. `regex_matches_sound` and `regex_matches_complete` lift these
-facts by induction on the supplied word. A law whose premise is false
-vacuously proves nothing about a positive instance; acceptance examples
-must instantiate these laws with inhabited antecedents.
-
-A proof of `Cat` completeness must handle both splits where the left word
-is empty and where it starts with the input symbol. A proof of `Star`
-completeness must handle an empty piece list, leading empty pieces, and
-a first nonempty piece without assuming any bound on repetitions. The
-proofs may use private structural lemmas; no private lemma names or proof
-body layout is part of this contract. The checked equality interface
-supplies `cong`/`trans`; the Boolean calculations use the existing public
-`bool_or`/`bool_and`. Five generic Bool-truth lemmas needed by the proof
-belong once in `Core.Classes.LawfulClasses`, not as another copy in Regex.
-Their D0-checked types, to be exposed there by the catalog build, are:
+`regex_matches_sound` lets a client use a successful whole-word result as
+language membership. `regex_matches_complete` ensures a client can submit
+any denoted word without a false rejection. `regex_search_sound` lets a
+client rely on existence of a contiguous match after a positive search.
+`regex_search_complete` ensures search cannot miss a match witnessed
+anywhere in the word, including an empty match.
 
 ```ken
-pub theorem or_left (b : Bool) (c : Bool) :
-  Equal Bool b True → Equal Bool (bool_or b c) True
-pub theorem or_right (b : Bool) (c : Bool) :
-  Equal Bool c True → Equal Bool (bool_or b c) True
-pub theorem or_cases (b : Bool) (c : Bool) (g : Omega) :
-  Equal Bool (bool_or b c) True →
-  (Equal Bool b True → g) → (Equal Bool c True → g) → g
-pub theorem and_true (b : Bool) (c : Bool) :
-  Equal Bool b True → Equal Bool c True →
-  Equal Bool (bool_and b c) True
-pub theorem and_cases (b : Bool) (c : Bool) (g : Omega) :
-  Equal Bool (bool_and b c) True →
-  (Equal Bool b True → Equal Bool c True → g) → g
+pub theorem regex_longest_prefix_sound
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) (n : Nat) :
+  Equal (Option Nat) (regex_longest_prefix a c has r w) (Some Nat n) →
+  ‖ PrefixOf a (regex_lang a c has r) w n ‖
+
+pub theorem regex_longest_prefix_longest
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) (n : Nat) (k : Nat) :
+  Equal (Option Nat) (regex_longest_prefix a c has r w) (Some Nat n) →
+  ‖ PrefixOf a (regex_lang a c has r) w k ‖ → Equal Bool (leq_nat k n) True
+
+pub theorem regex_longest_prefix_none
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) (k : Nat) :
+  Equal (Option Nat) (regex_longest_prefix a c has r w) (None Nat) →
+  ‖ PrefixOf a (regex_lang a c has r) w k ‖ → Bottom
 ```
 
-The Regex catalog build therefore depends on the **shared**
-`Data.Collections.Derived.list_concat`/`list_all` and these five
-`Core.Classes.LawfulClasses` proof helpers. They are catalog delivery
-items, not declarations already landed on this Spec base and not an
-invitation to extend this Spec WP into `catalog/`.
+`regex_longest_prefix_sound` lets a client use the returned length as an
+accepted prefix. `regex_longest_prefix_longest` rules out a longer one;
+`regex_longest_prefix_none` rules out any prefix, even the empty prefix,
+when the observer reports absence.
 
-### 4.4 Trust, scope, and later automata links
+### 4.4 Trust and scope
 
-The Regex package uses existing `List`, `Bool`, `Equal`, truncation,
-structural induction, `Core.Logic.Or`/`And`, the public `DecEq` dictionary,
-and the two shared list operations. All six laws require kernel-checked
-proof terms. The Architect's checked D0 development demonstrates
-feasibility with rc=0 and no `Axiom`; it does not establish that §4's
-package, its shared dependencies, or these laws have landed. This
-contract introduces **no `Axiom`, postulate, primitive, new kernel form or
-reduction rule, prelude name, surface-syntax change, or `trusted_base()`
-entry**. A tested matcher without these checked proofs is a partial
-increment, not a completed proved package.
+The package uses existing inductive data, structural recursion, equality,
+and truncation. It adds no axiom, primitive, or trusted identity. The
+marked state, summaries, transition, and state bound are private. The
+prefix observer does not pick among different starts. The public
+interface does not interpret text syntax or supply captures or
+back-references. A client can implement anchors by adding begin and end
+symbols to its alphabet; [§98][basic-regex] supplies byte spans with
+line and word anchors.
 
-No conversion to a Dfa or Nfa, automaton language-equality theorem,
-finite-derivative-quotient proof, or decidable state-equality law is in
-§4. The Nfa of §3 has no ε-transitions; an ε-free position construction
-would need its own finite-position certificate and language proof. A Dfa
-from derivatives would additionally need a finite quotient of derivative
-states. Those contracts, if introduced, belong after this section. Section 5
-specifies Dfa equivalence and minimisation **without** `DecEq q`; it does
-not link Regex to an automaton. No automaton package is imported by Regex.
+[basic-regex]: 98-basic-regex.md
+
+No conversion to an Nfa or Dfa, automaton equivalence theorem, or decidable
+state equality is provided. The Nfa of §3 has no ε-transitions; relating a
+position construction to that carrier would need a separate finite-position
+certificate and a language proof. Section 5 does not supply that link.
 
 ## 5. Equivalence and minimisation
 
@@ -1066,10 +1064,10 @@ additional cardinality and pigeonhole machinery. A quotient on a new
 `Fin` carrier, trimming unreachable states, named-state reachability
 by `DecEq q`, complexity bounds or a partition-refinement algorithm,
 and Nfa/Regex equivalence remain outside §5. An Nfa decision could
-compose with §3's `determinize`; a Regex-to-automaton decision would
-first need §4.4's separately proved finite derivative quotient. Neither
-is silently provided by this package. A future implementation of a
-faster algorithm must still prove the **same eight laws**.
+compose with §3's `determinize`; a Regex-to-automaton link would need its
+own construction and language proof (§4.4). Neither is provided here.
+A future implementation of a faster algorithm must still prove the
+**same eight laws**.
 
 
 ## 6. Cursor elements and the lexer input bridge

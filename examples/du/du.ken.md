@@ -51,7 +51,7 @@ import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-import Capability.System.ErrorText (errno_text, io_error_text)
+import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
 import Capability.System.IO (readDirectoryBatch)
 
@@ -1362,19 +1362,9 @@ fn cause (failure : FileError) : IOError =
   }
 
 fn resource_reason (failure : ResourceError) : Bytes =
-  match failure {
-    ResourceError.ResourceHostIO why ↦ io_error_text why;
-    ResourceError.Closed ↦ t "Unrecognized error";
-    ResourceError.MalformedResource ↦ t "Unrecognized error";
-    ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ why ↦ io_error_text why;
-    ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
-    ResourceError.BufferLimit ↦ t "Unrecognized error";
-    ResourceError.AllocationFailed ↦ t "Unrecognized error";
-    ResourceError.InvalidOffset ↦ t "Unrecognized error";
-    ResourceError.InvalidBounds ↦ t "Unrecognized error";
-    ResourceError.NoProgress ↦ t "Unrecognized error";
-    ResourceError.MappingLimit ↦ t "Unrecognized error"
+  match resource_io_error failure {
+    Some cause ↦ io_error_text cause;
+    None ↦ t "Unrecognized error"
   }
 
 fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
