@@ -305,6 +305,30 @@ the W5 core-pair shape.
   let-equation in `Γ`,
   unprovable without it (too-weak `Γ` → false unknown).
 
+### verify/obligations/let-value-fills-dependent-hypothesis-and-goal
+- spec: `22 §3` (`let`: a later hypothesis or goal well typed only with the
+  value)
+- given: with `data W (A : Type) (a : A) : Type where { MkW : W A a }`, the
+  **named** program
+  `fn f (x : Bool) (q : W Bool x) (a : Int) (b : Int) : Int =
+  let o : Type = Bool; t : W o x = q in a / b`, its **written-out twin** with
+  `t : W Bool x`, and the **wrong-value** program: the named one with
+  `o : Type = Nat`.
+- expect: the named program and its twin are accepted. Each poses at least one
+  obligation. Their obligations agree, one by one, in proposition, in the
+  number of binders each is posed under and in whether its hole is open. The
+  wrong-value program is refused.
+- why: §3 — `W o x` types only when `o` is `Bool`, because `x : Bool`. A goal
+  closed over `o` as a plain variable is ill typed, so the kernel would refuse
+  a correct program. Two consequences are reasoned, not asserted by the test.
+  The kernel accepts the closed goal, so it binds `t` at `W Bool x`. The binder
+  count is the twin's, so `o` and its equation stay bound. **Structural flip:**
+  without the value the named program is refused while its twin is accepted.
+  The wrong-value program separates filling in the bound value from accepting
+  any goal.
+- test: `lang_let_value_in_obligation_goal.rs`,
+  `an_obligation_after_a_let_is_that_of_the_written_out_program`.
+
 ### verify/obligations/conditional-branch-adds-boolean-equation
 - spec: `22 §3` (conditional)
 - status: the branch equations are live as obligation-side hypotheses; checked
@@ -495,6 +519,7 @@ the W5 core-pair shape.
 - **#2 Ω + context correctness** —
   `match-branch-gamma-carries-scrutinee-equation`,
   `let-binding-adds-equation-to-gamma`,
+  `let-value-fills-dependent-hypothesis-and-goal`,
   `conditional-branch-adds-boolean-equation`,
   `non-direct-requires-carries-into-partialprim-telescope`, + body-as-motive
   (`recursive-fn-per-ctor-obligation-with-ih`,

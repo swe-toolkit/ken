@@ -2,8 +2,7 @@
 //! enclosing `let` binders, as `18-judgments.md` §2 (Let-Check) checks the body
 //! itself. Sources are inline, so no row reads a repository file.
 //!
-//! Residuals, each refused: an obligation posed after a `let` whose type needs
-//! an earlier `let` value; `Refl` at a goal that is a `let`-bound proposition's
+//! Residuals, each refused: `Refl` at a goal that is a `let`-bound proposition's
 //! name; a match that omits an arm only the `let` value makes impossible.
 //!
 //! Promise class of every row: durable invariant.

@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 // Raw query aliases are intentionally conspicuous: any active-frame-reachable
 // source-derived judgment belongs behind the contextual gateways below.
@@ -2175,9 +2175,18 @@ fn let_leaf_dependency_closed(
 #[inline(never)]
 fn let_equation(cx: &ElabCtx<'_>, rhs_ty: &Term, rhs_core: &Term) -> Option<Term> {
     let ty = cx.metas.zonk_term(rhs_ty);
-    let informative = kernel_infer_current(cx, &ty)
+    let informative = match kernel_infer_current(cx, &ty)
         .ok()
-        .is_some_and(|sort| matches!(whnf(cx.env, &cx.ctx, &sort), Term::Type(_)));
+        .map(|sort| whnf(cx.env, &cx.ctx, &sort))
+    {
+        Some(Term::Type(_)) => true,
+        Some(Term::Omega(_)) => false,
+        // The sort may need the value of an enclosing `let`.
+        _ => close_over_enclosing_lets(cx, &cx.ctx, &ty).is_some_and(|(context, closed)| {
+            kernel_infer_raw(cx.env, &context, &closed)
+                .is_ok_and(|sort| matches!(whnf(cx.env, &context, &sort), Term::Type(_)))
+        }),
+    };
     informative.then(|| {
         Term::Eq(
             Box::new(weaken(&ty, 1)),
@@ -7947,12 +7956,15 @@ fn obligation_level_params(cx: &ElabCtx<'_>, closed: &Term) -> Result<Vec<LevelV
 /// gate's; no `ElabCtx` mode applies to these producers, so they do not call
 /// this gate. Any new producer that records into `cx.obligations` must mint
 /// through this function.
+/// Declare the hole of a goal closed over `cx.ctx`. The returned values are the
+/// `let` values its statement was filled with; a certificate for the same goal
+/// is filled with those, never with values chosen again.
 fn declare_obligation_hole(
     cx: &mut ElabCtx<'_>,
     closed: Term,
     span: &Span,
     kind: ObligationKind,
-) -> Result<(GlobalId, Vec<Level>), ElabError> {
+) -> Result<(GlobalId, Vec<Level>, BTreeMap<usize, Term>), ElabError> {
     if cx.premise_holes == PremiseHoles::Refused {
         return Err(match kind {
             ObligationKind::Requires => {
@@ -7969,6 +7981,8 @@ fn declare_obligation_hole(
         });
     }
     let closed = zonk_obligation_levels(cx, &closed);
+    let let_values = needed_let_values(cx, &closed);
+    let closed = fill_let_values(&closed, 0, cx.ctx.len(), &let_values);
     let level_params = obligation_level_params(cx, &closed)?;
     let level_args = level_params.iter().copied().map(Level::Var).collect();
     let hole_id = declare_postulate(cx.env, cx.owner_label.clone(), level_params, closed.clone())
@@ -7984,7 +7998,56 @@ fn declare_obligation_hole(
         kind,
     });
     cx.obl_counter += 1;
-    Ok((hole_id, level_args))
+    Ok((hole_id, level_args, let_values))
+}
+
+/// The enclosing `let` values that a closed goal cannot type without, by
+/// context position. Empty when the goal types as it is, or does not type even
+/// with every value: its own statement then gives the refusal.
+#[inline(never)]
+fn needed_let_values(cx: &ElabCtx<'_>, closed: &Term) -> BTreeMap<usize, Term> {
+    let types = |values: &BTreeMap<usize, Term>| {
+        let goal = fill_let_values(closed, 0, cx.ctx.len(), values);
+        kernel_infer_raw(cx.env, &Context::new(), &goal).is_ok()
+    };
+    let mut needed: BTreeMap<usize, Term> = cx
+        .let_values
+        .iter()
+        .map(|(at, value)| (*at, zonk_obligation_levels(cx, value)))
+        .collect();
+    if needed.is_empty() || types(&BTreeMap::new()) || !types(&needed) {
+        return BTreeMap::new();
+    }
+    for (at, _) in cx.let_values.iter().rev() {
+        let value = needed.remove(at).expect("one value per let");
+        if !types(&needed) {
+            needed.insert(*at, value);
+        }
+    }
+    needed
+}
+
+/// Keep every binder of the first `depth`, and put each of `values` in place of
+/// its variable in everything inside its binder. The innermost is filled first,
+/// so an outer value also reaches the inner values that mention it.
+fn fill_let_values(
+    term: &Term, at: usize, depth: usize, values: &BTreeMap<usize, Term>,
+) -> Term {
+    if values.is_empty() || at == depth {
+        return term.clone();
+    }
+    let fill = |body: &Term| {
+        let body = fill_let_values(body, at + 1, depth, values);
+        match values.get(&at) {
+            Some(value) => weaken(&subst0(&body, value), 1),
+            None => body,
+        }
+    };
+    match term {
+        Term::Pi(ty, body) => Term::pi((**ty).clone(), fill(body)),
+        Term::Lam(ty, body) => Term::lam((**ty).clone(), fill(body)),
+        _ => unreachable!("a closed goal starts with one binder per context entry"),
+    }
 }
 
 fn precondition_proof(cx: &mut ElabCtx<'_>, goal: Term, span: &Span) -> Result<Term, ElabError> {
@@ -8000,7 +8063,7 @@ fn precondition_proof(cx: &mut ElabCtx<'_>, goal: Term, span: &Span) -> Result<T
     // A non-convoyable frame cannot supply an argument for an applied hole.
     // Omitting it keeps this obligation stronger, never falsely discharged.
     let closed = close_goal(&cx.ctx, &[], goal);
-    let (hole_id, level_args) =
+    let (hole_id, level_args, _) =
         declare_obligation_hole(cx, closed, span, ObligationKind::Requires)?;
     Ok((0..cx.ctx.len())
         .rev()
@@ -17423,10 +17486,11 @@ fn admit_certificate_hole(
 ) -> Result<(), ElabError> {
     let (closed, _) = close_refinement_goal_with(cx, conditions, goal.clone(), &[], None);
     let closed = zonk_obligation_levels(cx, &closed);
-    let (hole, _) = declare_obligation_hole(cx, closed, span, kind)?;
+    let (hole, _, let_values) = declare_obligation_hole(cx, closed, span, kind)?;
     let lifted = weaken(proof, conditions.len() as i64);
     let (_, body) = close_refinement_goal_with(cx, conditions, goal, &[], Some(lifted));
     let body = zonk_obligation_levels(cx, &body.expect("selected certificate has a body"));
+    let body = fill_let_values(&body, 0, cx.ctx.len(), &let_values);
     ken_kernel::check::admit_bodies(cx.env, &[(hole, body)]).map_err(|error| {
         ElabError::KernelRejected { error, span: span.clone() }
     })
@@ -17475,7 +17539,7 @@ fn emit_subset_evidence(
         admit_certificate_hole(cx, &conditions, goal, &proof, span, kind)?;
         return Ok(proof);
     }
-    let (hole, levels) = declare_obligation_hole(cx, closed.clone(), span, kind)?;
+    let (hole, levels, _) = declare_obligation_hole(cx, closed.clone(), span, kind)?;
     let mut applied = Term::const_(hole, levels);
     for index in (0..cx.ctx.len()).rev() {
         applied = Term::app(applied, Term::var(index));
