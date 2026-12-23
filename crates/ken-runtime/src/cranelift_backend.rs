@@ -108,6 +108,7 @@ pub use lowering::with_closure_argument_lexical_index_shift;
 #[cfg(feature = "px8-ds-test-support")]
 pub use lowering::{
     with_residual_lowering_counters, ResidualLoweringCounters,
+    with_labelled_dispatch_observations, LabelledDispatchObservation,
     with_settlement_footprint_sequence, SettlementFootprintEvent,
     with_recursive_residual_match_guard_observations,
     with_plain_native_unit_ir_observations,

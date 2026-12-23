@@ -939,9 +939,8 @@ impl<'a> Lowering<'a> {
                 };
                 return arm(self, builder, body, carried_base);
             };
-            if coordinates.is_none() {
-                return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a labelled pending-Let invocation has no coordinates for its retarget"));
-            }
+            let coordinates = coordinates.ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
+                "RecursiveResidual", "a labelled pending-Let invocation has no coordinates for its retarget"))?;
             let word = carried_base.ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
                 "RecursiveResidual", "a labelled recursive invocation has no carried residual base",
             ))?;
@@ -950,7 +949,11 @@ impl<'a> Lowering<'a> {
             )?.ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a labelled invocation has no planner slot"))?.clone();
             let candidates = slot.flow.clone();
             let ordinal = self.residual_label_ordinal(builder, word, &slot)?;
+            // The labels that keep an arm, and the arm of each.
+            let mut labels = Vec::with_capacity(candidates.len());
             let mut arms = Vec::with_capacity(candidates.len());
+            #[cfg(any(test, feature = "px8-ds-test-support"))]
+            let mut entered = LabelledDispatchObservation::of(&builder.func.name, candidates.len());
             for (index, candidate) in candidates.iter().enumerate() {
                 let variant = slot.variant(*candidate)?.clone();
                 let label = u32::try_from(index).map_err(|_| unsupported(LoweringCause::Capacity,
@@ -978,10 +981,20 @@ impl<'a> Lowering<'a> {
                     .find(|unit| unit.id() == *candidate)
                     .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a labelled candidate has no worker unit"))?
                     .worker_body_origin();
-                arms.push((disposition, body));
+                // The label stays a number of the whole slot: one copy may
+                // store it and another read it. Which labels an arm can serve
+                // is a fact about the copy being defined.
+                let judged = self.labelled_arm(&slot, label, body, coordinates)?;
+                if judged == LabelledArm::OnlyRefuses {
+                    continue;
+                }
+                labels.push(label);
+                arms.push((disposition, body, judged));
             }
-            self.emit_labelled_switch(builder, ordinal, arms.len(), |this, builder, index| {
-                let (disposition, body) = &arms[index];
+            let answer = self.emit_labelled_switch(builder, ordinal, &labels, |this, builder, index| {
+                let (disposition, body, _) = &arms[index];
+                #[cfg(any(test, feature = "px8-ds-test-support"))]
+                entered.enter(arms[index].2, disposition.as_ref().and_then(|own| own.label));
                 if let Some(disposition) = disposition.as_ref() {
                     let _ = this.assert_recursive_carrier_variant(builder, word, disposition)?;
                 } else {
@@ -1000,20 +1013,25 @@ impl<'a> Lowering<'a> {
                         "RecursiveResidual", "a labelled unit returned a specialized value across its ABI",
                     )),
                 }
-            })
+            })?;
+            #[cfg(any(test, feature = "px8-ds-test-support"))]
+            entered.record();
+            Ok(answer)
         }
 
         /// **The one labelled switch** (Architect `evt_4makn5994pwaa`: one
         /// switch emitter, no parallel switch). `ordinal` is an issued label
         /// already read from its carrier; arm `index` runs only when the label
-        /// equals `index`, and its answer joins in the value plane. An
-        /// unhandled label returns the trap word. Both the recursive-position
-        /// residual select and the closure-argument flow select emit through it.
+        /// equals `labels[index]`, and its answer joins in the value plane. A
+        /// label that is not listed returns the trap word. Both the
+        /// recursive-position residual select, which lists the labels its copy
+        /// can serve, and the closure-argument flow select, which lists them
+        /// all, emit through it.
         pub(super) fn emit_labelled_switch<F>(
             &mut self,
             builder: &mut FunctionBuilder<'_>,
             ordinal: cranelift_codegen::ir::Value,
-            count: usize,
+            labels: &[u32],
             mut arm: F,
         ) -> Result<LoweringOperand, CraneliftBackendError>
         where
@@ -1024,17 +1042,17 @@ impl<'a> Lowering<'a> {
             let CarriedBlockParam::Value(joined) = append_carried_block_param(
                 builder, join, Representation::Value,
             ) else { unreachable!("labelled answer joins in the value plane") };
-            for index in 0..count {
+            for (index, &label) in labels.iter().enumerate() {
                 let selected = builder.create_block();
                 let next = builder.create_block();
                 let matched = builder.ins().icmp_imm(
                     cranelift_codegen::ir::condcodes::IntCC::Equal, ordinal,
-                    i64::try_from(index).map_err(|_| unsupported(LoweringCause::Capacity,
-                        "LabelledSelect", "a candidate label exceeds the carrier ABI",
-                    ))?,
+                    i64::from(label),
                 );
                 builder.ins().brif(matched, selected, &[], next, &[]);
                 builder.switch_to_block(selected);
+                #[cfg(any(test, feature = "px8-ds-test-support"))]
+                note_compared_label(builder.func, matched);
                 let answer = arm(self, builder, index)?;
                 builder.ins().jump(join, &[answer.word.into()]);
                 builder.switch_to_block(next);
@@ -4016,7 +4034,13 @@ impl<'a> Lowering<'a> {
             Self::require_i64(builder, count, 2);
             let label = self.emit_carrier_field(builder, word, 0)?;
             let ordinal = Self::emit_carrier_label_ordinal(builder, label);
-            self.emit_labelled_switch(builder, ordinal, arms.len(), arm)
+            let labels = (0..arms.len())
+                .map(u32::try_from)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| unsupported(LoweringCause::Capacity,
+                    "LabelledSelect", "a candidate label exceeds the carrier ABI",
+                ))?;
+            self.emit_labelled_switch(builder, ordinal, &labels, arm)
         }
 }
 

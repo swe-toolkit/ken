@@ -5317,6 +5317,36 @@ impl StaticTransitionPlan<'_> {
         }
     }
 
+    /// Give the plan's one checked-IH transport another reader and body.
+    #[cfg(test)]
+    pub(in crate::cranelift_backend) fn retarget_checked_ih_transport_for_test(
+        &mut self,
+        reader: ContinuationEmissionOwner,
+        body: StaticOriginId,
+    ) {
+        let [transport] = self.checked_ih_environment_transports.as_mut_slice() else {
+            panic!("the plan has one checked-IH transport")
+        };
+        transport.destination_owner = reader;
+        transport.source_worker_body_origin = body;
+    }
+
+    /// Make the residual that `context` decodes a member of no planned slot.
+    #[cfg(test)]
+    pub(in crate::cranelift_backend) fn move_bound_residual_off_its_slot_for_test(
+        &mut self,
+        context: super::ContinuationContextId,
+    ) {
+        let mut moved = 0;
+        for entry in &mut self.recursive_residual_dispositions {
+            if entry.context == context {
+                entry.specialization = ContinuationSpecializationId(u32::MAX);
+                moved += 1;
+            }
+        }
+        assert_eq!(moved, 1, "one residual is bound to {context:?}");
+    }
+
     pub(in crate::cranelift_backend) fn checked_ih_environment_transport_for_invocation(
         &self,
         destination_owner: ContinuationEmissionOwner,
