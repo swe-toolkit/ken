@@ -19,7 +19,7 @@ pub(in crate::cranelift_backend) mod core;
 mod residual;
 mod scrutinee;
 use crate::cranelift_backend::surface::LoweringCause;
-use residual::{append_carried_block_param, CarriedBlockParam, CarriedResidualWord,
+use residual::{append_carried_block_param, CarriedBlockParam, CarriedResidualWord, LabelledArm,
     RecursiveCarrierSlotKey, Representation};
 mod frame_validation;
 mod bracket_ledger;
@@ -4914,6 +4914,78 @@ fn record_residual_abi_decode() {
         counter.set(measured);
     });
     record_residual_counter_event("abi_r_to_k_decode");
+}
+
+/// One emitted dispatch over the labels of a recursive carrier slot.
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LabelledDispatchObservation {
+    /// The Function the dispatch is in.
+    pub function: String,
+    /// The slot's labels.
+    pub labels: usize,
+    /// The arms emitted, counted where each one is entered.
+    pub arms: usize,
+    /// Of `arms`, those kept because a checked-IH transport takes them elsewhere.
+    pub kept_for_transport: usize,
+    /// Of `arms`, those kept because their context decodes another slot.
+    pub kept_for_other_slot: usize,
+    /// For each arm, the label the emitted switch compares before it, and the
+    /// label its own residual carries.
+    pub arm_labels: Vec<(Option<i64>, Option<u32>)>,
+}
+
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+thread_local! {
+    static LABELLED_DISPATCHES: std::cell::RefCell<Option<Vec<LabelledDispatchObservation>>> =
+        const { std::cell::RefCell::new(None) };
+    /// The label the labelled switch compares before the arm it enters next.
+    static COMPARED_LABEL: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Read back, from the emitted comparison, the label that `matched` tests.
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+fn note_compared_label(func: &Function, matched: cranelift_codegen::ir::Value) {
+    let compared = func.dfg.value_def(matched).inst().and_then(|inst| match func.dfg.insts[inst] {
+        cranelift_codegen::ir::InstructionData::IntCompareImm { imm, .. } => Some(imm.bits()),
+        _ => None,
+    });
+    COMPARED_LABEL.with(|cell| cell.set(compared));
+}
+
+/// Run `f` and return a row for each labelled dispatch emitted in it.
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub fn with_labelled_dispatch_observations<T>(
+    f: impl FnOnce() -> T,
+) -> (T, Vec<LabelledDispatchObservation>) {
+    let prior = LABELLED_DISPATCHES.with(|cell| cell.borrow_mut().replace(Vec::new()));
+    let out = f();
+    let rows = LABELLED_DISPATCHES
+        .with(|cell| std::mem::replace(&mut *cell.borrow_mut(), prior))
+        .unwrap_or_default();
+    (out, rows)
+}
+
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+impl LabelledDispatchObservation {
+    fn of(function: &cranelift_codegen::ir::UserFuncName, labels: usize) -> Self {
+        Self { function: function.to_string(), labels, ..Self::default() }
+    }
+
+    fn enter(&mut self, judged: LabelledArm, own: Option<u32>) {
+        self.arms += 1;
+        self.arm_labels.push((COMPARED_LABEL.with(std::cell::Cell::take), own));
+        self.kept_for_transport += usize::from(judged == LabelledArm::HasTransport);
+        self.kept_for_other_slot += usize::from(judged == LabelledArm::OtherSlot);
+    }
+
+    fn record(self) {
+        LABELLED_DISPATCHES.with(|cell| {
+            if let Some(rows) = cell.borrow_mut().as_mut() {
+                rows.push(self);
+            }
+        });
+    }
 }
 
 /// The capture-only runtime aggregate produced for a checked-IH application.

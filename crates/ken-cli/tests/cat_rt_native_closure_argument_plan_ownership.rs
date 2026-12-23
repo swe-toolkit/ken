@@ -71,6 +71,7 @@ use ken_runtime::boundary_resource_profile::{
 use ken_runtime::{
     AggregateOwnershipMeetRefusalObservation, BoundaryEnvironmentOwnerRefusalObservation,
     CapturingWorkerDefinitionObservation, ClosureArgumentResponseRowObservation,
+    LabelledDispatchObservation,
     SelectedPendingCallAdmissionObservation, SelectedPendingCallOutcomeObservation,
     SelfTailCallObservation, StaticFormalRunObservation, TemplateOnlyOverrideObservation,
 };
@@ -178,6 +179,8 @@ struct Observed {
     /// Per compilation, every capturing worker lowering could define: live
     /// (with its first emitting caller and instruction kind) or dead.
     worker_definitions: Vec<Vec<CapturingWorkerDefinitionObservation>>,
+    /// Every dispatch over a saved continuation's labels, as emitted.
+    labelled_dispatches: Vec<LabelledDispatchObservation>,
 }
 
 /// Build `example` in process, as `ken native-build` does for an isolated
@@ -256,14 +259,16 @@ fn build_source_observed(
                         (run(), Vec::new())
                     }
                 };
-                let ((observed, template_only_overrides), worker_definitions) =
-                    ken_runtime::with_capturing_worker_definition_observations(|| {
-                        ken_runtime::with_template_only_override_observations(|| {
-                            if suppress_reissue {
-                                ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
-                            } else {
-                                windowed()
-                            }
+                let (((observed, template_only_overrides), worker_definitions), labelled_dispatches) =
+                    ken_runtime::with_labelled_dispatch_observations(|| {
+                        ken_runtime::with_capturing_worker_definition_observations(|| {
+                            ken_runtime::with_template_only_override_observations(|| {
+                                if suppress_reissue {
+                                    ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
+                                } else {
+                                    windowed()
+                                }
+                            })
                         })
                     });
                 let ((((((built, families), rows), runs), environment_refusals), admissions), meet_refusals) =
@@ -291,6 +296,7 @@ fn build_source_observed(
                     template_only_overrides,
                     admissions,
                     worker_definitions,
+                    labelled_dispatches,
                 }
             })
             .unwrap()
@@ -560,6 +566,7 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
 fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
     let observed = assert_moves_past_placement("line_service", assert_builds_to_close);
     assert_not_applicable_per_specialization("line_service", &observed);
+    assert_dispatches_only_reachable_labels("line_service", &observed);
     assert!(
         !observed.worker_definitions.is_empty(),
         "line_service: no worker definition table"
@@ -1012,6 +1019,7 @@ fn build_and_run_source_with(example: &str, source: &str, arguments: &[Vec<u8>])
                         template_only_overrides: Vec::new(),
                         admissions,
                         worker_definitions: Vec::new(),
+                        labelled_dispatches: Vec::new(),
                     },
                     self_tail_calls,
                     native_status: process.status.code(),
@@ -1106,6 +1114,38 @@ fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentR
     observed.rows.iter().filter(|row| row.family == family).collect()
 }
 
+// Durable invariant (Architect evt_6d2vh7xze0kbp). MEASURED: for every
+// dispatch over a saved continuation's labels, how many labels its slot has,
+// how many arms were emitted, the label compared before each arm, and the label
+// of that arm's own residual. CLAIMED: a copy of a function with a static
+// closure argument emits no arm for the labels only its sibling copies can
+// store; every dispatch keeps an arm; and an arm answers to its own label, not
+// to its place among the arms that are left. THE GAP: the arms are read here and
+// not run, and no program is known to enter one. ken-runtime's
+// `a_labelled_switch_runs_the_arm_of_its_label` runs the switch.
+fn assert_dispatches_only_reachable_labels(label: &str, observed: &Observed) {
+    let rows = &observed.labelled_dispatches;
+    let sum = |count: fn(&LabelledDispatchObservation) -> usize| rows.iter().map(count).sum::<usize>();
+    let (labels, arms) = (sum(|row| row.labels), sum(|row| row.arms));
+    eprintln!(
+        "{label}: {} labelled dispatches, {labels} labels, {arms} arms ({} for a transport, {} for another slot)",
+        rows.len(),
+        sum(|row| row.kept_for_transport),
+        sum(|row| row.kept_for_other_slot),
+    );
+    assert!(arms < labels, "{label}: every label of a sibling copy has an arm: {rows:?}");
+    for row in rows {
+        assert!(row.arms > 0, "{label}: a dispatch has no arm: {row:?}");
+        for (compared, own) in &row.arm_labels {
+            assert_eq!(*compared, own.map(i64::from), "{label}: an arm answers to another label: {row:?}");
+        }
+    }
+    let moved = rows.iter().filter(|row| {
+        row.arm_labels.iter().zip(0u32..).any(|((_, own), place)| *own != Some(place))
+    });
+    assert!(moved.count() > 0, "{label}: every label stands at its own place: {rows:?}");
+}
+
 fn assert_issued_per_specialization(family: &str) {
     let label = "two-specialization bracket";
     let issued = build_source(label, TWO_SPECIALIZATION_BRACKET, false);
@@ -1129,6 +1169,16 @@ fn assert_issued_per_specialization(family: &str) {
         issued.families.iter().all(|refused| *refused != RESPONSE_FAMILY && *refused != BRACKET_FAMILY),
         "{label}: a response family refused: {:?}",
         issued.families
+    );
+    assert_dispatches_only_reachable_labels(label, &issued);
+    // Its second copy, whose one arm does not stand at the place of its label.
+    assert!(
+        issued
+            .labelled_dispatches
+            .iter()
+            .any(|row| matches!(row.arm_labels[..], [(_, Some(1))])),
+        "{label}: no dispatch keeps only label 1: {:?}",
+        issued.labelled_dispatches
     );
     let rows = rows_of(&issued, family);
     let roots = rows
@@ -1179,6 +1229,23 @@ fn response_rows_are_issued_once_per_closure_argument_specialization() {
 #[test]
 fn bracket_rows_are_issued_once_per_closure_argument_specialization() {
     assert_issued_per_specialization(BRACKET_FAMILY);
+}
+
+// Durable invariant. MEASURED: the artifact of TWO_SPECIALIZATION_BRACKET,
+// whose `main` picks the copy of `run_actions` by its arguments, run into each
+// copy, against the interpreter's run. CLAIMED: both copies end in their own
+// closure's answer. THE GAP: these runs enter no labelled dispatch, so they
+// say nothing about which label an arm answers to;
+// `assert_dispatches_only_reachable_labels` reads that.
+#[test]
+fn each_copy_ends_in_its_own_answer() {
+    let source = TWO_SPECIALIZATION_BRACKET.replace("(1 : UInt8)", "(7 : UInt8)");
+    for (count, status) in [(0, 0), (1, 7)] {
+        let label = format!("two-specialization bracket, {count} arguments");
+        let run = build_and_run_source_with(&label, &source, &arguments(count));
+        assert_native_matches_interpreter(&label, &run);
+        assert_eq!(run.native_status, Some(status), "{label}: the program ran to its own exit");
+    }
 }
 
 /// The aggregate ownership meet guard's family (Architect evt_1xjke9za39d5p).

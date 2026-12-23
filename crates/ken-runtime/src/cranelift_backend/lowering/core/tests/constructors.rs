@@ -11330,3 +11330,115 @@ fn selection_template_with_boundary_closure_is_refused_not_inlined() {
         "a run-time-selected transfer template holds a form the transfer helper does not rebuild"
     );
 }
+
+/// Durable invariant (Architect evt_6d2vh7xze0kbp). MEASURED: over a planned
+/// slot with two labels, the verdict on the arm of one member's body, for its
+/// own label, for the other label, for the other label when a checked-IH
+/// transport serves the body, and when the bound context's residual is of no
+/// planned slot; and the error that residual's decode still raises. CLAIMED:
+/// the verdict reads the transport, the bound context and its residual where
+/// the arm itself reads them, so an arm that would report a planner error is
+/// kept to report it. THE GAP: the last two plans are edited by hand; no
+/// source program is known to give either.
+#[test]
+fn a_labelled_arm_is_judged_by_what_its_own_copy_binds() {
+    let source = checked_transport_mixed_invocation_return_fixture();
+    let seed_env =
+        NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
+    let plan = || {
+        plan_static_transition_graph_with_symbols(
+            &source, &BTreeMap::new(), &crate::NativeProcessSymbols::legacy_prelude(),
+            AbiRootIngress::Process, true,
+        ).expect("the fixture plans")
+    };
+    let planned = plan();
+    let [slot] = planned.recursive_carrier_slots() else { panic!("the fixture plans one slot") };
+    let slot = slot.clone();
+    assert_eq!(slot.flow.len(), 2, "the slot has two labels");
+    let units = planned.continuation_units().expect("units project");
+    let unit = units.iter()
+        .find(|unit| slot.variant(unit.id()).is_ok_and(|variant|
+            variant.schema == RecursiveCarrierMemberSchema::Residual))
+        .expect("one member decodes a residual");
+    let (owner, body) = (unit.emission_owner(), unit.worker_body_origin());
+    let own = slot.variant(unit.id()).unwrap().label.expect("a labelled member");
+    let other = 1 - own;
+    let coordinates = CarriedInvocationCoordinates {
+        continuation_origin: slot.eliminator,
+        recursive_position: slot.position,
+    };
+    let context = planned
+        .carried_invocation_context_in(Some(owner), slot.eliminator, slot.position, body)
+        .expect("resolves").expect("the member's own copy binds a context");
+    let judge = |plan, label| {
+        let mut compiler = bare_carrier_test_lowering(&seed_env, plan);
+        compiler.defining_emission_owner = Some(owner);
+        compiler.labelled_arm(&slot, label, body, coordinates).expect("judges")
+    };
+
+    assert_eq!(judge(plan(), own), LabelledArm::Reaches, "its own label");
+    assert_eq!(judge(plan(), other), LabelledArm::OnlyRefuses, "the other label");
+
+    let mut served = plan();
+    served.retarget_checked_ih_transport_for_test(owner, body);
+    assert_eq!(judge(served, other), LabelledArm::HasTransport, "a transport serves the body");
+
+    let moved = || {
+        let mut moved = plan();
+        moved.move_bound_residual_off_its_slot_for_test(context);
+        moved
+    };
+    assert_eq!(judge(moved(), other), LabelledArm::OtherSlot, "a residual of no planned slot");
+    let refusal = ac_c7_try_compile_edge_with_operands(&seed_env, moved(), 1, |compiler, builder, operands| {
+        let disposition = compiler.static_transition_plan
+            .recursive_residual_for_bound_context(context)?
+            .expect("the context still decodes a residual").clone();
+        let word = CarriedResidualWord::issue(operands[0], RecursiveCarrierSlotKey::of(&slot));
+        compiler.decode_recursive_residual(builder, word, &disposition)?;
+        Ok(operands[0])
+    });
+    let Err(refusal) = refusal else { panic!("the kept arm decoded a residual of no slot") };
+    assert!(
+        format!("{refusal:?}").contains("the bound residual has no planner slot"),
+        "the kept arm reports its planner error: {refusal:?}"
+    );
+}
+
+/// Durable invariant (Architect evt_1pbmjtz8842jr). MEASURED: the production
+/// switch, emitted for the labels 1 and 3, run on every label from 0 to 4.
+/// CLAIMED: an arm runs for its own label and for no other, wherever it stands
+/// among the arms, and a label without an arm returns -1. THE GAP: the row
+/// chooses the labels. That each dispatch hands over the labels of its own arms
+/// is measured on two programs, in ken-cli's
+/// `assert_dispatches_only_reachable_labels`.
+#[test]
+fn a_labelled_switch_runs_the_arm_of_its_label() {
+    const LABELS: [u32; 2] = [1, 3];
+    const ANSWER: i64 = 40;
+    let fixture = ac_c7_ctor("Alpha");
+    let (plan, _) = planned_root_occurrence(&fixture);
+    let seed_env =
+        NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
+    let emitted = ac_c7_try_compile_edge_with_operands(&seed_env, plan, 1, |compiler, builder, operands| {
+        let answer = compiler.emit_labelled_switch(
+            builder, operands[0], &LABELS,
+            |compiler, builder, index| {
+                let answer = builder.ins().iconst(types::I64, ANSWER + index as i64);
+                compiler.emit_carrier_immediate(builder, BoundaryTag::ImmediateInt, answer)
+            },
+        )?;
+        let LoweringOperand::Carried(answer) = answer else { panic!("the arms join as values") };
+        Ok(answer.word)
+    });
+    let (_module, code) = emitted.unwrap_or_else(|error| panic!("the switch emits: {error:?}"));
+    // SAFETY: the rig's signature is (arena, one word) -> word, and the module
+    // that owns the code is alive.
+    let run: extern "C" fn(*mut u64, i64) -> i64 = unsafe { std::mem::transmute(code) };
+    let mut store = crate::boundary_value::BoundaryValueStore::new();
+    let (_arena, base) = ac_c7_bind_arena(&mut store);
+    let answers = (0..5).map(|label| match run(base, label) {
+        -1 => None,
+        word => Some(crate::boundary_value::BoundaryWord(word as u64).signed_payload()),
+    }).collect::<Vec<_>>();
+    assert_eq!(answers, [None, Some(ANSWER), None, Some(ANSWER + 1), None], "the answer to each label");
+}
