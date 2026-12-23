@@ -65,7 +65,7 @@ import Data.Collections.Derived (list_append)
 
 import Data.Numeric.Binary (nat_of_bin)
 
-import Data.Numeric.Nat.Arithmetic (mul)
+import Data.Numeric.Nat.Arithmetic (mul, nat_to_int)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -1062,23 +1062,17 @@ fn utc_of (at : Moment) : UtcDateTime =
 
 fn year (at : Moment) : Int = civil_year (utc_date (utc_of at))
 
-fn month (at : Moment) : Int = int_of_nat (civil_month (utc_date (utc_of at)))
+fn month (at : Moment) : Int = nat_to_int (civil_month (utc_date (utc_of at)))
 
-fn day (at : Moment) : Int = int_of_nat (civil_month_day (utc_date (utc_of at)))
+fn day (at : Moment) : Int = nat_to_int (civil_month_day (utc_date (utc_of at)))
 
-fn day_of_year (at : Moment) : Int = int_of_nat (civil_ordinal_day (utc_date (utc_of at)))
+fn day_of_year (at : Moment) : Int = nat_to_int (civil_ordinal_day (utc_date (utc_of at)))
 
-fn hour (at : Moment) : Int = int_of_nat (nat_of_bin (civil_hour (utc_clock (utc_of at))))
+fn hour (at : Moment) : Int = nat_to_int (nat_of_bin (civil_hour (utc_clock (utc_of at))))
 
-fn minute (at : Moment) : Int = int_of_nat (nat_of_bin (civil_minute (utc_clock (utc_of at))))
+fn minute (at : Moment) : Int = nat_to_int (nat_of_bin (civil_minute (utc_clock (utc_of at))))
 
-fn second (at : Moment) : Int = int_of_nat (nat_of_bin (civil_second (utc_clock (utc_of at))))
-
-fn int_of_nat (n : Nat) : Int =
-  match n {
-    Zero ↦ 0;
-    Suc less ↦ add_int 1 (int_of_nat less)
-  }
+fn second (at : Moment) : Int = nat_to_int (nat_of_bin (civil_second (utc_clock (utc_of at))))
 
 -- 12, 1, 2 and on to 11, twice a day.
 fn hour_of_twelve (at : Moment) : Int = add_int (mod_int (add_int (hour at) 11) 12) 1
@@ -1256,9 +1250,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   `Data.Time.CivilDate`, and printing takes a small part of a second. The
   tests check the tool once and run the checked program for many rows.
 - **The calendar's fields need a conversion.** `civil_year` is an `Int`, the
-  clock's fields are `BinNat`, and the month and the days are `Nat`. The
-  package converts each of them to `Int` for its own renderings but does not
-  export that, so `int_of_nat` is written again here.
+  clock's fields are `BinNat`, and the month and the days are `Nat`. The tool
+  converts the others to `Int` with `nat_to_int`, the clock's through
+  `nat_of_bin` first.
 - **Month names are written here.** The package exports the abbreviations of
   the weekdays but not those of the months, and full names of neither.
 - **A literal match needs `_` for the rest,** not a name, and a match on

@@ -9,6 +9,8 @@ import Capability.Process.Exit (exit_with_message, host_bind, host_console, host
 import Capability.System.IO
   (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
 
+import Data.Numeric.Nat.Arithmetic (nat_to_int)
+
 import Data.Text.Lines
   (Counts, count_bytes, counts_bytes_seen, counts_lines, counts_words, counts_zero)
 
@@ -153,16 +155,6 @@ proc report
         Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
         Ok _ ↦ next
       })
-
--- Counts holds unary Nats. Rendering walks each one once with an Int
--- accumulator, in constant stack.
-fn nat_to_int (n : Nat) : Int = nat_to_int_from (0 : Int) n
-
-fn nat_to_int_from (acc : Int) (n : Nat) : Int =
-  match n {
-    Zero ↦ acc;
-    Suc m ↦ nat_to_int_from (add_int acc (1 : Int)) m
-  }
 
 fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
 

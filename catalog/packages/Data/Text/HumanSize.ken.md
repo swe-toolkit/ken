@@ -54,7 +54,7 @@ import Core.Logic.Conjunction (and)
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_r, mul_add_distrib_l)
+import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_r, mul_add_distrib_l, nat_to_int)
 
 import Data.Numeric.Nat.Order
   (lt_nat,
@@ -164,14 +164,8 @@ pub fn human_step (s : HumanScale) (h : HumanSize) : Nat =
 
 const dec_ten : BinPos = PosBit False (PosBit True (PosBit False PosOne))
 
-fn natural_int (n : Nat) : Int =
-  match n {
-    Zero ↦ (0 : Int);
-    Suc less ↦ add_int (natural_int less) (1 : Int)
-  }
-
 fn human_digits (n : Nat) : Bytes =
-  bytes_encode (list_char_to_string (render_decimal (natural_int n)))
+  bytes_encode (list_char_to_string (render_decimal (nat_to_int n)))
 
 pub fn human_render (s : HumanScale) (h : HumanSize) : Bytes =
   match h {

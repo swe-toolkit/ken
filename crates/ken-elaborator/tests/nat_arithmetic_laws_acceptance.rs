@@ -53,6 +53,9 @@ fn entry_elaborates_and_registers_the_free_laws() {
         "Data.Numeric.Nat.Arithmetic.mul_add_distrib_l",
         "Data.Numeric.Nat.Arithmetic.mul_add_distrib_r",
         "Data.Numeric.Nat.Arithmetic.add_cancel_r",
+        "Data.Numeric.Nat.Arithmetic.nat_to_int",
+        "Data.Numeric.Nat.Arithmetic.nat_to_int::zero",
+        "Data.Numeric.Nat.Arithmetic.nat_to_int::suc",
     ] {
         assert!(
             env.globals.contains_key(name),
@@ -89,6 +92,55 @@ fn additive_cancellation_is_public_at_its_generic_type() {
              add_cancel_r a b c",
     )
     .expect("promoted Nat additive cancellation has its unchanged generic type");
+}
+
+/// Promise class: durable invariant. MEASURED: a client that imports only
+/// `nat_to_int` and names its own 0 and 1 proves both conversion laws, the
+/// `Suc` law for an open `n`; the same client with 2 for the step is refused.
+/// CLAIMED: the laws are usable without the package's private accumulator or
+/// constants, and `Suc` adds exactly 1.
+/// THE GAP: the laws fix the kernel's `nat_to_int`; the run-time value of a
+/// large count is `ken-cli::cat_nat_to_int_large_count`.
+#[test]
+fn nat_to_int_laws_serve_a_client_and_fix_the_step() {
+    let client = |step: &str| {
+        let mut env = ElabEnv::new().expect("base environment");
+        load_arithmetic(&mut env);
+        env.elaborate_file(&format!(
+            "import Data.Numeric.Nat.Arithmetic (nat_to_int)\n\
+             const none : Int = 0\n\
+             const step : Int = {step}\n\
+             theorem client_zero : Equal Int (nat_to_int Zero) none = proof zero for nat_to_int\n\
+             theorem client_suc (n : Nat)\n\
+               : Equal Int (nat_to_int (Suc n)) (add_int (nat_to_int n) step) =\n\
+                 (proof suc for nat_to_int) n"
+        ))
+        .map(|_| ())
+    };
+    client("1").expect("both laws apply in a client at their stated types");
+    let refused = format!(
+        "{:?}",
+        client("2").expect_err("a step of 2 must be refused")
+    );
+    assert!(refused.contains("TypeMismatch"), "{refused}");
+}
+
+/// Promise class: durable invariant. The conversion computes in the kernel on
+/// a closed natural, and a neighbouring wrong value is refused.
+#[test]
+fn nat_to_int_computes_on_a_concrete_natural() {
+    let three_is = |value: &str| {
+        let mut env = ElabEnv::new().expect("base environment");
+        load_arithmetic(&mut env);
+        env.elaborate_file(&format!(
+            "import Data.Numeric.Nat.Arithmetic (nat_to_int)\n\
+             const expected : Int = {value}\n\
+             theorem three : Equal Int (nat_to_int (Suc (Suc (Suc Zero)))) expected = Proved"
+        ))
+        .map(|_| ())
+    };
+    three_is("3").expect("Suc (Suc (Suc Zero)) converts to 3");
+    three_is("4").expect_err("Suc (Suc (Suc Zero)) does not convert to 4");
 }
 
 #[test]

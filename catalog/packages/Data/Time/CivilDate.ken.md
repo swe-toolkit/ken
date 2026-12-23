@@ -25,7 +25,7 @@ import Core.Classes.LawfulClasses (IsTrue, bool_and, leq_nat)
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Numeric.Nat.Arithmetic (add, add_cancel_r, mul, mul_add_distrib_r)
+import Data.Numeric.Nat.Arithmetic (add, add_cancel_r, mul, mul_add_distrib_r, nat_to_int)
 
 import Data.Numeric.Nat.Order
   (lt_nat, leq_nat_add_left_bound, leq_nat_add_right_bound, leq_nat_mul_right_mono)
@@ -121,7 +121,7 @@ pub fn render_utc_default (utc : UtcDateTime) : Bytes =
       (Cons Bytes (b" ")
       (Cons Bytes (month_abbrev d)
       (Cons Bytes (b" ")
-      (Cons Bytes (space_day (natural_to_int (civil_month_day d)))
+      (Cons Bytes (space_day (nat_to_int (civil_month_day d)))
       (Cons Bytes (b" ")
       (Cons Bytes (utc_clock_text (utc_clock utc))
       (Cons Bytes (b" UTC ")
@@ -143,7 +143,7 @@ pub fn render_utc_rfc_email (utc : UtcDateTime) : Bytes =
     join_text
       (Cons Bytes (weekday_abbrev (utc_weekday utc))
       (Cons Bytes (b", ")
-      (Cons Bytes (pad2 (natural_to_int (civil_month_day d)))
+      (Cons Bytes (pad2 (nat_to_int (civil_month_day d)))
       (Cons Bytes (b" ")
       (Cons Bytes (month_abbrev d)
       (Cons Bytes (b" ")
@@ -172,9 +172,9 @@ pub fn utc_date_text (date : CivilDay) : Bytes =
   join_text
     (Cons Bytes (pad4 (civil_year date))
     (Cons Bytes (b"-")
-    (Cons Bytes (pad2 (natural_to_int (civil_month date)))
+    (Cons Bytes (pad2 (nat_to_int (civil_month date)))
     (Cons Bytes (b"-")
-    (Cons Bytes (pad2 (natural_to_int (civil_month_day date)))
+    (Cons Bytes (pad2 (nat_to_int (civil_month_day date)))
     (Nil Bytes))))))
 
 pub fn utc_clock_text (clock : CivilClock) : Bytes =
@@ -2336,12 +2336,6 @@ fn binary_to_int (n : BinNat) : Int =
   match n {
     BinZero ↦ 0;
     BinOf p ↦ pos_to_int p
-  }
-
-fn natural_to_int (n : Nat) : Int =
-  match n {
-    Zero ↦ 0;
-    Suc more ↦ add_int 1 (natural_to_int more)
   }
 
 const epoch_shift : Int = 62167219200

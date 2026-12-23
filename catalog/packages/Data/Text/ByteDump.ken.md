@@ -60,7 +60,7 @@ import Data.Collections.Derived (list_append, list_concat, map, reverse, reverse
 
 import Data.Collections.List (length)
 
-import Data.Numeric.Nat.Arithmetic (add, mul)
+import Data.Numeric.Nat.Arithmetic (add, mul, nat_to_int)
 
 import Data.Numeric.Nat.Order (leq_nat_add_right_bound, leq_nat_weaken_right, lt_nat)
 
@@ -356,12 +356,6 @@ LF. `dump_end_line` draws the end address through `dump_address_digits`,
 which finishes and draws its digits the same way.
 
 ```ken
-fn dump_digit_int (digit : Nat) : Int =
-  match digit {
-    Zero ↦ (0 : Int);
-    Suc k ↦ add_int (1 : Int) (dump_digit_int k)
-  }
-
 fn dump_glyph (value : Int) : UInt8 =
   int_to_uint8_raw
     (match leq_int value (9 : Int) {
@@ -370,7 +364,7 @@ fn dump_glyph (value : Int) : UInt8 =
     })
 
 fn dump_glyphs (digits : List Nat) : List UInt8 =
-  map Nat UInt8 (λdigit. dump_glyph (dump_digit_int digit)) digits
+  map Nat UInt8 (λdigit. dump_glyph (nat_to_int digit)) digits
 
 fn dump_row_address (address : Option DumpRadix) (state : List Nat) : List UInt8 =
   match address {
