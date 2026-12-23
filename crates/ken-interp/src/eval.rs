@@ -3818,6 +3818,16 @@ fn probe_directory_handle(parent: &RootedHandle, leaf: &[u8]) -> io::Result<()> 
     )?)
 }
 
+/// Whether the leaf is a FIFO, which a write or an append refuses instead of
+/// waiting for a reader. An error, such as a missing leaf, is left to the open
+/// that follows.
+#[cfg(target_os = "linux")]
+fn names_fifo(parent: &RootedHandle, leaf: &[u8]) -> bool {
+    PathComponent::new(leaf)
+        .and_then(|leaf| ken_host::is_fifo_at(parent, &leaf))
+        .unwrap_or(false)
+}
+
 #[cfg(target_os = "linux")]
 fn readlinkat_bytes(parent: &RootedHandle, leaf: &[u8]) -> io::Result<Vec<u8>> {
     Ok(ken_host::readlink_at(parent, &PathComponent::new(leaf)?)?)
@@ -4190,16 +4200,22 @@ impl HostHandler for PosixHost {
                     HostOpenRequest::Metadata
                 } else if op == FsOpKind::Enumerate || directory_leaf {
                     HostOpenRequest::ReadDirectory
-                } else if writes_leaf {
-                    HostOpenRequest::ReadWrite
                 } else {
                     HostOpenRequest::Read
                 };
-                // A write through a directory leaf only classifies the leaf,
-                // with a probe that needs no permission on it: a directory,
-                // readable or not, is EISDIR, as opening `d/` for writing is
-                // on Linux. Any other answer takes the error path below.
-                let opened = if last && directory_leaf && writes_leaf {
+                // A write opens nothing here: it resolves to its parent and
+                // leaf, and the operation then makes the one open it needs.
+                // Only a link takes the error path below. A write through a
+                // directory leaf only classifies the leaf, with a probe that
+                // needs no permission on it: a directory, readable or not, is
+                // EISDIR, as opening `d/` for writing is on Linux. Any other
+                // answer takes the error path below.
+                let opened = if last && writes_leaf && !directory_leaf {
+                    if readlinkat_bytes(&current, &component).is_err() {
+                        return Ok(Resolution::Parent(current, component));
+                    }
+                    Err(io::Error::other("the final component is a symlink"))
+                } else if last && directory_leaf && writes_leaf {
                     match probe_directory_handle(&current, &component) {
                         Ok(()) => {
                             return Err(ResolveError::Io(io::Error::from(
@@ -4269,20 +4285,18 @@ impl HostHandler for PosixHost {
                             pending = replacement;
                             index = 0;
                         }
-                        Err(_)
-                            if error.kind() == io::ErrorKind::NotFound
-                                && last
-                                && writes_leaf
-                                && !directory_leaf =>
-                        {
-                            return Ok(Resolution::Parent(current, component));
-                        }
                         Err(_) => return Err(ResolveError::Io(error)),
                     },
                 }
             }
             // A followed link ended at a directory already held (`.` or
-            // `..`). Only metadata and a mode change use that hold as it is.
+            // `..`). Only metadata and a mode change use that hold as it is,
+            // and a write has no file there to act on.
+            if writes_leaf {
+                return Err(ResolveError::Io(io::Error::from(
+                    io::ErrorKind::IsADirectory,
+                )));
+            }
             let held = stack.last().expect("root handle").clone();
             if matches!(op, FsOpKind::Metadata | FsOpKind::ChangeMode) {
                 return Ok(Resolution::Existing(held));
@@ -4318,13 +4332,10 @@ impl HostHandler for PosixHost {
     ) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         {
-            if policy == HostCreatePolicy::CreateNew {
-                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
-            }
-            if policy == HostCreatePolicy::CreateOrKeep {
-                return Ok(());
-            }
-            Ok(ken_host::replace(handle, bytes)?)
+            // This host resolves every write to a parent and leaf, so only a
+            // held directory could arrive here.
+            let _ = (handle, policy, bytes);
+            Err(io::Error::from(io::ErrorKind::IsADirectory))
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -4345,18 +4356,23 @@ impl HostHandler for PosixHost {
             let request = match policy {
                 HostCreatePolicy::CreateNew => HostOpenRequest::CreateNew,
                 HostCreatePolicy::CreateOrTruncate => HostOpenRequest::CreateOrTruncate,
-                // Resolution already observed this leaf as missing.  The
-                // create must remain exclusive so a concurrently appearing
-                // file is preserved rather than opened and overwritten.
+                // Exclusive, so an existing entry is kept without being
+                // opened, even one that has just appeared.
                 HostCreatePolicy::CreateOrKeep => HostOpenRequest::CreateNew,
             };
+            if policy == HostCreatePolicy::CreateOrTruncate && names_fifo(parent, leaf) {
+                return Err(io::Error::from(io::ErrorKind::InvalidInput));
+            }
             match openat_handle(parent, leaf, request) {
                 Ok(handle) => Ok(ken_host::write_new(&handle, bytes)?),
                 Err(error)
                     if policy == HostCreatePolicy::CreateOrKeep
                         && error.kind() == io::ErrorKind::AlreadyExists =>
                 {
-                    Ok(())
+                    match probe_directory_handle(parent, leaf) {
+                        Ok(()) => Err(io::Error::from(io::ErrorKind::IsADirectory)),
+                        Err(_) => Ok(()),
+                    }
                 }
                 Err(error) => Err(error),
             }
@@ -4371,7 +4387,10 @@ impl HostHandler for PosixHost {
     fn fs_append_at(&mut self, handle: &Self::Handle, bytes: &[u8]) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         {
-            Ok(ken_host::append(handle, bytes)?)
+            // This host resolves every append to a parent and leaf, so only a
+            // held directory could arrive here.
+            let _ = (handle, bytes);
+            Err(io::Error::from(io::ErrorKind::IsADirectory))
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -4388,6 +4407,9 @@ impl HostHandler for PosixHost {
     ) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         {
+            if names_fifo(parent, leaf) {
+                return Err(ken_host::append_to_fifo_error_v1());
+            }
             let handle = openat_handle(parent, leaf, HostOpenRequest::AppendOrCreate)?;
             Ok(ken_host::append(&handle, bytes)?)
         }
@@ -8888,8 +8910,8 @@ mod px8r_create_or_keep_race_tests {
         let mut host = PosixHost::new_at(&root);
         let parent = host.root().unwrap();
 
-        // Model the resolver/create gap: the resolver returned Parent, then a
-        // competitor installed the leaf before fs_create_file_at ran.
+        // A competitor installed the leaf after the path was resolved and
+        // before the create.
         std::fs::write(root.join("appeared.bin"), b"competitor").unwrap();
         host.fs_create_file_at(
             &parent,

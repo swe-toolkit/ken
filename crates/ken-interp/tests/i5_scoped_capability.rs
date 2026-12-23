@@ -320,10 +320,11 @@ fn metadata_reports_a_final_link_itself_or_follows_it_by_policy_on_both_hosts() 
 /// Promise class: durable invariant (ADR 0017 §3b step 4).
 ///
 /// MEASURED: on `PosixHost` under `FollowWithinScope`, a link that ends at a
-/// directory the resolver already holds: reading it is `IsDirectory`, and
-/// changing its mode changes that directory. CLAIMED: the resolver holds
-/// parents without opening them for reading, and never hands such a hold to an
-/// operation that reads. THE GAP: writes through such a link are not driven.
+/// directory the resolver already holds: reading or replacing it is
+/// `IsDirectory`, and changing its mode changes that directory. CLAIMED: the
+/// resolver holds parents without opening them for reading, and never hands
+/// such a hold to an operation that reads or writes. THE GAP: an append and
+/// the other two policies resolve as this write does, but are not driven.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
@@ -347,19 +348,21 @@ fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
         )
         .unwrap();
     for path in [b"self".as_slice(), b"real/up"] {
-        let answer = drive(&env, &mut posix, &cap, path, DriverOp::Read);
-        assert_err(&env, &answer);
-        let EvalVal::Ctor { args, .. } = &answer else {
-            unreachable!("assert_err saw a constructor");
-        };
-        let Some(EvalVal::Ctor { args: fields, .. }) = args.last() else {
-            panic!("an Err carries a FileError");
-        };
-        assert!(
-            matches!(fields.last(), Some(EvalVal::Ctor { id, .. })
-                if env.elab.globals.get("IOError.IsDirectory") == Some(id)),
-            "{fields:?}"
-        );
+        for operation in [DriverOp::Read, DriverOp::Write(b"new")] {
+            let answer = drive(&env, &mut posix, &cap, path, operation);
+            assert_err(&env, &answer);
+            let EvalVal::Ctor { args, .. } = &answer else {
+                unreachable!("assert_err saw a constructor");
+            };
+            let Some(EvalVal::Ctor { args: fields, .. }) = args.last() else {
+                panic!("an Err carries a FileError");
+            };
+            assert!(
+                matches!(fields.last(), Some(EvalVal::Ctor { id, .. })
+                    if env.elab.globals.get("IOError.IsDirectory") == Some(id)),
+                "{fields:?}"
+            );
+        }
         let mode = || {
             let found = std::fs::metadata(directory.join("dir1")).unwrap();
             found.permissions().mode() & 0o7777
@@ -374,6 +377,45 @@ fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
             &drive(&env, &mut posix, &cap, path, DriverOp::ChangeMode(0o700)),
         );
         assert_eq!(mode(), 0o700);
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// Promise class: durable invariant (ADR 0017 §3b step 4).
+///
+/// MEASURED: on `PosixHost` under `FollowWithinScope`, a write through a link
+/// to a file replaces that file, one through a dangling link creates the
+/// target, and both links remain. CLAIMED: the write acts on the entry the
+/// walk ends at, never on the link. THE GAP: the native lane has no
+/// `FollowWithinScope` grant.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_write_through_a_followed_link_acts_on_its_target() {
+    let env = fs_env();
+    let directory =
+        std::env::temp_dir().join(format!("ken-i5-followed-write-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(directory.join("dir1/real")).unwrap();
+    std::fs::write(directory.join("dir1/real/x"), b"before").unwrap();
+    for (target, link) in [("real/x", "link"), ("real/created", "dangling")] {
+        std::os::unix::fs::symlink(target, directory.join("dir1").join(link)).unwrap();
+    }
+    let mut posix = ken_interp::PosixHost::new_at(&directory);
+    let cap = posix
+        .mint_scoped_fs_cap(
+            AUTH_FULL,
+            b"dir1",
+            RightSet::ALL,
+            SymlinkPolicy::FollowWithinScope,
+        )
+        .unwrap();
+    for (link, target) in [("link", "real/x"), ("dangling", "real/created")] {
+        let write = DriverOp::Write(b"new");
+        let answer = drive(&env, &mut posix, &cap, link.as_bytes(), write);
+        assert_ok(&env, &answer);
+        let dir1 = directory.join("dir1");
+        assert_eq!(std::fs::read(dir1.join(target)).unwrap(), b"new");
+        assert!(dir1.join(link).symlink_metadata().unwrap().is_symlink());
     }
     std::fs::remove_dir_all(directory).unwrap();
 }

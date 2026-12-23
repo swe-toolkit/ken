@@ -849,7 +849,11 @@ impl ProcessHost {
         }
     }
 
-    fn create_missing_file(
+    /// Create the file, or act on the one that exists, in one open. An
+    /// existing file needs only what its policy uses: `CreateNew` and
+    /// `CreateOrKeep` need no permission on it, and `CreateOrTruncate` only
+    /// write permission.
+    fn create_file(
         parent: &RootedHandle,
         leaf: &PathComponent,
         policy: CreatePolicyV1,
@@ -858,18 +862,26 @@ impl ProcessHost {
         let request = match policy {
             CreatePolicyV1::CreateNew => OpenRequest::CreateNew,
             CreatePolicyV1::CreateOrTruncate => OpenRequest::CreateOrTruncate,
-            // This is the second phase after observing NotFound. Keep it
-            // exclusive so a file created by a competing process between
-            // observation and open is never overwritten.
+            // Exclusive, so an existing entry is kept without being opened,
+            // even one that a competing process has just created.
             CreatePolicyV1::CreateOrKeep => OpenRequest::CreateNew,
         };
+        // An error here, such as a missing entry, is left to the open.
+        if policy == CreatePolicyV1::CreateOrTruncate
+            && crate::is_fifo_at(parent, leaf).unwrap_or(false)
+        {
+            return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
+        }
         match crate::open_at(parent, leaf, request) {
             Ok(handle) => crate::write_new(&handle, bytes).map_err(host_error),
             Err(error)
                 if policy == CreatePolicyV1::CreateOrKeep
                     && error.kind() == io::ErrorKind::AlreadyExists =>
             {
-                Ok(())
+                match crate::probe_directory_at(parent, leaf) {
+                    Ok(()) => Err(FileErrorCauseV1::Io(IoErrorIdentityV1::IsDirectory)),
+                    Err(_) => Ok(()),
+                }
             }
             Err(error) => Err(host_error(error)),
         }
@@ -989,22 +1001,7 @@ impl HostEffectBackendV1 for ProcessHost {
         if target.directory_leaf {
             return Err(Self::directory_leaf_write_refusal(&target));
         }
-        let ScopedLeaf { parent, leaf, .. } = target;
-        match crate::open_at(&parent, &leaf, OpenRequest::ReadWrite) {
-            Ok(handle) => match policy {
-                CreatePolicyV1::CreateNew => {
-                    Err(FileErrorCauseV1::Io(IoErrorIdentityV1::AlreadyExists))
-                }
-                CreatePolicyV1::CreateOrKeep => Ok(()),
-                CreatePolicyV1::CreateOrTruncate => {
-                    crate::replace(&handle, bytes).map_err(host_error)
-                }
-            },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Self::create_missing_file(&parent, &leaf, policy, bytes)
-            }
-            Err(error) => Err(host_error(error)),
-        }
+        Self::create_file(&target.parent, &target.leaf, policy, bytes)
     }
 
     fn fs_append_file(
@@ -1016,6 +1013,12 @@ impl HostEffectBackendV1 for ProcessHost {
         let target = Self::parent(grant, path)?;
         if target.directory_leaf {
             return Err(Self::directory_leaf_write_refusal(&target));
+        }
+        // An error here, such as a missing entry, is left to the open.
+        if crate::is_fifo_at(&target.parent, &target.leaf).unwrap_or(false) {
+            return Err(FileErrorCauseV1::Io(crate::io_error_identity_v1(
+                &crate::append_to_fifo_error_v1(),
+            )));
         }
         let handle = crate::open_at(&target.parent, &target.leaf, OpenRequest::AppendOrCreate)
             .map_err(host_error)?;
@@ -3465,11 +3468,10 @@ mod tests {
         let parent = crate::open_root(&root_path).unwrap();
         let leaf = crate::PathComponent::new(b"appeared.bin").unwrap();
 
-        // Model the race boundary exactly: resolution observed NotFound, then
-        // a competitor installed the leaf before the create phase began.
+        // A competitor installed the leaf after the path was resolved and
+        // before the create.
         std::fs::write(root.join("appeared.bin"), b"competitor").unwrap();
-        ProcessHost::create_missing_file(&parent, &leaf, CreatePolicyV1::CreateOrKeep, b"ours")
-            .unwrap();
+        ProcessHost::create_file(&parent, &leaf, CreatePolicyV1::CreateOrKeep, b"ours").unwrap();
 
         assert_eq!(
             std::fs::read(root.join("appeared.bin")).unwrap(),
