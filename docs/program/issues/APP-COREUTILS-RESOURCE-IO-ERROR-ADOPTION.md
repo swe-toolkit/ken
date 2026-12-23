@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-RESOURCE-IO-ERROR-ADOPTION
 title: "Eleven tools each carry a twelve-arm match from a ResourceError to its host error. Call Capability.System.ErrorText.resource_io_error instead, with no change in output"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

@@ -6,7 +6,7 @@ owner: foundation
 size: S
 tier: T2
 gate: architect
-depends_on: [APP-COREUTILS-WC-DROP-IN]
+depends_on: [APP-COREUTILS-WC-DROP-IN, APP-COREUTILS-CSPLIT]
 blocks: []
 github: null
 origin: "Architect review of APP-COREUTILS-WC-DROP-IN (evt_3m0v1xnbpmhft). Operator 2026-07-11: an idiom seen twice belongs in the language's own support. Steward-framed 2026-12-23."
@@ -27,6 +27,10 @@ return the state they had reached when a read failed. `cat` and `wc` use them.
 - `examples/wc/wc.ken.md` has `fold_stdin`, a loop of at most 2^54 reads by
   structural recursion on a closed depth. `examples/cat/cat.ken.md` has
   `read_stdin`, the same loop with an effect at each chunk.
+- `examples/split/split.ken.md` has a third form, `repeat` over `Turn`: a step
+  that reads, writes and says when it is done. `csplit` repeats it. `split` and
+  `unexpand` each define `stdin_chunk` and `file_chunk`
+  (`evt_5bha4weaj5m43`).
 - `wc` and `env` each look a name up in the environment. Take that along only
   if one existing package is its plain home.
 
@@ -42,7 +46,8 @@ stop and report the mismatch; do not build around it.
 ## Acceptance
 
 - **AC-0 (Architect).** Rules the types and the laws, including whether the
-  loop with an effect per chunk is a second operation or the only one.
+  loop with an effect per chunk is a second operation or the only one, and
+  whether it covers `repeat`. If it does, `split` and `csplit` use it too.
 - **AC-1.** Each new arm has a law that states what it carries, as the present
   arms do. No new axiom.
 - **AC-2.** `wc` prints GNU's counts for a file whose second read fails, and its

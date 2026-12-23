@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-TEXT-BASIC-REGEX
 title: "No catalog function reads a regular expression from text. Contract a parser for POSIX basic regular expressions over bytes, with GNU's errors, that produces the expression the proved matcher runs"
-status: ready
+status: merged
 owner: spec
 size: M
 tier: T2
