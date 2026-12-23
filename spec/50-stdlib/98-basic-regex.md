@@ -48,14 +48,15 @@ and `|` are literal bytes.
   `LineEnd` only at the end or directly before `\)` or `\|`; `$*`
   repeats a literal dollar byte. The escapes `` \` `` and `\'` denote
   line start and end, respectively.
-- At the start of an expression or immediately after its leading `^` or
-  `` \` ``, `*`, `\+`, `\?`, and `\{` start a literal atom instead of
-  repeating one. Thus `^*\+$` matches a line of one or more asterisks.
+- At the start of an expression, or immediately after a zero-width test
+  written directly (`^` or `$` as an anchor, `` \` ``, `\'`, `\<`, `\>`,
+  `\b`, `\B`), `*`, `\+`, `\?`, and `\{` start a literal atom instead
+  of repeating one. Thus `^*\+$` matches a line of one or more asterisks,
+  and `\b*` finds an asterisk at a word edge. A test inside a group can
+  be repeated, as in `\(\b\)*`.
 - `.` is one byte other than zero. `\w` and `\s` are the word and space
   classes; `\W` and `\S` are their complements. `\<`, `\>`, `\b`, and
-  `\B` are word start, word end, a word edge, and its negation. Direct
-  repetition of a word edge is refused with `RepeatedEdge` rather than
-  reproducing GNU's never-matching repeated edge.
+  `\B` are word start, word end, a word edge, and its negation.
 - A backslash followed by `1`–`9` gives `BackReference`: general
   back-references do not denote regular languages. An otherwise
   unrecognized escape quotes its following byte. In particular `\0`,
@@ -112,10 +113,13 @@ word; a repeated all-empty plan need not be expanded.
 
 Errors are detected in reading order, with incomplete groups diagnosed
 when input ends. For intervals the delimiter is located before validating
-or bounding the numbers. This ordering, and the errors for unsupported
-back-references and repeated word edges, are Ken's contract, not a claim
-about GNU precedence. `basic_regex_error_text` returns only the following
-reason bytes, with no quotes, prefix, or newline added.
+or bounding the numbers. This ordering and the refusal of back-references
+are Ken's contract, not a claim about GNU precedence. If the pattern ends
+immediately after an opening `[` or its negation marker `[^`, report
+`UnfinishedBracket`. If a bracket expression already has a member, as in
+`[a`, `[]`, or `[^]`, but no closing delimiter, report `UnmatchedBracket`.
+`basic_regex_error_text` returns only the following reason bytes, with no
+quotes, prefix, or newline added.
 
 | Constructor | Reason |
 |---|---|
@@ -130,7 +134,7 @@ reason bytes, with no quotes, prefix, or newline added.
 | `BadCollation` | `Invalid collation character` |
 | `TrailingBackslash` | `Trailing backslash` |
 | `BackReference` | `Back-references are not supported` |
-| `RepeatedEdge` | `A word edge cannot be repeated` |
+| `UnfinishedBracket` | `Invalid regular expression` |
 
 ## 4. Independent language and search meaning
 

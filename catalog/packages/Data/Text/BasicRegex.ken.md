@@ -357,9 +357,11 @@ pub fn substring (p : List UInt8) (line : List UInt8) : Omega =
 
 ### Parser and error text
 
-The parser keeps the unfinished atom available for postfix operators, and
-uses a stack of saved expressions at group openings. It checks interval
-syntax and records the expansion cost before emitting the expression. The
+The parser keeps the unfinished atom available for postfix operators. A
+zero-width test written directly goes into the prefix instead, so the next
+postfix sign starts a literal atom. A stack saves expressions across group
+openings. The parser checks interval syntax and records the expansion cost
+before emitting the expression. The
 input-length fuel bounds the number of scanner steps, each of which
 consumes at least one byte.
 
@@ -376,7 +378,7 @@ pub data BasicRegexError =
   | BadCollation
   | TrailingBackslash
   | BackReference
-  | RepeatedEdge
+  | UnfinishedBracket
 
 export UnmatchedGroup,
   UnmatchedGroupEnd,
@@ -389,7 +391,7 @@ export UnmatchedGroup,
   BadCollation,
   TrailingBackslash,
   BackReference,
-  RepeatedEdge
+  UnfinishedBracket
 
 pub fn basic_regex_error_text (e : BasicRegexError) : Bytes =
   match e {
@@ -404,7 +406,7 @@ pub fn basic_regex_error_text (e : BasicRegexError) : Bytes =
     BadCollation ↦ b"Invalid collation character";
     TrailingBackslash ↦ b"Trailing backslash";
     BackReference ↦ b"Back-references are not supported";
-    RepeatedEdge ↦ b"A word edge cannot be repeated"
+    UnfinishedBracket ↦ b"Invalid regular expression"
   }
 
 fn is_code (b : UInt8) (k : Int) : Bool = eq_int (uint8_to_int b) k
@@ -725,10 +727,14 @@ fn bracket_rest
 
 fn read_bracket (fuel : Nat) (xs : List UInt8) : BracketRead =
   match xs {
-    Nil ↦ BracketError UnmatchedBracket;
+    Nil ↦ BracketError UnfinishedBracket;
     Cons b tail ↦
       match is_code b 94 {
-        True ↦ bracket_rest fuel True tail (Nil (Pair UInt8 UInt8)) True;
+        True ↦
+          match tail {
+            Nil ↦ BracketError UnfinishedBracket;
+            Cons _ _ ↦ bracket_rest fuel True tail (Nil (Pair UInt8 UInt8)) True
+          };
         False ↦ bracket_rest fuel False xs (Nil (Pair UInt8 UInt8)) True
       }
   }
@@ -808,34 +814,34 @@ data Build =
   | ChoiceBuild Build Build
   | RepeatBuild Build Int (Option Int)
 
-data Piece = PieceOf Build Int Bool
+data Piece = PieceOf Build Int
 
 data Frame = FrameOf (Option Piece) Piece (Option Piece) Bool
 
 data ParseStep = NextStep Frame (List Frame) (List UInt8) | StopStep BasicRegexError
 
-const empty_piece : Piece = PieceOf EmptyBuild 0 False
+const empty_piece : Piece = PieceOf EmptyBuild 0
 
 const initial_frame : Frame = FrameOf (None Piece) empty_piece (None Piece) True
 
 fn join_piece (l : Piece) (r : Piece) : Piece =
   match l {
-    PieceOf EmptyBuild _ _ ↦ r;
-    PieceOf left a _ ↦
+    PieceOf EmptyBuild _ ↦ r;
+    PieceOf left a ↦
       match r {
-        PieceOf EmptyBuild _ _ ↦ l;
-        PieceOf right b _ ↦ PieceOf (JoinBuild left right) (add_int a b) False
+        PieceOf EmptyBuild _ ↦ l;
+        PieceOf right b ↦ PieceOf (JoinBuild left right) (add_int a b)
       }
   }
 
 fn choice_piece (l : Piece) (r : Piece) : Piece =
   match l {
-    PieceOf left a _ ↦
+    PieceOf left a ↦
       match r {
-        PieceOf right b _ ↦
+        PieceOf right b ↦
           match eq_int (add_int a b) 0 {
             True ↦ empty_piece;
-            False ↦ PieceOf (ChoiceBuild left right) (add_int a b) False
+            False ↦ PieceOf (ChoiceBuild left right) (add_int a b)
           }
       }
   }
@@ -864,12 +870,12 @@ fn push_piece (p : Piece) (fr : Frame) : Frame =
       FrameOf alts (flush_piece prefix pending) (Some Piece p) False
   }
 
-fn push_leading (e : Edge) (fr : Frame) : Frame =
+fn push_edge (e : Edge) (fr : Frame) : Frame =
   match fr {
     FrameOf alts prefix pending _ ↦
       FrameOf
         alts
-        (join_piece (flush_piece prefix pending) (PieceOf (EdgeBuild e) 1 False))
+        (join_piece (flush_piece prefix pending) (PieceOf (EdgeBuild e) 1))
         (None Piece)
         False
   }
@@ -877,15 +883,10 @@ fn push_leading (e : Edge) (fr : Frame) : Frame =
 fn emit_byte
       (cls : ByteClass) (f : Frame) (stack : List Frame) (tail : List UInt8)
     : ParseStep =
-  NextStep (push_piece (PieceOf (ByteBuild cls) 1 False) f) stack tail
+  NextStep (push_piece (PieceOf (ByteBuild cls) 1) f) stack tail
 
 fn emit_edge (e : Edge) (f : Frame) (stack : List Frame) (tail : List UInt8) : ParseStep =
-  NextStep (push_piece (PieceOf (EdgeBuild e) 1 (inner e)) f) stack tail
-
-fn direct_piece (p : Piece) : Piece =
-  match p {
-    PieceOf b w _ ↦ PieceOf b w False
-  }
+  NextStep (push_edge e f) stack tail
 
 fn bracket_step (fuel : Nat) (f : Frame) (stack : List Frame) (tail : List UInt8) : ParseStep =
   match read_bracket fuel tail {
@@ -903,7 +904,7 @@ fn interval_repeat
       (tail : List UInt8)
     : ParseStep =
   match p {
-    PieceOf b n _ ↦
+    PieceOf b n ↦
       let
         copies_n : Int =
           match extra {
@@ -918,7 +919,7 @@ fn interval_repeat
             let next_piece : Piece =
               match eq_int weight 0 {
                 True ↦ empty_piece;
-                False ↦ PieceOf (RepeatBuild b lo extra) weight False
+                False ↦ PieceOf (RepeatBuild b lo extra) weight
               }
             in
               NextStep (FrameOf alts prefix (Some Piece next_piece) False) stack tail
@@ -973,18 +974,11 @@ fn quantify
       match pending {
         None ↦ emit_byte (Only as_byte) fr stack tail;
         Some p ↦
-          match p {
-            PieceOf _ _ at_word ↦
-              match at_word {
-                True ↦ StopStep RepeatedEdge;
-                False ↦
-                  match q {
-                    TimesAny ↦ interval_repeat 0 (None Int) p alts prefix stack tail;
-                    TimesSome ↦ interval_repeat 1 (None Int) p alts prefix stack tail;
-                    TimesMaybe ↦ interval_repeat 0 (Some Int 1) p alts prefix stack tail;
-                    TimesInterval ↦ read_interval p alts prefix stack tail
-                  }
-              }
+          match q {
+            TimesAny ↦ interval_repeat 0 (None Int) p alts prefix stack tail;
+            TimesSome ↦ interval_repeat 1 (None Int) p alts prefix stack tail;
+            TimesMaybe ↦ interval_repeat 0 (Some Int 1) p alts prefix stack tail;
+            TimesInterval ↦ read_interval p alts prefix stack tail
           }
       }
   }
@@ -1089,17 +1083,13 @@ fn escaped_step (b : UInt8) (tail : List UInt8) (f : Frame) (stack : List Frame)
     CloseGroup ↦
       match stack {
         Nil ↦ StopStep UnmatchedGroupEnd;
-        Cons outer rest ↦ NextStep (push_piece (direct_piece (finish_frame f)) outer) rest tail
+        Cons outer rest ↦ NextStep (push_piece (finish_frame f) outer) rest tail
       };
     Branch ↦ NextStep (begin_alternative f) stack tail;
     Plus ↦ quantify TimesSome b f stack tail;
     Maybe ↦ quantify TimesMaybe b f stack tail;
     Brace ↦ quantify TimesInterval b f stack tail;
-    BeginLine ↦
-      match at_start f {
-        True ↦ NextStep (push_leading LineStart f) stack tail;
-        False ↦ emit_edge LineStart f stack tail
-      };
+    BeginLine ↦ emit_edge LineStart f stack tail;
     EndLine ↦ emit_edge LineEnd f stack tail;
     EscEdge e ↦ emit_edge e f stack tail;
     EscClass s ↦ emit_byte s f stack tail;
@@ -1123,7 +1113,7 @@ fn step_parse
     Plain ↦ emit_byte (Only b) f stack xs;
     Caret ↦
       match at_start f {
-        True ↦ NextStep (push_leading LineStart f) stack xs;
+        True ↦ emit_edge LineStart f stack xs;
         False ↦ emit_byte (Only b) f stack xs
       };
     Dollar ↦
@@ -1199,7 +1189,7 @@ fn emit_build (b : Build) : Regex (Item ByteClass) =
 fn parse_plan (w : List UInt8) : Result BasicRegexError (Regex (Item ByteClass)) =
   match parse_from (length UInt8 w) w initial_frame (Nil Frame) {
     ParseError e ↦ Err BasicRegexError (Regex (Item ByteClass)) e;
-    Parsed (PieceOf plan _ _) ↦ Ok BasicRegexError (Regex (Item ByteClass)) (emit_build plan)
+    Parsed (PieceOf plan _) ↦ Ok BasicRegexError (Regex (Item ByteClass)) (emit_build plan)
   }
 
 fn parse_by (w : List UInt8) (plain : Bool) : Result BasicRegexError (Regex (Item ByteClass)) =
@@ -5723,9 +5713,9 @@ pub theorem interval_complete
 
 ## 5. Design notes
 
-The byte dialect is C-locale only. Back-references and direct repetition of
-word edges give named errors. Finite bounds above 255 and expansions above
-4,096 atoms are refused before emission; GNU's numeric limit is 32,767.
+The byte dialect is C-locale only. Back-references give a named error.
+Finite bounds above 255 and expansions above 4,096 atoms are refused before
+emission; GNU's numeric limit is 32,767.
 Error precedence is defined by this parser, not by GNU's implementation.
 
 ## 6. References

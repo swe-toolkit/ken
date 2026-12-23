@@ -6,7 +6,9 @@ Spec: `spec/50-stdlib/98-basic-regex.md`.
 The fixed inputs from SPEC-DATA-TEXT-BASIC-REGEX and the amended contract
 (`evt_5vhb12mtw9c2v`, incorporating `evt_2bsxxnbc09ney`) were run against GNU
 coreutils `csplit` 9.7 with `LC_ALL=C`, using `csplit -s in '%PATTERN%'` and a
-single input line followed by LF. The Ken rows below are byte fixtures; the
+single input line followed by LF. The direct-edge and unfinished-bracket
+correction (`evt_3e5qskgjs8hcm`) was checked the same way. The Ken rows
+below are byte fixtures; the
 test needs no GNU executable. The plain-pattern, extra collating-endpoint
 and error-order controls also follow §98 directly. No GNU source was used.
 
@@ -175,21 +177,41 @@ The line column excludes LF. A dash there means parse only. `True` and
 | `plain_empty` | `<empty>` | `an input` | `True` |
 | `plain_high_nul` | `<FF><00>` | `a<FF><00>z` | `True` |
 
-## stdlib/text/basic-regex-unsupported-forms
+## stdlib/text/basic-regex-quantifiers-after-direct-edges
+
+- spec: §2, §4.
+- given: the pattern and line bytes in the table.
+- expect: the successful parse and search decision shown for each row.
+- why: a quantifier after a direct edge starts a literal atom. The anchored
+  star row must consume `*`; without the anchors, repeating the edge zero
+  times could also return `True` on `a*`. The no-star rows guard against
+  that empty match. A group containing an edge is still repeatable.
+
+| Fixture | Pattern | Line | Result |
+|---|---|---|---|
+| `direct_word_edge_star_anchored` | `^a\b*$` | `a*` | `True` |
+| `direct_word_edge_star` | `\b*` | `a*` | `True` |
+| `direct_word_edge_brace` | `\b\{2\}` | `a{2}` | `True` |
+| `direct_word_edge_plus` | `\b\+` | `a+` | `True` |
+| `direct_word_edge_question` | `\b\?` | `a?` | `True` |
+| `absolute_end_star` | `\'*` | `a` | `False` |
+| `inner_absolute_start_star` | `` a\`* `` | `a` | `False` |
+| `grouped_word_edge_star` | `\(\b\)*a` | `ba` | `True` |
+| `direct_word_start_no_star` | `\<*a` | `a` | `False` |
+| `direct_word_edge_empty_no_star` | `\b*` | `<empty>` | `False` |
+| `direct_word_edge_no_star` | `\b*` | `a` | `False` |
+
+## stdlib/text/basic-regex-back-reference
 
 - spec: §2–§3.
-- given: the pattern and line bytes in the table.
-- expect: the parse or search result in the table.
-- why: GNU matches the back-reference on `aa` and never matches `\<*a`
-  on `a` or `\b*` on either empty text or `a`; Ken instead refuses both
-  forms by name.
+- given: `^\(a\)\1$`.
+- expect: `Err BackReference`.
+- why: GNU matches this pattern on `aa`, but Ken refuses back-references
+  instead of admitting a non-regular feature into the matcher.
 
 | Fixture | Pattern | Line | Result |
 |---|---|---|---|
 | `valid_gnu_backref` | `^\(a\)\1$` | — | `Err BackReference` |
-| `repeat_start_edge` | `\<*a` | — | `Err RepeatedEdge` |
-| `repeat_boundary_empty` | `\b*` | — | `Err RepeatedEdge` |
-| `repeat_boundary_word` | `\b*` | — | `Err RepeatedEdge` |
 
 ## stdlib/text/basic-regex-expansion-limits
 
@@ -239,12 +261,19 @@ The line column excludes LF. A dash there means parse only. `True` and
 - expect: the parse or search result in the table.
 - why: group ends, incomplete groups or sets, unknown classes, invalid range
   endpoints and collating names, and a trailing escape remain distinct.
+  A bracket opener with no member is unfinished; a literal first `]` is
+  already a member, so a missing closer there is `UnmatchedBracket`.
 
 | Fixture | Pattern | Line | Result |
 |---|---|---|---|
 | `open_group` | `\(a` | — | `Err UnmatchedGroup` |
 | `close_group` | `a\)` | — | `Err UnmatchedGroupEnd` |
 | `bracket_unclosed` | `[a` | — | `Err UnmatchedBracket` |
+| `bracket_unclosed_first_member` | `[]` | — | `Err UnmatchedBracket` |
+| `bracket_unclosed_negated_first_member` | `[^]` | — | `Err UnmatchedBracket` |
+| `bracket_open_only` | `[` | — | `Err UnfinishedBracket` |
+| `bracket_negated_open_only` | `[^` | — | `Err UnfinishedBracket` |
+| `bracket_open_in_group` | `\([` | — | `Err UnfinishedBracket` |
 | `class_unknown` | `[[:foo:]]` | — | `Err BadClassName` |
 | `class_left_end` | `[[:digit:]-a]` | — | `Err BadRangeEnd` |
 | `class_right_end` | `[a-[:digit:]]` | — | `Err BadRangeEnd` |
@@ -288,7 +317,7 @@ The line column excludes LF. A dash there means parse only. `True` and
 | `BadCollation` | `Invalid collation character` |
 | `TrailingBackslash` | `Trailing backslash` |
 | `BackReference` | `Back-references are not supported` |
-| `RepeatedEdge` | `A word edge cannot be repeated` |
+| `UnfinishedBracket` | `Invalid regular expression` |
 
 ## stdlib/text/basic-regex-completion-laws
 

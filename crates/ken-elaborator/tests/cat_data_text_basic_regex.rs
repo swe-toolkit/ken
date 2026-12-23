@@ -21,6 +21,12 @@ use Want::{Error, Parsed, Search};
 
 type Row = (&'static str, &'static [u8], &'static [u8], Want);
 const ROWS: &[Row] = &[
+    (
+        "direct_word_edge_star_anchored",
+        br"^a\b*$",
+        br"a*",
+        Search(true),
+    ),
     ("plus", br"^a\+$", br"aa", Search(true)),
     ("optional", br"^a\?$", br"a", Search(true)),
     ("double_star", br"^a**$", br"aaa", Search(true)),
@@ -108,19 +114,26 @@ const ROWS: &[Row] = &[
     ("inside_word", br"\bab\b", br"xab", Search(false)),
     ("wildcard_two", br"^.$", br"ab", Search(false)),
     ("wildcard_zero", br"^a.b$", b"a\x00b", Search(false)),
-    ("repeat_start_edge", br"\<*a", br"a", Error("RepeatedEdge")),
+    ("direct_word_edge_star", br"\b*", br"a*", Search(true)),
     (
-        "repeat_boundary_empty",
+        "direct_word_edge_brace",
+        br"\b\{2\}",
+        br"a{2}",
+        Search(true),
+    ),
+    ("direct_word_edge_plus", br"\b\+", br"a+", Search(true)),
+    ("direct_word_edge_question", br"\b\?", br"a?", Search(true)),
+    ("absolute_end_star", br"\'*", br"a", Search(false)),
+    ("inner_absolute_start_star", br"a\`*", br"a", Search(false)),
+    ("grouped_word_edge_star", br"\(\b\)*a", br"ba", Search(true)),
+    ("direct_word_start_no_star", br"\<*a", br"a", Search(false)),
+    (
+        "direct_word_edge_empty_no_star",
         br"\b*",
         br"",
-        Error("RepeatedEdge"),
+        Search(false),
     ),
-    (
-        "repeat_boundary_word",
-        br"\b*",
-        br"a",
-        Error("RepeatedEdge"),
-    ),
+    ("direct_word_edge_no_star", br"\b*", br"a", Search(false)),
     ("second_caret_required", br"^^a", br"a", Search(false)),
     ("no_inner_anchor", br"x*\(^a\)", br"xa", Search(false)),
     ("wildcard_only_zero", br"^.$", b"\x00", Search(false)),
@@ -184,6 +197,31 @@ const ROWS: &[Row] = &[
         Error("BadInterval"),
     ),
     ("bracket_unclosed", br"[a", br"", Error("UnmatchedBracket")),
+    (
+        "bracket_unclosed_first_member",
+        br"[]",
+        br"",
+        Error("UnmatchedBracket"),
+    ),
+    (
+        "bracket_unclosed_negated_first_member",
+        br"[^]",
+        br"",
+        Error("UnmatchedBracket"),
+    ),
+    ("bracket_open_only", br"[", br"", Error("UnfinishedBracket")),
+    (
+        "bracket_negated_open_only",
+        br"[^",
+        br"",
+        Error("UnfinishedBracket"),
+    ),
+    (
+        "bracket_open_in_group",
+        br"\([",
+        br"",
+        Error("UnfinishedBracket"),
+    ),
     ("class_unknown", br"[[:foo:]]", br"", Error("BadClassName")),
     (
         "class_left_end",
@@ -249,7 +287,7 @@ const DIAGNOSTICS: &[(&str, &[u8])] = &[
     ("BadCollation", b"Invalid collation character"),
     ("TrailingBackslash", b"Trailing backslash"),
     ("BackReference", b"Back-references are not supported"),
-    ("RepeatedEdge", b"A word edge cannot be repeated"),
+    ("UnfinishedBracket", b"Invalid regular expression"),
 ];
 
 fn bytes_literal(bytes: &[u8]) -> String {
@@ -284,7 +322,7 @@ fn basic_regex_matches_the_byte_contract() {
           (BasicRegexError, basic_regex, basic_regex_search, basic_regex_error_text,
            UnmatchedGroup, UnmatchedGroupEnd, UnmatchedInterval, BadInterval, TooBig,
            UnmatchedBracket, BadClassName, BadRangeEnd, BadCollation, TrailingBackslash,
-           BackReference, RepeatedEdge)
+           BackReference, UnfinishedBracket)
 
         fn decide (pattern : Bytes) (line : Bytes) : Result BasicRegexError Bool =
           match basic_regex (bytes_to_list pattern) {
