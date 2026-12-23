@@ -6944,22 +6944,17 @@ theorem substring_occurrence
       (λhit. λleft. λright. matched_literal p hit left right)
       h
 
+fn infix_lift_rule
+      (a : Type) (pred : List a → Omega) (lang0 : Option a → List a → Option a → Omega)
+    : Omega =
+  (hit : List a) → (left : Option a) → (right : Option a) → pred hit → lang0 left hit right
+
 theorem lift_infix
       (a : Type)
       (pred : List a → Omega)
       (lang0 : Option a → List a → Option a → Omega)
       (line : List a)
-    : ((hit : List a)
-        → (left : Option a)
-        → (right : Option a)
-        → pred
-        hit
-        → lang0
-        left
-        hit
-        right)
-      → ‖ Infix a pred line ‖
-      → ‖ Occurrence a lang0 line ‖ =
+    : infix_lift_rule a pred lang0 → ‖ Infix a pred line ‖ → ‖ Occurrence a lang0 line ‖ =
   λfrom.
     λh.
       elim_trunc
