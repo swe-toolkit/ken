@@ -232,6 +232,11 @@ claim with no conformance case is a claim no one can rely on
   with the **`pure`-but-effectful** named residual, capability+effect
   composition (couples Sec2), and a G6 round-trip proof in an FFI-using verified
   component.
+- `surface/ffi-io/seed-root-execution.md` — effective-root startup
+  admission (`32 §1`, `33 §3.2.1`, `38 §1.10.1`): the exact header-marker
+  forms, the effective-UID/marker truth table across interpreter and native
+  startup, and the marker's separation from filesystem authority and
+  command-line/environment inputs.
 - `surface/ffi-io/seed-directory-stream.md` — ABI-S2 directory batches:
   empty and multi-batch results, sticky `DirectoryEnd`, exactly-once names for
   an unmodified directory without an order promise, and `NotDirectory` under
