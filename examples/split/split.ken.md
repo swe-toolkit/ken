@@ -1221,7 +1221,7 @@ fn file_key (observed : Result FileError FileMetadata) : Result IOError FileKey 
     Err (MkFileError _ _ cause) ↦ Err IOError FileKey cause;
     Ok metadata ↦
       match metadata {
-        FileMetadata.MkFileMetadata _ _ _ _ major minor inode _ _ _ _ ↦
+        FileMetadata.MkFileMetadata _ _ _ _ major minor inode _ _ _ _ _ _ _ _ _ _ ↦
           match inode {
             None ↦ Err IOError FileKey IOError.Unsupported;
             Some number ↦ Ok IOError FileKey (MkFileKey number major minor)
