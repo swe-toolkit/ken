@@ -420,6 +420,21 @@ impl StaticTransitionPlan<'_> {
                                 "a closure-argument flow member has no exactly paired environment record",
                             ));
                         };
+                        // A member that captures a static formal has its raw
+                        // body replaced by one capturing worker per scope. The
+                        // retarget below gives this edge the worker of the
+                        // caller's own scope. A caller outside every such scope
+                        // calls the workers through its capturing-worker table
+                        // alone, so it gets no edge: one here would name the
+                        // replaced body.
+                        let replaced = self.closure_arguments.static_declarations
+                            .contains(&body.function());
+                        let own_worker = self.closure_argument_scope_of(unit.function())?
+                            .is_some_and(|context| self.closure_arguments.workers
+                                .contains_key(&(context, member)));
+                        if replaced && !own_worker {
+                            continue;
+                        }
                         let template = calls.iter().find(|call| {
                             call.kind == EmittableCallKind::StaticBody && call.callee == body.function()
                         }).copied().ok_or_else(|| planner_error(
