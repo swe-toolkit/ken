@@ -24,6 +24,8 @@ export BinZero, BinOf
 
 pub fn nat_of_bin (b : BinNat) : Nat
 pub fn bin_of_nat (n : Nat) : BinNat
+pub fn int_to_bin (bits : Nat) (value : Int) : BinNat
+pub fn bin_to_int (n : BinNat) : Int
 pub fn bin_width (b : BinNat) : Nat
 pub fn bin_add (a : BinNat) (b : BinNat) : BinNat
 pub fn bin_mul (a : BinNat) (b : BinNat) : BinNat
@@ -38,6 +40,14 @@ pub fn bin_of_digits (bytes : List UInt8) : BinNat
 value of `high` plus one if `low` is `True`, otherwise plus zero. The low
 bit comes first and the final one is mandatory. There is no leading-zero
 form of a positive value.
+
+`int_to_bin bits value` keeps the low `bits` bits of a nonnegative `value`,
+so its result represents the remainder modulo `2^bits`. It returns `BinZero`
+for negative inputs or a zero bit count. `bin_to_int n` returns the value of
+`n` as an `Int`. The round trip from `Int` back to `Int` is tested on
+nonnegative inputs that fit in the chosen width, not proved in Ken. Neither
+conversion has a completion law: Ken provides no general laws for `div_int`
+and `mod_int` on abstract `Int` operands.
 
 `bin_divmod n d` returns the floor quotient and the remainder in that order.
 The divisor is positive by construction; this operation never takes a zero
@@ -72,6 +82,5 @@ particular, the HumanSize computation converts only its selected small
 coefficients in the supported domain. See [§89](89-human-size.md).
 
 The module adds no primitive, class, kernel rule or trusted assumption. It
-does not provide signed arithmetic, an effectful parser, or an `Int` to
-`BinNat` adapter. Existing private carriers in other packages are outside this
-contract.
+does not provide signed arithmetic or an effectful parser. Existing private
+carriers in other packages are outside this contract.
