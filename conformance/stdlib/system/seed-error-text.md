@@ -197,6 +197,36 @@ alone. The results below do not contain a separator, final NUL or LF.
 | -2147483648 | `b"Unknown error -2147483648"` |
 | 2147483647 | `b"Unknown error 2147483647"` |
 
+## stdlib/system/error-text-resource-cause
+
+- spec: §95.5.
+- given: Pass each `ResourceError` below to `resource_io_error`. The
+  fixture supplies `trace : ResourceTraceIdentity` as an opaque datum; no
+  host operation is needed to exercise the match.
+- expect: The `Option IOError` shown, including the exact payload of `Some`.
+- why: The two cause-carrying cases have distinct payloads. `ReleaseFailed`
+  must not drop its cause, and `Closed` must not invent one. The other
+  cause-free constructors are checked separately.
+- test: `cat_system_error_text::resource_io_error_matches_each_constructor`.
+
+In the table, constructor names in the input column are qualified by
+`ResourceError`.
+
+| Input | Result |
+| --- | --- |
+| `ResourceHostIO (IOError.Other 5)` | `Some IOError (IOError.Other 5)` |
+| `Closed` | `None IOError` |
+| `MalformedResource` | `None IOError` |
+| `RightNotHeld (1 : Int) (2 : Int)` | `None IOError` |
+| `ReleaseFailed ResourceKind.FsHandle trace (IOError.Other 28)` | `Some IOError (IOError.Other 28)` |
+| `ResourceKindMismatch ResourceKind.FsHandle ResourceKind.Buffer` | `None IOError` |
+| `BufferLimit` | `None IOError` |
+| `AllocationFailed` | `None IOError` |
+| `InvalidOffset` | `None IOError` |
+| `InvalidBounds` | `None IOError` |
+| `NoProgress` | `None IOError` |
+| `MappingLimit` | `None IOError` |
+
 ## Provenance
 
 The errno rows, except zero, are from direct `strerror` calls to glibc

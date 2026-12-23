@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use ken_elaborator::{ElabEnv, NumericLitVal};
 use ken_interp::eval::{eval_checked, EvalStore, EvalVal, ListCharIds};
-use ken_kernel::Decl;
+use ken_kernel::{infer, subst::apply_args, Context, Decl, Term};
 
 const MODULE: &str = "Capability.System.ErrorText";
 
@@ -45,13 +45,16 @@ fn load(source: &str) -> (ElabEnv, EvalStore) {
     (env, store)
 }
 
-fn eval_bytes(name: &str, env: &ElabEnv, store: &mut EvalStore) -> Vec<u8> {
+fn eval_decl(name: &str, env: &ElabEnv, store: &mut EvalStore) -> EvalVal {
     let Some(Decl::Transparent { body, ty, .. }) = env.env.lookup(env.globals[name]) else {
         panic!("{name} must be transparent");
     };
-    let EvalVal::Bytes(got) = eval_checked(body, ty, &env.env, store)
+    eval_checked(body, ty, &env.env, store)
         .unwrap_or_else(|error| panic!("evaluate {name}: {error:?}"))
-    else {
+}
+
+fn eval_bytes(name: &str, env: &ElabEnv, store: &mut EvalStore) -> Vec<u8> {
+    let EvalVal::Bytes(got) = eval_decl(name, env, store) else {
         panic!("{name} must evaluate to Bytes");
     };
     got
@@ -253,6 +256,82 @@ fn error_text_matches_exact_vectors() {
         }
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+fn eval_release_row(name: &str, env: &ElabEnv, store: &mut EvalStore) -> EvalVal {
+    let p = &env.prelude_env;
+    // The trace identity is private even as a type name in surface source.
+    // Supply the test datum in core and check the entire row application.
+    let trace = apply_args(
+        Term::constructor(p.private_resource_trace_identity_id, vec![]),
+        &[Term::IntLit(1.into()), Term::IntLit(2.into())],
+    );
+    let failure = apply_args(
+        Term::constructor(p.release_failed_id, vec![]),
+        &[
+            Term::constructor(p.fs_handle_id, vec![]),
+            trace,
+            Term::const_(env.globals["release_cause"], vec![]),
+        ],
+    );
+    let call = Term::app(Term::const_(env.globals[name], vec![]), failure);
+    let ty = infer(&env.env, &Context::new(), &call).expect("release fixture is well typed");
+    eval_checked(&call, &ty, &env.env, store).expect("evaluate release row")
+}
+
+#[test]
+fn resource_io_error_matches_each_constructor() {
+    const RELEASE: &str = "ReleaseFailed ResourceKind.FsHandle trace (IOError.Other 28)";
+    let cases = [
+        (
+            "ResourceHostIO (IOError.Other 5)",
+            "Some IOError (IOError.Other 5)",
+        ),
+        ("Closed", "None IOError"),
+        ("MalformedResource", "None IOError"),
+        ("RightNotHeld (1 : Int) (2 : Int)", "None IOError"),
+        (RELEASE, "Some IOError (IOError.Other 28)"),
+        (
+            "ResourceKindMismatch ResourceKind.FsHandle ResourceKind.Buffer",
+            "None IOError",
+        ),
+        ("BufferLimit", "None IOError"),
+        ("AllocationFailed", "None IOError"),
+        ("InvalidOffset", "None IOError"),
+        ("InvalidBounds", "None IOError"),
+        ("NoProgress", "None IOError"),
+        ("MappingLimit", "None IOError"),
+    ];
+    let mut source = "import Capability.System.ErrorText (resource_io_error)\n\
+                      const release_cause : IOError = IOError.Other 28\n"
+        .to_owned();
+    for (i, &(input, expected)) in cases.iter().enumerate() {
+        if input == RELEASE {
+            writeln!(
+                source,
+                "fn row_{i} (failure : ResourceError) : Option IOError = resource_io_error failure"
+            )
+        } else {
+            writeln!(
+                source,
+                "const row_{i} : Option IOError = resource_io_error (ResourceError.{input})"
+            )
+        }
+        .expect("write fixture row");
+        writeln!(source, "const expected_{i} : Option IOError = {expected}")
+            .expect("write expected result");
+    }
+    let (env, mut store) = load(&source);
+    for (i, &(input, expected)) in cases.iter().enumerate() {
+        let name = format!("row_{i}");
+        let got = if input == RELEASE {
+            eval_release_row(&name, &env, &mut store)
+        } else {
+            eval_decl(&name, &env, &mut store)
+        };
+        let want = eval_decl(&format!("expected_{i}"), &env, &mut store);
+        assert_eq!(got, want, "ResourceError.{input}: expected {expected}");
+    }
 }
 
 #[test]
