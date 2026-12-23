@@ -5,7 +5,8 @@
 #![cfg(target_os = "linux")]
 
 use std::io::{Seek, SeekFrom, Write};
-use std::os::unix::fs::symlink;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::{symlink, FileExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -393,9 +394,9 @@ fn metadata_describes_every_kind_as_stat_does() {
 ///
 /// MEASURED: the names and kinds that a directory with one entry of each kind
 /// gives until its end, in both lanes. CLAIMED: a batch reports the kinds that
-/// `file_metadata` does. THE GAP: a filesystem that leaves an entry's type
-/// unknown takes a second path, which no row here reaches; both paths end in
-/// one conversion.
+/// `file_metadata` does. THE GAP: no user without privileges can create a
+/// device node, and this filesystem reports every entry's type; the scripted
+/// row below covers both.
 #[test]
 fn a_directory_batch_reports_every_kind() {
     let program = Program::build("list", LIST);
@@ -415,6 +416,163 @@ fn a_directory_batch_reports_every_kind() {
             "{lane}"
         );
     }
+}
+
+/// Makes this thread's `getdents64` calls, and those of every process it
+/// starts, wait for an answer on the returned descriptor.
+fn intercept_directory_reads() -> OwnedFd {
+    let code = |code: u32, k: u32, jf: u8| libc::sock_filter {
+        code: code as u16,
+        jt: 0,
+        jf,
+        k,
+    };
+    let mut filter = [
+        // Offset 0 of `seccomp_data` is the system call's number.
+        code(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0),
+        code(
+            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+            libc::SYS_getdents64 as u32,
+            1,
+        ),
+        code(libc::BPF_RET | libc::BPF_K, libc::SECCOMP_RET_USER_NOTIF, 0),
+        code(libc::BPF_RET | libc::BPF_K, libc::SECCOMP_RET_ALLOW, 0),
+    ];
+    let program = libc::sock_fprog {
+        len: filter.len() as u16,
+        filter: filter.as_mut_ptr(),
+    };
+    // SAFETY: `program` outlives the call, and a successful call returns a new
+    // descriptor that nothing else owns.
+    unsafe {
+        assert_eq!(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+        let listener = libc::syscall(
+            libc::SYS_seccomp,
+            libc::SECCOMP_SET_MODE_FILTER,
+            libc::SECCOMP_FILTER_FLAG_NEW_LISTENER,
+            &program,
+        );
+        assert!(
+            listener >= 0,
+            "seccomp: {}",
+            std::io::Error::last_os_error()
+        );
+        OwnedFd::from_raw_fd(listener as i32)
+    }
+}
+
+/// Answers the first read of `dir` with `reply` and later ones with the end of
+/// the directory, and lets every other directory read proceed. Returns how
+/// many reads of `dir` it answered, once no process is left to make one.
+fn serve_directory_reads(listener: OwnedFd, dir: &Path, reply: &[u8]) -> usize {
+    let receive = libc::_IOWR::<libc::seccomp_notif>(u32::from(b'!'), 0);
+    let send = libc::_IOWR::<libc::seccomp_notif_resp>(u32::from(b'!'), 1);
+    let mut answered = 0;
+    loop {
+        let mut ready = libc::pollfd {
+            fd: listener.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `ready` is one valid entry.
+        unsafe { libc::poll(&mut ready, 1, -1) };
+        if ready.revents & libc::POLLIN == 0 {
+            if ready.revents == 0 {
+                continue; // interrupted
+            }
+            return answered;
+        }
+        // SAFETY: the kernel requires a zeroed record and fills it.
+        let mut call: libc::seccomp_notif = unsafe { std::mem::zeroed() };
+        if unsafe { libc::ioctl(ready.fd, receive, &mut call) } != 0 {
+            continue; // the caller died first
+        }
+        let mut response = libc::seccomp_notif_resp {
+            id: call.id,
+            val: 0,
+            error: 0,
+            flags: libc::SECCOMP_USER_NOTIF_FLAG_CONTINUE as u32,
+        };
+        let [descriptor, buffer, ..] = call.data.args;
+        let process = PathBuf::from(format!("/proc/{}", call.pid));
+        if std::fs::read_link(process.join(format!("fd/{descriptor}"))).is_ok_and(|at| at == dir) {
+            response.flags = 0;
+            if answered == 0 {
+                let memory = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(process.join("mem"))
+                    .unwrap();
+                memory.write_all_at(reply, buffer).unwrap();
+                response.val = reply.len() as i64;
+            }
+            answered += 1;
+        }
+        // SAFETY: `response` answers the call just received.
+        unsafe { libc::ioctl(ready.fd, send, &mut response) };
+    }
+}
+
+/// `linux_dirent64` records: inode, offset, record length, type, and the name
+/// with its terminator, padded to 8 bytes.
+fn directory_reply(entries: &[(&str, u8)]) -> Vec<u8> {
+    let mut reply = Vec::new();
+    for (index, (name, kind)) in entries.iter().enumerate() {
+        let length = (19 + name.len() + 1).next_multiple_of(8);
+        let start = reply.len();
+        reply.extend_from_slice(&(index as u64 + 1).to_ne_bytes());
+        reply.extend_from_slice(&(index as i64 + 1).to_ne_bytes());
+        reply.extend_from_slice(&(length as u16).to_ne_bytes());
+        reply.push(*kind);
+        reply.extend_from_slice(name.as_bytes());
+        reply.resize(start + length, 0);
+    }
+    reply
+}
+
+/// Promise class: durable invariant (spec 38 §1.12, field 2).
+///
+/// MEASURED: the public `DirEntry` values, in both lanes, for a directory
+/// whose `getdents64` reply this test writes: one entry of each device type,
+/// and three real entries whose type the reply leaves unknown. CLAIMED: a
+/// batch reports a device node by its type, and finds a type that the
+/// directory does not report. THE GAP: the two device entries exist only in
+/// the reply; that `/dev/null` itself is a character device is the `stat` row.
+#[test]
+fn a_scripted_directory_batch_reports_devices_and_finds_unreported_types() {
+    let program = Program::build("scripted", LIST);
+    let (_dir, root) = entries();
+    let reply = directory_reply(&[
+        ("block", libc::DT_BLK),
+        ("char", libc::DT_CHR),
+        ("fifo", libc::DT_UNKNOWN),
+        ("socket", libc::DT_UNKNOWN),
+        ("directory", libc::DT_UNKNOWN),
+    ]);
+    let lanes = [
+        ("interpreted", interpreted(&program.source)),
+        ("native", Command::new(&program.artifact)),
+    ];
+    let outcomes = lanes.map(|(lane, command)| {
+        let (found, answered) = std::thread::scope(|threads| {
+            let (give, take) = std::sync::mpsc::channel();
+            let root = &root;
+            // The filter stays with this thread and the program it starts.
+            let run = threads.spawn(move || {
+                give.send(intercept_directory_reads()).unwrap();
+                answer(command, root)
+            });
+            let answered = serve_directory_reads(take.recv().unwrap(), root, &reply);
+            (run.join().unwrap(), answered)
+        });
+        (lane, found, answered)
+    });
+    let expected = "block KBlockDevice\nchar KCharDevice\nfifo KFifo\nsocket KSocket\n\
+                    directory KDirectory\n";
+    // Two reads: the one batch, then the end.
+    assert_eq!(
+        outcomes,
+        ["interpreted", "native"].map(|lane| (lane, expected.to_owned(), 2))
+    );
 }
 
 /// Promise class: durable invariant (spec 38 §1.12, field 1).

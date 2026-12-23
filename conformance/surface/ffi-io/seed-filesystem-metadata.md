@@ -46,9 +46,10 @@ The expected kind follows the explicit `STATX_TYPE` mapping in §1.12.
 - promise class: durable invariant.
 - spec: §1.12, fields 2, 16 and 17.
 - given: The root is `/`. Call `file_metadata` on the Linux null device,
-  `dev/null`.
-- expect: The kind is `FileKind.KCharDevice`, field 16 is `Some 1`, and field
-  17 is `Some 3`.
+  `dev/null`. Then open the same path with `ResourceMetadata` and call
+  `resourceMetadata` on the handle.
+- expect: Both calls succeed. In each reply the kind is
+  `FileKind.KCharDevice`, field 16 is `Some 1`, and field 17 is `Some 3`.
 - why: The kernel assigns 1 and 3 to the null device. The two numbers differ
   from each other and from those of the filesystem that holds the node, so an
   exchange, or a copy of fields 5 and 6, is visible.
@@ -74,10 +75,19 @@ The expected kind follows the explicit `STATX_TYPE` mapping in §1.12.
 - spec: §1.12, field 2.
 - given: A directory that holds one regular file, directory, symbolic link,
   FIFO and bound Unix socket. Read it with `readDirectoryBatch` to the end.
-- expect: The entries carry `KFile`, `KDirectory`, `KSymlink`, `KFifo` and
-  `KSocket` respectively, the kinds that `file_metadata` gives the same
-  names.
-- why: The two operations read the type from different host replies.
+  Then read it again while the host's directory reply is scripted. That reply
+  lists five entries: one with the block-device type, one with the
+  character-device type, and the FIFO, the socket and the directory with their
+  type unreported.
+- expect: In the first reading the entries carry `KFile`, `KDirectory`,
+  `KSymlink`, `KFifo` and `KSocket` respectively, the kinds that
+  `file_metadata` gives the same names. In the second, the public `DirEntry`
+  values carry `KBlockDevice`, `KCharDevice`, `KFifo`, `KSocket` and
+  `KDirectory`, in the reply's order.
+- why: The two operations read the type from different host replies. Creating a
+  device node needs privilege, so a scripted reply supplies those two types. An
+  unreported type is not `KOther`, because both operations report the same
+  kinds and the entry's status names its type.
 
 ## Provenance and evidence boundary
 
