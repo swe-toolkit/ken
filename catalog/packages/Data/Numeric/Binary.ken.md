@@ -337,6 +337,42 @@ fn digit_code (c : Int) : Nat =
   }
 ```
 
+A host reports sizes, counts and times as `Int`. `int_to_bin` takes the low
+`bits` bits of such a number, so the caller states how wide it can be. It
+halves the number once per bit and stops when nothing is left. A negative
+number gives zero. `bin_to_int` goes the other way, for a number of any size.
+
+```ken
+pub fn int_to_bin (bits : Nat) (value : Int) : BinNat =
+  match bits {
+    Zero ↦ BinZero;
+    Suc fewer ↦
+      match leq_int value 0 {
+        True ↦ BinZero;
+        False ↦ bin_put (eq_int (mod_int value 2) 1) (int_to_bin fewer (div_int value 2))
+      }
+  }
+
+pub fn bin_to_int (n : BinNat) : Int =
+  match n {
+    BinZero ↦ 0;
+    BinOf p ↦ pos_to_int p
+  }
+
+fn pos_to_int (p : BinPos) : Int =
+  match p {
+    PosOne ↦ 1;
+    PosBit low high ↦
+      let doubled : Int =
+        mul_int 2 (pos_to_int high)
+      in
+        match low {
+          False ↦ doubled;
+          True ↦ add_int doubled 1
+        }
+  }
+```
+
 ## Using it
 
 Build a large input from decimal bytes. `bin_of_digits` does not validate
@@ -355,13 +391,32 @@ const halves : (q : BinNat) × BinNat = bin_divmod input two
 `halves` represents 550 and 1. Use `nat_of_bin` to read out a small result
 in `Nat` if needed. Keep large values binary for subsequent arithmetic.
 
+A size that a host reports has at most 64 bits. `int_to_bin` takes that width,
+and drops the higher bits of a number that has more.
+
+```ken example
+const width : Nat = nat_of_bin (bin_of_digits (bytes_to_list b"64"))
+
+const size : BinNat = int_to_bin width 4294967296
+
+const doubled_size : Int = bin_to_int (bin_mul size (BinOf two))
+```
+
+`doubled_size` is 8589934592.
+
 ## Laws & proofs
 
-The conversion laws prove both round trips. The arithmetic laws reflect
-addition, multiplication and order into structural `Nat`. For a positive
-quotient digit, exact reconstruction of the guarded subtraction gives the
-division step equation. The incoming strict remainder bound ensures that
-at most one subtraction is needed and proves the next remainder bound.
+The conversion laws prove both round trips between `BinNat` and `Nat`. The
+arithmetic laws reflect addition, multiplication and order into structural
+`Nat`. For a positive quotient digit, exact reconstruction of the guarded
+subtraction gives the division step equation. The incoming strict remainder
+bound ensures that at most one subtraction is needed and proves the next
+remainder bound.
+
+The conversions from and to `Int` have no law. Ken computes `div_int` and
+`mod_int` on literals but has no law about either, so nothing relates the
+bits of `int_to_bin bits n` to `n`, and this package adds no axiom for it.
+The round trip is tested on chosen numbers instead, from 0 to `2^64 - 1`.
 
 ```ken
 theorem pos_succ_value (p : BinPos) : Equal Nat (nat_of_pos (pos_succ p)) (Suc (nat_of_pos p)) =
@@ -1874,6 +1929,7 @@ naturals support the width bounds and the subtraction borrow guard.
 
 The carrier and its operations are ordinary Ken data and functions. The
 proofs use `Core.Logic.Transport` and the existing `Nat` arithmetic and
-order facts. The digit observation uses existing `UInt8` and `Int`
-primitives. There is no new primitive, kernel rule, class, or axiom.
+order facts. The digit observation and the conversions from and to `Int` use
+existing `UInt8` and `Int` primitives. There is no new primitive, kernel rule,
+class, or axiom.
 `Data.Text.HumanSize` uses the binary operations for size scaling.
