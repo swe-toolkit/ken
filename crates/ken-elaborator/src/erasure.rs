@@ -1889,8 +1889,12 @@ struct PerformedScrutinee<'a> {
 }
 
 impl PerformedScrutinee<'_> {
-    fn performing_call(&self, term: &CheckedCoreBodyTerm) -> Result<bool, ErasureError> {
-        if self.thunk_scrutinee.is_some_and(|scrutinee| std::ptr::eq(scrutinee, term)) {
+    fn performing_call(&self, term: &CheckedCoreBodyTerm, depth: usize) -> Result<bool, ErasureError> {
+        if self.thunk_scrutinee.is_some_and(|scrutinee| std::ptr::eq(scrutinee, term))
+            || host_formal_application(
+                term, self.owner, self.declarations, self.semantic, depth, &self.spine.host_io,
+            )?
+        {
             return Ok(true);
         }
         let Some((symbol, arity)) = declaration_application(term) else { return Ok(false) };
@@ -2014,22 +2018,30 @@ impl PerformedScrutinee<'_> {
 
     /// D0 classification. `performed` is set only by a performing-member call
     /// leaf on an accepted path; a static Vis operation is not a witness.
+    /// `depth` counts the binders between the owner's formals and `term`.
     /// `under_split` is true beneath an arm of a non-computational Match.
     fn direct(
         &self,
         term: &CheckedCoreBodyTerm,
+        depth: usize,
         under_split: bool,
         performed: &mut bool,
     ) -> Result<bool, ErasureError> {
         match term {
-            CheckedCoreBodyTerm::Let { body, .. } => self.direct(body, under_split, performed),
+            CheckedCoreBodyTerm::Let { body, .. } => self.direct(body, depth + 1, under_split, performed),
             CheckedCoreBodyTerm::Match(view) => {
                 let computational = match_uses_computational_recursive_hypothesis(view, self.root)?;
+                let inside = |branch: &checked_core::CheckedCoreMatchBranchView| {
+                    depth
+                        + branch.constructor.argument_count
+                        + branch.constructor.recursive_positions.len()
+                        + usize::from(view.convoy_erased_proof_binder)
+                };
                 if computational {
                     let Some(ret) = checked_bind_ret_case(view, &self.spine.ret) else { return Ok(false) };
                     let Some(arm) = self.branch_body(view, &view.branches[ret])? else { return Ok(false) };
-                    Ok(self.direct(&view.scrutinee, under_split, performed)?
-                        && self.direct(arm, under_split, performed)?)
+                    Ok(self.direct(&view.scrutinee, depth, under_split, performed)?
+                        && self.direct(arm, inside(&view.branches[ret]), under_split, performed)?)
                 } else {
                     if view.branches.is_empty() {
                         return Ok(false);
@@ -2046,7 +2058,7 @@ impl PerformedScrutinee<'_> {
                                 .is_some_and(|op| !self.bracket_node(op.constructor));
                         if !self.pure_ret(arm)
                             && !static_vis
-                            && !self.direct(arm, true, performed)?
+                            && !self.direct(arm, inside(branch), true, performed)?
                         {
                             return Ok(false);
                         }
@@ -2064,7 +2076,7 @@ impl PerformedScrutinee<'_> {
                 {
                     return Ok(false);
                 }
-                let call = self.performing_call(term)?;
+                let call = self.performing_call(term, depth)?;
                 *performed |= call;
                 Ok(call)
             }
@@ -2088,6 +2100,8 @@ fn performed_split_bind_ret(
     root: &StableSymbol,
     route: RuleTwoRoute,
     thunk_scrutinee: bool,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
 ) -> Result<Option<usize>, ErasureError> {
     if !computational || !view.computational_recursive_hypotheses {
         return Ok(None);
@@ -2105,9 +2119,12 @@ fn performed_split_bind_ret(
         route,
         thunk_scrutinee: thunk_scrutinee.then_some(view.scrutinee.as_ref()),
     };
+    let depth = context_depth
+        .checked_sub(branch_remap.map_or(0, |remap| remap.host_formal_base))
+        .ok_or_else(|| expression_lowering_error(root, "host_answer_member_type", "missing lexical context for HostIO member"))?;
     let mut performed = false;
     Ok((!scrutinee.reaches_bracket_node(&view.scrutinee)
-        && scrutinee.direct(&view.scrutinee, false, &mut performed)?
+        && scrutinee.direct(&view.scrutinee, depth, false, &mut performed)?
         && performed)
         .then_some(ret))
 }
@@ -6131,6 +6148,8 @@ fn lower_body_term_with_plans(
                     root,
                     RuleTwoRoute::Body,
                     false,
+                    context_depth,
+                    branch_remap,
                 )?
                 .map(|ret| (spine, ret)),
                 _ => None,
@@ -7511,6 +7530,8 @@ fn lower_checked_host_match(
             root,
             RuleTwoRoute::Host,
             thunk_scrutinee,
+            context_depth,
+            branch_remap,
         )? {
             refuse_dropped_after_ret(root, after)?;
             // Retire first, so the per-owner match ordinals are unchanged.
