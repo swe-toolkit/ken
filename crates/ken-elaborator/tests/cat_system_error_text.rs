@@ -284,8 +284,8 @@ fn resource_io_error_matches_each_constructor() {
     const RELEASE: &str = "ReleaseFailed ResourceKind.FsHandle trace (IOError.Other 28)";
     let cases = [
         (
-            "ResourceHostIO IOError.NotFound",
-            "Some IOError IOError.NotFound",
+            "ResourceHostIO (IOError.Other 5)",
+            "Some IOError (IOError.Other 5)",
         ),
         ("Closed", "None IOError"),
         ("MalformedResource", "None IOError"),

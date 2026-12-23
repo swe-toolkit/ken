@@ -214,7 +214,7 @@ In the table, constructor names in the input column are qualified by
 
 | Input | Result |
 | --- | --- |
-| `ResourceHostIO IOError.NotFound` | `Some IOError IOError.NotFound` |
+| `ResourceHostIO (IOError.Other 5)` | `Some IOError (IOError.Other 5)` |
 | `Closed` | `None IOError` |
 | `MalformedResource` | `None IOError` |
 | `RightNotHeld (1 : Int) (2 : Int)` | `None IOError` |
