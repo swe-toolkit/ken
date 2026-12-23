@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-TREE-MIRROR-K-CAPTURE-STATIC-SOURCE
 title: "tree_mirror's native build refuses at compile-time response specialization: a K capture has no closed static source coordinate. Give the capture's binding shape a closed source authority, or have the Architect rule a carried route"
-status: ready
+status: merged
 owner: verify
 size: L
 tier: T1

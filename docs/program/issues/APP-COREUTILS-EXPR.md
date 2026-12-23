@@ -37,7 +37,6 @@ left. `+ TOKEN` reads a keyword as a string.
 | `1 '\|' 1 / 0`; `0 '&' 1 / 0` | `1`; `0` (not evaluated) | 0; 1 |
 | `0 '\|' ''`; `0 '\|' 00` | `0` | 1 |
 | `abc : 'a.c'`; `abc : b` | `3`; `0` | 0; 1 |
-| `abc : 'a\(.\)c'`; `abc : 'x\(.\)'` | `b`; empty | 0; 1 |
 | `substr abcdef 2 3`; `substr abc 0 2` | `bcd`; empty | 0; 1 |
 | `index abcdef xd`; `length abc` | `4`; `3` | 0 |
 | `length + length`; `+ match` | `6`; `match` | 0 |
@@ -58,14 +57,19 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Scope
 
-- Out: locale collation, `--help` and `--version` text. A back-reference is
-  refused with the pattern package's reason, stated as a divergence. If
-  the package leaves the first group out, so is a pattern with a group.
+- Out: locale collation, `--help` and `--version` text.
+- **A stated divergence:** a pattern with a group is refused, exit 2, where GNU
+  prints the group's text (`abc : 'a\(.\)c'` gives `b`). The package gives a
+  span only (Architect `evt_41ydqnye3p9kf`). Parse first, so that a bad pattern
+  keeps its own reason, then ask `basic_regex_has_group`. A back-reference is
+  refused with the package's reason.
+- `:` and `match` call `basic_regex_match_span (at_line_start r) line`.
 - The tool holds no matching code and no integer reader of its own.
 
 ## Acceptance
 
-- **AC-1.** Every row above equals GNU in stdout, stderr and exit status.
+- **AC-1.** Every row above equals GNU in stdout, stderr and exit status, and a
+  row shows the refusal of a group.
 - **AC-2.** Evaluation is a total function on the operand list, with its own
   proof that an empty result or a run of zeros, with or without a `-` before
   it, exits 1, and that nothing else does.
