@@ -24,7 +24,7 @@ the committed file matches the generator's output.
 
 ## Last generated
 
-2026-12-23 04:15:58Z — from 1808 issue file(s) in `docs/program/issues/`.
+2026-12-23 05:31:44Z — from 1808 issue file(s) in `docs/program/issues/`.
 
 ## Work-item status
 
@@ -1171,7 +1171,7 @@ the committed file matches the generator's output.
 | `RT-NATIVE-BRACKET-RELEASE-DIRECT-CALL-CAPTURE` | A self-recursive call lowered direct-style inside a bracket body fails the static response planner: the ResourceRelease continuation captures the call's result, whose source is not a closed static coordinate, so phase A is SsaInfeasible. Admit a K capture sourced from a direct-style call result, so b1 builds with exec = run | merged | runtime | L | architect | — |
 | `RT-NATIVE-BRACKET-RESIDUAL-CHILD-ARITY` | Inside a resource bracket body, a host response of one family followed by a host operation of another family, with the clock second, builds natively but its executable exits -1 (malformed borrowed process input) where ken run exits 0. The bracket body's continuation decodes its residual child with the wrong arity. Fix residual slot and variant issuance so that exec equals run | closed | runtime | L | architect | — |
 | `RT-NATIVE-BRACKET-RESPONSE-CAPTURE-OWNER-D0` | After CASE-SPLIT, b2 and b1t stop at N0001 StaticBracketResponsePlane (a K capture has no closed static source coordinate). Measure, read-only, whether that capture is owned by the closure-argument response family (L1 slice 2) or by a binder local to nest (a Verify repair) | closed | verify | S | none | — |
-| `RT-NATIVE-BRACKET-RESULT-MATCH-WRITING-ARMS` | native-build refuses a program that writes to the console in two arms of a match on a bracket's result, and calls it a compiler bug (N0003). That is the ordinary way to use withBuffer or with_socket_accept_nonblocking | ready | language | M | architect | — |
+| `RT-NATIVE-BRACKET-RESULT-MATCH-WRITING-ARMS` | native-build refuses a program that writes to the console in two arms of a match on a bracket's result, and calls it a compiler bug (N0003). That is the ordinary way to use withBuffer or with_socket_accept_nonblocking | ready | verify | M | architect | — |
 | `RT-NATIVE-BRACKET-RETURN-CLAUSE` | A native bracket's return clause H, the bind's Ret case that releases and merges, drops off the eliminator stack for claims inside the bracket body's scrutinee, in the very function that opened H. So the body's raw answer finishes the region with nothing below to settle it, and reaches the resume (PX10 B-closure stop 12, live origin 420, null 979). Refuse at lowering any such claim lowered without H, and keep H on the stack at the step that loses it | merged | runtime | L | architect | — |
 | `RT-NATIVE-BRACKET-SEAT-CLEAR-NECESSITY` | RT-NATIVE-BRACKET-BODY-EFFECT-ONCE added a seat clear in lowering/core.rs that no measured row needs: removing it alone leaves F1 and F2 green, because the graft-frame copy-up already prevents the double perform. Either pin the clear with a row the graft frames do not cover, or remove it and its two refusal arms once a census shows its population is contained in the graft-frame population | closed | runtime | S | architect | — |
 | `RT-NATIVE-BRACKET-SETTLEMENT-REENTRY-EDGE` | The static transition planner reads a recursor's initial-scrutinee producer fact as case reachability, so a live continuation reached only on re-entry is pruned from escape geometry (px10 refuses at the detached-result seat, px11_option_readback hits the ICE brackets.rs:350). Counting re-entry fixes px10 but makes P-copy build and trap after the inner bracket ('malformed borrowed process input'). Ship the re-entry rule together with the bracket-settlement repair so px10 and P-copy run with exec = run and px11 refuses typed | merged | language | L | architect | — |
@@ -1929,6 +1929,7 @@ itself `merged` or `closed` (i.e. nothing left blocking a kickoff):
 - `RT-NATIVE-CLOSURE-ARGUMENT-RESPONSE-FAMILY-OWNERSHIP` — Re-issue the response plan families of a declaration replaced by closure-argument specializations once per specialization, so line_service and supervisor no longer refuse there
 - `RT-NATIVE-CONSOLE-READ-CARRIED-SIZE` — A native build refuses a console read whose size is computed from an argument. Let ConsoleRead and ResolveName read a carried Int, as the other host operations do
 - `RT-NATIVE-INDEXED-MATCH-LENGTH-PARAMETER` — native-build stops with an internal planner error (N0003, planned node has no function unit owner) on a vector match beside a parameter whose type mentions the vector's length. ken check and ken run accept it
+- `RT-NATIVE-LEFT-NESTED-BIND-OVER-BRACKET` — native-build refuses host_bind (host_bind bracket settle) next with N0001, so moving a bracket and its settlement into a helper, and then continuing after it, does not build
 - `RT-NATIVE-LIBRARY-EMIT` — Native preparation refuses every non-Executable target, so a Library target emits nothing. Emit the spec 49 v0 static library: a Linux archive whose only Global symbols are the derived adapters for its admitted exports, plus a KenNativeLibraryCompanion v0 that binds it
 - `RT-NATIVE-MUTUAL-RECURSION-ONE-ORIENTED-MEMBER` — Two procedures that call each other are refused natively with an internal error when only one of them matches on a host answer. Establish recursion-group membership from the group, not from plan rows that erasure leaves out
 - `RT-NATIVE-NESTED-SUBPATTERN-RECURSIVE-OUTER` — A match arm that nests a constructor sub-pattern inside a recursive constructor, such as Cons (Some v) _ on List (Option Int), checks and runs on the interpreter but refuses native-build with E0074 (missing checked computational IH runtime match census metadata). The one-level spelling builds. Lower it natively, so both spellings build and exec equals run
@@ -2111,7 +2112,6 @@ is itself not yet `merged`/`closed`:
 - `RT-NATIVE-FUNCTION-PARAMETER-FORWARDED` blocked by `RT-NATIVE-READ-RANGE-SPENT-CONTINUATION-ARGUMENT` (status: ready)
 - `RT-NATIVE-GRAFTED-SPINE-SEED-RELATIVE-REACHABILITY` blocked by `RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY` (status: active)
 - `RT-NATIVE-INT-TO-UINT64-RAW-CARRIED-OPERAND` blocked by `RT-NATIVE-SUPERVISOR-CARRIER-TRANSFER-CAPACITY` (status: active)
-- `RT-NATIVE-LEFT-NESTED-BIND-OVER-BRACKET` blocked by `RT-NATIVE-BRACKET-RESULT-MATCH-WRITING-ARMS` (status: ready)
 - `RT-NATIVE-LIST-FOLD-READAT-OFFSET-OWNERSHIP` blocked by `RT-NATIVE-INT-TO-UINT64-RAW-CARRIED-OPERAND` (status: ready)
 - `RT-NATIVE-NODES-DOUBLE-PER-CONNECTION` blocked by `RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION` (status: ready)
 - `RT-NATIVE-NODES-DOUBLE-PER-CONNECTION` blocked by `RT-NATIVE-STRICT-FAULT-ORDER` (status: ready)
