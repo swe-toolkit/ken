@@ -1097,6 +1097,45 @@ class PolicyTests(unittest.TestCase):
             policy.prefixes['probe'].add(missing)
             self.assertEqual(check(), {})
 
+    # Flags as strace prints them for ken-host's root and component opens.
+    HOLD_ROOT = 'O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_PATH|O_DIRECTORY'
+    HOLD_COMPONENT = 'O_RDONLY|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC|O_PATH|O_DIRECTORY'
+
+    def test_held_root_is_identity_and_not_a_listing(self):
+        def found(lines):
+            return self.structural_fixture(lines)[0]
+        def held(flags, descriptor='</checkout>'):
+            return f'1 openat(AT_FDCWD</checkout>, "/checkout", {flags}) = 3{descriptor}\n'
+        self.assertEqual(found(held(self.HOLD_ROOT)), {})
+        self.assertEqual(found(held(self.HOLD_ROOT) + '1 getdents64(3</checkout>, [], 32768) = 0\n'),
+                         {('uncovered listing', 'probe', '.'): {('getdents64', 'ok')}})
+        refused = {('unmapped read root', 'probe', '.'): {('openat', 'ok')}}
+        for line in (held(self.HOLD_ROOT + '|O_CREAT'), held(self.HOLD_ROOT, '</elsewhere>'),
+                     held('O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_PATH')):
+            with self.subTest(line=line):
+                self.assertEqual(found(line), refused)
+
+    def test_held_ancestor_requires_identity_and_a_registered_descendant(self):
+        policy = self.policy()
+        policy.prefixes['probe'].add('examples/real.ken')
+        def found(lines):
+            return self.structural_fixture(lines, policy=policy)[0]
+        def held(flags, descriptor='</checkout/examples>'):
+            return f'1 openat(3</checkout>, "examples", {flags}) = 4{descriptor}\n'
+        good = held(self.HOLD_COMPONENT)
+        self.assertEqual(found(good), {})
+        self.assertEqual(found(good + '1 getdents64(4</checkout/examples>, [], 32768) = 0\n'),
+                         {('uncovered listing', 'probe', 'examples'): {('getdents64', 'ok')}})
+        self.assertEqual(
+            found(good + '1 openat(4</checkout/examples>, "other", O_RDONLY) = 5</checkout/examples/other>\n'),
+            {('uncovered read', 'probe', 'examples/other'): {('openat', 'ok')}})
+        refused = {('uncovered read', 'probe', 'examples'): {('openat', 'ok')}}
+        for line in (held(self.HOLD_COMPONENT + '|O_CREAT'), held(self.HOLD_COMPONENT, '</elsewhere>')):
+            with self.subTest(line=line):
+                self.assertEqual(found(line), refused)
+        policy.prefixes['probe'].discard('examples/real.ken')
+        self.assertEqual(found(good), refused)
+
     def test_membership_directory_handles_require_rows_flags_and_live_fd(self):
         policy = self.policy()
         policy.membership['probe'] = {'.', 'crates', 'target'}

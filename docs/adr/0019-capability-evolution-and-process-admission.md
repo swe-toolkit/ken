@@ -34,9 +34,12 @@ the same way as existing rights.
 PX13 therefore adds `CHANGE_MODE` for `chmod`. `WRITE` does not imply
 `CHANGE_MODE`, and `CHANGE_MODE` does not imply `WRITE`. Full authority includes
 the right; partial authority does not. The operation resolves its target through
-the existing component-by-component no-follow walk and applies `fchmod` to the
-already-authorized handle. It performs no path lookup after authorization and
-accepts only mode values whose bits are contained in `0o7777`.
+the existing component-by-component no-follow walk, holds it without opening
+it for reading, refuses a symlink on that handle, and changes the mode of the
+object the handle holds through the handle's own `/proc/self/fd` entry. That
+entry names the held object, not a path, so no name is looked up again after
+authorization. The operation accepts only mode values whose bits are contained
+in `0o7777`.
 
 An observation field is added only when the Ken surface exposes the
 corresponding mutation. The mode observation is `st_mode & 0o7777` for regular
@@ -89,9 +92,13 @@ able to emit that canonical terminal observation without constructing a live
 An execution-start working-directory root is a typed root specification. `./`
 captures the working directory once during capability-table initialization,
 opens the root handle then, and retains no ambient working-directory dependency
-afterward. Suffixes resolve component by component beneath that handle using the
-existing `ScopeEscape` and `SymlinkDenied` policy. Canonical observations remain
-relative to the resolved capability root and never expose its spelling.
+afterward. A root is held without opening it for reading, and the working
+directory is opened only for a root that is relative to it. A root that cannot
+be held, or is not a directory, stops the program before its first effect with
+status 1 and one line on stderr. Suffixes resolve component by component
+beneath that handle using the existing `ScopeEscape` and `SymlinkDenied` policy.
+Canonical observations remain relative to the resolved capability root and never
+expose its spelling.
 
 `~/` is not admitted by this decision. `$HOME` is forgeable ambient input and
 must not select an authority root. The principled effective-user-home source is

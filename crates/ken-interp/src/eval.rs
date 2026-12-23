@@ -3717,27 +3717,36 @@ fn readlinkat_bytes(parent: &RootedHandle, leaf: &[u8]) -> io::Result<Vec<u8>> {
 /// Real process stdio handler. Ken's supported standard-Rust binary entrypoint
 /// inherits Rust's pre-`main` SIGPIPE-ignore contract, so writes report EPIPE.
 pub struct PosixHost {
+    /// The directory a relative root starts from. A working directory that
+    /// cannot be held stops only a program whose root is relative to it.
     #[cfg(target_os = "linux")]
-    root: RootedHandle,
+    root: io::Result<RootedHandle>,
     stderr_mid_line: bool,
 }
 
 impl PosixHost {
+    /// A host whose relative roots start from the process's working
+    /// directory.
     pub fn new() -> Self {
-        Self::new_at(".")
+        #[cfg(target_os = "linux")]
+        {
+            Self::starting_from(ken_host::open_process_cwd_v1().map_err(Into::into))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Self {
+                stderr_mid_line: false,
+            }
+        }
     }
 
     pub fn new_at(path: impl AsRef<std::path::Path>) -> Self {
         #[cfg(target_os = "linux")]
         {
-            assert_interpreter_target_abi_hash(INTERPRETER_TARGET_ABI_MANIFEST_HASH)
-                .expect("interpreter target ABI identity");
             let path = ken_host::RootPath::new(path).expect("validate filesystem capability root");
-            let root = ken_host::open_root(&path).expect("open filesystem capability root");
-            Self {
-                root,
-                stderr_mid_line: false,
-            }
+            Self::starting_from(Ok(
+                ken_host::open_root(&path).expect("open filesystem capability root")
+            ))
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -3748,10 +3757,32 @@ impl PosixHost {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn starting_from(root: io::Result<RootedHandle>) -> Self {
+        assert_interpreter_target_abi_hash(INTERPRETER_TARGET_ABI_MANIFEST_HASH)
+            .expect("interpreter target ABI identity");
+        Self {
+            root,
+            stderr_mid_line: false,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn root(&self) -> io::Result<RootedHandle> {
+        match &self.root {
+            Ok(root) => Ok(root.clone()),
+            Err(error) => Err(match error.raw_os_error() {
+                Some(code) => io::Error::from_raw_os_error(code),
+                None => io::Error::new(error.kind(), error.to_string()),
+            }),
+        }
+    }
+
     pub fn mint_fs_cap(&self, authority: capabilities::Authority) -> capabilities::Cap {
         #[cfg(target_os = "linux")]
         {
-            let metadata = ken_host::metadata(&self.root).expect("stat process working directory");
+            let root = self.root().expect("open filesystem capability root");
+            let metadata = ken_host::metadata(&root).expect("stat process working directory");
             let identity = capabilities::FsIdentity::Posix {
                 device: metadata.identity.device,
                 inode: metadata.identity.inode,
@@ -3770,7 +3801,7 @@ impl PosixHost {
                 "FS",
                 capabilities::FsScope::root(
                     rights,
-                    capabilities::FsHandle::Posix(self.root.clone()),
+                    capabilities::FsHandle::Posix(root),
                     identity,
                     capabilities::SymlinkPolicy::NoFollow,
                 ),
@@ -3794,8 +3825,8 @@ impl PosixHost {
             if relative_root.starts_with(b"/") {
                 return Err(io::Error::from(io::ErrorKind::InvalidInput));
             }
-            let root_metadata = ken_host::metadata(&self.root)?;
-            let mut handle = self.root.clone();
+            let mut handle = self.root()?;
+            let root_metadata = ken_host::metadata(&handle)?;
             let mut lineage = vec![capabilities::FsIdentity::Posix {
                 device: root_metadata.identity.device,
                 inode: root_metadata.identity.inode,
@@ -3807,7 +3838,7 @@ impl PosixHost {
                 if component == b".." {
                     return Err(io::Error::from(io::ErrorKind::InvalidInput));
                 }
-                handle = openat_handle(&handle, component, HostOpenRequest::ReadDirectory)?;
+                handle = openat_handle(&handle, component, HostOpenRequest::MetadataDirectory)?;
                 let metadata = ken_host::metadata(&handle)?;
                 lineage.push(capabilities::FsIdentity::Posix {
                     device: metadata.identity.device,
@@ -3860,7 +3891,7 @@ impl HostHandler for PosixHost {
         {
             let scope = ken_host::resolve_fs_root_spec_v1(
                 root,
-                &self.root,
+                || self.root().map_err(Into::into),
                 effective_uid,
                 capabilities::rights_for_authority(authority),
                 capabilities::SymlinkPolicy::NoFollow,
@@ -3984,14 +4015,18 @@ impl HostHandler for PosixHost {
                 return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
             };
             if components.is_empty() {
-                // The target names the grant's root. A read-only target
-                // reopens the held root read-only with `O_DIRECTORY`, as the
-                // native lane does, so it resolves no path component and
-                // shares no offset with the held handle. Every other
-                // operation on the root (write, append, change-mode, create,
-                // remove, rename and the rest) is InvalidInput, as in the
-                // native lane: the root is no entry it can act on.
-                if matches!(op, FsOpKind::Read | FsOpKind::Metadata | FsOpKind::Enumerate) {
+                // The target names the grant's root. Metadata describes the
+                // held root itself. A read or a listing reopens it read-only
+                // with `O_DIRECTORY`, as the native lane does, so it resolves
+                // no path component and shares no offset with the held
+                // handle. Every other operation on the root (write, append,
+                // change-mode, create, remove, rename and the rest) is
+                // InvalidInput, as in the native lane: the root is no entry
+                // it can act on.
+                if op == FsOpKind::Metadata {
+                    return Ok(Resolution::Existing(root.clone()));
+                }
+                if matches!(op, FsOpKind::Read | FsOpKind::Enumerate) {
                     return ken_host::reopen_directory_v1(root)
                         .map(Resolution::Existing)
                         .map_err(|error| ResolveError::Io(error.into_io_error()));
@@ -4037,15 +4072,14 @@ impl HostHandler for PosixHost {
                     }
                     return Ok(Resolution::Parent(current, component));
                 }
-                // Metadata only describes its leaf, so it never opens the
-                // leaf for reading.
-                let request = if last && op == FsOpKind::Metadata {
-                    if directory_leaf {
-                        HostOpenRequest::MetadataDirectory
-                    } else {
-                        HostOpenRequest::Metadata
-                    }
-                } else if !last || op == FsOpKind::Enumerate || directory_leaf {
+                // A parent, and the leaf of a metadata or change-mode
+                // operation, is only held, never opened for reading.
+                let holds_leaf = matches!(op, FsOpKind::Metadata | FsOpKind::ChangeMode);
+                let request = if !last || (holds_leaf && directory_leaf) {
+                    HostOpenRequest::MetadataDirectory
+                } else if holds_leaf {
+                    HostOpenRequest::Metadata
+                } else if op == FsOpKind::Enumerate || directory_leaf {
                     HostOpenRequest::ReadDirectory
                 } else if writes_leaf {
                     HostOpenRequest::ReadWrite
@@ -4068,17 +4102,16 @@ impl HostHandler for PosixHost {
                 } else {
                     openat_handle(&current, &component, request)
                 };
-                // The metadata open succeeds on a symlink. `NoFollow` reports
-                // that link itself; `FollowWithinScope` still follows it, so
-                // hand it to the error arm below, which reads the link.
+                // Holding the leaf succeeds on a symlink. Metadata under
+                // `NoFollow` reports that link itself. Everything else hands
+                // it to the error arm below, which reads the link and
+                // refuses or follows it: a mode change never acts on a link.
+                let reports_link = op == FsOpKind::Metadata
+                    && symlink == capabilities::SymlinkPolicy::NoFollow;
                 let opened = match opened {
-                    Ok(handle)
-                        if last
-                            && op == FsOpKind::Metadata
-                            && symlink == capabilities::SymlinkPolicy::FollowWithinScope =>
-                    {
-                        match ken_host::file_metadata_v1(&handle) {
-                            Ok(found) if found.kind == ken_host::FsNodeKindV1::Symlink => {
+                    Ok(handle) if last && holds_leaf && !reports_link => {
+                        match ken_host::metadata(&handle) {
+                            Ok(found) if found.kind == ken_host::FileKind::Symlink => {
                                 Err(io::Error::other("the final component is a symlink"))
                             }
                             Ok(_) => Ok(handle),
@@ -4139,9 +4172,15 @@ impl HostHandler for PosixHost {
                     },
                 }
             }
-            Ok(Resolution::Existing(
-                stack.last().expect("root handle").clone(),
-            ))
+            // A followed link ended at a directory already held (`.` or
+            // `..`). Only metadata and a mode change use that hold as it is.
+            let held = stack.last().expect("root handle").clone();
+            if matches!(op, FsOpKind::Metadata | FsOpKind::ChangeMode) {
+                return Ok(Resolution::Existing(held));
+            }
+            ken_host::reopen_directory_v1(&held)
+                .map(Resolution::Existing)
+                .map_err(|error| ResolveError::Io(error.into_io_error()))
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -5809,7 +5848,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
                     ken_host::CapabilityDeniedV1::SymlinkDenied,
                 ));
             }
-            parent = ken_host::open_at(&parent, &component, ken_host::OpenRequest::ReadDirectory)
+            parent = ken_host::open_at(&parent, &component, ken_host::OpenRequest::MetadataDirectory)
                 .map_err(|error| host_error_v1(error.into_io_error()))?;
         }
         let leaf = ken_host::PathComponent::new(leaf)
@@ -5859,7 +5898,8 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
 
     /// A target with no named component (empty, `.`, `./`) names the
     /// grant's root. A read-only or directory open reopens the held root
-    /// handle read-only with `O_DIRECTORY`, resolving no path component; a
+    /// handle read-only with `O_DIRECTORY`, resolving no path component; an
+    /// open for metadata holds that root without opening it for reading; a
     /// write or create has no entry to act on and is `InvalidInput`, as in
     /// the native lane.
     fn open_root_resource(
@@ -5881,8 +5921,12 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
                 ken_host::CapabilityDeniedV1::ScopeEscape,
             ));
         };
-        ken_host::reopen_directory_resource_v1(root)
-            .map_err(|error| host_error_v1(error.into_io_error()))
+        let opened = if request == ken_host::OpenRequest::Metadata {
+            ken_host::hold_directory_resource_v1(root)
+        } else {
+            ken_host::reopen_directory_resource_v1(root)
+        };
+        opened.map_err(|error| host_error_v1(error.into_io_error()))
     }
 
     fn resolve(
@@ -8713,7 +8757,7 @@ mod px8r_create_or_keep_race_tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         let mut host = PosixHost::new_at(&root);
-        let parent = host.root.clone();
+        let parent = host.root().unwrap();
 
         // Model the resolver/create gap: the resolver returned Parent, then a
         // competitor installed the leaf before fs_create_file_at ran.

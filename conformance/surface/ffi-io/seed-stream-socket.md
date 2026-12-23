@@ -445,26 +445,49 @@ bound.
 - why: a file used as a parent has the specified `NotDirectory` identity,
   not the missing-parent `NotFound` identity.
 
-### surface/ffi-io/socket-unix-unreadable-or-deleted-root
+### surface/ffi-io/socket-unix-root-permission-and-deletion
 
 - promise class: durable invariant.
 - spec: §1.13 Unix root errors.
 - given: construct `SocketAddress` values for `R/made.sock` and
-  `R/svc.sock` with `socket_unix_path`; mint `FS AFull` for readable root
-  `R` with `Net Unix`. Bind `R/svc.sock` while readable and keep its listener
-  descriptor open. In paired fresh runs, after minting the capability, either
-  remove `R`'s read/search access for the host process or unlink its socket
-  path and remove `R` while retaining the listener descriptor. Attempt
-  `NetListen` at `R/made.sock` and `NetConnect` to `R/svc.sock`. In paired
-  controls with a readable root, listen at `R/made.sock` and connect to
-  `R/svc.sock`.
-- expect: both root-failure states return exactly
-  `ResourceHostIO IOError.CapabilityDenied` for listen and connect. The
-  readable-root controls succeed.
+  `R/svc.sock` with `socket_unix_path`; mint `FS AFull` for root `R` of mode
+  0700 with `Net Unix`, as a user whom permission bits bind. Bind
+  `R/svc.sock` and keep its listener descriptor open. In fresh runs, after
+  minting the capability, do one of: nothing; set `R` to mode 0311; set `R`
+  to mode 0555; set `R` to mode 0444; set `R` to mode 0000; or unlink its
+  socket path and remove `R` while retaining the listener descriptor.
+  Attempt `NetListen` at `R/made.sock` and `NetConnect` to `R/svc.sock`.
+- expect: unchanged and with mode 0311, both succeed. With mode 0555, connect
+  succeeds and listen returns exactly
+  `ResourceHostIO IOError.PermissionDenied`. With mode 0444 and 0000, both
+  return exactly `ResourceHostIO IOError.PermissionDenied`. With `R` removed,
+  both return exactly `ResourceHostIO IOError.CapabilityDenied`.
 - controls: the address, operations and Net class are fixed; only root
-  readability or existence changes.
-- why: an unreadable or deleted root has the specified `CapabilityDenied`
-  identity, distinct from ordinary missing-parent errors.
+  permission or existence changes.
+- why: the walk searches the root and does not read it, so a missing read
+  permission is no error. A missing search permission is the host's own
+  refusal, distinct from the `CapabilityDenied` of a root that no longer has
+  a path. A listener also creates a name in its parent, so it needs write
+  permission there.
+
+### surface/ffi-io/socket-unix-subdirectory-permission
+
+- promise class: durable invariant.
+- spec: §1.13 Unix root errors.
+- given: mint `FS AFull` for root `R` of mode 0700 with `Net Unix`, as a user
+  whom permission bits bind. `R` holds directory `d`, which holds directory
+  `e`; both have mode 0700. Bind `R/d/svc.sock` and `R/d/e/svc.sock` and keep
+  both listener descriptors open. In fresh runs, set `d` to mode 0700, 0311,
+  0555, 0444 or 0000. Attempt `NetListen` at `R/d/made.sock` and at
+  `R/d/e/made.sock`, and `NetConnect` to `R/d/svc.sock` and to
+  `R/d/e/svc.sock`.
+- expect: with mode 0700 and 0311, all four succeed. With mode 0555, only the
+  listen at `R/d/made.sock` fails. With mode 0444 and 0000, all four fail.
+  Every failure is exactly `ResourceHostIO IOError.PermissionDenied`.
+- controls: the root, its mode, the operations and the Net class are fixed;
+  only the mode of `d` changes.
+- why: a directory the path goes through needs search permission and nothing
+  else. Write permission matters only on a listener's own parent.
 
 ### surface/ffi-io/socket-unix-default-root-is-execution-start-cwd
 

@@ -63,6 +63,10 @@ fn derive_producer_inventory(
         .ok_or_else(|| "cannot isolate the PosixHost consumer".to_owned())?;
 
     let mut host_syscalls = call_identifiers_after(production, "fs::", Some("std::"));
+    // rustix spells the `fchmodat` system call `chmodat`.
+    if host_syscalls.remove("chmodat") {
+        host_syscalls.insert("fchmodat".to_owned());
+    }
     for (call, name) in [
         ("libc::mmap(", "mmap"),
         ("libc::munmap(", "munmap"),

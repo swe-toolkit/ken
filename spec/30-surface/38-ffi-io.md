@@ -897,7 +897,7 @@ is present behaves as if no probe existed.
 |---|---|
 | process descriptors (`pidfd_open`, `pidfd_send_signal`, `waitid(P_PIDFD)`) | `ProcessSpawn` |
 | `statx` | `FsMetadata`, `FsHandleMetadata`; `FsReadDirectoryBatch` only for an entry whose type the read did not report |
-| `/proc/self/fd`, describing this process | recursive `FsRemoveDirectory`; `NetListen`, `NetConnect`, `NetDatagramBind` and `NetDatagramSendTo` on a Unix address |
+| `/proc/self/fd`, describing this process | `FsChangeMode`; recursive `FsRemoveDirectory`; `NetListen`, `NetConnect`, `NetDatagramBind` and `NetDatagramSendTo` on a Unix address |
 | close-on-exec stream sockets, one facility per address family | `NetListen` and `NetConnect` on an address of that family |
 | `accept4` | `NetAccept` |
 | close-on-exec datagram sockets, one facility per address family | `NetDatagramBind` on an address of that family |
@@ -1796,8 +1796,12 @@ admits paths reached without symlinks. A spelling that reaches the root
 only through a symbolic link is outside it. An empty or final-dot socket
 name and a listener's final component longer than 82 bytes return
 `IOError.InvalidInput`; a missing parent returns `IOError.NotFound`,
-and a non-directory parent returns `IOError.NotDirectory`. An unreadable
-or deleted root returns `IOError.CapabilityDenied`.
+and a non-directory parent returns `IOError.NotDirectory`. Resolution needs
+search permission on the root and on each directory below it that the path
+goes through, and never read permission. Missing search permission on any
+of them returns `IOError.PermissionDenied`, as does a listener whose parent
+directory does not permit writing. A deleted root returns
+`IOError.CapabilityDenied`.
 
 On a revoked originating grant, `NetAccept`, `NetReceive`, `NetSend`,
 `NetShutdown` and `NetLocalAddress` return the delivered FS/Net
@@ -2548,9 +2552,10 @@ and native lanes, opening a regular file this way returns
 `MkFileError FileOperation.OpReadDirectory (Some path) IOError.NotDirectory`.
 The tag comes from the operation, not an open-mode value.
 
-For a read-only target with no named path component, the host reopens the
-held root handle with `O_DIRECTORY`, without resolving a path component
-or adding symlink exposure.
+For a target with no named path component, a read or a directory open
+reopens the held root handle for reading with `O_DIRECTORY`, and an operation
+that only describes the root uses the held handle as it is. Neither resolves
+a path component or adds symlink exposure.
 
 The host grants exactly `ENUMERATE` to the directory `FsHandle`. Batch reads
 require that right on the held handle; they take no new capability argument.

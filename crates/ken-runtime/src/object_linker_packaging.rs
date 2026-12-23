@@ -2698,7 +2698,10 @@ int main(int argc, char **argv, char **envp) {
         ++environment_count;
     }
     char *cwd = getcwd(NULL, 0);
-    if (cwd == NULL) return 1;
+    if (cwd == NULL) {
+        fputs("ken native: working directory unavailable\n", stderr);
+        return 1;
+    }
     if (program_argument_count > (SIZE_MAX - 4) / 2 ||
         process_environment_count > (SIZE_MAX - 4 - 2 * program_argument_count) / 4) {
         free(cwd); return 1;

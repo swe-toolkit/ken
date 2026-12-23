@@ -731,10 +731,11 @@ impl ProcessHost {
 
     /// Resolve the target of an operation that only reads it (metadata,
     /// read, read-only open, directory open). A target with no named
-    /// component is the grant's root: the held root handle, which the
-    /// operation reopens read-only with `O_DIRECTORY`. No path component is
-    /// resolved for it, so it adds no symlink exposure. An operation that
-    /// only describes the entry passes `LeafLink::Itself`.
+    /// component is the grant's root: the held root handle, which a read or
+    /// a listing reopens read-only with `O_DIRECTORY` and a description uses
+    /// as it is. No path component is resolved for it, so it adds no symlink
+    /// exposure. An operation that only describes the entry passes
+    /// `LeafLink::Itself`.
     fn read_target(
         grant: &CapabilityGrantV1,
         path: &[u8],
@@ -770,7 +771,7 @@ impl ProcessHost {
         for component in &components[..components.len() - 1] {
             let component = PathComponent::new(component).map_err(host_error)?;
             Self::reject_symlink(&current, &component)?;
-            current = crate::open_at(&current, &component, OpenRequest::ReadDirectory)
+            current = crate::open_at(&current, &component, OpenRequest::MetadataDirectory)
                 .map_err(host_error)?;
         }
         let leaf = PathComponent::new(components[components.len() - 1]).map_err(host_error)?;
@@ -798,8 +799,8 @@ impl ProcessHost {
         }
     }
 
-    /// The leaf-open request for a target that is only described. It never
-    /// opens the leaf for reading.
+    /// The leaf-open request for a target that is only described or has its
+    /// mode changed. It never opens the leaf for reading.
     fn metadata_request(target: &ScopedLeaf) -> OpenRequest {
         if target.directory_leaf {
             OpenRequest::MetadataDirectory
@@ -1016,7 +1017,7 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
     ) -> Result<crate::FileMetadataV1, FileErrorCauseV1> {
         let handle = match Self::read_target(grant, path, LeafLink::Itself)? {
-            ReadTarget::Root(root) => crate::reopen_directory_v1(&root),
+            ReadTarget::Root(root) => Ok(root),
             ReadTarget::Leaf(target) => crate::open_at(
                 &target.parent,
                 &target.leaf,
@@ -1116,9 +1117,18 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         mode: u16,
     ) -> Result<(), FileErrorCauseV1> {
-        let target = Self::parent(grant, path)?;
-        let request = Self::read_request(&target, OpenRequest::Read);
+        let (components, suffix) = Self::components(path)?;
+        Self::require_leaf(&components)?;
+        let target = Self::walk(grant, &components, suffix, LeafLink::Itself)?;
+        let request = Self::metadata_request(&target);
         let handle = crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
+        // The open holds a final symlink itself. It is refused on the held
+        // descriptor, so the entry checked is the entry changed.
+        if crate::metadata(&handle).map_err(host_error)?.kind == crate::FileKind::Symlink {
+            return Err(FileErrorCauseV1::Capability(
+                crate::CapabilityDeniedV1::SymlinkDenied,
+            ));
+        }
         crate::change_mode(&handle, mode).map_err(host_error)
     }
 
@@ -1135,8 +1145,11 @@ impl HostEffectBackendV1 for ProcessHost {
         let target = match Self::read_target(grant, path, leaf_link)? {
             ReadTarget::Root(root) => {
                 return match mode {
-                    crate::FsOpenModeV1::Read | crate::FsOpenModeV1::Metadata => {
+                    crate::FsOpenModeV1::Read => {
                         crate::reopen_directory_resource_v1(&root).map_err(host_error)
+                    }
+                    crate::FsOpenModeV1::Metadata => {
+                        crate::hold_directory_resource_v1(&root).map_err(host_error)
                     }
                     crate::FsOpenModeV1::WriteCreate(_) => {
                         Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput))
@@ -1376,7 +1389,15 @@ pub unsafe extern "C" fn ken_host_invocation_v1_init(
         effective_uid.ok(),
     ) {
         Ok(context) => context,
+        Err(ProcessContextInitError::Root(failure)) => {
+            report_unavailable_root("root", &failure);
+            return -1;
+        }
         Err(ProcessContextInitError::Home(failure)) => {
+            // An observed run records the failure instead, as `ken run` does.
+            if observation_path.is_empty() {
+                report_unavailable_root("home root", &failure);
+            }
             if write_startup_terminal_observation(
                 observation_path,
                 plan_hash,
@@ -1401,6 +1422,25 @@ pub unsafe extern "C" fn ken_host_invocation_v1_init(
         });
     }
     0
+}
+
+/// The one line a native program prints when it cannot start because its
+/// filesystem root cannot be resolved. A closed stderr changes nothing.
+fn report_unavailable_root(which: &str, failure: &dyn std::fmt::Display) {
+    let _ = writeln!(
+        io::stderr(),
+        "ken native: filesystem capability {which} unavailable: {failure}"
+    );
+}
+
+/// The starter passes the process's own working directory. An embedder may
+/// pass another directory, which opens as the path it is.
+fn open_execution_start_cwd(path: &RootPath) -> crate::HostResult<RootedHandle> {
+    if std::env::current_dir().is_ok_and(|cwd| cwd == path.as_path()) {
+        crate::open_process_cwd_v1()
+    } else {
+        crate::open_root(path)
+    }
 }
 
 fn initialize_process_context(
@@ -1444,9 +1484,6 @@ fn initialize_process_context_with_lookup(
     home_lookup: &impl crate::account_db_v1::AccountHomeLookupV1,
 ) -> Result<Box<ProcessContext>, ProcessContextInitError> {
     let posture = posture.map_err(|_| ProcessContextInitError::Ordinary)?;
-    let Ok(cwd_root) = crate::open_root(&execution_start_cwd) else {
-        return Err(ProcessContextInitError::Ordinary);
-    };
     let rights = crate::rights_for_authority(authority);
     let rights = if process_declared {
         rights.union(crate::RightSet::EXECUTE)
@@ -1456,7 +1493,7 @@ fn initialize_process_context_with_lookup(
     let effective_uid = effective_uid.ok_or(ProcessContextInitError::Ordinary)?;
     let scope = crate::resolve_fs_root_spec_with_lookup_v1(
         &fs_root_spec,
-        &cwd_root,
+        || open_execution_start_cwd(&execution_start_cwd),
         effective_uid,
         rights,
         SymlinkPolicy::NoFollow,
@@ -1466,7 +1503,7 @@ fn initialize_process_context_with_lookup(
         crate::FsRootResolveError::HomeRootResolution(failure) => {
             ProcessContextInitError::Home(failure)
         }
-        _ => ProcessContextInitError::Ordinary,
+        other => ProcessContextInitError::Root(other),
     })?;
     let mut revocation = RevocationDomain::default();
     let cap = Cap::mint_scoped(authority, "FS", scope).with_declared_net_scope(net_scope);
@@ -1519,6 +1556,7 @@ fn initialize_process_context_with_lookup(
 #[derive(Debug)]
 enum ProcessContextInitError {
     Ordinary,
+    Root(crate::FsRootResolveError),
     Home(crate::HomeRootResolutionFailureV1),
 }
 
