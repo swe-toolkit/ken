@@ -625,9 +625,10 @@ contract's feasibility, not that any §3 package or theorem has landed.
 
 `Algorithm.FormalLanguages.Regex` is an optional, explicitly imported
 package. It decides whether a finite word belongs to the language of an
-expression, or whether some contiguous part belongs to it. Both decisions
-agree with an independent Ω denotation, and the working state is bounded
-by the expression rather than by the length of the supplied word.
+expression, or whether some contiguous part belongs to it. It also finds
+the length of the longest accepted prefix. These operations agree with an
+independent Ω denotation. The marked tree is bounded by the expression,
+not by the length of the supplied word.
 
 ### 4.1 Carrier and independent Ω denotation
 
@@ -740,12 +741,41 @@ most one `has` application per atom per step. This is a work bound on the
 algorithm and a bound on the state representation, not a claim about total
 allocation, runtime reclamation, or the cost of `has`.
 
+#### Longest accepted prefix
+
+```ken
+pub fn regex_longest_prefix
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) : Option Nat
+
+pub data PrefixOf (a : Type) (p : List a → Omega) (w : List a) (n : Nat) : Type where {
+  MkPrefixOf : (found : List a) → (after : List a) →
+    Equal (List a) (list_append a found after) w →
+    Equal Nat (length a found) n → p found → PrefixOf a p w n
+}
+export MkPrefixOf
+```
+
+`Some n` gives the number of symbols in the longest prefix of `w` that
+belongs to `regex_lang a c has r`. `Some Zero` is a match of the empty
+prefix; `None` means no prefix is accepted. `PrefixOf` witnesses prefix
+membership independently of the scan. Its truncation inhabits Ω at level
+zero, like the truncation of `Infix`.
+
+The observer uses the same transitions and entry point as whole-word
+matching. It checks empty acceptance before the first symbol and records
+the latest accepting length as it scans. It visits each symbol once, even
+if it finds an accepting prefix before the end. Beyond the marked tree,
+it keeps the current length and the best length so far, not a list of
+states or prefixes. Advancing the `Nat` counter and recording an accepting
+length add constant structural work per step; the bound above otherwise
+applies unchanged.
+
 ### 4.3 Completion laws
 
-The package is complete when all four laws over these public definitions
-have checked proofs at zero added trust. `Equal Bool ... True` and the
-implications below inhabit Ω at level zero. The denotation and the search
-witness are independent of the decision procedure.
+The package is complete when the four Boolean decision laws and the
+three prefix laws have checked proofs at zero added trust. The equalities
+and implications below inhabit Ω at level zero. The denotation and the
+witness families are independent of the decision procedures.
 
 ```ken
 pub theorem regex_matches_sound
@@ -772,14 +802,40 @@ client rely on existence of a contiguous match after a positive search.
 `regex_search_complete` ensures search cannot miss a match witnessed
 anywhere in the word, including an empty match.
 
+```ken
+pub theorem regex_longest_prefix_sound
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) (n : Nat) :
+  Equal (Option Nat) (regex_longest_prefix a c has r w) (Some Nat n) →
+  ‖ PrefixOf a (regex_lang a c has r) w n ‖
+
+pub theorem regex_longest_prefix_longest
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) (n : Nat) (k : Nat) :
+  Equal (Option Nat) (regex_longest_prefix a c has r w) (Some Nat n) →
+  ‖ PrefixOf a (regex_lang a c has r) w k ‖ → Equal Bool (leq_nat k n) True
+
+pub theorem regex_longest_prefix_none
+  (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) (k : Nat) :
+  Equal (Option Nat) (regex_longest_prefix a c has r w) (None Nat) →
+  ‖ PrefixOf a (regex_lang a c has r) w k ‖ → Bottom
+```
+
+`regex_longest_prefix_sound` lets a client use the returned length as an
+accepted prefix. `regex_longest_prefix_longest` rules out a longer one;
+`regex_longest_prefix_none` rules out any prefix, even the empty prefix,
+when the observer reports absence.
+
 ### 4.4 Trust and scope
 
 The package uses existing inductive data, structural recursion, equality,
 and truncation. It adds no axiom, primitive, or trusted identity. The
 marked state, summaries, transition, and state bound are private. The
-public interface does not return match positions, pick an occurrence,
-interpret text syntax, or supply captures or back-references. A client can
-implement anchors by adding begin and end symbols to its alphabet.
+prefix observer does not pick among different starts. The public
+interface does not interpret text syntax or supply captures or
+back-references. A client can implement anchors by adding begin and end
+symbols to its alphabet; [§98][basic-regex] supplies byte spans with
+line and word anchors.
+
+[basic-regex]: 98-basic-regex.md
 
 No conversion to an Nfa or Dfa, automaton equivalence theorem, or decidable
 state equality is provided. The Nfa of §3 has no ε-transitions; relating a

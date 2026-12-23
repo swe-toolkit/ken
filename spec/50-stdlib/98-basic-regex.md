@@ -3,10 +3,10 @@
 `Data.Text.BasicRegex` reads C-locale basic regular expressions over
 `List UInt8`. It returns a typed error or an expression in the existing
 `Algorithm.FormalLanguages.Regex` carrier ([§61.4][matcher]).
-It also searches a line for a contiguous match. The client supplies the
-line without its delimiter and owns diagnostic context and any decision
-about where to split. The package neither performs I/O nor returns match
-positions, captures, or a leftmost-longest occurrence.
+It can decide whether a line contains a match or return the
+leftmost-longest byte span. The client supplies the line without its
+delimiter and decides how to use the span or report errors. The package
+neither performs I/O nor returns captures.
 
 [matcher]: 61-formal-languages.md#4-regular-expressions-and-linear-matching
 
@@ -16,8 +16,15 @@ positions, captures, or a leftmost-longest occurrence.
 pub data Edge = LineStart | LineEnd | WordStart | WordEnd | WordEdge | NotWordEdge
 pub data Item c = Take c | At Edge
 pub data ByteClass = Only UInt8 | OneOf Bool (List (Pair UInt8 UInt8))
+pub data RegexMatchSpan = ByteSpan Nat Nat
+export ByteSpan
+
+pub fn basic_regex_match_span
+  (r : Regex (Item ByteClass)) (line : List UInt8) : Option RegexMatchSpan
+pub fn at_line_start (r : Regex (Item ByteClass)) : Regex (Item ByteClass)
 
 pub fn basic_regex (pattern : List UInt8) : Result BasicRegexError (Regex (Item ByteClass))
+pub fn basic_regex_has_group (pattern : List UInt8) : Bool
 pub fn basic_regex_search (r : Regex (Item ByteClass)) (line : List UInt8) : Bool
 pub fn basic_regex_error_text (e : BasicRegexError) : Bytes
 
@@ -42,6 +49,17 @@ preceding atom or group; concatenation binds more tightly than alternation.
 `*` admits zero or more repetitions, `\+` one or more, and `\?` zero or
 one. A repeated `*` is accepted. Unescaped `+`, `?`, `{`, `}`, `(`, `)`,
 and `|` are literal bytes.
+
+`basic_regex_has_group` returns `True` if the parser recognizes a group
+opener before encountering an error. It uses the opening-group syntax,
+not a substring search: `\(` inside a bracket expression does not open a
+group, and a quoted backslash followed by `(` does not open one either.
+A `True` flag does not imply that the rest of the pattern is valid.
+Clients that reject groups must call `basic_regex` first and preserve its
+typed error. On a successful parse, `expr` uses the flag to refuse a
+grouped pattern rather than return a whole-match length in place of GNU's
+first-group text. Parentheses affect parsing but leave no capture marker
+in the resulting expression.
 
 - `^` is `LineStart` only at the start of the pattern, a group, or an
   alternative. In `^^a` only the first caret is an anchor. `$` is
@@ -169,8 +187,8 @@ with a gap at each position that may test true. A gap names the two
 neighbours and has twice as many cells as edge occurrences that hold
 there. This permits a pattern to test one position more than once. With
 word edges, an atom may skip gaps before its own test; with only line
-anchors no gap is inserted inside the line and no skip is needed. The
-underlying matcher and its contract are unchanged.
+anchors no gap is inserted inside the line and no skip is needed within
+that translation. The Boolean search is unchanged by span selection.
 
 `plain_pattern` is `True` exactly when the bytes contain none of `.`,
 `[`, `\`, `^`, `$`, `*`. `plain_expression` forms the concatenation of
@@ -187,11 +205,62 @@ when `extra = Some n`. `interval_count` is that Ω count condition: strip
 one piece per required count (failure if absent), then accept any
 remainder for `None` or check it has at most `n` pieces for `Some n`.
 
+### Spans and anchoring
+
+`basic_regex_match_span r line` returns `Some (ByteSpan s n)` for the
+least starting byte offset `s` of a match and the greatest matching byte
+length `n` at that offset. Offsets are zero-based and include the end of
+the line; neither coordinate counts Unicode scalars. A zero-length match
+is `Some (ByteSpan s Zero)`, not `None`. A later match cannot win by
+consuming more bytes. `None` means no match anywhere on the line.
+
+`at_line_start r` is the concatenation of `Sym (At LineStart)` and `r`.
+In `basic_regex_match_span (at_line_start r) line` only offset zero is
+eligible; each alternative of `r` is subject to that restriction.
+Either search tests edges against neighbours in the original line.
+Cutting out a candidate match must not create a new edge.
+
+```ken
+pub data SpanAt
+  (a : Type) (l : Option a → List a → Option a → Omega)
+  (line : List a) (s : Nat) (n : Nat) : Type where {
+  MkSpanAt : (before : List a) → (found : List a) → (after : List a) →
+    Equal (List a) (list_append a before (list_append a found after)) line →
+    Equal Nat (length a before) s → Equal Nat (length a found) n →
+    l (previous_neighbour a (None a) before) found (next_neighbour a after (None a)) →
+    SpanAt a l line s n
+}
+export MkSpanAt
+
+pub fn span_lang (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat) : Omega
+```
+
+`span_lang r line s n` is
+`‖ SpanAt UInt8 (found_lang UInt8 ByteClass accepts_byte word_byte r) line s n ‖`.
+`SpanAt` is a `Type`-sorted witness of a match with the given coordinates;
+its truncation is independent of the search and inhabits Ω at level zero.
+
+Span selection first runs `basic_regex_search` to rule out a miss in one
+scan. On a hit, it examines byte boundaries in order. At a boundary it
+uses `regex_longest_prefix` on the adapted suffix, retaining the previous
+byte and the gap labels from the original line. A match may begin within
+that boundary's gap cells. These leading cells may be skipped, but no
+byte may be skipped. Only consuming cells contribute to the match length;
+extra gap cells cannot make one matching byte span longer than another.
+
+For a fixed expression and an `n`-byte line, a candidate start costs
+linear work in its remaining suffix, including the boundary itself.
+A miss costs `O(n + 1)` work. With `at_line_start`, a hit succeeds at
+start zero and a miss ends at the initial Boolean search, so the same
+linear bound applies. An unrestricted hit may try a succession of
+suffixes and takes `O((n + 1)^2)` work in the worst case. These are
+structural work bounds, not timings.
+
 ## 5. Completion laws
 
-All six laws must be kernel-checked with no new trust. The families
-`Joined`, `Repeated`, `Occurrence`, and `IntervalPieces` inhabit `Type`
-at level zero, and their truncated witness propositions and the
+All twelve laws must be kernel-checked with no new trust. The families
+`Joined`, `Repeated`, `Occurrence`, `IntervalPieces`, and `SpanAt` inhabit
+`Type` at level zero. Their truncated witness propositions and the
 following implications inhabit Ω at level zero.
 
 ```ken
@@ -234,3 +303,46 @@ parses successfully and never finds anything other than that substring;
 `interval_sound` lets a client recover the required count and boundary
 conditions from an interval match; `interval_complete` accepts any
 joined piece list satisfying those conditions.
+
+### Span selection and anchoring laws
+
+```ken
+pub theorem basic_regex_match_span_sound
+  (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat) :
+  Equal (Option RegexMatchSpan)
+    (basic_regex_match_span r line) (Some RegexMatchSpan (ByteSpan s n)) →
+  span_lang r line s n
+
+pub theorem basic_regex_match_span_leftmost
+  (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat) (i : Nat) (k : Nat) :
+  Equal (Option RegexMatchSpan)
+    (basic_regex_match_span r line) (Some RegexMatchSpan (ByteSpan s n)) →
+  span_lang r line i k → Equal Bool (leq_nat s i) True
+
+pub theorem basic_regex_match_span_longest
+  (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat) (k : Nat) :
+  Equal (Option RegexMatchSpan)
+    (basic_regex_match_span r line) (Some RegexMatchSpan (ByteSpan s n)) →
+  span_lang r line s k → Equal Bool (leq_nat k n) True
+
+pub theorem basic_regex_match_span_none (r : Regex (Item ByteClass)) (line : List UInt8) :
+  Equal (Option RegexMatchSpan) (basic_regex_match_span r line) (None RegexMatchSpan) →
+  Equal Bool (basic_regex_search r line) False
+
+pub theorem at_line_start_sound
+  (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat) :
+  span_lang (at_line_start r) line s n →
+  ‖ And (Equal Nat s Zero) (span_lang r line Zero n) ‖
+
+pub theorem at_line_start_complete (r : Regex (Item ByteClass)) (line : List UInt8) (n : Nat) :
+  span_lang r line Zero n → span_lang (at_line_start r) line Zero n
+```
+
+`basic_regex_match_span_sound` lets a client use the returned byte span as
+an occurrence. `basic_regex_match_span_leftmost` excludes an earlier
+start; `basic_regex_match_span_longest` excludes a longer match at that
+start. `basic_regex_match_span_none` connects absence to the existing
+Boolean search; together with search completeness it rules out any span.
+`at_line_start_sound` restricts an anchored witness to offset zero
+without changing the match, and `at_line_start_complete` retains every
+match already at offset zero.
