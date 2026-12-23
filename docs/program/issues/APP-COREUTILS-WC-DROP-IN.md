@@ -1,6 +1,6 @@
 ---
 id: APP-COREUTILS-WC-DROP-IN
-title: "examples/wc counts named files only, takes no option and holds a cell per byte. Give it GNU wc's whole option surface, standard input, column widths, error lines and exit codes, in bounded memory"
+title: "examples/wc counts named files only and takes no option. Give it GNU wc's whole option surface, standard input, column widths, error lines and exit codes, in bounded memory"
 status: ready
 owner: ergo
 size: M
@@ -28,8 +28,8 @@ messages. `file_metadata` gives a file's size and kind. No new host operation
 is needed.
 
 **Options:** `-c --bytes`, `-m --chars`, `-l --lines`, `-w --words`,
-`-L --max-line-length`, `--total=WHEN`, `--files0-from=F`, `--debug` (accepted,
-no effect), `--help`, `--version`, `--`. Options and operands mix. A long
+`-L --max-line-length`, `--total=WHEN`, `--files0-from=F`, `--debug`,
+`--help`, `--version`, `--`. Options and operands mix. A long
 option, and WHEN, may be cut short while it stays unambiguous: `--lin`,
 `--m` is `--max-line-length`, `--total=on` is `only`.
 
@@ -106,15 +106,15 @@ ones end with ``Try 'wc --help' for more information.``
 A name with a newline is quoted in the count line as in an error, and any
 other name is printed raw: `wc 'sp ace'` ends `2 sp ace`.
 
-**Memory.** `Counts` holds unary numbers, so today's tool keeps cells for every
-byte of the file. Count each chunk from zero, carrying only whether the last
-byte was in a word, and keep the sums as `Int`.
+**Counts.** The tool keeps its own counts as `Int`, because its word rule and
+its line widths differ from `Data.Text.Lines`.
 
 **Divergences to state**, each with its own row:
 
 - `wc < a` and `wc --files0-from=- < list` align as for a pipe: a program
   cannot ask for the size of its standard input.
 - `--help` and `--version` print the tool's own text.
+- `--debug` prints nothing. With `-l`, GNU names the processor feature it uses.
 - Paths stay inside the working directory, as in the other file tools.
 
 If a fixed input is false on the landed base, stop and report the mismatch;
@@ -126,9 +126,9 @@ do not build around it.
   `ken run`. Expected bytes are recorded constants; no test runs `wc`.
 - **AC-2.** A word, a tab stop and a CR that fall on either side of a chunk
   boundary give the same counts as in one chunk.
-- **AC-3.** Peak memory does not grow with the file: record it for the same
-  mixed text at 64 KiB and 256 KiB, before and after. The literate file gives
-  the numbers.
+- **AC-3.** Peak memory does not grow with the file, shown for the same mixed
+  text at 64 KiB and 256 KiB. The literate file gives the numbers and says that
+  the old tool's memory was already flat (`RT-NAT-EVAL-BINARY`).
 - **AC-4.** One native build is tried with `-l`. If it builds, its output is a
   row. If it is refused, the literate file records the diagnostic, and the
   refusal does not block this package.
