@@ -1715,8 +1715,16 @@ or `/.`, the result must be a directory.
   opened. More than 40 symlinks in one path is the host's own `ELOOP`. A
   symlink in a sticky, world-writable directory is followed only if the
   effective user or that directory's owner owns it; otherwise the answer is
-  `PermissionDenied`. A symlink that leads back to the FS root answers as
-  the path `.` does.
+  `PermissionDenied`.
+
+The operand `.` and a followed link that resolves to the FS root name the
+same directory. Once the usual authority and access checks pass, opening it
+for read or listing succeeds, and metadata describes the root directory.
+Reading file bytes from it returns `IsDirectory`. For either spelling,
+`change_mode` and writes to the root directory return `InvalidInput`.
+The root restriction does not apply to a followed link that resolves to an
+already held directory below the root: `change_mode` acts on that directory
+subject to the ordinary checks, and a write returns `IsDirectory`.
 
 `create_directory`, `remove_file`, `remove_directory`, `rename_file` (on
 both operands), and a `CreatePolicy.CreateNew` write act on the final entry
