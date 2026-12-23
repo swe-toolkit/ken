@@ -2452,6 +2452,29 @@ fn eval_to_bigint(v: &EvalVal) -> Option<BigInt> {
     }
 }
 
+/// Read an integer operand as a machine integer, whichever form carries it:
+/// a value of `Int` or `UInt64` outside `i64` is a `BigInt`. `None` is an
+/// operand that is not an integer, `Some(None)` an integer outside `T`.
+fn int_operand<T>(v: &EvalVal) -> Option<Option<T>>
+where
+    T: TryFrom<i64> + for<'a> TryFrom<&'a BigInt>,
+{
+    match v {
+        EvalVal::Int(n) => Some(T::try_from(*n).ok()),
+        EvalVal::BigInt(n) => Some(T::try_from(n).ok()),
+        _ => None,
+    }
+}
+
+/// Read a `UInt64` operand. The unchecked `int_to_uint64_raw` can hand over a
+/// negative `Int`, which keeps its two's-complement reading.
+fn uint64_operand(v: &EvalVal) -> Option<u64> {
+    match v {
+        EvalVal::Int(n) => Some(*n as u64),
+        _ => int_operand(v)?,
+    }
+}
+
 /// Total, arbitrary-precision binary `Int` op (`add_int`/`sub_int`/`mul_int`,
 /// `18a §5.2.1(1)`) — no fixed-width intermediate anywhere on this path; `op`
 /// runs entirely over `BigInt`, and the result only narrows to `Int` (never
@@ -2567,11 +2590,8 @@ fn fixed_binop_u32(a: &EvalVal, b: &EvalVal, op: fn(u32, u32) -> u32) -> EvalVal
 }
 
 fn fixed_binop_u64(a: &EvalVal, b: &EvalVal, op: fn(u64, u64) -> u64) -> EvalVal {
-    match (a, b) {
-        (EvalVal::Int(x), EvalVal::Int(y)) => {
-            let r = op(*x as u64, *y as u64) as i128;
-            EvalVal::from(r)
-        }
+    match (uint64_operand(a), uint64_operand(b)) {
+        (Some(x), Some(y)) => EvalVal::from(op(x, y) as i128),
         _ => EvalVal::Neutral,
     }
 }
@@ -2653,8 +2673,8 @@ fn checked_binop_u32(a: &EvalVal, b: &EvalVal, op: fn(u32, u32) -> Option<u32>) 
 }
 
 fn checked_binop_u64(a: &EvalVal, b: &EvalVal, op: fn(u64, u64) -> Option<u64>) -> EvalVal {
-    match (a, b) {
-        (EvalVal::Int(x), EvalVal::Int(y)) => match op(*x as u64, *y as u64) {
+    match (uint64_operand(a), uint64_operand(b)) {
+        (Some(x), Some(y)) => match op(x, y) {
             Some(r) => EvalVal::from(r as i128),
             None => EvalVal::Neutral,
         },
@@ -3096,17 +3116,17 @@ fn reduce_safe_bytes_primitive(
     let type_args = || slots.clone();
 
     match (symbol, args) {
-        ("bytes_at", [EvalVal::Bytes(bytes), EvalVal::Int(index)]) => {
+        ("bytes_at", [EvalVal::Bytes(bytes), index]) => {
+            let Some(index) = int_operand::<usize>(index) else {
+                return EvalVal::Neutral;
+            };
             let Some(none) = result_decl.constructors.first() else {
                 return EvalVal::Neutral;
             };
             let Some(some) = result_decl.constructors.get(1) else {
                 return EvalVal::Neutral;
             };
-            match usize::try_from(*index)
-                .ok()
-                .and_then(|index| bytes.get(index).copied())
-            {
+            match index.and_then(|index| bytes.get(index).copied()) {
                 Some(byte) => {
                     let mut ctor_args = type_args();
                     ctor_args.push(EvalVal::Int(i64::from(byte)));
@@ -3115,22 +3135,23 @@ fn reduce_safe_bytes_primitive(
                 None => make_ctor(none.id, type_args(), store),
             }
         }
-        ("bytes_slice", [EvalVal::Bytes(bytes), EvalVal::Int(start), EvalVal::Int(len)]) => {
+        ("bytes_slice", [EvalVal::Bytes(bytes), start, len]) => {
+            let (Some(start), Some(len)) = (int_operand::<usize>(start), int_operand::<usize>(len))
+            else {
+                return EvalVal::Neutral;
+            };
             let Some(none) = result_decl.constructors.first() else {
                 return EvalVal::Neutral;
             };
             let Some(some) = result_decl.constructors.get(1) else {
                 return EvalVal::Neutral;
             };
-            let slice = usize::try_from(*start)
-                .ok()
-                .zip(usize::try_from(*len).ok())
-                .and_then(|(start, len)| {
-                    start
-                        .checked_add(len)
-                        .filter(|end| *end <= bytes.len())
-                        .map(|end| bytes[start..end].to_vec())
-                });
+            let slice = start.zip(len).and_then(|(start, len)| {
+                start
+                    .checked_add(len)
+                    .filter(|end| *end <= bytes.len())
+                    .map(|end| bytes[start..end].to_vec())
+            });
             match slice {
                 Some(slice) => {
                     let mut ctor_args = type_args();
@@ -10543,7 +10564,7 @@ mod px5b_effect_observation_tests {
                 panic!("expected FileMetadata, got {payload:?}");
             };
             assert_eq!(*id, fs.mk_file_metadata_id);
-            // A small number is an `Int`: `bytes_slice` takes no other form.
+            // A small number is an `Int`, never a `BigInt`.
             assert!(matches!(args[0], EvalVal::Int(19)), "{:?}", args[0]);
             let EvalVal::Ctor { id, args, .. } = &args[6] else {
                 panic!("expected Option Int inode");
