@@ -734,6 +734,12 @@ def trace_paths(lines, initial_cwd, *, require_closed=True):
 READ_ONLY_FLAGS = {"O_RDONLY", "O_CLOEXEC", "O_NOFOLLOW", "O_DIRECTORY"}
 
 
+def directory_hold(read):
+    """A directory opened with O_PATH. Its descriptor can neither read nor list;
+    a later open through it is audited on its own path."""
+    return "O_PATH" in read.flags and directory_open(read)
+
+
 def root_fd_probe(read, root):
     if read.syscall == "chdir":
         return read.path == str(root) and read.result == "0"
@@ -742,8 +748,8 @@ def root_fd_probe(read, root):
     if read.path != str(root) or read.fd_path != str(root):
         return False
     if read.syscall in {"open", "openat"}:
-        return ("O_RDONLY" in read.flags and
-                read.flags <= READ_ONLY_FLAGS)
+        return directory_hold(read) or ("O_RDONLY" in read.flags and
+                                        read.flags <= READ_ONLY_FLAGS)
     if read.result not in {"0", "?"}:
         return False
     return (read.syscall == "fstat" or
@@ -860,7 +866,8 @@ class Policy:
         return None
 
     def ancestor_open(self, binary, package, read):
-        if (read.syscall != "openat" or read.fd_path != read.path
+        if not directory_hold(read) and (
+                read.syscall != "openat" or read.fd_path != read.path
                 or "O_RDONLY" not in read.flags or not read.flags <= READ_ONLY_FLAGS | {"O_LARGEFILE"}):
             return False
         p = Path(read.path)
