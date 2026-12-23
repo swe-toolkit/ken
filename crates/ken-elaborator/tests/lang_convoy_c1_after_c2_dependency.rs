@@ -192,9 +192,38 @@ fn p7_independent_inner_c1_checks() {
 }
 
 #[test]
-fn p5_other_proposition_retains_kernel_refusal() {
+fn p5_other_proposition_checks() {
+    checks(row("p5", &format!("{H} {PHI} (r : phi h)"), "phi h", "r"));
+}
+
+#[test]
+fn p5_wrong_leaves_are_refused() {
+    // MEASURED: with the goal `phi h`, the leaf `h` is a kernel type error, and
+    // so is `s : psi h`, located in the arm. CLAIMED: the row above checks
+    // because `r` proves its goal. An ill-typed generated motive would refuse
+    // all three at the whole match.
     refuses(
-        row("p5", &format!("{H} {PHI} (r : phi h)"), "phi h", "r"),
+        row("p5h", &format!("{H} {PHI} (r : phi h)"), "phi h", "h"),
         true,
     );
+    let source = row(
+        "p5s",
+        &format!("{H} {PHI} (psi : Equal a ({L}) y → Prop) (r : phi h) (s : psi h)"),
+        "phi h",
+        "s",
+    );
+    on_elaboration_stack(move || {
+        let arm = "DualCons k x rest ↦ s";
+        let start = source.find(arm).expect("the wrong arm");
+        match env().elaborate_decl(&source) {
+            Err(ElabError::KernelRejected {
+                error: KernelError::TypeMismatch { .. },
+                span,
+            }) => assert!(
+                start <= span.start && span.end <= start + arm.len(),
+                "refused outside `{arm}`: {span:?}"
+            ),
+            other => panic!("{source}: expected a refusal in the arm, got {other:?}"),
+        }
+    });
 }

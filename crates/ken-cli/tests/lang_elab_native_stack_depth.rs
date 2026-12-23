@@ -477,23 +477,30 @@ fn lowered_stack(command: &str, path: &Path, extra: &[&Path], kib: usize) -> Out
         .expect("spawn Ken CLI with stated debug worker stack")
 }
 
-/// The depth at which the two 8192-KiB rows below overflow the
-/// elaborator's `refresh_embedded_elim_evidence` walk. Measured with lldb on
-/// the worker child: r1 overflows there from K=163 for check, run and
-/// native-build alike, and so does a literal Cons list. Before
-/// LANG-CATALOG-SOURCE-DEPTH-STACK-OVERFLOW moved the walk's `Let` arm out,
-/// a larger frame overflowed from K=151 (150 for native-build), and these
-/// rows used K=160, which now checks. About twice the threshold, 320 keeps
-/// the overflow through a further shrink of that frame. A walk that
-/// iterates still removes it, and then both rows fail on exit 0.
+/// The depths at which the rows below overflow a worker of the named size.
+/// Measured with lldb on the worker child: r1 for check, run and
+/// native-build, and a literal Cons list for check, all overflow in name
+/// resolution's `modules::rewrite_rtype`, which recurses once per nested
+/// argument, before elaboration starts. On 4 MiB, r1 checks at K=400 and
+/// overflows at K=440; on 8 MiB it checks at K=800 and overflows at K=960.
+/// Each constant is about twice its threshold, so the overflow survives a
+/// smaller frame. A walk that iterates removes it, and then the rows fail on
+/// exit 0.
+///
+/// Until LANG-CONVOY-PLANNER-SIBLING-REFUSALS these sources overflowed in the
+/// elaborator's `refresh_embedded_elim_evidence`, from K=76 on 4 MiB and K=163
+/// on 8 MiB. Their outermost match now keeps its index and does not enter that
+/// walk, so no row here reaches an overflow inside elaboration.
 #[cfg(all(unix, debug_assertions))]
-const EIGHT_MIB_OVERFLOW_K: usize = 320;
+const FOUR_MIB_OVERFLOW_K: usize = 960;
+#[cfg(all(unix, debug_assertions))]
+const EIGHT_MIB_OVERFLOW_K: usize = 1920;
 
 /// MEASURED: an 8192-KiB debug worker refuses r1 at `EIGHT_MIB_OVERFLOW_K`
 /// for check, run and native-build with C0023, each overflow in
-/// `refresh_embedded_elim_evidence`. CLAIMED: the child encloses that
-/// elaborator walk on all three paths. THE GAP: the tree walks and the
-/// halved stack have separate rows below; the depth is measured, not derived.
+/// `modules::rewrite_rtype`. CLAIMED: the child encloses that name-resolution
+/// walk on all three paths. THE GAP: the tree walks and the halved stack have
+/// separate rows below; the depth is measured, not derived.
 #[cfg(all(unix, debug_assertions))]
 #[test]
 fn debug_eight_mib_r1_overflow_through_three_commands() {
@@ -528,7 +535,7 @@ fn literal_cons_goal_source(depth: usize) -> String {
 
 /// MEASURED: an 8192-KiB debug worker reports C0023 on a literal Cons list
 /// `EIGHT_MIB_OVERFLOW_K` deep, overflowing the same walk as r1. CLAIMED: the
-/// elaborator walker is reached by a different deep source form than r1.
+/// name-resolution walk is reached by a different deep source form than r1.
 /// THE GAP: lldb on the worker child identifies the site; this status row
 /// alone does not identify the Rust stack frame.
 #[cfg(all(unix, debug_assertions))]
@@ -544,18 +551,19 @@ fn debug_eight_mib_literal_cons_overflows() {
     assert!(output.stdout.is_empty());
 }
 
-/// MEASURED: a 4096-KiB debug worker reports C0023 on r1 K=160. lldb on the
-/// worker child puts the overflow in `refresh_embedded_elim_evidence`, from
-/// K=76 (K=70 before that walk's `Let` arm moved out); below that, check
-/// succeeds. CLAIMED: halving the stated stack still ends in one coded
-/// refusal. THE GAP: elaboration overflows first, so this source reaches no
-/// kernel walker at 4 MiB; the exit code alone does not name the site.
+/// MEASURED: a 4096-KiB debug worker reports C0023 on r1 at
+/// `FOUR_MIB_OVERFLOW_K`, in the same walk as the 8192-KiB rows; at K=400
+/// check succeeds. CLAIMED: halving the stated stack still ends in one coded
+/// refusal. THE GAP: name resolution overflows first, so this source reaches
+/// no elaborator or kernel walker at 4 MiB; the exit code alone does not name
+/// the site.
 #[cfg(all(unix, debug_assertions))]
 #[test]
 fn debug_four_mib_worker_overflow_is_coded() {
-    let (_dir, path) = fixture(160, false);
+    let (_dir, path) = fixture(FOUR_MIB_OVERFLOW_K, false);
     let output = lowered_stack("check", &path, &[], 4096);
-    assert_c0023(&output, "4-MiB worker, r1 K=160");
+    let context = format!("4-MiB worker, r1 K={FOUR_MIB_OVERFLOW_K}");
+    assert_c0023(&output, &context);
 }
 
 /// MEASURED: check and fmt --check both C0023 on a record nested 40,000 deep
