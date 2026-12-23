@@ -74,6 +74,19 @@ const FS_REPEAT_STACK_HEADROOM_BYTES: usize = 16 * 1024 * 1024;
 const FS_REPEAT_STACK_BYTES: usize =
     FS_REPEAT_STACK_MEASURED_PEAK_BYTES + FS_REPEAT_STACK_HEADROOM_BYTES;
 
+fn repeated_metadata_profile() -> ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3
+{
+    // Explicit deployment policy, not a change to the starter: this fixture
+    // tests repeated dispatch, not arena exhaustion. Each `FileMetadata` reply
+    // is retained, and RT-FS-METADATA-OWNER-BLOCKS-KIND gave it six more
+    // fields. Three reads then need 71 Persistent Nodes (70 traps requesting
+    // 71) against the starter's 64. Round that need up to the next multiple of
+    // 16. Every other limit stays at starter.
+    let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
+    profile.persistent.nodes = 80;
+    profile
+}
+
 fn run_case(case: &str, chain: &str, repeats: usize) {
     let bare = SOURCE_TEMPLATE.replace("__CHAIN__", chain);
     let body = bare
@@ -93,7 +106,7 @@ fn run_case(case: &str, chain: &str, repeats: usize) {
         &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
         &format!("rt_multiop_{}", case.replace('-', "_")),
         root.path(),
-        ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+        repeated_metadata_profile(),
     )
     .expect("the repeated-metadata program builds natively");
     let native = ken_runtime::run_bound_process_effect_observation(

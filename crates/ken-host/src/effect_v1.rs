@@ -8731,7 +8731,7 @@ mod tests {
     /// MEASURED: the identity of four errors. CLAIMED: EPERM is told apart by
     /// its errno, so an error of the same Rust kind with no errno, such as a
     /// scope escape, keeps `PermissionDenied`. THE GAP: no system call is
-    /// made here; `rt_host_eperm_identity` in ken-cli takes both errnos from
+    /// made here; `cat_rt_host_eperm_identity` in ken-cli takes both errnos from
     /// the kernel.
     #[test]
     fn eperm_keeps_its_errno_and_eacces_is_permission_denied() {
