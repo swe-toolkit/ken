@@ -34,7 +34,7 @@ use super::{
 use crate::boundary_value::BoundaryReferentOwner;
 #[cfg(test)]
 use super::closure::{D4B_ADMISSION, D4B_ADMISSION_ARMED, D4bVerdict};
-use crate::RuntimeExpr;
+use crate::{RuntimeExpr, RuntimeValue};
 
 mod fusion;
 
@@ -3552,22 +3552,25 @@ fn producer_result_leaf(
         .then_some((ProducerLocalKind::DeclarationCallResult, call_origin)))
 }
 
+/// A leaf that is data, so it always has a value word. A variable is data when
+/// its slot is closed.
 fn pure_data_leaf(expr: &RuntimeExpr, env: &[ContinuationValueSourceAuthority]) -> bool {
     match expr {
-        RuntimeExpr::Construct { args, .. } => args.iter().all(|arg| pure_data_leaf(arg, env)),
         RuntimeExpr::Var(index) => matches!(
             env.get(*index as usize), Some(ContinuationValueSourceAuthority::Closed(_))
         ),
-        RuntimeExpr::CheckedBracketFinalizer { .. }
+        RuntimeExpr::Value(value) => pure_data_value(value),
+        // A saturated primitive returns data; lowering refuses a partial one.
+        RuntimeExpr::PrimitiveCall { .. } => true,
+        RuntimeExpr::Construct { .. }
+        | RuntimeExpr::CheckedBracketFinalizer { .. }
         | RuntimeExpr::CheckedJoinSite { .. }
         | RuntimeExpr::CheckedSubcontinuationFrame { .. }
         | RuntimeExpr::CheckedRecursiveInvocation { .. }
         | RuntimeExpr::CheckedComputationalIHSlots { .. }
         | RuntimeExpr::CheckedComputationalIHInvocation { .. }
-        | RuntimeExpr::Value(_)
         | RuntimeExpr::Let { .. }
         | RuntimeExpr::If { .. }
-        | RuntimeExpr::PrimitiveCall { .. }
         | RuntimeExpr::Match { .. }
         | RuntimeExpr::ComputationalMatch { .. }
         | RuntimeExpr::Record { .. }
@@ -3582,51 +3585,16 @@ fn pure_data_leaf(expr: &RuntimeExpr, env: &[ContinuationValueSourceAuthority]) 
     }
 }
 
-#[test]
-fn pure_data_leaf_requires_pure_constructor_fields() {
-    use ContinuationValueSourceAuthority::Open;
-
-    let unit = RuntimeExpr::Construct {
-        constructor: "MkUnit".into(),
-        args: vec![],
-    };
-    assert!(pure_data_leaf(&unit, &[]), "MkUnit is pure data");
-
-    let construct = |field| RuntimeExpr::Construct {
-        constructor: "C".into(),
-        args: vec![field],
-    };
-    let closure = RuntimeExpr::LexicalClosure {
-        params: vec!["argument".into()],
-        captures: vec![],
-        body: Box::new(RuntimeExpr::Var(0)),
-    };
-    assert!(
-        !pure_data_leaf(&construct(closure), &[]),
-        "a lexical closure makes its enclosing constructor impure"
-    );
-
-    let carrier = AbiCarrier::ValueWord;
-    let closed_parameter = ContinuationValueSourceAuthority::source(ContinuationSourceSlotAuthority {
-        coordinate: ContinuationSourceCoordinate::EntryAbi {
-            source_owner: PredeclaredFunctionId(0),
-            source_abi_position: 0,
-            source: ContinuationInputSource::Parameter,
-        },
-        carrier,
-        ownership: carrier.ownership(),
-        storage_owner: carrier.storage_owner(),
-        referent_affinity: slot_referent_affinity(carrier).unwrap(),
-    });
-    let field = construct(RuntimeExpr::Var(1));
-    assert!(
-        pure_data_leaf(&field, &[Open, closed_parameter]),
-        "a closed variable is pure data even with an earlier open slot"
-    );
-    assert!(
-        !pure_data_leaf(&field, &[Open, Open]),
-        "an open variable makes its enclosing constructor impure"
-    );
+fn pure_data_value(value: &RuntimeValue) -> bool {
+    match value {
+        RuntimeValue::Bool(_)
+        | RuntimeValue::Int(_)
+        | RuntimeValue::Bytes(_)
+        | RuntimeValue::String(_) => true,
+        RuntimeValue::Constructor { args, .. } => args.iter().all(pure_data_value),
+        RuntimeValue::Record { fields } => fields.iter().all(|(_, field)| pure_data_value(field)),
+        RuntimeValue::ClosureRef { .. } | RuntimeValue::Unknown => false,
+    }
 }
 
 fn match_case_environment(
@@ -3766,6 +3734,18 @@ fn joined_result_paths(
                 let body = child(index + 1)?;
                 let nested = computational_match_case_environment(plan, origin, body, case, env)?;
                 let Some(producer) = joined_result_paths(plan, body, &nested)? else {
+                    return Ok(None);
+                };
+                has_producer |= producer;
+            }
+            Some(has_producer)
+        }
+        // A constructor is judged field by field, by this same rule, so one
+        // inadmissible field leaves the whole join open.
+        RuntimeExpr::Construct { args, .. } => {
+            let mut has_producer = false;
+            for position in 0..args.len() {
+                let Some(producer) = joined_result_paths(plan, child(position)?, env)? else {
                     return Ok(None);
                 };
                 has_producer |= producer;
@@ -10200,6 +10180,109 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         assert_eq!(joined_result_paths(&plan, bound, &[]).unwrap(), None);
         let reached = contsrc_d2_reached_environment(&plan, body);
         assert_eq!(reached[0], ContinuationValueSourceAuthority::Open);
+    }
+
+    /// A let-bound match whose first arm builds one constructor around `field`.
+    /// Inside that arm `Var(0)` is the case binder, whose source is closed, and
+    /// `Var(1)` is an outer let-bound closure, whose source is open.
+    fn bracket_let_field_join_fixture(field: RuntimeExpr) -> RuntimeExpr {
+        let first = "ctor:fixture::Data::First".to_owned();
+        let second = "ctor:fixture::Data::Second".to_owned();
+        let join = RuntimeExpr::Match {
+            scrutinee: Box::new(RuntimeExpr::Construct {
+                constructor: first.clone(),
+                args: vec![unit()],
+            }),
+            cases: vec![
+                RuntimeMatchCase {
+                    constructor: first,
+                    binders: 1,
+                    body: RuntimeExpr::Construct {
+                        constructor: "ctor:fixture::Data::Holder".to_owned(),
+                        args: vec![field],
+                    },
+                },
+                RuntimeMatchCase { constructor: second, binders: 0, body: unit() },
+            ],
+            default: trap("field join default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+        };
+        RuntimeExpr::Let {
+            value: Box::new(field_join_closure()),
+            body: Box::new(RuntimeExpr::Let {
+                value: Box::new(join),
+                body: Box::new(RuntimeExpr::Var(0)),
+            }),
+        }
+    }
+
+    fn field_join_closure() -> RuntimeExpr {
+        RuntimeExpr::LexicalClosure {
+            params: vec!["argument".into()],
+            captures: Vec::new(),
+            body: Box::new(RuntimeExpr::Var(0)),
+        }
+    }
+
+    /// Durable invariant: a constructor in a result arm is data exactly when
+    /// every field is. MEASURED: whether the walk gives the let-bound join its
+    /// own slot, per field. CLAIMED: a field that could be a callable never
+    /// closes the join. THE GAP: a call's field is not planned here; the
+    /// native rows cover it.
+    #[test]
+    fn bracket_let_join_judges_each_constructor_field() {
+        let int = |value: i64| RuntimeExpr::Value(RuntimeValue::Int(value.into()));
+        let add = |left: RuntimeExpr, right: RuntimeExpr| RuntimeExpr::PrimitiveCall {
+            primitive: crate::RuntimePrimitive {
+                symbol: "add_int".into(),
+                partiality: crate::RuntimePartiality::Total,
+            },
+            args: vec![left, right],
+        };
+        let branch = |then_expr: RuntimeExpr, else_expr: RuntimeExpr| RuntimeExpr::If {
+            scrutinee: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(true))),
+            then_expr: Box::new(then_expr),
+            else_expr: Box::new(else_expr),
+        };
+        let closure_ref = RuntimeExpr::Value(RuntimeValue::ClosureRef {
+            symbol: "decl:fixture::f".into(),
+            captured: Vec::new(),
+        });
+        let rows = [
+            ("literal", int(5), true),
+            ("primitive", add(int(1), int(2)), true),
+            ("closed variable", RuntimeExpr::Var(0), true),
+            ("branch", branch(int(1), add(int(1), int(2))), true),
+            ("closure", field_join_closure(), false),
+            ("closure literal", closure_ref, false),
+            ("open variable", RuntimeExpr::Var(1), false),
+            ("branch with a closure", branch(int(1), field_join_closure()), false),
+        ];
+        for (name, field, closes) in rows {
+            let expr = bracket_let_field_join_fixture(field);
+            let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
+                .unwrap_or_else(|error| panic!("{name} plans: {error}"));
+            let outer = plan.root_occurrence.unwrap();
+            let inner = plan.semantic.child_origin(outer, 1).unwrap();
+            let bound = plan.semantic.child_origin(inner, 0).unwrap();
+            let body = plan.semantic.child_origin(inner, 1).unwrap();
+            let reached = contsrc_d2_reached_environment(&plan, body);
+            assert_eq!(
+                reached[1],
+                ContinuationValueSourceAuthority::Open,
+                "{name}: the outer closure must be the open control"
+            );
+            if closes {
+                let (source, binding, locator) = contsrc_d2_local(&reached[0]);
+                assert_eq!(binding.binding_origin, bound, "{name}");
+                assert_eq!(locator.environment_origin, body, "{name}");
+                assert_eq!(locator.environment_index, 0, "{name}");
+                validate_continuation_source_slot(&plan, source)
+                    .unwrap_or_else(|error| panic!("{name} validates: {error}"));
+            } else {
+                assert_eq!(reached[0], ContinuationValueSourceAuthority::Open, "{name}");
+            }
+        }
     }
 
     /// The environment the walk reaches at `target`, and that target's owner.

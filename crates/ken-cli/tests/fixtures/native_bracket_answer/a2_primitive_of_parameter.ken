@@ -1,0 +1,87 @@
+program capabilities FS AFull
+
+import Capability.Filesystem.Authority (FS, create_directory)
+
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    resourceMetadata,
+    withResource)
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const B : Type = ResourceBodyResult Bytes Int
+
+const BB : Type = ResourceBracketResult Bytes Int
+
+const M : Type = Result ResourceError FileMetadata
+
+const R : Type = Result Bytes Int
+
+fn t (s : String) : Bytes = bytes_encode s
+
+fn yes (n : Int) : R = Ok Bytes Int n
+
+fn no (s : String) : R = Err Bytes Int (t s)
+
+proc loop (file : File) (n : Nat) (acc : Int) : HostIO AFull R visits [FS] =
+  match n {
+    Zero ↦ host_pure AFull R (yes acc);
+    Suc m ↦
+      host_bind
+        AFull
+        M
+        R
+        (resourceMetadata AFull file)
+        (λo.
+          match o {
+            Err _ ↦ host_pure AFull R (no "m");
+            Ok _ ↦ loop file m (add_int acc (1 : Int))
+          })
+  }
+
+proc copy (file : File) (size : Int) : HostIO AFull B visits [FS] =
+  host_bind
+    AFull
+    R
+    B
+    (loop file (Suc (Suc (Suc Zero))) (0 : Int))
+    (λc.
+      match c {
+        Err e ↦ host_pure AFull B (ResourceBodyOk Bytes Int (add_int size (1 : Int)));
+        Ok s ↦ host_pure AFull B (ResourceBodyOk Bytes Int s)
+      })
+
+proc run (cap : Cap AFull) (size : Int) : HostIO AFull ExitCode visits [FS] =
+  host_bind
+    AFull
+    (Result FileError BB)
+    ExitCode
+    (withResource
+      AFull
+      Bytes
+      Int
+      cap
+      (t "input.bin")
+      ResourceOpenMode.ResourceRead
+      (λfile. copy file size))
+    (λo.
+      match o {
+        Ok (ResourceBracketOk v) ↦
+          host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw v));
+        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+      })
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦ run cap (10 : Int)
+  }

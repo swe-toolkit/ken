@@ -1,0 +1,126 @@
+program capabilities FS AFull
+
+import Capability.Filesystem.Authority (FS)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, BufferWindow, MkBufferWindow, transfer_count_int)
+
+import Capability.System.IO (readAt)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer,
+    withResource)
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const B : Type = ResourceBodyResult Bytes Int
+
+const BB : Type = ResourceBracketResult Bytes Int
+
+const RP : Type = Result ResourceError ReadProgress
+
+data End = Whole Int | Short Int Int
+
+const R : Type = Result Bytes End
+
+fn t (s : String) : Bytes = bytes_encode s
+
+fn whole (n : Int) : R = Ok Bytes End (Whole n)
+
+fn short (n : Int) (m : Int) : R = Ok Bytes End (Short n m)
+
+fn fail (s : String) : R = Err Bytes End (t s)
+
+fn count (c : TransferCount) : Int = transfer_count_int c
+
+proc linear
+      (file : File) (buffer : BufferHandle) (end : Int) (depth : Nat) (offset : Int) (acc : Int)
+    : HostIO AFull R
+    visits [FS] =
+  match depth {
+    Zero ↦ host_pure AFull R (short offset acc);
+    Suc m ↦
+      match eq_int offset end {
+        True ↦ host_pure AFull R (whole acc);
+        False ↦
+          host_bind
+            AFull
+            RP
+            R
+            (readAt AFull file offset buffer (MkBufferWindow (0 : Int) (sub_int end offset)))
+            (λo.
+              match o {
+                Err _ ↦ host_pure AFull R (fail "r");
+                Ok ReadProgress.ReadEof ↦ host_pure AFull R (short offset acc);
+                Ok (ReadProgress.ReadSome span c) ↦
+                  linear file buffer end m (add_int offset (count c)) (add_int acc (1 : Int))
+              })
+      }
+  }
+
+proc copy (file : File) (buffer : BufferHandle) (size : Int) : HostIO AFull B visits [FS] =
+  host_bind
+    AFull
+    R
+    B
+    (linear file buffer size (Suc (Suc (Suc Zero))) (0 : Int) (0 : Int))
+    (λc.
+      match c {
+        Err e ↦ host_pure AFull B (ResourceBodyErr Bytes Int e);
+        Ok (Whole s) ↦
+          host_pure
+            AFull
+            B
+            (ResourceBodyOk
+              Bytes
+              Int
+              (match eq_int s (2 : Int) {
+                True ↦ (61 : Int);
+                False ↦ (62 : Int)
+              }));
+        Ok (Short _ _) ↦ host_pure AFull B (ResourceBodyErr Bytes Int (t "short"))
+      })
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result FileError BB)
+        ExitCode
+        (withResource
+          AFull
+          Bytes
+          Int
+          cap
+          (t "input.bin")
+          ResourceOpenMode.ResourceRead
+          (λfile.
+            host_bind
+              AFull
+              (Result ResourceError BB)
+              B
+              (withBuffer AFull Bytes Int (4 : Int) (λbuffer. copy file buffer (8 : Int)))
+              (λo.
+                match o {
+                  Ok (ResourceBracketOk v) ↦ host_pure AFull B (ResourceBodyOk Bytes Int v);
+                  Ok _ ↦ host_pure AFull B (ResourceBodyOk Bytes Int (84 : Int));
+                  Err _ ↦ host_pure AFull B (ResourceBodyOk Bytes Int (83 : Int))
+                })))
+        (λo.
+          match o {
+            Ok (ResourceBracketOk v) ↦
+              host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw v));
+            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+          })
+  }
