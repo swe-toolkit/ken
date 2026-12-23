@@ -3842,9 +3842,9 @@ impl<'a> Lowering<'a> {
         /// Construct the flow word of one lexical member at its own occurrence
         /// (Architect `evt_33f3z0fvm7xtb` point 2). The member's paired
         /// environment record is emitted unchanged and wrapped as
-        /// `[Label, Child]`. A member that captures a static closure argument
-        /// is refused here before anything is allocated, so no partial flow
-        /// word is ever written for it.
+        /// `[Label, Child]`. The label names the member together with the
+        /// worker that runs it, so a member capturing a static closure argument
+        /// is dispatched to the worker of the scope that constructed it.
         pub(super) fn closure_argument_flow_word(
             &mut self,
             builder: &mut FunctionBuilder<'_>,
@@ -3865,18 +3865,19 @@ impl<'a> Lowering<'a> {
                 return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
                     "a closure-argument flow carrier names another member's environment record"));
             }
-            // The select calls a member's body unit by its body origin, never a
-            // capturing worker, so a member that captures a static closure
-            // argument has no arm that could run it.
-            if worker.is_some() || environment.worker().is_some() {
-                return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
-                    "a closure-argument flow member capturing a static closure argument is not admitted"));
+            if worker != environment.worker() {
+                return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                    "a closure-argument flow member's worker disagrees with its environment record"));
             }
+            let label = carrier.label.ok_or_else(|| {
+                unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                    "a closure-argument flow member is constructed under a replaced declaration")
+            })?;
             let child = self.emit_boundary_closure_environment(
                 builder, &environment, &spliced.operands, &spliced.words,
             )?;
             let record = carrier.record;
-            let label = i64::from(carrier.label);
+            let label = i64::from(label);
             let label_value = builder.ins().iconst(types::I64, label);
             let label_word = self.transfer_into_carrier(builder, member,
                 &Lowered::Int { value: label_value, known: Some(label) })?;
@@ -3928,8 +3929,9 @@ impl<'a> Lowering<'a> {
         }
 
         /// The closure-argument flow select: read the label of a flow of two
-        /// or more members and dispatch to that member's body unit with the
-        /// captures decoded from its paired environment record. Code identity
+        /// or more members and dispatch to that arm's member, through its
+        /// capturing worker or its own body unit, with the captures decoded
+        /// from its paired environment record. Code identity
         /// is compile-time; the runtime word supplies the label and captures.
         fn emit_closure_argument_flow_select(
             &mut self,
@@ -3938,37 +3940,34 @@ impl<'a> Lowering<'a> {
             word: CarriedBoundaryWord,
             inputs: &[LoweringOperand],
         ) -> Result<LoweringOperand, CraneliftBackendError> {
-            let members = self.static_transition_plan
-                .closure_argument_flows()
-                .get(&(application.declaration, application.position))
-                .cloned()
-                .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
-                    "a closure-argument flow application names no flow"))?;
-            let mut arms = Vec::with_capacity(members.len());
-            for (ordinal, &member) in members.iter().enumerate() {
-                let carriers = self.static_transition_plan.closure_argument_flow_member_carriers(member);
+            let (declaration, position) = (application.declaration, application.position);
+            let flow_arms = self.static_transition_plan
+                .closure_argument_flow_arms(declaration, position)?;
+            let mut arms = Vec::with_capacity(flow_arms.len());
+            for (ordinal, &(member, worker)) in flow_arms.iter().enumerate() {
+                let label = u32::try_from(ordinal).map_err(|_| unsupported(
+                    LoweringCause::Capacity, "ClosureArgument",
+                    "a closure-argument flow has more select arms than the label space",
+                ))?;
+                let carriers = self.static_transition_plan
+                    .closure_argument_flow_arm_carriers(declaration, position, label);
                 let first = carriers.first().ok_or_else(|| unsupported(
                     LoweringCause::PlannerInvariant, "ClosureArgument",
-                    "a closure-argument flow member has no exactly paired environment record",
+                    "a closure-argument flow arm has no exactly paired environment record",
                 ))?;
                 let environment = self.static_transition_plan
                     .boundary_closure_environment_by_record(first.child)?;
                 for carrier in &carriers {
                     let other = self.static_transition_plan
                         .boundary_closure_environment_by_record(carrier.child)?;
-                    // An arm calls the member's body unit, never a capturing
-                    // worker, whichever owner constructed the member.
-                    if other.worker().is_some() {
-                        return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
-                            "a closure-argument flow member capturing a static closure argument is not admitted"));
-                    }
-                    if other.body_origin() != environment.body_origin()
+                    if carrier.member != member
+                        || other.worker() != worker
+                        || other.body_origin() != environment.body_origin()
                         || other.params().len() != environment.params().len()
                         || other.capture_words().len() != environment.capture_words().len()
-                        || u32::try_from(ordinal).ok() != Some(carrier.label)
                     {
                         return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
-                            "a closure-argument flow member's carriers disagree on its layout or label"));
+                            "a closure-argument flow arm's carriers disagree on its member, worker or layout"));
                     }
                 }
                 let child_index = first.role_index(ClosureArgumentFlowRole::Child)?;
@@ -3979,7 +3978,7 @@ impl<'a> Lowering<'a> {
             {
                 #[cfg(feature = "px8-ds-test-support")]
                 emit_flow_arm_marker(builder, application.depth, index);
-                // Test-support mutation: label `i` runs member `i + 1`'s arm.
+                // Test-support mutation: label `i` runs arm `i + 1`.
                 #[cfg(feature = "px8-ds-test-support")]
                 let index = if std::env::var_os("KEN_SPENT_FLOW_ARM_SWAP").is_some() {
                     (index + 1) % arms.len()
@@ -3994,8 +3993,12 @@ impl<'a> Lowering<'a> {
                         this.emit_carrier_field(builder, environment_word, position)?,
                     ));
                 }
-                let returned = this.call_boundary_closure_environment(
-                    builder, environment.record(), environment.body_origin(), &call_inputs,
+                let returned = this.invoke_specialized_closure(
+                    builder,
+                    Some(environment.record()),
+                    environment.worker(),
+                    environment.body_origin(),
+                    &call_inputs,
                 )?;
                 match returned {
                     LoweringOperand::Carried(answer) => Ok(answer),
@@ -4013,7 +4016,7 @@ impl<'a> Lowering<'a> {
             Self::require_i64(builder, count, 2);
             let label = self.emit_carrier_field(builder, word, 0)?;
             let ordinal = Self::emit_carrier_label_ordinal(builder, label);
-            self.emit_labelled_switch(builder, ordinal, members.len(), arm)
+            self.emit_labelled_switch(builder, ordinal, arms.len(), arm)
         }
 }
 

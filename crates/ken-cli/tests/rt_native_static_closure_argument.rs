@@ -8,10 +8,16 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 
 /// Files a fixture opens at run time, staged into its working directory by
 /// file name: (fixture, path under `tests/fixtures`).
-const FIXTURE_INPUTS: &[(&str, &str)] = &[(
-    "r25_flow_bracket_read_continuation.ken",
-    "native_recursive_marker_two_arm/px11-payload.bin",
-)];
+const FIXTURE_INPUTS: &[(&str, &str)] = &[
+    (
+        "r25_flow_bracket_read_continuation.ken",
+        "native_recursive_marker_two_arm/px11-payload.bin",
+    ),
+    (
+        "r33_flow_member_from_an_outer_scope_reads.ken",
+        "native_recursive_marker_two_arm/px11-payload.bin",
+    ),
+];
 
 fn stage_inputs(fixture: &str, root: &Path) {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -488,15 +494,78 @@ fn r19_value_position_capture_matches_interpreter() {
     check_row("r19_value_position_capture.ken", 25, None);
 }
 
-// Durable refusal. The replacement closure captures the static formal `f`, so
-// its code is a capturing worker, and the labelled select has no arm for one.
+// The rows below are durable parity rows for a flow member that captures a
+// static closure formal (Architect `evt_64mpznwm6h6y6`). Such a member runs as
+// a capturing worker, one per specialization of the scope that constructs it,
+// so a select arm is a (member, worker) pair and the label names that pair.
+// MEASURED: native status and both streams equal the interpreter's.
+// CLAIMED: each construction is dispatched to the worker of its own scope, with
+// that scope's static run in its declared order. THE GAP: an arm that no value
+// can reach is emitted but not observed; status equality sees only taken arms.
+
+// The replacement `\m. k (f m)` calls both the flow formal and the static
+// formal `f`. The chained arm is a capturing worker, the arrival a raw body.
 #[test]
-fn r26_flow_member_capturing_a_static_formal_refuses() {
-    check_row(
-        "r26_flow_member_captures_static_formal.ken",
-        6,
-        Some(
-            "ClosureArgument: a closure-argument flow member capturing a static closure argument is not admitted",
-        ),
+fn r26_flow_member_capturing_a_static_formal_matches_interpreter() {
+    check_row("r26_flow_member_captures_static_formal.ken", 6, None);
+    assert_chain_then_arrival(
+        "r26",
+        &flow_arm_trace("r26_flow_member_captures_static_formal.ken", 6),
     );
+}
+
+// The replacement never mentions `f`. A native closure captures its whole
+// scope, so the member is a capturing worker all the same.
+#[test]
+fn r27_flow_member_ignoring_the_static_formal_matches_interpreter() {
+    check_row("r27_flow_member_ignores_static_formal.ken", 13, None);
+}
+
+// Two specializations of one declaration, so one member has two workers and a
+// label naming the member alone names no single arm. Each select holds the
+// workers of both, but receives only its own scope's: the rows from an outer
+// scope below are the ones that need the arm's own worker.
+#[test]
+fn r28_flow_member_with_two_workers_matches_interpreter() {
+    check_row("r28_flow_member_two_specializations.ken", 16, None);
+}
+
+// The static closure captures two run-time numbers and uses them differently,
+// `m + a * 10 - b`, so the run the member carries has several words and
+// exchanging those two gives another exit status. `scaled` recurses, which
+// keeps them words of the run rather than inlined arguments.
+#[test]
+fn r29_flow_member_with_a_multi_word_static_run_matches_interpreter() {
+    check_row("r29_flow_member_two_run_words.ken", 62, None);
+}
+
+// The member is built in `outer`, which takes the static formal, and flows into
+// `go`, which takes none. The select runs outside every scope that owns a worker
+// of the member, so it reaches the workers without a static-body call edge.
+// Two specializations of `outer`, then one, then one whose member never
+// mentions the static formal.
+#[test]
+fn r30_flow_member_from_two_outer_scopes_matches_interpreter() {
+    check_row("r30_flow_member_from_two_outer_scopes.ken", 22, None);
+}
+
+#[test]
+fn r31_flow_member_from_an_outer_scope_matches_interpreter() {
+    check_row("r31_flow_member_from_an_outer_scope.ken", 14, None);
+}
+
+#[test]
+fn r32_flow_member_from_an_outer_scope_ignoring_the_formal_matches_interpreter() {
+    check_row(
+        "r32_flow_member_from_an_outer_scope_ignores_formal.ken",
+        12,
+        None,
+    );
+}
+
+// The same crossing in HostIO: the worker of another scope performs a read
+// after the select and continues the enclosing recursion from its response.
+#[test]
+fn r33_flow_member_from_an_outer_scope_performs_a_read() {
+    check_row("r33_flow_member_from_an_outer_scope_reads.ken", 16, None);
 }

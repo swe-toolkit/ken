@@ -11664,7 +11664,8 @@ impl StaticTransitionPlan<'_> {
                     }
                     // Point 2's one planner check: the carrier issued for
                     // (member, owner) names exactly this paired record as its
-                    // Child, carries the member's ordinal as its label, and
+                    // Child, carries its (member, worker) arm as its label (none
+                    // under a replaced declaration), and
                     // has a wrapper exactly when the flow has two members.
                     let carriers = self
                         .closure_argument_flow_carriers
@@ -11676,16 +11677,13 @@ impl StaticTransitionPlan<'_> {
                             "a closure-argument flow member has no exactly one carrier per owner",
                         ));
                     };
-                    let flow = self
-                        .closure_argument_flows()
-                        .get(&(carrier.declaration, carrier.position))
-                        .ok_or_else(|| planner_error("a closure-argument flow carrier names no flow"))?;
-                    let ordinal = flow
-                        .iter()
-                        .position(|candidate| *candidate == member)
-                        .and_then(|ordinal| u32::try_from(ordinal).ok())
-                        .ok_or_else(|| planner_error("a closure-argument flow carrier names a foreign member"))?;
-                    if carrier.child != environment.record() || carrier.label != ordinal {
+                    let label = self.closure_argument_flow_label(
+                        (carrier.declaration, carrier.position),
+                        member,
+                        owner,
+                        environment.worker(),
+                    )?;
+                    if carrier.child != environment.record() || carrier.label != label {
                         return Err(planner_error(
                             "a closure-argument flow carrier is not its member's paired environment record and ordinal",
                         ));
@@ -11721,14 +11719,19 @@ impl StaticTransitionPlan<'_> {
         }
     }
 
-    /// Every issued carrier of one lexical flow member, across owners.
-    pub(in crate::cranelift_backend) fn closure_argument_flow_member_carriers(
+    /// Every issued carrier of one select arm, across owners.
+    pub(in crate::cranelift_backend) fn closure_argument_flow_arm_carriers(
         &self,
-        member: StaticOriginId,
+        declaration: StaticOriginId,
+        position: u32,
+        label: u32,
     ) -> Vec<&ClosureArgumentFlowCarrier> {
         self.closure_argument_flow_carriers
             .iter()
-            .filter(|carrier| carrier.member == member)
+            .filter(|carrier| {
+                (carrier.declaration, carrier.position) == (declaration, position)
+                    && carrier.label == Some(label)
+            })
             .collect()
     }
 }
@@ -11745,8 +11748,9 @@ pub(in crate::cranelift_backend) struct ClosureArgumentFlowCarrier {
     pub(in crate::cranelift_backend) position: u32,
     pub(in crate::cranelift_backend) member: StaticOriginId,
     pub(in crate::cranelift_backend) owner: ContinuationEmissionOwner,
-    /// The member's ordinal in the planner-sorted flow.
-    pub(in crate::cranelift_backend) label: u32,
+    /// The ordinal of the carrier's (member, worker) pair among the flow's
+    /// select arms, or `None` when its emission root is a replaced declaration.
+    pub(in crate::cranelift_backend) label: Option<u32>,
     /// The issued wrapper record.
     pub(in crate::cranelift_backend) record: AggregateOccurrenceId,
     /// The member's paired boundary closure environment record.
@@ -11783,12 +11787,10 @@ pub(super) fn issue_closure_argument_flow_carriers(
 ) -> Result<Vec<ClosureArgumentFlowCarrier>, CraneliftBackendError> {
     let mut carriers = Vec::new();
     for (&(declaration, position), members) in plan.closure_argument_flows() {
-        for (ordinal, &member) in members.iter().enumerate() {
+        for &member in members {
             if !matches!(plan.planned_occurrence_expr(member)?, RuntimeExpr::LexicalClosure { .. }) {
                 continue;
             }
-            let ordinal = u32::try_from(ordinal)
-                .map_err(|_| planner_capacity_error("a closure-argument flow ordinal exceeds the label space"))?;
             for owner in inline_synthesized_seat_emission_owners(plan, member)? {
                 let find = |root: SynthesizedAggregateRoot, role: SynthesizedAggregateRole| {
                     plan.aggregate_ownership.iter().find(|record| {
@@ -11818,12 +11820,13 @@ pub(super) fn issue_closure_argument_flow_carriers(
                 .ok_or_else(|| {
                     planner_error("a closure-argument flow carrier has no issued record")
                 })?;
+                let worker = plan.boundary_closure_environment_by_record(child)?.worker();
                 carriers.push(ClosureArgumentFlowCarrier {
                     declaration,
                     position,
                     member,
                     owner,
-                    label: ordinal,
+                    label: plan.closure_argument_flow_label((declaration, position), member, owner, worker)?,
                     record,
                     child,
                 });

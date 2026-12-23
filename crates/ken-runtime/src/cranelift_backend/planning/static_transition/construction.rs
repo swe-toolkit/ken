@@ -1868,6 +1868,75 @@ mod tests {
         )
     }
 
+    /// `d2 flag k = if flag then k () else d2 true R`, called once from the
+    /// root. `R` is a replacement closure, written at the self-call argument or
+    /// bound by a `let` around the self-call.
+    fn replaced_closure_argument_fixture(bound_by_let: bool) -> (RuntimeExpr, RuntimeDeclaration) {
+        const D: &str = "decl:fixture::d2";
+        let (_, mut declaration) = d2_declaration_and_anonymous_closure();
+        let bool_expr = |b| RuntimeExpr::Value(RuntimeValue::Bool(b));
+        let call_d = |flag, arg| RuntimeExpr::Call {
+            callee: Box::new(RuntimeExpr::DeclarationRef { symbol: D.to_owned() }),
+            args: vec![flag, arg],
+        };
+        let closure = |b| RuntimeExpr::LexicalClosure {
+            captures: vec![], params: vec![], body: Box::new(bool_expr(b)),
+        };
+        let replaced = if bound_by_let {
+            RuntimeExpr::Let {
+                value: Box::new(closure(true)),
+                body: Box::new(call_d(bool_expr(true), RuntimeExpr::Var(0))),
+            }
+        } else {
+            call_d(bool_expr(true), closure(true))
+        };
+        declaration.kind = RuntimeDeclarationKind::Transparent {
+            body: RuntimeExpr::Closure {
+                captures: vec![],
+                params: vec!["flag".to_owned(), "k".to_owned()],
+                body: Box::new(RuntimeExpr::If {
+                    scrutinee: Box::new(RuntimeExpr::Var(1)),
+                    then_expr: Box::new(RuntimeExpr::Call {
+                        callee: Box::new(RuntimeExpr::Var(0)), args: vec![],
+                    }),
+                    else_expr: Box::new(replaced),
+                }),
+            },
+        };
+        (call_d(bool_expr(false), closure(false)), declaration)
+    }
+
+    /// Durable invariant (Architect `evt_64mpznwm6h6y6`, 1): only a closure
+    /// written at the argument is a flow member, because the labelled word is
+    /// written where the closure is. MEASURED: one declaration whose self-call
+    /// replaces its closure parameter plans as a two-member flow when the
+    /// replacement is written at the argument, and refuses with the
+    /// changed-parameter text when a `let` binds it. CLAIMED: a member reached
+    /// through a variable never enters a flow, where it would arrive at the
+    /// select without a label. THE GAP: planning only, on a hand-built tree; no
+    /// source program is known to reach the `let` shape.
+    #[test]
+    fn a_let_bound_replacement_closure_is_not_a_flow_member() {
+        let (root, declaration) = replaced_closure_argument_fixture(false);
+        let plan = plan_closure_argument_owner_fixture(&root, &declaration)
+            .expect("a replacement written at the argument plans");
+        let [((_, position), members)]: [_; 1] = plan
+            .closure_argument_flows().iter().collect::<Vec<_>>().try_into()
+            .expect("one flow");
+        assert_eq!((*position, members.len()), (1, 2));
+
+        let (root, declaration) = replaced_closure_argument_fixture(true);
+        let error = match plan_closure_argument_owner_fixture(&root, &declaration) {
+            Ok(_) => panic!("a let-bound replacement closure entered a flow"),
+            Err(error) => error,
+        };
+        let expected = crate::cranelift_backend::surface::unsupported(
+            LoweringCause::Fragment, "ClosureArgument",
+            "parameter 1 of decl:fixture::d2 is not passed unchanged at a recursive call",
+        );
+        assert_eq!(format!("{error:?}"), format!("{expected:?}"));
+    }
+
     /// Durable invariant: a continuation in a declaration that closure-argument
     /// specializations replace is owned by those specializations, never by the
     /// replaced declaration. Retires the R4 sentinel these rows held until

@@ -839,7 +839,8 @@ fn classify_formals(
 
 /// Members of one flow formal: every closure passed at it by a changed
 /// self-call, and every argument arriving from a non-self call. A member is a
-/// `LexicalClosure` or a `DeclarationRef` occurrence; anything else, a
+/// `LexicalClosure` or a `DeclarationRef` written at the argument; anything
+/// else, including a closure bound by a `let`, a
 /// reference to the declaration outside callee position, or a missing
 /// argument is out of class and keeps the original refusal.
 fn closure_argument_flow_members(
@@ -852,15 +853,17 @@ fn closure_argument_flow_members(
 ) -> Result<Vec<StaticOriginId>, CraneliftBackendError> {
     let out_of_class = || changed_self_argument_refusal(position, symbol);
     let mut member = |operand: StaticOriginId| -> Result<Option<StaticOriginId>, CraneliftBackendError> {
-        let resolved = if matches!(plan.planned_occurrence_expr(operand)?, RuntimeExpr::DeclarationRef { .. }) {
-            Some(operand)
-        } else {
-            resolve_lexical_argument(plan, parents, operand)?
-        };
-        if resolved == Some(operand) {
-            direct.push(operand);
+        // The labelled word is written where the closure is, so a member must
+        // be the operand itself. A closure bound by an enclosing `let` would
+        // arrive as an ordinary closure value: it is out of class.
+        if !matches!(
+            plan.planned_occurrence_expr(operand)?,
+            RuntimeExpr::DeclarationRef { .. } | RuntimeExpr::LexicalClosure { .. }
+        ) {
+            return Ok(None);
         }
-        Ok(resolved)
+        direct.push(operand);
+        Ok(Some(operand))
     };
     let mut members = BTreeSet::new();
     for arguments in &classified.self_call_arguments {
@@ -2169,6 +2172,59 @@ impl StaticTransitionPlan<'_> {
     /// Closed flow sets of admitted changed callee formals.
     pub(in crate::cranelift_backend) fn closure_argument_flows(&self) -> &BTreeMap<(StaticOriginId, u32), Vec<StaticOriginId>> {
         &self.closure_arguments.flows
+    }
+
+    /// The select arms of one flow, in label order (Architect
+    /// `evt_64mpznwm6h6y6`): each member's capturing workers, one per scope
+    /// that constructs it, or its own body when it captures no static formal.
+    /// The carrier label, the labelled select and the call edges all follow
+    /// this one list. It is not narrowed to the arms a given select can
+    /// receive: an arm that cannot arrive is never taken.
+    pub(in crate::cranelift_backend) fn closure_argument_flow_arms(
+        &self,
+        declaration: StaticOriginId,
+        position: u32,
+    ) -> Result<Vec<(StaticOriginId, Option<ClosureArgumentSpecializationId>)>, CraneliftBackendError> {
+        let members = self.closure_arguments.flows.get(&(declaration, position))
+            .ok_or_else(|| planner_error("a closure-argument flow application names no flow"))?;
+        let mut arms = Vec::new();
+        for &member in members {
+            let before = arms.len();
+            for (&(_, closure), &worker) in &self.closure_arguments.workers {
+                if closure == member {
+                    arms.push((member, Some(worker)));
+                }
+            }
+            if arms.len() == before {
+                arms.push((member, None));
+            }
+        }
+        Ok(arms)
+    }
+
+    /// The label of a flow member's carrier: the position of its (member,
+    /// worker) pair in [`Self::closure_argument_flow_arms`]. `None` exactly
+    /// when the carrier's emission root is a declaration or closure body that
+    /// closure-argument specializations replace: that owner is never emitted,
+    /// so its carrier reaches no select.
+    pub(super) fn closure_argument_flow_label(
+        &self,
+        flow: (StaticOriginId, u32),
+        member: StaticOriginId,
+        owner: ContinuationEmissionOwner,
+        worker: Option<ClosureArgumentSpecializationId>,
+    ) -> Result<Option<u32>, CraneliftBackendError> {
+        if let ContinuationEmissionOwner::Predeclared(root) = self.continuation_emission_root(owner)? {
+            if self.closure_arguments.static_declarations.contains(&root) {
+                return Ok(None);
+            }
+        }
+        let ordinal = self.closure_argument_flow_arms(flow.0, flow.1)?
+            .iter()
+            .position(|arm| *arm == (member, worker))
+            .ok_or_else(|| planner_error("a closure-argument flow carrier has no select arm"))?;
+        u32::try_from(ordinal).map(Some)
+            .map_err(|_| planner_capacity_error("a closure-argument flow ordinal exceeds the label space"))
     }
 
     /// The flow a callee `Var` occurrence applies, if it applies one.

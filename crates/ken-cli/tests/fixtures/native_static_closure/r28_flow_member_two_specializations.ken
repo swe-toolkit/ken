@@ -1,0 +1,39 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+fn go (f : Int → Int) (fuel : Nat) (n : Int) (k : Int → Int) : Int =
+  match fuel {
+    Zero ↦ k n;
+    Suc smaller ↦ go f smaller n (λm. k (f m))
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd ↦
+      match arguments {
+        Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+        Cons argv0 _rest ↦
+          host_pure
+            AFull
+            ExitCode
+            (ExitCode.Failure
+              (int_to_uint8_raw
+                (add_int
+                  (go
+                    (λm. add_int m (1 : Int))
+                    (Suc (Suc Zero))
+                    (bytes_length argv0)
+                    (λm. add_int m (1 : Int)))
+                  (go
+                    (λm. mul_int m (3 : Int))
+                    (Suc Zero)
+                    (2 : Int)
+                    (λm. add_int m (4 : Int))))))
+      }
+  }
