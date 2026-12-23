@@ -661,13 +661,17 @@ data Entry = MkEntry EntryKind Int Int (Option Int)
 
 fn entry_of (metadata : FileMetadata) : Entry =
   match metadata {
-    FileMetadata.MkFileMetadata _ kind _ _ major minor inode _ _ _ _ ↦
+    FileMetadata.MkFileMetadata _ kind _ _ major minor inode _ _ _ _ _ _ _ _ _ _ ↦
       MkEntry
         (match kind {
           FileKind.KDirectory ↦ Directory;
           FileKind.KSymlink ↦ Link;
           FileKind.KFile ↦ Other;
-          FileKind.KOther ↦ Other
+          FileKind.KOther ↦ Other;
+          FileKind.KFifo ↦ Other;
+          FileKind.KSocket ↦ Other;
+          FileKind.KBlockDevice ↦ Other;
+          FileKind.KCharDevice ↦ Other
         })
         major
         minor
