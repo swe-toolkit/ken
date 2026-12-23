@@ -1757,7 +1757,11 @@ impl StaticTransitionPlan<'_> {
             let identity = transport.source_call_identity();
             let call = calls.iter().find(|call| call.identity() == *identity)
                 .ok_or_else(|| planner_error("an admitted active transport has no issued call identity"))?;
-            self.refuse_closure_argument_rooted(identity.emission_owner(), super::closure_arguments::ClosureArgumentOwnerFamily::RelayRoutes)?;
+            // A transport within one scope is placed by lineage; a source of
+            // any other scope refuses by name.
+            if !self.shares_emission_scope(identity.emission_owner(), transport.destination_owner())? {
+                self.refuse_closure_argument_rooted(identity.emission_owner(), super::closure_arguments::ClosureArgumentOwnerFamily::RelayRoutes)?;
+            }
             let rebound = self.continuation_call_binding_for(
                 Some(call.emission_owner()),
                 call.producer_construct_origin(),
@@ -4236,9 +4240,11 @@ impl StaticTransitionPlan<'_> {
         let roles = super::brackets::BracketRoles::from(symbols);
         let static_regions = super::brackets::build_bracket_static_regions(self, &roles)?;
         let marked = self.marked_bracket_response_contexts(&static_regions)?;
-        self.bracket_settlements = super::brackets::bind_bracket_contexts(
+        let bracket_settlements = super::brackets::bind_bracket_contexts(
             roles, &static_regions, &marked,
+            &|parent, child| self.bracket_contexts_share_scope(parent, child),
         )?;
+        self.bracket_settlements = bracket_settlements;
         let (demands, marked_demands, deferred) = match self.static_response_context_demands_filtered(None, true)? {
             Ok(classified) => classified,
             Err(infeasible) => {
@@ -4394,7 +4400,26 @@ impl StaticTransitionPlan<'_> {
                             && !matches!(other.k_identity.emission_owner(),
                                 ContinuationEmissionOwner::Predeclared(_))
                     );
-                    if !exclusively_predeclared {
+                    // The per-specialization form of the same exclusivity: one
+                    // capturing worker emits every transported demand of this
+                    // stage. A demand of another scope is another
+                    // specialization's stage (Architect evt_1px780zs3hvq1, 4).
+                    let mut exclusively_one_worker = matches!(
+                        identity.emission_owner(), ContinuationEmissionOwner::ClosureArgument(_)
+                    );
+                    if exclusively_one_worker {
+                        for other in phase_a.demands.iter().filter(|other|
+                            other.producer_call_origin == demand.producer_call_origin
+                                && other.k_identity.producer_owner() == demand.k_identity.producer_owner()
+                                && other.k_identity.emission_owner() != identity.emission_owner()
+                                && self.pre_schema_transport_sources.contains(&other.k_identity)
+                        ) {
+                            let other = other.k_identity.emission_owner();
+                            exclusively_one_worker &= self.closure_argument_root_of(other)?.is_some()
+                                && !self.shares_emission_scope(other, identity.emission_owner())?;
+                        }
+                    }
+                    if !exclusively_predeclared && !exclusively_one_worker {
                         #[cfg(feature = "px8-ds-test-support")]
                         MIXED_RELAY_REFUSALS.with(|slot| {
                             if let Some(rows) = slot.borrow_mut().as_mut() {
@@ -4404,6 +4429,10 @@ impl StaticTransitionPlan<'_> {
                                 });
                             }
                         });
+                        self.refuse_closure_argument_rooted(
+                            identity.emission_owner(),
+                            super::closure_arguments::ClosureArgumentOwnerFamily::RelayRoutes,
+                        )?;
                         return Err(planner_error(format!(
                             "relay source {source:?} has a mixed-owner transport stage"
                         )));
@@ -5383,9 +5412,18 @@ impl StaticTransitionPlan<'_> {
                 }
                 Ok(contains_unitless.then(|| handler.base_owner()))
             }
-            _ => Err(planner_error(
-                "one Deferred response has more than one nearest static handler owner",
-            )),
+            _ => {
+                // These handlers share one K body, so they are copies of one
+                // source handler. A Deferred row carries no emission owner, so
+                // it cannot say which specialization's copy issued it.
+                self.refuse_closure_argument_copies(
+                    nearest.iter().map(|handler| handler.base_owner()),
+                    super::closure_arguments::ClosureArgumentOwnerFamily::DeferredDriveUnits,
+                )?;
+                Err(planner_error(
+                    "one Deferred response has more than one nearest static handler owner",
+                ))
+            }
         }
     }
 
@@ -5602,6 +5640,14 @@ impl StaticTransitionPlan<'_> {
             .filter(|row| row.vis_origin == vis_origin)
             .collect::<Vec<_>>();
         if matching.len() > 1 {
+            // A Deferred row carries no emission owner, so the rows two
+            // specializations issue at one source are indistinguishable.
+            self.refuse_closure_argument_copies(
+                self.continuation_calls()?.into_iter()
+                    .filter(|call| call.producer_construct_origin() == vis_origin)
+                    .map(|call| call.emission_owner()),
+                super::closure_arguments::ClosureArgumentOwnerFamily::DeferredDriveUnits,
+            )?;
             let sub_cases = matching.iter().map(|row| row.sub_case).collect::<Vec<_>>();
             return Err(planner_error(format!(
                 "one source Vis has more than one Deferred response row: {vis_origin:?} has {sub_cases:?}",

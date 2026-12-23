@@ -28,6 +28,8 @@ mod closure_arguments;
 pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentFlowApplication, ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, PlannedClosureArgumentSpecialization};
 pub(in crate::cranelift_backend) use aggregates::ClosureArgumentFlowRole;
 #[cfg(feature = "px8-ds-test-support")]
+pub(in crate::cranelift_backend) use closure_arguments::observe_static_run_words;
+#[cfg(feature = "px8-ds-test-support")]
 pub use closure_arguments::{
     with_closure_argument_owner_refusal_families,
     with_boundary_environment_owner_refusal_observations, BoundaryEnvironmentOwnerRefusalObservation,
@@ -37,6 +39,7 @@ pub use closure_arguments::{
     with_aggregate_ownership_meet_refusal_observations, AggregateOwnershipMeetRefusalObservation,
     with_static_formal_run_observations, StaticFormalRunObservation,
     with_closure_argument_response_row_observations, ClosureArgumentResponseRowObservation,
+    with_static_run_word_mutation, StaticRunWordMutation, StaticRunWordObservations, StaticRunWordSite,
 };
 mod construction;
 mod continuations;

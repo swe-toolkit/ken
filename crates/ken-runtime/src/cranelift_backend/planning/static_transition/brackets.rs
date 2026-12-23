@@ -1148,12 +1148,30 @@ fn assign_parent_forest(regions: &mut [BracketStaticRegion])
     Ok(())
 }
 
+impl StaticTransitionPlan<'_> {
+    /// Whether two bracket contexts belong to one declaration specialization.
+    /// An inline context carries no emission owner and shares none.
+    pub(super) fn bracket_contexts_share_scope(
+        &self,
+        left: &BracketResponseContextKey,
+        right: &BracketResponseContextKey,
+    ) -> Result<bool, CraneliftBackendError> {
+        match (left, right) {
+            (BracketResponseContextKey::Continuation(left), BracketResponseContextKey::Continuation(right)) =>
+                self.shares_emission_scope(left.emission_owner(), right.emission_owner()),
+            _ => Ok(false),
+        }
+    }
+}
+
 /// Expand source regions only by distinct keys on their own authenticated S.
 /// Never select one key with `find_map` at a shared static settlement origin.
 pub(super) fn bind_bracket_contexts(
     roles: BracketRoles,
     templates: &[BracketStaticRegion],
     raw: &BTreeMap<StaticOriginId, BTreeSet<BracketResponseContextKey>>,
+    shares_scope: &dyn Fn(&BracketResponseContextKey, &BracketResponseContextKey)
+        -> Result<bool, CraneliftBackendError>,
 ) -> Result<BracketSettlementPlan, CraneliftBackendError> {
     let settlement_owners = templates.iter().map(|r| r.settlement).collect::<BTreeSet<_>>();
     if raw.keys().any(|s| !settlement_owners.contains(s)) {
@@ -1189,16 +1207,34 @@ pub(super) fn bind_bracket_contexts(
     }
     for (child, template) in templates.iter().enumerate() {
         if let Some(parent) = template.parent {
-            match (ranges[parent].as_slice(), ranges[child].as_slice()) {
-                ([p], [c]) => {
-                    let row = regions.iter_mut().find(|region| region.id == *c)
-                        .ok_or_else(|| planner_error("nested bracket instance has no ID"))?;
-                    row.parent = Some(*p);
+            let (parents, children) = (&ranges[parent], &ranges[child]);
+            let ambiguous = || planner_error(format!(
+                "nested bracket instance parent has ambiguous response contexts: parent={parents:?} child={children:?}",
+            ));
+            let context = |id: BracketSettlementId| regions.iter().find(|region| region.id == id)
+                .map(|region| &region.context)
+                .ok_or_else(|| planner_error("nested bracket instance has no ID"));
+            let mut pairs = Vec::with_capacity(children.len());
+            if let ([p], [c]) = (parents.as_slice(), children.as_slice()) {
+                pairs.push((*c, *p));
+            } else {
+                // Each declaration specialization has its own instance of both
+                // regions. A child belongs to the one parent of its own scope.
+                for &c in children {
+                    let mut own = Vec::new();
+                    for &p in parents {
+                        if shares_scope(context(p)?, context(c)?)? {
+                            own.push(p);
+                        }
+                    }
+                    let [p] = own.as_slice() else { return Err(ambiguous()) };
+                    pairs.push((c, *p));
                 }
-                _ => return Err(planner_error(format!(
-                    "nested bracket instance parent has ambiguous response contexts: parent={:?} child={:?}",
-                    ranges[parent], ranges[child],
-                ))),
+            }
+            for (c, p) in pairs {
+                regions.iter_mut().find(|region| region.id == c)
+                    .ok_or_else(|| planner_error("nested bracket instance has no ID"))?
+                    .parent = Some(p);
             }
         }
     }
@@ -1348,7 +1384,8 @@ pub(super) fn validate_direct_rebuild<'src>(
         let roles = BracketRoles::from(symbols);
         let templates = build_bracket_static_regions(plan, &roles)?;
         let marked = plan.marked_bracket_response_contexts(&templates)?;
-        bind_bracket_contexts(roles, &templates, &marked)
+        bind_bracket_contexts(roles, &templates, &marked,
+            &|parent, child| plan.bracket_contexts_share_scope(parent, child))
     })();
     plan.semantic.child_origins = previous_children;
     plan.source_occurrences = previous;
@@ -1624,7 +1661,7 @@ mod tests {
         assert_refusal(assign_parent_forest(&mut duplicates),
             "dual bracket ownership of one settlement");
         let raw = BTreeMap::from([(StaticOriginId(12), BTreeSet::new())]);
-        assert_refusal(bind_bracket_contexts(roles(), &[template(11)], &raw),
+        assert_refusal(bind_bracket_contexts(roles(), &[template(11)], &raw, &|_, _| Ok(false)),
             "dual ownership: raw marked settlement has no static region");
     }
 
@@ -1638,7 +1675,7 @@ mod tests {
         };
         assert_refusal(exact_mark_pair(&group),
             "an unowned marked settlement has no Finalizer");
-        assert_refusal(bind_bracket_contexts(roles(), &[template(11)], &BTreeMap::new()),
+        assert_refusal(bind_bracket_contexts(roles(), &[template(11)], &BTreeMap::new(), &|_, _| Ok(false)),
             "unowned marked settlement has no exact response context");
     }
 
@@ -1915,7 +1952,7 @@ mod tests {
         let second = inline(32);
         assert_ne!(first, second);
         let raw = BTreeMap::from([(origin, BTreeSet::from([first.clone(), second.clone()]))]);
-        let plan = bind_bracket_contexts(roles(), &[template(origin.0)], &raw).unwrap();
+        let plan = bind_bracket_contexts(roles(), &[template(origin.0)], &raw, &|_, _| Ok(false)).unwrap();
         assert_eq!(plan.regions.len(), 2);
         assert_eq!(plan.regions[0].settlement, origin);
         assert_eq!(plan.regions[1].settlement, origin);

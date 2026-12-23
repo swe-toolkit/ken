@@ -299,9 +299,14 @@ impl StaticTransitionPlan<'_> {
         let rows = self.candidate_rows(candidate_rows)?;
         let mut resolved = Vec::new();
         for (seat, call_template_id) in seats {
-            let at_seat = rows.iter()
-                .filter(|row| row.k_closure_origin() == seat)
-                .collect::<Vec<_>>();
+            // Each declaration specialization issues its own row at a shared
+            // seat; the relay resumes the one of the scope that mints it.
+            let mut at_seat = Vec::new();
+            for row in rows.iter().filter(|row| row.k_closure_origin() == seat) {
+                if self.shares_emission_scope(owner, row.base_owner())? {
+                    at_seat.push(row);
+                }
+            }
             match at_seat.as_slice() {
                 [] => resolved.push(None),
                 [row] => resolved.push(Some((seat, call_template_id, (*row).clone()))),
@@ -452,11 +457,10 @@ impl StaticTransitionPlan<'_> {
                             PendingVisFrameOwner::Continuation(unit),
                         super::ContinuationEmissionOwner::Fusion(unit) =>
                             PendingVisFrameOwner::Fusion(unit),
-                        super::ContinuationEmissionOwner::ClosureArgument(id) => {
-                            return Err(self.closure_argument_unowned_family_refusal(
-                                id, super::closure_arguments::ClosureArgumentOwnerFamily::PendingVisSettlements,
-                            ));
-                        }
+                        // The unit is defined and called under its own
+                        // function, which is the frame's key at both ends.
+                        super::ContinuationEmissionOwner::ClosureArgument(id) =>
+                            PendingVisFrameOwner::Unit(self.closure_argument_function(id)?),
                     });
                 }
             }
