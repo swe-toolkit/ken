@@ -1059,6 +1059,8 @@ selector is specified in §1.4, not §2.
   and two `printf` dialects, with explicit stopping and errors.
 - [Printf formats](97-printf-format.md) — read directives and integer
   operands, then render resolved fields at the requested width.
+- [Basic regular expressions](98-basic-regex.md) — parse C-locale byte
+  patterns and decide line matches, including zero-width edge tests.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
