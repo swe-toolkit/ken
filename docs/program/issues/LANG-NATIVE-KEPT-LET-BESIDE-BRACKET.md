@@ -6,7 +6,7 @@ owner: language
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-NODES-DOUBLE-PER-CONNECTION]
+depends_on: [RT-NATIVE-NODES-DOUBLE-PER-CONNECTION, RT-NATIVE-TREE-MIRROR-K-CAPTURE-STATIC-SOURCE]
 blocks: [LANG-NATIVE-ARGUMENT-EVALUATED-ONCE]
 github: null
 origin: "Adversary evt_4wz1s8h7aq9zk section 1, on 9f4adcd8f. Reproduced by the Steward on both builds, 2026-12-23. L1b (operator 2026-11-27). Steward-framed 2026-12-23."

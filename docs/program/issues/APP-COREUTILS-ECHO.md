@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-ECHO
 title: "Add echo: the first client of Data.Text.BackslashEscape, with GNU's option rules, where an unknown option is text and not an error"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

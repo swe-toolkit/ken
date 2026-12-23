@@ -1,7 +1,7 @@
 ---
 id: LANG-CONVOY-PLANNER-SIBLING-REFUSALS
 title: "Two valid indexed matches are refused by the coherent-frame planner (a top-level match on a compound index, and a premise in a larger universe than the goal), and a missing inner arm under a parameter premise reports an internal error instead of ExhaustivenessError"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1
