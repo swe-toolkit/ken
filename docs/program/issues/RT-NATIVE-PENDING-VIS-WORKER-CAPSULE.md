@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PENDING-VIS-WORKER-CAPSULE
 title: "supervisor's native build stops because lowering refuses every pending-Vis K whose closure is a capturing worker. The planner already lays its words out. Replace the refusal with a check of the worker and of every word"
-status: ready
+status: merged
 owner: runtime
 size: L
 tier: T1

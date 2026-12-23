@@ -1,7 +1,7 @@
 ---
 id: SPEC-SYSTEM-RESOURCE-IO-ERROR
 title: "Eleven tools carry the same twelve-arm match from a ResourceError to its host error. Add it to Capability.System.ErrorText once"
-status: ready
+status: merged
 owner: spec
 size: S
 tier: T2

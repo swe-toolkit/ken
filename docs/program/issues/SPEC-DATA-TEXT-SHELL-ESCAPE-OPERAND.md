@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-TEXT-SHELL-ESCAPE-OPERAND
 title: "printf's %q has no catalog function: the contract names the operand quoter, which quotes every operand, and the shell-escape quoter also quotes a bare colon. Add the variant that leaves a colon bare, and correct the printf chapter"
-status: ready
+status: merged
 owner: spec
 size: S
 tier: T2

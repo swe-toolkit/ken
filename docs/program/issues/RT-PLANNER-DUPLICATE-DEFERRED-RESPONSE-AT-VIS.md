@@ -1,7 +1,7 @@
 ---
 id: RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS
 title: "supervisor refuses after brackets.rs:478 because the planner records two Deferred response rows at one source Vis and lowering of StaticOriginId(3279) in FuncId 353 cannot choose. Make the planner emit at most one Deferred row per Vis"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1
