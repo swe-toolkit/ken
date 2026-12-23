@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-TIME-CIVIL-DATE
 title: "No catalog function turns a wall-clock instant into a calendar date. Contract the UTC civil date and time of a Unix second, its inverse, and three standard renderings, as one checked package"
-status: ready
+status: merged
 owner: spec
 size: M
 tier: T1

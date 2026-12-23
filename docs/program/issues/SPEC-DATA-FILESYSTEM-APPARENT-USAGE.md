@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-FILESYSTEM-APPARENT-USAGE
 title: "No catalog function totals a directory walk the way du --apparent-size does. Contract GNU du's apparent-size aggregation (directories count zero, first visit owns a shared identity, postorder lines) as one checked package"
-status: ready
+status: merged
 owner: spec
 size: M
 tier: T1

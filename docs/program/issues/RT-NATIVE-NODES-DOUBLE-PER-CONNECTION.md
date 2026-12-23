@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-NODES-DOUBLE-PER-CONNECTION
 title: "Each connection that native line_service accepts doubles the invocation nodes it needs, so it stops at the seventh. Find what doubles and make the cost per connection bounded"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1

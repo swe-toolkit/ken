@@ -1,7 +1,7 @@
 ---
 id: CAT-SYSTEM-IO-READ-RANGE-FAILED-STATE
 title: "A host read failure part way through readRange drops the offset and the state the step has built. Make ReadRangeFailed carry both, as ReadRangeEof and ReadRangeShort already do, and migrate every consumer"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2
