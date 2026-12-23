@@ -110,10 +110,10 @@ mod define_size_capacity {
 }
 
 /// Promise: durable invariant. MEASURED: a non-admission failure with an
-/// untouched identity Cell leaves the driver at one attempt and no forced
+/// empty refusal record leaves the driver at one attempt and no forced
 /// origins. CLAIMED: only the lowerer's recorded scalar refusal retries.
 /// GAP: the separate RecursiveBackedge operand pin establishes that this
-/// particular lowerer error does not set the Cell.
+/// particular lowerer error records no refusal.
 #[test]
 fn scalar_join_feedback_does_not_retry_unmarked_recursive_backedge() {
     let mut entered = 0;
