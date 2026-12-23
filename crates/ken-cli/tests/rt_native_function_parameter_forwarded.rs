@@ -29,6 +29,35 @@ proc line (fuel : Nat) (t : String) (rest : HostIO AFull ExitCode) : HostIO AFul
   match fuel { Zero ↦ host_bind AFull Unit ExitCode (host_console AFull Unit (print_line t)) (λ_. rest); Suc s ↦ line s t rest }
 "#;
 
+/// A program whose effects can fail, so each has a response: `body` writes to a
+/// buffer of 16 bytes. `handle` writes `t` twice and then goes on.
+const RESPONSE_HEADER: &str = r#"program capabilities FS AFull
+import Capability.Process.Exit (host_bind, host_pure)
+import Capability.System.Buffer (BufferHandle, thaw)
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult,
+    ResourceBracketOk, withBuffer)
+proc done (n : Int) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (int_to_uint8_raw n))
+"#;
+
+const HANDLE: &str = r#"proc handle (buffer : BufferHandle) (fuel : Nat) (t : String) (go : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  match fuel {
+    Zero ↦ go (0 : Int);
+    Suc s ↦ host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8) (thaw AFull buffer (0 : Int) (bytes_encode t)) (λa. match a { Err _ ↦ go (50 : Int); Ok _ ↦ handle buffer s t go })
+  }
+"#;
+
+const RESPONSE_START: &str = "
+proc start (first : Int) (second : Int) : HostIO AFull ExitCode visits [FS] =
+  host_bind AFull (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
+    (withBuffer AFull Unit UInt8 (16 : Int) (body first second))
+    (λo. match o {
+      Ok (ResourceBracketOk v) ↦ host_pure AFull ExitCode (ExitCode.Failure v);
+      Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
+      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8)) })
+";
+
 /// Runs `start` on the lengths of the two arguments, 1 and 4.
 const MAIN: &str = "
 proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
@@ -57,6 +86,10 @@ fn pure_program(declarations: &str) -> String {
 
 fn effect_program(declarations: &str) -> String {
     format!("{HEADER}{LINES}{declarations}\n{MAIN}")
+}
+
+fn response_program(declarations: &str) -> String {
+    format!("{RESPONSE_HEADER}{declarations}{RESPONSE_START}{MAIN}")
 }
 
 fn catalog_roots() -> [std::path::PathBuf; 1] {
@@ -284,6 +317,68 @@ proc start (first : Int) (second : Int) : HostIO AFull ExitCode visits [Console]
         &effect_program(declarations),
         (124, "handle\n"),
     );
+}
+
+/// Promise class: durable invariant. MEASURED: each program passes closures to
+/// a function that uses them after an operation answers, and exits as the
+/// interpreter does. In the last one the closure computes the offset that the
+/// operation writes at, 8, from three captured words; any two of them exchanged
+/// put the write past the end of the buffer, and the program exits with 170.
+/// CLAIMED: a closure over a function parameter reaches an operation's
+/// arguments and its response. THE GAP: one operation.
+#[test]
+fn a_closure_over_a_parameter_reaches_an_operation_and_its_response() {
+    for (name, expected, handle, declarations) in [
+        (
+            "a closure over data",
+            120,
+            HANDLE,
+            r#"proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (next : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  match fuel { Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))); Suc s ↦ handle buffer (Suc (Suc Zero)) t (λd. done (add_int (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))) d)) }
+proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  walk buffer (Suc Zero) n (add_int n (1 : Int)) "text" (λm. done (add_int m w))"#,
+        ),
+        (
+            "a closure over a parameter",
+            124,
+            HANDLE,
+            r#"proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (next : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  match fuel { Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))); Suc s ↦ handle buffer (Suc (Suc Zero)) t (λd. walk buffer s (add_int u d) v t next) }
+proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  walk buffer (Suc Zero) n (add_int n (1 : Int)) "text" (λm. done (add_int m w))"#,
+        ),
+        (
+            "two closures over a parameter",
+            124,
+            "",
+            r#"proc handle (buffer : BufferHandle) (fuel : Nat) (t : String) (go : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) (stop : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  match fuel {
+    Zero ↦ stop (0 : Int);
+    Suc s ↦ host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8) (thaw AFull buffer (0 : Int) (bytes_encode t)) (λa. match a { Err _ ↦ go (50 : Int); Ok _ ↦ handle buffer s t go stop })
+  }
+proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (next : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  match fuel { Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))); Suc s ↦ handle buffer (Suc (Suc Zero)) t (λd. walk buffer s (add_int u d) v t next) (λd. walk buffer s (add_int u d) (add_int v d) t next) }
+proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  walk buffer (Suc Zero) n (add_int n (1 : Int)) "text" (λm. done (add_int m w))"#,
+        ),
+        (
+            "a closure over a parameter in the operation",
+            120,
+            "",
+            r#"proc handle (buffer : BufferHandle) (fuel : Nat) (t : String) (go : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) (f : Int → Int) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  match fuel {
+    Zero ↦ go (0 : Int);
+    Suc s ↦ host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8) (thaw AFull buffer (f (0 : Int)) (bytes_encode t)) (λa. match a { Err _ ↦ go (50 : Int); Ok _ ↦ handle buffer s t go f })
+  }
+proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (g : Int → Int) (next : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  match fuel { Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))); Suc s ↦ match s { Suc q ↦ walk buffer s u v t g next; Zero ↦ handle buffer (Suc (Suc Zero)) t (λd. done (add_int (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))) d)) (λd. add_int (mul_int u (11 : Int)) (add_int (mul_int v (6 : Int)) (g d))) } }
+proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  walk buffer (Suc (Suc Zero)) n (add_int n (1 : Int)) "text" (λe. add_int e (sub_int w (19 : Int))) (λm. done (add_int m w))"#,
+        ),
+    ] {
+        let source = response_program(&format!("{handle}{declarations}"));
+        assert_native_matches(name, &source, (expected, ""));
+    }
 }
 
 /// Promise class: durable refusal, for a source chosen at run time and for a
