@@ -45,16 +45,36 @@ debug = false
 # paying an unoptimized compiler to compile, thousands of times.
 #
 # This does NOT optimize ken's own crates: `package."*"` matches
-# dependencies only, so our code keeps opt-level 0 and stays debuggable, and
-# backtraces through ken frames are unaffected. Semantics are unchanged
-# either way — this alters only how the dependency code is compiled, never
-# what is compiled or tested.
+# dependencies only. Ken's crates are set by name below. Semantics are
+# unchanged either way — this alters only how the dependency code is compiled,
+# never what is compiled or tested.
 #
 # Cost: dependencies compile more slowly, once per runner (there is
 # deliberately no cache — see .github/workflows/ci.yml, item C8). Watch the
 # Build step: it was ~40s before this. If it grows past a few minutes, the
 # trade stops being obviously good and should go back to the operator with
 # the number rather than being papered over by reinstating a cache.
+opt-level = 2
+
+# Ken's own crates, for CI-OPTIMIZED-DEVELOPMENT-BUILDS. Each setting covers a
+# crate's library, binaries and tests. Debug assertions and overflow checks
+# come from [profile.dev] and stay on. `ken-host` and `ken-runtime-support`
+# are absent on purpose: they make the runtime support archive.
+[profile.dev.package.ken-kernel]
+opt-level = 2
+[profile.dev.package.ken-diagnostic]
+opt-level = 2
+[profile.dev.package.ken-elaborator]
+opt-level = 2
+[profile.dev.package.ken-interp]
+opt-level = 2
+[profile.dev.package.ken-cli]
+opt-level = 2
+[profile.dev.package.ken-foundation]
+opt-level = 2
+[profile.dev.package.ken-runtime]
+opt-level = 2
+[profile.dev.package.ken-verify]
 opt-level = 2
 
 [profile.dev.build-override]

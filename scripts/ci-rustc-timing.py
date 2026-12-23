@@ -67,6 +67,35 @@ def category_for(args, workspace, manifest=None):
     return "third_party_dependencies"
 
 
+def is_integration_test(args, workspace):
+    """Whether this unit's root source is under crates/<package>/tests/."""
+    if not workspace:
+        return False
+    for argument in args:
+        if argument.endswith(".rs") and os.path.isfile(argument):
+            parts = Path(os.path.relpath(os.path.realpath(argument), os.path.realpath(workspace))).parts
+            return len(parts) > 3 and parts[0] == "crates" and parts[2] == "tests"
+    return False
+
+
+def without_opt_level(args):
+    """Drop Cargo's `-C opt-level=N`, which leaves rustc at level 0."""
+    kept = []
+    index = 0
+    while index < len(args):
+        if args[index] == "-C" and args[index + 1 : index + 2] and args[index + 1].startswith("opt-level="):
+            index += 2
+            continue
+        kept.append(args[index])
+        index += 1
+    return kept
+
+
+def opt_level(args):
+    levels = [argument.split("=", 1)[1] for argument in args if argument.startswith("opt-level=")]
+    return levels[-1] if levels else "0"
+
+
 def append_record(path, record):
     if not path:
         raise RuntimeError("CI_RUSTC_TIMING_LOG is required")
@@ -96,6 +125,15 @@ def run_compiler(argv):
     workspace = os.environ.get("CI_RUSTC_TIMING_WORKSPACE") or os.environ.get("GITHUB_WORKSPACE")
     manifest = manifest_for(args)
     category = category_for(args, workspace, manifest)
+    # CI-OPTIMIZED-DEVELOPMENT-BUILDS: Cargo sets one level for a whole package.
+    # An integration test spends its time in the libraries it links, so its own
+    # code is compiled at level 0.
+    integration_test = is_integration_test(args, workspace)
+    if integration_test:
+        args = without_opt_level(args)
+        if any("opt-level" in argument for argument in args):
+            print("ci-rustc-timing: an integration test kept its opt-level", file=sys.stderr)
+            return 2
     start_ns = time.monotonic_ns()
     try:
         result = subprocess.run([compiler, *args], close_fds=False, check=False)
@@ -111,6 +149,8 @@ def run_compiler(argv):
         "start_ns": start_ns,
         "end_ns": end_ns,
         "return_code": return_code,
+        "opt_level": opt_level(args),
+        "integration_test": integration_test,
     }
     try:
         append_record(os.environ.get("CI_RUSTC_TIMING_LOG"), record)
@@ -190,6 +230,16 @@ def report(path, shard):
             f"CI_BUILD_TIMING shard={shard} category={category} status={status} "
             f"compiler_units={len(rows)} unit_wall_seconds_sum={unit_seconds:.3f} "
             f"active_wall_seconds={active_seconds:.3f} failed_units={failed}"
+        )
+    levels = {}
+    for row in records:
+        kind = "integration_test" if row.get("integration_test") else row["category"]
+        key = (kind, row.get("opt_level", "unknown"))
+        levels.setdefault(key, []).append(row["end_ns"] - row["start_ns"])
+    for (kind, level), times in sorted(levels.items()):
+        print(
+            f"CI_BUILD_LEVELS shard={shard} kind={kind} opt_level={level} "
+            f"compiler_units={len(times)} unit_wall_seconds_sum={sum(times) / 1_000_000_000:.3f}"
         )
     missing = [category for category in CATEGORIES if not any(
         row["category"] == category for row in records
