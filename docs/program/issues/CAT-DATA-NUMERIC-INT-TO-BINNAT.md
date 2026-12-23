@@ -2,7 +2,7 @@
 id: CAT-DATA-NUMERIC-INT-TO-BINNAT
 title: "The calendar package, stat and du each write their own Int to BinNat conversion, one of them through decimal text. Export one from Data.Numeric.Binary, and import it"
 status: ready
-owner: foundation
+owner: ergo
 size: S
 tier: T2
 gate: architect
@@ -40,6 +40,10 @@ In `Data.Numeric.Binary`, `pub fn int_to_bin (bits : Nat) (value : Int) :
 BinNat`: the low `bits` bits of a number that is not negative, and zero for a
 negative one. Export the converse beside it. The package text says that the
 round trip is tested, not proved, and why. Add no axiom.
+
+`spec/50-stdlib/90-binary-naturals.md` gains both functions in the same change; it
+says today that the module has no such conversion. The spec-author writes that
+commit.
 
 Replace the three private copies, and `du`'s decimal route with them.
 
