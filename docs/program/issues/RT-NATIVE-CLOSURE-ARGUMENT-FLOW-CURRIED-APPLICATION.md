@@ -66,8 +66,9 @@ first consumer: `tree_mirror` calls `readRange`, and so do the file tools.
 
 ## Stop conditions
 
-- `w_rr_plain` meets a further refusal: report it verbatim. `k1` and `k2` land
-  without it.
+- `w_rr_plain` needs `LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL` as well
+  (Architect `evt_5nymvg6sf0vck`). `k1` and `k2` land without it, and its row
+  goes with whichever package lands second.
 - The answer needs a new carrier layout: stop to the Architect.
 
 §1a count 0.

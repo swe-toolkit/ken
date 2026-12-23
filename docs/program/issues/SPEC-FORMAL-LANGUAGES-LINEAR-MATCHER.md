@@ -1,7 +1,7 @@
 ---
 id: SPEC-FORMAL-LANGUAGES-LINEAR-MATCHER
 title: "The catalog's only regular-expression matcher cannot search a line of text: one 40-character line takes tens of seconds. Contract a matcher over symbol classes whose state does not grow, proved to decide the same language"
-status: ready
+status: merged
 owner: spec
 size: M
 tier: T1

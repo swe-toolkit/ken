@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-TEXT-REGEX-MATCH-SPAN
 title: "The regular-expression packages say whether a line matches, never where. Contract the leftmost longest match as a proved position and length"
-status: active
+status: merged
 owner: spec
 size: M
 tier: T1

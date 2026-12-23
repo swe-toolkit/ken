@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-REFINED-CALL-IN-CONSTRUCTOR-SHARED
 title: "A native build still doubles the work per level when the repeated call sits in a constructor and carries a premise that fits only by unfolding a recursive function"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1
