@@ -1,4 +1,5 @@
-//! Interpreter acceptance for the Linux supervisor (spec 38 §§1.11, 1.16).
+//! Acceptance for the Linux supervisor (spec 38 §§1.11, 1.16): each behaviour
+//! in the interpreter, and the native build beside it.
 
 #![cfg(target_os = "linux")]
 
@@ -40,6 +41,27 @@ fn until<T>(mut observe: impl FnMut() -> Option<T>, context: impl FnOnce() -> St
     }
 }
 
+/// The native process's stack, set on that process so that neither the
+/// caller's `ulimit -s` nor `RUST_MIN_STACK` decides a row.
+///
+/// Provisioned, not a claim. The largest workload here, two children ended by
+/// TERM, peaks at 24 MiB (the smallest whole MiB at which it passes), so this
+/// is 2.7 times the need. The native rows claim parity at this stack only. The
+/// need comes from two defects: RT-NATIVE-TAIL-CALL-CYCLE-CONSTANT-STACK owns
+/// its growth with every launch, and a separate package the size of single
+/// generated frames (Steward evt_3jtyc2wyb6w26). LINUX-ABI-EXIT-SERVICE-SUPERVISOR
+/// requires the default stack and removes this.
+const NATIVE_STACK_BYTES: libc::rlim_t = 64 * 1024 * 1024;
+
+/// What runs the supervisor.
+#[derive(Clone, Copy)]
+enum Executor<'a> {
+    /// `ken run` on this source.
+    Interpreter(&'a Path),
+    /// An executable `ken native-build` made.
+    Native(&'a Path),
+}
+
 struct Run {
     cli: Child,
     root: PathBuf,
@@ -48,21 +70,41 @@ struct Run {
 }
 
 impl Run {
-    fn launch(source: &Path, cwd: &Path, argv: &[&str]) -> Self {
-        let mut cmd = ken();
-        cmd.arg("run")
-            .arg(source)
-            .arg("--")
-            .args(argv)
+    fn launch(executor: Executor<'_>, cwd: &Path, argv: &[&str]) -> Self {
+        let mut cmd = match executor {
+            Executor::Interpreter(source) => {
+                let mut cmd = ken();
+                cmd.arg("run").arg(source).arg("--");
+                cmd
+            }
+            Executor::Native(executable) => {
+                let mut cmd = Command::new(executable);
+                cmd.env_remove("RUST_MIN_STACK");
+                cmd
+            }
+        };
+        let native = matches!(executor, Executor::Native(_));
+        cmd.args(argv)
             .current_dir(cwd)
             .stdin(Stdio::null())
             .stdout(File::create(cwd.join("stdout")).unwrap())
             .stderr(File::create(cwd.join("stderr")).unwrap())
             .process_group(0);
-        // SAFETY: the forked CLI alone gets an empty launch mask and default
-        // INT/TERM dispositions. The closure makes only async-signal-safe calls.
+        // SAFETY: the forked process alone gets an empty launch mask, default
+        // INT/TERM dispositions and, when native, the stated stack. The closure
+        // makes only async-signal-safe calls.
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
+                if native {
+                    let mut stack = std::mem::zeroed::<libc::rlimit>();
+                    if libc::getrlimit(libc::RLIMIT_STACK, &mut stack) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    stack.rlim_cur = NATIVE_STACK_BYTES;
+                    if libc::setrlimit(libc::RLIMIT_STACK, &stack) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
                 for signal in [libc::SIGTERM, libc::SIGINT] {
                     if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
                         return Err(io::Error::last_os_error());
@@ -78,7 +120,7 @@ impl Run {
             });
         }
         Self {
-            cli: cmd.spawn().expect("spawn ken run"),
+            cli: cmd.spawn().expect("spawn the supervisor"),
             root: cwd.to_path_buf(),
             status: None,
             children: Vec::new(),
@@ -97,7 +139,7 @@ impl Run {
         let dir = self.root.clone();
         self.status = Some(until(
             || self.cli.try_wait().unwrap(),
-            || format!("ken run did not exit; {}", dir.display()),
+            || format!("the supervisor did not exit; {}", dir.display()),
         ));
         self.status.unwrap()
     }
@@ -148,6 +190,20 @@ impl Run {
     fn records(&self) -> String {
         fs::read_to_string(self.root.join(LAUNCH_RECORD)).unwrap()
     }
+
+    /// What a finished run showed. Recorded PIDs differ between runs, so only
+    /// how many children were launched is kept.
+    fn transcript(&self) -> Transcript {
+        let status = self.status.expect("the run finished");
+        Transcript {
+            code: status.code(),
+            signal: status.signal(),
+            stdout: self.stdout(),
+            stderr: self.stderr(),
+            launches: fs::read_to_string(self.root.join(LAUNCH_RECORD))
+                .map_or(0, |records| records.lines().count()),
+        }
+    }
 }
 
 impl Drop for Run {
@@ -159,6 +215,15 @@ impl Drop for Run {
             let _ = self.cli.wait();
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Transcript {
+    code: Option<i32>,
+    signal: Option<i32>,
+    stdout: String,
+    stderr: String,
+    launches: usize,
 }
 
 struct RecordedChild {
@@ -227,7 +292,12 @@ impl Drop for RecordedChild {
     }
 }
 
-fn counted_child(policy: &[&str], exit: &str, expected: usize) {
+fn counted_child(
+    executor: Executor<'_>,
+    policy: &[&str],
+    exit: &str,
+    expected: usize,
+) -> Transcript {
     let root = tempfile::tempdir().unwrap();
     let mut argv = policy.to_vec();
     argv.extend([
@@ -238,20 +308,37 @@ fn counted_child(policy: &[&str], exit: &str, expected: usize) {
         "plan-argv",
         exit,
     ]);
-    let mut run = Run::launch(&example(), root.path(), &argv);
-    assert_eq!(run.wait().code(), Some(0), "{}", run.stderr());
+    let mut run = Run::launch(executor, root.path(), &argv);
+    let status = run.wait();
+    assert_eq!(status.code(), Some(0), "{status:?}; {}", run.stderr());
     let log = run.records();
     let records: Vec<&str> = log.lines().collect();
     assert_eq!(records, vec!["plan-argv"; expected]);
+    run.transcript()
 }
+
+fn refused(executor: Executor<'_>, argv: &[&str]) -> Transcript {
+    let root = tempfile::tempdir().unwrap();
+    let mut run = Run::launch(executor, root.path(), argv);
+    assert_eq!(run.wait().code(), Some(2), "{argv:?}: {}", run.stderr());
+    run.transcript()
+}
+
+/// The two malformed groups: a command without its argv0, and a separator
+/// with no group after it.
+const MALFORMED: [&[&str]; 2] = [
+    &["never", "/bin/true"],
+    &["never", "/bin/true", "true", "--"],
+];
 
 /// R1 durable invariant. MEASURED: replay the same failing command at two
 /// restart bounds. CLAIMED: the cap counts restarts, not the first launch.
 /// GAP: the checked law covers other plans and event traces.
 #[test]
 fn supervisor_restarts_only_up_to_the_planned_bound() {
-    counted_child(&["restart", "2"], "3", 3);
-    counted_child(&["restart", "1"], "3", 2);
+    let source = example();
+    counted_child(Executor::Interpreter(&source), &["restart", "2"], "3", 3);
+    counted_child(Executor::Interpreter(&source), &["restart", "1"], "3", 2);
 }
 
 /// R2 durable invariant. MEASURED: failed `never` and successful `restart`
@@ -259,11 +346,12 @@ fn supervisor_restarts_only_up_to_the_planned_bound() {
 /// GAP: these commands sample normal OS exits; the policy also handles other events.
 #[test]
 fn supervisor_retires_never_restart_and_successful_children() {
-    counted_child(&["never"], "3", 1);
-    counted_child(&["restart", "3"], "0", 1);
+    let source = example();
+    counted_child(Executor::Interpreter(&source), &["never"], "3", 1);
+    counted_child(Executor::Interpreter(&source), &["restart", "3"], "0", 1);
 }
 
-fn shutdown(source: &Path, cwd: &Path, signal: i32, two_children: bool, claim: bool) {
+fn shutdown(executor: Executor<'_>, signal: i32, two_children: bool, claim: bool) -> Transcript {
     const SLEEPER: [&str; 4] = [
         "/bin/sh",
         "sleeper",
@@ -281,7 +369,8 @@ fn shutdown(source: &Path, cwd: &Path, signal: i32, two_children: bool, claim: b
         argv.extend(SLEEPER);
     }
     let count = if two_children { 2 } else { 1 };
-    let mut run = Run::launch(source, cwd, &argv);
+    let root = tempfile::tempdir().unwrap();
+    let mut run = Run::launch(executor, root.path(), &argv);
     run.ready(count);
     run.send(signal);
     let status = run.wait();
@@ -308,20 +397,14 @@ fn shutdown(source: &Path, cwd: &Path, signal: i32, two_children: bool, claim: b
         count,
         "no new launch after stop"
     );
+    run.transcript()
 }
 
-/// R3 durable invariant. MEASURED: pid-directed TERM exits 0 with both
-/// children reaped, but replacing only the claim gives signal death with two
-/// living children. CLAIMED: the executor needs the claim to shut down here.
-/// GAP: process-group delivery and children that ignore TERM are out of scope.
-#[test]
-fn supervisor_sigterm_reaps_both_children_unlike_missing_claim() {
-    let root = tempfile::tempdir().unwrap();
-    shutdown(&example(), root.path(), libc::SIGTERM, true, true);
-
-    let twin = tempfile::tempdir().unwrap();
-    symlink(repository().join("catalog"), twin.path().join("catalog")).unwrap();
-    let variant = twin.path().join("supervisor.ken");
+/// The example with only its signal claim replaced, in `twin`, beside a link
+/// to the catalog it imports.
+fn without_the_claim(twin: &Path) -> PathBuf {
+    symlink(repository().join("catalog"), twin.join("catalog")).unwrap();
+    let variant = twin.join("supervisor.ken");
     let source = fs::read_to_string(example()).unwrap();
     let claim = "(Cons Signal Signal.Terminate (Cons Signal Signal.Interrupt (Nil Signal)))";
     assert_eq!(
@@ -334,7 +417,20 @@ fn supervisor_sigterm_reaps_both_children_unlike_missing_claim() {
         source.replace(claim, "(Cons Signal Signal.User1 (Nil Signal))"),
     )
     .unwrap();
-    shutdown(&variant, twin.path(), libc::SIGTERM, true, false);
+    variant
+}
+
+/// R3 durable invariant. MEASURED: pid-directed TERM exits 0 with both
+/// children reaped, but replacing only the claim gives signal death with two
+/// living children. CLAIMED: the executor needs the claim to shut down here.
+/// GAP: process-group delivery and children that ignore TERM are out of scope.
+#[test]
+fn supervisor_sigterm_reaps_both_children_unlike_missing_claim() {
+    shutdown(Executor::Interpreter(&example()), libc::SIGTERM, true, true);
+
+    let twin = tempfile::tempdir().unwrap();
+    let variant = without_the_claim(twin.path());
+    shutdown(Executor::Interpreter(&variant), libc::SIGTERM, true, false);
 }
 
 /// R4 durable invariant. MEASURED: pid-directed INT exits 0 and reaps the
@@ -342,19 +438,95 @@ fn supervisor_sigterm_reaps_both_children_unlike_missing_claim() {
 /// shutdown. GAP: this covers one pid-directed send, not group delivery.
 #[test]
 fn supervisor_sigint_reaps_the_child_without_restarting() {
-    let root = tempfile::tempdir().unwrap();
-    shutdown(&example(), root.path(), libc::SIGINT, false, true);
+    shutdown(Executor::Interpreter(&example()), libc::SIGINT, false, true);
 }
 
 /// Durable invariant: malformed groups fail before any attempt to run a plan.
 #[test]
 fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
-    for argv in [
-        vec!["never", "/bin/true"],
-        vec!["never", "/bin/true", "true", "--"],
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let mut run = Run::launch(&example(), root.path(), &argv);
-        assert_eq!(run.wait().code(), Some(2), "{argv:?}: {}", run.stderr());
+    let source = example();
+    for argv in MALFORMED {
+        refused(Executor::Interpreter(&source), argv);
     }
+}
+
+/// Build `source` natively into `directory` and return the executable.
+fn native_build(source: &Path, directory: &Path) -> PathBuf {
+    let started = Instant::now();
+    let output = ken()
+        .arg("native-build")
+        .arg(source)
+        .arg(directory.join("artifact"))
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/rt_native_result_join_phase/profile.json"),
+        )
+        .stdin(Stdio::null())
+        .output()
+        .expect("run ken native-build");
+    eprintln!("supervisor: native-build took {:?}", started.elapsed());
+    assert!(
+        output.status.success(),
+        "native build: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    directory.join("artifact/ken-starter")
+}
+
+#[track_caller]
+fn assert_native_matches_interpreter(
+    case: &str,
+    source: &Path,
+    executable: &Path,
+    scenario: impl Fn(Executor<'_>) -> Transcript,
+) {
+    let interpreted = scenario(Executor::Interpreter(source));
+    let native = scenario(Executor::Native(executable));
+    assert_eq!(native, interpreted, "{case}: native, then interpreted");
+}
+
+/// Durable invariant. MEASURED: for one native build of the example, the exit,
+/// stdout, stderr and number of launches of every scenario the rows above run,
+/// beside the same scenario under `ken run`; and, in both, that TERM and INT
+/// leave no child unreaped. CLAIMED: the supervisor builds natively and matches
+/// the interpreter on these workloads, on the stated stack. GAP: a longer run,
+/// or the default stack, is not claimed (`NATIVE_STACK_BYTES`), and effect
+/// traces are not compared.
+#[test]
+fn supervisor_native_build_matches_the_interpreter() {
+    let root = tempfile::tempdir().unwrap();
+    let source = example();
+    let executable = native_build(&source, root.path());
+    let matches = |case: &str, scenario: &dyn Fn(Executor<'_>) -> Transcript| {
+        assert_native_matches_interpreter(case, &source, &executable, scenario);
+    };
+    for (policy, exit, launches) in [
+        (&["restart", "2"][..], "3", 3),
+        (&["restart", "1"], "3", 2),
+        (&["never"], "3", 1),
+        (&["restart", "3"], "0", 1),
+    ] {
+        matches(&format!("{policy:?}, exit {exit}"), &|on| {
+            counted_child(on, policy, exit, launches)
+        });
+    }
+    matches("TERM", &|on| shutdown(on, libc::SIGTERM, true, true));
+    matches("INT", &|on| shutdown(on, libc::SIGINT, false, true));
+    for argv in MALFORMED {
+        matches(&format!("{argv:?}"), &|on| refused(on, argv));
+    }
+}
+
+/// Durable invariant: the native half of R3's twin. MEASURED: with only the
+/// claim replaced, TERM kills the native supervisor and leaves both children
+/// running, as it does under `ken run`. CLAIMED: the native shutdown above is
+/// the claim's doing. GAP: as R3's.
+#[test]
+fn supervisor_native_twin_without_the_claim_dies_by_the_signal() {
+    let twin = tempfile::tempdir().unwrap();
+    let variant = without_the_claim(twin.path());
+    let executable = native_build(&variant, twin.path());
+    assert_native_matches_interpreter("no claim", &variant, &executable, |on| {
+        shutdown(on, libc::SIGTERM, true, false)
+    });
 }

@@ -40,11 +40,17 @@
 //! placement refusal. Each then stopped at a wall that already stood behind it
 //! (Architect evt_1cvh5z46h86vk, Steward evt_7xj9j5ejt5a5q): line_service at
 //! the unstaged-worker realization refusal, and supervisor at the duplicate
-//! Deferred response row, which RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS
-//! owns. RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION grounds a call
+//! Deferred response row.
+//! RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION grounds a call
 //! of a worker whose own body realizes its Result, and plans the checked calls
 //! of every generated context (Architect evt_6mkqnbqm56qra,
 //! evt_75ktfes0txjte); line_service now builds to close.
+//! RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS records one Deferred row per
+//! source Vis (Architect evt_2a3hj30zf8j78), which moves supervisor to the
+//! pending-Vis worker capsule refusal. RT-NATIVE-PENDING-VIS-WORKER-CAPSULE
+//! replaces that refusal with a check of the worker and its words (Architect
+//! evt_6qdnv3nkv5z22) and retires supervisor's row here: supervisor builds, and
+//! `cat_linux_abi_exit_supervisor` runs it beside the interpreter.
 //! RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE transfers each bracket fixture's
 //! K through its row's own context (Architect evt_730zj5tw27tme), and the
 //! fixtures then stopped at the checked-IH capture refusal (aggregates.rs:5448).
@@ -442,28 +448,6 @@ const BRACKET_PLACEMENT_REFUSAL: &str = concat!(
     "bracket settlement is lowered outside its K call's emission placement"
 );
 
-/// The planner refusal for two Deferred response rows at one source Vis.
-const DUPLICATE_DEFERRED_RESPONSE_REFUSAL: &str = concat!(
-    "ObjectEmission/checked_process_object: Cranelift backend failure: native static ",
-    "transition planner invariant failed; please report this compiler bug: one source ",
-    "Vis has more than one Deferred response row"
-);
-
-/// Transition pin; RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS owns the next
-/// move (Architect evt_1cvh5z46h86vk). The planner writes the table this
-/// refusal reads; lowering only reads it.
-fn assert_duplicate_deferred_response_refusal(label: &str, observed: &Observed) {
-    assert!(
-        !observed.built,
-        "{label}: the native build was expected to refuse"
-    );
-    assert_eq!(observed.code, "N0003", "{label}: {}", observed.refusal);
-    assert_eq!(
-        observed.refusal, DUPLICATE_DEFERRED_RESPONSE_REFUSAL,
-        "{label}"
-    );
-}
-
 /// The fixture or example builds to close. The build moves past pending-call
 /// admission, the C4 worker disposition refusal, the value-position refusal,
 /// the bracket settlement (its K transfers through the row's own context) and
@@ -593,25 +577,6 @@ fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
             );
         }
     }
-}
-
-// The first refusal is now N0003, the duplicate Deferred response row. The name
-// is the one CI's recorded timings look up.
-//
-// Transition sentinel, retired by RT-PLANNER-DUPLICATE-DEFERRED-RESPONSE-AT-VIS,
-// the WP that owns the duplicate Deferred response row and the capture of
-// supervisor's per-worker table (Steward evt_7xj9j5ejt5a5q). MEASURED: no
-// prior family, C4 or placement refusal; the exact N0003 duplicate-row
-// refusal. CLAIMED: the producer alternative sets and the covered
-// template-only overrides pass planning, and a capturing closure worker's
-// Function is lowered only once an emitted instruction of a finished Function
-// references it (Architect route ruling, demand-driven definition), so the
-// copy with no emitted caller no longer refuses its bracket placement. THE
-// GAP: the planner refusal fires before the worker drains finish, so the row
-// sees no per-worker table, no close and no native parity.
-#[test]
-fn supervisor_refusal_moves_past_producer_alternative_sets() {
-    assert_moves_past_placement("supervisor", assert_duplicate_deferred_response_refusal);
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and
@@ -1002,6 +967,7 @@ fn build_and_run_source_with(example: &str, source: &str, arguments: &[Vec<u8>])
                     .unwrap_or_else(|error| panic!("{example}: the native build refused: {error}"));
                 let mut command = std::process::Command::new(&compiled.artifact.executable_path);
                 command
+                    .env_remove("RUST_MIN_STACK")
                     .args(arguments.iter().map(|argument| std::ffi::OsStr::from_bytes(argument)))
                     .current_dir(artifacts.path());
                 // SAFETY: `setrlimit` is async-signal-safe, and the closure

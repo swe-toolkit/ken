@@ -37,8 +37,9 @@ exits 0; a failed bracket exits 70.
 - Spurious wakes spend fuel. The initial fuel is twice the sum of each plan
   entry's restart bound plus one, then two more. Exhaustion requests shutdown
   through the same transition function and returns through bracket settlement.
-- This example is interpreter-only. Native lowering currently refuses
-  polymorphic applications at inductive type arguments (`ind_former`), and the
-  parser also hits a closure-selection gap involving a `UInt8` reference
-  through `bytes_deceq_eq`. The example does not currently reach the native
-  claim/readiness refusal boundary.
+- The example also builds with `ken native-build`, and the executable takes the
+  same arguments. It matches the interpreter on small workloads, but it needs a
+  larger stack than the usual 8 MiB, where it crashes as it starts its first
+  child and leaves that child running. Each launch needs several MiB more. Start
+  it from a shell with `ulimit -s 65536` for a few launches, or use the
+  interpreter.

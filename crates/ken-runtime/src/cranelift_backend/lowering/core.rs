@@ -206,6 +206,16 @@ impl SplicedCaptureWord {
             SplicedCaptureWord::Literal { origin } | SplicedCaptureWord::Run { origin, .. } => origin,
         }
     }
+
+    /// The word as a continuation key spells it.
+    pub(in crate::cranelift_backend) fn worker_source(self) -> ContinuationWorkerCaptureSource {
+        match self {
+            SplicedCaptureWord::Literal { origin } => ContinuationWorkerCaptureSource::Lexical(origin),
+            SplicedCaptureWord::Run { argument, word, slot, .. } => {
+                ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot }
+            }
+        }
+    }
 }
 
 struct ClaimedContinuationResult {

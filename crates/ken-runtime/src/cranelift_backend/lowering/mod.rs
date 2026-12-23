@@ -8832,16 +8832,25 @@ impl<'a> Lowering<'a> {
             ));
         };
         let LoweringOperand::Specialized(Lowered::Closure {
-            captures, params, body, worker, ..
+            captures, words, params, body, worker, ..
         }) = &lowered[1] else {
             return Err(backend_module(LoweringCause::PlannerInvariant,
                 "a pending-Vis K is not its planned lexical closure".to_string(),
             ));
         };
-        // CAPACITY step 7b (Architect evt_182n74qc05pzk): no worker route.
-        if worker.is_some() {
+        // The frame holds the words of the function the resume side calls, in
+        // its order. The splice built this closure's run without the row, so
+        // a different function or word order is refused here.
+        if *worker != row.k_capturing_worker() {
             return Err(backend_module(LoweringCause::PlannerInvariant,
-                "a pending-Vis K names a capturing worker; the pending-Vis frame has no worker capsule layout".to_string(),
+                "a pending-Vis K names another capturing worker than its successor row".to_string(),
+            ));
+        }
+        if words.len() != captures.len()
+            || !words.iter().map(|word| word.worker_source()).eq(row.k_worker_words())
+        {
+            return Err(backend_module(LoweringCause::PlannerInvariant,
+                "a pending-Vis K's capture words disagree with its successor row".to_string(),
             ));
         }
         if *body != row.k_body_origin() || params.len() != 1
@@ -8907,9 +8916,11 @@ impl<'a> Lowering<'a> {
             ))
         };
         let mut capture_stores = Vec::new();
-        for (capture, input) in row.captures().iter().zip(captures.iter().cloned()) {
+        for ((capture, spliced), input) in row.captures().iter().zip(words).zip(captures.iter().cloned()) {
+            // A run word transfers at the literal capture its run replaces, an
+            // occurrence of this body, as at a boundary environment.
             let word = self.carry_pending_vis_capture(
-                builder, capture.origin(), input,
+                builder, spliced.origin(), input,
                 origin, row.k_closure_origin(), capture.ordinal() as usize,
             )?;
             let offset = offset_at(frame.region.captures, capture.ordinal() as usize)?;
