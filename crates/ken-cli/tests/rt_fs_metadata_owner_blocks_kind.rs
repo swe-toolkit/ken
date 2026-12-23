@@ -47,6 +47,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps APartial)
   }
 "#;
 
+/// Prints `describe` of what each metadata operation gives, one line each.
 const DESCRIBE: &str = r#"program capabilities FS APartial "/"
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (file_metadata)
@@ -87,15 +88,6 @@ fn optional (value : Option Int) : Bytes =
 fn spaced (first : Bytes) (rest : Bytes) : Bytes =
   bytes_concat first (bytes_concat (bytes_encode " ") rest)
 
-fn describe (metadata : FileMetadata) : Bytes =
-  spaced (optional (metadata_owner metadata))
-    (spaced (optional (metadata_group metadata))
-      (spaced (optional (metadata_blocks metadata))
-        (spaced (number (metadata_block_size metadata))
-          (spaced (kind_text (metadata_kind metadata))
-            (spaced (optional (metadata_special_major metadata))
-              (optional (metadata_special_minor metadata)))))))
-
 proc held (resource : Resource ResourceKind.FsHandle)
   : HostIO APartial (ResourceBodyResult ResourceError FileMetadata) visits [FS] =
   host_bind APartial (Result ResourceError FileMetadata)
@@ -135,6 +127,43 @@ proc perform (cap : Cap APartial) (path : Bytes)
         (\by_handle. say
           (bytes_concat (path_text by_path)
             (bytes_concat (bytes_encode "\n") (handle_text by_handle)))))
+"#;
+
+/// The fields that `stat_line` prints.
+const OWNER_FIELDS: &str = r#"
+fn describe (metadata : FileMetadata) : Bytes =
+  spaced (optional (metadata_owner metadata))
+    (spaced (optional (metadata_group metadata))
+      (spaced (optional (metadata_blocks metadata))
+        (spaced (number (metadata_block_size metadata))
+          (spaced (kind_text (metadata_kind metadata))
+            (spaced (optional (metadata_special_major metadata))
+              (optional (metadata_special_minor metadata)))))))
+"#;
+
+/// Every field, in the record's order.
+const EVERY_FIELD: &str = r#"
+fn time (value : Option Instant) : Bytes =
+  match value {
+    None |-> bytes_encode "-";
+    Some at |-> match at { Instant.MkInstant nanos |-> number nanos }
+  }
+
+fn describe (metadata : FileMetadata) : Bytes =
+  match metadata {
+    FileMetadata.MkFileMetadata size kind mode links device_major device_minor inode
+      modified changed accessed born owner group blocks block_size special_major special_minor |->
+      spaced (number size) (spaced (kind_text kind)
+        (spaced (optional mode) (spaced (optional links)
+          (spaced (number device_major) (spaced (number device_minor)
+            (spaced (optional inode)
+              (spaced (time modified) (spaced (time changed)
+                (spaced (time accessed) (spaced (time born)
+                  (spaced (optional owner) (spaced (optional group)
+                    (spaced (optional blocks) (spaced (number block_size)
+                      (spaced (optional special_major)
+                        (optional special_minor))))))))))))))))
+  }
 "#;
 
 const LIST: &str = r#"program capabilities FS APartial "/"
@@ -354,7 +383,7 @@ fn stat_line(path: &Path) -> String {
 /// rows on a scripted reply and the reply-record rows cover those.
 #[test]
 fn metadata_describes_every_kind_as_stat_does() {
-    let program = Program::build("describe", DESCRIBE);
+    let program = Program::build("describe", &[DESCRIBE, OWNER_FIELDS].concat());
     let (_dir, root) = entries();
     let mut paths: Vec<_> = ["hole", "directory", "link", "fifo", "socket"]
         .map(|name| root.join(name))
@@ -418,9 +447,9 @@ fn a_directory_batch_reports_every_kind() {
     }
 }
 
-/// Makes this thread's `getdents64` calls, and those of every process it
+/// Makes this thread's uses of one system call, and those of every process it
 /// starts, wait for an answer on the returned descriptor.
-fn intercept_directory_reads() -> OwnedFd {
+fn intercept(number: libc::c_long) -> OwnedFd {
     let code = |code: u32, k: u32, jf: u8| libc::sock_filter {
         code: code as u16,
         jt: 0,
@@ -432,7 +461,7 @@ fn intercept_directory_reads() -> OwnedFd {
         code(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0),
         code(
             libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
-            libc::SYS_getdents64 as u32,
+            number as u32,
             1,
         ),
         code(libc::BPF_RET | libc::BPF_K, libc::SECCOMP_RET_USER_NOTIF, 0),
@@ -461,10 +490,16 @@ fn intercept_directory_reads() -> OwnedFd {
     }
 }
 
-/// Answers the first read of `dir` with `reply` and later ones with the end of
-/// the directory, and lets every other directory read proceed. Returns how
-/// many reads of `dir` it answered, once no process is left to make one.
-fn serve_directory_reads(listener: OwnedFd, dir: &Path, reply: &[u8]) -> usize {
+/// Answers each intercepted call on `entry` with what `reply` gives for its
+/// index: the bytes for the call's argument `buffer`, and the call's result.
+/// Every other call proceeds. Returns how many it answered, once no process is
+/// left to make one.
+fn serve<'a>(
+    listener: OwnedFd,
+    entry: &Path,
+    buffer: usize,
+    reply: impl Fn(usize) -> (&'a [u8], i64),
+) -> usize {
     let receive = libc::_IOWR::<libc::seccomp_notif>(u32::from(b'!'), 0);
     let send = libc::_IOWR::<libc::seccomp_notif_resp>(u32::from(b'!'), 1);
     let mut answered = 0;
@@ -493,23 +528,44 @@ fn serve_directory_reads(listener: OwnedFd, dir: &Path, reply: &[u8]) -> usize {
             error: 0,
             flags: libc::SECCOMP_USER_NOTIF_FLAG_CONTINUE as u32,
         };
-        let [descriptor, buffer, ..] = call.data.args;
+        let descriptor = call.data.args[0];
         let process = PathBuf::from(format!("/proc/{}", call.pid));
-        if std::fs::read_link(process.join(format!("fd/{descriptor}"))).is_ok_and(|at| at == dir) {
+        if std::fs::read_link(process.join(format!("fd/{descriptor}"))).is_ok_and(|at| at == entry)
+        {
             response.flags = 0;
-            if answered == 0 {
-                let memory = std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(process.join("mem"))
-                    .unwrap();
-                memory.write_all_at(reply, buffer).unwrap();
-                response.val = reply.len() as i64;
-            }
+            let (bytes, result) = reply(answered);
+            let memory = std::fs::OpenOptions::new()
+                .write(true)
+                .open(process.join("mem"))
+                .unwrap();
+            memory.write_all_at(bytes, call.data.args[buffer]).unwrap();
+            response.val = result;
             answered += 1;
         }
         // SAFETY: `response` answers the call just received.
         unsafe { libc::ioctl(ready.fd, send, &mut response) };
     }
+}
+
+/// What `command` prints for `entry` while `serve` answers its uses of one
+/// system call on that entry, and how many it answered.
+fn scripted<'a>(
+    command: Command,
+    entry: &Path,
+    number: libc::c_long,
+    buffer: usize,
+    reply: impl Fn(usize) -> (&'a [u8], i64),
+) -> (String, usize) {
+    std::thread::scope(|threads| {
+        let (give, take) = std::sync::mpsc::channel();
+        // The filter stays with this thread and the program it starts.
+        let run = threads.spawn(move || {
+            give.send(intercept(number)).unwrap();
+            answer(command, entry)
+        });
+        let answered = serve(take.recv().unwrap(), entry, buffer, reply);
+        (run.join().unwrap(), answered)
+    })
 }
 
 /// `linux_dirent64` records: inode, offset, record length, type, and the name
@@ -553,16 +609,10 @@ fn a_scripted_directory_batch_reports_devices_and_finds_unreported_types() {
         ("native", Command::new(&program.artifact)),
     ];
     let outcomes = lanes.map(|(lane, command)| {
-        let (found, answered) = std::thread::scope(|threads| {
-            let (give, take) = std::sync::mpsc::channel();
-            let root = &root;
-            // The filter stays with this thread and the program it starts.
-            let run = threads.spawn(move || {
-                give.send(intercept_directory_reads()).unwrap();
-                answer(command, root)
-            });
-            let answered = serve_directory_reads(take.recv().unwrap(), root, &reply);
-            (run.join().unwrap(), answered)
+        // The first read gives every entry, and later ones the end.
+        let (found, answered) = scripted(command, &root, libc::SYS_getdents64, 1, |nth| {
+            let part = if nth == 0 { &reply[..] } else { &[] };
+            (part, part.len() as i64)
         });
         (lane, found, answered)
     });
@@ -573,6 +623,132 @@ fn a_scripted_directory_batch_reports_devices_and_finds_unreported_types() {
         outcomes,
         ["interpreted", "native"].map(|lane| (lane, expected.to_owned(), 2))
     );
+}
+
+/// A `statx` reply that sets every mask bit and holds a different number in
+/// each slot, with the given type bits, and the text of its 17 fields.
+fn full_status(file_type: libc::mode_t, kind: &str) -> (libc::statx, [String; 17]) {
+    // SAFETY: every field is an integer, for which zero is a value.
+    let mut status: libc::statx = unsafe { std::mem::zeroed() };
+    status.stx_mask = libc::STATX_BASIC_STATS | libc::STATX_BTIME;
+    status.stx_mode = file_type as u16 | 0o640;
+    status.stx_size = 100;
+    status.stx_nlink = 3;
+    status.stx_dev_major = 22;
+    status.stx_dev_minor = 33;
+    status.stx_ino = 44;
+    let times = [
+        (&mut status.stx_mtime, 4),
+        (&mut status.stx_ctime, 5),
+        (&mut status.stx_atime, 6),
+        (&mut status.stx_btime, 7),
+    ];
+    for (time, seconds) in times {
+        time.tv_sec = seconds;
+        time.tv_nsec = 1;
+    }
+    status.stx_uid = 55;
+    status.stx_gid = 66;
+    status.stx_blocks = 77;
+    status.stx_blksize = 88;
+    status.stx_rdev_major = 99;
+    status.stx_rdev_minor = 111;
+    let fields = [
+        "100",
+        kind,
+        "416",
+        "3",
+        "22",
+        "33",
+        "44",
+        "4000000001",
+        "5000000001",
+        "6000000001",
+        "7000000001",
+        "55",
+        "66",
+        "77",
+        "88",
+        "99",
+        "111",
+    ];
+    (status, fields.map(str::to_owned))
+}
+
+/// Promise class: durable invariant (spec 38 §1.12, the availability rules).
+///
+/// MEASURED: all 17 public fields that `file_metadata` and `resourceMetadata`
+/// give, in both lanes, when this test writes the `statx` reply: with the
+/// user, group or blocks bit cleared and its slot still filled, and with each
+/// type. CLAIMED: absence follows the mask, or the kind for the two device
+/// numbers, in either operation. THE GAP: the other seven optional bits, and
+/// the refusals, are the `ken-host` row on the same conversion.
+#[test]
+fn a_scripted_status_reports_absence_through_both_operations() {
+    let program = Program::build("status", &[DESCRIBE, EVERY_FIELD].concat());
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().canonicalize().unwrap().join("entry");
+    std::fs::write(&entry, "").unwrap();
+
+    let mut rows = Vec::new();
+    for (bit, field) in [
+        (libc::STATX_UID, 12),
+        (libc::STATX_GID, 13),
+        (libc::STATX_BLOCKS, 14),
+    ] {
+        let (mut status, mut fields) = full_status(libc::S_IFBLK, "KBlockDevice");
+        status.stx_mask &= !bit;
+        fields[field - 1] = "-".to_owned();
+        rows.push((status, fields.join(" ")));
+    }
+    for (file_type, kind) in [
+        (libc::S_IFREG, "KFile"),
+        (libc::S_IFDIR, "KDirectory"),
+        (libc::S_IFLNK, "KSymlink"),
+        (libc::S_IFIFO, "KFifo"),
+        (libc::S_IFSOCK, "KSocket"),
+        (libc::S_IFBLK, "KBlockDevice"),
+        (libc::S_IFCHR, "KCharDevice"),
+        (0, "KOther"),
+    ] {
+        let (status, mut fields) = full_status(file_type, kind);
+        if !matches!(kind, "KBlockDevice" | "KCharDevice") {
+            fields[15..].fill("-".to_owned());
+        }
+        rows.push((status, fields.join(" ")));
+    }
+
+    let (program, entry) = (&program, &entry);
+    let wrong: Vec<_> = std::thread::scope(|threads| {
+        let runs: Vec<_> = rows
+            .iter()
+            .map(|(status, line)| {
+                threads.spawn(move || {
+                    // SAFETY: the zeroed record is `size_of` initialized bytes.
+                    let reply = unsafe {
+                        std::slice::from_raw_parts(
+                            std::ptr::from_ref(status).cast::<u8>(),
+                            size_of::<libc::statx>(),
+                        )
+                    };
+                    let lanes = [
+                        ("interpreted", interpreted(&program.source)),
+                        ("native", Command::new(&program.artifact)),
+                    ];
+                    lanes.map(|(lane, command)| {
+                        let (found, _) =
+                            scripted(command, entry, libc::SYS_statx, 4, |_| (reply, 0));
+                        (lane, found, format!("{line}\n{line}"))
+                    })
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .flat_map(|run| run.join().unwrap())
+            .filter(|(_, found, expected)| found != expected)
+            .collect()
+    });
+    assert!(wrong.is_empty(), "lane, found, expected: {wrong:#?}");
 }
 
 /// Promise class: durable invariant (spec 38 §1.12, field 1).

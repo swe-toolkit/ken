@@ -61,13 +61,20 @@ The expected kind follows the explicit `STATX_TYPE` mapping in §1.12.
 - given: A scripted `statx` reply whose numeric fields all differ and whose
   mask sets every bit. Clear `STATX_UID`, `STATX_GID` and `STATX_BLOCKS` in
   turn, leaving the value in its slot. Repeat the full reply with the type
-  bits of each of the seven named types, and with none.
-- expect: With one bit cleared, that field is `None` and every other field
-  keeps its value. Fields 16 and 17 are `Some` of their two values for a
+  bits of each of the seven named types, and with none. For each of these
+  replies, call `file_metadata` on a path, and `resourceMetadata` on a handle
+  opened on the same path in `ResourceOpenMode.ResourceMetadata` mode. The
+  host answers the `statx` call of each operation with the reply.
+- expect: Both operations succeed with the same public `FileMetadata`. With
+  `STATX_UID`, `STATX_GID` or `STATX_BLOCKS` cleared, field 12, 13 or 14
+  respectively is `None`, and each of the other 16 fields carries the reply's
+  value. With the full reply, field 2 is the kind that the type bits name, or
+  `KOther` for none. Fields 16 and 17 are `Some` of their two values for a
   block device and a character device, and `None` for the other six types.
-  Field 15 is always the reply's value.
+  Every other field carries the reply's value.
 - why: Absence follows the mask, or the kind for the two device-node numbers,
-  and never a zero in the slot.
+  and never a zero in the slot. Each operation has its own path from the host
+  reply to the program, so each one's result is observed.
 
 ## surface/ffi-io/directory-batch-entry-kinds
 
