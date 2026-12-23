@@ -71,11 +71,11 @@ data Settings = MkSettings Bool Bool
 
 fn output (settings : Settings) (argv : List Bytes) : Bytes =
   match argv {
-    Nil ↦ joined settings (t "") argv;
+    Nil ↦ all_of (pieces settings (t "") argv);
     Cons first rest ↦
       match as_option settings first {
         Some changed ↦ output changed rest;
-        None ↦ joined settings (t "") argv
+        None ↦ all_of (pieces settings (t "") argv)
       }
   }
 
@@ -125,9 +125,9 @@ fn is_byte (code : Int) (octet : UInt8) : Bool = eq_int (uint8_to_int octet) cod
 
 ## Output
 
-`joined` puts `separator` before each STRING: nothing before the first, and a
-space before the others. After the last comes the newline, unless `-n` was
-given.
+`pieces` lists what is written, in order. It puts `separator` before each
+STRING: nothing before the first, and a space before the others. After the
+last comes the newline, unless `-n` was given.
 
 With `-e`, `decode_backslash_escapes EchoEscapes` from
 `Data.Text.BackslashEscape` decodes each STRING. An escape cannot run from
@@ -139,26 +139,26 @@ returns `Malformed`, so that arm only makes the match complete.
 STRINGs are octets and need not be UTF-8.
 
 ```ken
-fn joined (settings : Settings) (separator : Bytes) (operands : List Bytes) : Bytes =
+fn pieces (settings : Settings) (separator : Bytes) (operands : List Bytes) : List Bytes =
   match settings {
     MkSettings newline escapes ↦
       match operands {
         Nil ↦
           match newline {
-            True ↦ t "\n";
-            False ↦ t ""
+            True ↦ Cons Bytes (t "\n") (Nil Bytes);
+            False ↦ Nil Bytes
           };
         Cons operand rest ↦
-          bytes_concat
-            separator
-            (match written_form escapes operand {
-              MkEscapeResult octets end ↦
-                match end {
-                  Stopped ↦ octets;
-                  Exhausted ↦ bytes_concat octets (joined settings (t " ") rest);
-                  Malformed _ ↦ bytes_concat octets (joined settings (t " ") rest)
-                }
-            })
+          match written_form escapes operand {
+            MkEscapeResult octets end ↦
+              Cons Bytes separator
+              (Cons Bytes octets
+              (match end {
+                Stopped ↦ Nil Bytes;
+                Exhausted ↦ pieces settings (t " ") rest;
+                Malformed _ ↦ pieces settings (t " ") rest
+              }))
+          }
       }
   }
 
@@ -169,6 +169,46 @@ fn written_form (escapes : Bool) (operand : Bytes) : EscapeResult =
   }
 
 fn t (text : String) : Bytes = bytes_encode text
+```
+
+Putting each piece in front of the text already joined would copy every octet
+again for each STRING before it. `joined` puts neighbours together in pairs
+instead, round after round, so an octet is copied once in each round, and
+each round halves the number of pieces. `all_of` uses `parts` only once,
+because a native program would build the list again for a second use.
+
+```ken
+fn all_of (parts : List Bytes) : Bytes =
+  match parts {
+    Nil ↦ t "";
+    Cons first more ↦ joined more (Cons Bytes first more)
+  }
+
+-- `rounds` only bounds the recursion. It has one element fewer than `parts`,
+-- which is never too few.
+fn joined (rounds : List Bytes) (parts : List Bytes) : Bytes =
+  match parts {
+    Nil ↦ t "";
+    Cons first more ↦
+      match more {
+        Nil ↦ first;
+        Cons _ _ ↦
+          match rounds {
+            Nil ↦ first;
+            Cons _ fewer ↦ joined fewer (paired parts)
+          }
+      }
+  }
+
+fn paired (parts : List Bytes) : List Bytes =
+  match parts {
+    Nil ↦ Nil Bytes;
+    Cons first more ↦
+      match more {
+        Nil ↦ parts;
+        Cons second rest ↦ Cons Bytes (bytes_concat first second) (paired rest)
+      }
+  }
 ```
 
 ## Writing
@@ -234,10 +274,12 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **A closed standard output** takes every write, and the exit is 0. GNU
   prints `echo: write error: Bad file descriptor` and exits 1.
 - **Long arguments in the native program.** With `-e`, one STRING of more
-  than about 300 octets overflows the usual 8 MiB stack, and the program dies
-  of SIGSEGV. The resource profile given to `ken native-build` also fixes the
-  memory for the whole run; when it runs out, the program exits 1 without a
-  message. The interpreter has neither limit: it decoded 20,000 octets in one
+  than about 300 octets overflows the usual 8 MiB stack, and so do about
+  4,000 STRINGs without it. The program then dies of SIGSEGV. The resource
+  profile given to `ken native-build` also fixes the memory for the whole
+  run; when it runs out, the program exits 1 without a message. The profile
+  in this tool's test has room to decode about 10,000 octets. The
+  interpreter has none of these limits: it decoded 20,000 octets in one
   STRING.
 
 ## Authoring findings
@@ -246,6 +288,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   `Data.Text.BackslashEscape` is not a tail call, so the native program keeps
   stack for each octet of a STRING, about 26 KB. That is why the native limit
   is so low.
+- **A second use of a parameter can repeat the work.** `all_of` was first
+  `joined parts parts`. The native program then ran out of memory at half as
+  many decoded octets, 18 STRINGs of 300 octets instead of 36. The output was
+  the same.
 - **The checking dominates.** A run took about 12 s of processor time in the
   debug build, nearly all of it before `main` starts. `-e` added about 0.4 ms
   for each octet decoded.

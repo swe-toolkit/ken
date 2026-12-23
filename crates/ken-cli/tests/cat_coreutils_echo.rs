@@ -2,8 +2,9 @@
 //! native program.
 //!
 //! Every expected output, message and exit code is a constant recorded from
-//! GNU `echo` 9.7 with `LC_ALL=C` on the same arguments. Both lanes run the
-//! same rows.
+//! GNU `echo` 9.7 with `LC_ALL=C` on the same arguments, except where a test
+//! says it pins one of the tool's stated divergences. Both lanes run the same
+//! rows.
 #![cfg(target_os = "linux")]
 
 use std::ffi::OsStr;
@@ -51,6 +52,31 @@ const OCTET_ROWS: [Row; 2] = [
     (&[b"-e", b"\xff\\t\xfe", b"\x80"], b"\xff\t\xfe \x80\n"),
 ];
 
+/// GNU prints its help and its version for these.
+const TEXT_ROWS: [Row; 2] = [
+    (&[b"--help"], b"--help\n"),
+    (&[b"--version"], b"--version\n"),
+];
+
+/// With `POSIXLY_CORRECT` set, GNU takes `-E` as text and decodes the escape.
+const POSIXLY_ROWS: [Row; 1] = [(&[b"-E", b"a\\tb"], b"a\\tb\n")];
+
+const MANY: usize = 1000;
+
+/// `x`, 1,000 times.
+const MANY_ROWS: [Row; 1] = [(&[b"x" as &[u8]; MANY], &MANY_OUTPUT)];
+
+const MANY_OUTPUT: [u8; 2 * MANY] = {
+    let mut output = [b' '; 2 * MANY];
+    let mut i = 0;
+    while i < MANY {
+        output[2 * i] = b'x';
+        i += 1;
+    }
+    output[2 * MANY - 1] = b'\n';
+    output
+};
+
 /// The arguments, and the message and exit code on a full device.
 const FULL_ROWS: [(&[&[u8]], &str, i32); 2] = [
     (&[b"a"], "echo: write error: No space left on device\n", 1),
@@ -83,9 +109,10 @@ impl Lane {
         }
     }
 
-    /// Runs the tool, with stdout going to `/dev/full` if `full`, and
-    /// returns its stdout, stderr and exit code.
-    fn run(&self, args: &[&[u8]], full: bool) -> (Vec<u8>, String, Option<i32>) {
+    /// Runs the tool, with stdout going to `/dev/full` if `full` and
+    /// `POSIXLY_CORRECT` set if `posixly`, and returns its stdout, stderr and
+    /// exit code.
+    fn run(&self, args: &[&[u8]], full: bool, posixly: bool) -> (Vec<u8>, String, Option<i32>) {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let (out, err) = (dir.path().join("out"), dir.path().join("err"));
         let stdout = if full {
@@ -94,6 +121,11 @@ impl Lane {
             File::create(&out).unwrap()
         };
         let mut command = self.command();
+        if posixly {
+            command.env("POSIXLY_CORRECT", "1");
+        } else {
+            command.env_remove("POSIXLY_CORRECT");
+        }
         command
             .args(args.iter().map(|arg| OsStr::from_bytes(arg)))
             .current_dir(dir.path())
@@ -110,12 +142,16 @@ impl Lane {
     }
 
     fn assert_rows(&self, rows: &[Row]) {
+        self.assert_rows_with(rows, false);
+    }
+
+    fn assert_rows_with(&self, rows: &[Row], posixly: bool) {
         for (args, expected) in rows {
             let shown: Vec<_> = args
                 .iter()
                 .map(|arg| arg.escape_ascii().to_string())
                 .collect();
-            let (written, messages, code) = self.run(args, false);
+            let (written, messages, code) = self.run(args, false, posixly);
             assert_eq!(
                 written.escape_ascii().to_string(),
                 expected.escape_ascii().to_string(),
@@ -127,7 +163,7 @@ impl Lane {
 
     fn assert_full_rows(&self) {
         for (args, message, code) in FULL_ROWS {
-            let (_, messages, exit) = self.run(args, true);
+            let (_, messages, exit) = self.run(args, true, false);
             assert_eq!((messages.as_str(), exit), (message, Some(code)));
         }
     }
@@ -211,6 +247,23 @@ fn octets_that_are_not_utf8_are_unchanged() {
     Lane::Interpreter.assert_rows(&OCTET_ROWS);
 }
 
+/// Promise class: normative compatibility vector; the tool's own output,
+/// two stated divergences. The first rows are red if the tool prints a help or
+/// a version, and the last if it reads `POSIXLY_CORRECT`.
+#[test]
+fn help_version_and_posixly_correct_change_nothing() {
+    Lane::Interpreter.assert_rows(&TEXT_ROWS);
+    Lane::Interpreter.assert_rows_with(&POSIXLY_ROWS, true);
+}
+
+/// Promise class: normative compatibility vector. On the native program, with
+/// this test's profile, the row is red if every octet is copied again for each
+/// STRING: 724 such arguments then run out of memory.
+#[test]
+fn many_strings_are_written() {
+    Lane::Interpreter.assert_rows(&MANY_ROWS);
+}
+
 /// Promise class: normative compatibility vector. With nothing to write, a
 /// full device is no error.
 #[test]
@@ -227,5 +280,8 @@ fn the_native_program_gives_the_same_results() {
     native.assert_rows(&OPTION_ROWS);
     native.assert_rows(&ESCAPE_ROWS);
     native.assert_rows(&OCTET_ROWS);
+    native.assert_rows(&TEXT_ROWS);
+    native.assert_rows_with(&POSIXLY_ROWS, true);
+    native.assert_rows(&MANY_ROWS);
     native.assert_full_rows();
 }
