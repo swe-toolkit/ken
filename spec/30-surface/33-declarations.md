@@ -260,12 +260,12 @@ root:
 program capabilities FS APartial "./data" FollowWithinScope
 ```
 
-The program's filesystem capability then follows a symbolic link whose
-target stays beneath its root (`38 §1.12`). Without the word the capability
-follows none. The default has no spelling of its own: `NoFollow` is a syntax
-error. The word covers only this program's `FS` operations. The walk to the
-declared root, the `Resolve` table's path and Unix socket paths refuse every
-symbolic link whether or not it is present.
+Only `FS` takes that optional root or policy word; `Resolve Table` takes
+its own required table path. The word selects `FollowWithinScope` for the
+program's `FS` operations, as specified in `38 §1.12`. Omission selects
+`NoFollow`; that policy has no explicit spelling. See `32 §1` for rejected
+forms and diagnostics. The walks to the declared root, the `Resolve` table
+and Unix socket paths refuse every symbolic link under either policy.
 
 The `arguments` field of the `ProcessInput` passed to `main` contains
 only the launch arguments after the program name, as raw bytes in launch

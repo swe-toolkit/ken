@@ -1693,16 +1693,20 @@ returns a `FileError` with `FileOperation.OpMetadata`, `Some path`, and
 `ResourceHostIO IOError.Unsupported`.
 
 A metadata open requires no read access to the final entry and does not
-wait for a FIFO writer. `file_metadata` reports a final symlink as itself,
-whatever the grant's symlink policy. `ResourceOpenMode.ResourceMetadata`
-does so under `NoFollow`; under `FollowWithinScope` it opens the entry the
-symlink leads to.
+wait for a FIFO writer. On an operand without a trailing `/` or `/.`,
+`file_metadata` describes a final symlink itself under either policy.
+An unsuffixed `ResourceOpenMode.ResourceMetadata` open holds the final
+symlink itself under `NoFollow` and opens its target under
+`FollowWithinScope`. With either suffix, both forms act as directory-requiring
+opens: `NoFollow` denies the link, and `FollowWithinScope` follows it
+subject to the policy below. A non-directory target gives `NotDirectory`.
 
-The grant's symlink policy (`33 §3.2.1`) decides what happens at every
-other symlink: one at an earlier component, one with a trailing `/` or
-`/.`, and one at the final component of an operation that opens what the
-path names. Those are the reads, the directory open, `change_mode`,
-`append_file`, and every write except `CreatePolicy.CreateNew`.
+The grant's symlink policy (`33 §3.2.1`) applies to every earlier component,
+including for `CreatePolicy.CreateNew`. It also applies to a final symlink
+when the operation opens what the path names: reads, directory opens,
+`change_mode`, `append_file`, writes other than `CreatePolicy.CreateNew`,
+and the metadata cases just listed. Where such an open has a trailing `/`
+or `/.`, the result must be a directory.
 
 - Under `NoFollow` the operation returns `CapabilityDenied`.
 - Under `FollowWithinScope` the symlink's text is resolved from the
@@ -1714,11 +1718,13 @@ path names. Those are the reads, the directory open, `change_mode`,
   `PermissionDenied`. A symlink that leads back to the FS root answers as
   the path `.` does.
 
-`create_directory`, `remove_file`, `remove_directory`, `rename_file` and a
-`CreatePolicy.CreateNew` write act on the final entry itself under either
-policy. So creating over a symlink is `AlreadyExists`, even if it dangles;
-removing or renaming one leaves the entry it leads to alone; and
-`remove_directory` on one is `NotDirectory`, recursive or not.
+`create_directory`, `remove_file`, `remove_directory`, `rename_file` (on
+both operands), and a `CreatePolicy.CreateNew` write act on the final entry
+itself (`Entry`) under either policy. This never follows the final symlink,
+even with a trailing `/` or `/.`; the operation's existing suffix rules
+still apply. Without a suffix, creating over a symlink is `AlreadyExists`,
+even if it dangles; removing or renaming one leaves the entry it leads to
+alone; and `remove_directory` on one is `NotDirectory`, recursive or not.
 
 Seven checked FS wrappers (`append_file`, `change_mode`, `create_directory`,
 `remove_directory`, `remove_file`, `rename_file` and `file_metadata`) are homed in
