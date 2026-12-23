@@ -111,6 +111,8 @@ pub enum Publication {
 struct ErasureScope {
     env: usize,
     bodies: HashMap<GlobalId, Rc<Term>>,
+    /// Each constructor's erased type, or `None` where erasure refuses it.
+    constructors: HashMap<GlobalId, Option<Rc<Term>>>,
 }
 
 /// Evaluation-time store: wraps the K3 content-addressed heap with a
@@ -837,6 +839,33 @@ fn erased_transparent_body(
     erased
 }
 
+/// A constructor's type with its proofs and refinements erased as its fields'
+/// values are. `None` where erasure refuses it.
+fn erased_constructor_type(
+    constructor: &ken_kernel::ConstructorDecl,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Option<Rc<Term>> {
+    let env = globals as *const GlobalEnv as usize;
+    let erase = || {
+        ken_elaborator::omega_erasure::erase_constructor_type_for_interpreter(globals, constructor)
+            .ok()
+            .map(Rc::new)
+    };
+    match store
+        .erasure_scope
+        .as_mut()
+        .filter(|scope| scope.env == env)
+    {
+        Some(scope) => scope
+            .constructors
+            .entry(constructor.id)
+            .or_insert_with(erase)
+            .clone(),
+        None => erase(),
+    }
+}
+
 fn projection_path_from_var0(term: &Term) -> Option<Vec<Projection>> {
     match term {
         Term::Var(0) => Some(Vec::new()),
@@ -1189,11 +1218,10 @@ fn cast_reduce(a_ty: EvalVal, b_ty: EvalVal, eq: EvalVal, val: EvalVal) -> EvalV
 /// compare them is cast (else Unknown, as the kernel is stuck). This is
 /// `ken-kernel` `cast_at_inductive`'s no-index-change branch. Parameters are
 /// read from `B`, never compared, so a closure parameter is not inspected.
-/// Between two function types the cast is pushed through the function.
-///
-/// A cast between two different pair types stays Unknown. Erasure stores a
-/// refined value `(x, proof)` as `x` and leaves its pair type unmarked, so a
-/// push through a pair could take the components of `x` for the pair's own.
+/// Between two function types the cast is pushed through the function, and
+/// between two pair types through both parts. Erased types describe erased
+/// values: a refined value `(x, proof)` is stored as `x`, and its type arrives
+/// here as the type of `x`.
 fn cast_reduce_in(
     a_ty: EvalVal,
     b_ty: EvalVal,
@@ -1212,6 +1240,12 @@ fn cast_reduce_in(
     match (&a_ty, &b_ty) {
         (EvalVal::PiTy { .. }, EvalVal::PiTy { .. }) => {
             cast_push_pi(&a_ty, &b_ty, eq, val, store).unwrap_or(EvalVal::Unknown)
+        }
+        (EvalVal::SigmaTy { .. }, EvalVal::SigmaTy { .. }) => {
+            match cast_push_sigma(&a_ty, &b_ty, &eq, &val, store) {
+                Some((env, term)) => eval(&env, &term, globals, store),
+                None => EvalVal::Unknown,
+            }
         }
         _ => cast_push_params(&a_ty, &b_ty, eq, &val, globals, store).unwrap_or(EvalVal::Unknown),
     }
@@ -1260,6 +1294,60 @@ fn cast_push_pi(
     Some(make_closure(&body, Rc::new(captured), store))
 }
 
+/// `16 §3.2`, pair types:
+/// `let m = cast A1 A2 e x in (m, cast (C1 x) (C2 m) e y)`, as a term and its
+/// environment for the evaluator loop, so that nested pairs take no native
+/// stack. `None` unless both are pair types and the value is a pair.
+fn cast_push_sigma(
+    a_ty: &EvalVal,
+    b_ty: &EvalVal,
+    eq: &EvalVal,
+    val: &EvalVal,
+    store: &mut EvalStore,
+) -> Option<(Env, Term)> {
+    let (
+        EvalVal::SigmaTy {
+            dom: a1,
+            cod: c1,
+            env: e1,
+        },
+        EvalVal::SigmaTy {
+            dom: a2,
+            cod: c2,
+            env: e2,
+        },
+        EvalVal::Pair { fst, snd },
+    ) = (a_ty, b_ty, val)
+    else {
+        return None;
+    };
+    let c1 = make_closure(c1, e1.clone(), store);
+    let c2 = make_closure(c2, e2.clone(), store);
+    let var = |i| Box::new(Term::var(i));
+    // A1 6, A2 5, C1 4, C2 3, e 2, x 1, y 0. Under m: one more, m 0.
+    let second = Term::Cast(
+        Box::new(Term::app(Term::var(5), Term::var(2))),
+        Box::new(Term::app(Term::var(4), Term::var(0))),
+        var(3),
+        var(1),
+    );
+    let term = Term::Let {
+        ty: var(5),
+        val: Box::new(Term::Cast(var(6), var(5), var(2), var(1))),
+        body: Box::new(Term::pair(Term::var(0), second)),
+    };
+    let env = vec![
+        (**a1).clone(),
+        (**a2).clone(),
+        c1,
+        c2,
+        eq.clone(),
+        (**fst).clone(),
+        (**snd).clone(),
+    ];
+    Some((env, term))
+}
+
 fn cast_push_params(
     a_ty: &EvalVal,
     b_ty: &EvalVal,
@@ -1305,11 +1393,22 @@ fn cast_push_params(
     if owner.id != *family || args.len() != m + owner.constructors[k].args.len() {
         return None;
     }
-    let decl = &owner.constructors[k];
+    let erased = erased_constructor_type(&owner.constructors[k], globals, store)?;
+    let mut telescope = &*erased;
+    for _ in 0..m {
+        let Term::Pi(_, rest) = telescope else {
+            return None;
+        };
+        telescope = rest;
+    }
     let fields = &args[m..];
     let mut source_env: Env = source[..m].to_vec();
     let mut target_env: Env = target[..m].to_vec();
-    for (field_ty, field) in decl.args.iter().zip(fields.iter()) {
+    for field in fields {
+        let Term::Pi(field_ty, rest) = telescope else {
+            return None;
+        };
+        telescope = rest;
         let from = eval(&source_env, field_ty, globals, store);
         let to = eval(&target_env, field_ty, globals, store);
         let moved = if eq_type_eq(&from, &to) {
@@ -1318,7 +1417,7 @@ fn cast_push_params(
             // A plain difference stays stuck, as in the kernel. A field that
             // holds the family again, directly or inside another type, would
             // recurse here once per cell; a function's cast waits for its call.
-            || (!matches!(field_ty, Term::Pi(..))
+            || (!matches!(**field_ty, Term::Pi(..))
                 && ken_kernel::inductive::occurs(*family, field_ty))
         {
             return None;
@@ -1331,7 +1430,14 @@ fn cast_push_params(
         source_env.push(field.clone());
         target_env.push(moved);
     }
-    for (index, expected) in decl.target_indices.iter().zip(target[m..].iter()) {
+    // What is left is the family applied to its parameters, then its indices.
+    let mut indices = Vec::new();
+    while let Term::App(head, index) = telescope {
+        indices.push(&**index);
+        telescope = head;
+    }
+    indices.reverse();
+    for (index, expected) in indices.iter().skip(m).zip(target[m..].iter()) {
         if !eq_type_eq(&eval(&target_env, index, globals, store), expected) {
             return None;
         }
@@ -1427,10 +1533,10 @@ fn eq_type_eq(a: &EvalVal, b: &EvalVal) -> bool {
     values_agree(a, b, false)
 }
 
-/// Structural agreement in which a pair of function values, or of function types
-/// with agreeing domains, is not refuted: the value layer can neither confirm
-/// nor deny it (`42 §1`), so a checked cast's typing is the only evidence. Every
-/// other position must still agree.
+/// Structural agreement in which a pair of function values, or of function or
+/// pair types with agreeing domains, is not refuted: the value layer can
+/// neither confirm nor deny it (`42 §1`), so a checked cast's typing is the only
+/// evidence. Every other position must still agree.
 fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
     // Pairs still to compare. Compound values push their components, so a
     // long constructor spine is walked on the heap, not the native stack.
@@ -1504,8 +1610,10 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
                 },
             ) => {
                 work.push((&**ad, &**bd));
-                work.extend(ae.iter().zip(be.iter()));
-                ac == bc && ae.len() == be.len()
+                if !up_to_closures {
+                    work.extend(ae.iter().zip(be.iter()));
+                }
+                up_to_closures || (ac == bc && ae.len() == be.len())
             }
             // The value layer cannot settle whether two codomains agree, so
             // like two functions these are at most not refuted.
@@ -2809,6 +2917,7 @@ fn run_scoped(ctl: machine::Ctl<'_>, globals: &GlobalEnv, store: &mut EvalStore)
     store.erasure_scope = Some(ErasureScope {
         env: globals as *const GlobalEnv as usize,
         bodies: HashMap::new(),
+        constructors: HashMap::new(),
     });
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         machine::run(ctl, globals, store)

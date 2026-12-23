@@ -1,0 +1,2 @@
+crates/ken-interp/tests/rt_interp_pair_type_cast.rs	crates/ken-cli/tests/fixtures/rt_interp_pair_type_cast.ken	ken-interp::rt_interp_pair_type_cast
+crates/ken-cli/tests/rt_interp_pair_type_cast_native.rs	catalog/packages/	ken-cli::rt_interp_pair_type_cast_native

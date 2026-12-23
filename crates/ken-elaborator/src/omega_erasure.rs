@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ken_kernel::inductive::{iota_reduct_in, peel_app};
 use ken_kernel::subst::{shift, subst0, subst_levels, subst_outer, subst_tel, weaken};
 use ken_kernel::{
-    infer, whnf, Context, Decl, GlobalEnv, GlobalId, InductiveDecl, KernelError, Level,
-    PrimReduction, Term,
+    infer, whnf, ConstructorDecl, Context, Decl, GlobalEnv, GlobalId, InductiveDecl, KernelError,
+    Level, PrimReduction, Term,
 };
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the
@@ -314,10 +314,24 @@ pub struct OmegaErasurePlan {
     pub collapsed_sigmas: BTreeSet<u32>,
 }
 
-/// Interpreter-only: preorder id of a computational J to its checked
-/// equation, with endpoints erased in the J node's own context. Never stored
-/// in the durable OmegaErasurePlan consumed by checked-core lowering.
-type JEquations = BTreeMap<u32, Term>;
+/// What the interpreter's erasure records beyond the durable
+/// [`OmegaErasurePlan`], which checked-core lowering consumes unchanged. Each
+/// set holds preorder ids.
+///
+/// The two sets erase a type the way its values are erased, so a cast that
+/// recurses through types meets the values they describe: a proof becomes `tt`
+/// and its proposition `Top`; a refined value `(x, proof)` becomes `x` and its
+/// type `(x : A) × P` becomes `A`.
+#[derive(Default)]
+struct InterpreterPlan {
+    /// A computational J to its checked equation, with endpoints erased in the
+    /// J node's own context.
+    equations: BTreeMap<u32, Term>,
+    /// A Π or Σ whose domain is a proposition.
+    proof_domains: BTreeSet<u32>,
+    /// A Σ whose second part is a proposition.
+    refinements: BTreeSet<u32>,
+}
 
 /// Memoized kernel sort classifications for exactly one immutable GlobalEnv.
 /// Scoped entries are dropped at each context pop, so sibling binders cannot
@@ -1199,7 +1213,7 @@ pub fn erase_for_interpreter(
     checked_type: &Term,
 ) -> Result<Term, KernelError> {
     let mut plan = OmegaErasurePlan::default();
-    let mut equations = JEquations::new();
+    let mut interpreter = InterpreterPlan::default();
     let mut next = 0u32;
     visit(
         env,
@@ -1209,10 +1223,31 @@ pub fn erase_for_interpreter(
         &mut next,
         &mut plan,
         &mut ClassifyMemo::new(),
-        Some(&mut equations),
+        Some(&mut interpreter),
     )?;
     let mut next = 0u32;
-    rewrite(env, body, &plan, Some(&equations), &mut next)
+    rewrite(env, body, &plan, Some(&interpreter), &mut next)
+}
+
+/// A constructor's checked type `Π Δp. Π Δk. D Δp t̄` erased for the
+/// interpreter, so that a field's type agrees with the field's erased value.
+pub fn erase_constructor_type_for_interpreter(
+    env: &GlobalEnv,
+    constructor: &ConstructorDecl,
+) -> Result<Term, KernelError> {
+    let mut plan = OmegaErasurePlan::default();
+    let mut interpreter = InterpreterPlan::default();
+    visit(
+        env,
+        &mut Context::new(),
+        &constructor.type_,
+        None,
+        &mut 0,
+        &mut plan,
+        &mut ClassifyMemo::new(),
+        Some(&mut interpreter),
+    )?;
+    rewrite(env, &constructor.type_, &plan, Some(&interpreter), &mut 0)
 }
 
 /// The checked equation for J, preferring the elaborator's recorded Eq
@@ -1248,7 +1283,7 @@ fn erase_open(
     memo: &mut ClassifyMemo,
 ) -> Option<Term> {
     let mut plan = OmegaErasurePlan::default();
-    let mut equations = JEquations::new();
+    let mut interpreter = InterpreterPlan::default();
     let mut next = 0u32;
     visit(
         env,
@@ -1258,11 +1293,11 @@ fn erase_open(
         &mut next,
         &mut plan,
         memo,
-        Some(&mut equations),
+        Some(&mut interpreter),
     )
     .ok()?;
     let mut next = 0u32;
-    rewrite(env, term, &plan, Some(&equations), &mut next).ok()
+    rewrite(env, term, &plan, Some(&interpreter), &mut next).ok()
 }
 
 fn skipped_nodes(node: &Term, next: &mut u32) -> Result<(), KernelError> {
@@ -1329,7 +1364,7 @@ fn visit(
     next: &mut u32,
     plan: &mut OmegaErasurePlan,
     memo: &mut ClassifyMemo,
-    mut equations: Option<&mut JEquations>,
+    mut interpreter: Option<&mut InterpreterPlan>,
 ) -> Result<(), KernelError> {
     let here = *next;
     *next = next
@@ -1383,7 +1418,7 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations.as_deref_mut(),
+                interpreter.as_deref_mut(),
             )?;
             if memo.classify(env, ctx, dom)? {
                 plan.erased_binders.insert(here);
@@ -1401,11 +1436,23 @@ fn visit(
                     next,
                     plan,
                     memo,
-                    equations,
+                    interpreter,
                 )
             })
         }
         Term::Pi(dom, cod) | Term::Sigma(dom, cod) => {
+            if let Some(interpreter) = interpreter.as_deref_mut() {
+                if memo.classify(env, ctx, dom)? {
+                    interpreter.proof_domains.insert(here);
+                }
+                if matches!(node, Term::Sigma(..))
+                    && memo.under_binding(ctx, (**dom).clone(), |ctx, memo| {
+                        memo.classify(env, ctx, cod)
+                    })?
+                {
+                    interpreter.refinements.insert(here);
+                }
+            }
             visit(
                 env,
                 ctx,
@@ -1414,10 +1461,10 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations.as_deref_mut(),
+                interpreter.as_deref_mut(),
             )?;
             memo.under_binding(ctx, (**dom).clone(), |ctx, memo| {
-                visit(env, ctx, cod, None, next, plan, memo, equations)
+                visit(env, ctx, cod, None, next, plan, memo, interpreter)
             })
         }
         Term::Let { ty, val, body } => {
@@ -1429,7 +1476,7 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations.as_deref_mut(),
+                interpreter.as_deref_mut(),
             )?;
             if memo.classify(env, ctx, ty)? {
                 plan.erased_binders.insert(here);
@@ -1442,7 +1489,7 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations.as_deref_mut(),
+                interpreter.as_deref_mut(),
             )?;
             let expected_body = inferred.as_deref().map(|t| weaken(t, 1));
             memo.under_binding(ctx, (**ty).clone(), |ctx, memo| {
@@ -1454,7 +1501,7 @@ fn visit(
                     next,
                     plan,
                     memo,
-                    equations,
+                    interpreter,
                 )
             })
         }
@@ -1522,7 +1569,7 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations.as_deref_mut(),
+                interpreter.as_deref_mut(),
             )?;
             visit(
                 env,
@@ -1532,7 +1579,7 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations,
+                interpreter,
             )
         }
         Term::Pair(first, second) => {
@@ -1560,7 +1607,7 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations.as_deref_mut(),
+                interpreter.as_deref_mut(),
             )?;
             let second_type = subst0(&codomain, first);
             visit(
@@ -1571,7 +1618,7 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations,
+                interpreter,
             )
         }
         Term::Proj1(pair) => {
@@ -1597,7 +1644,7 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations,
+                interpreter,
             )
         }
         Term::Ascript(term, ty) => {
@@ -1609,9 +1656,9 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations.as_deref_mut(),
+                interpreter.as_deref_mut(),
             )?;
-            visit(env, ctx, ty, None, next, plan, memo, equations)
+            visit(env, ctx, ty, None, next, plan, memo, interpreter)
         }
         Term::Elim {
             fam,
@@ -1646,7 +1693,7 @@ fn visit(
                     next,
                     plan,
                     memo,
-                    equations.as_deref_mut(),
+                    interpreter.as_deref_mut(),
                 )?;
             }
             visit(
@@ -1657,7 +1704,7 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations.as_deref_mut(),
+                interpreter.as_deref_mut(),
             )
             .map_err(|error| KernelError::Msg(format!("Ω erasure eliminator motive: {error}")))?;
             for (k, method) in methods.iter().enumerate() {
@@ -1673,7 +1720,7 @@ fn visit(
                     next,
                     plan,
                     memo,
-                    equations.as_deref_mut(),
+                    interpreter.as_deref_mut(),
                 )
                 .map_err(|error| {
                     KernelError::Msg(format!("Ω erasure eliminator method {k}: {error}"))
@@ -1697,7 +1744,7 @@ fn visit(
                     next,
                     plan,
                     memo,
-                    equations.as_deref_mut(),
+                    interpreter.as_deref_mut(),
                 )?;
             }
             let mut scrut_type = Term::IndFormer {
@@ -1718,7 +1765,7 @@ fn visit(
                 next,
                 plan,
                 memo,
-                equations,
+                interpreter,
             )
         }
         Term::J(_, _, evidence) => {
@@ -1731,12 +1778,12 @@ fn visit(
                     next,
                     plan,
                     memo,
-                    equations.as_deref_mut(),
+                    interpreter.as_deref_mut(),
                 )?;
             }
-            if let Some(equations) = equations {
+            if let Some(interpreter) = interpreter {
                 if let Some(equation) = erased_j_equation(env, ctx, evidence, memo) {
-                    equations.insert(here, equation);
+                    interpreter.equations.insert(here, equation);
                 }
             }
             Ok(())
@@ -1751,7 +1798,7 @@ fn visit(
                     next,
                     plan,
                     memo,
-                    equations.as_deref_mut(),
+                    interpreter.as_deref_mut(),
                 )?;
             }
             Ok(())
@@ -1775,7 +1822,7 @@ fn rewrite(
     env: &GlobalEnv,
     node: &Term,
     plan: &OmegaErasurePlan,
-    equations: Option<&JEquations>,
+    interpreter: Option<&InterpreterPlan>,
     next: &mut u32,
 ) -> Result<Term, KernelError> {
     let here = *next;
@@ -1788,7 +1835,7 @@ fn rewrite(
         }
         return Ok(Term::const_(env.tt_id(), Vec::new()));
     }
-    let mut child = |t: &Term| rewrite(env, t, plan, equations, next);
+    let mut child = |t: &Term| rewrite(env, t, plan, interpreter, next);
     match node {
         Term::Pair(a, b) if plan.collapsed_sigmas.contains(&here) => {
             let first = child(a)?;
@@ -1796,8 +1843,17 @@ fn rewrite(
             Ok(first)
         }
         Term::Proj1(p) if plan.collapsed_sigmas.contains(&here) => child(p),
-        Term::Pi(a, b) => Ok(Term::pi(child(a)?, child(b)?)),
-        Term::Sigma(a, b) => Ok(Term::sigma(child(a)?, child(b)?)),
+        Term::Pi(a, b) | Term::Sigma(a, b) => {
+            let (mut domain, codomain) = (child(a)?, child(b)?);
+            if interpreter.is_some_and(|plan| plan.proof_domains.contains(&here)) {
+                domain = Term::indformer(env.top_id(), Vec::new());
+            }
+            Ok(match node {
+                Term::Pi(..) => Term::pi(domain, codomain),
+                _ if interpreter.is_some_and(|plan| plan.refinements.contains(&here)) => domain,
+                _ => Term::sigma(domain, codomain),
+            })
+        }
         Term::Lam(a, b) => Ok(Term::lam(child(a)?, child(b)?)),
         Term::App(f, a) => Ok(Term::app(child(f)?, child(a)?)),
         Term::Pair(a, b) => Ok(Term::pair(child(a)?, child(b)?)),
@@ -1842,8 +1898,8 @@ fn rewrite(
             let motive = child(m)?;
             let base = child(d)?;
             let erased = child(e)?;
-            let evidence = equations
-                .and_then(|eqs| eqs.get(&here))
+            let evidence = interpreter
+                .and_then(|plan| plan.equations.get(&here))
                 .cloned()
                 .unwrap_or(erased);
             Ok(Term::J(
