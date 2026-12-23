@@ -3737,7 +3737,7 @@ struct Lowering<'a> {
     /// The sole scalar-admission refusal flag; reset for each scalar operand.
     scalar_operand_refused: bool,
     /// Present on every module compile; direct inert test fixtures use None.
-    refused_scalar_join: Option<&'a std::cell::Cell<Option<StaticOriginId>>>,
+    refused_scalar_join: Option<&'a std::cell::RefCell<joins::ScalarJoinRefusals>>,
     pending_vis_record_protocol: Option<PendingVisRecordProtocol>,
     response_owner_settlements: BTreeMap<StaticResponseContinuationId, ResponseOwnerSettlement>,
     response_bracket_exits: BTreeMap<StaticResponseContinuationId, BTreeSet<BracketSettlementId>>,

@@ -121,7 +121,7 @@ fn scalar_join_feedback_does_not_retry_unmarked_recursive_backedge() {
         compile_with_scalar_join_feedback(|forced, refused| {
             entered += 1;
             assert!(forced.is_empty());
-            assert_eq!(refused.get(), None);
+            assert!(refused.borrow().origins().is_empty());
             Err::<(), _>(crate::cranelift_backend::surface::unsupported(LoweringCause::PlannerInvariant,
                 "RecursiveBackedge",
                 "a carried word cannot mint a recursive-backedge control marker",
