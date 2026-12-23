@@ -138,6 +138,9 @@ pub struct EvalStore {
     erasure_scope: Option<ErasureScope>,
     #[cfg(test)]
     watched_term: Option<(Term, usize)>,
+    /// Terms evaluated so far, whatever they are.
+    #[cfg(test)]
+    evaluated_terms: usize,
     /// Numeric literal values registered by the elaborator.
     /// Maps opaque postulate GlobalId → the EvalVal it represents.
     /// Filled by tests/driver that have access to ElabEnv.num_values.
@@ -175,6 +178,8 @@ impl EvalStore {
             erasure_scope: None,
             #[cfg(test)]
             watched_term: None,
+            #[cfg(test)]
+            evaluated_terms: 0,
             num_values: HashMap::new(),
             capacity_error: None,
             list_char_ids: None,
@@ -197,6 +202,18 @@ impl EvalStore {
         let value = eval(&[], term, globals, self);
         let (_, visits) = self.watched_term.take().unwrap();
         (value, visits)
+    }
+
+    /// How many terms this evaluation enters.
+    #[cfg(test)]
+    pub(super) fn eval_counting_steps(
+        &mut self,
+        term: &Term,
+        globals: &GlobalEnv,
+    ) -> (EvalVal, usize) {
+        let before = self.evaluated_terms;
+        let value = eval(&[], term, globals, self);
+        (value, self.evaluated_terms - before)
     }
 
     /// Consume and return any recorded capacity error (`44 §2` loud propagation).
@@ -1087,12 +1104,11 @@ mod nested_lift_coordinate_tests {
     }
 }
 
-/// Peel `n` outer `Term::Lam` binders, returning the remaining inner term.
-/// Returns `t` unchanged if fewer than `n` `Lam`s are found (should not
-/// happen for elaborator-produced eliminator methods — the pattern-matrix
-/// compiler always wraps ctor-field + IH columns as a fixed run of `Lam`s,
-/// `build_ctor_buckets`/`compile_match_matrix`); the caller treats an
-/// unexpected shape by falling back to always-compute, never a soundness gap.
+/// Peel up to `n` outer `Term::Lam` binders, returning the remaining term. An
+/// eliminator method need not bind its whole telescope: one compiled from a
+/// nested pattern stops at the field that pattern matches (see
+/// [`method_reads`]). So fewer than `n` may come off, and a caller must not
+/// take a variable index in the result for a telescope position.
 fn peel_lams(mut t: &Term, mut n: usize) -> &Term {
     while n > 0 {
         match t {
@@ -1109,11 +1125,10 @@ fn peel_lams(mut t: &Term, mut n: usize) -> &Term {
 /// Is `Var(target)` free in `t` (de Bruijn, `target` counted from `t`'s own
 /// root)? Mirrors `ken_kernel::subst::shift`'s binder bookkeeping exactly —
 /// same one-per-binder cutoff increments — but checks instead of rewriting.
-/// Used only to decide whether a recursive-position IH is dead in the
-/// selected method's body (`elim_reduce`'s eager-IH fix, RTP1 (B')); a
-/// false-negative here would be a soundness/perf-regression risk, so every
-/// binder-introducing variant increments `target`, matching `shift` variant
-/// for variant.
+/// [`method_reads`] decides with it whether an IH is evaluated at all; a
+/// false negative would hand the method `Unknown` for a value it reads, so
+/// every binder-introducing variant increments `target`, matching `shift`
+/// variant for variant.
 fn term_var_free(t: &Term, target: usize) -> bool {
     match t {
         Term::Var(i) => *i == target,
@@ -1183,6 +1198,40 @@ fn term_var_free(t: &Term, target: usize) -> bool {
         | Term::IndFormer { .. }
         | Term::Constructor { .. }
         | Term::IntLit(_) => false,
+    }
+}
+
+/// Whether `method` reads the argument that comes after `skip` others.
+///
+/// A method compiled from a flat pattern is a run of lambdas over its whole
+/// telescope. One compiled from a nested pattern stops early, at a function of
+/// the arguments it has not bound yet:
+///
+/// - a constructor or literal sub-pattern gives an eliminator, which passes
+///   them to the arm it selects, after that arm's own fields and IHs;
+/// - a tuple or record sub-pattern gives an ascribed function applied to the
+///   components, which take the places before them.
+///
+/// An argument that only one arm reads counts as read, and so does every
+/// argument of any other shape.
+fn method_reads(method: &Term, skip: usize, globals: &GlobalEnv) -> bool {
+    match method {
+        Term::Lam(_, body) if skip == 0 => term_var_free(body, 0),
+        Term::Lam(_, body) => method_reads(body, skip - 1, globals),
+        Term::Ascript(inner, _) => method_reads(inner, skip, globals),
+        Term::App(function, _) => method_reads(function, skip + 1, globals),
+        Term::Elim { fam, methods, .. } => {
+            let Some(ind) = globals.inductive(*fam) else {
+                return true;
+            };
+            methods.len() != ind.constructors.len()
+                || ind.constructors.iter().zip(methods).any(|(ctor, arm)| {
+                    recursive_shapes(globals, ctor, *fam, ind.params.len()).map_or(true, |own| {
+                        method_reads(arm, ctor.args.len() + own.len() + skip, globals)
+                    })
+                })
+        }
+        _ => true,
     }
 }
 

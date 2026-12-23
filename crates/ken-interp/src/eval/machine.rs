@@ -223,7 +223,7 @@ impl<'a> ElimCx<'a> {
 
 /// One recursive-position value an ι-reduct still has to supply.
 enum IhJob {
-    /// The method never mentions it (RTP1 dead-IH skip): supply `Unknown`.
+    /// The method never reads it (RTP1 dead-IH skip): supply `Unknown`.
     Dead,
     /// The recursive argument is missing: the whole reduct is `Neutral`.
     Abort,
@@ -412,9 +412,12 @@ fn eval_step<'a>(
 ) -> Ctl<'a> {
     let term = tref.get();
     #[cfg(test)]
-    if let Some((watched, visits)) = &mut store.watched_term {
-        if &*watched == term {
-            *visits += 1;
+    {
+        store.evaluated_terms += 1;
+        if let Some((watched, visits)) = &mut store.watched_term {
+            if &*watched == term {
+                *visits += 1;
+            }
         }
     }
     let value = match term {
@@ -877,23 +880,19 @@ fn elim_step<'a>(
             }
 
             // RTP1 (B'): the pattern-matrix compiler (`build_ctor_buckets`)
-            // always wraps one `Lam` per recursive position, whether or not
-            // the arm body references it, and a plain self-recursive `view`
-            // compiles its own recursion as an ordinary `Term::Const`
-            // δ-unfold, so this IH binder is very often DEAD. A pure static
-            // free-variable check on the UNEVALUATED method term skips the
-            // recursive walk for a dead slot (dead-code elimination, not
-            // laziness or memoisation). `ih_region` is what remains of
-            // `methods[k]` after peeling the constructor-field lambdas;
-            // `body_only` is what remains after also peeling the IH lambdas.
-            // The `j`-th IH (0 = outermost) is `Var(p - 1 - j)` there.
+            // gives every recursive position an IH, whether or not the arm
+            // reads it, and a plain self-recursive `view` compiles its own
+            // recursion as an ordinary `Term::Const` δ-unfold, so an IH is
+            // very often unread. A static check on the UNEVALUATED method
+            // skips the recursive walk for one (dead-code elimination, not
+            // laziness or memoisation). `ih_region` is the IH binders of a
+            // method that binds its whole telescope; a shorter method has
+            // none there, and `ih_support_sort` then finds no sort.
             let ih_region = peel_lams(&methods[k], n_specific);
-            let body_only = peel_lams(ih_region, shapes.len());
-            let p = shapes.len();
-            let mut ihs = Vec::with_capacity(p);
+            let mut ihs = Vec::with_capacity(shapes.len());
             for (j, shape) in shapes.into_iter().enumerate() {
-                if !term_var_free(body_only, p - 1 - j) {
-                    // Provably dead: any value is behaviorally inert here.
+                if !method_reads(&methods[k], n_specific + j, globals) {
+                    // Provably unread: any value is behaviorally inert here.
                     ihs.push(IhJob::Dead);
                     continue;
                 }
