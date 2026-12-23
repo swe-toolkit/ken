@@ -1,0 +1,4 @@
+crates/ken-cli/tests/cat_coreutils_printf.rs	catalog/packages/	ken-cli::cat_coreutils_printf
+crates/ken-cli/tests/cat_coreutils_printf.rs	examples/printf/printf.ken.md	ken-cli::cat_coreutils_printf
+crates/ken-cli/tests/cat_coreutils_printf.rs	membership:examples	ken-cli::cat_coreutils_printf
+crates/ken-cli/tests/cat_coreutils_printf.rs	membership:examples/printf	ken-cli::cat_coreutils_printf
