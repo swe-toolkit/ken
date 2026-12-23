@@ -1,29 +1,30 @@
-//! APP-COREUTILS-CAT: `examples/cat/cat.ken` on a real host, through
-//! `ken run`.
+//! APP-COREUTILS-CAT and APP-COREUTILS-CAT-DROP-IN:
+//! `examples/cat/cat.ken.md` on a real host, through `ken run`.
 //!
-//! Every expected stdout is a constant recorded from GNU coreutils 9.7 `cat`
-//! with `LC_ALL=C` on the same argv and bytes, not computed from the Ken
-//! package the tool calls. Exit codes, and the stderr of every refused or
-//! failed run, are the head scheme's and the tool's own; GNU's differ, as the
-//! README records.
+//! Every expected stdout and stderr is what GNU coreutils 9.7 `cat` printed
+//! with `LC_ALL=C` for the same argv, files and standard input, not computed
+//! from the Ken package the tool calls. Exit codes are GNU's too. These rows
+//! are normative compatibility vectors: GNU's bytes are the contract. A row
+//! that GNU cannot run as such says where its expectation comes from.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-// A run of this tool on these fixtures took 7 to 22 s locally, checking
-// included. Five times that absorbs a shared CI runner.
-const RUN: Duration = Duration::from_secs(120);
+// A run of this tool on these fixtures takes about 12 s of processor time,
+// checking included. With the tests of this file in parallel on a busy
+// machine the slowest run took 54 s; over four times that absorbs a shared CI
+// runner.
+const RUN: Duration = Duration::from_secs(240);
 
-// The tool's buffer capacity, `chunk_capacity` in cat.ken.
+// The tool's buffer capacity, `chunk_capacity` in cat.ken.md.
 const CHUNK: usize = 4096;
 
-const USAGE: &[u8] = b"usage: cat [-AvTEetu] FILE...\n";
-
 fn tool() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cat/cat.ken")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cat/cat.ken.md")
 }
 
 struct Ran {
@@ -32,52 +33,66 @@ struct Ran {
     stderr: Vec<u8>,
 }
 
-/// Runs cat in a fresh directory holding `files` and the empty directories
-/// `dirs`, with `args` as its argv. `full_stdout` sends stdout to
-/// `/dev/full`, so every write to it fails.
-fn run(files: &[(&str, &[u8])], dirs: &[&str], args: &[&str], full_stdout: bool) -> Ran {
-    run_in(files, dirs, args, full_stdout, None)
+/// Where standard output goes: a file the test reads, `/dev/full`, or a pipe
+/// whose reader has gone.
+#[derive(Default, PartialEq)]
+enum Out {
+    #[default]
+    Kept,
+    Full,
+    NoReader,
 }
 
-/// `run`, and when `fail_close` names one of `files`, the final close of
-/// that file fails with EIO.
-fn run_in(
-    files: &[(&str, &[u8])],
-    dirs: &[&str],
-    args: &[&str],
-    full_stdout: bool,
-    fail_close: Option<&str>,
-) -> Ran {
+/// One run, in a fresh directory that holds `files` and the empty directories
+/// `dirs`. `fault` names a variable of `fault_preload` and the file it hits.
+#[derive(Default)]
+struct Case<'a> {
+    files: &'a [(&'a str, &'a [u8])],
+    dirs: &'a [&'a str],
+    args: &'a [&'a str],
+    stdin: &'a [u8],
+    out: Out,
+    fault: Option<(&'a str, &'a str)>,
+}
+
+fn run(case: Case) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
-    for (name, bytes) in files {
+    for (name, bytes) in case.files {
         std::fs::write(dir.path().join(name), bytes).unwrap();
     }
-    for name in dirs {
+    for name in case.dirs {
         std::fs::create_dir(dir.path().join(name)).unwrap();
     }
-    let stdout = if full_stdout {
-        File::options().write(true).open("/dev/full").unwrap()
-    } else {
-        File::create(dir.path().join("stdout")).unwrap()
+    let stdout: Stdio = match case.out {
+        Out::Kept => File::create(dir.path().join("stdout")).unwrap().into(),
+        Out::Full => File::options()
+            .write(true)
+            .open("/dev/full")
+            .unwrap()
+            .into(),
+        Out::NoReader => std::io::pipe().unwrap().1.into(),
     };
     let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
     command
         .arg("run")
         .arg(tool())
         .arg("--")
-        .args(args)
+        .args(case.args)
         .current_dir(dir.path())
         .env_remove("RUST_MIN_STACK")
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(stdout)
         .stderr(File::create(dir.path().join("stderr")).unwrap());
-    if let Some(name) = fail_close {
+    if let Some((kind, name)) = case.fault {
         command
-            .env("LD_PRELOAD", failing_close_preload(dir.path()))
-            .env("KEN_TEST_FAIL_CLOSE", dir.path().join(name));
+            .env("LD_PRELOAD", fault_preload(dir.path()))
+            .env(kind, dir.path().join(name));
     }
     let started = Instant::now();
     let mut child = command.spawn().expect("spawn ken run");
+    // Every input here fits in a pipe's buffer, so this cannot block. A run
+    // that reads no standard input may be gone already; that is not an error.
+    let _ = child.stdin.take().unwrap().write_all(case.stdin);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
@@ -89,29 +104,38 @@ fn run_in(
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    eprintln!("cat {args:?}: {:?} (watchdog {RUN:?})", started.elapsed());
+    eprintln!(
+        "cat {:?}: {:?} (watchdog {RUN:?})",
+        case.args,
+        started.elapsed()
+    );
     Ran {
         code: status.code().expect("cat exited with a code"),
-        stdout: if full_stdout {
-            Vec::new()
-        } else {
+        stdout: if case.out == Out::Kept {
             std::fs::read(dir.path().join("stdout")).unwrap()
+        } else {
+            Vec::new()
         },
         stderr: std::fs::read(dir.path().join("stderr")).unwrap(),
     }
 }
 
-// An LD_PRELOAD library that makes the release of the file named by
-// KEN_TEST_FAIL_CLOSE fail with EIO. The host closes the file's own
-// descriptor without going through libc, so `close` cannot be interposed.
-// Instead, the first read of the file, which the host makes through libc
-// `pread64` on a clone of that descriptor, finds the descriptor it was cloned
-// from and installs a seccomp filter: from then on, close of that descriptor
-// number fails with EIO and leaves it open. Clones are other numbers and
-// close normally. The descriptor never closes, so its number is never reused.
-fn failing_close_preload(dir: &Path) -> PathBuf {
-    let source = dir.join("failing_close.c");
-    let library = dir.join("libfailing_close.so");
+// An LD_PRELOAD library with two faults, each on the file its variable names.
+//
+// KEN_TEST_FAIL_READ: the first positioned read that transfers octets
+// succeeds, and every later one fails with EIO.
+//
+// KEN_TEST_FAIL_CLOSE: the release of the file fails with EIO. The host
+// closes the file's own descriptor without going through libc, so `close`
+// cannot be interposed. Instead, the first read of the file, which the host
+// makes through libc `pread64` on a clone of that descriptor, finds the
+// descriptor it was cloned from and installs a seccomp filter: from then on,
+// close of that descriptor number fails with EIO and leaves it open. Clones
+// are other numbers and close normally. The descriptor never closes, so its
+// number is never reused.
+fn fault_preload(dir: &Path) -> PathBuf {
+    let source = dir.join("fault.c");
+    let library = dir.join("libfault.so");
     std::fs::write(
         &source,
         r#"#define _GNU_SOURCE
@@ -129,12 +153,15 @@ fn failing_close_preload(dir: &Path) -> PathBuf {
 #include <sys/types.h>
 #include <unistd.h>
 
-static int armed = 0;
-
 static int same_file(int fd, const struct stat *target) {
   struct stat st;
   return fstat(fd, &st) == 0 && st.st_dev == target->st_dev &&
          st.st_ino == target->st_ino;
+}
+
+static int is_named(int fd, const char *variable, struct stat *target) {
+  const char *path = getenv(variable);
+  return path && stat(path, target) == 0 && same_file(fd, target);
 }
 
 /* The lowest other descriptor on the target: the file's own descriptor,
@@ -171,28 +198,45 @@ static void fail_close_of(int fd) {
   syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog);
 }
 
-static void arm(int fd) {
-  const char *path = getenv("KEN_TEST_FAIL_CLOSE");
+static void arm_close(int fd) {
+  static int armed = 0;
   struct stat target;
-  if (armed || !path || stat(path, &target) != 0 || !same_file(fd, &target)) return;
+  if (armed || !is_named(fd, "KEN_TEST_FAIL_CLOSE", &target)) return;
   int original = original_of(fd, &target);
   if (original < 0) return;
   armed = 1;
   fail_close_of(original);
 }
 
+static int transferred = 0;
+
+static int read_fails(int fd) {
+  struct stat target;
+  if (!transferred || !is_named(fd, "KEN_TEST_FAIL_READ", &target)) return 0;
+  errno = EIO;
+  return 1;
+}
+
+static ssize_t note(int fd, ssize_t result) {
+  struct stat target;
+  if (result > 0 && is_named(fd, "KEN_TEST_FAIL_READ", &target)) transferred = 1;
+  return result;
+}
+
 ssize_t pread(int fd, void *buf, size_t count, off_t offset) {
   static ssize_t (*next)(int, void *, size_t, off_t) = 0;
   if (!next) next = dlsym(RTLD_NEXT, "pread");
-  arm(fd);
-  return next(fd, buf, count, offset);
+  arm_close(fd);
+  if (read_fails(fd)) return -1;
+  return note(fd, next(fd, buf, count, offset));
 }
 
 ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
   static ssize_t (*next)(int, void *, size_t, off64_t) = 0;
   if (!next) next = dlsym(RTLD_NEXT, "pread64");
-  arm(fd);
-  return next(fd, buf, count, offset);
+  arm_close(fd);
+  if (read_fails(fd)) return -1;
+  return note(fd, next(fd, buf, count, offset));
 }
 "#,
     )
@@ -203,28 +247,38 @@ ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
         .arg(&source)
         .arg("-ldl")
         .status()
-        .expect("compile the failing-close preload");
-    assert!(status.success(), "failing-close preload compilation failed");
+        .expect("compile the fault preload");
+    assert!(status.success(), "fault preload compilation failed");
     library
 }
 
-/// Runs one row and asserts a successful exit, exactly `expected` on stdout,
-/// and nothing on stderr.
-fn prints(files: &[(&str, &[u8])], args: &[&str], expected: &[u8]) {
-    let ran = run(files, &[], args, false);
-    assert_eq!(
-        ran.code,
-        0,
-        "{args:?}: {:?}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
+/// Asserts an exit code and exact stdout and stderr.
+fn assert_ran(ran: &Ran, args: &[&str], code: i32, stdout: &[u8], stderr: &str) {
+    assert_eq!(String::from_utf8_lossy(&ran.stderr), stderr, "{args:?}");
     assert_eq!(
         ran.stdout,
-        expected,
+        stdout,
         "{args:?}: {:?}",
         String::from_utf8_lossy(&ran.stdout)
     );
-    assert!(ran.stderr.is_empty(), "{args:?}");
+    assert_eq!(ran.code, code, "{args:?}");
+}
+
+/// Runs one row that succeeds, and asserts exactly `expected` on stdout and
+/// nothing on stderr.
+fn prints(files: &[(&str, &[u8])], args: &[&str], expected: &[u8]) {
+    prints_from(files, args, b"", expected);
+}
+
+/// `prints`, with `stdin` on a pipe as standard input.
+fn prints_from(files: &[(&str, &[u8])], args: &[&str], stdin: &[u8], expected: &[u8]) {
+    let ran = run(Case {
+        files,
+        args,
+        stdin,
+        ..Case::default()
+    });
+    assert_ran(&ran, args, 0, expected, "");
 }
 
 /// The options of each RENDERINGS constant, in order.
@@ -425,67 +479,288 @@ fn option_spellings_match_gnu() {
     }
 }
 
-/// A missing file and a directory are named on stderr, the files around them
-/// are still written, the held CR passes over them, and the exit is 1. The
-/// stdout is GNU's for the same argv.
-#[test]
-fn an_unreadable_file_exits_1_and_is_named() {
-    let ran = run(
-        &[("a", b"a\r"), ("b", b"\nb\n")],
-        &["d"],
-        &["-E", "a", "missing", "d", "b"],
-        false,
-    );
-    assert_eq!(ran.code, 1);
-    assert_eq!(ran.stdout, b"a^M$\nb$\n");
-    assert_eq!(
-        ran.stderr,
-        b"cannot read file: missing\ncannot read file: d\n"
-    );
-}
+/// Two files, one with blank runs, a line of only a CR and no final LF, so
+/// the next file continues its last line and its numbering.
+const ONE: &[u8] = b"a\n\n\n\nb\r\n\r\n\n\tc";
+const TWO: &[u8] = b"d\n\n\n\ne\n";
 
-/// A file whose close fails after all of it was written is named on stderr,
-/// and the next file continues from the state it left: its held CR joins the
-/// next file's LF. The stdout is GNU's for the same argv without the fault.
 #[test]
-fn a_close_failure_keeps_the_held_cr_and_names_the_file() {
-    let ran = run_in(
-        &[("a", b"a\r"), ("b", b"\nb\n")],
-        &[],
-        &["-E", "a", "b"],
-        false,
-        Some("a"),
-    );
-    assert_eq!(ran.code, 1, "{:?}", String::from_utf8_lossy(&ran.stderr));
-    assert_eq!(ran.stdout, b"a^M$\nb$\n");
-    assert_eq!(ran.stderr, b"cannot close file: a\n");
-}
-
-/// Unsupported options, standard input and no operand exit 2 with the usage
-/// line, before any file is read.
-#[test]
-fn invalid_invocations_exit_2_with_usage() {
-    let rows: [&[&str]; 9] = [
-        &[],
-        &["-E"],
-        &["-"],
-        &["input", "-"],
-        &["--", "-"],
-        &["-n", "input"],
-        &["-vb", "input"],
-        &["-s", "input"],
-        &["--number", "input"],
+fn line_options_over_two_files_match_gnu() {
+    let rows: [(&[&str], &[u8]); 12] = [
+        (&["-n", "one", "two"], b"     1\ta\n     2\t\n     3\t\n     4\t\n     5\tb\r\n     6\t\r\n     7\t\n     8\t\tcd\n     9\t\n    10\t\n    11\t\n    12\te\n"),
+        (&["-b", "one", "two"], b"     1\ta\n\n\n\n     2\tb\r\n     3\t\r\n\n     4\t\tcd\n\n\n\n     5\te\n"),
+        (&["-s", "one", "two"], b"a\n\nb\r\n\r\n\n\tcd\n\ne\n"),
+        (&["-bs", "one", "two"], b"     1\ta\n\n     2\tb\r\n     3\t\r\n\n     4\t\tcd\n\n     5\te\n"),
+        (&["-ns", "-A", "one", "two"], b"     1\ta$\n     2\t$\n     3\tb^M$\n     4\t^M$\n     5\t$\n     6\t^Icd$\n     7\t$\n     8\te$\n"),
+        (&["--number", "one", "two"], b"     1\ta\n     2\t\n     3\t\n     4\t\n     5\tb\r\n     6\t\r\n     7\t\n     8\t\tcd\n     9\t\n    10\t\n    11\t\n    12\te\n"),
+        (&["--number-nonblank", "one", "two"], b"     1\ta\n\n\n\n     2\tb\r\n     3\t\r\n\n     4\t\tcd\n\n\n\n     5\te\n"),
+        (&["--squeeze-blank", "one", "two"], b"a\n\nb\r\n\r\n\n\tcd\n\ne\n"),
+        (&["--number", "--squeeze-blank", "--show-all", "one", "two"], b"     1\ta$\n     2\t$\n     3\tb^M$\n     4\t^M$\n     5\t$\n     6\t^Icd$\n     7\t$\n     8\te$\n"),
+        (&["-nb", "one", "two"], b"     1\ta\n\n\n\n     2\tb\r\n     3\t\r\n\n     4\t\tcd\n\n\n\n     5\te\n"),
+        (&["-bn", "one", "two"], b"     1\ta\n\n\n\n     2\tb\r\n     3\t\r\n\n     4\t\tcd\n\n\n\n     5\te\n"),
+        (&["-bE", "one", "two"], b"     1\ta$\n$\n$\n$\n     2\tb^M$\n     3\t^M$\n$\n     4\t\tcd$\n$\n$\n$\n     5\te$\n"),
     ];
-    for args in rows {
-        let ran = run(&[("input", TEXT)], &[], args, false);
-        assert_eq!(ran.code, 2, "{args:?}");
-        assert!(ran.stdout.is_empty(), "{args:?}");
-        assert_eq!(ran.stderr, USAGE, "{args:?}");
+    for (args, expected) in rows {
+        prints(&[("one", ONE), ("two", TWO)], args, expected);
     }
 }
 
+/// The long names that select a notation, and prefixes that fit one name.
 #[test]
-fn a_failed_write_exits_3() {
-    let ran = run(&[("input", TEXT)], &[], &["-E", "input"], true);
-    assert_eq!(ran.code, 3);
+fn long_names_and_their_prefixes_match_gnu() {
+    let rows: [(&[&str], &[u8]); 6] = [
+        (&["--show-nonprinting", "one"], b"a\n\n\n\nb^M\n^M\n\n\tc"),
+        (&["--show-ends", "one"], b"a$\n$\n$\n$\nb^M$\n^M$\n$\n\tc"),
+        (&["--show-tabs", "one"], b"a\n\n\n\nb\r\n\r\n\n^Ic"),
+        (&["--show-e", "one"], b"a$\n$\n$\n$\nb^M$\n^M$\n$\n\tc"),
+        (&["--sq", "one"], b"a\n\nb\r\n\r\n\n\tc"),
+        (
+            &["--number-n", "one"],
+            b"     1\ta\n\n\n\n     2\tb\r\n     3\t\r\n\n     4\t\tc",
+        ),
+    ];
+    for (args, expected) in rows {
+        prints(&[("one", ONE)], args, expected);
+    }
+}
+
+/// A run of blank lines that ends one file and starts the next is one run.
+#[test]
+fn a_blank_run_is_squeezed_across_a_file_boundary() {
+    let rows: [(&[&str], &[u8]); 3] = [
+        (&["-s", "one", "two"], b"\na\n\nb\n"),
+        (
+            &["-ns", "one", "two"],
+            b"     1\t\n     2\ta\n     3\t\n     4\tb\n",
+        ),
+        (&["-bs", "one", "two"], b"\n     1\ta\n\n     2\tb\n"),
+    ];
+    for (args, expected) in rows {
+        prints(
+            &[("one", b"\n\n\na\n\n"), ("two", b"\n\nb\n")],
+            args,
+            expected,
+        );
+    }
+}
+
+/// Octets 4095 and 4096 end the first read and are blank lines; two more
+/// blank lines start the second. The run, the numbers and the count cross the
+/// cut. The expected text is built here; GNU prints the same bytes for it.
+#[test]
+fn numbers_and_a_blank_run_cross_a_chunk_boundary() {
+    let texts = CHUNK / 2 - 1;
+    let mut input = b"l\n".repeat(texts);
+    input.extend(b"\n\n");
+    assert_eq!(input.len(), CHUNK);
+    input.extend(b"\n\nz\n");
+    let mut expected: Vec<u8> = Vec::new();
+    for number in 1..=texts {
+        expected.extend(format!("{number:6}\tl\n").bytes());
+    }
+    expected.extend(format!("{:6}\t\n{:6}\tz\n", texts + 1, texts + 2).bytes());
+    prints(&[("input", &input)], &["-ns", "input"], &expected);
+    prints_from(&[], &["-ns"], &input, &expected);
+}
+
+/// Standard input for `-`, for a second `-`, which finds it at its end, and
+/// for no operand.
+#[test]
+fn standard_input_matches_gnu() {
+    let rows: [(&[&str], &[u8], &[u8]); 5] = [
+        (&["-b", "-", "f"], b"x\n", b"     1\tx\n     2\td\n\n\n\n     3\te\n"),
+        (&[], b"p\n\n\nq", b"p\n\n\nq"),
+        (&["-n", "f", "-", "f", "-"], b"x\n\n", b"     1\td\n     2\t\n     3\t\n     4\t\n     5\te\n     6\tx\n     7\t\n     8\td\n     9\t\n    10\t\n    11\t\n    12\te\n"),
+        (&["-ns", "--", "-", "f"], b"\n\n", b"     1\t\n     2\td\n     3\t\n     4\te\n"),
+        (&["-E", "-"], b"a\r\n", b"a^M$\n"),
+    ];
+    for (args, stdin, expected) in rows {
+        prints_from(&[("f", TWO)], args, stdin, expected);
+    }
+}
+
+/// Operands that cannot be opened or read are named with GNU's reason, the
+/// others are still written and numbered as one stream, and the exit is 1.
+#[test]
+fn unreadable_operands_are_named_and_the_rest_written() {
+    let long = "n".repeat(256);
+    let args = ["-n", "a", "missing", "d", "a b", &long, "b"];
+    let ran = run(Case {
+        files: &[("a", b"1\n\n2"), ("b", b"3\n4\n")],
+        dirs: &["d"],
+        args: &args,
+        ..Case::default()
+    });
+    let stderr = format!(
+        "cat: missing: No such file or directory\n\
+         cat: d: Is a directory\n\
+         cat: 'a b': No such file or directory\n\
+         cat: {long}: File name too long\n"
+    );
+    let stdout = b"     1\t1\n     2\t\n     3\t23\n     4\t4\n";
+    assert_ran(&ran, &args, 1, stdout, &stderr);
+}
+
+/// A held CR passes over an operand that cannot be opened.
+#[test]
+fn a_held_cr_crosses_an_unreadable_operand() {
+    let args = ["-E", "a", "missing", "b"];
+    let ran = run(Case {
+        files: &[("a", b"a\r"), ("b", b"\nb\n")],
+        args: &args,
+        ..Case::default()
+    });
+    let stderr = "cat: missing: No such file or directory\n";
+    assert_ran(&ran, &args, 1, b"a^M$\nb$\n", stderr);
+}
+
+/// The second read of a file fails with EIO. What the first read gave is
+/// written, and the next file continues from it: the number after the last
+/// line written, and the held CR. GNU does the same when its second read
+/// fails; it reads more at a time, so its rows were measured on shorter files.
+#[test]
+fn a_failed_read_keeps_the_cursor() {
+    let mut first = b"l\n".repeat(CHUNK / 2 - 1);
+    first.extend(b"m\r");
+    assert_eq!(first.len(), CHUNK);
+    let mut expected: Vec<u8> = Vec::new();
+    for number in 1..CHUNK / 2 {
+        expected.extend(format!("{number:6}\tl$\n").bytes());
+    }
+    expected.extend(format!("{:6}\tm^M$\n{:6}\tb$\n", CHUNK / 2, CHUNK / 2 + 1).bytes());
+    first.extend(b"lost\n");
+    let args = ["-nE", "a", "b"];
+    let ran = run(Case {
+        files: &[("a", &first), ("b", b"\nb\n")],
+        args: &args,
+        fault: Some(("KEN_TEST_FAIL_READ", "a")),
+        ..Case::default()
+    });
+    assert_ran(&ran, &args, 1, &expected, "cat: a: Input/output error\n");
+}
+
+/// A file whose close fails after all of it was written is named, and the
+/// next file continues from it. GNU prints the same when its close fails.
+#[test]
+fn a_failed_close_keeps_the_cursor() {
+    let args = ["-nE", "a", "b"];
+    let ran = run(Case {
+        files: &[("a", b"x\r"), ("b", b"\ny")],
+        args: &args,
+        fault: Some(("KEN_TEST_FAIL_CLOSE", "a")),
+        ..Case::default()
+    });
+    let stderr = "cat: a: Input/output error\n";
+    assert_ran(&ran, &args, 1, b"     1\tx^M$\n     2\ty", stderr);
+}
+
+/// The first refused option is named with GNU's message and the `Try` line,
+/// before any operand is written.
+#[test]
+fn refused_options_print_gnus_message() {
+    let rows: [(&[&str], &str); 13] = [
+        (&["-x", "f"], "invalid option -- 'x'"),
+        (&["-nx", "f"], "invalid option -- 'x'"),
+        (&["-n-", "f"], "invalid option -- '-'"),
+        (&["f", "--nope"], "unrecognized option '--nope'"),
+        (&["--nope=3"], "unrecognized option '--nope=3'"),
+        (&["--num", "f"], "option '--num' is ambiguous; possibilities: '--number-nonblank' '--number'"),
+        (&["--num=3"], "option '--num=3' is ambiguous; possibilities: '--number-nonblank' '--number'"),
+        (&["--show"], "option '--show' is ambiguous; possibilities: '--show-nonprinting' '--show-ends' '--show-tabs' '--show-all'"),
+        (&["--s"], "option '--s' is ambiguous; possibilities: '--squeeze-blank' '--show-nonprinting' '--show-ends' '--show-tabs' '--show-all'"),
+        (&["--show-e=3"], "option '--show-ends' doesn't allow an argument"),
+        (&["--number=3"], "option '--number' doesn't allow an argument"),
+        (&["--help=1"], "option '--help' doesn't allow an argument"),
+        (&["-x", "--help"], "invalid option -- 'x'"),
+    ];
+    for (args, problem) in rows {
+        let ran = run(Case {
+            files: &[("f", TWO)],
+            args,
+            ..Case::default()
+        });
+        let stderr = format!("cat: {problem}\nTry 'cat --help' for more information.\n");
+        assert_ran(&ran, args, 1, b"", &stderr);
+    }
+}
+
+/// After `--` an argument that looks like an option names a file.
+#[test]
+fn after_two_dashes_every_argument_is_an_operand() {
+    let args = ["-n", "--", "-n"];
+    let ran = run(Case {
+        args: &args,
+        ..Case::default()
+    });
+    let stderr = "cat: -n: No such file or directory\n";
+    assert_ran(&ran, &args, 1, b"", stderr);
+}
+
+/// `--help` and `--version` print the tool's own text, the one place where
+/// the text is not GNU's, and exit 0 without opening an operand. Each names
+/// the tool; the help names every long option.
+#[test]
+fn help_and_version_print_and_exit_0() {
+    let options = [
+        "number",
+        "number-nonblank",
+        "squeeze-blank",
+        "show-nonprinting",
+        "show-ends",
+        "show-tabs",
+        "show-all",
+        "help",
+        "version",
+    ];
+    for args in [["missing", "--help"], ["missing", "--version"]] {
+        let ran = run(Case {
+            args: &args,
+            ..Case::default()
+        });
+        assert_eq!(ran.code, 0, "{args:?}");
+        assert!(ran.stderr.is_empty(), "{args:?}");
+        let text = String::from_utf8(ran.stdout).unwrap();
+        assert!(text.contains("cat"), "{args:?}: {text}");
+        if args[1] == "--help" {
+            for option in options {
+                assert!(text.contains(&format!("--{option} ")), "{option}: {text}");
+            }
+        }
+    }
+}
+
+/// A failed write is named and stops the run at once, so the missing operand
+/// after it is not reported. An operand that fails first is.
+#[test]
+fn a_failed_write_stops_the_run() {
+    let full = "cat: write error: No space left on device\n";
+    let both = format!("cat: missing: No such file or directory\n{full}");
+    let rows: [(&[&str], &str); 3] = [
+        (&["f", "missing"], full),
+        (&["-n", "missing", "f"], &both),
+        (&["--help"], full),
+    ];
+    for (args, stderr) in rows {
+        let ran = run(Case {
+            files: &[("f", TWO)],
+            args,
+            out: Out::Full,
+            ..Case::default()
+        });
+        assert_ran(&ran, args, 1, b"", stderr);
+    }
+}
+
+/// When the reader of a pipe has gone, nothing is printed and the exit is 1.
+/// GNU is ended by SIGPIPE, also in silence; `ken` ignores that signal.
+#[test]
+fn a_reader_that_has_gone_ends_the_run_in_silence() {
+    let args = ["f", "missing"];
+    let ran = run(Case {
+        files: &[("f", TWO)],
+        args: &args,
+        out: Out::NoReader,
+        ..Case::default()
+    });
+    assert_ran(&ran, &args, 1, b"", "");
 }
