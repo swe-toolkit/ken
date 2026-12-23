@@ -58,20 +58,24 @@ The expected kind follows the explicit `STATX_TYPE` mapping in §1.12.
 
 - promise class: durable invariant.
 - spec: §1.12, the availability rules.
-- given: A scripted `statx` reply whose numeric fields all differ and whose
-  mask sets every bit. Clear `STATX_UID`, `STATX_GID` and `STATX_BLOCKS` in
-  turn, leaving the value in its slot. Repeat the full reply with the type
-  bits of each of the seven named types, and with none. For each of these
-  replies, call `file_metadata` on a path, and `resourceMetadata` on a handle
-  opened on the same path in `ResourceOpenMode.ResourceMetadata` mode. The
-  host answers the `statx` call of each operation with the reply.
+- given: A scripted `statx` reply with the type bits of a block device, whose
+  mask sets every bit, whose numeric fields all differ, and whose four times
+  each have fewer than 1000000000 nanoseconds. Three replies clear
+  `STATX_UID`, `STATX_GID` and `STATX_BLOCKS` in turn, keep the block-device
+  type, and leave the cleared field's value in its slot. Eight more replies
+  set every bit and change only the type bits: one for each of the seven named
+  types, and one with none. For each of these eleven replies, call
+  `file_metadata` on the path of an existing file, and `resourceMetadata` on a
+  handle opened on the same path in `ResourceOpenMode.ResourceMetadata` mode.
+  The host answers the `statx` call of each operation with the reply.
 - expect: Both operations succeed with the same public `FileMetadata`. With
   `STATX_UID`, `STATX_GID` or `STATX_BLOCKS` cleared, field 12, 13 or 14
-  respectively is `None`, and each of the other 16 fields carries the reply's
-  value. With the full reply, field 2 is the kind that the type bits name, or
-  `KOther` for none. Fields 16 and 17 are `Some` of their two values for a
-  block device and a character device, and `None` for the other six types.
-  Every other field carries the reply's value.
+  respectively is `None`. Each of the other 16 fields carries the reply's
+  value: field 2 is `KBlockDevice`, and fields 16 and 17 are `Some`. In the
+  eight replies with every bit set, field 2 is the kind that the type bits
+  name, or `KOther` for none. Fields 16 and 17 are `Some` of their two values
+  for a block device and a character device, and `None` for the other six
+  types. Every other field carries the reply's value.
 - why: Absence follows the mask, or the kind for the two device-node numbers,
   and never a zero in the slot. Each operation has its own path from the host
   reply to the program, so each one's result is observed.
