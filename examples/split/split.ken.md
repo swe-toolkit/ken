@@ -1201,9 +1201,16 @@ proc stopped
 Opening a piece's file empties it, so a piece's name must not belong to the
 input. Before each piece the tool compares the inode and device of the two, and
 stops if they are equal. It also stops if it cannot tell: only a name that does
-not exist yet is taken to be free without a comparison. The input's are looked
-up by name while it is open. That is the same file, because the host does not
-open a symbolic link. Standard input has none to compare.
+not exist yet is taken to be free without a comparison. A program cannot ask for
+the inode of its standard input, so there the check is left out.
+
+Both files are looked up by name: the input once, after it is opened, and the
+piece just before it is opened. The host has no operation that compares the open
+input with the file that is about to be emptied. So the check holds only while
+no other process changes these names. If one renames or links a file between the
+opening of the input and its lookup, or between the lookup of the piece and its
+opening, the piece's name can lead to the input without the tool noticing, and
+the input is emptied.
 
 ```ken
 -- The inode, then the device major and minor.
@@ -1869,9 +1876,12 @@ suffix length, have test rows:
   follows them. That includes a piece's name that is a symbolic link.
 - **Standard input that is also a piece.** `split < xaa` empties `xaa` before it
   has read it, because a program cannot ask which file its standard input is.
-  GNU prints `'xaa' would overwrite input; aborting`. `split xaa` does the same
-  as GNU, but it looks the name up just before it opens it, and GNU looks at the
-  file it has opened. So the tool can miss a file that is swapped in between.
+  GNU prints `'xaa' would overwrite input; aborting`.
+- **A name that another process changes during the run.** `split xaa` stops as
+  GNU does, but the tool compares names that it looked up, and then opens and
+  empties the piece in one step. The input is emptied if its file takes the
+  piece's name in between. GNU does not have this gap: it opens the piece
+  without emptying it, compares the two open files, and only then empties it.
 - **FILE that is a pipe** fails with `Illegal seek`. GNU reads it. Standard
   input may be a pipe.
 - **A negative suffix length** is only `invalid suffix length: '-1'`. GNU adds
