@@ -1939,6 +1939,112 @@ mod tests {
         assert_eq!(format!("{error:?}"), format!("{expected:?}"));
     }
 
+    /// Durable invariant: the labelled select applies a flow formal to all its
+    /// arguments, so each closure passed for it must write one lambda per
+    /// argument. MEASURED: `c2 flag k = if flag then k true true else c2 true R`
+    /// plans as one application of two layers when `R` writes two lambdas, and
+    /// refuses by the parameter's name when `R` chooses its inner lambda or is a
+    /// named function. The unit holding the application has a call edge to the
+    /// body of each lambda it enters. CLAIMED: no member reaches the select with
+    /// fewer lambdas than it applies, and the planned calls include every call
+    /// the select makes. THE GAP: planning only, on hand-built trees; a source
+    /// program passes a named function as a lambda, so the last shape has no
+    /// source witness.
+    #[test]
+    fn a_curried_flow_application_needs_every_lambda_written_directly() {
+        const C: &str = "decl:fixture::c2";
+        const NAMED: &str = "decl:fixture::named";
+        let bool_expr = |b| RuntimeExpr::Value(RuntimeValue::Bool(b));
+        let lambda = |body| RuntimeExpr::LexicalClosure {
+            captures: vec![], params: vec!["arg0".to_owned()], body: Box::new(body),
+        };
+        let call = |callee, args| RuntimeExpr::Call { callee: Box::new(callee), args };
+        let reference = |symbol: &str| RuntimeExpr::DeclarationRef { symbol: symbol.to_owned() };
+        let declared = |symbol: &str, params: &[&str], body| {
+            let (_, mut declaration) = d2_declaration_and_anonymous_closure();
+            declaration.symbol = symbol.to_owned();
+            declaration.kind = RuntimeDeclarationKind::Transparent {
+                body: RuntimeExpr::Closure {
+                    captures: vec![],
+                    params: params.iter().map(|&param| param.to_owned()).collect(),
+                    body: Box::new(body),
+                },
+            };
+            declaration
+        };
+        let two_lambdas = || lambda(lambda(bool_expr(true)));
+        let named = declared(NAMED, &["a", "b"], bool_expr(true));
+        let plan_with = |replacement| {
+            let changed = declared(C, &["flag", "k"], RuntimeExpr::If {
+                scrutinee: Box::new(RuntimeExpr::Var(1)),
+                then_expr: Box::new(call(
+                    call(RuntimeExpr::Var(0), vec![bool_expr(true)]),
+                    vec![bool_expr(true)],
+                )),
+                else_expr: Box::new(call(reference(C), vec![bool_expr(true), replacement])),
+            });
+            let root = call(reference(C), vec![bool_expr(false), two_lambdas()]);
+            plan_static_transition_graph_with_symbols(
+                &root,
+                &BTreeMap::from([(C, &changed), (NAMED, &named)]),
+                &crate::NativeProcessSymbols::legacy_prelude(),
+                abi::AbiRootIngress::Value,
+                true,
+            )
+            .map(|plan| {
+                let calls = plan.emittable_call_edges().expect("call edges");
+                let units = plan.emittable_units().expect("units");
+                plan.closure_argument_flow_applications()
+                    .iter()
+                    .map(|(callee, application)| {
+                        let caller = plan.semantic
+                            .function_for_node(StaticNodeId(callee.0))
+                            .expect("the application has a unit");
+                        let flow = (application.declaration, application.position);
+                        for &member in &plan.closure_arguments.flows[&flow] {
+                            let layers = closure_arguments::closure_layers(
+                                &plan, member, application.layers,
+                            )
+                            .expect("layers read")
+                            .expect("every layer is a direct lambda");
+                            for layer in layers {
+                                let body = units
+                                    .iter()
+                                    .find(|unit| matches!(
+                                        unit.definition(),
+                                        AbiUnitDefinition::ClosureBody { defining_origin, .. }
+                                            if defining_origin == layer
+                                    ))
+                                    .expect("each lambda has a body unit");
+                                assert!(
+                                    calls.iter().any(|call| call.caller() == caller
+                                        && call.callee() == body.function()),
+                                    "no call edge from the application to {layer:?}",
+                                );
+                            }
+                        }
+                        (application.position, application.layers)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(plan_with(two_lambdas()).expect("two lambdas plan"), [(1, 2)]);
+        let chosen = lambda(RuntimeExpr::If {
+            scrutinee: Box::new(RuntimeExpr::Var(0)),
+            then_expr: Box::new(lambda(bool_expr(true))),
+            else_expr: Box::new(lambda(bool_expr(false))),
+        });
+        let expected = crate::cranelift_backend::surface::unsupported(
+            LoweringCause::Fragment, "ClosureArgument",
+            "parameter 1 of decl:fixture::c2 is applied to 2 arguments, \
+             but a closure passed for it does not take them all directly",
+        );
+        for replacement in [chosen, reference(NAMED)] {
+            let error = plan_with(replacement).expect_err("a member with one direct lambda planned");
+            assert_eq!(format!("{error:?}"), format!("{expected:?}"));
+        }
+    }
+
     /// Durable invariant: a continuation in a declaration that closure-argument
     /// specializations replace is owned by those specializations, never by the
     /// replaced declaration. Retires the R4 sentinel these rows held until

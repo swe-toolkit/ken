@@ -3905,6 +3905,8 @@ impl<'a> Lowering<'a> {
         }
 
         /// Lower one application of a flow formal through the labelled select.
+        /// The formal is evaluated first, then every argument of every layer,
+        /// once and in written order, before the switch.
         pub(super) fn lower_closure_argument_flow_application(
             &mut self,
             builder: &mut FunctionBuilder<'_>,
@@ -3914,7 +3916,21 @@ impl<'a> Lowering<'a> {
             args: &[RuntimeExpr],
             env: &[LoweringEnvironmentBinding],
         ) -> Result<LoweringOperand, CraneliftBackendError> {
-            let word = match self.lower_expr(builder, callee, env)? {
+            let mut calls = vec![(parent, args)];
+            let mut formal = callee;
+            for _ in 1..application.layers {
+                let RuntimeExpr::Call { callee, args } = formal.expr else {
+                    return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                        "a closure-argument flow application has fewer calls than its plan"));
+                };
+                // The inner call is entered here, not through `lower_expr`.
+                self.enter_source_occurrence_plan(formal.static_origin)?;
+                let call = formal.parent();
+                calls.push((call, args));
+                formal = self.child_occurrence(call, 0, callee)?;
+            }
+            calls.reverse();
+            let word = match self.lower_expr(builder, formal, env)? {
                 LoweringOperand::Carried(word) => word,
                 LoweringOperand::Residual(residual) => self.decode_residual_child(builder, residual)?,
                 LoweringOperand::Specialized(_) => {
@@ -3925,12 +3941,16 @@ impl<'a> Lowering<'a> {
                     ))
                 }
             };
-            let inputs = args
-                .iter()
-                .enumerate()
-                .map(|(position, arg)| {
-                    let arg = self.child_occurrence(parent, 1 + position, arg)?;
-                    self.lower_expr(builder, arg, env)
+            let inputs = calls
+                .into_iter()
+                .map(|(call, args)| {
+                    args.iter()
+                        .enumerate()
+                        .map(|(position, arg)| {
+                            let arg = self.child_occurrence(call, 1 + position, arg)?;
+                            self.lower_expr(builder, arg, env)
+                        })
+                        .collect::<Result<Vec<_>, _>>()
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             self.with_grafted_spine_call_source(parent.static_origin, |this| {
@@ -3948,8 +3968,12 @@ impl<'a> Lowering<'a> {
             builder: &mut FunctionBuilder<'_>,
             application: ClosureArgumentFlowApplication,
             word: CarriedBoundaryWord,
-            inputs: &[LoweringOperand],
+            inputs: &[Vec<LoweringOperand>],
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let (first, rest) = inputs.split_first().ok_or_else(|| unsupported(
+                LoweringCause::PlannerInvariant, "ClosureArgument",
+                "a closure-argument flow application has no argument layer",
+            ))?;
             let (declaration, position) = (application.declaration, application.position);
             let flow_arms = self.static_transition_plan
                 .closure_argument_flow_arms(declaration, position)?;
@@ -3997,19 +4021,34 @@ impl<'a> Lowering<'a> {
                 };
                 let (environment, child_index) = &arms[index];
                 let environment_word = this.emit_carrier_field(builder, word, *child_index)?;
-                let mut call_inputs = inputs.to_vec();
+                let mut call_inputs = first.clone();
                 for position in 0..environment.capture_words().len() {
                     call_inputs.push(LoweringOperand::Carried(
                         this.emit_carrier_field(builder, environment_word, position)?,
                     ));
                 }
-                let returned = this.invoke_specialized_closure(
+                let mut returned = this.invoke_specialized_closure(
                     builder,
                     Some(environment.record()),
                     environment.worker(),
                     environment.body_origin(),
                     &call_inputs,
                 )?;
+                // Each further layer is applied here, so the closure between
+                // two layers never leaves the arm.
+                for layer in rest {
+                    let LoweringOperand::Specialized(Lowered::Closure {
+                        captures, body, boundary_environment, worker, ..
+                    }) = returned else {
+                        return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                            "a closure-argument flow layer did not answer with its written closure"));
+                    };
+                    let mut call_inputs = layer.clone();
+                    call_inputs.extend(captures);
+                    returned = this.invoke_specialized_closure(
+                        builder, boundary_environment, worker, body, &call_inputs,
+                    )?;
+                }
                 match returned {
                     LoweringOperand::Carried(answer) => Ok(answer),
                     LoweringOperand::Residual(residual) => this.decode_residual_child(builder, residual),
