@@ -23,22 +23,23 @@ A new literate tool, `examples/mv/mv.ken.md`, that moves its operands as GNU
 
 **Packages.** `rename_file` and `file_metadata` come from
 `Capability.Filesystem.Authority`, the reasons from
-`Capability.System.ErrorText`, quoting from `Data.Text.ShellEscape`. Both work
-on a symbolic link itself. No new host operation is needed.
+`Capability.System.ErrorText`, quoting from `Data.Text.ShellEscape`.
+`file_metadata` reports a symbolic link itself; `rename_file` refuses one, as
+source or destination. No new host operation is needed.
 
 **Command line.** `mv [-fnvT] [-t DIR] SOURCE... DEST`, with `--force`,
 `--no-clobber`, `--verbose`, `--no-target-directory` and
 `--target-directory=DIR`. `--` ends the options.
 
 **The fixture.** Files `a`, `b`, `sub/a`, `d/c`, `d/full/z`, `e/x/l`, `full/k/f` and
-`ro/r`; `ro` has mode 555; `hard` is a hard link to `a`; `sym` links to `a`.
+`ro/r`; `ro` has mode 555; `hard` is a hard link to `a`; `sym` links to `a` and
+`ld` to `d`.
 
 | command | result |
 |---|---|
 | `mv a z`, `mv a b`, `mv a d`, `mv a d/` | moved; `b` replaced; into `d` |
 | `mv d z`, `mv e d`, `mv e/x/ z` | the directory moves |
 | `mv a b d`, `mv -t d a b` | both into `d` |
-| `mv sym z` | the link itself moves |
 | `mv -v a b d` | `renamed 'a' -> 'd/a'`, `renamed 'b' -> 'd/b'` on stdout |
 | `mv -n a b`, `mv -nv a b` | nothing moved, nothing printed, exit 0 |
 | `mv -vt d a nofile b` | `a` and `b` move, one error between them, exit 1 |
@@ -73,6 +74,10 @@ option '--bogus'`.
   exit 1, before anything moves.
 - Without `-f`, GNU asks before replacing a file it cannot write when its input
   is a terminal. Say what this tool does.
+- **Symbolic links.** `mv sym z` prints `cannot move 'sym' to 'z': Capability
+  denied`, exit 1, and nothing moves. GNU moves the link. A link as the
+  destination is refused by the tool itself, so that a later host repair
+  (`RT-SYMLINK-LANE`) cannot make `mv a ld` replace a link to a directory.
 - Paths stay inside the working directory, as in the other file tools.
 
 If a fixed input is false on the landed base, stop and report the mismatch;
