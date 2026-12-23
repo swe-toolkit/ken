@@ -1464,6 +1464,17 @@ pub(in crate::cranelift_backend) struct DeclaredUnitCall {
     pub(in crate::cranelift_backend) result_contract: Option<DeclaredResultContract>,
 }
 
+impl DeclaredUnitCall {
+    /// Two instances of one source body share a call site, an origin and a
+    /// header while calling different functions; only the emitted callee's
+    /// identity tells them apart.
+    fn names_same_callee(&self, other: &Self) -> bool {
+        self.origin == other.origin
+            && self.header == other.header
+            && self.frame_owner == other.frame_owner
+    }
+}
+
 pub(in crate::cranelift_backend) struct DeclaredUnitCalls {
     pub(in crate::cranelift_backend) static_bodies: BTreeMap<StaticOriginId, DeclaredUnitCall>,
     pub(in crate::cranelift_backend) declarations: BTreeMap<StaticOriginId, DeclaredUnitCall>,
@@ -1718,7 +1729,13 @@ impl CallEdgeTargets {
         }
 
         for (body, target) in unique {
-            if declared.contains_key(&body) {
+            if let Some(previous) = declared.get(&body) {
+                if previous.frame_owner != Some(PendingVisFrameOwner::Unit(target.callee)) {
+                    return Err(backend_module(
+                        LoweringCause::PlannerInvariant,
+                        format!("retained body {body:?} is already declared with another callee"),
+                    ));
+                }
                 continue;
             }
             declared.insert(
@@ -6571,25 +6588,31 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         let mut function_local = helpers.declare_in_func(module, &mut func, None);
         function_local.grafted_spine_scope =
             Some(GraftedSpineFunctionScope::Response(emission.owner.id()));
-        let declared_calls =
-            call_edges.declare_in_func(emission.row.operation_source_owner().function(), module, &mut func)?;
+        // The call edges of the instance this row's emission owner makes of the
+        // source body, as a generated context declares its own: under a
+        // closure-argument root whose scope gives the body a capturing worker,
+        // that worker's.
+        let instance_of = |row: &StaticResponseContinuation| -> Result<_, CraneliftBackendError> {
+            Ok(compiler.static_transition_plan
+                .effective_instance(row.base_owner(), row.operation_source_owner().function())?
+                .function())
+        };
+        let instance = instance_of(&emission.row)?;
+        let declared_calls = call_edges.declare_in_func(instance, module, &mut func)?;
         function_local.unit_calls = declared_calls.static_bodies;
         call_edges.declare_retained_body_targets_in_func(
-            emission.row.operation_source_owner().function(),
+            instance,
             module,
             &mut func,
             &mut function_local.unit_calls,
         )?;
         function_local.declaration_calls = declared_calls.declarations;
         for successor in &emission.successors {
-            let declared = call_edges.declare_in_func(
-                successor.row.operation_source_owner().function(),
-                module,
-                &mut func,
-            )?;
+            let instance = instance_of(&successor.row)?;
+            let declared = call_edges.declare_in_func(instance, module, &mut func)?;
             for (site, call) in declared.static_bodies {
                 if let Some(previous) = function_local.unit_calls.insert(site, call.clone()) {
-                    if previous.origin != call.origin || previous.header != call.header {
+                    if !previous.names_same_callee(&call) {
                         return Err(backend_module(
                             LoweringCause::PlannerInvariant,
                             "two pending-Vis effect owners disagree on one generated call target"
@@ -6599,7 +6622,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
                 }
             }
             call_edges.declare_retained_body_targets_in_func(
-                successor.row.operation_source_owner().function(),
+                instance,
                 module,
                 &mut func,
                 &mut function_local.unit_calls,
@@ -6607,7 +6630,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
             for (site, call) in declared.declarations {
                 if let Some(previous) = function_local.declaration_calls.insert(site, call.clone())
                 {
-                    if previous.origin != call.origin || previous.header != call.header {
+                    if !previous.names_same_callee(&call) {
                         return Err(backend_module(
                             LoweringCause::PlannerInvariant,
                             "two pending-Vis effect owners disagree on one declaration target"
@@ -10645,18 +10668,16 @@ pub(super) struct ContinuationCandidateLedger {
 impl ContinuationCandidateLedger {
     /// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (c): totality ranges over
     /// the candidates a defined Function could settle. An unsettled candidate
-    /// whose emission owner is a dead capturing worker is removed and
-    /// returned; a settled one stays and closes as before.
+    /// placed in a dead capturing worker is removed and returned; a settled
+    /// one stays and closes as before.
     fn exclude_dead_owners(
         &mut self,
-        dead: &BTreeSet<ContinuationEmissionOwner>,
+        dead: &BTreeSet<ContinuationCallIdentity>,
     ) -> BTreeSet<ContinuationCallIdentity> {
         let excluded = self
             .candidates
             .iter()
-            .filter(|identity| {
-                dead.contains(&identity.emission_owner()) && !self.settled.contains_key(*identity)
-            })
+            .filter(|identity| dead.contains(*identity) && !self.settled.contains_key(*identity))
             .cloned()
             .collect::<BTreeSet<_>>();
         for identity in &excluded {
@@ -11290,12 +11311,12 @@ impl ContinuationClaimLedger {
                 // caller may be unentered, but only when no evaluator lowered
                 // its source Construct in any function.
                 // RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (c): a caller
-                // owned by a capturing worker that was never defined is the
+                // placed in a capturing worker that was never defined is the
                 // third unentered case, under the same source condition.
                 let unentered = (plan.has_pre_schema_relay_promotion(source, owner.selected_caller())
                     || dispositions.get(owner.selected_caller())
                         == Some(&CandidateDisposition::StaticallyUnselected)
-                    || dead_owners.contains(&owner.selected_caller().emission_owner()))
+                    || dead_owners.contains(&plan.k_emission_placement(owner.selected_caller())?))
                     && !lowered_construct_origins.contains(&source);
                 if !unentered {
                     #[cfg(feature = "px8-ds-test-support")]
@@ -11348,18 +11369,18 @@ impl ContinuationClaimLedger {
     /// RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY (c): `resolved = declared
     /// = planned` ranges over the tokens a defined Function owns. A dead
     /// capturing worker's Function declares its tokens and is never lowered,
-    /// so its tokens leave `planned` and `resolved` together; a dead-owned
-    /// token that some Function did declare, emit or discharge refuses.
+    /// so the tokens placed in it leave `planned` and `resolved` together; one
+    /// that some Function did declare, emit or discharge refuses.
     fn exclude_dead_owners(
         &mut self,
-        dead: &BTreeSet<ContinuationEmissionOwner>,
+        dead: &BTreeSet<ContinuationCallIdentity>,
         report: &str,
     ) -> Result<BTreeSet<ContinuationCallIdentity>, CraneliftBackendError> {
         let excluded = self
             .planned
             .iter()
             .chain(self.resolved.keys())
-            .filter(|identity| dead.contains(&identity.emission_owner()))
+            .filter(|identity| dead.contains(*identity))
             .cloned()
             .collect::<BTreeSet<_>>();
         for identity in &excluded {
@@ -12112,7 +12133,15 @@ pub(super) fn close_continuation_claim_ledger(
     let dead_owners = compiler.worker_demand.dead_emission_owners();
     let dead_scopes = compiler.worker_demand.dead_scopes();
     let dead_report = compiler.worker_demand.dead_set_report();
-    let _excluded_candidates = candidates.exclude_dead_owners(&dead_owners);
+    // A transported call is emitted by its destination, not by the worker that
+    // planned it, so the recorded placement says which calls died with one.
+    let mut dead_calls = BTreeSet::new();
+    for identity in &candidates.candidates {
+        if dead_owners.contains(&compiler.static_transition_plan.k_emission_placement(identity)?) {
+            dead_calls.insert(identity.clone());
+        }
+    }
+    let _excluded_candidates = candidates.exclude_dead_owners(&dead_calls);
     candidates.settle_statically_unselected(
         &compiler.static_transition_plan,
         &compiler.lowered_construct_origins,
@@ -12192,7 +12221,7 @@ pub(super) fn close_continuation_claim_ledger(
             "the continuation claim ledger went missing".to_string(),
         )
     })?;
-    let _excluded_tokens = claims.exclude_dead_owners(&dead_owners, &dead_report)?;
+    let _excluded_tokens = claims.exclude_dead_owners(&dead_calls, &dead_report)?;
     claims.close(&call_obligations)
 }
 

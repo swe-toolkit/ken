@@ -17,6 +17,8 @@ pub(in crate::cranelift_backend) use static_transition::{peel_checked_bracket_op
 pub(in crate::cranelift_backend) use static_transition::{ClosureArgumentFlowApplication, ClosureArgumentFlowRole};
 
 #[cfg(feature = "px8-ds-test-support")]
+pub(in crate::cranelift_backend) use static_transition::observe_static_run_words;
+#[cfg(feature = "px8-ds-test-support")]
 pub use static_transition::{
     with_forced_carrier_match_joins,
     with_recursive_residual_disposition_census, RecursiveResidualDispositionCensus,
@@ -62,6 +64,7 @@ pub use static_transition::{
     with_aggregate_ownership_meet_refusal_observations, AggregateOwnershipMeetRefusalObservation,
     with_static_formal_run_observations, StaticFormalRunObservation,
     with_closure_argument_response_row_observations, ClosureArgumentResponseRowObservation,
+    with_static_run_word_mutation, StaticRunWordMutation, StaticRunWordObservations, StaticRunWordSite,
     with_per_emitter_availability_diagnostics, PerEmitterAvailabilityDiagnostic,
     PerEmitterCaptureDiagnostic, PerEmitterMaterializationDiagnostic, PerEmitterOwnerDiagnostic,
     with_suppressed_execute_then_resume_response, with_suppressed_relay_promotion,

@@ -9038,22 +9038,22 @@ impl<'src> StaticTransitionPlan<'src> {
             }
             matched = true;
             let root = self.continuation_emission_root(call.token.emission_owner)?;
-            // A per-S copy binds only under its own root. Ordinary records are
+            // A per-S copy binds only under its own root, or inside the unit
+            // its recorded placement transports it into. Ordinary records are
             // never narrowed: dropping one would turn a binding into Ok(None),
             // which lowering reads as "take the ordinary path".
+            let identity = ContinuationCallIdentity {
+                token: call.token.clone(),
+                recursive_position: call.recursive_position,
+            };
             if matches!(root, ContinuationEmissionOwner::ClosureArgument(_))
                 && matches!(caller_root, Some(ContinuationEmissionOwner::ClosureArgument(_)))
                 && caller_root != Some(root)
+                && !self.k_call_is_placed_under(&identity, emitter)?
             {
                 continue;
             }
-            kept.push((
-                root,
-                ContinuationCallIdentity {
-                    token: call.token.clone(),
-                    recursive_position: call.recursive_position,
-                },
-            ));
+            kept.push((root, identity));
         }
         match kept.len() {
             0 if matched => Err(planner_error(

@@ -10501,6 +10501,25 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
+    /// The source occurrence a static argument run word of a transported
+    /// environment stands at. The field is read by `ordinal`, so the word the
+    /// envelope names there must be the one the environment record holds there.
+    fn checked_ih_static_run_origin(
+        &self,
+        transport: &CheckedIhEnvironmentTransport,
+        ordinal: u32,
+        named: (u32, u32, u32),
+    ) -> Result<StaticOriginId, CraneliftBackendError> {
+        let (argument, word, slot, origin) = self.static_transition_plan
+            .checked_ih_capture_run_coordinate(transport.source_owner(), transport.seat(), ordinal)?;
+        if (argument, word, slot) != named {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                "a static argument run word disagrees with its captured environment's position",
+            ));
+        }
+        Ok(origin)
+    }
+
     /// Apply one carried Direct checked-IH environment through its exact
     /// planner-issued continuation call. The only runtime selector is the
     /// already-validated Direct route variant.
@@ -10630,26 +10649,31 @@ impl<'a> Lowering<'a> {
         let environment = self.checked_ih_transport_child(
             builder, environment.into_operand(), transport,
         )?;
+        #[cfg(feature = "px8-ds-test-support")]
+        let envelope = {
+            let mut envelope = envelope;
+            crate::cranelift_backend::planning::observe_static_run_words(
+                crate::cranelift_backend::planning::StaticRunWordSite::Application, &mut envelope);
+            envelope
+        };
         let mut captures = Vec::with_capacity(worker_capture_count);
         for role in &envelope {
             if let ContinuationOrdinaryEnvelopeRole::WorkerCapture {
                 ordinal, source, ..
             } = role
             {
-                if let ContinuationWorkerCaptureSource::StaticArgumentRun { .. } = source {
-                    return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
-                        "a checked-IH application names a closure-argument worker's static argument run word, which native lowering does not assemble",
-                    ));
-                }
-                let ContinuationWorkerCaptureSource::Lexical(origin) = source else {
-                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                let origin = match source {
+                    ContinuationWorkerCaptureSource::Lexical(origin) => *origin,
+                    ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot } =>
+                        self.checked_ih_static_run_origin(transport, *ordinal, (*argument, *word, *slot))?,
+                    ContinuationWorkerCaptureSource::Seed => return Err(unsupported(LoweringCause::PlannerInvariant,
                         "CheckedIhApplicationResult",
                         "a Direct worker capture has no lexical source occurrence",
-                    ));
+                    )),
                 };
                 let operand =
                     self.emit_carrier_field(builder, environment, *ordinal as usize)?;
-                captures.push((*ordinal, *origin, operand));
+                captures.push((*ordinal, origin, operand));
             }
         }
 
@@ -11341,7 +11365,15 @@ impl<'a> Lowering<'a> {
                 unit.worker_body_origin(),
             )
         };
+        #[cfg(feature = "px8-ds-test-support")]
+        let envelope = {
+            let mut envelope = envelope;
+            crate::cranelift_backend::planning::observe_static_run_words(
+                crate::cranelift_backend::planning::StaticRunWordSite::ComposedReturn, &mut envelope);
+            envelope
+        };
         let mut ordinary = Vec::with_capacity(envelope.len() + transport.continuation_input_count());
+        let mut suffix = Vec::new();
         for role in &envelope {
             match role {
                 ContinuationOrdinaryEnvelopeRole::NonrecursiveConstructorField { .. } => {
@@ -11354,17 +11386,16 @@ impl<'a> Lowering<'a> {
                     ordinary.push(LoweringOperand::Carried(field));
                 }
                 ContinuationOrdinaryEnvelopeRole::WorkerCapture { ordinal, source, .. } => {
-                    if let ContinuationWorkerCaptureSource::StaticArgumentRun { .. } = source {
-                        return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
-                            "a composed return names a closure-argument worker's static argument run word, which native lowering does not assemble",
-                        ));
-                    }
-                    let ContinuationWorkerCaptureSource::Lexical(_) = source else {
-                        return Err(unsupported(LoweringCause::PlannerInvariant,
+                    let origin = match source {
+                        ContinuationWorkerCaptureSource::Lexical(origin) => *origin,
+                        ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot } =>
+                            self.checked_ih_static_run_origin(transport, *ordinal, (*argument, *word, *slot))?,
+                        ContinuationWorkerCaptureSource::Seed => return Err(unsupported(LoweringCause::PlannerInvariant,
                             "ComposedReturnRetKMatch",
                             "a continuation worker capture has no lexical source occurrence",
-                        ));
+                        )),
                     };
+                    suffix.push((*ordinal, origin));
                     // Means-(a): project the capture from the captured-environment
                     // carrier already present at the collapse — the same route the
                     // Direct application uses — never the InlineNoCall-absent worker.
@@ -11373,6 +11404,9 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
+        self.static_transition_plan.validate_checked_ih_capture_suffix(
+            transport.source_owner(), transport.seat(), &suffix,
+        )?;
         if inputs_view.len() != transport.continuation_input_count() {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "ComposedReturnRetKMatch",
