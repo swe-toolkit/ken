@@ -779,12 +779,16 @@ fn regular_size (observed : Result FileError FileMetadata) : Extent =
     Err _ ↦ Absent;
     Ok metadata ↦
       match metadata {
-        FileMetadata.MkFileMetadata size kind _ _ _ _ _ _ _ _ _ ↦
+        FileMetadata.MkFileMetadata size kind _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ↦
           match kind {
             FileKind.KFile ↦ Regular size;
             FileKind.KDirectory ↦ Irregular;
             FileKind.KSymlink ↦ Irregular;
-            FileKind.KOther ↦ Irregular
+            FileKind.KOther ↦ Irregular;
+            FileKind.KFifo ↦ Irregular;
+            FileKind.KSocket ↦ Irregular;
+            FileKind.KBlockDevice ↦ Irregular;
+            FileKind.KCharDevice ↦ Irregular
           }
       }
   }
