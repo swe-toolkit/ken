@@ -39,7 +39,7 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, freeze)
 
-import Capability.System.ErrorText (errno_text, io_error_text)
+import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
 import Capability.System.IO
   (ReadRangeComplete,
@@ -470,19 +470,9 @@ fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
-  match failure {
-    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
-    ResourceError.Closed ↦ t "Unrecognized error";
-    ResourceError.MalformedResource ↦ t "Unrecognized error";
-    ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
-    ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
-    ResourceError.BufferLimit ↦ t "Unrecognized error";
-    ResourceError.AllocationFailed ↦ t "Unrecognized error";
-    ResourceError.InvalidOffset ↦ t "Unrecognized error";
-    ResourceError.InvalidBounds ↦ t "Unrecognized error";
-    ResourceError.NoProgress ↦ t "Unrecognized error";
-    ResourceError.MappingLimit ↦ t "Unrecognized error"
+  match resource_io_error failure {
+    Some cause ↦ io_error_text cause;
+    None ↦ t "Unrecognized error"
   }
 
 -- Writes one line to stderr and exits with `code`, or with 3 if the write

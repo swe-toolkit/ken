@@ -42,7 +42,7 @@ import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.Buffer (BufferHandle)
 
-import Capability.System.ErrorText (errno_text, io_error_text)
+import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
 import Capability.System.IO (writeBytesAt)
 
@@ -678,19 +678,9 @@ fn about (name : Bytes) (why : Bytes) : Bytes =
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
-  match failure {
-    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
-    ResourceError.Closed ↦ t "Unrecognized error";
-    ResourceError.MalformedResource ↦ t "Unrecognized error";
-    ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
-    ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
-    ResourceError.BufferLimit ↦ t "Unrecognized error";
-    ResourceError.AllocationFailed ↦ t "Unrecognized error";
-    ResourceError.InvalidOffset ↦ t "Unrecognized error";
-    ResourceError.InvalidBounds ↦ t "Unrecognized error";
-    ResourceError.NoProgress ↦ t "Unrecognized error";
-    ResourceError.MappingLimit ↦ t "Unrecognized error"
+  match resource_io_error failure {
+    Some cause ↦ io_error_text cause;
+    None ↦ t "Unrecognized error"
   }
 
 const file_too_large : Bytes = errno_text 27
@@ -755,7 +745,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **A failed release drops the body's value.** `withResource` returns the
   body's error beside the release error, but not the body's value. A client
   that needs the value has to return it as an error, as `as_error` does.
-- **Copied code.** `resource_reason` is copied from `examples/base64`, with
-  the cause of a failed release added. The options loop and the loop over
-  standard input are the ones in `examples/unexpand`. No catalog function
-  reads standard input to its end.
+- **Copied code.** The options loop and the loop over standard input are the
+  ones in `examples/unexpand`. No catalog function reads standard input to its
+  end.

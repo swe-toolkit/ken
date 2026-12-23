@@ -50,7 +50,7 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, freeze)
 
-import Capability.System.ErrorText (errno_text, io_error_text)
+import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
 import Capability.System.IO
   (ReadRangeComplete,
@@ -511,19 +511,9 @@ proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode vis
 -- A host error carries its IOError, on open, read or release; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
-  match failure {
-    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
-    ResourceError.Closed ↦ t "Unrecognized error";
-    ResourceError.MalformedResource ↦ t "Unrecognized error";
-    ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
-    ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
-    ResourceError.BufferLimit ↦ t "Unrecognized error";
-    ResourceError.AllocationFailed ↦ t "Unrecognized error";
-    ResourceError.InvalidOffset ↦ t "Unrecognized error";
-    ResourceError.InvalidBounds ↦ t "Unrecognized error";
-    ResourceError.NoProgress ↦ t "Unrecognized error";
-    ResourceError.MappingLimit ↦ t "Unrecognized error"
+  match resource_io_error failure {
+    Some cause ↦ io_error_text cause;
+    None ↦ t "Unrecognized error"
   }
 
 fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
@@ -547,8 +537,8 @@ fn t (text : String) : Bytes = bytes_encode text
 ## Divergences from GNU base64
 
 Each was measured against GNU `base64` 9.7 with `LC_ALL=C`, except three
-paths this tool's tests do not provoke: a resource failure with no errno, a
-file of 2^53 octets or more, and a failed release. Those bullets say so.
+paths: a resource failure with no errno, a file of 2^53 octets or more, and a
+failed release. Those bullets say so.
 
 - **Partial output.** GNU writes the octets decoded before the first
   invalid symbol: `TWF=` and `TWF` print `Ma`, and `TW=u` and `TW Fu` print
@@ -576,7 +566,8 @@ file of 2^53 octets or more, and a failed release. Those bullets say so.
 - **Reasons without an errno.** `Capability denied` and `Capability
   revoked` are Ken's refusals, such as for an absolute path, `..` or a
   symbolic link, which GNU follows. A resource failure with no errno prints
-  `Unrecognized error`; that path needs a host failure and was not measured.
+  `Unrecognized error`; that path needs a host failure and was not measured
+  against GNU.
 - **The empty name.** An empty FILE names the working directory to the host,
   so the tool prints `base64: read error: Is a directory`, where GNU prints
   `base64: '': No such file or directory`.
@@ -586,10 +577,9 @@ file of 2^53 octets or more, and a failed release. Those bullets say so.
 - **A failed release.** If closing FILE or releasing the read buffer
   fails, the tool prints `base64: read error: REASON` with the host's reason
   and exits 1. Nobody has measured this path against GNU, so the tool
-  claims no parity for it. The `ReleaseFailed` arm of `resource_reason` is
-  reviewed, not pinned: no row of this tool's test makes a release fail,
-  and a checked law cannot name the prelude-private
-  `ResourceTraceIdentity` the constructor carries. A test can make a close
+  claims no parity for it. It is reviewed, not pinned: no row of this tool's
+  test makes a release fail. The reason comes from `resource_io_error`, and
+  that function's own test has a row for `ReleaseFailed`. A test can make a close
   fail: the `cat` tool's test does, with an `LD_PRELOAD` shim that fails
   `close`. This tool's test has no such shim; its only `LD_PRELOAD` shim
   caps the size of positioned reads.

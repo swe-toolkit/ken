@@ -87,7 +87,7 @@ more. Those bullets say so.
 - `Capability denied` and `Capability revoked` are Ken's refusals, such as
   for an absolute path, `..` or a symbolic link, which GNU follows. They have
   no errno. A resource failure with no errno prints `Unrecognized error`, and
-  was not measured.
+  was not measured against GNU.
 - **A failed release.** If closing `FILE` or releasing the read buffer
   fails, the tool prints `expand: NAME: REASON` with the reason for the
   host's error and exits 1. Any output already written stays written. This
