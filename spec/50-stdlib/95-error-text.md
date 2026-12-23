@@ -66,13 +66,12 @@ error number. There is no such override for other unlisted C `int` values.
 ## 3. Host boundary
 
 These functions cannot recover a code that the host has already
-classified as a named cause. For instance, Linux errno 1 (`EPERM`) can
-arrive as `PermissionDenied`, yielding `Permission denied` rather than
-its bare-errno text `Operation not permitted`. Similarly `ENOSYS` can
-arrive as `Unsupported` rather than `Other 38`; the latter would give
-`Function not implemented`. These distinctions matter to a tool reporting
-an operation such as `chmod`. This contract does not change the host's
-classification or the propagation of the payload in `Other`.
+classified as a named cause. For instance, `ENOSYS` arrives as
+`Unsupported` rather than `Other 38`; the latter would give `Function not
+implemented`. Linux errno 1 (`EPERM`) is not merged: it arrives as
+`Other 1` and gives `Operation not permitted`
+([38 §1.8](../30-surface/38-ffi-io.md)). This contract does not change the
+host's classification or the propagation of the payload in `Other`.
 
 `is_printable` is true for bytes 32 through 126 inclusive. `all_printable`
 is true when every byte satisfies `is_printable`, including on the empty

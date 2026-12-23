@@ -699,7 +699,8 @@ fn an_absolute_root_is_held_or_refused_in_one_line() {
             "link to /etc as root",
             open,
             "passwd",
-            Ok("KFile PermissionDenied"),
+            // EPERM: the file belongs to another user.
+            Ok("KFile Other"),
         );
     }
     assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");

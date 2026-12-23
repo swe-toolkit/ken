@@ -885,13 +885,13 @@ first operation that needs it, by a probe that performs none of the
 operation's effects. While the probe has found its facility absent, each
 listed operation returns `IOError.Unsupported` in its existing error
 form before using the facility, with no fallback, whatever errno the
-kernel or a policy such as seccomp gave the probe; a policy's `EPERM` is
-not `PermissionDenied` here. If a probe fails without establishing absence,
-the current operation stops at that facility check and reports the probe's
-error through the operation's existing error mapping. No availability
-verdict is cached, and the next operation that needs the facility probes
-again. An operation whose facility
-is present behaves as if no probe existed.
+kernel or a policy such as seccomp gave the probe; a policy's `EPERM` at
+the probe gives `Unsupported`, not `Other 1`. If a probe fails without
+establishing absence, the current operation stops at that facility check and
+reports the probe's error through the operation's existing error mapping. No
+availability verdict is cached, and the next operation that needs the
+facility probes again. An operation whose facility is present behaves as if
+no probe existed.
 
 | Facility | Needed by |
 |---|---|
@@ -906,6 +906,11 @@ Descriptor closure in a spawned child is performed by the C library's
 spawn machinery, whose mechanism Ken does not observe, so it is not
 probed. A policy that denies a host call outside this table reaches that
 operation's ordinary error mapping.
+
+(4) `EPERM` and `EACCES` are different causes. For every host operation, a
+failure with errno `EACCES` is `IOError.PermissionDenied`, and one with errno
+`EPERM` is `IOError.Other 1`. A refusal that Ken makes itself, with no errno,
+keeps its named cause. Item (3) decides a facility probe first.
 
 ### 1.9 Memory mappings as opaque runtime-owned regions and bounded views (ABI-S6)
 
@@ -1412,15 +1417,15 @@ resource-discipline errors, not `SystemError` causes. There is no parallel
 checked `IOError` identities:
 
 - `IOError.NotFound` for ENOENT;
-- `IOError.PermissionDenied` for EACCES or EPERM;
+- `IOError.PermissionDenied` for EACCES;
 - `IOError.InvalidInput` for a malformed plan: NUL in program,
   argument or environment bytes; an empty or `=`-containing key;
   duplicate/invalid descriptor entries; or empty argv at spawn;
 - `IOError.CapabilityDenied` when EXECUTE is absent;
 - `IOError.Revoked` when the originating grant was revoked;
 - `IOError.BrokenPipe` when writing to a closed pipe; and
-- `IOError.Other errno` for other failures, including ENOEXEC, E2BIG,
-  ETXTBSY and ECHILD.
+- `IOError.Other errno` for other failures, including EPERM, ENOEXEC,
+  E2BIG, ETXTBSY and ECHILD.
 
 The child begins with SIGPIPE at `SIG_DFL`: the spawn path explicitly
 resets Ken's ignored SIGPIPE, rather than relying on a particular Rust

@@ -5234,7 +5234,7 @@ mod tests {
     /// the FileError carrier for FsMetadata, the path and Io(Unsupported).
     /// Without the seam the same dispatch replies REPLY_METADATA.
     /// CLAIMED: ProcessHost::fs_metadata, host_error, file_error and set_reply
-    /// carry the refusal unchanged; EPERM is not PermissionDenied here.
+    /// carry the refusal unchanged; the probe's EPERM is not Other(1) here.
     /// THE GAP: the seam replaces the probe's syscall result; no real host
     /// lacking statx is exercised.
     #[cfg(target_os = "linux")]

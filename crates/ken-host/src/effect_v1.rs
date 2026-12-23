@@ -5517,6 +5517,11 @@ pub enum IoErrorIdentityV1 {
 /// The one host-neutral mapping from Rust I/O errors into Ken's semantic
 /// error identity. Both interpreter and native executors reify this value.
 pub fn io_error_identity_v1(error: &io::Error) -> IoErrorIdentityV1 {
+    // Rust gives EPERM and EACCES one kind. EPERM keeps its errno: the
+    // operation is not allowed at all, whatever the file's permission bits.
+    if error.raw_os_error() == Some(libc::EPERM) {
+        return IoErrorIdentityV1::Other(libc::EPERM);
+    }
     match error.kind() {
         io::ErrorKind::NotFound => IoErrorIdentityV1::NotFound,
         io::ErrorKind::PermissionDenied => IoErrorIdentityV1::PermissionDenied,
@@ -8641,6 +8646,25 @@ mod tests {
         assert!(!HostOpV1::MappingReadView.is_ambient());
         assert!(!HostOpV1::MappingWriteView.is_ambient());
         assert!(!HostOpV1::MappingAcquireFile.is_ambient());
+    }
+
+    /// Promise class: normative compatibility vector (38 §1.8 (4)).
+    /// MEASURED: the identity of four errors. CLAIMED: EPERM is told apart by
+    /// its errno, so an error of the same Rust kind with no errno, such as a
+    /// scope escape, keeps `PermissionDenied`. THE GAP: no system call is
+    /// made here; `rt_host_eperm_identity` in ken-cli takes both errnos from
+    /// the kernel.
+    #[test]
+    fn eperm_keeps_its_errno_and_eacces_is_permission_denied() {
+        let raw = |errno| io_error_identity_v1(&io::Error::from_raw_os_error(errno));
+        assert_eq!(raw(libc::EPERM), IoErrorIdentityV1::Other(1));
+        assert_eq!(raw(libc::EACCES), IoErrorIdentityV1::PermissionDenied);
+        assert_eq!(raw(libc::ENAMETOOLONG), IoErrorIdentityV1::Other(36));
+        let refused = io::Error::new(io::ErrorKind::PermissionDenied, "ScopeEscape");
+        assert_eq!(
+            io_error_identity_v1(&refused),
+            IoErrorIdentityV1::PermissionDenied
+        );
     }
 
     /// Promise class: normative compatibility vector. MEASURED: D4 retains its

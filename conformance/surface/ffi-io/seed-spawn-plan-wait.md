@@ -472,7 +472,7 @@ spawn clients declare `Process` and `FS AFull`. Spawn and wait use
 
 - promise class: durable invariant.
 - spec: §1.8 and §1.11.2–§1.11.4.
-- given: separately induce ENOENT with a missing absolute path; EACCES or EPERM
+- given: separately induce ENOENT with a missing absolute path; EACCES
   with a non-executable file and a valid executable control; ENOEXEC with an
   executable invalid image and a valid executable control; an empty-argv or
   malformed-byte plan; a request without EXECUTE; a write to a closed child
@@ -488,12 +488,12 @@ spawn clients declare `Process` and `FS AFull`. Spawn and wait use
   `operation_idempotence (ProcessOp SignalChild)`, then pass both results to
   `retry_guidance` with the same `Transient` input.
 - expect: host causes remain nested as `ResourceHostIO IOError`: ENOENT is
-  `NotFound`, EACCES/EPERM is `PermissionDenied`, ENOEXEC is `Other` carrying
+  `NotFound`, EACCES is `PermissionDenied`, ENOEXEC is `Other` carrying
   that errno, malformed input is `InvalidInput`, missing EXECUTE is
   `CapabilityDenied`, EPIPE is `BrokenPipe`, revoked resources retain
   `Revoked`, and ECHILD is `Other 10`.
-  Other host failures remain `Other errno`, including E2BIG and ETXTBSY when
-  the OS reports them. The catalog lift preserves the selected `ProcessOp`,
+  Other host failures remain `Other errno`, including EPERM, E2BIG and ETXTBSY
+  when the OS reports them. The catalog lift preserves the selected `ProcessOp`,
   known `ProcessResource (Some programBytes)`, original cause, and
   `NoSafeContext`; `None` remains `None`. `Closed`, `ResourceKindMismatch`,
   and `InvalidBounds` remain resource-discipline errors, not SystemError
