@@ -697,11 +697,18 @@ Boolean decision or its state:
   allowed and add no symbols.
 
 `list_append`, `list_concat`, and the Ω predicate `list_all` are the shared
-operations in `Data.Collections.Derived`. At `a : Type` and `c : Type`
-(level zero), the list equalities and checked propositions inhabit Ω at
-level zero. `Split`, `Pieces`, `Infix`, `And`, and `Or` carry evidence in
-`Type`; truncation gives a proposition, hiding the particular witness.
-Proof irrelevance applies to proofs, not to the propositions themselves.
+operations in `Data.Collections.Derived`:
+
+- `list_concat a [] = []`, and
+  `list_concat a (u :: us) = list_append a u (list_concat a us)`.
+- `list_all t p [] = Equal Bool True True`, and
+  `list_all t p (y :: ys) = ‖ And (p y) (list_all t p ys) ‖`.
+
+At `a : Type` and `c : Type` (level zero), the list equalities and checked
+propositions inhabit Ω at level zero. `Split`, `Pieces`, `Infix`, `And`,
+and `Or` carry evidence in `Type`; truncation gives a proposition, hiding
+the particular witness. Proof irrelevance applies to proofs, not to the
+propositions themselves.
 
 ### 4.2 Whole-word matching and infix search
 
@@ -1002,8 +1009,9 @@ additional cardinality and pigeonhole machinery. A quotient on a new
 by `DecEq q`, complexity bounds or a partition-refinement algorithm,
 and Nfa/Regex equivalence remain outside §5. An Nfa decision could
 compose with §3's `determinize`; a Regex-to-automaton link would need its
-own construction and language proof (§4.4). Neither is provided here. A future implementation of a
-faster algorithm must still prove the **same eight laws**.
+own construction and language proof (§4.4). Neither is provided here.
+A future implementation of a faster algorithm must still prove the
+**same eight laws**.
 
 
 ## 6. Cursor elements and the lexer input bridge
