@@ -16,8 +16,10 @@
 //!
 //! MEASURED: exit status and streams of one run per parity program, and the
 //! first refusal of the others.
-//! CLAIMED: a join of data has its own let slot as its source, whatever data
-//! its arms build; no callable reaches the boundary through that slot.
+//! CLAIMED: a join has its own let slot as its source when its arms build
+//! literals, primitive results, call results, variables with a source, or
+//! constructors of these. A record expression is not among them. No callable
+//! reaches the boundary through that slot.
 //! THE GAP: the rows do not observe which slot was read. The planner unit test
 //! `bracket_let_join_judges_each_constructor_field` pins the coordinate.
 

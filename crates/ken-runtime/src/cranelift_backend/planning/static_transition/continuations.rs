@@ -10182,10 +10182,10 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         assert_eq!(reached[0], ContinuationValueSourceAuthority::Open);
     }
 
-    /// A let-bound match whose first arm builds one constructor around `field`.
+    /// A let-bound match whose first arm builds one constructor of `fields`.
     /// Inside that arm `Var(0)` is the case binder, whose source is closed, and
     /// `Var(1)` is an outer let-bound closure, whose source is open.
-    fn bracket_let_field_join_fixture(field: RuntimeExpr) -> RuntimeExpr {
+    fn bracket_let_field_join_fixture(fields: Vec<RuntimeExpr>) -> RuntimeExpr {
         let first = "ctor:fixture::Data::First".to_owned();
         let second = "ctor:fixture::Data::Second".to_owned();
         let join = RuntimeExpr::Match {
@@ -10199,7 +10199,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
                     binders: 1,
                     body: RuntimeExpr::Construct {
                         constructor: "ctor:fixture::Data::Holder".to_owned(),
-                        args: vec![field],
+                        args: fields,
                     },
                 },
                 RuntimeMatchCase { constructor: second, binders: 0, body: unit() },
@@ -10224,11 +10224,13 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         }
     }
 
-    /// Durable invariant: a constructor in a result arm is data exactly when
-    /// every field is. MEASURED: whether the walk gives the let-bound join its
-    /// own slot, per field. CLAIMED: a field that could be a callable never
-    /// closes the join. THE GAP: a call's field is not planned here; the
-    /// native rows cover it.
+    /// Durable invariant: a constructor in a result arm closes the join only if
+    /// every one of its fields does, and a literal only if it holds no callable
+    /// at any depth. MEASURED: whether the walk gives the let-bound join its own
+    /// slot, per list of fields. CLAIMED: a field that could be a callable never
+    /// closes the join, wherever it stands. THE GAP: a call's field is not
+    /// planned here; the native rows cover it. A record expression is not
+    /// admitted as a field, and no row pins that.
     #[test]
     fn bracket_let_join_judges_each_constructor_field() {
         let int = |value: i64| RuntimeExpr::Value(RuntimeValue::Int(value.into()));
@@ -10244,22 +10246,43 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
             then_expr: Box::new(then_expr),
             else_expr: Box::new(else_expr),
         };
-        let closure_ref = RuntimeExpr::Value(RuntimeValue::ClosureRef {
+        let closure_ref = || RuntimeValue::ClosureRef {
             symbol: "decl:fixture::f".into(),
             captured: Vec::new(),
-        });
+        };
+        // The callable stands second, so reading only the first child misses it.
+        let holder = |second: RuntimeValue| RuntimeValue::Constructor {
+            constructor: "ctor:fixture::Data::Holder".to_owned(),
+            args: vec![RuntimeValue::Int(1.into()), second],
+        };
+        let record_value = |second: RuntimeValue| {
+            RuntimeExpr::Value(RuntimeValue::Record {
+                fields: vec![
+                    ("left".to_owned(), RuntimeValue::Int(1.into())),
+                    ("right".to_owned(), second),
+                ],
+            })
+        };
+        let data = || RuntimeValue::Int(2.into());
         let rows = [
-            ("literal", int(5), true),
-            ("primitive", add(int(1), int(2)), true),
-            ("closed variable", RuntimeExpr::Var(0), true),
-            ("branch", branch(int(1), add(int(1), int(2))), true),
-            ("closure", field_join_closure(), false),
-            ("closure literal", closure_ref, false),
-            ("open variable", RuntimeExpr::Var(1), false),
-            ("branch with a closure", branch(int(1), field_join_closure()), false),
+            ("literal", vec![int(5)], true),
+            ("primitive", vec![add(int(1), int(2))], true),
+            ("closed variable", vec![RuntimeExpr::Var(0)], true),
+            ("branch", vec![branch(int(1), add(int(1), int(2)))], true),
+            ("closure", vec![field_join_closure()], false),
+            ("closure literal", vec![RuntimeExpr::Value(closure_ref())], false),
+            ("open variable", vec![RuntimeExpr::Var(1)], false),
+            ("branch with a closure", vec![branch(int(1), field_join_closure())], false),
+            ("two literals", vec![int(1), int(2)], true),
+            ("closure in the second field", vec![int(1), field_join_closure()], false),
+            ("constructor value of data", vec![RuntimeExpr::Value(holder(data()))], true),
+            ("constructor value with a closure", vec![RuntimeExpr::Value(holder(closure_ref()))], false),
+            ("record value of data", vec![record_value(data())], true),
+            ("record value with a closure", vec![record_value(closure_ref())], false),
+            ("closure two values deep", vec![record_value(holder(closure_ref()))], false),
         ];
-        for (name, field, closes) in rows {
-            let expr = bracket_let_field_join_fixture(field);
+        for (name, fields, closes) in rows {
+            let expr = bracket_let_field_join_fixture(fields);
             let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
                 .unwrap_or_else(|error| panic!("{name} plans: {error}"));
             let outer = plan.root_occurrence.unwrap();
