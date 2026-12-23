@@ -24,6 +24,10 @@ lowering refuses every place it arrives.
 
 ## Settled inputs (origin/main `88768b7d0`)
 
+- **Three of these sites still refuse on `dc7dc701c`:** checked-IH application
+  (`lowering/core.rs:10590`), checked-IH transport (`:11047`) and composed
+  return (`:11308`). The other three are already handled there; M0 confirms
+  that with one fixture each. The lines below are at `88768b7d0`.
 - **Refusal sites, all `LoweringCause::Fragment` unless noted.** The ruling
   named five; grepping the lowering tree finds a sixth (units.rs).
   - `lowering/aggregates.rs:4381`: "a boundary closure environment holds a
