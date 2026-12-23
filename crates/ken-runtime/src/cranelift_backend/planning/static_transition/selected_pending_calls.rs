@@ -255,9 +255,10 @@ impl<'src> StaticTransitionPlan<'src> {
 /// executes; `executable_units` drops it on this same axis.
 fn executing_admission_owners(
     plan: &StaticTransitionPlan<'_>,
+    origins: &super::UnitEmissionOrigins,
     producer: StaticOriginId,
 ) -> Result<Vec<ContinuationEmissionOwner>, CraneliftBackendError> {
-    let mut owners = super::emission_owners_containing(plan, producer)?;
+    let mut owners = super::emission_owners_containing(plan, origins, producer)?;
     owners.retain(|owner| !matches!(owner,
         ContinuationEmissionOwner::Predeclared(function)
             if plan.closure_arguments.static_declarations.contains(function)));
@@ -277,6 +278,7 @@ fn plan_selected_pending_calls(
 ) -> Result<BTreeMap<(ContinuationEmissionOwner, StaticOriginId), PendingCallAdmission>, CraneliftBackendError> {
     let units = plan.continuation_units()?;
     let contexts = plan.continuation_contexts()?;
+    let origins = super::UnitEmissionOrigins::of(plan)?;
     let mut by_producer = BTreeMap::new();
     for occurrence in plan.source_occurrences.iter() {
         let Some(occurrence) = occurrence else {
@@ -298,7 +300,7 @@ fn plan_selected_pending_calls(
         let producer = plan.semantic.child_origin(eliminator_origin, 0)?;
         // One admission per emission owner that lowers this eliminator: each
         // closure-argument copy reads its own units, contexts and rows below.
-        for emission_owner in executing_admission_owners(plan, producer)? {
+        for emission_owner in executing_admission_owners(plan, &origins, producer)? {
             let recursive_cases: Vec<_> = cases
                 .iter()
                 .filter(|case| !case.recursive_positions.is_empty())

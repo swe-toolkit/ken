@@ -1,0 +1,196 @@
+//! RT-NATIVE-TREE-MIRROR-K-CAPTURE-STATIC-SOURCE: the answer of a bracket's
+//! body has a closed static source.
+//!
+//! Each program calls a self-recursive host procedure inside a bracket's body
+//! and branches on its result. The branch is the body's answer. It is
+//! let-bound, and the bracket's own release continuation captures it, so
+//! response specialization needs a static source for that let.
+//!
+//! Promise classes, per row:
+//! - the parity rows: durable invariants. Status and both output streams agree
+//!   with `ken run`. Every row but `y3` returns the arm's field as its exit
+//!   status, so an arm that lost its value cannot pass; `y3` takes an error
+//!   arm, whose status is fixed.
+//! - the refusal rows: durable invariants. A field that could be a callable
+//!   refuses by name and leaves no artifact.
+//!
+//! MEASURED: exit status and streams of one run per parity program, and the
+//! first refusal of the others.
+//! CLAIMED: a join has its own let slot as its source when its arms build
+//! literals, primitive results, call results, variables with a source, or
+//! constructors of these. A record expression is not among them. No callable
+//! reaches the boundary through that slot.
+//! THE GAP: the rows do not observe which slot was read. The planner unit test
+//! `bracket_let_join_judges_each_constructor_field` pins the coordinate.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
+
+struct Row {
+    fixture: &'static str,
+    root: tempfile::TempDir,
+}
+
+impl Row {
+    fn new(fixture: &'static str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("profile.json"), PROFILE).unwrap();
+        fs::write(root.path().join("input.bin"), b"0123456789abcdef").unwrap();
+        fs::create_dir(root.path().join("build")).unwrap();
+        Self { fixture, root }
+    }
+
+    fn ken(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+        command
+            .current_dir(self.root.path())
+            .env_remove("RUST_MIN_STACK");
+        command
+    }
+
+    fn source(&self) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native_bracket_answer")
+            .join(self.fixture)
+    }
+
+    fn interpret(&self) -> Output {
+        self.ken().arg("run").arg(self.source()).output().unwrap()
+    }
+
+    fn build(&self) -> Output {
+        self.ken()
+            .arg("native-build")
+            .arg(self.source())
+            .args(["build", "profile.json"])
+            .output()
+            .unwrap()
+    }
+}
+
+fn agrees(fixture: &'static str, expected: i32) {
+    let row = Row::new(fixture);
+    let interpreted = row.interpret();
+    assert_eq!(
+        interpreted.status.code(),
+        Some(expected),
+        "{fixture}: {interpreted:?}"
+    );
+    let built = row.build();
+    assert_eq!(built.status.code(), Some(0), "{fixture}: {built:?}");
+    let executable = String::from_utf8(built.stdout).unwrap();
+    let native = Command::new(row.root.path().join(executable.trim()))
+        .current_dir(row.root.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        native.status.code(),
+        Some(expected),
+        "{fixture}: {native:?}"
+    );
+    assert_eq!(native.stdout, interpreted.stdout, "{fixture}: stdout");
+    assert_eq!(native.stderr, interpreted.stderr, "{fixture}: stderr");
+}
+
+fn refuses(fixture: &'static str, reason: &str) {
+    let row = Row::new(fixture);
+    let built = row.build();
+    let stderr = String::from_utf8(built.stderr).unwrap();
+    assert_eq!(built.status.code(), Some(1), "{fixture}: {stderr}");
+    assert_eq!(
+        stderr
+            .lines()
+            .find(|line| line.starts_with("error["))
+            .and_then(|line| line.split_once("unsupported runtime-IR lowering: "))
+            .map(|(_, reason)| reason),
+        Some(reason),
+        "{fixture}: {stderr}"
+    );
+    assert_eq!(
+        fs::read_dir(row.root.path().join("build")).unwrap().count(),
+        0,
+        "{fixture}: the refused build left an artifact"
+    );
+}
+
+#[test]
+fn an_error_arm_that_builds_a_literal_agrees() {
+    agrees("y3_error_arm.ken", 84);
+}
+
+#[test]
+fn a_field_bound_by_the_branch_agrees() {
+    agrees("y7_bound_field.ken", 2);
+}
+
+#[test]
+fn a_literal_field_agrees() {
+    agrees("w2_literal_field.ken", 5);
+}
+
+#[test]
+fn a_primitive_field_agrees() {
+    agrees("w4_primitive_field.ken", 3);
+    agrees("y8_computed_field.ken", 42);
+}
+
+#[test]
+fn a_primitive_over_a_parameter_agrees() {
+    agrees("a2_primitive_of_parameter.ken", 11);
+}
+
+/// The same shape under one bracket refused through the bracket plane, with
+/// the same reason in a different wrapper.
+#[test]
+fn an_answer_under_one_bracket_agrees() {
+    agrees("q4_one_bracket.ken", 10);
+}
+
+#[test]
+fn a_declaration_call_field_agrees() {
+    agrees("m1_call_field.ken", 23);
+}
+
+#[test]
+fn a_branch_field_agrees() {
+    agrees("k4_branch_field.ken", 33);
+    agrees("w3_branch_on_result_field.ken", 61);
+}
+
+/// A closure written in the field leaves the answer without a source.
+#[test]
+fn a_closure_field_refuses() {
+    refuses(
+        "f3_closure_field.ken",
+        "StaticBracketResponsePlane: a bracket-bearing response plane is statically \
+         infeasible: a K capture has no closed static source coordinate",
+    );
+}
+
+/// The functions here are recursive, so the call or the name survives to the
+/// planner; a non-recursive one is unfolded into its body first. A declaration
+/// call is admitted as a field whatever it returns, and lowering refuses.
+#[test]
+fn a_field_that_holds_a_declared_function_refuses() {
+    for fixture in [
+        "m2_call_returns_function.ken",
+        "m3_call_returns_holder.ken",
+        "f4_function_name.ken",
+        "f5_partial_call.ken",
+    ] {
+        refuses(fixture, "Call: callee is not a closure");
+    }
+}
+
+/// A primitive applied to too few arguments is a function, so the rule that a
+/// primitive call is data holds only because this refuses.
+#[test]
+fn a_partly_applied_primitive_field_refuses() {
+    refuses(
+        "f6_partial_primitive.ken",
+        "PrimitiveCall: add_int expects 2 args, got 1",
+    );
+}

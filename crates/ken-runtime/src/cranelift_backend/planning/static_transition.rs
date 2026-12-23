@@ -889,6 +889,38 @@ fn runtime_value_lifetime(value: &crate::RuntimeValue) -> PlannedReferentLifetim
 }
 
 
+/// The source origins each emittable unit emits, read once for a pass that
+/// asks about many seats. Reading them walks every source occurrence, so a
+/// pass that read them per seat cost seats x units x occurrences.
+pub(super) struct UnitEmissionOrigins(
+    BTreeMap<(PredeclaredFunctionId, StaticOriginId), BTreeSet<StaticOriginId>>,
+);
+
+impl UnitEmissionOrigins {
+    pub(super) fn of(plan: &StaticTransitionPlan<'_>) -> Result<Self, CraneliftBackendError> {
+        let mut origins = BTreeMap::new();
+        for unit in plan.emittable_units()? {
+            let key = (unit.function(), unit.body_occurrence());
+            origins.insert(key, plan.emission_source_origins(key.0, key.1)?);
+        }
+        Ok(Self(origins))
+    }
+
+    fn emits(
+        &self,
+        plan: &StaticTransitionPlan<'_>,
+        function: PredeclaredFunctionId,
+        body: StaticOriginId,
+        origin: StaticOriginId,
+    ) -> Result<bool, CraneliftBackendError> {
+        match self.0.get(&(function, body)) {
+            Some(origins) => Ok(origins.contains(&origin)),
+            // Not a planned unit: the uncached reader reports why.
+            None => Ok(plan.emission_source_origins(function, body)?.contains(&origin)),
+        }
+    }
+}
+
 /// Every emission owner under which an inline synthesized aggregate is built.
 ///
 /// The seven sources are (a) predeclared units containing the seat, (b)
@@ -912,6 +944,7 @@ fn runtime_value_lifetime(value: &crate::RuntimeValue) -> PlannedReferentLifetim
 /// relation instead.
 fn emission_owners_containing(
     plan: &StaticTransitionPlan<'_>,
+    origins: &UnitEmissionOrigins,
     origin: StaticOriginId,
 ) -> Result<Vec<ContinuationEmissionOwner>, CraneliftBackendError> {
     let mut owners = Vec::new();
@@ -920,10 +953,7 @@ fn emission_owners_containing(
     // so synthesized records are issued to every generated emission that
     // actually contains this seat.
     for unit in plan.emittable_units()? {
-        if plan
-            .emission_source_origins(unit.function(), unit.body_occurrence())?
-            .contains(&origin)
-        {
+        if origins.emits(plan, unit.function(), unit.body_occurrence(), origin)? {
             // The owner the unit's body is lowered under (`define_unit_body`):
             // `ClosureArgument(S)` for a closure-argument unit, otherwise
             // `Predeclared(function)`. Issuing under the bare function would
@@ -965,7 +995,7 @@ impl StaticTransitionPlan<'_> {
         &self,
         origin: StaticOriginId,
     ) -> Result<Vec<ContinuationEmissionOwner>, CraneliftBackendError> {
-        emission_owners_containing(self, origin)
+        emission_owners_containing(self, &UnitEmissionOrigins::of(self)?, origin)
     }
 }
 
@@ -995,9 +1025,10 @@ fn response_effect_emits_seat(
 
 fn inline_synthesized_seat_emission_owners(
     plan: &StaticTransitionPlan<'_>,
+    origins: &UnitEmissionOrigins,
     seat: StaticOriginId,
 ) -> Result<Vec<ContinuationEmissionOwner>, CraneliftBackendError> {
-    let mut owners = emission_owners_containing(plan, seat)?;
+    let mut owners = emission_owners_containing(plan, origins, seat)?;
     if plan.static_response_plan_installed {
         if !plan.bracket_settlements.regions.is_empty() && plan.bracket_rows.is_empty() {
             if let Some(infeasible) = plan.static_response_infeasible.as_ref() {
@@ -1089,10 +1120,7 @@ fn inline_synthesized_seat_emission_owners(
     // minting does not read this source: its frame owner is keyed by the
     // emission owner, and a context's pending-Vis frame is `Context(id)`.
     for context in &plan.continuation_contexts {
-        if plan
-            .emission_source_origins(context.raw_owner(), context.worker_body_origin())?
-            .contains(&seat)
-        {
+        if origins.emits(plan, context.raw_owner(), context.worker_body_origin(), seat)? {
             owners.push(ContinuationEmissionOwner::Specialization(
                 context.enclosing_specialization(),
             ));
