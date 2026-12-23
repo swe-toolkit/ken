@@ -341,9 +341,9 @@ fn carrier_word_join_refuses_residual_predecessor_without_a_residual_plane() {
 }
 
 /// Promise: durable invariant. MEASURED: the concrete RecursiveBackedge
-/// scalar-operand refusal leaves the feedback flag and origin Cell empty.
+/// scalar-operand refusal leaves the feedback flag and refusal record empty.
 /// CLAIMED: a non-admission error cannot induce a carrier re-plan. GAP: the
-/// driver wrapper is independently pinned with this untouched Cell.
+/// driver wrapper is independently pinned with this empty record.
 #[test]
 fn recursive_backedge_refusal_does_not_mark_scalar_admission() {
     let seed_env = NativeSeedEnvironment::empty(
@@ -453,10 +453,69 @@ fn result_origin_and_exit_payload_independently_guard_ret_scalar_join() {
     }
 }
 
+/// Promise: durable invariant. MEASURED: a module compile whose scalar join is
+/// refused, with no driver to plan it again, returns that refusal; the same
+/// program with scalar arms compiles. CLAIMED: an attempt that lowered on past
+/// a refused join never yields its module, so no stand-in reaches an artifact.
+/// GAP: the retry itself is `rt_scalar_feedback_bound_process`.
+#[test]
+fn an_attempt_with_a_refused_scalar_join_is_its_refusal() {
+    let program = |ok: RuntimeExpr, err: RuntimeExpr| RuntimeExpr::Let {
+        value: Box::new(RuntimeExpr::Match {
+            scrutinee: Box::new(console_write_effect()),
+            cases: vec![
+                crate::RuntimeMatchCase {
+                    constructor: "ctor:prelude::Result::Ok".to_string(),
+                    binders: 1,
+                    body: ok,
+                },
+                crate::RuntimeMatchCase {
+                    constructor: "ctor:prelude::Result::Err".to_string(),
+                    binders: 1,
+                    body: err,
+                },
+            ],
+            default: RuntimeTrap {
+                code: RuntimeTrapCode::PatternMatchFailure,
+                message: "refused join fixture".to_string(),
+            },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+        }),
+        body: Box::new(RuntimeExpr::Construct {
+            constructor: crate::EXIT_SUCCESS_CONSTRUCTOR.to_string(),
+            args: Vec::new(),
+        }),
+    };
+    let number = |value: i64| RuntimeExpr::Value(RuntimeValue::Int(value.into()));
+    let some = |value: i64| RuntimeExpr::Construct {
+        constructor: "ctor:prelude::Option::Some".to_string(),
+        args: vec![number(value)],
+    };
+    emit_process_entrypoint_object_with_cranelift(
+        &program(number(1), number(2)),
+        "ken_scalar_join_admitted",
+    )
+    .expect("the same join with scalar arms compiles");
+    let error = emit_process_entrypoint_object_with_cranelift(
+        &program(some(1), some(2)),
+        "ken_scalar_join_refused",
+    )
+    .expect_err("a refused scalar join must not yield a module");
+    assert!(
+        matches!(
+            error,
+            CraneliftBackendError::Unsupported(UnsupportedLowering { construct: "Match", ref reason, .. })
+                if reason == "dynamic arms must produce scalar Int or Bool values"
+        ),
+        "{error:?}"
+    );
+}
+
 /// Promise: durable invariant. MEASURED: a direct test Lowering with no
-/// feedback Cell returns its original scalar refusal rather than panicking.
+/// feedback record returns its original scalar refusal rather than panicking.
 /// CLAIMED: inert test constructors do not become a second admission route.
-/// GAP: module-backed constructors always install a Cell; the Nat pin checks it.
+/// GAP: module-backed constructors always install a record;
+/// `an_attempt_with_a_refused_scalar_join_is_its_refusal` covers them.
 #[test]
 fn direct_lowering_without_feedback_cell_returns_original_refusal() {
     let source = RuntimeExpr::Match {
