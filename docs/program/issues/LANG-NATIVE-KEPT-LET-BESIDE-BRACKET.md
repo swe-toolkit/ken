@@ -54,6 +54,10 @@ the others are the Adversary's.
 Treat anchors as perishable. If a fixed input is false on the landed base,
 stop and report the mismatch.
 
+**Split 2026-12-23.** The first of the two ruled changes lands inside
+`RT-NATIVE-FUNCTION-PARAMETER-FORWARDED` (`fcd68267b`), which builds all six
+refused programs. This package keeps the second change and its rows.
+
 ## Deliverable
 
 AC-0, to the Architect before code: which side changes. Either the bracket

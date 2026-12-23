@@ -29,6 +29,10 @@ named refusal, in a time like that of the other tools.
 - **Not the cause:** the depth of the loop over standard input. That loop calls
   itself twice per level at a constant depth of 54. With the depth set to 0, 2
   and 5, the build still had no answer after 100 s.
+- **A second program:** `examples/mv` at `06d23e108` does not finish either. Its
+  cut is in `/workspaces/ken/tmp/ergo-implementer-scratch/mv/`.
+- **A related limit:** the native build of `kv_service` passes 12 GB of memory
+  on main after about 11 minutes. State whether it is the same cause.
 - Programs, compiler and logs: `/workspaces/ken/tmp/wc-native-build/` (`d0`,
   `d2`, `d5`).
 
@@ -46,8 +50,8 @@ stop and report the mismatch; do not build around it.
 ## Acceptance
 
 - **AC-0 (Architect).** Rules the repair from the first two results.
-- **AC-1.** The cut and `wc.ken.md` both finish. If `wc` is then refused, the
-  refusal is recorded by name and is not this package's to repair.
+- **AC-1.** The cut, `wc.ken.md` and `mv.ken.md` all finish. If one is then
+  refused, the refusal is recorded by name and is not this package's to repair.
 - **AC-2.** A row counts the stage's work at two sizes of the cut and fails if
   it doubles for each added piece.
 - **AC-3.** Undoing the repair makes AC-2's row fail. No program that builds
