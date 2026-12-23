@@ -98,9 +98,12 @@ GNU diagnostic text.
 order, not from a second copy. `printf_pieces_octets` concatenates the results
 in order. Neither function appends a terminator.
 
-At execution, `%b` uses `PrintfArgumentEscapes`, `%q` uses
-[`quote_operand_bytes`](87-shell-escape-quoting.md), and the caller owns argument
-lookup, repeating a format and all decisions to emit, stop or warn.
+At execution, `%b` uses `PrintfArgumentEscapes` and `%q` uses
+[`shell_escape_operand_bytes`][printf-operand-quoting] from
+`Data.Text.ShellEscape`. The caller owns argument lookup, repeating a
+format and all decisions to emit, stop or warn.
+
+[printf-operand-quoting]: 87-shell-escape-quoting.md#6-printf-operand-quoting
 
 ## 2. Integer operands
 

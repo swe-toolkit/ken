@@ -22,7 +22,8 @@ pub fn shell_escape_control (b : UInt8) : Bool
 The `Bytes` adapter uses `bytes_to_list` on input and `list_to_bytes` on
 output. The client supplies the diagnostic prefix, punctuation, and error
 text. The adapter and list operation are total, including on sequences that
-cannot occur in an operating-system argument.
+cannot occur in an operating-system argument. For `printf` operands, use
+[the separate `%q` operation below](#6-printf-operand-quoting).
 
 ## 2. Whole-operand choice
 
@@ -256,3 +257,46 @@ The package is complete when all eleven named laws have checked proofs
 without new trust. The guard tables and concrete output vectors are checked
 by value, including positional distinctions within the printable range.
 A printable-output check over tested inputs is not an additional theorem.
+
+## 6. Printf operand quoting
+
+[`printf`'s `%q`](97-printf-format.md) uses the C-locale operand spelling
+from the same package, `Data.Text.ShellEscape`:
+
+```ken
+pub fn shell_escape_operand_bytes (b : Bytes) : Bytes
+pub fn shell_escape_operand_needs_quote (xs : List UInt8) : Bool
+```
+
+The operand guard uses §2's needs-quote rule with one change: `:` is not an
+always-quote byte. It still quotes empty operands, leading `#` or `~`, lone
+braces, and operands containing any other always-quote byte. If the guard
+is false, return the original `Bytes` unchanged. If true, use
+`shell_escape_list` on the operand's byte list and convert the result back
+to `Bytes`. Colons stay eligible for double quotes; the rendering modes and
+nonprintable runs are unchanged, including the Ken extension for NUL (§4).
+
+For example, `%q` renders `a:b` as `a:b`, `it's:x` as `"it's:x"`, and
+`a:b c` as `'a:b c'`. The diagnostic function `shell_escape_bytes` still
+renders `a:b` as `'a:b'`.
+
+### Completion laws for `%q`
+
+```ken
+pub proof bare for shell_escape_operand_bytes
+      (b : Bytes) (bare : IsTrue (bool_not (shell_escape_operand_needs_quote (bytes_to_list b))))
+    : Equal Bytes (shell_escape_operand_bytes b) b
+```
+
+`bare` lets the client retain the original bytes when no quoting trigger
+is present.
+
+```ken
+pub proof quoted for shell_escape_operand_bytes
+      (b : Bytes) (needs : IsTrue (shell_escape_operand_needs_quote (bytes_to_list b)))
+    : Equal Bytes (shell_escape_operand_bytes b) (list_to_bytes (shell_escape_list (bytes_to_list b)))
+```
+
+`quoted` lets the client use the existing list rendering contract when a
+trigger is present. Both laws must check without new trust; the eleven
+diagnostic laws in §5 still apply unchanged.
