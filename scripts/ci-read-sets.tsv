@@ -352,7 +352,6 @@ crates/ken-elaborator/tests/cat_formal_languages_finite_reachability.rs	catalog/
 crates/ken-elaborator/tests/cat_formal_languages_lexer_bridge.rs	catalog/packages/	ken-elaborator::cat_formal_languages_lexer_bridge
 crates/ken-elaborator/tests/cat_formal_languages_minimisation.rs	catalog/packages/	ken-elaborator::cat_formal_languages_minimisation
 crates/ken-elaborator/tests/cat_formal_languages_nfa.rs	catalog/packages/	ken-elaborator::cat_formal_languages_nfa
-crates/ken-elaborator/tests/cat_formal_languages_regex.rs	catalog/packages/	ken-elaborator::cat_formal_languages_regex
 crates/ken-elaborator/tests/cat_gcd_acceptance.rs	catalog/packages/	ken-elaborator::cat_gcd_acceptance
 crates/ken-elaborator/tests/cat_gcd_public_commutes.rs	catalog/packages/	ken-elaborator::cat_gcd_public_commutes
 crates/ken-elaborator/tests/cat_gcd_zero_right.rs	catalog/packages/	ken-elaborator::cat_gcd_zero_right

@@ -230,12 +230,11 @@ language equality in both directions, and decidable emptiness through
 section 2. The ordinary `Core.Logic.And` and `unit_finite`/`bool_finite`
 values are generic catalog dependencies, not new trusted rules. Neither
 `DecEq q` nor `DecEq a` is needed in sections 1–3; no complexity promise
-is made. Section 4 defines `Regex a`, its independent Ω language predicate,
-finite repetition evidence, a derivative matcher using an explicit
-`DecEq a`, and six checked soundness/completeness laws. It depends on shared
-list concatenation/all-elements tools and Bool-truth lemmas in their owning
-packages, with no automaton conversion in this contract. Specifying §4
-does not claim its catalog build has landed. Section 5 specifies Dfa
+is made for sections 1–3. Section 4 defines class-valued `Regex c`, an
+independent Ω denotation, and bounded-state whole-word matching and infix
+search with an explicit class membership test. Four checked laws connect
+the decisions to that denotation. The package uses shared list and Boolean
+operations; it does not convert expressions to automata. Section 5 specifies Dfa
 language equivalence via a finite disagreement product and minimisation
 by canonical representatives **within `q`**, with eight checked laws.
 Neither decision requires `DecEq q`; only the named-state reachability
