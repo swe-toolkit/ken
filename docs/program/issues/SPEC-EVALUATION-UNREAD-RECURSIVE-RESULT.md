@@ -1,7 +1,7 @@
 ---
 id: SPEC-EVALUATION-UNREAD-RECURSIVE-RESULT
 title: "Chapter 42 says a method is applied to its recursive results and does not say that an unread one is not evaluated. State it, so both lanes answer to one rule"
-status: ready
+status: merged
 owner: spec
 size: S
 tier: T2

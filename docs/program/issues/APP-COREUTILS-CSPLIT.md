@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CSPLIT
 title: "Add csplit: cut a file at line numbers and at lines that match a pattern. First tool that searches text with the proved regular-expression matcher"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T2
