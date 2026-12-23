@@ -200,6 +200,7 @@ The line column excludes LF. A dash there means parse only. `True` and
   nested interval on 4,160 `a` bytes. Ken allows 255, rejects 256, and
   rejects 65 × 64 atoms before expanding the plan. These are parse-only
   checks; inspecting the compact plan is what locates the allocation guard.
+  In Ken, the bound check also takes priority over descending order.
 
 | Fixture | Pattern | Line | Result |
 |---|---|---|---|
@@ -207,6 +208,7 @@ The line column excludes LF. A dash there means parse only. `True` and
 | `bound_256` | `^a\{256\}$` | — | `Err TooBig` |
 | `nested_oversize` | `^\(a\{65\}\)\{64\}$` | — | `Err TooBig` |
 | `interval_huge` | `a\{99999\}` | — | `Err TooBig` |
+| `interval_bound_before_order` | `a\{99999,2\}` | — | `Err TooBig` |
 
 ## stdlib/text/basic-regex-incomplete-and-bad-intervals
 
@@ -216,7 +218,7 @@ The line column excludes LF. A dash there means parse only. `True` and
 - why: the escaped closer must exist before the content is checked. In
   `interval_escaped_backslash` two backslashes form a pair, leaving `}`
   unescaped. A complete delimiter does not excuse empty, bad, or descending
-  bounds.
+  bounds. In Ken, malformed content takes priority over the bound check.
 
 | Fixture | Pattern | Line | Result |
 |---|---|---|---|
@@ -228,6 +230,7 @@ The line column excludes LF. A dash there means parse only. `True` and
 | `interval_bad_content` | `a\{x\}` | — | `Err BadInterval` |
 | `interval_empty` | `a\{\}` | — | `Err BadInterval` |
 | `interval_descending` | `a\{3,2\}` | — | `Err BadInterval` |
+| `interval_syntax_before_bound` | `a\{99999x\}` | — | `Err BadInterval` |
 
 ## stdlib/text/basic-regex-other-parse-errors
 

@@ -171,6 +171,18 @@ const ROWS: &[Row] = &[
         Error("BadInterval"),
     ),
     ("interval_huge", br"a\{99999\}", br"", Error("TooBig")),
+    (
+        "interval_bound_before_order",
+        br"a\{99999,2\}",
+        br"",
+        Error("TooBig"),
+    ),
+    (
+        "interval_syntax_before_bound",
+        br"a\{99999x\}",
+        br"",
+        Error("BadInterval"),
+    ),
     ("bracket_unclosed", br"[a", br"", Error("UnmatchedBracket")),
     ("class_unknown", br"[[:foo:]]", br"", Error("BadClassName")),
     (
