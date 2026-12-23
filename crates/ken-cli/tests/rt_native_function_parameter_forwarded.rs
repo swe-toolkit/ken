@@ -299,8 +299,9 @@ proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console
 /// `v` = 2, passes on `next`, which captured 4, and calls back into the
 /// function that made it after an effect. The exit status is
 /// `100 * u + 10 * v + 4`. CLAIMED: each captured word is read from its own
-/// place, since any two of them exchanged give another status. THE GAP: three
-/// words of one type.
+/// place, since any two of them exchanged give another status. An exchange made
+/// at every call undoes itself when the closure is handed on an even number of
+/// times, so both parities run. THE GAP: three words of one type.
 #[test]
 fn a_nested_closure_keeps_its_captured_words_in_order() {
     let declarations = r#"proc handle (fuel : Nat) (go : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
@@ -308,15 +309,17 @@ fn a_nested_closure_keeps_its_captured_words_in_order() {
 proc walk (fuel : Nat) (u : Int) (v : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
   match fuel {
     Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int)));
-    Suc s ↦ handle (Suc Zero) (λd. walk s (add_int u d) v next)
+    Suc s ↦ handle TIMES (λd. walk s (add_int u d) v next)
   }
 proc start (first : Int) (second : Int) : HostIO AFull ExitCode visits [Console] =
   walk (Suc Zero) first (add_int first (1 : Int)) (λm. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m second))))"#;
-    assert_native_matches(
-        "word order",
-        &effect_program(declarations),
-        (124, "handle\n"),
-    );
+    for times in ["Zero", "(Suc Zero)"] {
+        assert_native_matches(
+            &format!("word order, handle {times}"),
+            &effect_program(&declarations.replace("TIMES", times)),
+            (124, "handle\n"),
+        );
+    }
 }
 
 /// Promise class: durable invariant. MEASURED: each program passes closures to
