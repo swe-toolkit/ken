@@ -34,6 +34,7 @@ pub struct BoundProcessEntrypoint {
     pub program_caps_constructor: RuntimeSymbol,
     pub authority: u8,
     pub fs_root_spec: ken_host::FsRootSpec,
+    pub symlink: ken_host::SymlinkPolicy,
     pub process_declared: bool,
     pub net_scope: u8,
     pub fs_root_binding: u64,
@@ -53,7 +54,7 @@ impl BoundProcessEntrypoint {
     }
 
     pub fn fs_root_binding_is_valid(&self) -> bool {
-        self.fs_root_binding == fs_root_plan_binding_v1(self.plan_hash, &self.fs_root_spec)
+        self.fs_root_binding == fs_root_plan_binding_v1(self.plan_hash, &self.fs_root_spec, self.symlink)
     }
 
     pub fn resolve_table_binding_is_valid(&self) -> bool {
@@ -69,12 +70,25 @@ pub fn root_execution_plan_binding_v1(plan_hash: u64, allow_root_execution: bool
     fnv1a_64(&bytes)
 }
 
-pub fn fs_root_plan_binding_v1(plan_hash: u64, spec: &ken_host::FsRootSpec) -> u64 {
+/// The launcher's spelling of the declared symlink policy.
+fn follow_flag(symlink: ken_host::SymlinkPolicy) -> u8 {
+    match symlink {
+        ken_host::SymlinkPolicy::NoFollow => 0,
+        ken_host::SymlinkPolicy::FollowWithinScope => 1,
+    }
+}
+
+pub fn fs_root_plan_binding_v1(
+    plan_hash: u64,
+    spec: &ken_host::FsRootSpec,
+    symlink: ken_host::SymlinkPolicy,
+) -> u64 {
     let mut bytes = b"ken.fs-root-plan-binding.v1\0".to_vec();
     bytes.extend_from_slice(&plan_hash.to_le_bytes());
     bytes.extend_from_slice(&spec.tag_v1().to_le_bytes());
     bytes.extend_from_slice(&(spec.bytes().len() as u64).to_le_bytes());
     bytes.extend_from_slice(spec.bytes());
+    bytes.push(follow_flag(symlink));
     fnv1a_64(&bytes)
 }
 
@@ -1295,6 +1309,7 @@ pub fn build_bound_process_starter_executable_artifact(
             entrypoint.allow_root_execution,
             crate::process_exit_status(crate::ProcessExitCode::Failure(0)).status,
             &entrypoint.fs_root_spec,
+            entrypoint.symlink,
             entrypoint.process_declared,
             entrypoint.net_scope,
             entrypoint.resolve_table.as_ref(),
@@ -2453,6 +2468,7 @@ pub(crate) fn process_starter_c_stub(
         false,
         1,
         &ken_host::FsRootSpec::default(),
+        ken_host::SymlinkPolicy::NoFollow,
         false,
         0,
         None,
@@ -2516,6 +2532,7 @@ fn process_starter_c_stub_for_authority(
     allow_root_execution: bool,
     root_denied_exit_status: i32,
     fs_root_spec: &ken_host::FsRootSpec,
+    symlink: ken_host::SymlinkPolicy,
     process_declared: bool,
     net_scope: u8,
     resolve_table: Option<&ken_host::FsRootSpec>,
@@ -2585,6 +2602,7 @@ extern long long ken_host_invocation_v1_init(
     uint64_t fs_root_tag,
     const unsigned char *fs_root,
     size_t fs_root_len,
+    uint64_t follow_within_scope,
     uint64_t authority,
     uint64_t plan_hash,
     uint64_t allow_root_execution,
@@ -2728,6 +2746,7 @@ int main(int argc, char **argv, char **envp) {
         __KEN_FS_ROOT_TAG__,
         KEN_FS_ROOT,
         __KEN_FS_ROOT_LEN__,
+        __KEN_FOLLOW_WITHIN_SCOPE__,
         __KEN_AUTHORITY__,
         KEN_ENTRYPOINT_PLAN_HASH,
         __KEN_ALLOW_ROOT_EXECUTION__,
@@ -2833,6 +2852,7 @@ int main(int argc, char **argv, char **envp) {
     .replace("__KEN_AUTHORITY__", &authority.to_string())
     .replace("__KEN_PLAN_HASH__", &plan_hash.to_string())
     .replace("__KEN_FS_ROOT_TAG__", &fs_root_spec.tag_v1().to_string())
+    .replace("__KEN_FOLLOW_WITHIN_SCOPE__", &follow_flag(symlink).to_string())
     .replace("__KEN_FS_ROOT_LEN__", &fs_root_spec.bytes().len().to_string())
     .replace(
         "__KEN_FS_ROOT_ARRAY_LEN__",
@@ -5763,10 +5783,11 @@ mod tests {
             target_symbol: "main".to_string(),
             program_caps_constructor: "MkProgramCaps".to_string(),
             authority: 2,
-            fs_root_binding: fs_root_plan_binding_v1(plan_hash, &fs_root_spec),
+            fs_root_binding: fs_root_plan_binding_v1(plan_hash, &fs_root_spec, ken_host::SymlinkPolicy::NoFollow),
             resolve_table: None,
             resolve_table_binding: resolve_table_plan_binding_v1(plan_hash, None),
             fs_root_spec,
+            symlink: ken_host::SymlinkPolicy::NoFollow,
             process_declared: false,
             net_scope: 0,
             plan_hash,
@@ -5788,10 +5809,11 @@ mod tests {
             target_symbol: "main".to_string(),
             program_caps_constructor: "MkProgramCaps".to_string(),
             authority: 2,
-            fs_root_binding: fs_root_plan_binding_v1(plan_hash, &original),
+            fs_root_binding: fs_root_plan_binding_v1(plan_hash, &original, ken_host::SymlinkPolicy::NoFollow),
             resolve_table: None,
             resolve_table_binding: resolve_table_plan_binding_v1(plan_hash, None),
-            fs_root_spec: original,
+            fs_root_spec: original.clone(),
+            symlink: ken_host::SymlinkPolicy::NoFollow,
             process_declared: false,
             net_scope: 0,
             plan_hash,
@@ -5802,6 +5824,12 @@ mod tests {
         };
         assert!(entrypoint.fs_root_binding_is_valid());
         entrypoint.fs_root_spec = ken_host::FsRootSpec::ExecutionStartCwd(b"other".to_vec());
+        assert!(!entrypoint.fs_root_binding_is_valid());
+
+        // A changed symlink policy cannot reuse the binding either.
+        entrypoint.fs_root_spec = original;
+        assert!(entrypoint.fs_root_binding_is_valid());
+        entrypoint.symlink = ken_host::SymlinkPolicy::FollowWithinScope;
         assert!(!entrypoint.fs_root_binding_is_valid());
     }
 }

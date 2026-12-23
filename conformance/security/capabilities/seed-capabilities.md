@@ -389,11 +389,10 @@ effect. On the paired acceptance it asserts both the returned value/state and
 the exact handle-based host operation. Resolver observations may be recorded
 separately, but never count as the denied operation having run.
 
-For the real host, the positive mechanism is an `openat2` walk with
-`RESOLVE_BENEATH` and the selected symlink policy, or a component-wise `openat`
-fallback with `O_NOFOLLOW`; the operation consumes the resulting fd. A
-normalized-string check wrapped in a handle-shaped type does not satisfy these
-oracles.
+For the real host, the positive mechanism is a component-wise `openat` walk with
+`O_NOFOLLOW` that applies the selected symlink policy; the operation consumes
+the resulting fd. A normalized-string check wrapped in a handle-shaped type does
+not satisfy these oracles.
 
 This is a trusted-runtime-driver property, conformance-netted and **not
 kernel-proved**. The pairs below are the security net. A case that cannot fail
@@ -451,6 +450,39 @@ against a naive path-string implementation is not an acceptable substitute.
   rejects every symlink fails `inside`; one that follows strings without
   re-verifying beneath-root fails `link/x`; a VFS without a real `Symlink`
   node cannot reach either distinction.
+
+### security/capabilities/i5-followed-link-text
+
+- spec: ADR-0017 §4 step 4; `38 §1.12`
+- given: a real tree and the inode-keyed VFS with the same entries under root
+  `dir1`: files `f`, `d/g` and `sub/g`, directory `d/sub`, and symlinks
+  `d/up -> sub/../g`, `d/back -> sub/../../f`, `slash -> f/`,
+  `gone -> nothing/../f`, `out -> ../secret`, `loop -> loop`, and a chain of
+  41 symlinks to `f`; a `FollowWithinScope` capability for `dir1`
+- expect: reading `d/up` returns the bytes of `d/g`, not of `sub/g`; `d/back`
+  returns the bytes of `f`; `slash` is `NotDirectory`; `gone` is `NotFound`;
+  the 40th symlink of the chain reads `f`, and the 41st and `loop` are the
+  host's `ELOOP`; `out` is `CapabilityDenied` for exactly `ScopeEscape`, and
+  `secret` is never opened
+- why: the in-scope answers are the kernel's own. A resolver that applies `..`
+  when it reads the text, rather than where it stands, reads the wrong file for
+  `d/up` and refuses `d/back`; one that opens `..` by name can leave the root.
+
+### security/capabilities/i5-entry-operation-on-a-link
+
+- spec: ADR-0017 §4 step 4; `38 §1.12`
+- given: under root `dir1`, a symlink `link` to a directory outside the root
+  that holds `x`, and a symlink `dangling` to a missing name inside the root
+- expect: under either policy, `file_metadata link` reports a symlink,
+  `create_directory link` is `AlreadyExists`, `remove_directory link` is
+  `NotDirectory` whether or not it is recursive, `rename_file link moved` moves
+  the symlink, and `remove_file link` removes it. A `CreateNew` write to
+  `dangling` is `AlreadyExists` and creates nothing. The outside directory and
+  `x` are unchanged throughout. Under `NoFollow`, each operation on `link/x` is
+  `CapabilityDenied` for exactly `SymlinkDenied`
+- why: these operations name an entry, so nothing is followed and no policy is
+  consulted. A recursive remove built on a call that unlinks symlinks reports
+  success here; a create that follows makes the dangling link's target.
 
 ### security/capabilities/i5-absolute-target-pair
 **RED-UNTIL-I-5**
@@ -559,7 +591,8 @@ against a naive path-string implementation is not an acceptable substitute.
 - **I-5 AC0** handle-only seam / no byte-path bypass → G0
   (`i5-handle-only-seam-replaces-byte-path-bypass`).
 - **I-5 AC1–AC3** named pre-operation denials + non-degenerate accept arms →
-  G1 (`i5-dotdot-beneath-root-pair`), G2 (`i5-symlink-policy-pairs`), G3
+  G1 (`i5-dotdot-beneath-root-pair`), G2 (`i5-symlink-policy-pairs`,
+  `i5-followed-link-text`, `i5-entry-operation-on-a-link`), G3
   (`i5-absolute-target-pair`), G4 (`i5-right-not-held-pair`).
 - **I-5 AC3 product meet** → G5
   (`i5-product-attenuation-orientation-pair`).

@@ -1693,10 +1693,32 @@ returns a `FileError` with `FileOperation.OpMetadata`, `Some path`, and
 `ResourceHostIO IOError.Unsupported`.
 
 A metadata open requires no read access to the final entry and does not
-wait for a FIFO writer; under `NoFollow` it reports a final symlink as
-itself but returns `CapabilityDenied` for a symlink with trailing `/` or
-`/.`, or for any earlier-component symlink, and the same behavior applies
-to `ResourceOpenMode.ResourceMetadata`.
+wait for a FIFO writer. `file_metadata` reports a final symlink as itself,
+whatever the grant's symlink policy. `ResourceOpenMode.ResourceMetadata`
+does so under `NoFollow`; under `FollowWithinScope` it opens the entry the
+symlink leads to.
+
+The grant's symlink policy (`33 §3.2.1`) decides what happens at every
+other symlink: one at an earlier component, one with a trailing `/` or
+`/.`, and one at the final component of an operation that opens what the
+path names. Those are the reads, the directory open, `change_mode`,
+`append_file`, and every write except `CreatePolicy.CreateNew`.
+
+- Under `NoFollow` the operation returns `CapabilityDenied`.
+- Under `FollowWithinScope` the symlink's text is resolved from the
+  directory that holds the symlink. An absolute text, or a `..` that would
+  leave the FS root, is `CapabilityDenied`, and nothing outside the root is
+  opened. More than 40 symlinks in one path is the host's own `ELOOP`. A
+  symlink in a sticky, world-writable directory is followed only if the
+  effective user or that directory's owner owns it; otherwise the answer is
+  `PermissionDenied`. A symlink that leads back to the FS root answers as
+  the path `.` does.
+
+`create_directory`, `remove_file`, `remove_directory`, `rename_file` and a
+`CreatePolicy.CreateNew` write act on the final entry itself under either
+policy. So creating over a symlink is `AlreadyExists`, even if it dangles;
+removing or renaming one leaves the entry it leads to alone; and
+`remove_directory` on one is `NotDirectory`, recursive or not.
 
 Seven checked FS wrappers (`append_file`, `change_mode`, `create_directory`,
 `remove_directory`, `remove_file`, `rename_file` and `file_metadata`) are homed in

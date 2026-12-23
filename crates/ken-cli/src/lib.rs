@@ -412,6 +412,7 @@ where
     let cap = match host.mint_fs_cap_for_root(
         declared_fs.authority,
         &admitted.fs_root_spec,
+        admitted.symlink,
         effective_uid,
     ) {
         Ok(cap) => {

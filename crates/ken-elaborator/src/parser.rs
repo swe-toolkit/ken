@@ -3034,6 +3034,7 @@ impl Parser {
                         span: family_span,
                     });
                 }
+                let mut follow_within_scope = false;
                 let (authority, root, classes) = if family == "FS" {
                     let (authority, authority_span) = self.expect_con()?;
                     if !matches!(authority.as_str(), "ANone" | "APartial" | "AFull") {
@@ -3060,6 +3061,20 @@ impl Parser {
                     } else {
                         None
                     };
+                    if matches!(self.peek(), Token::ConId(_)) {
+                        let (word, word_span) = self.expect_con()?;
+                        if word != "FollowWithinScope" {
+                            return Err(ElabError::ParseError {
+                                msg: format!(
+                                    "expected 'FollowWithinScope' or ',' after the FS \
+                                     declaration, found '{word}'"
+                                ),
+                                span: word_span,
+                            });
+                        }
+                        end = word_span.end;
+                        follow_within_scope = true;
+                    }
                     (authority, root, Vec::new())
                 } else if family == "Net" {
                     // One or more space-separated class names, delimited by
@@ -3130,6 +3145,7 @@ impl Parser {
                     authority,
                     classes,
                     root,
+                    follow_within_scope,
                 });
                 if !matches!(self.peek(), Token::Comma) {
                     break;

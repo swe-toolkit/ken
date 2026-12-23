@@ -401,9 +401,9 @@ operands, there must be a directory. With two operands the second one decides:
 a directory takes the source in, and anything else is the new name.
 
 A DEST that is a symbolic link is neither. GNU follows it, and moves `a` into
-the directory that `ld` leads to. The host does not say where a link leads, so
-the tool cannot tell that case from a link to a file, which GNU replaces. It
-refuses both.
+the directory that `ld` leads to. The tool sees only the link itself, so it
+cannot tell that case from a link to a file, which GNU replaces. It refuses
+both.
 
 ```ken
 -- Replace existing files, and print the moves.
@@ -725,10 +725,9 @@ these stops the move, in this order:
    decide, not the names, because `a` and `./a` are the same file and so are two
    hard links. The kernel would rename one link to the other by doing nothing
    and calling it a success.
-2. **Either is a symbolic link.** The host refuses to rename a link or to
-   replace one. The tool does not leave this to the host. If `sym` leads to `a`,
-   then `mv sym a` would leave a link that leads to itself and no `a`, and the
-   tool cannot see where `sym` leads.
+2. **Either is a symbolic link.** The host would replace the one by the other.
+   If `sym` leads to `a`, then `mv sym a` would leave a link that leads to itself
+   and no `a`, and the tool cannot see where `sym` leads.
 3. **One is a directory and the other is not.**
 4. **This run has just put a file there.** An empty directory may be replaced,
    since nothing in it can be lost, and the kernel refuses for a full one.
@@ -1114,10 +1113,8 @@ in between. What can be lost then is always the file that the rename replaces:
   file that this run has put in the directory and puts its own there, the tool
   still refuses and nothing is lost. If the name is free at the check and taken
   before the rename, the newcomer is replaced as under `-n`.
-- **The link check.** A link that appears after the check is refused by the host,
-  whose own check has the same gap. A link that takes the source's name or the
-  destination's in that gap is moved or replaced, and the file it leads to is
-  not touched.
+- **The link check.** A link that takes the source's name or the destination's
+  after the check is moved or replaced, and the file it leads to is not touched.
 - **The same-file check.** If the names become links to one file after the check,
   the rename does nothing, and the tool says that it moved. Nothing is lost.
 
@@ -1131,11 +1128,11 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 - **Another filesystem.** The move is refused with `Invalid cross-device link`.
   GNU copies the file and removes the original.
-- **Symbolic links.** A link does not move, and nothing moves onto one or through
-  one: `mv sym z`, `mv a sym` and `mv a ld` fail with `Capability denied`. GNU
-  renames the link, replaces it, or moves `a` into the directory it leads to.
-  `mv -n a sym` is refused as well, where GNU says nothing. Links inside a
-  directory move with it.
+- **Symbolic links.** A link moves to a name that is free, as with GNU. It does
+  not replace anything, and nothing moves onto a link or through one: `mv sym b`,
+  `mv a sym` and `mv a ld` fail with `Capability denied`. GNU replaces `b` or
+  `sym`, or moves `a` into the directory that `ld` leads to. `mv -n a sym` is
+  refused as well, where GNU says nothing.
 - **Only paths under the working directory.** An absolute path and a path through
   `..` fail with `Capability denied`.
 - **Options.** `-b`, `-i`, `-u`, `-S`, `-Z`, `--backup`, `--context`, `--debug`,
@@ -1155,10 +1152,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 ## Authoring findings
 
-- **`rename_file` refuses a symbolic link**, as the source and as the
-  destination, though POSIX `rename` works on the link itself. `file_metadata`
-  does describe the link. Even if the host is repaired, a DEST that is a link has
-  to be refused here until a program can learn where a link leads.
+- **No operation reads a symbolic link's text.** `rename_file` and
+  `file_metadata` both work on the link itself, so a DEST that is a link has to
+  be refused here until a program can learn where a link leads.
 - **No rename that refuses to replace.** Linux has one, and `-n` needs it to be
   safe beside another process.
 - **The native build gave no answer.** `ken native-build` was stopped after 25

@@ -1,0 +1,649 @@
+//! RT-SYMLINK-LANE: a program whose FS declaration ends in
+//! `FollowWithinScope` follows a symbolic link that stays beneath its root,
+//! and one that does not ask is refused. Every row runs one Ken program as
+//! `ken run` and as a native artifact, each in its own child process and its
+//! own fresh tree.
+//!
+//! The entry outside the root is a FIFO that nobody writes to. Opening it for
+//! reading never returns, so a row that answers has not read it.
+#![cfg(target_os = "linux")]
+
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+// One interpreted row took under 2 s locally, checking included, and a native
+// row a few milliseconds. The limits leave room for a shared CI runner.
+const INTERPRETED: Duration = Duration::from_secs(60);
+const NATIVE: Duration = Duration::from_secs(20);
+
+const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
+
+const ASKS: &str = "program capabilities FS AFull FollowWithinScope\n";
+const DOES_NOT_ASK: &str = "program capabilities FS AFull\n";
+
+/// What every program shares: its imports, how it prints an answer, and the
+/// `main` that runs its own `perform` on the first argument.
+const SHARED: &str = r#"
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+
+fn other_text (loops : Bool) : String =
+  match loops { True |-> "ELOOP"; False |-> "Other" }
+
+fn cause_text (error : IOError) : String =
+  match error {
+    IOError.NotFound |-> "NotFound";
+    IOError.PermissionDenied |-> "PermissionDenied";
+    IOError.CapabilityDenied |-> "CapabilityDenied";
+    IOError.BrokenPipe |-> "BrokenPipe";
+    IOError.Interrupted |-> "Interrupted";
+    IOError.AlreadyExists |-> "AlreadyExists";
+    IOError.InvalidInput |-> "InvalidInput";
+    IOError.IsDirectory |-> "IsDirectory";
+    IOError.NotDirectory |-> "NotDirectory";
+    IOError.NotEmpty |-> "NotEmpty";
+    IOError.Unsupported |-> "Unsupported";
+    IOError.Revoked |-> "Revoked";
+    IOError.Other code |-> other_text (eq_int code (40 : Int))
+  }
+
+fn error_text (error : FileError) : Bytes =
+  match error { MkFileError _ _ cause |-> bytes_encode (cause_text cause) }
+
+proc say (text : Bytes) : HostIO AFull ExitCode visits [Console] =
+  host_bind AFull (Result IOError Unit) ExitCode
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (\_. host_pure AFull ExitCode ExitCode.Success)
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      match input {
+        MkProcessInput argv _ _ |->
+          match argv {
+            Nil |-> say (bytes_encode "usage");
+            Cons path _ |-> perform cap path
+          }
+      }
+  }
+"#;
+
+/// The program's text after its header and `SHARED`, for an operation that
+/// answers `Result FileError reply`.
+fn performing(import: &str, reply: &str, operation: &str, shown: &str) -> String {
+    format!(
+        r#"
+import {import}
+
+proc perform (cap : Cap AFull) (path : Bytes)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result FileError {reply}) ExitCode
+    ({operation})
+    (\answer. match answer {{
+      Err error |-> say (error_text error);
+      Ok found |-> say ({shown})
+    }})
+"#
+    )
+}
+
+fn on_fs(reply: &str, operation: &str) -> String {
+    format!("host_fs AFull (Result FileError {reply}) ({operation})")
+}
+
+fn unit(name: &str, arguments: &str) -> String {
+    performing(
+        &format!("Capability.Filesystem.Authority ({name})"),
+        "Unit",
+        &on_fs("Unit", &format!("{name} AFull cap path {arguments}")),
+        r#"bytes_encode "done""#,
+    )
+}
+
+const KINDS: &str = r#"
+fn kind_text (kind : FileKind) : Bytes =
+  bytes_encode (match kind {
+    FileKind.KFile |-> "KFile";
+    FileKind.KDirectory |-> "KDirectory";
+    FileKind.KSymlink |-> "KSymlink";
+    FileKind.KOther |-> "KOther";
+    FileKind.KFifo |-> "KFifo";
+    FileKind.KSocket |-> "KSocket";
+    FileKind.KBlockDevice |-> "KBlockDevice";
+    FileKind.KCharDevice |-> "KCharDevice"
+  })
+
+fn metadata_text (metadata : FileMetadata) : Bytes =
+  match metadata {
+    FileMetadata.MkFileMetadata _ kind _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ |-> kind_text kind
+  }
+"#;
+
+const BRACKETS: &str = r#"
+import Capability.System.Resource
+  (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError,
+   ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError,
+   ResourceBracketResult, resourceMetadata, withResource)
+
+fn bracket_text (outcome : ResourceBracketResult ResourceError Bytes) : Bytes =
+  match outcome {
+    ResourceBracketOk shown |-> shown;
+    ResourceBracketBodyError _ |-> bytes_encode "body error";
+    ResourceBracketReleaseError _ |-> bytes_encode "release error";
+    ResourceBracketBodyAndReleaseError _ _ |-> bytes_encode "body and release errors"
+  }
+"#;
+
+/// A tree with one name for each thing a link can mean. The root is `root`;
+/// everything else in `dir` is outside the grant.
+struct Tree {
+    dir: tempfile::TempDir,
+}
+
+impl Tree {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(root.join("d/sub")).unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        // `sub/g` is the wrong file that an early `..` would reach.
+        for (name, text) in [("f", "f"), ("d/g", "inner"), ("sub/g", "wrong")] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        let outside = dir.path().join("outside");
+        let made = Command::new("mkfifo").arg(&outside).status().unwrap();
+        assert!(made.success(), "mkfifo");
+        for (link, text) in [
+            ("in_scope", "f"),
+            ("dirlink", "d"),
+            ("d/up", "sub/../g"),
+            ("d/back", "sub/../../f"),
+            ("d/sub/above", ".."),
+            ("slash", "f/"),
+            ("dot", "f/."),
+            ("through-file", "f/../f"),
+            ("through-gone", "gone/../f"),
+            ("self", "."),
+            ("dangling", "gone"),
+            ("loop", "loop"),
+            ("out", "../outside"),
+            ("hop", "out"),
+            ("absolute", outside.to_str().unwrap()),
+            ("chain1", "f"),
+        ] {
+            symlink(text, root.join(link)).unwrap();
+        }
+        for n in 2..=41 {
+            symlink(format!("chain{}", n - 1), root.join(format!("chain{n}"))).unwrap();
+        }
+        Self { dir }
+    }
+
+    fn root(&self) -> PathBuf {
+        self.dir.path().join("root")
+    }
+
+    /// Every entry of the tree, outside included, by path.
+    fn entries(&self) -> Vec<(String, String)> {
+        fn visit(base: &Path, at: &Path, found: &mut Vec<(String, String)>) {
+            for entry in std::fs::read_dir(at).unwrap() {
+                let path = entry.unwrap().path();
+                let data = std::fs::symlink_metadata(&path).unwrap();
+                let mode = data.permissions().mode() & 0o7777;
+                let shown = if data.is_symlink() {
+                    format!("link {}", std::fs::read_link(&path).unwrap().display())
+                } else if data.is_dir() {
+                    visit(base, &path, found);
+                    format!("directory {mode:o}")
+                } else if data.is_file() {
+                    format!("file {mode:o} {}", std::fs::read_to_string(&path).unwrap())
+                } else {
+                    format!("other {mode:o}")
+                };
+                let name = path.strip_prefix(base).unwrap().display().to_string();
+                found.push((name, shown));
+            }
+        }
+        let mut found = Vec::new();
+        visit(self.dir.path(), self.dir.path(), &mut found);
+        found.sort();
+        found
+    }
+}
+
+/// What a row leaves behind: the one entry that changed, or none. The new
+/// entry's mode depends on the umask, so a file is compared by its text.
+type Change = Option<(&'static str, &'static str)>;
+
+/// One operand, the answer, and the change to the tree.
+type Row = (&'static str, &'static str, Change);
+
+/// Runs `command` in `root` and returns its stdout, or what went wrong.
+fn answer(mut command: Command, root: &Path, limit: Duration) -> String {
+    let mut child = command
+        .current_dir(root)
+        .env_remove("RUST_MIN_STACK")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn a row");
+    let started = Instant::now();
+    // A row prints a few bytes, so neither pipe can fill before it exits.
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return format!("no answer in {limit:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    if output.status.success() {
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    } else {
+        format!(
+            "{}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        )
+    }
+}
+
+/// Checks and builds `header`, `SHARED` and `program`, then runs it on each
+/// row's path in both lanes. All rows run before the assertion, so a failure
+/// names every wrong one.
+fn both_lanes(name: &str, header: &str, program: &str, rows: &[Row]) {
+    let ken = env!("CARGO_BIN_EXE_ken");
+    // Inside the checkout, so the program resolves the catalog.
+    let build = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let source = build.path().join(format!("{name}.ken"));
+    // Imports come first, whichever part they are in.
+    let (imports, rest): (Vec<&str>, Vec<&str>) = [SHARED, program]
+        .iter()
+        .flat_map(|part| part.split("\n\n"))
+        .partition(|block| block.trim_start().starts_with("import "));
+    let text = [header, &imports.join("\n\n"), "\n\n", &rest.join("\n\n")].concat();
+    std::fs::write(&source, text).unwrap();
+    let profile = build.path().join("profile.json");
+    std::fs::write(&profile, RESOURCE_PROFILE).unwrap();
+    let built = Command::new(ken)
+        .arg("native-build")
+        .args([&source, &build.path().join("native"), &profile])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{name}: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let artifact = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
+
+    let jobs: Vec<_> = rows
+        .iter()
+        .flat_map(|row| [("interpreted", row), ("native", row)])
+        .collect();
+    let next = AtomicUsize::new(0);
+    let wrong = Mutex::new(Vec::new());
+    std::thread::scope(|threads| {
+        for _ in 0..3 {
+            threads.spawn(|| {
+                while let Some(&(lane, &(path, expected, change))) =
+                    jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    let tree = Tree::new();
+                    let before = tree.entries();
+                    let (command, limit) = if lane == "native" {
+                        let mut command = Command::new(&artifact);
+                        command.arg(path);
+                        (command, NATIVE)
+                    } else {
+                        let mut command = Command::new(ken);
+                        command.arg("run").arg(&source).arg("--").arg(path);
+                        (command, INTERPRETED)
+                    };
+                    let found = answer(command, &tree.root(), limit);
+                    let changed: Vec<_> = tree
+                        .entries()
+                        .into_iter()
+                        .filter(|entry| !before.contains(entry))
+                        .collect();
+                    let as_expected = match (change, changed.as_slice()) {
+                        (None, []) => true,
+                        (Some((name, text)), [(at, shown)]) => {
+                            at == name && shown.contains(text)
+                        }
+                        _ => false,
+                    };
+                    let kept = before.len() <= tree.entries().len();
+                    if found != expected || !as_expected || !kept {
+                        wrong.lock().unwrap().push(format!(
+                            "{lane} {path}: {found} changing {changed:?}, \
+                             not {expected} changing {change:?}"
+                        ));
+                    }
+                }
+            });
+        }
+    });
+    let mut wrong = wrong.into_inner().unwrap();
+    wrong.sort();
+    assert!(wrong.is_empty(), "{name}, wrong rows: {wrong:#?}");
+}
+
+fn read() -> String {
+    performing(
+        "Capability.Filesystem.Authority (read_bytes)",
+        "Bytes",
+        &on_fs("Bytes", "read_bytes AFull cap path"),
+        "found",
+    )
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
+///
+/// MEASURED: in both lanes, the bytes or the error one program prints for a
+/// read of each link. CLAIMED: a link that stays beneath the root answers as
+/// it does to the kernel, whose own answers these rows are; one that leaves
+/// is refused, and nothing outside is read; more than 40 links is `ELOOP`.
+/// THE GAP: the program sees `CapabilityDenied`, not which denial;
+/// `path_walk_v1`'s tests pin `ScopeEscape`.
+#[test]
+fn a_read_follows_a_link_that_stays_in_scope() {
+    let rows = [
+        ("in_scope", "f"),
+        ("dirlink/g", "inner"),
+        ("d/up", "inner"),
+        ("dirlink/up", "inner"),
+        ("d/back", "f"),
+        ("d/sub/above/g", "inner"),
+        ("self/f", "f"),
+        ("chain40", "f"),
+        ("slash", "NotDirectory"),
+        ("dot", "NotDirectory"),
+        ("through-file", "NotDirectory"),
+        ("through-gone", "NotFound"),
+        ("dangling", "NotFound"),
+        ("dirlink", "IsDirectory"),
+        ("self", "IsDirectory"),
+        ("chain41", "ELOOP"),
+        ("loop", "ELOOP"),
+        ("out", "CapabilityDenied"),
+        ("hop", "CapabilityDenied"),
+        ("absolute", "CapabilityDenied"),
+    ]
+    .map(|(path, answer)| (path, answer, None));
+    both_lanes("read", ASKS, &read(), &rows);
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4).
+///
+/// MEASURED: the reading program without `FollowWithinScope` in its header,
+/// in both lanes. CLAIMED: a program that does not ask follows nothing.
+/// THE GAP: one operation stands for the rest, which share the walk; its
+/// unit rows cover every rule under `NoFollow`.
+#[test]
+fn a_program_that_does_not_ask_follows_nothing() {
+    let rows = [
+        ("f", "f"),
+        ("in_scope", "CapabilityDenied"),
+        ("dirlink/g", "CapabilityDenied"),
+        ("self/f", "CapabilityDenied"),
+        ("loop", "CapabilityDenied"),
+        ("out", "CapabilityDenied"),
+    ]
+    .map(|(path, answer)| (path, answer, None));
+    both_lanes("unasked", DOES_NOT_ASK, &read(), &rows);
+}
+
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: in both lanes, the kind that `file_metadata` prints for a link,
+/// and that `resourceMetadata` prints after an open for metadata. CLAIMED:
+/// the first describes the link and the second what it leads to, so a program
+/// has both answers. THE GAP: only the kind is compared.
+#[test]
+fn metadata_describes_the_link_and_an_open_describes_its_target() {
+    let itself = [KINDS, &performing(
+        "Capability.Filesystem.Authority (file_metadata)",
+        "FileMetadata",
+        &on_fs("FileMetadata", "file_metadata AFull cap path"),
+        "metadata_text found",
+    )]
+    .concat();
+    let rows = [
+        ("in_scope", "KSymlink"),
+        ("dirlink", "KSymlink"),
+        ("dangling", "KSymlink"),
+        ("out", "KSymlink"),
+        ("dirlink/", "KDirectory"),
+        ("dirlink/.", "KDirectory"),
+        ("in_scope/", "NotDirectory"),
+        ("dirlink/g", "KFile"),
+        ("self/", "KDirectory"),
+        ("out/", "CapabilityDenied"),
+    ]
+    .map(|(path, answer)| (path, answer, None));
+    both_lanes("describe", ASKS, &itself, &rows);
+
+    let body = r#"
+
+proc held (resource : Resource ResourceKind.FsHandle)
+  : HostIO AFull (ResourceBodyResult ResourceError Bytes) visits [FS] =
+  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult ResourceError Bytes)
+    (resourceMetadata AFull resource)
+    (\answer. match answer {
+      Err error |-> host_pure AFull (ResourceBodyResult ResourceError Bytes)
+        (ResourceBodyErr ResourceError Bytes error);
+      Ok metadata |-> host_pure AFull (ResourceBodyResult ResourceError Bytes)
+        (ResourceBodyOk ResourceError Bytes (metadata_text metadata))
+    })
+"#;
+    let perform = r#"
+proc perform (cap : Cap AFull) (path : Bytes)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
+    (withResource AFull ResourceError Bytes cap path ResourceOpenMode.ResourceMetadata held)
+    (\answer. match answer {
+      Err error |-> say (error_text error);
+      Ok found |-> say (bracket_text found)
+    })
+"#;
+    let target = [BRACKETS, KINDS, body, perform].concat();
+    let rows = [
+        ("in_scope", "KFile"),
+        ("dirlink", "KDirectory"),
+        ("self", "KDirectory"),
+        ("d/sub/above", "KDirectory"),
+        ("dangling", "NotFound"),
+        ("in_scope/", "NotDirectory"),
+        ("out", "CapabilityDenied"),
+    ]
+    .map(|(path, answer)| (path, answer, None));
+    both_lanes("open-describe", ASKS, &target, &rows);
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4).
+///
+/// MEASURED: in both lanes, `withDirectory` on each link. CLAIMED: it follows
+/// a link to a directory. THE GAP: the listing itself is not read.
+#[test]
+fn a_directory_open_follows_a_link_to_a_directory() {
+    let program = [
+        BRACKETS,
+        r#"
+import Capability.Filesystem.Authority (withDirectory)
+
+proc held (_directory : DirectoryHandle)
+  : HostIO AFull (ResourceBodyResult ResourceError Bytes) visits [FS] =
+  host_pure AFull (ResourceBodyResult ResourceError Bytes)
+    (ResourceBodyOk ResourceError Bytes (bytes_encode "opened"))
+
+proc perform (cap : Cap AFull) (path : Bytes)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
+    (withDirectory AFull ResourceError Bytes cap path held)
+    (\answer. match answer {
+      Err error |-> say (error_text error);
+      Ok found |-> say (bracket_text found)
+    })
+"#,
+    ]
+    .concat();
+    let rows = [
+        ("dirlink", "opened"),
+        ("self", "opened"),
+        ("d/sub/above", "opened"),
+        ("in_scope", "NotDirectory"),
+        ("out", "CapabilityDenied"),
+    ]
+    .map(|(path, answer)| (path, answer, None));
+    both_lanes("directory", ASKS, &program, &rows);
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
+///
+/// MEASURED: in both lanes, each write's answer and every entry of the tree
+/// afterwards. CLAIMED: a write goes through a link to its target, creating
+/// it inside the scope if it is missing, while a create-new write acts on the
+/// name and never follows. A link back to the root answers as `.` does. THE
+/// GAP: opening a resource to write has its own row below.
+#[test]
+fn a_write_goes_through_a_link_and_a_create_new_does_not() {
+    let write = |policy: &str| {
+        performing(
+            "Capability.Filesystem.Authority (write_file)",
+            "Unit",
+            &on_fs(
+                "Unit",
+                &format!(
+                    "write_file AFull cap path CreatePolicy.{policy} (bytes_encode \"new\")"
+                ),
+            ),
+            r#"bytes_encode "done""#,
+        )
+    };
+    let refusals = [
+        ("self", "InvalidInput", None),
+        ("d/sub/above", "IsDirectory", None),
+        ("dirlink", "IsDirectory", None),
+        ("out", "CapabilityDenied", None),
+        ("loop", "ELOOP", None),
+    ];
+    let through = [
+        ("in_scope", "done", Some(("root/f", "new"))),
+        ("dangling", "done", Some(("root/gone", "new"))),
+    ];
+    both_lanes(
+        "write",
+        ASKS,
+        &write("CreateOrTruncate"),
+        &[&through[..], &refusals].concat(),
+    );
+    both_lanes(
+        "create-new",
+        ASKS,
+        &write("CreateNew"),
+        &[
+            ("dangling", "AlreadyExists", None),
+            ("in_scope", "AlreadyExists", None),
+            ("out", "AlreadyExists", None),
+            ("self", "AlreadyExists", None),
+            ("dirlink/fresh", "done", Some(("root/d/fresh", "new"))),
+        ],
+    );
+    let append = unit("append_file", "(bytes_encode \"new\")");
+    let through = [
+        ("in_scope", "done", Some(("root/f", "fnew"))),
+        ("dangling", "done", Some(("root/gone", "new"))),
+    ];
+    both_lanes(
+        "append",
+        ASKS,
+        &append,
+        &[&through[..], &refusals].concat(),
+    );
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
+///
+/// MEASURED: in both lanes, `withResource` opening each link to write, and
+/// every entry of the tree afterwards. CLAIMED: the open follows the same
+/// rule as `write_file` for each create policy. THE GAP: nothing is written
+/// through the opened resource; the open itself creates or empties the file.
+#[test]
+fn a_resource_open_to_write_follows_and_a_create_new_does_not() {
+    let program = |policy: &str| {
+        let perform = format!(
+            r#"
+
+proc held (_resource : Resource ResourceKind.FsHandle)
+  : HostIO AFull (ResourceBodyResult ResourceError Bytes) visits [FS] =
+  host_pure AFull (ResourceBodyResult ResourceError Bytes)
+    (ResourceBodyOk ResourceError Bytes (bytes_encode "opened"))
+
+proc perform (cap : Cap AFull) (path : Bytes)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
+    (withResource AFull ResourceError Bytes cap path
+      (ResourceOpenMode.ResourceWriteCreate CreatePolicy.{policy}) held)
+    (\answer. match answer {{
+      Err error |-> say (error_text error);
+      Ok found |-> say (bracket_text found)
+    }})
+"#
+        );
+        [BRACKETS, &perform].concat()
+    };
+    both_lanes(
+        "open-write",
+        ASKS,
+        &program("CreateOrTruncate"),
+        &[
+            ("in_scope", "opened", Some(("root/f", "file"))),
+            ("dangling", "opened", Some(("root/gone", "file"))),
+            ("self", "InvalidInput", None),
+            ("d/sub/above", "IsDirectory", None),
+            ("out", "CapabilityDenied", None),
+        ],
+    );
+    both_lanes(
+        "open-create-new",
+        ASKS,
+        &program("CreateNew"),
+        &[
+            ("dangling", "AlreadyExists", None),
+            ("in_scope", "AlreadyExists", None),
+            ("self", "AlreadyExists", None),
+            ("dirlink/fresh", "opened", Some(("root/d/fresh", "file"))),
+        ],
+    );
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
+///
+/// MEASURED: in both lanes, `change_mode` through each link and every mode in
+/// the tree afterwards. CLAIMED: the target changes, never the link, and a
+/// link back to the root cannot change the granted directory. THE GAP: none
+/// known.
+#[test]
+fn a_mode_change_goes_through_a_link_but_never_to_the_root() {
+    both_lanes(
+        "chmod",
+        ASKS,
+        &unit("change_mode", "(448 : Int)"),
+        &[
+            ("in_scope", "done", Some(("root/f", "file 700"))),
+            ("dirlink", "done", Some(("root/d", "directory 700"))),
+            ("d/sub/above", "done", Some(("root/d", "directory 700"))),
+            ("self", "InvalidInput", None),
+            ("dangling", "NotFound", None),
+            ("out", "CapabilityDenied", None),
+        ],
+    );
+}

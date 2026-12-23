@@ -253,6 +253,20 @@ missing-capability surface diagnostic. Opaque `Cap`, driver-only minting, and
 downward-only attenuation bound reachable authority by the declaration. This
 is ordinary Π/λ checking, not a new kernel rule or trusted primitive.
 
+An `FS` declaration may end with `FollowWithinScope`, after its optional
+root:
+
+```ken
+program capabilities FS APartial "./data" FollowWithinScope
+```
+
+The program's filesystem capability then follows a symbolic link whose
+target stays beneath its root (`38 §1.12`). Without the word the capability
+follows none. The default has no spelling of its own: `NoFollow` is a syntax
+error. The word covers only this program's `FS` operations. The walk to the
+declared root, the `Resolve` table's path and Unix socket paths refuse every
+symbolic link whether or not it is present.
+
 The `arguments` field of the `ProcessInput` passed to `main` contains
 only the launch arguments after the program name, as raw bytes in launch
 order. `ken run f.ken -- a b` and a native artifact launched as `prog a b`

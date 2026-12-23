@@ -540,6 +540,7 @@ fn px11_native_resolver_request_and_reply_known_answers() {
     let mut context = initialize_process_context(
         RootPath::new(std::env::current_dir().unwrap()).unwrap(),
         FsRootSpec::default(),
+        SymlinkPolicy::NoFollow,
         AUTH_FULL,
         47,
         false,
@@ -585,6 +586,7 @@ fn px11_native_socket_address_reply_known_answers() {
     let mut context = initialize_process_context(
         RootPath::new(std::env::current_dir().unwrap()).unwrap(),
         FsRootSpec::default(),
+        SymlinkPolicy::NoFollow,
         AUTH_FULL,
         47,
         false,
@@ -691,6 +693,7 @@ fn px11_native_init_scope_validation_and_root_grant() {
                 1,
                 std::ptr::null(),
                 0,
+                0,
                 authority,
                 47,
                 0,
@@ -769,6 +772,7 @@ fn px11_native_init_dispatch_confines_unix_listen_to_declared_root() {
     let mut context = initialize_process_context_with_lookup(
         RootPath::new(&cwd).unwrap(),
         FsRootSpec::ExecutionStartCwd(b"jail".to_vec()),
+        SymlinkPolicy::NoFollow,
         AUTH_FULL,
         1,
         false,
@@ -905,6 +909,7 @@ fn counter_native_request_and_reply_known_answers() {
     let uid = EffectiveUidSnapshotV1::scripted(1000);
     let mut context = initialize_process_context_with_lookup(
         RootPath::new(&cwd).unwrap(), FsRootSpec::ExecutionStartCwd(Vec::new()),
+        SymlinkPolicy::NoFollow,
         AUTH_FULL, 1, false, crate::NetScopeV1::from_bits_v1(4).unwrap(), None, &[],
         establish_process_posture_v1(Ok(uid), false), Some(uid),
         &crate::account_db_v1::LibcAccountHomeLookupV1,
@@ -1002,6 +1007,7 @@ fn signal_claim_native_request_and_reply_known_answers() {
     let mut context = initialize_process_context_with_lookup(
         RootPath::new(&cwd).unwrap(),
         FsRootSpec::ExecutionStartCwd(Vec::new()),
+        SymlinkPolicy::NoFollow,
         AUTH_FULL,
         1,
         false,
@@ -1125,6 +1131,7 @@ fn readiness_native_records_dispatch_and_reply_known_answers() {
     let mut context = initialize_process_context_with_lookup(
         RootPath::new(&cwd).unwrap(),
         FsRootSpec::ExecutionStartCwd(Vec::new()),
+        SymlinkPolicy::NoFollow,
         AUTH_FULL,
         1,
         false,

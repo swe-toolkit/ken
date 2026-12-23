@@ -493,6 +493,8 @@ pub struct CapabilityDecl {
     /// Optional checked filesystem-root spelling. Absence preserves the v1
     /// execution-start cwd root. For `Resolve`, the declared table path.
     pub root: Option<Vec<u8>>,
+    /// Whether an FS declaration ends in `FollowWithinScope`.
+    pub follow_within_scope: bool,
 }
 
 /// The runner-readable projection of a parsed anonymous boundary header.

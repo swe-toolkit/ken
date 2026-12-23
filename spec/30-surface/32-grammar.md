@@ -16,7 +16,7 @@ program_hdr ::= "program" admits_clause? capabilities_clause?
 package_hdr ::= "package" admits_clause?
 admits_clause ::= "admits" ModPath ("," ModPath)*
 capabilities_clause ::= "capabilities" capability_decl ("," capability_decl)*
-capability_decl ::= ConId ConId
+capability_decl ::= ConId ConId string? "FollowWithinScope"?
 import ::= "import" ModPath import_suffix?
 import_suffix ::= "as" ConId
                 | "(" import_item ("," import_item)* ")"
@@ -140,7 +140,10 @@ program may carry `admits` without `capabilities`, `capabilities` without
 `admits`, both, or neither. A `capability_decl` resolves its first `ConId` as an
 effect family and its second as an authority for that family; an unknown family,
 an invalid authority, or a second declaration for one family is a surface
-error. The v1 declaration is `FS AFull` (or another member of `Auth`). The
+error. The v1 declaration is `FS AFull` (or another member of `Auth`). An
+`FS` declaration may add its root as a string, and may end with the word
+`FollowWithinScope` (`33 §3.2.1`); any other word there is a syntax error that
+names the word. No other family takes `FollowWithinScope`. The
 keyword is `capabilities`: unlike `grants`, it does not imply that a program
 grants authority to itself; unlike `requires`, it cannot be confused with a
 logical precondition; and unlike `caps`, it is not abbreviated.

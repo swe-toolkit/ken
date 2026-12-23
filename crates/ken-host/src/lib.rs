@@ -37,6 +37,7 @@ mod facility_v1;
 mod mapping_v1;
 #[cfg(target_os = "linux")]
 mod net_v1;
+mod path_walk_v1;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod process_v1;
 #[cfg(target_os = "linux")]
@@ -58,6 +59,10 @@ pub use effect_v1::*;
 pub use net_v1::{
     DatagramReceivedV1, DatagramSocketV1, SocketAddressV1, SocketFamilyV1, StreamOptionV1,
     DATAGRAM_PAYLOAD_MAX_V1,
+};
+pub use path_walk_v1::{
+    HeldTreeV1, LastLinkV1, LinkTreeV1, LinkV1, MAX_LINKS_V1, ResolvedV1, may_follow_link_v1,
+    walk_scoped_v1,
 };
 #[cfg(target_os = "linux")]
 pub use resolve_v1::{
@@ -488,6 +493,31 @@ mod linux {
             .map_err(io::Error::from)
     }
 
+    /// The link at `leaf`: its text, its owner, and the mode and owner of the
+    /// directory that holds it. Text and owner come from one held descriptor,
+    /// so both describe the same link. Anything but a link is an error.
+    pub(super) fn held_link_at(parent: &Handle, leaf: &PathComponent) -> io::Result<HeldLink> {
+        let held = open_at(parent, leaf, OpenRequest::Metadata)?;
+        let text = fs::readlinkat(&*held.0, "", Vec::new())
+            .map(|text| text.into_bytes())
+            .map_err(io::Error::from)?;
+        let link = statx_checked(&*held.0, "", AtFlags::EMPTY_PATH, fs::StatxFlags::UID)?;
+        let mask = fs::StatxFlags::UID | fs::StatxFlags::MODE;
+        let directory = statx_checked(&*parent.0, "", AtFlags::EMPTY_PATH, mask)?;
+        let reported = |status: &fs::Statx, wanted| {
+            fs::StatxFlags::from_bits_retain(status.stx_mask).contains(wanted)
+        };
+        if !reported(&link, fs::StatxFlags::UID) || !reported(&directory, mask) {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        Ok(HeldLink {
+            text,
+            link_owner: link.stx_uid,
+            directory_mode: u32::from(directory.stx_mode),
+            directory_owner: directory.stx_uid,
+        })
+    }
+
     pub(super) fn metadata(handle: &Handle) -> io::Result<Metadata> {
         use std::os::unix::fs::{FileTypeExt, MetadataExt};
         let metadata = file(handle)?.metadata()?;
@@ -689,8 +719,16 @@ mod linux {
         fs::unlinkat(&*parent.0, leaf.as_bytes(), flags).map_err(io::Error::from)
     }
 
+    /// `remove_dir_all` unlinks a link it is given and reports success, so
+    /// the entry is looked at first. Only `ENOTDIR` refuses here; every other
+    /// answer is the removal's own.
     pub(super) fn remove_directory_tree(parent: &Handle, leaf: &PathComponent) -> io::Result<()> {
         use std::os::unix::ffi::OsStrExt;
+        if let Err(error) = probe_directory_at(parent, leaf) {
+            if error.kind() == io::ErrorKind::NotADirectory {
+                return Err(error);
+            }
+        }
         let mut target = PathBuf::from(crate::facility_v1::proc_self_fd_path(&*parent.0)?);
         target.push(std::ffi::OsStr::from_bytes(leaf.as_bytes()));
         std::fs::remove_dir_all(target)
@@ -1320,6 +1358,29 @@ pub fn close_resource_v1(handle: ResourceHandleV1) -> HostResult<()> {
     #[cfg(not(target_os = "linux"))]
     {
         drop(handle);
+        unsupported()
+    }
+}
+
+/// A symbolic link read through one descriptor, and the mode and owner of the
+/// directory that holds it.
+pub(crate) struct HeldLink {
+    pub(crate) text: Vec<u8>,
+    pub(crate) link_owner: u32,
+    pub(crate) directory_mode: u32,
+    pub(crate) directory_owner: u32,
+}
+
+/// Read the link at `leaf` for the path walk. Anything but a link is an error.
+pub(crate) fn held_link_at(parent: &RootedHandle, leaf: &PathComponent) -> HostResult<HeldLink> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::held_link_at(&parent.inner, leaf).map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (parent, leaf);
         unsupported()
     }
 }

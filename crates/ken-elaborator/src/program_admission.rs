@@ -25,6 +25,8 @@ pub struct CheckedMainDescriptor {
     pub authority_name: String,
     pub authority: capabilities::Authority,
     pub fs_root_spec: ken_host::FsRootSpec,
+    /// `NoFollow` unless the FS declaration ends in `FollowWithinScope`.
+    pub symlink: ken_host::SymlinkPolicy,
     pub process_declared: bool,
     pub net_classes: Vec<ken_host::NetClassV1>,
     /// Spec 38 §1.13.3: the declared `Resolve Table` path, which the runner
@@ -54,6 +56,7 @@ fn checked_prelude_entry_abi(
     authority_name: &str,
     authority: capabilities::Authority,
     fs_root_spec: ken_host::FsRootSpec,
+    symlink: ken_host::SymlinkPolicy,
     process_declared: bool,
     net_classes: Vec<ken_host::NetClassV1>,
     resolve_table: Option<ken_host::FsRootSpec>,
@@ -86,6 +89,7 @@ fn checked_prelude_entry_abi(
         authority_name: authority_name.to_string(),
         authority,
         fs_root_spec,
+        symlink,
         process_declared,
         net_classes,
         resolve_table,
@@ -184,6 +188,11 @@ pub fn admit_selected_main(
         .as_deref()
         .and_then(ken_host::FsRootSpec::parse_declared)
         .unwrap_or_default();
+    let symlink = if declaration.follow_within_scope {
+        ken_host::SymlinkPolicy::FollowWithinScope
+    } else {
+        ken_host::SymlinkPolicy::NoFollow
+    };
 
     if let Some(row) = env.effect_rows.get(&key) {
         let mut granted = EffectRow::from_effects([
@@ -212,6 +221,7 @@ pub fn admit_selected_main(
         authority_name,
         authority,
         fs_root_spec,
+        symlink,
         process_declared,
         net_classes,
         resolve_table,

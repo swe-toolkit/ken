@@ -36,10 +36,11 @@ impl HostHandler for ScriptedHost {
         &self,
         authority: capabilities::Authority,
         root: &capabilities::FsRootSpec,
+        symlink: capabilities::SymlinkPolicy,
         effective_uid: ken_host::EffectiveUidSnapshotV1,
     ) -> io::Result<capabilities::Cap> {
         self.posix
-            .mint_fs_cap_for_root(authority, root, effective_uid)
+            .mint_fs_cap_for_root(authority, root, symlink, effective_uid)
     }
 
     fn console_read(&mut self, stream: ConsoleStream, limit: usize) -> io::Result<HostRead> {
@@ -103,9 +104,10 @@ impl HostHandler for ScriptedHost {
         root: &capabilities::FsHandle,
         target: &FsTarget,
         op: FsOpKind,
+        last: ken_host::LastLinkV1,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
-        self.posix.fs_resolve(root, target, op, symlink)
+        self.posix.fs_resolve(root, target, op, last, symlink)
     }
 
     fn fs_read_at(&mut self, handle: &Self::Handle) -> io::Result<Vec<u8>> {

@@ -2947,27 +2947,40 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         )
     }
 
+    /// `data/link` leads out of the grant to a directory that holds `x`.
+    fn link_out_nodes() -> Vec<SeedNode> {
+        vec![
+            SeedNode {
+                relative_path: b"data".to_vec(),
+                kind: crate::SeedNodeKind::Directory,
+            },
+            SeedNode {
+                relative_path: b"data/a.bin".to_vec(),
+                kind: crate::SeedNodeKind::File(b"original".to_vec()),
+            },
+            SeedNode {
+                relative_path: b"outside".to_vec(),
+                kind: crate::SeedNodeKind::Directory,
+            },
+            SeedNode {
+                relative_path: b"outside/x".to_vec(),
+                kind: crate::SeedNodeKind::File(b"outside".to_vec()),
+            },
+            SeedNode {
+                relative_path: b"data/link".to_vec(),
+                kind: crate::SeedNodeKind::Symlink(b"../outside".to_vec()),
+            },
+        ]
+    }
+
     fn fs_rename_source_symlink_scenario() -> Scenario {
         fs_rename_scenario(
             "abi-a2-fs-rename-source-symlink-denied",
             AUTH_FULL,
             RightSet::ALL,
-            b"link".to_vec(),
+            b"link/x".to_vec(),
             b"b.bin".to_vec(),
-            vec![
-                SeedNode {
-                    relative_path: b"data".to_vec(),
-                    kind: crate::SeedNodeKind::Directory,
-                },
-                SeedNode {
-                    relative_path: b"outside.bin".to_vec(),
-                    kind: crate::SeedNodeKind::File(b"outside".to_vec()),
-                },
-                SeedNode {
-                    relative_path: b"data/link".to_vec(),
-                    kind: crate::SeedNodeKind::Symlink(b"../outside.bin".to_vec()),
-                },
-            ],
+            link_out_nodes(),
         )
     }
 
@@ -2977,25 +2990,8 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
             AUTH_FULL,
             RightSet::ALL,
             b"a.bin".to_vec(),
-            b"link".to_vec(),
-            vec![
-                SeedNode {
-                    relative_path: b"data".to_vec(),
-                    kind: crate::SeedNodeKind::Directory,
-                },
-                SeedNode {
-                    relative_path: b"data/a.bin".to_vec(),
-                    kind: crate::SeedNodeKind::File(b"original".to_vec()),
-                },
-                SeedNode {
-                    relative_path: b"outside.bin".to_vec(),
-                    kind: crate::SeedNodeKind::File(b"outside".to_vec()),
-                },
-                SeedNode {
-                    relative_path: b"data/link".to_vec(),
-                    kind: crate::SeedNodeKind::Symlink(b"../outside.bin".to_vec()),
-                },
-            ],
+            b"link/x".to_vec(),
+            link_out_nodes(),
         )
     }
 
@@ -3179,9 +3175,19 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                         ),
                     },
                 ]);
+                if operation != HostOpV1::FsCreateDirectory {
+                    nodes.push(SeedNode {
+                        relative_path: b"outside/x".to_vec(),
+                        kind: if operation == HostOpV1::FsRemoveFile {
+                            crate::SeedNodeKind::File(b"payload".to_vec())
+                        } else {
+                            crate::SeedNodeKind::Directory
+                        },
+                    });
+                }
                 (
                     "symlink",
-                    b"link".to_vec(),
+                    b"link/x".to_vec(),
                     AUTH_FULL,
                     RightSet::ALL,
                     source,
@@ -4135,9 +4141,6 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
     }
 
     /// Promise class: durable invariant over the landed scoped-root, NoFollow,
-    /// and Enumerate-right gate.
-
-    /// Promise class: durable invariant over the landed scoped-root, NoFollow,
     /// and Create-right gate.
     #[test]
     fn fs_create_directory_exercises_every_path_policy_refusal() {
@@ -4156,6 +4159,122 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
     #[test]
     fn fs_remove_directory_exercises_every_path_policy_refusal() {
         assert_abi_a3_path_policy(HostOpV1::FsRemoveDirectory);
+    }
+
+    /// Promise class: durable invariant (ADR 0017 §4 step 4).
+    ///
+    /// MEASURED: under `NoFollow`, each entry operation on `link`, which leads
+    /// to a directory outside the grant: its error or success on both real
+    /// lanes, and every node of both roots afterwards. CLAIMED: these
+    /// operations act on the link itself, so nothing is followed and nothing
+    /// outside changes; a recursive remove refuses a link instead of
+    /// unlinking it. THE GAP: `FollowWithinScope` has its own rows in
+    /// `rt_fs_follow_within_scope`.
+    #[test]
+    fn an_entry_operation_on_a_link_acts_on_the_link() {
+        let link = || b"data/link".to_vec();
+        for (scenario, error, removed, created) in [
+            (
+                fs_create_directory_scenario("symlink-entry-create", b"link", link_out_nodes()),
+                Some(IoErrorIdentityV1::AlreadyExists),
+                None,
+                None,
+            ),
+            (
+                fs_remove_file_scenario("symlink-entry-remove-file", b"link", link_out_nodes()),
+                None,
+                Some(link()),
+                None,
+            ),
+            (
+                fs_remove_directory_scenario(
+                    "symlink-entry-rmdir",
+                    false,
+                    b"link",
+                    link_out_nodes(),
+                ),
+                Some(IoErrorIdentityV1::NotDirectory),
+                None,
+                None,
+            ),
+            (
+                fs_remove_directory_scenario(
+                    "symlink-entry-rmdir-recursive",
+                    true,
+                    b"link",
+                    link_out_nodes(),
+                ),
+                Some(IoErrorIdentityV1::NotDirectory),
+                None,
+                None,
+            ),
+            (
+                fs_rename_scenario(
+                    "symlink-entry-rename-source",
+                    AUTH_FULL,
+                    RightSet::ALL,
+                    b"link".to_vec(),
+                    b"moved".to_vec(),
+                    link_out_nodes(),
+                ),
+                None,
+                Some(link()),
+                Some(b"data/moved".to_vec()),
+            ),
+            (
+                fs_rename_scenario(
+                    "symlink-entry-rename-destination",
+                    AUTH_FULL,
+                    RightSet::ALL,
+                    b"a.bin".to_vec(),
+                    b"link".to_vec(),
+                    link_out_nodes(),
+                ),
+                None,
+                Some(b"data/a.bin".to_vec()),
+                Some(link()),
+            ),
+        ] {
+            let identity = &scenario.entry.identity;
+            let run = run_scenario(&scenario).unwrap_or_else(|error| panic!("{identity}: {error}"));
+            for (lane, observation, actions) in [
+                ("interpreter", &run.interpreter, &run.interpreter_actions),
+                ("native", &run.native, &run.native_actions),
+            ] {
+                let [event] = observation.effect_trace.as_slice() else {
+                    panic!("{identity} on {lane} must emit one event")
+                };
+                let found = match &event.outcome {
+                    CanonicalOutcomeV1::Success(_) => None,
+                    CanonicalOutcomeV1::Error(SemanticErrorV1::File(error)) => match &error.cause {
+                        FileErrorCauseV1::Io(identity) => Some(*identity),
+                        denied => panic!("{identity} on {lane}: {denied:?}"),
+                    },
+                    other => panic!("{identity} on {lane}: {other:?}"),
+                };
+                assert_eq!(found, error, "{identity} on {lane}");
+                // The tree afterwards: the entry gone, or a node moved whole.
+                let mut expected = actions.root_before.nodes.clone();
+                let moved = expected
+                    .iter()
+                    .find(|node| removed.as_ref() == Some(&node.relative_path))
+                    .cloned();
+                expected.retain(|node| {
+                    Some(&node.relative_path) != removed.as_ref()
+                        && Some(&node.relative_path) != created.as_ref()
+                });
+                if let Some(path) = &created {
+                    expected.push(crate::SnapshotNode {
+                        relative_path: path.clone(),
+                        ..moved.expect("the entry existed")
+                    });
+                }
+                expected.sort();
+                let mut after = actions.root_after.nodes.clone();
+                after.sort();
+                assert_eq!(after, expected, "{identity} on {lane}");
+            }
+        }
     }
 
     /// Promise class: durable invariant.
@@ -4807,7 +4926,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 
     /// Promise class: durable invariant.
     ///
-    /// MEASURED: source and destination escape and leaf-symlink inputs plus a
+    /// MEASURED: source and destination escape and through-a-symlink inputs plus a
     /// missing Rename right yield their exact policy identities on both real
     /// lanes, with the expected interpreter resolution count and no state
     /// change.
@@ -5426,7 +5545,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
                 CapabilityDeniedV1::ScopeEscape,
             ),
             (
-                cwd_root_denial_scenario(b"link".to_vec(), true),
+                cwd_root_denial_scenario(b"link/x".to_vec(), true),
                 CapabilityDeniedV1::SymlinkDenied,
             ),
         ] {
