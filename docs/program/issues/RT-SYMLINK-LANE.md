@@ -52,7 +52,7 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Deliverable
 
-**AC-0, to the Architect before code.** Three questions:
+**AC-0, to the Architect before code.** Four questions:
 
 1. **Who chooses?** `cat` follows a link and `du` must not, so one choice for
    the whole grant may be too coarse. The candidates are the program's
@@ -61,6 +61,12 @@ If a fixed input is false on the landed base, stop and report the mismatch.
    policy? GNU tools need both answers.
 3. **One walk or two?** The default is one resolver in `ken-host` that both
    executors call for both kinds of operation. There are three walks today.
+4. **Does `rename_file` move a link itself?** POSIX `rename` does. Today both
+   lanes refuse a link as source and as destination
+   (`abi_v1.rs:761`, `eval.rs:4160`), and `ken-verify` pins it in
+   `fs_rename_source_symlink_scenario` and
+   `fs_rename_destination_symlink_scenario`. Spec 38 does not say. The client is
+   `examples/mv`, which states the refusal as a divergence.
 
 Then the host, both executors, spec 38, the seeds, and `examples/wc` as the
 first client.

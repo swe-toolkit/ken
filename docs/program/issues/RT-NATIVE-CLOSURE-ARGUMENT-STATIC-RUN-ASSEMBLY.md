@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-STATIC-RUN-ASSEMBLY
 title: "A function passed through a recursive flow cannot build natively when it captures a static function argument. Give each native select one arm per (member, worker) pair, and declare the call when the member is built in another declaration"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T1
