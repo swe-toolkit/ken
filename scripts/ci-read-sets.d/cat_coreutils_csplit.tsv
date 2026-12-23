@@ -1,0 +1,4 @@
+crates/ken-cli/tests/cat_coreutils_csplit.rs	catalog/packages/	ken-cli::cat_coreutils_csplit
+crates/ken-cli/tests/cat_coreutils_csplit.rs	examples/csplit/csplit.ken.md	ken-cli::cat_coreutils_csplit
+crates/ken-cli/tests/cat_coreutils_csplit.rs	membership:examples	ken-cli::cat_coreutils_csplit
+crates/ken-cli/tests/cat_coreutils_csplit.rs	membership:examples/csplit	ken-cli::cat_coreutils_csplit
