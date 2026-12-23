@@ -1,7 +1,7 @@
 ---
 id: CAT-SYSTEM-IO-FOLD-FILE-BOTH-FAIL-REASON
 title: "When a file's read fails and its close then fails too, foldFile reports the close's error. Its contract says the read's"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T2

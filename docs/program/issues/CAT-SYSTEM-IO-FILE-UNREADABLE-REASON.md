@@ -1,7 +1,7 @@
 ---
 id: CAT-SYSTEM-IO-FILE-UNREADABLE-REASON
 title: "foldFile's FileUnreadable carries the host ResourceError, so whole-file tools print GNU's `tool: NAME: reason`"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2

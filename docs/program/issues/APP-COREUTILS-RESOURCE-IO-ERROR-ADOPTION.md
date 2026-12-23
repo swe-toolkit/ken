@@ -37,7 +37,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 The eleven example files and their tests, only where a test names the removed
 function. **Out:** `env`, `timeout` and `tsort`, whose matches have another
-fallback or release rule, and `cat`, which `APP-COREUTILS-CAT-DROP-IN` owns.
+fallback or release rule. `cat` was out while `APP-COREUTILS-CAT-DROP-IN`
+changed the same file; since that landed it is in, as the twelfth tool.
 
 ## Acceptance
 

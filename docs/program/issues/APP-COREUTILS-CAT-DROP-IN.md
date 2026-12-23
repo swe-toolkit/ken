@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CAT-DROP-IN
 title: "examples/cat is not a drop-in cat. Add -n, -b, -s, their long options, standard input and -, GNU error lines and GNU exit codes so cat matches GNU cat byte for byte on its whole option surface"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

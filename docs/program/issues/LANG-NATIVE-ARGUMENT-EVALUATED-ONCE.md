@@ -6,7 +6,7 @@ owner: language
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-NODES-DOUBLE-PER-CONNECTION]
+depends_on: [RT-NATIVE-NODES-DOUBLE-PER-CONNECTION, LANG-NATIVE-KEPT-LET-BESIDE-BRACKET]
 blocks: []
 github: null
 origin: "Architect evt_3ay8jd9rjv2m0, measured while reviewing SPEC-DATA-TEXT-PRINTF-FORMAT: a program that reads and prints one number took 650 s to build natively and was 17.1 MB. Steward-framed 2026-12-22."

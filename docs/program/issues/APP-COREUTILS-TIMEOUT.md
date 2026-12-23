@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TIMEOUT
 title: "No coreutils tool runs a command under a deadline. Build examples/timeout on Readiness, DurationText and the signal-operand package"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

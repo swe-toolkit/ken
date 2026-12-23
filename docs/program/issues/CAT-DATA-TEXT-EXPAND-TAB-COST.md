@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-TEXT-EXPAND-TAB-COST
 title: "Data.Text.Expand converts a tab in time linear in its column and Data.Text.Unexpand tests a stop in time linear in the column on every byte. Carry the stop distance in §80, move §81 onto it, implement both packages, and land spec and catalog as one cut"
-status: ready
+status: merged
 owner: foundation
 size: L
 tier: T1

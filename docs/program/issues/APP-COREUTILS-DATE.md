@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-DATE
 title: "No Ken program prints the time. Build examples/date so date [-u] [-d @SECONDS] [-I[FMT]] [-R] [+FORMAT] matches GNU in UTC"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

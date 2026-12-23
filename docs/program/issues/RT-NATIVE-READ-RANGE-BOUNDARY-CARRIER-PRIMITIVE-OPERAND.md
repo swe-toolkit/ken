@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-READ-RANGE-BOUNDARY-CARRIER-PRIMITIVE-OPERAND
 title: "Plain readRange's native build refuses at BoundaryCarrier: a carried word reaches div_int, which is not in the native primitive set. Add div_int and mod_int to the native set with a scalar Int operand route and the spec's zero-divisor degrade"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T2

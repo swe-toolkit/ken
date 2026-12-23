@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-PENDING-MATCH-MEMORY
 title: "The interpreter keeps about 13.5 KiB for every byte that Data.Text.Lines.lines splits, so sort, uniq, comm, cut, join, nl and paste need about 14 GiB for a 1 MiB file. Bound the memory a pending match holds"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T1

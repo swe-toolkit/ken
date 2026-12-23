@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-ERASURE-RECURSIVE-PREMISE
 title: "native-build refuses a recursive function that passes its refined proof premise to its own recursive call, with a type error the source does not contain. ken check and ken run accept it"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

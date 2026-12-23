@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-STRICT-FAULT-ORDER
 title: "The native compiler drops or delays work that can fault. A division by zero nobody reads disappears, and one that is read happens after output the interpreter never prints. Keep strict work that can fault, in its original position"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

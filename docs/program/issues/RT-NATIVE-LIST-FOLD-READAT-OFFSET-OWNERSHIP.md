@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LIST-FOLD-READAT-OFFSET-OWNERSHIP
 title: "A program that folds bytes_to_list of an argument into a readAt offset fails to build natively: the planner has no ownership record for the synthesized Nil under a continuation specialization"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

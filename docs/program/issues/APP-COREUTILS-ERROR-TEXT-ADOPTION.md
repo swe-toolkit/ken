@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-ERROR-TEXT-ADOPTION
 title: "Seventeen coreutils tools copy their own IOError text, and a full disk prints Unrecognized error. Move them onto Capability.System.ErrorText and delete the copies"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

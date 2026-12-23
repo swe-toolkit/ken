@@ -1,7 +1,7 @@
 ---
 id: CI-READ-AUDIT-OPAQUE-UNGROUPED
 title: "The CI read audit fails shards whose tests all pass when an unfinished opaque record from a known thread group is left undischarged at end of trace because its fatal-signal reap follows it. Discharge that case soundly so a green shard is not reddened"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T2

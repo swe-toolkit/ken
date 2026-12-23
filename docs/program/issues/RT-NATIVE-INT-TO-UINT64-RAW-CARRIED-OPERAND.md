@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-INT-TO-UINT64-RAW-CARRIED-OPERAND
 title: "A carried Int reaching int_to_uint64_raw refuses at BoundaryCarrier: give the primitive a carried-operand route that keeps the big-Int case exact, so a native program can pass an argv-derived offset to readAt"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T2
