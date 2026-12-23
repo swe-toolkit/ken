@@ -2375,7 +2375,7 @@ pub(in crate::cranelift_backend) fn compile_expr_into_module<'a, M: Module>(
     let resolved = process_symbols
         .cloned()
         .unwrap_or_else(seed_only_legacy_authority);
-    let refused = std::cell::Cell::new(None);
+    let refused = Default::default();
     let mut source_exprs = BTreeMap::new();
     compile_expr_into_module_with_root_projection(
         module,
@@ -2422,7 +2422,7 @@ pub(in crate::cranelift_backend) fn compile_expr_into_object_module<'a, M: Modul
     let resolved = process_symbols
         .cloned()
         .unwrap_or_else(seed_only_legacy_authority);
-    let refused = std::cell::Cell::new(None);
+    let refused = Default::default();
     let mut source_exprs = BTreeMap::new();
     compile_expr_into_module_with_root_projection(
         module,
@@ -2475,7 +2475,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_module<'a, M: Modu
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
-    refused_scalar_join: &std::cell::Cell<Option<StaticOriginId>>,
+    refused_scalar_join: &std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
     compile_expr_into_module_with_root_projection(
@@ -2515,7 +2515,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
-    refused_scalar_join: &std::cell::Cell<Option<StaticOriginId>>,
+    refused_scalar_join: &std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
     compile_expr_into_module_with_root_projection(
@@ -2541,6 +2541,50 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
 
 #[allow(clippy::too_many_arguments)]
 fn compile_expr_into_module_with_root_projection<'a, M: Module>(
+    module: M,
+    function_name: &str,
+    linkage: Linkage,
+    expr: &'a RuntimeExpr,
+    seed_env: &'a NativeSeedEnvironment,
+    declarations: BTreeMap<&'a str, &'a RuntimeDeclaration>,
+    staged_process_input: Option<&RuntimeValue>,
+    process_mode: bool,
+    process_symbols: &crate::NativeProcessSymbols,
+    binder_ih_fields: &crate::CheckedBinderIhFields,
+    native_join_plan: Option<crate::NativeJoinPlanV1>,
+    oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
+    project_public_scalar_root: bool,
+    _root_trap_process_sentinel: bool,
+    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
+    source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
+) -> Result<CompiledModule<M>, CraneliftBackendError> {
+    let compiled = attempt_expr_into_module_with_root_projection(
+        module,
+        function_name,
+        linkage,
+        expr,
+        seed_env,
+        declarations,
+        staged_process_input,
+        process_mode,
+        process_symbols,
+        binder_ih_fields,
+        native_join_plan,
+        oriented_subcontinuation_plan,
+        project_public_scalar_root,
+        _root_trap_process_sentinel,
+        forced_carrier_joins,
+        refused_scalar_join,
+        source_exprs,
+    );
+    refused_scalar_join.borrow().outcome(compiled)
+}
+
+/// One attempt. Its result is not to be used before `ScalarJoinRefusals::outcome`
+/// has judged it: after a refused scalar join, the module holds stand-ins.
+#[allow(clippy::too_many_arguments)]
+fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     mut module: M,
     function_name: &str,
     linkage: Linkage,
@@ -2556,7 +2600,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     project_public_scalar_root: bool,
     _root_trap_process_sentinel: bool,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
-    refused_scalar_join: &'a std::cell::Cell<Option<StaticOriginId>>,
+    refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
     #[cfg(test)]

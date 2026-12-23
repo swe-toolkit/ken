@@ -350,7 +350,7 @@ fn recursive_backedge_refusal_does_not_mark_scalar_admission() {
         crate::boundary_resource_profile::starter_smoke_profile(),
     );
     let mut lowering = root_authority_test_lowering(&seed_env);
-    let refused = std::cell::Cell::new(None);
+    let refused = Default::default();
     lowering.refused_scalar_join = Some(&refused);
     let mut func = Function::new();
     let mut context = FunctionBuilderContext::new();
@@ -372,7 +372,7 @@ fn recursive_backedge_refusal_does_not_mark_scalar_admission() {
             reason, .. })) if reason == "a carried word cannot mint a recursive-backedge control marker"
     ));
     assert!(!lowering.scalar_operand_refused);
-    assert_eq!(refused.get(), None);
+    assert!(refused.borrow().origins().is_empty());
 }
 
 /// Spec 42 §5; 45 §4. Promise: durable scalar-join gate invariant.
