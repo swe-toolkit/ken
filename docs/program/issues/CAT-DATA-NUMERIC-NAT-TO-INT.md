@@ -1,6 +1,6 @@
 ---
 id: CAT-DATA-NUMERIC-NAT-TO-INT
-title: "Fourteen files each write their own Nat to Int conversion, two of them in the catalog. Export one from Data.Numeric.Nat.Arithmetic with its laws, and import it"
+title: "Fifteen files each write their own Nat to Int conversion, three of them in the catalog. Export one from Data.Numeric.Nat.Arithmetic with its laws, and import it"
 status: ready
 owner: foundation
 size: S
@@ -22,7 +22,8 @@ A program that needs a `Nat` as an `Int` imports the conversion.
 
 - **No public conversion exists** in `catalog/`.
 - **Private copies in the catalog:** `natural_int` in `Data.Text.HumanSize`,
-  `natural_to_int` in `Data.Time.CivilDate`.
+  `natural_to_int` in `Data.Time.CivilDate`, `dump_digit_int` in
+  `Data.Text.ByteDump`.
 - **Private copies in the examples:** `date`, `timeout`, `wc`, `factor`,
   `datagram_probe`, `line_service`, `supervisor`, and `ackermann`,
   `factorial`, `fibonacci`, `fizzbuzz` and `gcd` under `rosetta`.

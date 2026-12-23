@@ -1,7 +1,7 @@
 ---
 id: RT-FS-HOLD-WITHOUT-READ-OPEN
 title: "change_mode, every parent directory and the startup root are opened for reading although Ken only needs to hold them. chmod hangs on a FIFO, a search-only directory is refused, and a program can die before main"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T1

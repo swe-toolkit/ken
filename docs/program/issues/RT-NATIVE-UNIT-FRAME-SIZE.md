@@ -70,6 +70,9 @@ The ruling's unit rows and reverts are acceptance rows.
 - **AC-2.** No function of `supervisor` or `line_service` has more than 64 KiB
   of named stack slots after the merge. The handoff also gives the real frames,
   read from the machine code, and the object's code size before and after.
+  It also gives the longest STRING that `/workspaces/ken/tmp/arch-echo/de.ken`
+  decodes on 8 MiB before and after R2: a measurement, not a target
+  (`evt_3cv7z0b4mxakx`; 316 octets with R1).
 - **AC-3.** The landed native rows pass, and CI is green.
 - **Mutation.** Undoing the repair reddens AC-1.
 

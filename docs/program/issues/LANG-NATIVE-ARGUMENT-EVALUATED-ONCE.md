@@ -39,6 +39,11 @@ many times `f` uses its parameter.
   definition being normalized. The Architect measured the same three sizes on
   its reference, to within 1 KB. The implementer adds that a repeated argument
   whose value is a function or a host computation is still copied.
+- **A shipped tool pays for it** (`evt_2f9p6xqde4c1y`). `echo`'s
+  `all_of parts = joined parts parts` ran out of memory at 1,927 one-octet
+  arguments with `-e`; the form that uses `parts` once reached 3,640. That is
+  consistent with the argument running twice. The implementer inferred it and
+  did not read the lowering.
 - **Probable site, read and not tested.** The native driver
   (`compiler_driver.rs:3262`) passes each executable body to
   `normalize_runtime_body` (`omega_erasure.rs:392`). That calls the kernel's

@@ -6,8 +6,8 @@ owner: language
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-BRACKET-RESULT-MATCH-WRITING-ARMS]
-blocks: []
+depends_on: []
+blocks: [LINUX-ABI-EXIT-TREE-MIRROR]
 github: null
 origin: "Adversary evt_1sn4qmz8ffzaz and its correction evt_k8k0d5f3hz2a on 84386576a; older than that landing. Reproduced by the Steward on 84386576a. L1b. Steward-framed 2026-12-22."
 ---
@@ -28,6 +28,12 @@ in an outer one builds natively and equals the interpreter.
   arguments, but the call provides 1".
 - **The control** `w1e.ken` has a `host_pure` where the bracket was. It builds
   and exits 0.
+- **`tree_mirror` has the shape.** Its `stage_file`, cut down, stops at the
+  same refusal (`evt_2gxwnetdhp99f`, on the STATIC-RUN-ASSEMBLY compiler).
+  `/workspaces/ken/tmp/k-capture/arch/c5_inner_only.ken` is that case: a
+  helper runs `withResource` and then only a `host_pure`. Its control
+  `d4_helper_returns_bracket.ken` returns the bracket's result directly, and
+  builds.
 - The site is `reject_carried_residual_arguments`
   (`crates/ken-runtime/src/cranelift_backend/lowering/core.rs`).
 - Two landed packages stopped short of this case:
@@ -47,8 +53,9 @@ the repair. Then the repair.
 
 ## Acceptance
 
-- **AC-1.** `w1d.ken`, `w1c.ken` and a form whose body fails, so that the
-  outer bind sees the error arm, build natively and equal the interpreter.
+- **AC-1.** `w1d.ken`, `w1c.ken`, `c5_inner_only.ken` and a form whose body
+  fails, so that the outer bind sees the error arm, build natively and equal
+  the interpreter.
 - **AC-2.** The buffer is released before the outer continuation runs; a row
   shows the order. CI is green.
 - **Mutation.** Running the outer continuation before the release reddens

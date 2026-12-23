@@ -54,17 +54,24 @@ equal to the interpreter's.
    the Architect, who rules one route: a closed source authority for that
    binding shape (the D2 pattern), or a carried-word route for an Open
    capture.
-2. Implement the ruled route; parity on the fixture.
+2. Implement the ruled route; parity on the fixture. **Ruled in
+   `evt_rkek68p7j1gj`:** a closed source for the `let`-bound answer, in two
+   commits. The second is dropped if it turns an existing row red. Before
+   them, a commit of its own reads each unit's emission origins once per pass
+   (`evt_79swnrshwpt10`): that is where the full build spends its time.
 
 ## Acceptance
 
 - **AC-1.** The M0 fixture builds natively and exits as the interpreter
   measures. tree_mirror's sentinel row retargets to its next first refusal,
-  quoted verbatim, or tree_mirror builds.
+  quoted verbatim, or tree_mirror builds. **The build reaches that end in a
+  time CI can carry:** the sentinel row builds `tree_mirror` in CI. The base
+  refuses after 7.6 minutes of processor time; the M0 prototype was still
+  running after 34.
 - **AC-2.** Reverting the ruled route reddens the fixture row with the verbatim
-  "no closed static source coordinate" text. A mutation that binds the capture
-  to a sibling source coordinate reddens a parity row. SPENT's r13, r16 and r20
-  stay green.
+  "no closed static source coordinate" text. A sibling's
+  coordinate in place of the bound one reddens the planner unit row that checks
+  the source coordinate. SPENT's r13, r16 and r20 stay green.
 - **AC-3.** New test files have their `scripts/ci-read-sets.d/<test-stem>.tsv`
   rows, and CI is green.
 

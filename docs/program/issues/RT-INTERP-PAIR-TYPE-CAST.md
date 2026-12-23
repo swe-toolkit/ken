@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-PAIR-TYPE-CAST
 title: "ken run stops with \"program evaluated to an open hole\" when a checked program's match returns a pair cast at a changed index, even a pair of plain data such as Fin n × Nat. The kernel and the native build give the value. Mark pair types that erasure collapses, then cast through pairs"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T1
