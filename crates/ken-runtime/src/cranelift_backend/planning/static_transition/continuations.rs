@@ -3771,6 +3771,7 @@ fn let_body_environment(
         producer_local_value(plan, kind, result_origin, 0, body, 0)?
     } else if matches!(plan.planned_occurrence_expr(bound)?,
         RuntimeExpr::Match { .. } | RuntimeExpr::If { .. } | RuntimeExpr::Let { .. }
+        | RuntimeExpr::PrimitiveCall { .. }
         | RuntimeExpr::CheckedSubcontinuationFrame { .. })
         && match joined_result_paths(plan, bound, env)? {
             Some(true) => true,
@@ -10280,6 +10281,65 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         ];
         for (name, fields, closes) in rows {
             let expr = bracket_let_field_join_fixture(fields);
+            let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
+                .unwrap_or_else(|error| panic!("{name} plans: {error}"));
+            let outer = plan.root_occurrence.unwrap();
+            let inner = plan.semantic.child_origin(outer, 1).unwrap();
+            let bound = plan.semantic.child_origin(inner, 0).unwrap();
+            let body = plan.semantic.child_origin(inner, 1).unwrap();
+            let reached = contsrc_d2_reached_environment(&plan, body);
+            assert_eq!(
+                reached[1],
+                ContinuationValueSourceAuthority::Open,
+                "{name}: the outer closure must be the open control"
+            );
+            if closes {
+                let (source, binding, locator) = contsrc_d2_local(&reached[0]);
+                assert_eq!(binding.binding_origin, bound, "{name}");
+                assert_eq!(locator.environment_origin, body, "{name}");
+                assert_eq!(locator.environment_index, 0, "{name}");
+                validate_continuation_source_slot(&plan, source)
+                    .unwrap_or_else(|error| panic!("{name} validates: {error}"));
+            } else {
+                assert_eq!(reached[0], ContinuationValueSourceAuthority::Open, "{name}");
+            }
+        }
+    }
+
+    /// Durable invariant: a value that a `let` keeps is found at the slot of
+    /// that `let`. MEASURED: the source the walk gives the bound value, per
+    /// value. CLAIMED: a call has its own slot whatever it calls, and so has a
+    /// primitive; a function written in the `let` has none. THE GAP: the walk
+    /// cannot see that a call returns a function. Lowering refuses that.
+    #[test]
+    fn bracket_let_sources_a_kept_call_or_primitive_at_its_own_slot() {
+        let one = || RuntimeExpr::Value(RuntimeValue::Int(1.into()));
+        let call = |callee: RuntimeExpr| RuntimeExpr::Call {
+            callee: Box::new(callee),
+            args: vec![one()],
+        };
+        let add = RuntimeExpr::PrimitiveCall {
+            primitive: crate::RuntimePrimitive {
+                symbol: "add_int".into(),
+                partiality: crate::RuntimePartiality::Total,
+            },
+            args: vec![one(), one()],
+        };
+        // `Var(0)` is the outer let-bound closure.
+        let rows = [
+            ("call of a variable", call(RuntimeExpr::Var(0)), true),
+            ("call of a call", call(call(RuntimeExpr::Var(0))), true),
+            ("primitive", add, true),
+            ("closure", field_join_closure(), false),
+        ];
+        for (name, value, closes) in rows {
+            let expr = RuntimeExpr::Let {
+                value: Box::new(field_join_closure()),
+                body: Box::new(RuntimeExpr::Let {
+                    value: Box::new(value),
+                    body: Box::new(RuntimeExpr::Var(0)),
+                }),
+            };
             let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
                 .unwrap_or_else(|error| panic!("{name} plans: {error}"));
             let outer = plan.root_occurrence.unwrap();
