@@ -1794,26 +1794,34 @@ fn repeat_steps (count : Nat) (step : Nat → Nat) (seed : Nat) : Nat =
     Suc rest ↦ repeat_steps rest step (step seed)
   }
 
--- The prefix builder adds the value of the parsed prefix to its seed.
--- Compose ten copies and add the digit, rather than recurse through the
--- wide unary prefix during multiplication. The result is still a Nat.
-fn decimal_steps (digits : Packet) (prefix : Nat → Nat) : Option (Nat → Nat) =
+-- The digit values, last digit first. None at a byte that is not a digit.
+fn digit_values (digits : Packet) (latest_first : List Nat) : Option (List Nat) =
   match digits {
-    Nil ↦ Some (Nat → Nat) prefix;
+    Nil ↦ Some (List Nat) latest_first;
     Cons digit rest ↦
       match digit_search ten Zero (uint8_to_int digit) {
-        None ↦ None (Nat → Nat);
-        Some value ↦ decimal_steps rest (λseed. add (repeat_steps ten prefix seed) value)
+        None ↦ None (List Nat);
+        Some value ↦ digit_values rest (Cons Nat value latest_first)
       }
+  }
+
+-- Add the decimal number to the seed: compose ten copies of the earlier digits
+-- and add the last. This recurses through the digits, not through the wide
+-- unary number that a multiplication would walk. The result is still a Nat.
+fn add_decimal (latest_first : List Nat) (seed : Nat) : Nat =
+  match latest_first {
+    Nil ↦ seed;
+    Cons value earlier ↦
+      add (repeat_steps ten (λpartial. add_decimal earlier partial) seed) value
   }
 
 fn parse_digits (digits : Packet) : Option Nat =
   match digits {
     Nil ↦ None Nat;
     Cons _ _ ↦
-      match decimal_steps digits (λseed.seed) {
+      match digit_values digits (Nil Nat) {
         None ↦ None Nat;
-        Some build ↦ Some Nat (build Zero)
+        Some values ↦ Some Nat (add_decimal values Zero)
       }
   }
 

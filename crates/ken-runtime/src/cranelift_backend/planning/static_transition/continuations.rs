@@ -4988,12 +4988,6 @@ pub(super) fn closure_argument_static_formal_run(
         .ok_or_else(|| planner_error("closure argument entry run is outside the ABI plane"))?;
     let argument = record.arguments.get(index)
         .ok_or_else(|| planner_error("a static formal run names no static argument"))?;
-    if argument.worker.is_some() {
-        return Err(planner_error(
-            "a static argument with a specialized worker has no lexical capture run to carry",
-        ));
-    }
-    let defining = occurrence_authority(plan, argument.closure_origin)?;
     let mut run = Vec::with_capacity(argument.captures as usize);
     for ordinal in 0..argument.captures {
         let capture = starts[index].checked_add(ordinal)
@@ -5010,8 +5004,11 @@ pub(super) fn closure_argument_static_formal_run(
             .ok_or_else(|| planner_error(
                 "a closure argument capture run position is not a capture slot of its specialization",
             ))?;
-        let child = defining.children.iter()
-            .find(|child| child.position == ordinal + 1)
+        // The word sits in this specialization's own frame. Where it was
+        // captured is a literal closure's capture, possibly inside a worker.
+        let (closure, position_in_closure) = plan.closure_argument_run_source(argument, ordinal)?;
+        let child = occurrence_authority(plan, closure)?.children.iter()
+            .find(|child| child.position == position_in_closure + 1)
             .ok_or_else(|| planner_error(
                 "a static argument's capture run word has no lexical capture source",
             ))?;

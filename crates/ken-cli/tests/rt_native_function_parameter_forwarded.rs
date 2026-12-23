@@ -1,0 +1,331 @@
+//! A function parameter can be passed on: to another function, unchanged and by
+//! itself, and the program still builds natively (`42 §3`).
+//!
+//! Native code has no word for a function argument. Each function that calls
+//! its parameter is specialized per closure it receives. Every row compares the
+//! artifact with the interpreter: exit status and output. Sources are inline;
+//! the catalog is read for `main`.
+
+#![cfg(all(target_os = "linux", target_env = "gnu"))]
+
+const HEADER: &str = "\
+program capabilities FS AFull
+import Capability.Console.Text (print_line)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+";
+
+/// Recursive, so it is specialized and never inlined.
+const TWICE: &str = "\
+fn twice (fuel : Nat) (n : Int) (f : Int → Int) : Int =
+  match fuel { Zero ↦ f n; Suc s ↦ twice s (f n) f }
+";
+
+/// Prints between two calls. `say` prints and goes on; `line` is recursive, so
+/// native lowering lifts its last argument into a function of its own, which
+/// receives every variable in scope there.
+const LINES: &str = r#"proc say (t : String) (next : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  host_bind AFull Unit ExitCode (host_console AFull Unit (print_line t)) (λ_. next)
+proc line (fuel : Nat) (t : String) (rest : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ host_bind AFull Unit ExitCode (host_console AFull Unit (print_line t)) (λ_. rest); Suc s ↦ line s t rest }
+"#;
+
+/// Runs `start` on the lengths of the two arguments, 1 and 4.
+const MAIN: &str = "
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd ↦ match arguments {
+      Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+      Cons first later ↦ match later {
+        Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+        Cons second _ ↦ start (bytes_length first) (bytes_length second)
+      }
+    }
+  }
+";
+
+const ARGUMENTS: [&str; 2] = ["x", "four"];
+
+/// A program that exits with `answer`, a function of the first length.
+fn pure_program(declarations: &str) -> String {
+    format!(
+        "{HEADER}{TWICE}{declarations}\n\
+         proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =\n  \
+         host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer n)))\n{MAIN}"
+    )
+}
+
+fn effect_program(declarations: &str) -> String {
+    format!("{HEADER}{LINES}{declarations}\n{MAIN}")
+}
+
+fn catalog_roots() -> [std::path::PathBuf; 1] {
+    [std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")]
+}
+
+fn run_reference(name: &str, source: &str) -> (i32, String) {
+    let dir = tempfile::tempdir().expect("isolated interpreter directory");
+    let mut host = ken_interp::CaptureHost::new(Vec::new());
+    let outcome = ken_cli::run_program(
+        source,
+        ken_cli::SourceFormat::Ken,
+        &catalog_roots(),
+        &ARGUMENTS.map(|argument| argument.as_bytes().to_vec()),
+        &[],
+        dir.path().as_os_str().as_encoded_bytes(),
+        &mut host,
+    )
+    .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    let stdout = String::from_utf8(host.stdout().to_vec()).expect("text output");
+    (outcome.exit_status, stdout)
+}
+
+/// The native run's exit status and output, or the refusal's text.
+fn native(source: &str) -> Result<(i32, String), String> {
+    let dir = tempfile::tempdir().expect("isolated artifact directory");
+    let built = ken_cli::build_native_program_with_roots(
+        source,
+        ken_cli::SourceFormat::Ken,
+        &catalog_roots(),
+        "native-program",
+        dir.path(),
+        ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+    )
+    .map_err(|error| error.to_string())?;
+    let run = std::process::Command::new(&built.artifact.executable_path)
+        .args(ARGUMENTS)
+        .current_dir(dir.path())
+        .output()
+        .expect("native executable runs");
+    assert!(run.stderr.is_empty(), "{run:?}");
+    let stdout = String::from_utf8(run.stdout).expect("text output");
+    Ok((run.status.code().expect("exit status"), stdout))
+}
+
+/// The interpreter gives `expected`, and the artifact does the same.
+fn assert_native_matches(name: &str, source: &str, expected: (i32, &str)) {
+    let expected = (expected.0, expected.1.to_string());
+    assert_eq!(run_reference(name, source), expected, "{name}");
+    assert_eq!(native(source), Ok(expected), "{name}");
+}
+
+/// Promise class: durable invariant. MEASURED: each program passes a function
+/// parameter on, and the artifact exits as the interpreter does. CLAIMED: a
+/// parameter passed on by itself reaches the closure that the caller received,
+/// for every specialization of the caller. THE GAP: one function type, and
+/// sources that are a closure or a declared function.
+#[test]
+fn a_parameter_passed_on_reaches_its_caller_s_closure() {
+    for (name, expected, declarations) in [
+        (
+            "called and passed on, with a closure over it",
+            7,
+            r#"fn chunkr (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ twice (Suc Zero) n (λm. next (add_int m (1 : Int))); Suc s ↦ match eq_int n (3 : Int) { True ↦ twice Zero n next; False ↦ chunkr s n next } }
+fn answer (n : Int) : Int = chunkr (Suc (Suc Zero)) n (λm. add_int (mul_int m (0 : Int)) (7 : Int))"#,
+        ),
+        (
+            "called and passed on",
+            7,
+            r#"fn chunkr (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ next n; Suc s ↦ match eq_int n (99999 : Int) { True ↦ twice Zero n next; False ↦ chunkr s n next } }
+fn answer (n : Int) : Int = chunkr (Suc (Suc Zero)) n (λm. add_int (mul_int m (0 : Int)) (7 : Int))"#,
+        ),
+        (
+            "a chain whose middle only passes on",
+            7,
+            r#"fn mid (fuel : Nat) (n : Int) (g : Int → Int) : Int =
+  match fuel { Zero ↦ twice (Suc Zero) n g; Suc s ↦ mid s (add_int n (1 : Int)) g }
+fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ mid (Suc Zero) n next; Suc s ↦ top s n next }
+fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (mul_int m (0 : Int)) (7 : Int))"#,
+        ),
+        (
+            "one parameter to two functions",
+            7,
+            r#"fn thrice (fuel : Nat) (n : Int) (f : Int → Int) : Int =
+  match fuel { Zero ↦ f (f n); Suc s ↦ thrice s (f n) f }
+fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ add_int (twice (Suc Zero) n next) (sub_int (thrice (Suc Zero) n next) (7 : Int)); Suc s ↦ top s n next }
+fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (mul_int m (0 : Int)) (7 : Int))"#,
+        ),
+        (
+            "one parameter to two positions",
+            7,
+            r#"fn both (fuel : Nat) (n : Int) (f : Int → Int) (g : Int → Int) : Int =
+  match fuel { Zero ↦ sub_int (f n) (g n); Suc s ↦ both s (g n) f g }
+fn top (fuel : Nat) (n : Int) (next : Int → Int) (other : Int → Int) : Int =
+  match fuel { Zero ↦ add_int (both (Suc Zero) n next next) (both Zero n other next); Suc s ↦ top s n next other }
+fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (mul_int m (0 : Int)) (3 : Int)) (λm. add_int (mul_int m (0 : Int)) (10 : Int))"#,
+        ),
+        (
+            "two sources for one function",
+            7,
+            r#"fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ twice (Suc Zero) n next; Suc s ↦ top s n next }
+fn answer (n : Int) : Int = sub_int (top (Suc Zero) n (λm. add_int (mul_int m (0 : Int)) (12 : Int))) (top Zero n (λm. add_int (mul_int m (0 : Int)) (5 : Int)))"#,
+        ),
+        (
+            "mutual recursion",
+            7,
+            r#"fn even_step (fuel : Nat) (n : Int) (f : Int → Int) : Int =
+  match fuel { Zero ↦ f n; Suc s ↦ odd_step s (f n) f }
+fn odd_step (fuel : Nat) (n : Int) (g : Int → Int) : Int =
+  match fuel { Zero ↦ twice Zero n g; Suc s ↦ even_step s n g }
+fn answer (n : Int) : Int = even_step (Suc (Suc (Suc Zero))) n (λm. add_int (mul_int m (0 : Int)) (7 : Int))"#,
+        ),
+        (
+            "mutual recursion that swaps two",
+            7,
+            r#"fn ping (fuel : Nat) (n : Int) (f : Int → Int) (g : Int → Int) : Int =
+  match fuel { Zero ↦ sub_int (f n) (g n); Suc s ↦ pong s n g f }
+fn pong (fuel : Nat) (n : Int) (p : Int → Int) (q : Int → Int) : Int =
+  match fuel { Zero ↦ sub_int (p n) (q n); Suc s ↦ ping s n q p }
+fn pinged (fuel : Nat) (n : Int) : Int = ping fuel n (λm. add_int (mul_int m (0 : Int)) (10 : Int)) (λm. add_int (mul_int m (0 : Int)) (17 : Int))
+fn answer (n : Int) : Int = add_int (pinged (Suc Zero) n) (add_int (pinged (Suc (Suc Zero)) n) (pinged (Suc (Suc (Suc Zero))) n))"#,
+        ),
+        (
+            "a source that is a declared function",
+            9,
+            r#"fn bump (fuel : Nat) (m : Int) : Int = match fuel { Zero ↦ add_int m (1 : Int); Suc s ↦ bump s (add_int m (1 : Int)) }
+fn inc (m : Int) : Int = add_int m (1 : Int)
+fn drop_it (fuel : Nat) (n : Int) (f : Int → Int) : Int =
+  match fuel { Zero ↦ (7 : Int); Suc s ↦ drop_it s n f }
+fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ add_int (drop_it (Suc Zero) n next) (next n); Suc s ↦ top s n next }
+fn answer (n : Int) : Int = top (Suc Zero) n inc"#,
+        ),
+        (
+            "a callee that never uses it",
+            7,
+            r#"fn drop_it (fuel : Nat) (n : Int) (f : Int → Int) : Int =
+  match fuel { Zero ↦ (7 : Int); Suc s ↦ drop_it s n f }
+fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ add_int (drop_it (Suc Zero) n next) (sub_int (next n) (next n)); Suc s ↦ top s n next }
+fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (mul_int m (0 : Int)) (7 : Int))"#,
+        ),
+        (
+            "a closure that captured a run-time value",
+            7,
+            r#"fn mid (fuel : Nat) (n : Int) (g : Int → Int) : Int =
+  match fuel { Zero ↦ twice (Suc Zero) n g; Suc s ↦ mid s (g n) g }
+fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ mid (Suc Zero) n next; Suc s ↦ add_int (top s n next) (sub_int (next n) (next n)) }
+fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (sub_int n n) (add_int (mul_int m (0 : Int)) (sub_int (add_int n (7 : Int)) n)))"#,
+        ),
+        (
+            "passed on beside a closure over it",
+            7,
+            r#"fn both (fuel : Nat) (n : Int) (f : Int → Int) (g : Int → Int) : Int =
+  match fuel { Zero ↦ sub_int (g n) (f n); Suc s ↦ both s (g n) f g }
+fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ both (Suc Zero) n next (λm. add_int (next m) (7 : Int)); Suc s ↦ top s n next }
+fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (mul_int m (0 : Int)) (3 : Int))"#,
+        ),
+    ] {
+        assert_native_matches(name, &pure_program(declarations), (expected, ""));
+    }
+}
+
+/// Promise class: durable invariant. MEASURED: `walk` recurses inside the last
+/// argument of `line`, on one branch only, and prints and exits as the
+/// interpreter does. CLAIMED: a function lifted by native lowering, which
+/// receives `next` whether or not it uses it, does not stop the build. THE GAP:
+/// one lifted argument per branch.
+#[test]
+fn a_lifted_function_that_ignores_the_parameter_still_builds() {
+    let declarations = r#"proc walk (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
+  match fuel { Zero ↦ next n; Suc s ↦ match eq_int n (99 : Int) { True ↦ line (Suc Zero) "stop" (host_pure AFull ExitCode ExitCode.Success); False ↦ line (Suc Zero) "walk" (walk s (add_int n (1 : Int)) next) } }
+proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] = walk (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m (3 : Int))))))"#;
+    assert_native_matches(
+        "lifted and unused",
+        &effect_program(declarations),
+        (5, "walk\nlast\n"),
+    );
+}
+
+/// Promise class: durable invariant. MEASURED: `go` is a closure over `next`,
+/// passed on and then called after `line` has printed. CLAIMED: a closure over
+/// another function parameter survives an effect. THE GAP: one level of
+/// nesting; `a_nested_closure_keeps_its_captured_words_in_order` adds words.
+#[test]
+fn a_closure_over_a_parameter_survives_an_effect() {
+    let declarations = r#"proc handle (fuel : Nat) (go : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ line Zero "no" (go (2 : Int)); Suc s ↦ handle s go }
+proc walk (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
+  match fuel { Zero ↦ next n; Suc s ↦ handle (Suc Zero) (λd. walk s (add_int n d) next) }
+proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] = walk (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m (3 : Int))))))"#;
+    assert_native_matches(
+        "closure over a parameter",
+        &effect_program(declarations),
+        (6, "no\nlast\n"),
+    );
+}
+
+/// Promise class: durable invariant. MEASURED: the closure keeps `u` = 1 and
+/// `v` = 2 and passes on `next`, which captured 4; after an effect the exit
+/// status is `100 * u + 10 * v + 4`. CLAIMED: each captured word is read from
+/// its own place, since any two of them exchanged give another status. THE GAP:
+/// three words of one type.
+#[test]
+fn a_nested_closure_keeps_its_captured_words_in_order() {
+    let declarations = r#"proc handle (fuel : Nat) (go : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ line Zero "handle" (go (0 : Int)); Suc s ↦ handle s go }
+proc finish (fuel : Nat) (total : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ next total; Suc s ↦ finish s total next }
+proc walk (fuel : Nat) (u : Int) (v : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel {
+    Zero ↦ next u;
+    Suc _ ↦ handle (Suc Zero) (λd. finish (Suc Zero) (add_int d (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int)))) next)
+  }
+proc start (first : Int) (second : Int) : HostIO AFull ExitCode visits [Console] =
+  walk (Suc Zero) first (add_int first (1 : Int)) (λm. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m second))))"#;
+    assert_native_matches(
+        "word order",
+        &effect_program(declarations),
+        (124, "handle\n"),
+    );
+}
+
+/// Promise class: durable refusal, for a source chosen at run time and for a
+/// parameter changed at the recursive call as well as passed on; both name the
+/// function and the parameter. The stored function is a transition sentinel: it
+/// retires when a closure can be a field of data. MEASURED: the interpreter
+/// runs each program and the native build refuses it. CLAIMED: passing on does
+/// not admit a function that has no static source. THE GAP: three shapes.
+#[test]
+fn a_parameter_without_a_static_source_is_refused_by_name() {
+    for (name, refusal, declarations) in [
+        (
+            "chosen at run time",
+            "the argument at parameter 2 of decl:native-program::top is not a static lexical closure",
+            r#"fn choose (n : Int) : Option (Int → Int) =
+  match eq_int n (99999 : Int) { True ↦ None (Int → Int); False ↦ Some (Int → Int) (λm. add_int (mul_int m (0 : Int)) (7 : Int)) }
+fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ twice (Suc Zero) n next; Suc s ↦ top s n next }
+fn apply_it (fuel : Nat) (n : Int) (o : Option (Int → Int)) : Int =
+  match fuel { Zero ↦ match o { None ↦ (1 : Int); Some f ↦ top (Suc Zero) n f }; Suc s ↦ apply_it s n (choose n) }
+fn answer (n : Int) : Int = apply_it (Suc Zero) n (None (Int → Int))"#,
+        ),
+        (
+            "changed and passed on",
+            "parameter 2 of decl:native-program::top is not passed unchanged at a recursive call",
+            r#"fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ twice (Suc Zero) n next; Suc s ↦ top s n (λm. next (add_int m (1 : Int))) }
+fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (mul_int m (0 : Int)) (7 : Int))"#,
+        ),
+        (
+            "stored in data",
+            "a closure cannot cross the boundary",
+            r#"fn pick (fuel : Nat) (n : Int) (prefix : Int → Int) : Option (Int → Int) =
+  match fuel { Zero ↦ Some (Int → Int) prefix; Suc s ↦ pick s n prefix }
+fn answer (n : Int) : Int =
+  match pick (Suc Zero) n (λseed. add_int (mul_int seed (0 : Int)) (7 : Int)) { None ↦ 1; Some build ↦ build n }"#,
+        ),
+    ] {
+        let source = pure_program(declarations);
+        assert_eq!(run_reference(name, &source), (7, String::new()), "{name}");
+        let text = native(&source).expect_err(name);
+        assert!(text.contains(refusal), "{name}: {text}");
+    }
+}
