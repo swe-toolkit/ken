@@ -3351,11 +3351,12 @@ enum ProducerLocalKind {
     /// IH prefix; the Architect blocked it at `evt_9krmbv834z9p`. There is
     /// deliberately no `RecursiveIhBinder` arm here — see the walk.
     CaseArgumentBinder { match_origin: StaticOriginId },
-    /// The result of a direct declaration call bound by a `Let` -- B1a's
-    /// direct-style bind of a performed member. The call may sit under one
-    /// `CheckedRecursiveInvocation` marker. The `Call`, not the marker, owns
-    /// the identity, carrier seed, and referent lifetime.
-    DeclarationCallResult,
+    /// The result of a call bound by a `Let`, whatever it calls: B1a's
+    /// direct-style bind of a performed member, or a call of a function the
+    /// body receives. The call may sit under one `CheckedRecursiveInvocation`
+    /// marker. The `Call`, not the marker or the callee, owns the identity,
+    /// carrier seed, and referent lifetime.
+    CallResult,
     /// A Let-bound join whose every result path is admitted: at least one
     /// producer leaf, or all data over an Open walk authority.
     JoinedProducerResult,
@@ -3374,7 +3375,7 @@ enum ProducerLocalKind {
 /// **Where each fact comes from, stated because "planner-derived" is not an
 /// answer:**
 ///
-/// | fact | host-effect result | constructor **argument** binder | direct declaration call result |
+/// | fact | host-effect result | constructor **argument** binder | call result |
 /// |---|---|---|---|
 /// | carrier | `abi::result_carrier` on the `Effect` shape — the existing "carrier an occurrence's result travels in" authority, and this binding *is* that result | `abi::result_carrier` on the **scrutinee's** shape, gated by `slot_referent_affinity` | `abi::result_carrier` on the `Call`'s semantic seed, gated by `slot_referent_affinity` |
 /// | ownership | `AbiCarrier::ownership` | `AbiCarrier::ownership` | `AbiCarrier::ownership` |
@@ -3403,7 +3404,7 @@ fn producer_local_source(
             abi::result_carrier(SemanticSourceKind::Expression(RuntimeExprShape::Effect))?,
             occurrence_authority(plan, binding.binding_origin)?.lifetime,
         ),
-        ProducerLocalKind::DeclarationCallResult | ProducerLocalKind::JoinedProducerResult => {
+        ProducerLocalKind::CallResult | ProducerLocalKind::JoinedProducerResult => {
             let seed = plan
                 .semantic_sources
                 .iter()
@@ -3460,7 +3461,7 @@ fn producer_local_source(
 ///
 /// `binding_origin` is what **creates** the value; `locator.environment_origin`
 /// is the scope whose environment **contains** it. For a case binder the two
-/// coincide; for a `Let`-bound effect or declaration-call result they
+/// coincide; for a `Let`-bound effect or call result they
 /// deliberately do not, which is the separation `D1` exists to express.
 fn producer_local_value(
     plan: &StaticTransitionPlan<'_>,
@@ -3547,9 +3548,8 @@ fn producer_result_leaf(
         }
         _ => (expr, origin),
     };
-    Ok(matches!(call, RuntimeExpr::Call { callee, .. }
-        if matches!(callee.as_ref(), RuntimeExpr::DeclarationRef { .. }))
-        .then_some((ProducerLocalKind::DeclarationCallResult, call_origin)))
+    Ok(matches!(call, RuntimeExpr::Call { .. })
+        .then_some((ProducerLocalKind::CallResult, call_origin)))
 }
 
 /// A leaf that is data, so it always has a value word. A variable is data when
@@ -3845,8 +3845,8 @@ fn walk_continuation_value_environment_impl(
             // ⛔ The binding origin is the `Effect` occurrence — what creates
             // the value — while the locator names this `Let`'s body, whose
             // environment holds it at index 0. The two differ on purpose.
-            // A `Let`-bound direct declaration call result is producer-local on
-            // the same terms (B1a direct-style bind), including under one
+            // A `Let`-bound call result is producer-local on the same terms
+            // (B1a direct-style bind), whatever the callee, including under one
             // `CheckedRecursiveInvocation`. The call owns the binding even
             // when marked; the marker does not change the locator.
             let nested = let_body_environment(plan, child(0)?, child(1)?, environment, value)?;
