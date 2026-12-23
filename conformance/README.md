@@ -391,6 +391,9 @@ claim with no conformance case is a claim no one can rely on
   checksum folding, exact manifest-line prefixes and separator parsing, and
   strict display-path escape behavior. The seed does not assert the
   undelivered path round-trip law.
+- `stdlib/binary/seed-int-binary-conversion.md` — §90's `Int`/`BinNat`
+  conversions: fitting-width round-trip vectors, low-bit and width-boundary
+  behavior, negative and zero-width inputs, and direct `bin_to_int` values.
 - `stdlib/classes/seed-lawful-classes.md` — ES4 lawful structure classes
   (`Eq`/`DecEq`/`Ord`, `50-stdlib/51`): the **laws-PROVED** discipline — an
   instance's law fields are **real kernel proofs**, so "lawful ≡
