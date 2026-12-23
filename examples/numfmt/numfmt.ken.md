@@ -40,6 +40,8 @@ import Capability.Console.Text (read, write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
+import Capability.System.ErrorText (errno_text, io_error_text)
+
 import Core.Classes.LawfulClasses (leq_nat)
 
 import Data.Numeric.Binary (BinNat, bin_of_digits, bin_width)
@@ -339,7 +341,7 @@ proc read_chunk
     (host_console APartial (Result IOError ReadResult) (read ConsoleStream.Stdin (4096 : Int)))
     (λobserved.
       match observed {
-        Err cause ↦ read_failed (reason cause);
+        Err cause ↦ read_failed (io_error_text cause);
         Ok ReadResult.Eof ↦ last_line scale (in_order line (Nil UInt8));
         Ok (ReadResult.Chunk chunk) ↦
           report (scale_chunk scale (t "") line (bytes_to_list chunk)) next
@@ -361,7 +363,7 @@ proc last_line
 
 -- Reached only after 2^54 reads.
 proc too_long (_line : List UInt8) : HostIO APartial ExitCode visits [Console] =
-  read_failed (t "File too large")
+  read_failed file_too_large
 
 const read_doublings : Nat = mul six (Suc (Suc (Suc six)))
 
@@ -451,25 +453,7 @@ proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode vis
           Ok _ ↦ code
         }))
 
--- The C library's text for each IOError, except three of the tool's own:
--- CapabilityDenied and Revoked have no errno, and Other carries an errno the
--- tool does not map.
-fn reason (cause : IOError) : Bytes =
-  match cause {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other _ ↦ t "Unrecognized error"
-  }
+const file_too_large : Bytes = errno_text 27
 
 fn t (text : String) : Bytes = bytes_encode text
 ```

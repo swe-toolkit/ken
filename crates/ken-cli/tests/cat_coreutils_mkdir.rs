@@ -5,9 +5,7 @@
 //! plus any directories the row makes first. A row compares the exit code,
 //! stdout, stderr and the directory tree left behind. The expected values
 //! were recorded from GNU coreutils 9.7 `mkdir` with `LC_ALL=C` on the same
-//! argv and starting tree, not computed from the tool, with one exception:
-//! the write-error row's stderr is the tool's own, a divergence
-//! `mkdir.ken.md` states.
+//! argv and starting tree, not computed from the tool.
 #![cfg(target_os = "linux")]
 
 use std::ffi::OsStr;
@@ -384,12 +382,15 @@ fn v_lines_quote_the_name_as_a_shell_word() {
 }
 
 /// A failed `-v` write is reported once, at the end, after every directory
-/// is made. GNU adds `: No space left on device`; the tool does not.
+/// is made, with the C library's reason, as GNU does.
 #[test]
 fn a_failed_v_write_exits_1_after_making_every_directory() {
     let ran = run_with(&[], &[b"-v", b"a", b"b"], true);
     assert_eq!(ran.code, 1);
-    assert_eq!(ran.stderr, b"mkdir: write error\n");
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stderr),
+        "mkdir: write error: No space left on device\n"
+    );
     assert_eq!(
         ran.tree,
         vec![b"a/".to_vec(), b"b/".to_vec(), b"file".to_vec()]

@@ -8,6 +8,8 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, freeze)
 
+import Capability.System.ErrorText (io_error_text)
+
 import Capability.System.IO
   (ReadRangeComplete,
     ReadRangeEnd,
@@ -417,27 +419,12 @@ fn resource_reason (failure : ResourceError) : Option IOError =
     ResourceError.MappingLimit ↦ None IOError
   }
 
--- The host's reason in the system's words, for the reasons GNU was observed
--- to print. Any other failure is reported without a host reason.
+-- The host's reason in the system's words. A failure that carries no host
+-- error is reported without one.
 fn reason_text (reason : Option IOError) : Bytes =
   match reason {
     None ↦ unexplained;
-    Some kind ↦
-      match kind {
-        IOError.NotFound ↦ t "No such file or directory";
-        IOError.PermissionDenied ↦ t "Permission denied";
-        IOError.IsDirectory ↦ t "Is a directory";
-        IOError.CapabilityDenied ↦ unexplained;
-        IOError.BrokenPipe ↦ unexplained;
-        IOError.Interrupted ↦ unexplained;
-        IOError.AlreadyExists ↦ unexplained;
-        IOError.InvalidInput ↦ unexplained;
-        IOError.NotDirectory ↦ unexplained;
-        IOError.NotEmpty ↦ unexplained;
-        IOError.Unsupported ↦ unexplained;
-        IOError.Revoked ↦ unexplained;
-        IOError.Other _ ↦ unexplained
-      }
+    Some kind ↦ io_error_text kind
   }
 
 const unexplained : Bytes = t "cannot read file"

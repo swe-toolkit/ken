@@ -62,7 +62,8 @@ The fix belongs to the package's checks or the runtime, not to this tool.
 - A usage error exits 2 where GNU exits 1, and a failed write exits 3 where
   GNU exits 1; the tool keeps head's exit-code scheme.
 - A NUL octet is part of a token. GNU ends a token's text at the NUL.
-- A file that cannot be opened or read is reported with GNU's wording for a
-  missing file, a permission failure and a directory; other failures say
-  `read error`.
+- A file that cannot be opened or read is reported with GNU's wording and the
+  system's reason. Ken's own refusals, such as for an absolute path, `..` or
+  a symbolic link, print `Capability denied` or `Capability revoked`; GNU
+  opens such a path. A failure that carries no host error says `read error`.
 - A file of 2^53 octets or more is refused as exceeding the requested range.

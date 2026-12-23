@@ -51,6 +51,8 @@ import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
+import Capability.System.ErrorText (errno_text, io_error_text)
+
 import Capability.System.IO (readDirectoryBatch)
 
 import Capability.System.Resource
@@ -491,11 +493,7 @@ proc visit_directory
       host_pure
         APartial
         Visited
-        (directory
-          path
-          key
-          (Some Bytes (cannot_read path (t "File name too long")))
-          (Nil Visited));
+        (directory path key (Some Bytes (cannot_read path name_too_long)) (Nil Visited));
     Suc fewer ↦
       host_bind
         APartial
@@ -590,7 +588,7 @@ proc list_directory (cap : Cap APartial) (path : Bytes) : HostIO APartial Listin
         APartial
         Listing
         (match opened {
-          Err failure ↦ unlisted path (reason (cause failure));
+          Err failure ↦ unlisted path (io_error_text (cause failure));
           Ok bracket ↦
             match bracket {
               ResourceBracketOk listing ↦ listing;
@@ -635,7 +633,7 @@ proc read_more
     : HostIO APartial (ResourceBodyResult Listing Listing)
     visits [FS] =
   match batches {
-    Zero ↦ listed (stopped path names (t "File too large"));
+    Zero ↦ listed (stopped path names file_too_large);
     Suc fewer ↦
       host_bind
         APartial
@@ -1314,15 +1312,14 @@ and otherwise in single quotes with the body `shell_escape_body` writes. In
 the third it is quoted only when it needs to be, which is what
 `shell_escape_bytes` does.
 
-REASON is the C library's text for the error, with three exceptions.
-`CapabilityDenied` and `Revoked` are Ken's refusals with no errno of their
-own. `Other` carries an errno the tool does not map, and prints
-`Unrecognized error`, as do the `ResourceError` cases that are no host
-error.
+REASON is the C library's text for the error, from
+`Capability.System.ErrorText`. Ken's own refusals have no errno, and print
+`Capability denied` and `Capability revoked`. The `ResourceError` cases that
+are no host error print `Unrecognized error`.
 
 ```ken
 fn cannot_access (path : Bytes) (why : IOError) : Bytes =
-  about (t "du: cannot access ") (quoted path) (reason why)
+  about (t "du: cannot access ") (quoted path) (io_error_text why)
 
 fn cannot_read (path : Bytes) (why : Bytes) : Bytes =
   about (t "du: cannot read directory ") (quoted path) why
@@ -1354,11 +1351,11 @@ fn cause (failure : FileError) : IOError =
 
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
-    ResourceError.ResourceHostIO why ↦ reason why;
+    ResourceError.ResourceHostIO why ↦ io_error_text why;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ why ↦ reason why;
+    ResourceError.ReleaseFailed _ _ why ↦ io_error_text why;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -1368,24 +1365,11 @@ fn resource_reason (failure : ResourceError) : Bytes =
     ResourceError.MappingLimit ↦ t "Unrecognized error"
   }
 
-fn reason (why : IOError) : Bytes =
-  match why {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other _ ↦ t "Unrecognized error"
-  }
-
 fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
+
+const file_too_large : Bytes = errno_text 27
+
+const name_too_long : Bytes = errno_text 36
 
 fn t (text : String) : Bytes = bytes_encode text
 ```
@@ -1438,8 +1422,6 @@ entries (`spec/50-stdlib/91-apparent-usage.md` section 5). `-l` skips it.
   `human_size` specifies, and GNU again prints `Infinity`.
 - **Depth.** A directory 4096 or more levels below its operand is reported as
   unread. GNU reads it.
-- **Reasons.** An error that `IOError` does not name, such as EIO, prints
-  `Unrecognized error`, where GNU prints the C library's text.
 - **Nothing is printed before the walk ends.** GNU prints as it walks. The
   bytes on each stream are the same.
 

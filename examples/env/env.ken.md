@@ -59,6 +59,8 @@ import Capability.Process.Environment (process_environment)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
+import Capability.System.ErrorText (io_error_text)
+
 import Capability.System.Resource
   (ResourceBodyResult,
     ResourceBodyOk,
@@ -470,11 +472,13 @@ proc try_candidates
   match paths {
     Nil ↦
       match denied {
-        True ↦ complain (cannot_run name (t "Permission denied")) (126 : UInt8);
+        True ↦
+          complain (cannot_run name (io_error_text IOError.PermissionDenied)) (126 : UInt8);
         False ↦
           match not_directory {
-            True ↦ complain (cannot_run name (t "Not a directory")) (126 : UInt8);
-            False ↦ complain (cannot_run name (t "No such file or directory")) (127 : UInt8)
+            True ↦
+              complain (cannot_run name (io_error_text IOError.NotDirectory)) (126 : UInt8);
+            False ↦ complain (cannot_run name (io_error_text IOError.NotFound)) (127 : UInt8)
           }
       };
     Cons path rest ↦
@@ -567,32 +571,16 @@ fn spawn_cause (cause : IOError) : Attempt =
     IOError.NotFound ↦ NotThere;
     IOError.NotDirectory ↦ NotADirectory;
     IOError.PermissionDenied ↦ Denied;
-    IOError.CapabilityDenied ↦ Failed (t "Capability denied");
-    IOError.BrokenPipe ↦ Failed (t "Broken pipe");
-    IOError.Interrupted ↦ Failed (t "Interrupted system call");
-    IOError.AlreadyExists ↦ Failed (t "File exists");
-    IOError.InvalidInput ↦ Failed (t "Invalid argument");
-    IOError.IsDirectory ↦ Failed (t "Is a directory");
-    IOError.NotEmpty ↦ Failed (t "Directory not empty");
-    IOError.Unsupported ↦ Failed (t "Operation not supported");
-    IOError.Revoked ↦ Failed (t "Capability revoked");
-    IOError.Other errno ↦ Failed (errno_text errno)
-  }
-
--- The C library's text for the errno values a spawn reports as `Other`
--- (section 1.11.3).
-fn errno_text (errno : Int) : Bytes =
-  match eq_int errno (8 : Int) {
-    True ↦ t "Exec format error";
-    False ↦
-      match eq_int errno (7 : Int) {
-        True ↦ t "Argument list too long";
-        False ↦
-          match eq_int errno (26 : Int) {
-            True ↦ t "Text file busy";
-            False ↦ t "Unrecognized error"
-          }
-      }
+    IOError.CapabilityDenied ↦ Failed (io_error_text cause);
+    IOError.BrokenPipe ↦ Failed (io_error_text cause);
+    IOError.Interrupted ↦ Failed (io_error_text cause);
+    IOError.AlreadyExists ↦ Failed (io_error_text cause);
+    IOError.InvalidInput ↦ Failed (io_error_text cause);
+    IOError.IsDirectory ↦ Failed (io_error_text cause);
+    IOError.NotEmpty ↦ Failed (io_error_text cause);
+    IOError.Unsupported ↦ Failed (io_error_text cause);
+    IOError.Revoked ↦ Failed (io_error_text cause);
+    IOError.Other _ ↦ Failed (io_error_text cause)
   }
 
 -- A child that exited passes its code on. A child killed by signal N
@@ -621,16 +609,17 @@ quotes it in the C locale: in single quotes, with a single quote written
 letter written so (`\n`, `\t` and the others), and any other octet outside
 printable ASCII written as a backslash and three octal digits, as in
 `\001` and `\377`. REASON is the C library's
-text for the error. A spawn refusal that has no errno of its own, such as
-`Capability denied`, prints the tool's own text, as does an errno the tool
-does not map, which prints `Unrecognized error`.
+text for the error, from `Capability.System.ErrorText`. A spawn refusal that
+has no errno of its own, such as `Capability denied`, prints Ken's own text.
 
 ```ken
 fn cannot_run (name : Bytes) (reason : Bytes) : Bytes =
   bytes_concat (t "env: ") (bytes_concat (quoted name) (bytes_concat (t ": ") reason))
 
 fn cannot_unset (name : Bytes) : Bytes =
-  bytes_concat (t "env: cannot unset ") (bytes_concat (quoted name) (t ": Invalid argument"))
+  bytes_concat
+    (t "env: cannot unset ")
+    (bytes_concat (quoted name) (bytes_concat (t ": ") (io_error_text IOError.InvalidInput)))
 
 fn quoted (name : Bytes) : Bytes =
   list_to_bytes (Cons UInt8 (39 : UInt8) (escaped (bytes_to_list name)))
@@ -794,7 +783,7 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
 - **Other errors a search moves past.** The C library's `execvp` also
   moves on to the next directory after ESTALE, ENODEV and ETIMEDOUT. These
   arrive as `IOError.Other`, and the tool stops the search on any `Other`,
-  printing `env: NAME: Unrecognized error` and exiting 126.
+  printing its reason and exiting 126.
 - **Options.** Only `-i`, `-u NAME`, `--` and the lone `-` are supported. GNU's other
   options (`-0`, `-C`, `-S`, `-v`, `--block-signal` and the others) and every
   long option, `--ignore-environment` and `--unset` included, end the run
@@ -822,9 +811,6 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   constructor patterns)"), so `spawn_failure` lists all twelve
   `ResourceError` cases and `spawn_cause` all thirteen `IOError` cases,
   where only three of each are told apart.
-- **The `IOError.Other` errno has no text.** There is no catalog function
-  from an errno to the C library's text, so `errno_text` maps the three
-  values section 1.11.3 names and prints `Unrecognized error` for the rest.
 - **Message quoting is written here.** GNU `env` quotes a name in C-locale
   style, `'it\'s'`, where GNU `ls` uses shell quoting, `"it's"`. The catalog
   has no function for either, and the frame adds no catalog component, so

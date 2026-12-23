@@ -51,6 +51,8 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, freeze)
 
+import Capability.System.ErrorText (errno_text, io_error_text)
+
 import Capability.System.IO
   (ReadRangeComplete,
     ReadRangeEnd,
@@ -262,7 +264,7 @@ proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome vis
         APartial
         Outcome
         (match opened {
-          Err (MkFileError _ _ cause) ↦ Unopenable (reason cause);
+          Err (MkFileError _ _ cause) ↦ Unopenable (io_error_text cause);
           Ok bracket ↦ bracket_outcome bracket
         }))
 
@@ -345,8 +347,8 @@ fn ended_outcome
     : Outcome =
   match ended {
     Ok (ReadRangeEof _ chunks) ↦ Read (joined chunks (Nil UInt8));
-    Ok (ReadRangeComplete _) ↦ ReadFailed (t "File too large");
-    Ok (ReadRangeShort _ _) ↦ ReadFailed (t "File too large");
+    Ok (ReadRangeComplete _) ↦ ReadFailed file_too_large;
+    Ok (ReadRangeShort _ _) ↦ ReadFailed file_too_large;
     Err (ReadRangeFailed _ _ e) ↦ ReadFailed (resource_reason e);
     Err (ReadRangeStepFailed e) ↦ ReadFailed (resource_reason e)
   }
@@ -438,7 +440,8 @@ does. A failed release prints `base32: read error: REASON` too. REASON
 is the C library's text for the error the host gave. NAME is quoted by
 `Data.Text.ShellEscape.shell_escape_bytes`, as GNU quotes a name in its
 messages: bare when it needs no quotes, so `nope` stays `nope` and `nope:x`
-becomes `'nope:x'`. A failed write to stdout prints `base32: write error`.
+becomes `'nope:x'`. A failed write to stdout prints
+`base32: write error: REASON`.
 
 ```ken
 -- The file is closed before anything is written.
@@ -467,7 +470,7 @@ proc finish
   }
 
 -- Writes `output` to stdout and exits 0. A failed write prints
--- `base32: write error` and exits 3.
+-- `base32: write error: REASON` and exits 3.
 proc emit (output : Bytes) : HostIO APartial ExitCode visits [Console] =
   match eq_int (bytes_length output) (0 : Int) {
     True ↦ host_pure APartial ExitCode ExitCode.Success;
@@ -479,7 +482,10 @@ proc emit (output : Bytes) : HostIO APartial ExitCode visits [Console] =
         (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
         (λwritten.
           match written {
-            Err _ ↦ complain (t "base32: write error") (ExitCode.Failure 3);
+            Err cause ↦
+              complain
+                (bytes_concat (t "base32: write error: ") (io_error_text cause))
+                (ExitCode.Failure 3);
             Ok _ ↦ host_pure APartial ExitCode ExitCode.Success
           })
   }
@@ -504,35 +510,15 @@ proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode vis
           Ok _ ↦ code
         }))
 
--- The C library's text for each IOError, except three of the tool's own:
--- CapabilityDenied and Revoked have no errno, and Other carries an errno the
--- tool does not map.
-fn reason (cause : IOError) : Bytes =
-  match cause {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other _ ↦ t "Unrecognized error"
-  }
-
 -- A host error carries its IOError, on open, read or release; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
-    ResourceError.ResourceHostIO cause ↦ reason cause;
+    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
+    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -543,6 +529,8 @@ fn resource_reason (failure : ResourceError) : Bytes =
   }
 
 fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
+
+const file_too_large : Bytes = errno_text 27
 
 fn t (text : String) : Bytes = bytes_encode text
 ```
@@ -556,7 +544,7 @@ fn t (text : String) : Bytes = bytes_encode text
 - **2:** Invalid invocation, and stderr is the usage line
   `usage: base32 [-d] [-w COLS] FILE`.
 - **3:** A console write failed. For stdout, stderr is
-  `base32: write error`.
+  `base32: write error: REASON`.
 
 ## Divergences from GNU base32
 
@@ -588,18 +576,15 @@ file of 2^53 octets or more, and a failed release. Those bullets say so.
   accepts only decimal digits, exits 2 with its usage line for the others,
   and saturates a large COLS, so `-w 9223372036854775808` prints one line
   ended by LF.
-- **Write errors.** GNU prints `base32: write error: REASON` and exits 1.
-  This tool prints `base32: write error` and exits 3, head's code for a
-  failed write.
+- **Write errors.** A failed write exits 3, head's code for it, where GNU
+  exits 1. The message is the same.
 - **Reasons without an errno.** `Capability denied` and `Capability
   revoked` are Ken's refusals, such as for an absolute path, `..` or a
-  symbolic link out of the working directory. A host error the tool does
-  not name prints `Unrecognized error` where GNU prints the C library's
-  text: for a NAME of 300 octets GNU prints `File name too long`. A
-  resource failure with no errno prints `Unrecognized error` too; that
-  path needs a host failure and was not measured. An empty FILE prints
-  `base32: '': Invalid argument`, the host's refusal of an empty path, where
-  GNU prints `base32: '': No such file or directory`.
+  symbolic link, which GNU follows. A resource failure with no errno prints
+  `Unrecognized error`; that path needs a host failure and was not measured.
+- **The empty name.** An empty FILE names the working directory to the host,
+  so the tool prints `base32: read error: Is a directory`, where GNU prints
+  `base32: '': No such file or directory`.
 - **Large files.** A file of 2^53 octets or more prints
   `base32: read error: File too large`. This follows from `range_length` and
   was not measured against GNU.
@@ -631,6 +616,3 @@ file of 2^53 octets or more, and a failed release. Those bullets say so.
   `to_host`, returns an `Option`, because `octet_value` is an `Int` the
   type does not bound; the tool converts with `octet_value` and
   `int_to_uint8_raw` instead, as the value is always below 256.
-- **Error text is written here.** No catalog function turns an `IOError`
-  into the C library's text, so `reason` is local, as it is in
-  `examples/sha256sum` and `examples/ls`.

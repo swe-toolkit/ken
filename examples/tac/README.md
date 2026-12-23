@@ -34,9 +34,9 @@ before the next file is read.
   opens and then fails to read, such as a directory, gives `tac: NAME: read
   error: REASON`, with NAME quoted only when it needs quoting. NAME is quoted as
   GNU quotes it. REASON is the C library's text for the host error.
-  CapabilityDenied and Revoked print `Capability denied` and `Capability
-  revoked`. A host error this tool does not name prints `Unrecognized error`
-  where GNU prints the C library's text, and so does a failure with no errno.
+  Ken's own refusals, such as for an absolute path, `..` or a symbolic link,
+  print `Capability denied` or `Capability revoked`; GNU opens such a path. A
+  failure with no errno prints `Unrecognized error`.
   For a directory GNU tac seeks before it reads, so its errno depends on the
   filesystem and may be `Invalid argument` or `Is a directory`; this tool reads,
   and prints `Is a directory`.

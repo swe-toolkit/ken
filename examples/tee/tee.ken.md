@@ -42,6 +42,8 @@ import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.Buffer (BufferHandle)
 
+import Capability.System.ErrorText (errno_text, io_error_text)
+
 import Capability.System.IO (writeBytesAt)
 
 import Capability.System.Resource
@@ -227,18 +229,18 @@ proc write_stdout (chunk : Bytes) : HostIO AFull Written visits [Console] =
 fn stdout_failure (cause : IOError) : Written =
   match cause {
     IOError.BrokenPipe ↦ ReaderGone;
-    IOError.NotFound ↦ Lost (reason cause);
-    IOError.NotDirectory ↦ Lost (reason cause);
-    IOError.PermissionDenied ↦ Lost (reason cause);
-    IOError.CapabilityDenied ↦ Lost (reason cause);
-    IOError.Interrupted ↦ Lost (reason cause);
-    IOError.AlreadyExists ↦ Lost (reason cause);
-    IOError.InvalidInput ↦ Lost (reason cause);
-    IOError.IsDirectory ↦ Lost (reason cause);
-    IOError.NotEmpty ↦ Lost (reason cause);
-    IOError.Unsupported ↦ Lost (reason cause);
-    IOError.Revoked ↦ Lost (reason cause);
-    IOError.Other _ ↦ Lost (reason cause)
+    IOError.NotFound ↦ Lost (io_error_text cause);
+    IOError.NotDirectory ↦ Lost (io_error_text cause);
+    IOError.PermissionDenied ↦ Lost (io_error_text cause);
+    IOError.CapabilityDenied ↦ Lost (io_error_text cause);
+    IOError.Interrupted ↦ Lost (io_error_text cause);
+    IOError.AlreadyExists ↦ Lost (io_error_text cause);
+    IOError.InvalidInput ↦ Lost (io_error_text cause);
+    IOError.IsDirectory ↦ Lost (io_error_text cause);
+    IOError.NotEmpty ↦ Lost (io_error_text cause);
+    IOError.Unsupported ↦ Lost (io_error_text cause);
+    IOError.Revoked ↦ Lost (io_error_text cause);
+    IOError.Other _ ↦ Lost (io_error_text cause)
   }
 
 proc write_replaced
@@ -276,7 +278,7 @@ proc write_appended
         AFull
         Written
         (match written {
-          Err (MkFileError _ _ cause) ↦ Lost (reason cause);
+          Err (MkFileError _ _ cause) ↦ Lost (io_error_text cause);
           Ok _ ↦ Kept
         }))
 ```
@@ -335,7 +337,7 @@ proc open_appended
 
 proc append_nothing (cap : Cap AFull) (name : Bytes) : HostIO AFull Written visits [FS] =
   match is_empty name {
-    True ↦ host_pure AFull Written (Lost (reason IOError.NotFound));
+    True ↦ host_pure AFull Written (Lost (io_error_text IOError.NotFound));
     False ↦ write_appended cap name (t "")
   }
 
@@ -375,7 +377,7 @@ proc open_replaced
         True ↦
           complain
             Progress
-            (about name (reason IOError.NotFound))
+            (about name (io_error_text IOError.NotFound))
             (open_replaced cap pipe number rest opened failed buffer);
         False ↦
           host_bind
@@ -404,7 +406,7 @@ proc open_replaced
                 Err (MkFileError _ _ cause) ↦
                   complain
                     Progress
-                    (about name (reason cause))
+                    (about name (io_error_text cause))
                     (open_replaced cap pipe number rest opened failed buffer);
                 Ok bracket ↦ closed number name bracket
               })
@@ -561,7 +563,7 @@ proc copy
                   (read ConsoleStream.Stdin chunk_capacity))
                 (λobserved.
                   match observed {
-                    Err cause ↦ read_failed outputs (reason cause);
+                    Err cause ↦ read_failed outputs (io_error_text cause);
                     Ok ReadResult.Eof ↦ host_pure AFull Progress progress;
                     Ok (ReadResult.Chunk chunk) ↦
                       host_bind
@@ -587,7 +589,7 @@ proc read_failed
 -- Reached only after 2^54 reads.
 proc too_long (_offset : Int) (progress : Progress) : HostIO AFull Progress visits [Console] =
   match progress {
-    MkProgress outputs _ ↦ read_failed outputs (t "File too large")
+    MkProgress outputs _ ↦ read_failed outputs file_too_large
   }
 
 const copy_doublings : Nat = mul six (Suc (Suc (Suc six)))
@@ -673,39 +675,15 @@ proc complain
 fn about (name : Bytes) (why : Bytes) : Bytes =
   bytes_concat (t "tee: ") (bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") why))
 
--- The C library's text for each IOError, except three of the tool's own:
--- CapabilityDenied and Revoked have no errno, and Other carries an errno,
--- of which the tool maps one, ENOSPC.
-fn reason (cause : IOError) : Bytes =
-  match cause {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other errno ↦
-      match eq_int errno (28 : Int) {
-        True ↦ t "No space left on device";
-        False ↦ t "Unrecognized error"
-      }
-  }
-
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
-    ResourceError.ResourceHostIO cause ↦ reason cause;
+    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
+    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -714,6 +692,8 @@ fn resource_reason (failure : ResourceError) : Bytes =
     ResourceError.NoProgress ↦ t "Unrecognized error";
     ResourceError.MappingLimit ↦ t "Unrecognized error"
   }
+
+const file_too_large : Bytes = errno_text 27
 
 fn t (text : String) : Bytes = bytes_encode text
 ```
@@ -743,10 +723,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   `/dev/null`, or one that leaves the working directory through `..`. It
   also refuses to write through a symbolic link. The tool prints
   `tee: /dev/null: Capability denied`. GNU writes to all of these. The
-  refusal has no errno, so the text is the tool's own.
+  refusal has no errno, so the text is Ken's own.
 - **A FILE that is a pipe** opens, but has no offsets to write at, so the
-  tool prints `Unrecognized error` for it and exits 1, with and without
-  `-a`. GNU writes to it.
+  tool prints `Illegal seek` for it and exits 1, with and without `-a`. GNU
+  writes to it.
 - **A file removed while the tool runs** is created again under `-a`, with
   the chunks from then on. GNU goes on writing to the removed file.
 - **Failed closes** are reported from the last FILE to the first. GNU goes
@@ -754,8 +734,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **Closed standard streams.** A closed standard input reads as empty, a
   closed standard output takes every write, and the exit is 0. GNU prints
   `Bad file descriptor` for either and exits 1.
-- **Errors that `IOError` does not name**, except a full device, print
-  `Unrecognized error`. GNU prints the C library's text.
 
 ## Authoring findings
 
@@ -777,8 +755,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **A failed release drops the body's value.** `withResource` returns the
   body's error beside the release error, but not the body's value. A client
   that needs the value has to return it as an error, as `as_error` does.
-- **Copied code.** `reason` and `resource_reason` are copied from
-  `examples/base64`, with ENOSPC and the cause of a failed release added.
-  The options loop and the loop over standard input are the ones in
-  `examples/unexpand`. No catalog function turns an `IOError` into the C
-  library's text, or reads standard input to its end.
+- **Copied code.** `resource_reason` is copied from `examples/base64`, with
+  the cause of a failed release added. The options loop and the loop over
+  standard input are the ones in `examples/unexpand`. No catalog function
+  reads standard input to its end.

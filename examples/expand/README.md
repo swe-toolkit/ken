@@ -82,14 +82,12 @@ more. Those bullets say so.
   file.
 - GNU exits 1 when stdout fails, with `expand: write error`. The tool
   exits 3 and prints nothing.
-- An empty FILE name prints `expand: '': Invalid argument`, the host's
-  refusal of an empty path, where GNU prints `No such file or directory`.
-  `Capability denied` and `Capability revoked` are Ken's refusals, such as
-  for an absolute path or `..`, and have no errno.
-- A host error the tool does not map prints `Unrecognized error`: a name of
-  300 octets does, where GNU prints `File name too long`. A resource
-  failure with no errno prints `Unrecognized error` too, and was not
-  measured.
+- An empty FILE names the working directory to the host, so the tool prints
+  `expand: '': Is a directory`, where GNU prints `No such file or directory`.
+- `Capability denied` and `Capability revoked` are Ken's refusals, such as
+  for an absolute path, `..` or a symbolic link, which GNU follows. They have
+  no errno. A resource failure with no errno prints `Unrecognized error`, and
+  was not measured.
 - **A failed release.** If closing `FILE` or releasing the read buffer
   fails, the tool prints `expand: NAME: REASON` with the reason for the
   host's error and exits 1. Any output already written stays written. This

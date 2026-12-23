@@ -105,8 +105,6 @@ native parity claim.
 - **Write errors.** GNU prints `numfmt: write error: REASON` and exits 1. The
   tool prints `numfmt: write error` and exits 3, head's code for a failed
   write.
-- **Reasons without an errno.** A read error the tool does not map prints
-  `Unrecognized error`.
 
 **Throughput (GAP).** The scaling computes in binary naturals built from Ken
 data, so each number costs far more than in GNU. Measured locally with the

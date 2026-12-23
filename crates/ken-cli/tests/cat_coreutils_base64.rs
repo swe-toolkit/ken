@@ -369,17 +369,20 @@ fn invalid_input_prints_nothing_and_exits_1() {
 }
 
 /// AC-2. Promise class: normative compatibility vector. The codes are head's
-/// scheme. The three file messages are what GNU `base64` printed, with exit
-/// 1: a missing name bare or quoted as GNU quotes it, and a directory as a
-/// read error. A failed stdout write exits 3 with the tool's message; every
-/// unsupported invocation exits 2 with the usage line and no stdout.
+/// scheme. The four file messages are what GNU `base64` printed, with exit
+/// 1: a missing name bare or quoted as GNU quotes it, a directory as a read
+/// error, and a name of 256 octets, whose errno `IOError` does not name. A
+/// failed stdout write prints GNU's message and exits 3; every unsupported
+/// invocation exits 2 with the usage line and no stdout.
 #[test]
 fn files_writes_and_usage_follow_heads_codes() {
+    let long = "n".repeat(256);
     let files: [(&str, &[u8]); 3] = [("man", b"Man"), ("ma", b"Ma"), ("dir/", b"")];
     for (args, message) in [
         (&["nope"][..], "base64: nope: No such file or directory\n"),
         (&["nope:x"], "base64: 'nope:x': No such file or directory\n"),
         (&["-d", "dir"], "base64: read error: Is a directory\n"),
+        (&[&long], &format!("base64: {long}: File name too long\n")),
     ] {
         let ran = run(&files, args, None, false);
         assert_eq!(ran.code, 1, "{args:?}");
@@ -389,7 +392,10 @@ fn files_writes_and_usage_follow_heads_codes() {
 
     let full = run(&files, &["man"], None, true);
     assert_eq!(full.code, 3, "{:?}", String::from_utf8_lossy(&full.stderr));
-    assert_eq!(full.stderr, b"base64: write error\n");
+    assert_eq!(
+        full.stderr,
+        b"base64: write error: No space left on device\n"
+    );
 
     for args in [
         &[][..],

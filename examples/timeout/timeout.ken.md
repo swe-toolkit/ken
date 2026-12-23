@@ -76,6 +76,8 @@ import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
 
 import Capability.Process.Signal (parse_signal)
 
+import Capability.System.ErrorText (io_error_text)
+
 import Capability.System.Readiness
   (ChildExitedInterest,
     LevelTriggered,
@@ -512,11 +514,11 @@ proc try_candidates
   match paths {
     Nil ↦
       match denied {
-        True ↦ say (cannot_run name (t "Permission denied")) (126 : UInt8);
+        True ↦ say (cannot_run name (io_error_text IOError.PermissionDenied)) (126 : UInt8);
         False ↦
           match not_directory {
-            True ↦ say (cannot_run name (t "Not a directory")) (126 : UInt8);
-            False ↦ say (cannot_run name (t "No such file or directory")) (127 : UInt8)
+            True ↦ say (cannot_run name (io_error_text IOError.NotDirectory)) (126 : UInt8);
+            False ↦ say (cannot_run name (io_error_text IOError.NotFound)) (127 : UInt8)
           }
       };
     Cons path rest ↦
@@ -595,32 +597,16 @@ fn spawn_cause (cause : IOError) : Attempt =
     IOError.NotFound ↦ NotThere;
     IOError.NotDirectory ↦ NotADirectory;
     IOError.PermissionDenied ↦ Denied;
-    IOError.CapabilityDenied ↦ Failed (t "Capability denied");
-    IOError.BrokenPipe ↦ Failed (t "Broken pipe");
-    IOError.Interrupted ↦ Failed (t "Interrupted system call");
-    IOError.AlreadyExists ↦ Failed (t "File exists");
-    IOError.InvalidInput ↦ Failed (t "Invalid argument");
-    IOError.IsDirectory ↦ Failed (t "Is a directory");
-    IOError.NotEmpty ↦ Failed (t "Directory not empty");
-    IOError.Unsupported ↦ Failed (t "Operation not supported");
-    IOError.Revoked ↦ Failed (t "Capability revoked");
-    IOError.Other errno ↦ Failed (errno_text errno)
-  }
-
--- The C library's text for the errno values a spawn reports as `Other`
--- (section 1.11.3).
-fn errno_text (errno : Int) : Bytes =
-  match eq_int errno (8 : Int) {
-    True ↦ t "Exec format error";
-    False ↦
-      match eq_int errno (7 : Int) {
-        True ↦ t "Argument list too long";
-        False ↦
-          match eq_int errno (26 : Int) {
-            True ↦ t "Text file busy";
-            False ↦ t "Unrecognized error"
-          }
-      }
+    IOError.CapabilityDenied ↦ Failed (io_error_text cause);
+    IOError.BrokenPipe ↦ Failed (io_error_text cause);
+    IOError.Interrupted ↦ Failed (io_error_text cause);
+    IOError.AlreadyExists ↦ Failed (io_error_text cause);
+    IOError.InvalidInput ↦ Failed (io_error_text cause);
+    IOError.IsDirectory ↦ Failed (io_error_text cause);
+    IOError.NotEmpty ↦ Failed (io_error_text cause);
+    IOError.Unsupported ↦ Failed (io_error_text cause);
+    IOError.Revoked ↦ Failed (io_error_text cause);
+    IOError.Other _ ↦ Failed (io_error_text cause)
   }
 ```
 
@@ -959,15 +945,8 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
   monotonic clock is clamped to 2^64 − 1, about 584 years.
 - **Spawning.** A script without `#!` exits 126 with `Exec format error`,
   where `execvp` runs it through `/bin/sh`; see `examples/env`.
-- **Spawn reasons without the C library's text.** A spawn error the host
-  reports as `IOError.Other` carries an errno, and the tool has text only
-  for 7, 8 and 26 (`Argument list too long`, `Exec format error` and
-  `Text file busy`). Any other errno prints `Unrecognized error` as the
-  reason, where GNU prints the C library's text: a COMMAND that is a loop
-  of symbolic links prints `timeout: failed to run command './a':
-  Unrecognized error` here and `... Too many levels of symbolic links`
-  under GNU. Both exit 126. A spawn refusal with no errno, such as
-  `Capability denied`, `Capability revoked` or a resource failure that
+- **Spawn reasons without the C library's text.** A spawn refusal with no
+  errno, such as `Capability denied`, `Capability revoked` or a resource failure that
   carries no host error, prints the tool's own text.
 
 ## Authoring findings

@@ -4,6 +4,8 @@ import Capability.Console.Text (write)
 
 import Capability.Process.Exit (exit_with_message, host_bind, host_console, host_pure)
 
+import Capability.System.ErrorText (io_error_text)
+
 import Capability.System.IO
   (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
 
@@ -137,35 +139,15 @@ proc emit
 
 fn t (text : String) : Bytes = bytes_encode text
 
--- The C library's text for each IOError, except three of the tool's own:
--- CapabilityDenied and Revoked have no errno, and Other carries an errno the
--- tool does not map.
-fn reason (cause : IOError) : Bytes =
-  match cause {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other _ ↦ t "Unrecognized error"
-  }
-
 -- A host error carries its IOError, on open, read or release; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match failure {
-    ResourceError.ResourceHostIO cause ↦ reason cause;
+    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
     ResourceError.Closed ↦ t "Unrecognized error";
     ResourceError.MalformedResource ↦ t "Unrecognized error";
     ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ reason cause;
+    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
     ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
     ResourceError.BufferLimit ↦ t "Unrecognized error";
     ResourceError.AllocationFailed ↦ t "Unrecognized error";
@@ -180,7 +162,7 @@ fn resource_reason (failure : ResourceError) : Bytes =
 fn cannot_open (path : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     (t "tac: failed to open ")
-    (bytes_concat (quoted path) (bytes_concat (t " for reading: ") (reason cause)))
+    (bytes_concat (quoted path) (bytes_concat (t " for reading: ") (io_error_text cause)))
 
 -- GNU's message for a file tac opened but cannot read: `tac: NAME: read
 -- error: REASON`, NAME quoted only when it needs quoting.

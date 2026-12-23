@@ -50,6 +50,8 @@ import Capability.Filesystem.Path.Posix (Path, MkPath, path_normalize, path_pars
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
+import Capability.System.ErrorText (io_error_text)
+
 import Data.Collections.Derived (list_append)
 
 import Data.Numeric.FixedWidth (intToUInt8)
@@ -72,15 +74,16 @@ proc main
                     AFull
                     Status
                     ExitCode
-                    (make_all cap parents verbose operands (MkStatus False False))
+                    (make_all cap parents verbose operands (MkStatus False (None IOError)))
                     (λstatus. finish status)
               }
           }
       }
   }
 
--- Whether an operand failed, and whether a write to stdout failed.
-data Status = MkStatus Bool Bool
+-- Whether an operand failed, and the error of the last write to stdout that
+-- failed.
+data Status = MkStatus Bool (Option IOError)
 
 proc make_all
       (cap : Cap AFull)
@@ -459,10 +462,10 @@ proc fail
           (t "mkdir: cannot create directory ")
           (bytes_concat
             (locale_quoted name)
-            (bytes_concat (t ": ") (bytes_concat (describe reason) (t "\n")))))))
+            (bytes_concat (t ": ") (bytes_concat (io_error_text reason) (t "\n")))))))
     (λ_.
       match status {
-        MkStatus _ write_failed ↦ host_pure AFull Status (MkStatus True write_failed)
+        MkStatus _ unwritten ↦ host_pure AFull Status (MkStatus True unwritten)
       })
 
 -- Under -v, one line on stdout. A failed write is remembered for the end
@@ -489,9 +492,10 @@ proc announce
         (λwritten.
           match written {
             Ok _ ↦ host_pure AFull Status status;
-            Err _ ↦
+            Err cause ↦
               match status {
-                MkStatus failed _ ↦ host_pure AFull Status (MkStatus failed True)
+                MkStatus failed _ ↦
+                  host_pure AFull Status (MkStatus failed (Some IOError cause))
               }
           })
   }
@@ -657,25 +661,6 @@ fn is_double_quote_special (octet : UInt8) : Bool =
           }
       }
   }
-
--- The C library's text for each host error. Ken's own refusals have no
--- errno and print their own words.
-fn describe (reason : IOError) : Bytes =
-  match reason {
-    IOError.NotFound ↦ t "No such file or directory";
-    IOError.NotDirectory ↦ t "Not a directory";
-    IOError.PermissionDenied ↦ t "Permission denied";
-    IOError.CapabilityDenied ↦ t "Capability denied";
-    IOError.BrokenPipe ↦ t "Broken pipe";
-    IOError.Interrupted ↦ t "Interrupted system call";
-    IOError.AlreadyExists ↦ t "File exists";
-    IOError.InvalidInput ↦ t "Invalid argument";
-    IOError.IsDirectory ↦ t "Is a directory";
-    IOError.NotEmpty ↦ t "Directory not empty";
-    IOError.Unsupported ↦ t "Operation not supported";
-    IOError.Revoked ↦ t "Capability revoked";
-    IOError.Other _ ↦ t "Unrecognized error"
-  }
 ```
 
 ## Exit codes
@@ -684,15 +669,20 @@ fn describe (reason : IOError) : Bytes =
 - **1:** A DIR could not be made, and stderr says which; the later DIRs
   were still made. Or an option was refused, or there was no DIR, and
   stderr says so with GNU's `Try` line. Or a `-v` line could not be
-  written, and stderr ends with `mkdir: write error`.
+  written, and stderr ends with `mkdir: write error: REASON`.
 
 ```ken
 proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
   match status {
-    MkStatus failed write_failed ↦
-      match write_failed {
-        True ↦ say (t "mkdir: write error\n") (ExitCode.Failure 1);
-        False ↦
+    MkStatus failed unwritten ↦
+      match unwritten {
+        Some cause ↦
+          say
+            (bytes_concat
+              (t "mkdir: write error: ")
+              (bytes_concat (io_error_text cause) (t "\n")))
+            (ExitCode.Failure 1);
+        None ↦
           match failed {
             True ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
             False ↦ host_pure AFull ExitCode ExitCode.Success
@@ -769,9 +759,6 @@ fn t (text : String) : Bytes = bytes_encode text
 - **Doubled slashes in a `-v` or error name under `-p`.** A prefix is
   rendered from its components, so `mkdir -pv a//b/c` names `'a/b'` where
   GNU names `'a//b'`. The whole operand is named as written.
-- **Write errors.** A failed `-v` write prints `mkdir: write error` at the
-  end of the run, as GNU does, but without GNU's `: No space left on
-  device`, since the host's error for it has no errno text here.
 
 ## Authoring findings
 
@@ -791,5 +778,5 @@ fn t (text : String) : Bytes = bytes_encode text
   as the quoting in `examples/sha256sum` and `examples/env` is. The Spec
   contract `SPEC-TEXT-DIAGNOSTIC-OPERAND-QUOTING` is in flight; once its
   package lands, the tool should use it and drop both functions.
-- **No wildcard arm.** `is_exists` and `describe` spell out all thirteen
-  `IOError` cases, because a `_` arm is refused.
+- **No wildcard arm.** `is_exists` spells out all thirteen `IOError` cases,
+  because a `_` arm is refused.

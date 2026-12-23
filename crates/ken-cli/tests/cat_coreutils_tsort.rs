@@ -262,6 +262,14 @@ fn error_rows_match_gnu() {
         b"tsort: pairs: read error: Is a directory\n",
         "directory",
     );
+    let long = "n".repeat(256);
+    assert_ran(
+        &run_with(&[], &[&long], false),
+        1,
+        b"",
+        format!("tsort: {long}: File name too long\n").as_bytes(),
+        "an errno IOError does not name",
+    );
 }
 
 // APP-COREUTILS-TSORT-DIAGNOSTICS-ONTO-SHELL-ESCAPE AC-1. Promise class for
