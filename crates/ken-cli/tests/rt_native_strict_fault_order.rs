@@ -388,6 +388,40 @@ fn the_side_of_a_pair_that_is_not_projected_still_faults() {
     assert_faults_after("", &source, "x", 3);
 }
 
+/// The same projection when the pair comes from a call whose premise has the
+/// callee's type only once the recursive `small` unfolds.
+#[test]
+fn the_unprojected_side_of_a_refined_call_still_faults() {
+    let source = program(
+        Place::Procedure,
+        "fn Holds (b : Bool) : Prop = Equal Bool b True
+fn small (n : Nat) : Bool = match n { Zero ↦ True; Suc m ↦ small m }
+theorem small_holds (n : Nat) : Holds (small n) =
+  match n { Zero ↦ Proved; Suc m ↦ small_holds m }
+fn both (divisor : Int) (k : Nat) (p : Holds (small k)) : (a : Int) × Int =
+  (div_int (6 : Int) divisor, (3 : Int))
+fn second (divisor : Int) (k : Nat) (p : Holds (small (Suc k))) : Int = (both divisor k p).2
+",
+        "after (leave (second d Zero (small_holds (Suc Zero))))",
+    );
+    assert_faults_after("", &source, "x", 3);
+}
+
+/// The same projection when a recursive function computes the pair's type. The
+/// second type is the control: the same type, written out.
+#[test]
+fn the_unprojected_side_of_a_pair_whose_type_is_computed_still_faults() {
+    for pair in ["Computed (Suc Zero)", "(a : Int) × Int"] {
+        let helpers = format!(
+            "fn Computed (n : Nat) : Type = match n {{ Zero ↦ (a : Int) × Int; Suc m ↦ Computed m }}
+fn both (divisor : Int) : {pair} = (div_int (6 : Int) divisor, (3 : Int))
+"
+        );
+        let source = program(Place::Procedure, &helpers, "after (leave (both d).2)");
+        assert_faults_after("", &source, "x", 3);
+    }
+}
+
 #[test]
 fn a_function_value_faults_only_when_it_is_called() {
     let source = program(
