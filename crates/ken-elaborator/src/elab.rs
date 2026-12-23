@@ -10432,26 +10432,22 @@ fn install_arm_coordinates(
     level_args: &[Level],
     target_indices: &[Term],
     scrut_indices: &[Term],
+    scrut_core: &Term,
     concrete: &Term,
     field_count: usize,
 ) -> Result<(), ElabError> {
     if ind.indices.is_empty() {
         return Ok(());
     }
-    let Some(scrut_position) = cx
-        .match_frames
-        .last()
-        .and_then(|frame| frame.scrutinee_level)
-    else {
+    // An enclosing arm that moved the scrutinee left its name an alias: a
+    // sentinel variable, which has no context level. Key on the variable the
+    // scrutinee elaborated to, so the alias counts as well (34 §3.3).
+    let Term::Var(_) = scrut_core else {
         return Ok(());
     };
+    let scrutinee = weaken(scrut_core, field_count as i64);
     let depth = cx.ctx.len();
     let ambient = depth.saturating_sub(field_count);
-    if scrut_position >= ambient {
-        return Err(ElabError::Internal(
-            "indexed scrutinee escaped its constructor context".into(),
-        ));
-    }
     let active = |cx: &ElabCtx<'_>, position: usize| -> Term {
         match cx.var_refinements.get(&position) {
             Some((value, _, at)) if *at <= depth => weaken(value, (depth - at) as i64),
@@ -10488,7 +10484,7 @@ fn install_arm_coordinates(
             )),
         },
     )?;
-    renamed.push((Term::var(depth - 1 - scrut_position), concrete, concrete_ty));
+    renamed.push((scrutinee, concrete, concrete_ty));
     let mut installs = Vec::new();
     for position in 0..ambient {
         let raw = Term::var(depth - 1 - position);
@@ -10776,6 +10772,7 @@ fn prepare_dependent_branch_body(
         level_args,
         target_indices,
         scrut_indices,
+        scrut_core,
         concrete,
         n,
     )?;
