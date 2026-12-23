@@ -315,6 +315,40 @@ fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial
   unconditionally. The verdict does not depend on a diagnostic string or
   a shared exit number.
 
+### runtime/evaluation/unread-generated-recursive-result-does-not-fault
+
+- spec: `42 §3.3` (generated recursive results), `42 §2` (strict positions),
+  and `18a §5.2` (`div_int`).
+- given: evaluate `pick sample` and `strict_control 0` separately. The first
+  entry answers with `7`; evaluating `pick` on the tail would reach
+  `div_int 10 0` at the second entry.
+
+```ken
+data Entry = MkEntry Int Int
+
+fn pick (xs : List Entry) : Int =
+  match xs {
+    Nil ↦ 0;
+    Cons (MkEntry key value) rest ↦
+      match eq_int key 1 {
+        True ↦ 7;
+        False ↦ div_int 10 value
+      }
+  }
+
+const sample : List Entry = Cons Entry (MkEntry 1 5) (Cons Entry (MkEntry 2 0) (Nil Entry))
+
+fn strict_control (divisor : Int) : Int = let quotient : Int = div_int 10 divisor in 7
+```
+
+- expect: `pick sample` returns the `Int` value `7`. `strict_control 0`
+  faults at runtime on the zero divisor, before returning any value. A
+  checking refusal or a different runtime fault does not satisfy the case.
+- why: the selected method never reads the generated recursive result for
+  `rest`, including in the arms of the nested match. The `let` initializer
+  is a strict source computation even though `quotient` is unread. Forcing
+  both computations loses the first answer; skipping both loses the fault.
+
 [the strict-fault seed]: seed-strict-faults.md
 
 ---

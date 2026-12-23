@@ -265,6 +265,11 @@ rejects it before bytes exist.
     Π-bound arguments use the abstracted form (`14 §7.7`), and nested arguments
     use the structurally lifted form (`14 §7.8`). Every recursive call is on a
     contained structurally smaller child, so it terminates (`14 §9`).
+    A generated recursive result is not evaluated when its variable does not
+    occur in the selected method; look for occurrences recursively in all
+    arms of nested matches within that method, since a use in even one arm
+    counts as read. This does not relax the strict-fault rule for computations
+    written in strict positions (§2).
     The other methods `m_{j≠k}` are **discarded unevaluated** — this is branch
     laziness (§2).
   - `s = unknown` → `unknown` (§4). `s = ⟨neutral⟩` (open only) → a neutral
