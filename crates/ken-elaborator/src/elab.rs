@@ -6759,8 +6759,8 @@ fn mentions_enclosing_refinement(cx: &ElabCtx, term: &Term) -> bool {
 /// Compute the ordered ambient-context convoy for a dependent match: the
 /// transitive forward-dependency closure of genuine ambient bindings whose type
 /// the root substitution (or an already-included convoy binder) changes.
-/// Returned innermost-first (ascending de Bruijn `var`); the motive telescope
-/// wraps them outermost-first. The scrutinee's own binder is excluded (the
+/// Returned innermost-first, each entry before those its type names; the motive
+/// telescope wraps them outermost-first. The scrutinee's own binder is excluded (the
 /// motive already abstracts it). Binders with a recorded generated/arm origin
 /// are excluded; user-local binders remain ambient even within an arm.
 fn compute_context_convoy(
@@ -6861,8 +6861,27 @@ fn compute_context_convoy(
             convoy.push(ConvoyEntry { var, occurrence, ambient_ty, embedded_elims: Vec::new() });
         }
     }
+    order_by_dependency(&mut convoy);
     convoy.reverse();
     Ok(convoy)
+}
+
+/// Move each entry behind every entry its type names, and otherwise keep the
+/// order. Binding order alone is not enough: inside an arm, an outer name can
+/// stand for a term over binders the arm added.
+fn order_by_dependency(convoy: &mut Vec<ConvoyEntry>) {
+    let mut rest = std::mem::take(convoy);
+    while !rest.is_empty() {
+        let names_another = |at: usize| {
+            rest.iter().enumerate().any(|(other, entry)| {
+                other != at && scrut_occurs(&rest[at].ambient_ty, &entry.occurrence)
+            })
+        };
+        // Types cannot name each other in a cycle. If they did, the premise
+        // telescope would refuse the order kept here.
+        let next = (0..rest.len()).find(|at| !names_another(*at)).unwrap_or(0);
+        convoy.push(rest.remove(next));
+    }
 }
 
 /// Reduce transparent branch goals enough to expose constructor-local matches
@@ -10435,6 +10454,7 @@ fn install_arm_coordinates(
     scrut_core: &Term,
     concrete: &Term,
     field_count: usize,
+    convoy_refinements: &[(usize, Term, Term)],
 ) -> Result<(), ElabError> {
     if ind.indices.is_empty() {
         return Ok(());
@@ -10497,12 +10517,20 @@ fn install_arm_coordinates(
         }
     }
     // An enclosing arm installed its coordinates before this arm renamed its
-    // scrutinee and index variables. Read them through this renaming, so an
-    // outer name agrees with the context this arm refines (34 §3.3).
-    let substitutions: Vec<(Term, Term)> = installs
+    // scrutinee and index variables, and before it moved each carried binder to
+    // a sentinel of the refined type. Read the coordinates through both moves,
+    // so an outer name's value and type agree with each other and with the
+    // context this arm refines (34 §3.3).
+    let mut substitutions: Vec<(Term, Term)> = installs
         .iter()
         .map(|(position, (value, _, _))| (Term::var(depth - 1 - position), value.clone()))
         .collect();
+    substitutions.extend(renamed.into_iter().map(|(variable, value, _)| (variable, value)));
+    for (position, sentinel, _) in convoy_refinements {
+        for occurrence in [active(cx, *position), Term::var(depth - 1 - position)] {
+            substitutions.push((occurrence, sentinel.clone()));
+        }
+    }
     let rebased: Vec<(usize, (Term, Term, usize))> = cx
         .arm_coordinates
         .iter()
@@ -10775,6 +10803,7 @@ fn prepare_dependent_branch_body(
         scrut_core,
         concrete,
         n,
+        convoy_refinements,
     )?;
     if recursive_field_index_path == RecursiveFieldIndexPath::PlainDeclared {
         install_plain_declared_index_aliases(
