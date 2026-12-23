@@ -311,6 +311,28 @@ fn catalog() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")
 }
 
+fn fixture_store(env: &ElabEnv) -> EvalStore {
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
+    store.list_char_ids = Some(ListCharIds {
+        nil_id: env.prelude_env.nil_id,
+        cons_id: env.prelude_env.cons_id,
+    });
+    for (id, literal) in &env.num_values {
+        let value = match literal {
+            NumericLitVal::Int(n) => EvalVal::from(n.clone()),
+            NumericLitVal::Float(f) => EvalVal::Float(*f),
+            NumericLitVal::Float32(f) => EvalVal::Float32(*f),
+            NumericLitVal::Decimal { coeff, exp } => {
+                ken_interp::decimal_value(env.prelude_env.mkdecimalpair_id, coeff.clone(), *exp)
+            }
+            NumericLitVal::Str(s) => EvalVal::Str(s.clone()),
+            NumericLitVal::Bytes(b) => EvalVal::Bytes(b.clone()),
+        };
+        store.num_values.insert(*id, value);
+    }
+    store
+}
+
 #[test]
 fn basic_regex_matches_the_byte_contract() {
     let mut env = ElabEnv::new().expect("prelude");
@@ -367,24 +389,7 @@ fn basic_regex_matches_the_byte_contract() {
     }
     env.elaborate_file(&fixture)
         .expect("closed byte fixtures elaborate");
-    let mut store = EvalStore::for_prelude(&env.prelude_env);
-    store.list_char_ids = Some(ListCharIds {
-        nil_id: env.prelude_env.nil_id,
-        cons_id: env.prelude_env.cons_id,
-    });
-    for (id, literal) in &env.num_values {
-        let value = match literal {
-            NumericLitVal::Int(n) => EvalVal::from(n.clone()),
-            NumericLitVal::Float(f) => EvalVal::Float(*f),
-            NumericLitVal::Float32(f) => EvalVal::Float32(*f),
-            NumericLitVal::Decimal { coeff, exp } => {
-                ken_interp::decimal_value(env.prelude_env.mkdecimalpair_id, coeff.clone(), *exp)
-            }
-            NumericLitVal::Str(s) => EvalVal::Str(s.clone()),
-            NumericLitVal::Bytes(b) => EvalVal::Bytes(b.clone()),
-        };
-        store.num_values.insert(*id, value);
-    }
+    let mut store = fixture_store(&env);
     for (name, _, _, _) in ROWS {
         let got = evaluated(&env, &mut store, &format!("got_{name}"));
         let want = evaluated(&env, &mut store, &format!("want_{name}"));
@@ -404,7 +409,6 @@ fn basic_regex_exports_checked_laws_without_new_trust() {
     let root = catalog();
     let mut env = ElabEnv::new().expect("prelude");
     for provider in [
-        "Algorithm.FormalLanguages.Regex",
         "Data.Collections.Derived",
         "Data.Collections.List",
         "Core.Classes.LawfulClasses",
@@ -419,6 +423,26 @@ fn basic_regex_exports_checked_laws_without_new_trust() {
             .unwrap_or_else(|error| panic!("load {provider}: {error:?}"));
     }
     let before: BTreeSet<_> = env.env.trusted_base().into_iter().collect();
+    let regex = "Algorithm.FormalLanguages.Regex";
+    let regex_owned = env
+        .elaborate_module_from_roots(std::slice::from_ref(&root), regex)
+        .expect("load Regex");
+    assert_eq!(before, env.env.trusted_base().into_iter().collect());
+    let prefix_laws = [
+        "regex_longest_prefix_sound",
+        "regex_longest_prefix_longest",
+        "regex_longest_prefix_none",
+    ];
+    env.elaborate_file(&format!("import {regex} ({})", prefix_laws.join(", ")))
+        .expect("all three prefix laws are public");
+    for law in prefix_laws {
+        let id = env.globals[&format!("{regex}.{law}")];
+        assert!(regex_owned.contains(&id), "{law} must belong to Regex");
+        assert!(
+            matches!(env.env.lookup(id), Some(Decl::Transparent { .. })),
+            "{law} must be checked"
+        );
+    }
     let owned = env
         .elaborate_module_from_roots(&[root], MODULE)
         .expect("load BasicRegex");
@@ -431,9 +455,15 @@ fn basic_regex_exports_checked_laws_without_new_trust() {
         "basic_regex_plain_complete",
         "interval_sound",
         "interval_complete",
+        "basic_regex_match_span_sound",
+        "basic_regex_match_span_leftmost",
+        "basic_regex_match_span_longest",
+        "basic_regex_match_span_none",
+        "at_line_start_sound",
+        "at_line_start_complete",
     ];
     env.elaborate_file(&format!("import {MODULE} ({})", laws.join(", ")))
-        .expect("all six laws are public");
+        .expect("all twelve BasicRegex laws are public");
     for law in laws {
         let id = env.globals[&format!("{MODULE}.{law}")];
         assert!(owned.contains(&id), "{law} must belong to BasicRegex");
@@ -441,5 +471,181 @@ fn basic_regex_exports_checked_laws_without_new_trust() {
             matches!(env.env.lookup(id), Some(Decl::Transparent { .. })),
             "{law} must be checked"
         );
+    }
+}
+
+// Rows from conformance/stdlib/text/seed-basic-regex-match-span.md.
+type Span = Option<(u8, u8)>;
+type SpanRow = (&'static str, &'static [u8], &'static [u8], Span, Span);
+const SPANS: &[SpanRow] = &[
+    (
+        "longest_prefix",
+        br"foo\|foobar",
+        b"foobar",
+        Some((0, 6)),
+        Some((0, 6)),
+    ),
+    (
+        "early_shorter",
+        br"ab\|b*",
+        b"abxxbbb",
+        Some((0, 2)),
+        Some((0, 2)),
+    ),
+    ("early_empty", b"b*", b"aabb", Some((0, 0)), Some((0, 0))),
+    ("leading_gap", b"^a", b"a", Some((0, 1)), Some((0, 1))),
+    ("original_left", br"^ab\|b", b"xab", Some((2, 1)), None),
+    ("original_right", br"a\>\|b", b"ab", Some((1, 1)), None),
+    (
+        "last_possible_end",
+        b".*X",
+        b"aXbX",
+        Some((0, 4)),
+        Some((0, 4)),
+    ),
+    ("true_end_required", b"abc$", b"abcd", None, None),
+    ("later_literal", b"b", b"abc", Some((1, 1)), None),
+    ("absent_literal", b"z", b"abc", None, None),
+    ("empty_subject", b"", b"", Some((0, 0)), Some((0, 0))),
+    ("end_boundary", b"$", b"abc", Some((3, 0)), None),
+    ("byte_coordinates", b"a", b"\xc3\xa9a", Some((2, 1)), None),
+];
+
+fn nat(n: u8) -> String {
+    (0..n).fold("Zero".to_owned(), |rest, _| format!("(Suc {rest})"))
+}
+
+#[test]
+fn basic_regex_matches_the_span_seed() {
+    let mut env = ElabEnv::new().expect("prelude");
+    env.elaborate_module_from_roots(&[catalog()], MODULE)
+        .expect("load BasicRegex");
+    let mut fixture = r#"
+      import Algorithm.FormalLanguages.Regex (Regex, Eps, Sym, Cat, Alt, regex_longest_prefix)
+      import Data.Text.BasicRegex (BasicRegexError, ByteClass, Item, Only, accepts_byte,
+        RegexMatchSpan, ByteSpan, UnmatchedGroup, basic_regex, basic_regex_search,
+        at_line_start, basic_regex_match_span, basic_regex_has_group)
+
+      data Observation = SawSpan Bool (Option RegexMatchSpan)
+      data GroupPolicy = RefuseGroup | ProceedToSpan
+
+      fn observe (r : Regex (Item ByteClass)) (line : List UInt8) : Result BasicRegexError Observation =
+        Ok BasicRegexError Observation (SawSpan (basic_regex_search r line) (basic_regex_match_span r line))
+
+      fn find (pattern : Bytes) (line : Bytes) (anchor : Bool) : Result BasicRegexError Observation =
+        match basic_regex (bytes_to_list pattern) {
+          Err e ↦ Err BasicRegexError Observation e;
+          Ok r ↦ match anchor {
+            True ↦ observe (at_line_start r) (bytes_to_list line);
+            False ↦ observe r (bytes_to_list line)
+          }
+        }
+
+      fn literal (w : List UInt8) : Regex ByteClass =
+        match w {
+          Nil ↦ Eps ByteClass;
+          Cons b rest ↦ Cat ByteClass (Sym ByteClass (Only b)) (literal rest)
+        }
+      fn prefix (r : Regex ByteClass) (w : Bytes) : Option Nat =
+        regex_longest_prefix UInt8 ByteClass accepts_byte r (bytes_to_list w)
+      const got_proper_prefix : Option Nat = prefix (literal (bytes_to_list b"ab")) b"abc"
+      const want_proper_prefix : Option Nat = Some Nat (Suc (Suc Zero))
+      const got_competing_prefixes : Option Nat =
+        prefix (Alt ByteClass (literal (bytes_to_list b"foo")) (literal (bytes_to_list b"foobar"))) b"foobar"
+      const want_competing_prefixes : Option Nat = Some Nat (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))
+      const got_only_empty_prefix : Option Nat = prefix (Eps ByteClass) b"abc"
+      const want_only_empty_prefix : Option Nat = Some Nat Zero
+      const got_later_is_not_prefix : Option Nat = prefix (literal (bytes_to_list b"b")) b"abc"
+      const want_later_is_not_prefix : Option Nat = None Nat
+
+      fn policy (pattern : List UInt8) : Result BasicRegexError GroupPolicy =
+        match basic_regex pattern {
+          Err e ↦ Err BasicRegexError GroupPolicy e;
+          Ok _ ↦ match basic_regex_has_group pattern {
+            True ↦ Ok BasicRegexError GroupPolicy RefuseGroup;
+            False ↦ Ok BasicRegexError GroupPolicy ProceedToSpan
+          }
+        }
+    "#.to_owned();
+    let mut rows = [
+        "proper_prefix",
+        "competing_prefixes",
+        "only_empty_prefix",
+        "later_is_not_prefix",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for &(id, pattern, line, anywhere, anchored) in SPANS {
+        let pattern = bytes_literal(pattern);
+        let line = bytes_literal(line);
+        for (anchor, want) in [("False", anywhere), ("True", anchored)] {
+            let name = format!("{id}_{anchor}");
+            let expected = match want {
+                None => "SawSpan False (None RegexMatchSpan)".to_owned(),
+                Some((s, n)) => format!(
+                    "SawSpan True (Some RegexMatchSpan (ByteSpan {} {}))",
+                    nat(s),
+                    nat(n)
+                ),
+            };
+            writeln!(fixture, "const got_{name} : Result BasicRegexError Observation = find {pattern} {line} {anchor}").unwrap();
+            writeln!(fixture, "const want_{name} : Result BasicRegexError Observation = Ok BasicRegexError Observation ({expected})").unwrap();
+            rows.push(name);
+        }
+    }
+    for (id, pattern, flag, outcome) in [
+        (
+            "real_group",
+            br"^\(a\)b".as_slice(),
+            "True",
+            "Ok BasicRegexError GroupPolicy RefuseGroup",
+        ),
+        (
+            "bracket_member",
+            br"[\(]b".as_slice(),
+            "False",
+            "Ok BasicRegexError GroupPolicy ProceedToSpan",
+        ),
+        (
+            "quoted_backslash",
+            br"a\\*(b".as_slice(),
+            "False",
+            "Ok BasicRegexError GroupPolicy ProceedToSpan",
+        ),
+        (
+            "quoted_then_optional",
+            br"\\\?ab".as_slice(),
+            "False",
+            "Ok BasicRegexError GroupPolicy ProceedToSpan",
+        ),
+        (
+            "unclosed_group",
+            br"\(a".as_slice(),
+            "True",
+            "Err BasicRegexError GroupPolicy UnmatchedGroup",
+        ),
+    ] {
+        let pattern = bytes_literal(pattern);
+        writeln!(
+            fixture,
+            "const got_{id}_flag : Bool = basic_regex_has_group (bytes_to_list {pattern})"
+        )
+        .unwrap();
+        writeln!(fixture, "const want_{id}_flag : Bool = {flag}").unwrap();
+        writeln!(fixture, "const got_{id}_policy : Result BasicRegexError GroupPolicy = policy (bytes_to_list {pattern})").unwrap();
+        writeln!(
+            fixture,
+            "const want_{id}_policy : Result BasicRegexError GroupPolicy = {outcome}"
+        )
+        .unwrap();
+        rows.push(format!("{id}_flag"));
+        rows.push(format!("{id}_policy"));
+    }
+    env.elaborate_file(&fixture).expect("span seed elaborates");
+    let mut store = fixture_store(&env);
+    for name in rows {
+        let got = evaluated(&env, &mut store, &format!("got_{name}"));
+        let want = evaluated(&env, &mut store, &format!("want_{name}"));
+        assert_eq!(got, want, "{name}");
     }
 }

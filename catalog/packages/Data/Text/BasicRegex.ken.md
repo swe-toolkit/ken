@@ -15,9 +15,10 @@ Read a basic regular expression, search a line, or explain a typed parse error.
 ## 1. Motivation
 
 A client such as `csplit` reads a pattern once and searches many lines. This
-package parses byte patterns without choosing a match position or performing
-I/O. It uses the existing `Regex` carrier and distinguishes consuming byte
-classes from tests of the position between bytes.
+package parses byte patterns, decides whether a line contains a match, and
+can return its leftmost-longest byte span. It uses the existing `Regex`
+carrier and distinguishes consuming byte classes from tests between bytes.
+I/O, line delimiters, and diagnostic context remain with the client.
 
 ## 2. Definition
 
@@ -43,6 +44,12 @@ import Algorithm.FormalLanguages.Regex
     MkInfix,
     regex_lang,
     regex_search,
+    PrefixOf,
+    MkPrefixOf,
+    regex_longest_prefix,
+    regex_longest_prefix_sound,
+    regex_longest_prefix_longest,
+    regex_longest_prefix_none,
     regex_search_sound,
     regex_search_complete)
 
@@ -66,7 +73,7 @@ import Core.Classes.LawfulClasses
 import Data.Numeric.Nat.Arithmetic (add, mul)
 
 import Data.Numeric.Nat.Order
-  (sub, leq_nat_add_mono, leq_nat_add_left_bound, leq_nat_add_right_bound)
+  (sub, leq_nat_add_mono, leq_nat_add_left_bound, leq_nat_add_right_bound, leq_nat_weaken_right)
 
 import Data.Collections.List (length)
 
@@ -1204,8 +1211,12 @@ fn parse_by (w : List UInt8) (plain : Bool) : Result BasicRegexError (Regex (Ite
 The translation uses a consuming cell for each byte and gap cells naming
 their neighbours. A gap gets two copies per edge test that can hold there;
 multiple consecutive tests may need the same position. With word edges,
-atoms may skip gap cells. For anchors alone there are no inner gap cells
-and no skip expressions. The underlying matcher is unchanged.
+atoms may skip gap cells; for anchors alone there are no inner gap cells.
+Span selection uses the same cells and the matcher's longest-prefix
+observer. Starting at the first gap cell of a byte boundary, it can skip
+leading gaps without skipping a byte. After a Boolean hit it tries byte
+boundaries in order, keeping the original neighbours at each boundary;
+only consuming cells count toward the returned length.
 
 ```ken
 fn search_line
@@ -1225,6 +1236,118 @@ fn search_line
       (probe a c has word)
       (compiled c (any_inner es) r)
       (cells a (copies a word es) (None a) line)
+
+pub data RegexMatchSpan = ByteSpan Nat Nat
+
+export ByteSpan
+
+pub data SpanAt
+      (a : Type) (l : Option a → List a → Option a → Omega) (line : List a) (s : Nat) (n : Nat)
+    : Type
+    where {
+  MkSpanAt :
+    (before : List a)
+    → (found : List a)
+    → (after : List a)
+    → Equal (List a) (list_append a before (list_append a found after)) line
+    → Equal Nat (length a before) s
+    → Equal Nat (length a found) n
+    → l (previous_neighbour a (None a) before) found (next_neighbour a after (None a))
+    → SpanAt a l line s n
+}
+
+export MkSpanAt
+
+pub fn span_lang (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat) : Omega =
+  ‖ SpanAt UInt8 (found_lang UInt8 ByteClass accepts_byte word_byte r) line s n ‖
+
+pub fn at_line_start (r : Regex (Item ByteClass)) : Regex (Item ByteClass) =
+  Cat (Item ByteClass) (Sym (Item ByteClass) (At ByteClass LineStart)) r
+
+pub fn basic_regex_match_span
+      (r : Regex (Item ByteClass)) (line : List UInt8)
+    : Option RegexMatchSpan =
+  match basic_regex_search r line {
+    False ↦ None RegexMatchSpan;
+    True ↦ first_span UInt8 ByteClass accepts_byte word_byte r (None UInt8) line Zero
+  }
+
+fn first_span
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+      (at : Nat)
+    : Option RegexMatchSpan =
+  match longest_here a c has word r p rest {
+    Some n ↦ Some RegexMatchSpan (ByteSpan at n);
+    None ↦
+      match rest {
+        Nil ↦ None RegexMatchSpan;
+        Cons x more ↦ first_span a c has word r (Some a x) more (Suc at)
+      }
+  }
+
+fn longest_here
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+    : Option Nat =
+  let
+    es : List Edge = edges c r;
+    line_cells : List (Cell a) = cells a (copies a word es) p rest
+  in
+    match regex_longest_prefix
+      (Cell a)
+      (Probe c)
+      (probe a c has word)
+      (Cat (Probe c) (Star (Probe c) (Sym (Probe c) (AnyGap c))) (compiled c (any_inner es) r))
+      line_cells {
+      None ↦ None Nat;
+      Some k ↦ Some Nat (puts a k line_cells)
+    }
+
+fn puts (a : Type) (k : Nat) (u : List (Cell a)) : Nat =
+  match k {
+    Zero ↦ Zero;
+    Suc j ↦
+      match u {
+        Nil ↦ Zero;
+        Cons z r ↦
+          match z {
+            Gap _ _ ↦ puts a j r;
+            Put _ ↦ Suc (puts a j r)
+          }
+      }
+  }
+
+pub fn basic_regex_has_group (pattern : List UInt8) : Bool =
+  opens_group (length UInt8 pattern) pattern initial_frame
+
+fn opens_group (fuel : Nat) (w : List UInt8) (f : Frame) : Bool =
+  match w {
+    Nil ↦ False;
+    Cons b xs ↦
+      match fuel {
+        Zero ↦ False;
+        Suc k ↦
+          match step_parse k b xs f (Nil Frame) {
+            StopStep _ ↦ False;
+            NextStep f2 stack rest ↦
+              match stack {
+                Cons _ _ ↦ True;
+                Nil ↦ opens_group k rest f2
+              }
+          }
+      }
+  }
 
 data Cell a = Gap (Option a) (Option a) | Put a
 
@@ -1353,15 +1476,20 @@ match basic_regex (bytes_to_list b"^ab[0-9]$") {
 ```
 
 A consumer keeps `Err` separate from a successful parse that does not match.
-No rule here chooses an occurrence, line separator, or diagnostic prefix.
+`basic_regex_match_span` also distinguishes a miss from a match of length
+zero. Compose with `at_line_start` to restrict the entire expression to the
+start of the line. Capture text is not returned; a client that refuses a
+real group checks `basic_regex_has_group` only after a successful parse.
 
 ## 4. Laws & proofs
 
-The six public laws in [§98.5][completion-laws] connect the decisions to
-independent witnesses. Search is equivalent to
-`Occurrence`. A plain pattern parses as its literal expression and search
-is equivalent to byte-wise substring membership. An interval's language
-is that of its counted pieces between the same neighbours.
+The twelve public laws in [§98.5][completion-laws] connect the decisions to
+independent witnesses. Search is equivalent to `Occurrence`. A plain
+pattern parses as its literal expression and search is equivalent to
+byte-wise substring membership. An interval's language is that of its
+counted pieces between the same neighbours. A span witnesses a match at
+the earliest start and longest length there; anchoring retains exactly
+those matches whose start is zero.
 
 [completion-laws]: ../../../../spec/50-stdlib/98-basic-regex.md#5-completion-laws
 
@@ -4486,7 +4614,118 @@ theorem cells_append
 theorem spare (i : Nat) (n : Nat) : le i n → Equal Nat (add (sub n i) i) n =
   (proof add_cancel for sub) i n
 
-theorem inside
+theorem front_bytes
+      (a : Type) (m : Option a → Option a → Nat) (u : List a)
+    : (p : Option a) → Equal (List a) (bytes a (front a m p u)) u =
+  match u {
+    Nil ↦ λp. Proved;
+    Cons x r ↦
+      λp.
+        trans
+          (List a)
+          (bytes a (front a m p (Cons a x r)))
+          (Cons a x (bytes a (front a m (Some a x) r)))
+          (Cons a x r)
+          (gaps_bytes a p (Some a x) (m p (Some a x)) (body a m x r))
+          (cong
+            (List a)
+            (List a)
+            (bytes a (front a m (Some a x) r))
+            r
+            (Cons a x)
+            (front_bytes a m r (Some a x)))
+  }
+
+theorem span_bytes
+      (a : Type)
+      (m : Option a → Option a → Nat)
+      (p : Option a)
+      (x : a)
+      (r : List a)
+      (q : Option a)
+      (i : Nat)
+      (j : Nat)
+    : Equal (List a) (bytes a (span a m p x r q i j)) (Cons a x r) =
+  let
+    t : Type = Cell a;
+    head : List t = body a m x r;
+    end : List t = gaps a j (previous_neighbour a (Some a x) r) q;
+    tail : List t = app t head end
+  in
+    trans
+      (List a)
+      (bytes a (span a m p x r q i j))
+      (bytes a tail)
+      (Cons a x r)
+      (gaps_bytes a p (Some a x) i tail)
+      (trans
+        (List a)
+        (bytes a tail)
+        (app a (bytes a head) (bytes a end))
+        (Cons a x r)
+        (bytes_append a head end)
+        (trans
+          (List a)
+          (app a (bytes a head) (bytes a end))
+          (bytes a head)
+          (Cons a x r)
+          (trans
+            (List a)
+            (app a (bytes a head) (bytes a end))
+            (app a (bytes a head) (Nil a))
+            (bytes a head)
+            (cong
+              (List a)
+              (List a)
+              (bytes a end)
+              (Nil a)
+              (app a (bytes a head))
+              (only_gaps a (previous_neighbour a (Some a x) r) q j))
+            ((proof right_unit for list_append) a (bytes a head)))
+          (cong
+            (List a)
+            (List a)
+            (bytes a (front a m (Some a x) r))
+            r
+            (Cons a x)
+            (front_bytes a m r (Some a x)))))
+
+data CellCut
+      (a : Type)
+      (m : Option a → Option a → Nat)
+      (l : List (Cell a) → Omega)
+      (p : Option a)
+      (u : List a)
+      (v : List a)
+    : Type
+    where {
+  MkCellCut :
+    (i : Nat)
+    → (found : List (Cell a))
+    → (after : List (Cell a))
+    → Equal
+      (List (Cell a))
+      (app
+        (Cell a)
+        (gaps a i p (next_neighbour a (app a u v) (None a)))
+        (app (Cell a) found after))
+      (cells a m p (app a u v))
+    → Equal (List a) (bytes a found) u
+    → l found
+    → CellCut a m l p u v
+}
+
+fn cell_cut
+      (a : Type)
+      (m : Option a → Option a → Nat)
+      (l : List (Cell a) → Omega)
+      (p : Option a)
+      (u : List a)
+      (v : List a)
+    : Omega =
+  ‖ CellCut a m l p u v ‖
+
+theorem inside_cut
       (a : Type)
       (f : Bool)
       (m : Option a → Option a → Nat)
@@ -4496,13 +4735,12 @@ theorem inside
       (p : Option a)
       (u : List a)
       (w : List a)
-    : reach a f m l n p u (next_neighbour a w (None a))
-      → (‖ Infix (Cell a) l (cells a m p (list_append a u w)) ‖) =
+    : reach a f m l n p u (next_neighbour a w (None a)) → cell_cut a m l p u w =
   match u {
     Nil ↦
       λh.
         elim_trunc
-          (‖ Infix (Cell a) l (cells a m p w) ‖)
+          (cell_cut a m l p (Nil a) w)
           (λs.
             match s {
               MkShort c b t ↦
@@ -4511,11 +4749,14 @@ theorem inside
                   d : Nat = sub (m p q) c
                 in
                   trunc_intro
-                    (MkInfix
-                      (Cell a)
+                    (MkCellCut
+                      a
+                      m
                       l
-                      (cells a m p w)
-                      (Nil (Cell a))
+                      p
+                      (Nil a)
+                      w
+                      Zero
                       (gaps a c p q)
                       (app (Cell a) (gaps a d p q) (rest_cells a m w))
                       (trans
@@ -4544,13 +4785,14 @@ theorem inside
                               (m p q)
                               ((proof trans for leq_nat) c (n p q) (m p q) b (big p q)))))
                         (cells_head a m p w))
+                      (only_gaps a p q c)
                       t)
             })
           h;
     Cons x r ↦
       λh.
         elim_trunc
-          (‖ Infix (Cell a) l (cells a m p (Cons a x (list_append a r w))) ‖)
+          (cell_cut a m l p (Cons a x r) w)
           (λs.
             match s {
               MkLong c d b1 b2 t ↦
@@ -4606,11 +4848,14 @@ theorem inside
                           (big p (Some a x))))
                 in
                   trunc_intro
-                    (MkInfix
-                      (Cell a)
+                    (MkCellCut
+                      a
+                      m
                       l
-                      (cells a m p (Cons a x (list_append a r w)))
-                      (gaps a i p (Some a x))
+                      p
+                      (Cons a x r)
+                      w
+                      i
                       (span a m p x r q c d)
                       tail
                       (trans
@@ -4667,10 +4912,42 @@ theorem inside
                                 (gaps a (m p (Some a x)) p (Some a x))
                                 (Cons (Cell a) (Put a x) k))
                             (cells_append a m r (Some a x) w))))
+                      (span_bytes a m p x r q c d)
                       (t Zero (λe. Proved)))
             })
           h
   }
+
+theorem inside
+      (a : Type)
+      (f : Bool)
+      (m : Option a → Option a → Nat)
+      (l : List (Cell a) → Omega)
+      (n : Option a → Option a → Nat)
+      (big : (p : Option a) → (q : Option a) → le (n p q) (m p q))
+      (p : Option a)
+      (u : List a)
+      (w : List a)
+    : reach a f m l n p u (next_neighbour a w (None a))
+      → (‖ Infix (Cell a) l (cells a m p (list_append a u w)) ‖) =
+  λh.
+    elim_trunc
+      (‖ Infix (Cell a) l (cells a m p (app a u w)) ‖)
+      (λk.
+        match k {
+          MkCellCut i found after split size cert ↦
+            trunc_intro
+              (MkInfix
+                (Cell a)
+                l
+                (cells a m p (app a u w))
+                (gaps a i p (next_neighbour a (app a u w) (None a)))
+                found
+                after
+                split
+                cert)
+        })
+      (inside_cut a f m l n big p u w h)
 
 theorem push_front
       (t : Type) (l : List t → Omega) (g : List t) (w : List t) (k : List t)
@@ -4805,6 +5082,1645 @@ pub theorem basic_regex_search_complete
     : ‖ Occurrence UInt8 (found_lang UInt8 ByteClass accepts_byte word_byte r) w ‖
       → Equal Bool (basic_regex_search r w) True =
   search_line_complete UInt8 ByteClass accepts_byte word_byte r w
+```
+
+### Byte spans
+
+At one start, an accepted padded prefix erases to a byte match, and the
+cell cut for a byte match supplies an accepted padded prefix. Counting
+consuming cells preserves prefix order. The first-span scan then compares
+the chosen boundary with each witnessed alternative, using the length
+comparison only when the boundaries agree.
+
+```ken
+data HereAt
+      (a : Type)
+      (l : Option a → List a → Option a → Omega)
+      (p : Option a)
+      (rest : List a)
+      (n : Nat)
+    : Type
+    where {
+  MkHereAt :
+    (u : List a)
+    → (v : List a)
+    → Equal (List a) (app a u v) rest
+    → Equal Nat (length a u) n
+    → l p u (next_neighbour a v (None a))
+    → HereAt a l p rest n
+}
+
+fn here
+      (a : Type)
+      (l : Option a → List a → Option a → Omega)
+      (p : Option a)
+      (rest : List a)
+      (n : Nat)
+    : Omega =
+  ‖ HereAt a l p rest n ‖
+
+theorem here_intro
+      (a : Type)
+      (l : Option a → List a → Option a → Omega)
+      (p : Option a)
+      (rest : List a)
+      (n : Nat)
+      (u : List a)
+      (v : List a)
+    : Equal (List a) (app a u v) rest
+      → Equal Nat (length a u) n
+      → l p u (next_neighbour a v (None a))
+      → here a l p rest n =
+  λeq. λsize. λmember. trunc_intro (MkHereAt a l p rest n u v eq size member)
+
+theorem puts_prefix
+      (a : Type) (u : List (Cell a))
+    : (v : List (Cell a))
+      → Equal Nat (puts a (length (Cell a) u) (app (Cell a) u v)) (length a (bytes a u)) =
+  match u {
+    Nil ↦ λv. Proved;
+    Cons z rest ↦
+      match z {
+        Gap _ _ ↦ puts_prefix a rest;
+        Put x ↦
+          λv.
+            cong
+              Nat
+              Nat
+              (puts a (length (Cell a) rest) (app (Cell a) rest v))
+              (length a (bytes a rest))
+              Suc
+              (puts_prefix a rest v)
+      }
+  }
+
+theorem puts_nil (a : Type) (i : Nat) : Equal Nat (puts a i (Nil (Cell a))) Zero =
+  match i {
+    Zero ↦ Proved;
+    Suc j ↦ Proved
+  }
+
+theorem put_order
+      (a : Type) (u : List (Cell a)) (i : Nat)
+    : (k : Nat) → le i k → le (puts a i u) (puts a k u) =
+  match u {
+    Nil ↦
+      λk.
+        λh.
+          carry
+            Nat
+            (le (puts a i (Nil (Cell a))))
+            Zero
+            (puts a k (Nil (Cell a)))
+            (sym Nat (puts a k (Nil (Cell a))) Zero (puts_nil a k))
+            (carry
+              Nat
+              (λn. le n Zero)
+              Zero
+              (puts a i (Nil (Cell a)))
+              (sym Nat (puts a i (Nil (Cell a))) Zero (puts_nil a i))
+              Proved);
+    Cons z rest ↦
+      match i {
+        Zero ↦ λk. λh. Proved;
+        Suc j ↦
+          λk.
+            match k {
+              Zero ↦ λh. absurd h;
+              Suc m ↦
+                match z {
+                  Gap _ _ ↦ λh. put_order a rest j m h;
+                  Put _ ↦ λh. put_order a rest j m h
+                }
+            }
+      }
+  }
+
+const gap_star (c : Type) : Regex (Probe c) = Star (Probe c) (Sym (Probe c) (AnyGap c))
+
+fn padded (c : Type) (f : Bool) (r : Regex (Item c)) : Regex (Probe c) =
+  Cat (Probe c) (gap_star c) (compiled c f r)
+
+theorem gap_star_bytes
+      (a : Type) (c : Type) (has : c → a → Bool) (word : a → Bool) (w : List (Cell a))
+    : lang a c has word (gap_star c) w → Equal (List a) (bytes a w) (Nil a) =
+  λh.
+    elim_trunc
+      (Equal (List a) (bytes a w) (Nil a))
+      (λs.
+        match s {
+          MkPieces ws eq all ↦
+            carry
+              (List (Cell a))
+              (λu. Equal (List a) (bytes a u) (Nil a))
+              (list_concat (Cell a) ws)
+              w
+              eq
+              (skipped a c has word ws all)
+        })
+      h
+
+theorem padded_split_sound
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (f : Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (q : Option a)
+      (g : List (Cell a))
+      (u : List (Cell a))
+    : fair a p (app (Cell a) g u) q
+      → lang a c has word (gap_star c) g
+      → lang a c has word (compiled c f r) u
+      → found_lang a c has word r p (bytes a (app (Cell a) g u)) q =
+  λok.
+    λhg.
+      λhu.
+        let
+          l : Option a → List a → Option a → Omega = found_lang a c has word r;
+          e : Equal (List a) (bytes a g) (Nil a) = gap_star_bytes a c has word g hg;
+          p2 : Option a = previous_neighbour a p (bytes a g);
+          ep : Equal (Option a) p2 p =
+            cong (List a) (Option a) (bytes a g) (Nil a) (previous_neighbour a p) e;
+          eq : Equal (List a) (bytes a (app (Cell a) g u)) (bytes a u) =
+            trans
+              (List a)
+              (bytes a (app (Cell a) g u))
+              (app a (bytes a g) (bytes a u))
+              (bytes a u)
+              (bytes_append a g u)
+              (cong (List a) (List a) (bytes a g) (Nil a) (λw. app a w (bytes a u)) e)
+        in
+          use_and
+            (fair a p g (next_neighbour a (bytes a u) q))
+            (fair a p2 u q)
+            (l p (bytes a (app (Cell a) g u)) q)
+            (fair_split a g u p q ok)
+            (λunused.
+              λfit.
+                carry
+                  (List a)
+                  (λw. l p w q)
+                  (bytes a u)
+                  (bytes a (app (Cell a) g u))
+                  (sym (List a) (bytes a (app (Cell a) g u)) (bytes a u) eq)
+                  (carry
+                    (Option a)
+                    (λv. l v (bytes a u) q)
+                    p2
+                    p
+                    ep
+                    (sound a c has word f r u p2 q fit hu)))
+
+theorem padded_sound
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (f : Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (q : Option a)
+      (w : List (Cell a))
+    : fair a p w q
+      → lang a c has word (padded c f r) w
+      → found_lang a c has word r p (bytes a w) q =
+  λok.
+    λh.
+      let l : List (Cell a) → Omega =
+        λu. found_lang a c has word r p (bytes a u) q
+      in
+        elim_trunc
+          (l w)
+          (λs.
+            match s {
+              MkSplit g u eq hg hu ↦
+                carry
+                  (List (Cell a))
+                  l
+                  (app (Cell a) g u)
+                  w
+                  eq
+                  (padded_split_sound
+                    a
+                    c
+                    has
+                    word
+                    f
+                    r
+                    p
+                    q
+                    g
+                    u
+                    (carry
+                      (List (Cell a))
+                      (λt. fair a p t q)
+                      w
+                      (app (Cell a) g u)
+                      (sym (List (Cell a)) (app (Cell a) g u) w eq)
+                      ok)
+                    hg
+                    hu)
+            })
+          h
+
+theorem here_from_cut
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+      (u : List (Cell a))
+      (v : List (Cell a))
+    : Equal (List (Cell a)) (app (Cell a) u v) (cells a (copies a word (edges c r)) p rest)
+      → lang a c has word (padded c (any_inner (edges c r)) r) u
+      → here a (found_lang a c has word r) p rest (length a (bytes a u)) =
+  λeq.
+    λhu.
+      let
+        t : Type = Cell a;
+        m : Option a → Option a → Nat = copies a word (edges c r);
+        w : List t = cells a m p rest;
+        l : Option a → List a → Option a → Omega = found_lang a c has word r;
+        q : Option a = next_neighbour a (bytes a v) (None a);
+        whole : List t = app t u v
+      in
+        use_and
+          (fair a p u q)
+          (fair a (previous_neighbour a p (bytes a u)) v (None a))
+          (here a l p rest (length a (bytes a u)))
+          (fair_split
+            a
+            u
+            v
+            p
+            (None a)
+            (carry
+              (List t)
+              (λz. fair a p z (None a))
+              w
+              whole
+              (sym (List t) whole w eq)
+              (fair_cells a m rest p)))
+          (λfit.
+            λunused.
+              here_intro
+                a
+                l
+                p
+                rest
+                (length a (bytes a u))
+                (bytes a u)
+                (bytes a v)
+                (trans
+                  (List a)
+                  (app a (bytes a u) (bytes a v))
+                  (bytes a whole)
+                  rest
+                  (sym
+                    (List a)
+                    (bytes a whole)
+                    (app a (bytes a u) (bytes a v))
+                    (bytes_append a u v))
+                  (trans
+                    (List a)
+                    (bytes a whole)
+                    (bytes a w)
+                    rest
+                    (cong (List t) (List a) whole w (bytes a) eq)
+                    (cells_bytes a m rest p)))
+                Refl
+                (padded_sound a c has word (any_inner (edges c r)) r p q u fit hu))
+
+theorem cut_puts
+      (a : Type) (u : List (Cell a)) (v : List (Cell a)) (w : List (Cell a)) (k : Nat)
+    : Equal (List (Cell a)) (app (Cell a) u v) w
+      → Equal Nat (length (Cell a) u) k
+      → Equal Nat (length a (bytes a u)) (puts a k w) =
+  λeq.
+    λsize.
+      let
+        t : Type = Cell a;
+        j : Nat = length t u;
+        start : Nat = length a (bytes a u);
+        whole : List t = app t u v
+      in
+        trans
+          Nat
+          start
+          (puts a j whole)
+          (puts a k w)
+          (sym Nat (puts a j whole) start (puts_prefix a u v))
+          (trans
+            Nat
+            (puts a j whole)
+            (puts a j w)
+            (puts a k w)
+            (cong (List t) Nat whole w (puts a j) eq)
+            (cong Nat Nat j k (λn. puts a n w) size))
+
+theorem here_from_prefix
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+      (k : Nat)
+    : ‖ PrefixOf
+        (Cell a)
+        (lang a c has word (padded c (any_inner (edges c r)) r))
+        (cells a (copies a word (edges c r)) p rest)
+        k ‖
+      → here a
+        (found_lang a c has word r)
+        p rest
+        (puts a k (cells a (copies a word (edges c r)) p rest)) =
+  λh.
+    let
+      w : List (Cell a) = cells a (copies a word (edges c r)) p rest;
+      l : Option a → List a → Option a → Omega = found_lang a c has word r
+    in
+      elim_trunc
+        (here a l p rest (puts a k w))
+        (λs.
+          match s {
+            MkPrefixOf u v eq size hu ↦
+              carry
+                Nat
+                (here a l p rest)
+                (length a (bytes a u))
+                (puts a k w)
+                (cut_puts a u v w k eq size)
+                (here_from_cut a c has word r p rest u v eq hu)
+          })
+        h
+
+theorem gap_star_full
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (i : Nat)
+      (p : Option a)
+      (q : Option a)
+    : lang a c has word (gap_star c) (gaps a i p q) =
+  trunc_intro
+    (MkPieces
+      (Cell a)
+      (lang a c has word (Sym (Probe c) (AnyGap c)))
+      (gaps a i p q)
+      (singles a i p q)
+      (singles_concat a i p q)
+      (singles_all a c has word i p q))
+
+fn span_cells
+      (a : Type)
+      (c : Type)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+    : List (Cell a) =
+  cells a (copies a word (edges c r)) p rest
+
+fn pad_lang
+      (a : Type) (c : Type) (has : c → a → Bool) (word : a → Bool) (r : Regex (Item c))
+    : List (Cell a) → Omega =
+  lang a c has word (padded c (any_inner (edges c r)) r)
+
+data PaddedPrefix
+      (a : Type) (l : List (Cell a) → Omega) (w : List (Cell a)) (n : Nat)
+    : Type
+    where {
+  MkPaddedPrefix :
+    (k : Nat) → Equal Nat n (puts a k w) → PrefixOf (Cell a) l w k → PaddedPrefix a l w n
+}
+
+theorem pad_prefix_intro
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (u : List a)
+      (v : List a)
+      (i : Nat)
+      (found : List (Cell a))
+      (after : List (Cell a))
+    : Equal
+        (List (Cell a))
+        (app
+          (Cell a)
+          (gaps a i p (next_neighbour a (app a u v) (None a)))
+          (app (Cell a) found after))
+        (span_cells a c word r p (app a u v))
+      → Equal (List a) (bytes a found) u
+      → lang a c has word (compiled c (any_inner (edges c r)) r) found
+      → ‖ PaddedPrefix a
+        (pad_lang a c has word r)
+        (span_cells a c word r p (app a u v))
+        (length a u) ‖ =
+  λsplit.
+    λsame.
+      λcert.
+        let
+          q : Option a = next_neighbour a (app a u v) (None a);
+          extra : List (Cell a) = gaps a i p q;
+          lead : List (Cell a) = app (Cell a) extra found;
+          w : List (Cell a) = span_cells a c word r p (app a u v);
+          l : List (Cell a) → Omega = pad_lang a c has word r;
+          eq : Equal (List (Cell a)) (app (Cell a) lead after) w =
+            trans
+              (List (Cell a))
+              (app (Cell a) lead after)
+              (app (Cell a) extra (app (Cell a) found after))
+              w
+              ((proof assoc for list_append) (Cell a) extra found after)
+              split;
+          erase : Equal (List a) (bytes a lead) u =
+            trans (List a) (bytes a lead) (bytes a found) u (gaps_bytes a p q i found) same
+        in
+          trunc_intro
+            (MkPaddedPrefix
+              a
+              l
+              w
+              (length a u)
+              (length (Cell a) lead)
+              (trans
+                Nat
+                (length a u)
+                (length a (bytes a lead))
+                (puts a (length (Cell a) lead) w)
+                (cong
+                  (List a)
+                  Nat
+                  u
+                  (bytes a lead)
+                  (length a)
+                  (sym (List a) (bytes a lead) u erase))
+                (cut_puts a lead after w (length (Cell a) lead) eq Refl))
+              (MkPrefixOf
+                (Cell a)
+                l
+                w
+                (length (Cell a) lead)
+                lead
+                after
+                eq
+                Refl
+                (cat_lang
+                  (Cell a)
+                  (lang a c has word (gap_star c))
+                  (lang a c has word (compiled c (any_inner (edges c r)) r))
+                  extra
+                  found
+                  (gap_star_full a c has word i p q)
+                  cert)))
+
+theorem padded_prefix
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (u : List a)
+      (v : List a)
+    : found_lang a c has word r p u (next_neighbour a v (None a))
+      → ‖ PaddedPrefix a
+        (pad_lang a c has word r)
+        (span_cells a c word r p (app a u v))
+        (length a u) ‖ =
+  λcert.
+    let
+      es : List Edge = edges c r;
+      f : Bool = any_inner es;
+      m : Option a → Option a → Nat = copies a word es;
+      n : Option a → Option a → Nat = need a word es;
+      l : List (Cell a) → Omega = lang a c has word (compiled c f r);
+      full : (b : Option a) → (d : Option a) → le (double (n b d)) (m b d) =
+        λb. λd. (proof refl for leq_nat) (double (n b d));
+      fits : (b : Option a) → (d : Option a) → le (n b d) (m b d) =
+        λb. λd. leq_nat_add_left_bound (n b d) (n b d)
+    in
+      elim_trunc
+        (‖ PaddedPrefix
+          a
+          (pad_lang a c has word r)
+          (span_cells a c word r p (app a u v))
+          (length a u) ‖)
+        (λk.
+          match k {
+            MkCellCut i found after split same member ↦
+              pad_prefix_intro a c has word r p u v i found after split same member
+          })
+        (inside_cut
+          a
+          f
+          m
+          l
+          n
+          fits
+          p
+          u
+          v
+          (complete
+            a
+            c
+            has
+            word
+            f
+            m
+            (λx.
+              λy.
+                λh.
+                  cong
+                    Nat
+                    Nat
+                    (n (Some a x) (Some a y))
+                    Zero
+                    double
+                    (quiet_need a word es x y h))
+            r
+            full
+            p
+            u
+            (next_neighbour a v (None a))
+            cert))
+
+theorem here_complete_witness
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+      (n : Nat)
+    : here a (found_lang a c has word r) p rest n
+      → ‖ PaddedPrefix a (pad_lang a c has word r) (span_cells a c word r p rest) n ‖ =
+  λh.
+    elim_trunc
+      (‖ PaddedPrefix a (pad_lang a c has word r) (span_cells a c word r p rest) n ‖)
+      (λk.
+        match k {
+          MkHereAt u v split size member ↦
+            carry
+              Nat
+              (λi.
+                ‖ PaddedPrefix a (pad_lang a c has word r) (span_cells a c word r p rest) i ‖)
+              (length a u)
+              n
+              size
+              (carry
+                (List a)
+                (λw.
+                  ‖ PaddedPrefix a
+                    (pad_lang a c has word r)
+                    (span_cells a c word r p w)
+                    (length a u) ‖)
+                (app a u v)
+                rest
+                split
+                (padded_prefix a c has word r p u v member))
+        })
+      h
+
+fn here_selected
+      (a : Type)
+      (l : Option a → List a → Option a → Omega)
+      (p : Option a)
+      (rest : List a)
+      (o : Option Nat)
+    : Omega =
+  match o {
+    None ↦ Top;
+    Some n ↦ here a l p rest n
+  }
+
+fn here_bound (n : Nat) (o : Option Nat) : Omega =
+  match o {
+    None ↦ Bottom;
+    Some k ↦ le n k
+  }
+
+fn best_cells
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+    : Option Nat =
+  regex_longest_prefix
+    (Cell a)
+    (Probe c)
+    (probe a c has word)
+    (padded c (any_inner (edges c r)) r)
+    (span_cells a c word r p rest)
+
+fn byte_extent (a : Type) (w : List (Cell a)) (o : Option Nat) : Option Nat =
+  match o {
+    None ↦ None Nat;
+    Some k ↦ Some Nat (puts a k w)
+  }
+
+theorem selected_cells
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+      (o : Option Nat)
+    : Equal (Option Nat) (best_cells a c has word r p rest) o
+      → here_selected a
+        (found_lang a c has word r)
+        p rest
+        (byte_extent a (span_cells a c word r p rest) o) =
+  match o {
+    None ↦ λeq. Proved;
+    Some k ↦
+      λeq.
+        here_from_prefix
+          a
+          c
+          has
+          word
+          r
+          p
+          rest
+          k
+          (regex_longest_prefix_sound
+            (Cell a)
+            (Probe c)
+            (probe a c has word)
+            (padded c (any_inner (edges c r)) r)
+            (span_cells a c word r p rest)
+            k
+            eq)
+  }
+
+theorem local_sound
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+    : here_selected a (found_lang a c has word r) p rest (longest_here a c has word r p rest) =
+  selected_cells a c has word r p rest (best_cells a c has word r p rest) Refl
+
+theorem bounded_cells
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+      (n : Nat)
+      (o : Option Nat)
+    : Equal (Option Nat) (best_cells a c has word r p rest) o
+      → PaddedPrefix a (pad_lang a c has word r) (span_cells a c word r p rest) n
+      → here_bound n (byte_extent a (span_cells a c word r p rest) o) =
+  match o {
+    None ↦
+      λeq.
+        λh.
+          match h {
+            MkPaddedPrefix k size cert ↦
+              regex_longest_prefix_none
+                (Cell a)
+                (Probe c)
+                (probe a c has word)
+                (padded c (any_inner (edges c r)) r)
+                (span_cells a c word r p rest)
+                k
+                eq
+                (trunc_intro cert)
+          };
+    Some j ↦
+      λeq.
+        λh.
+          match h {
+            MkPaddedPrefix k size cert ↦
+              carry
+                Nat
+                (λi. le i (puts a j (span_cells a c word r p rest)))
+                (puts a k (span_cells a c word r p rest))
+                n
+                (sym Nat n (puts a k (span_cells a c word r p rest)) size)
+                (put_order
+                  a
+                  (span_cells a c word r p rest)
+                  k
+                  j
+                  (regex_longest_prefix_longest
+                    (Cell a)
+                    (Probe c)
+                    (probe a c has word)
+                    (padded c (any_inner (edges c r)) r)
+                    (span_cells a c word r p rest)
+                    j
+                    k
+                    eq
+                    (trunc_intro cert)))
+          }
+  }
+
+theorem local_bound
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (p : Option a)
+      (rest : List a)
+      (n : Nat)
+    : here a (found_lang a c has word r) p rest n
+      → here_bound n (longest_here a c has word r p rest) =
+  λh.
+    elim_trunc
+      (here_bound n (longest_here a c has word r p rest))
+      (bounded_cells a c has word r p rest n (best_cells a c has word r p rest) Refl)
+      (here_complete_witness a c has word r p rest n h)
+
+data ScanAt
+      (a : Type)
+      (l : Option a → List a → Option a → Omega)
+      (p : Option a)
+      (rest : List a)
+      (at : Nat)
+      (s : Nat)
+      (n : Nat)
+    : Type
+    where {
+  MkScanAt :
+    (before : List a)
+    → (u : List a)
+    → (v : List a)
+    → Equal (List a) (app a before (app a u v)) rest
+    → Equal Nat (add at (length a before)) s
+    → Equal Nat (length a u) n
+    → l (previous_neighbour a p before) u (next_neighbour a v (None a))
+    → ScanAt a l p rest at s n
+}
+
+fn scan_span
+      (a : Type)
+      (l : Option a → List a → Option a → Omega)
+      (p : Option a)
+      (rest : List a)
+      (at : Nat)
+      (s : Nat)
+      (n : Nat)
+    : Omega =
+  ‖ ScanAt a l p rest at s n ‖
+
+fn scan_sound
+      (a : Type)
+      (l : Option a → List a → Option a → Omega)
+      (p : Option a)
+      (rest : List a)
+      (at : Nat)
+      (o : Option RegexMatchSpan)
+    : Omega =
+  match o {
+    None ↦ Top;
+    Some value ↦
+      match value {
+        ByteSpan s n ↦ scan_span a l p rest at s n
+      }
+  }
+
+fn pick_span
+      (hit : Option Nat) (at : Nat) (later : Option RegexMatchSpan)
+    : Option RegexMatchSpan =
+  match hit {
+    None ↦ later;
+    Some n ↦ Some RegexMatchSpan (ByteSpan at n)
+  }
+
+theorem select_span_sound
+      (a : Type)
+      (l : Option a → List a → Option a → Omega)
+      (p : Option a)
+      (rest : List a)
+      (at : Nat)
+      (hit : Option Nat)
+      (later : Option RegexMatchSpan)
+    : here_selected a l p rest hit
+      → scan_sound a l p rest at later
+      → scan_sound a l p rest at (pick_span hit at later) =
+  match hit {
+    None ↦ λfirst. λnext. next;
+    Some n ↦
+      λfirst.
+        λnext.
+          elim_trunc
+            (scan_span a l p rest at at n)
+            (λh.
+              match h {
+                MkHereAt u v eq size member ↦
+                  trunc_intro (MkScanAt a l p rest at at n (Nil a) u v eq Refl size member)
+              })
+            first
+  }
+
+theorem scan_prepend
+      (a : Type)
+      (l : Option a → List a → Option a → Omega)
+      (p : Option a)
+      (x : a)
+      (rest : List a)
+      (at : Nat)
+      (o : Option RegexMatchSpan)
+    : scan_sound a l (Some a x) rest (Suc at) o → scan_sound a l p (Cons a x rest) at o =
+  match o {
+    None ↦ λh. h;
+    Some span_value ↦
+      match span_value {
+        ByteSpan s n ↦
+          λh.
+            elim_trunc
+              (scan_span a l p (Cons a x rest) at s n)
+              (λw.
+                match w {
+                  MkScanAt b u v eq offset size member ↦
+                    trunc_intro
+                      (MkScanAt
+                        a
+                        l
+                        p
+                        (Cons a x rest)
+                        at
+                        s
+                        n
+                        (Cons a x b)
+                        u
+                        v
+                        (cong (List a) (List a) (app a b (app a u v)) rest (Cons a x) eq)
+                        (trans
+                          Nat
+                          (Suc (add at (length a b)))
+                          (add (Suc at) (length a b))
+                          s
+                          (sym
+                            Nat
+                            (add (Suc at) (length a b))
+                            (Suc (add at (length a b)))
+                            ((proof suc_l for add) at (length a b)))
+                          offset)
+                        size
+                        member)
+                })
+              h
+      }
+  }
+
+theorem first_sound
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (rest : List a)
+    : (p : Option a)
+      → (at : Nat)
+      → scan_sound a
+        (found_lang a c has word r)
+        p rest at
+        (first_span a c has word r p rest at) =
+  match rest {
+    Nil ↦
+      λp.
+        λat.
+          select_span_sound
+            a
+            (found_lang a c has word r)
+            p
+            (Nil a)
+            at
+            (longest_here a c has word r p (Nil a))
+            (None RegexMatchSpan)
+            (local_sound a c has word r p (Nil a))
+            Proved;
+    Cons x xs ↦
+      λp.
+        λat.
+          select_span_sound
+            a
+            (found_lang a c has word r)
+            p
+            (Cons a x xs)
+            at
+            (longest_here a c has word r p (Cons a x xs))
+            (first_span a c has word r (Some a x) xs (Suc at))
+            (local_sound a c has word r p (Cons a x xs))
+            (scan_prepend
+              a
+              (found_lang a c has word r)
+              p
+              x
+              xs
+              at
+              (first_span a c has word r (Some a x) xs (Suc at))
+              (first_sound a c has word r xs (Some a x) (Suc at)))
+  }
+
+fn byte_scan_sound
+      (r : Regex (Item ByteClass)) (line : List UInt8) (out : Option RegexMatchSpan)
+    : Omega =
+  scan_sound
+    UInt8
+    (found_lang UInt8 ByteClass accepts_byte word_byte r)
+    (None UInt8)
+    line
+    Zero
+    out
+
+fn span_gate (found : Bool) (o : Option RegexMatchSpan) : Option RegexMatchSpan =
+  match found {
+    False ↦ None RegexMatchSpan;
+    True ↦ o
+  }
+
+theorem sound_gate
+      (r : Regex (Item ByteClass)) (line : List UInt8) (b : Bool) (o : Option RegexMatchSpan)
+    : byte_scan_sound r line o → byte_scan_sound r line (span_gate b o) =
+  match b {
+    False ↦ λh. Proved;
+    True ↦ λh. h
+  }
+
+theorem span_from_scan
+      (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat)
+    : byte_scan_sound r line (Some RegexMatchSpan (ByteSpan s n)) → span_lang r line s n =
+  λh.
+    elim_trunc
+      (span_lang r line s n)
+      (λw.
+        match w {
+          MkScanAt b u v eq offset size cert ↦
+            trunc_intro
+              (MkSpanAt
+                UInt8
+                (found_lang UInt8 ByteClass accepts_byte word_byte r)
+                line
+                s
+                n
+                b
+                u
+                v
+                eq
+                (trans
+                  Nat
+                  (length UInt8 b)
+                  (add Zero (length UInt8 b))
+                  s
+                  (sym
+                    Nat
+                    (add Zero (length UInt8 b))
+                    (length UInt8 b)
+                    ((proof zero_l for add) (length UInt8 b)))
+                  offset)
+                size
+                cert)
+        })
+      h
+
+pub theorem basic_regex_match_span_sound
+      (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat)
+    : Equal
+        (Option RegexMatchSpan)
+        (basic_regex_match_span r line)
+        (Some RegexMatchSpan (ByteSpan s n))
+      → span_lang r line s n =
+  λeq.
+    span_from_scan
+      r
+      line
+      s
+      n
+      (carry
+        (Option RegexMatchSpan)
+        (byte_scan_sound r line)
+        (basic_regex_match_span r line)
+        (Some RegexMatchSpan (ByteSpan s n))
+        eq
+        (sound_gate
+          r
+          line
+          (basic_regex_search r line)
+          (first_span UInt8 ByteClass accepts_byte word_byte r (None UInt8) line Zero)
+          (first_sound UInt8 ByteClass accepts_byte word_byte r line (None UInt8) Zero)))
+
+fn starts_before (i : Nat) (n : Nat) (out : Option RegexMatchSpan) : Omega =
+  match out {
+    None ↦ Bottom;
+    Some span_value ↦
+      match span_value {
+        ByteSpan s k ↦ ‖ And (le s i) (Equal Nat s i → le n k) ‖
+      }
+  }
+
+theorem before_next (at : Nat) : le (Suc at) at → Bottom =
+  match at {
+    Zero ↦ λh. h;
+    Suc j ↦ before_next j
+  }
+
+theorem earlier_selection
+      (at : Nat) (extra : Nat) (n : Nat) (k : Nat)
+    : starts_before (Suc (add at extra)) n (Some RegexMatchSpan (ByteSpan at k)) =
+  both
+    (le at (Suc (add at extra)))
+    (Equal Nat at (Suc (add at extra)) → le n k)
+    (leq_nat_weaken_right at (add at extra) (leq_nat_add_left_bound at extra))
+    (λeq.
+      absurd
+        (before_next
+          at
+          (carry
+            Nat
+            (le (Suc at))
+            (Suc (add at extra))
+            at
+            (sym Nat at (Suc (add at extra)) eq)
+            (leq_nat_add_left_bound at extra))))
+
+theorem bound_pick_here
+      (n : Nat) (at : Nat) (hit : Option Nat) (later : Option RegexMatchSpan)
+    : here_bound n hit → starts_before at n (pick_span hit at later) =
+  match hit {
+    None ↦ λh. absurd h;
+    Some k ↦
+      λh. both (le at at) (Equal Nat at at → le n k) ((proof refl for leq_nat) at) (λeq. h)
+  }
+
+theorem bound_pick_later
+      (at : Nat) (extra : Nat) (n : Nat) (hit : Option Nat) (later : Option RegexMatchSpan)
+    : starts_before (add (Suc at) extra) n later
+      → starts_before (Suc (add at extra)) n (pick_span hit at later) =
+  match hit {
+    None ↦
+      λh.
+        carry
+          Nat
+          (λi. starts_before i n later)
+          (add (Suc at) extra)
+          (Suc (add at extra))
+          ((proof suc_l for add) at extra)
+          h;
+    Some k ↦ λh. earlier_selection at extra n k
+  }
+
+theorem current_bound
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (rest : List a)
+    : (p : Option a)
+      → (at : Nat)
+      → (n : Nat)
+      → here a (found_lang a c has word r) p rest n
+      → starts_before at n (first_span a c has word r p rest at) =
+  match rest {
+    Nil ↦
+      λp.
+        λat.
+          λn.
+            λh.
+              bound_pick_here
+                n
+                at
+                (longest_here a c has word r p (Nil a))
+                (None RegexMatchSpan)
+                (local_bound a c has word r p (Nil a) n h);
+    Cons x xs ↦
+      λp.
+        λat.
+          λn.
+            λh.
+              bound_pick_here
+                n
+                at
+                (longest_here a c has word r p (Cons a x xs))
+                (first_span a c has word r (Some a x) xs (Suc at))
+                (local_bound a c has word r p (Cons a x xs) n h)
+  }
+
+theorem first_bound
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (word : a → Bool)
+      (r : Regex (Item c))
+      (before : List a)
+    : (p : Option a)
+      → (rest : List a)
+      → (at : Nat)
+      → (n : Nat)
+      → here a (found_lang a c has word r) (previous_neighbour a p before) rest n
+      → starts_before
+        (add at (length a before))
+        n
+        (first_span a c has word r p (app a before rest) at) =
+  match before {
+    Nil ↦ λp. λrest. λat. λn. current_bound a c has word r rest p at n;
+    Cons x xs ↦
+      λp.
+        λrest.
+          λat.
+            λn.
+              λh.
+                bound_pick_later
+                  at
+                  (length a xs)
+                  n
+                  (longest_here a c has word r p (Cons a x (app a xs rest)))
+                  (first_span a c has word r (Some a x) (app a xs rest) (Suc at))
+                  (first_bound a c has word r xs (Some a x) rest (Suc at) n h)
+  }
+
+theorem scan_orders
+      (r : Regex (Item ByteClass)) (line : List UInt8) (i : Nat) (k : Nat)
+    : span_lang r line i k
+      → starts_before i k
+        (first_span UInt8 ByteClass accepts_byte word_byte r (None UInt8) line Zero) =
+  λh.
+    elim_trunc
+      (starts_before
+        i
+        k
+        (first_span UInt8 ByteClass accepts_byte word_byte r (None UInt8) line Zero))
+      (λw.
+        match w {
+          MkSpanAt b u v eq offset size cert ↦
+            scan_order_cut r line i k b u v eq offset size cert
+        })
+      h
+
+theorem scan_order_cut
+      (r : Regex (Item ByteClass))
+      (line : List UInt8)
+      (i : Nat)
+      (k : Nat)
+      (b : List UInt8)
+      (u : List UInt8)
+      (v : List UInt8)
+    : Equal (List UInt8) (app UInt8 b (app UInt8 u v)) line
+      → Equal Nat (length UInt8 b) i
+      → Equal Nat (length UInt8 u) k
+      → byte_lang r
+        (previous_neighbour UInt8 (None UInt8) b)
+        u
+        (next_neighbour UInt8 v (None UInt8))
+      → starts_before i k
+        (first_span UInt8 ByteClass accepts_byte word_byte r (None UInt8) line Zero) =
+  λeq.
+    λoffset.
+      λsize.
+        λcert.
+          let
+            p : Option UInt8 = previous_neighbour UInt8 (None UInt8) b;
+            at : Nat = add Zero (length UInt8 b);
+            rest : List UInt8 = app UInt8 u v;
+            origin : List UInt8 = app UInt8 b rest
+          in
+            carry
+              (List UInt8)
+              (λw.
+                starts_before
+                  i
+                  k
+                  (first_span UInt8 ByteClass accepts_byte word_byte r (None UInt8) w Zero))
+              origin
+              line
+              eq
+              (carry
+                Nat
+                (λj.
+                  starts_before
+                    j
+                    k
+                    (first_span
+                      UInt8
+                      ByteClass
+                      accepts_byte
+                      word_byte
+                      r
+                      (None UInt8)
+                      origin
+                      Zero))
+                at
+                i
+                (trans
+                  Nat
+                  at
+                  (length UInt8 b)
+                  i
+                  ((proof zero_l for add) (length UInt8 b))
+                  offset)
+                (first_bound
+                  UInt8
+                  ByteClass
+                  accepts_byte
+                  word_byte
+                  r
+                  b
+                  (None UInt8)
+                  rest
+                  Zero
+                  k
+                  (here_intro UInt8 (byte_lang r) p (app UInt8 u v) k u v Refl size cert)))
+
+theorem span_occurs
+      (r : Regex (Item ByteClass)) (line : List UInt8) (i : Nat) (k : Nat)
+    : span_lang r line i k → ‖ Occurrence UInt8 (byte_lang r) line ‖ =
+  λh.
+    elim_trunc
+      (‖ Occurrence UInt8 (byte_lang r) line ‖)
+      (λw.
+        match w {
+          MkSpanAt b u v eq offset size cert ↦
+            trunc_intro (MkOccurrence UInt8 (byte_lang r) line b u v eq cert)
+        })
+      h
+
+theorem span_orders
+      (r : Regex (Item ByteClass)) (line : List UInt8) (i : Nat) (k : Nat)
+    : span_lang r line i k → starts_before i k (basic_regex_match_span r line) =
+  λh.
+    carry
+      Bool
+      (λb.
+        starts_before
+          i
+          k
+          (span_gate
+            b
+            (first_span UInt8 ByteClass accepts_byte word_byte r (None UInt8) line Zero)))
+      True
+      (basic_regex_search r line)
+      (sym
+        Bool
+        (basic_regex_search r line)
+        True
+        (basic_regex_search_complete r line (span_occurs r line i k h)))
+      (scan_orders r line i k h)
+
+pub theorem basic_regex_match_span_leftmost
+      (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat) (i : Nat) (k : Nat)
+    : Equal
+        (Option RegexMatchSpan)
+        (basic_regex_match_span r line)
+        (Some RegexMatchSpan (ByteSpan s n))
+      → span_lang r line i k
+      → le s i =
+  λeq.
+    λh.
+      use_and
+        (le s i)
+        (Equal Nat s i → le k n)
+        (le s i)
+        (carry
+          (Option RegexMatchSpan)
+          (starts_before i k)
+          (basic_regex_match_span r line)
+          (Some RegexMatchSpan (ByteSpan s n))
+          eq
+          (span_orders r line i k h))
+        (λbefore. λunused. before)
+
+pub theorem basic_regex_match_span_longest
+      (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat) (k : Nat)
+    : Equal
+        (Option RegexMatchSpan)
+        (basic_regex_match_span r line)
+        (Some RegexMatchSpan (ByteSpan s n))
+      → span_lang r line s k
+      → le k n =
+  λeq.
+    λh.
+      use_and
+        (le s s)
+        (Equal Nat s s → le k n)
+        (le k n)
+        (carry
+          (Option RegexMatchSpan)
+          (starts_before s k)
+          (basic_regex_match_span r line)
+          (Some RegexMatchSpan (ByteSpan s n))
+          eq
+          (span_orders r line s k h))
+        (λunused. λlonger. longer Refl)
+
+theorem no_selected
+      (i : Nat) (k : Nat) (out : Option RegexMatchSpan)
+    : starts_before i k out → Equal (Option RegexMatchSpan) out (None RegexMatchSpan) → Bottom =
+  λh. λeq. carry (Option RegexMatchSpan) (starts_before i k) out (None RegexMatchSpan) eq h
+
+theorem scan_hit_from_occurrence
+      (r : Regex (Item ByteClass)) (line : List UInt8)
+    : ‖ Occurrence UInt8 (byte_lang r) line ‖
+      → Equal
+        (Option RegexMatchSpan)
+        (first_span UInt8 ByteClass accepts_byte word_byte r (None UInt8) line Zero)
+        (None RegexMatchSpan)
+      → Bottom =
+  λh.
+    λeq.
+      elim_trunc
+        Bottom
+        (λw.
+          match w {
+            MkOccurrence b u v split cert ↦
+              no_selected
+                (length UInt8 b)
+                (length UInt8 u)
+                (first_span UInt8 ByteClass accepts_byte word_byte r (None UInt8) line Zero)
+                (scan_order_cut
+                  r
+                  line
+                  (length UInt8 b)
+                  (length UInt8 u)
+                  b
+                  u
+                  v
+                  split
+                  Refl
+                  Refl
+                  cert)
+                eq
+          })
+        h
+
+theorem none_at_gate
+      (r : Regex (Item ByteClass)) (line : List UInt8) (b : Bool)
+    : Equal Bool (basic_regex_search r line) b
+      → Equal
+        (Option RegexMatchSpan)
+        (span_gate
+          b
+          (first_span UInt8 ByteClass accepts_byte word_byte r (None UInt8) line Zero))
+        (None RegexMatchSpan)
+      → Equal Bool b False =
+  match b {
+    False ↦ λchecked. λeq. Proved;
+    True ↦
+      λchecked.
+        λeq. scan_hit_from_occurrence r line (basic_regex_search_sound r line checked) eq
+  }
+
+pub theorem basic_regex_match_span_none
+      (r : Regex (Item ByteClass)) (line : List UInt8)
+    : Equal (Option RegexMatchSpan) (basic_regex_match_span r line) (None RegexMatchSpan)
+      → Equal Bool (basic_regex_search r line) False =
+  none_at_gate r line (basic_regex_search r line) Refl
+
+theorem start_joined
+      (r : Regex (Item ByteClass)) (p : Option UInt8) (u : List UInt8) (q : Option UInt8)
+    : byte_lang (at_line_start r) p u q
+      → ‖ And (Equal Bool (absent UInt8 p) True) (byte_lang r p u q) ‖ =
+  λh.
+    let goal : Omega =
+      ‖ And (Equal Bool (absent UInt8 p) True) (byte_lang r p u q) ‖
+    in
+      elim_trunc
+        goal
+        (λw.
+          match w {
+            MkJoined v w eq edge body ↦
+              use_and
+                (Equal Bool (absent UInt8 p) True)
+                (Equal (List UInt8) v (Nil UInt8))
+                goal
+                edge
+                (λchecked.
+                  λempty.
+                    both
+                      (Equal Bool (absent UInt8 p) True)
+                      (byte_lang r p u q)
+                      checked
+                      (strip_line_start r p q v w u eq empty body))
+          })
+        h
+
+theorem strip_line_start
+      (r : Regex (Item ByteClass))
+      (p : Option UInt8)
+      (q : Option UInt8)
+      (v : List UInt8)
+      (w : List UInt8)
+      (u : List UInt8)
+    : Equal (List UInt8) (app UInt8 v w) u
+      → Equal (List UInt8) v (Nil UInt8)
+      → byte_lang r (previous_neighbour UInt8 p v) w q
+      → byte_lang r p u q =
+  λeq.
+    λempty.
+      λcert.
+        carry
+          (List UInt8)
+          (λz. byte_lang r p z q)
+          w
+          u
+          (trans
+            (List UInt8)
+            w
+            (app UInt8 v w)
+            u
+            (cong
+              (List UInt8)
+              (List UInt8)
+              (Nil UInt8)
+              v
+              (λz. app UInt8 z w)
+              (sym (List UInt8) v (Nil UInt8) empty))
+            eq)
+          (carry
+            (Option UInt8)
+            (λz. byte_lang r z w q)
+            (previous_neighbour UInt8 p v)
+            p
+            (cong (List UInt8) (Option UInt8) v (Nil UInt8) (previous_neighbour UInt8 p) empty)
+            cert)
+
+theorem preceded
+      (a : Type) (b : List a)
+    : (x : a) → Equal Bool (absent a (previous_neighbour a (Some a x) b)) True → Bottom =
+  match b {
+    Nil ↦ λx. λh. h;
+    Cons y ys ↦ λx. preceded a ys y
+  }
+
+theorem start_length
+      (a : Type) (b : List a)
+    : Equal Bool (absent a (previous_neighbour a (None a) b)) True
+      → Equal Nat (length a b) Zero =
+  match b {
+    Nil ↦ λh. Proved;
+    Cons x xs ↦ λh. absurd (preceded a xs x h)
+  }
+
+theorem start_from_length
+      (a : Type) (b : List a)
+    : Equal Nat (length a b) Zero
+      → Equal Bool (absent a (previous_neighbour a (None a) b)) True =
+  match b {
+    Nil ↦ λh. Proved;
+    Cons x xs ↦ λh. absurd h
+  }
+
+theorem span_intro
+      (r : Regex (Item ByteClass))
+      (line : List UInt8)
+      (s : Nat)
+      (n : Nat)
+      (b : List UInt8)
+      (u : List UInt8)
+      (v : List UInt8)
+    : Equal (List UInt8) (app UInt8 b (app UInt8 u v)) line
+      → Equal Nat (length UInt8 b) s
+      → Equal Nat (length UInt8 u) n
+      → byte_lang r
+        (previous_neighbour UInt8 (None UInt8) b)
+        u
+        (next_neighbour UInt8 v (None UInt8))
+      → span_lang r line s n =
+  λeq.
+    λoffset.
+      λsize.
+        λcert. trunc_intro (MkSpanAt UInt8 (byte_lang r) line s n b u v eq offset size cert)
+
+theorem anchored_cut
+      (r : Regex (Item ByteClass))
+      (line : List UInt8)
+      (s : Nat)
+      (n : Nat)
+      (b : List UInt8)
+      (u : List UInt8)
+      (v : List UInt8)
+    : Equal (List UInt8) (app UInt8 b (app UInt8 u v)) line
+      → Equal Nat (length UInt8 b) s
+      → Equal Nat (length UInt8 u) n
+      → byte_lang
+        (at_line_start r)
+        (previous_neighbour UInt8 (None UInt8) b)
+        u
+        (next_neighbour UInt8 v (None UInt8))
+      → ‖ And (Equal Nat s Zero) (span_lang r line Zero n) ‖ =
+  λeq.
+    λoffset.
+      λsize.
+        λcert.
+          let
+            p : Option UInt8 = previous_neighbour UInt8 (None UInt8) b;
+            q : Option UInt8 = next_neighbour UInt8 v (None UInt8)
+          in
+            use_and
+              (Equal Bool (absent UInt8 p) True)
+              (byte_lang r p u q)
+              (‖ And (Equal Nat s Zero) (span_lang r line Zero n) ‖)
+              (start_joined r p u q cert)
+              (λchecked.
+                λmember.
+                  let at_zero : Equal Nat (length UInt8 b) Zero =
+                    start_length UInt8 b checked
+                  in
+                    both
+                      (Equal Nat s Zero)
+                      (span_lang r line Zero n)
+                      (trans
+                        Nat
+                        s
+                        (length UInt8 b)
+                        Zero
+                        (sym Nat (length UInt8 b) s offset)
+                        at_zero)
+                      (span_intro r line Zero n b u v eq at_zero size member))
+
+pub theorem at_line_start_sound
+      (r : Regex (Item ByteClass)) (line : List UInt8) (s : Nat) (n : Nat)
+    : span_lang (at_line_start r) line s n
+      → ‖ And (Equal Nat s Zero) (span_lang r line Zero n) ‖ =
+  λh.
+    elim_trunc
+      (‖ And (Equal Nat s Zero) (span_lang r line Zero n) ‖)
+      (λw.
+        match w {
+          MkSpanAt b u v split offset size cert ↦
+            anchored_cut r line s n b u v split offset size cert
+        })
+      h
+
+theorem start_join
+      (r : Regex (Item ByteClass)) (p : Option UInt8) (u : List UInt8) (q : Option UInt8)
+    : Equal Bool (absent UInt8 p) True → byte_lang r p u q → byte_lang (at_line_start r) p u q =
+  λat_zero.
+    λcert.
+      trunc_intro
+        (MkJoined
+          UInt8
+          (byte_lang (Sym (Item ByteClass) (At ByteClass LineStart)))
+          (byte_lang r)
+          p
+          u
+          q
+          (Nil UInt8)
+          u
+          Refl
+          (both
+            (Equal Bool (absent UInt8 p) True)
+            (Equal (List UInt8) (Nil UInt8) (Nil UInt8))
+            at_zero
+            Proved)
+          cert)
+
+pub theorem at_line_start_complete
+      (r : Regex (Item ByteClass)) (line : List UInt8) (n : Nat)
+    : span_lang r line Zero n → span_lang (at_line_start r) line Zero n =
+  λh.
+    elim_trunc
+      (span_lang (at_line_start r) line Zero n)
+      (λw.
+        match w {
+          MkSpanAt b u v split offset size cert ↦
+            span_intro
+              (at_line_start r)
+              line
+              Zero
+              n
+              b
+              u
+              v
+              split
+              offset
+              size
+              (start_join
+                r
+                (previous_neighbour UInt8 (None UInt8) b)
+                u
+                (next_neighbour UInt8 v (None UInt8))
+                (start_from_length UInt8 b offset)
+                cert)
+        })
+      h
 ```
 
 ### Plain-pattern laws

@@ -1,1 +1,2 @@
 crates/ken-elaborator/tests/cat_data_text_basic_regex.rs	catalog/packages/	ken-elaborator::cat_data_text_basic_regex
+crates/ken-elaborator/tests/cat_data_text_basic_regex.rs	conformance/stdlib/text/seed-basic-regex-match-span.md	ken-elaborator::cat_data_text_basic_regex
