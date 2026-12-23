@@ -745,7 +745,9 @@ fn is_nonzero_literal(env: &GlobalEnv, t: &Term) -> bool {
 /// once instead of being copied to each use.
 struct StrictHead<'a> {
     env: &'a GlobalEnv,
-    /// Where the body was admitted: a stuck `J` is typed here.
+    /// Where the body was admitted. Every question about a type is asked here:
+    /// a type can need a recursive function unfolded, and in `env` it would
+    /// have no answer. Terms are reduced in `env` only.
     checked: &'a GlobalEnv,
     work: &'a KeptWork,
 }
@@ -805,7 +807,7 @@ impl StrictHead<'_> {
                         cur = if first { (**a).clone() } else { (**b).clone() };
                         continue;
                     }
-                    let ty = infer_node(env, ctx, pair).ok();
+                    let ty = infer_node(self.checked, ctx, pair).ok();
                     let depth = ctx.len();
                     let p = self.reduce(ctx, &mut kept, pair);
                     let ty = ty.map(|ty| weaken(&ty, (ctx.len() - depth) as i64));
@@ -991,7 +993,7 @@ impl StrictHead<'_> {
         }
         let depth = ctx.len();
         if let Term::Pair(a, b) = &v {
-            let Some(Term::Sigma(dom, cod)) = ty.map(|ty| whnf(env, ctx, &ty)) else {
+            let Some(Term::Sigma(dom, cod)) = ty.map(|ty| whnf(self.checked, ctx, &ty)) else {
                 return v;
             };
             let first = self.field(ctx, kept, a, Some(*dom), set);
@@ -1030,7 +1032,7 @@ impl StrictHead<'_> {
         if !set.evaluation_reaches(self.env, a) {
             return a.clone();
         }
-        let Some(ty) = ty.or_else(|| infer_node(self.env, ctx, a).ok()) else {
+        let Some(ty) = ty.or_else(|| infer_node(self.checked, ctx, a).ok()) else {
             return a.clone();
         };
         let sharing = std::ptr::eq(set, &self.work.calls);
@@ -1060,7 +1062,7 @@ impl StrictHead<'_> {
     /// Proofs are erased, so they never run.
     fn must_run(&self, ctx: &Context, val: &Term, ty: &Term) -> bool {
         self.work.faults.evaluation_reaches(self.env, val)
-            && !is_omega_classified(self.env, ctx, ty).unwrap_or(false)
+            && !is_omega_classified(self.checked, ctx, ty).unwrap_or(false)
     }
 
     /// Whether running `val` twice would repeat a call whose result can be
@@ -1069,11 +1071,11 @@ impl StrictHead<'_> {
         if !self.work.calls.evaluation_reaches(self.env, val) {
             return false;
         }
-        let shape = whnf(self.env, ctx, ty);
+        let shape = whnf(self.checked, ctx, ty);
         match application_head(&shape) {
             Term::Pi(..) | Term::Type(_) | Term::Omega(_) => false,
             Term::IndFormer { id, .. } if Some(*id) == self.work.host_tree => false,
-            _ => !is_omega_classified(self.env, ctx, ty).unwrap_or(false),
+            _ => !is_omega_classified(self.checked, ctx, ty).unwrap_or(false),
         }
     }
 }

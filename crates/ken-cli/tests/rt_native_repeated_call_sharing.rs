@@ -10,14 +10,19 @@
 //! row but the control exits 1 there, except `an_argument_used_inside_a_fold`,
 //! which the base refuses to build (`E0079`).
 //!
+//! LANG-NATIVE-REFINED-CALL-IN-CONSTRUCTOR-SHARED adds the rows built by
+//! `refined_walk`: the repeated call stands inside a constructor or a pair, and
+//! its premise or the pair's type fits only once a recursive function unfolds.
+//!
 //! **Promise classes.** That both lanes agree at a depth where doubled work
 //! does not fit is a durable invariant (`spec/40-runtime/42-evaluation.md` §2).
 //! Each status is a normative compatibility vector, counted from the program.
 //!
-//! **MEASURED:** the exit status of both lanes at depths 0, 1 and 19.
+//! **MEASURED:** the exit status of both lanes at depths 0, 1 and 19, or 0, 1
+//! and 3 for a function in a pair.
 //! **CLAIMED:** native preparation does not copy a call that leads back into
 //! the definition it normalizes. **GAP:** a repeated argument whose value is a
-//! function or a host computation is still copied, and no row covers it. A
+//! function or a host computation is still copied, and no row runs one deep. A
 //! recursive result (`recursive result for x`) that is used more than once
 //! still runs once per use.
 
@@ -99,8 +104,13 @@ fn build(program: &str) -> Built {
 /// Both lanes must exit with `20 + lengths(depth)` at each depth.
 #[track_caller]
 fn assert_lanes_agree(program: &str, lengths: impl Fn(usize) -> usize) {
+    assert_lanes_agree_at(program, [0, 1, DEEP], lengths);
+}
+
+#[track_caller]
+fn assert_lanes_agree_at(program: &str, depths: [usize; 3], lengths: impl Fn(usize) -> usize) {
     let built = build(program);
-    for depth in [0, 1, DEEP] {
+    for depth in depths {
         let expected = Some(i32::try_from(20 + lengths(depth)).unwrap());
         let arguments = vec!["a"; depth];
         let interpreted = Command::new(env!("CARGO_BIN_EXE_ken"))
@@ -201,6 +211,109 @@ fn keep_box (x : Unit) (b : Box) : Out = MkOut (Cons Unit x (first (open b))) (s
         walk("keep_box x (MkBox (walk rest) x)")
     );
     assert_lanes_agree(&program, |depth| depth);
+}
+
+/// `walk` through `go`, which passes its premise on at `Suc k`. The premise has
+/// the callee's type `Holds (small (Suc k))` only once `small` unfolds, and
+/// `small` is recursive. `bump` reads its argument twice.
+fn refined_walk(helpers: &str, step: &str) -> String {
+    format!(
+        "fn Holds (b : Bool) : Prop = Equal Bool b True
+
+fn small (n : Nat) : Bool = match n {{ Zero ↦ True; Suc m ↦ small m }}
+
+theorem small_holds (n : Nat) : Holds (small n) =
+  match n {{ Zero ↦ Proved; Suc m ↦ small_holds m }}
+
+fn count (xs : List Unit) : Nat = match xs {{ Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }}
+
+fn unary (n : Nat) : List Unit =
+  match n {{ Zero ↦ Nil Unit; Suc m ↦ Cons Unit MkUnit (unary m) }}
+
+fn bump (n : Nat) : Nat = match n {{ Zero ↦ Suc n; Suc _ ↦ Suc n }}
+
+{helpers}
+
+fn go (n : Nat) (k : Nat) (p : Holds (small k)) : Nat =
+  match n {{ Zero ↦ Zero; Suc m ↦ {step} }}
+
+fn walk (xs : List Unit) : Out =
+  MkOut (unary (go (count xs) (Suc Zero) (small_holds (Suc Zero)))) (Nil Unit)\n"
+    )
+}
+
+#[test]
+fn a_refined_call_inside_a_constructor_argument() {
+    let program = refined_walk(
+        "data Box = MkBox Nat Unit
+
+fn open (b : Box) : Nat = match b { MkBox n _ ↦ n }
+
+fn bump_box (b : Box) : Nat = match open b { Zero ↦ Suc (open b); Suc _ ↦ Suc (open b) }",
+        "bump_box (MkBox (go m (Suc k) p) MkUnit)",
+    );
+    assert_lanes_agree(&program, |depth| depth);
+}
+
+#[test]
+fn a_refined_call_inside_an_option() {
+    let program = refined_walk(
+        "fn open (b : Option Nat) : Nat = match b { None ↦ Zero; Some n ↦ n }
+
+fn bump_option (b : Option Nat) : Nat = match open b { Zero ↦ Suc (open b); Suc _ ↦ Suc (open b) }",
+        "bump_option (Some Nat (go m (Suc k) p))",
+    );
+    assert_lanes_agree(&program, |depth| depth);
+}
+
+/// The second type is the control: the same pair type, written out.
+#[test]
+fn a_refined_call_inside_a_pair_whose_type_is_computed() {
+    for pair in ["Computed (Suc Zero)", "(a : Nat) × Nat"] {
+        let helpers = format!(
+            "fn Computed (n : Nat) : Type = match n {{ Zero ↦ (a : Nat) × Nat; Suc m ↦ Computed m }}
+
+fn bump_pair (b : {pair}) : Nat = match (b).1 {{ Zero ↦ Suc (b).1; Suc _ ↦ Suc (b).1 }}"
+        );
+        let program = refined_walk(&helpers, "bump_pair (go m (Suc k) p, k)");
+        assert_lanes_agree(&program, |depth| depth);
+    }
+}
+
+#[test]
+fn a_refined_call_inside_nested_pairs_whose_types_are_computed() {
+    let program = refined_walk(
+        "fn Inner (n : Nat) : Type = match n { Zero ↦ (a : Nat) × Nat; Suc m ↦ Inner m }
+
+fn Outer (n : Nat) : Type = match n { Zero ↦ (a : Inner (Suc Zero)) × Nat; Suc m ↦ Outer m }
+
+fn bump_pair (b : Outer (Suc Zero)) : Nat =
+  match ((b).1).1 { Zero ↦ Suc ((b).1).1; Suc _ ↦ Suc ((b).1).1 }",
+        "bump_pair ((go m (Suc k) p, k), k)",
+    );
+    assert_lanes_agree(&program, |depth| depth);
+}
+
+/// A function in a pair is copied to each use, so the depths are small. Its
+/// type is computed, and a binding of it would be refused. The second pair type
+/// is the first, written out.
+#[test]
+fn a_function_of_a_computed_type_inside_a_pair_is_not_bound() {
+    for pair in ["Computed (Suc Zero)", "(a : Function (Suc Zero)) × Nat"] {
+        let helpers = format!(
+            "fn Function (n : Nat) : Type = match n {{ Zero ↦ Nat → Nat; Suc m ↦ Function m }}
+
+fn Computed (n : Nat) : Type =
+  match n {{ Zero ↦ (a : Function (Suc Zero)) × Nat; Suc m ↦ Computed m }}
+
+fn pick (n : Nat) : Function (Suc Zero) = match n {{ Zero ↦ λx. Suc x; Suc _ ↦ λx. Suc x }}
+
+fn apply_pair (b : {pair}) : Nat =
+  match (b).1 Zero {{ Zero ↦ (b).1 Zero; Suc _ ↦ (b).1 Zero }}"
+        );
+        let program = refined_walk(&helpers, "apply_pair (pick (go m (Suc k) p), k)");
+        assert_lanes_agree_at(&program, [0, 1, 3], |depth| depth.min(1));
+    }
 }
 
 #[test]
