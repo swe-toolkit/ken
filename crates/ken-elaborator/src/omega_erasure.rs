@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use ken_kernel::inductive::{iota_reduct_in, peel_app};
+use ken_kernel::inductive::{iota_reduct_in, peel_app, recursive_shapes};
 use ken_kernel::subst::{shift, subst0, subst_levels, subst_outer, subst_tel, weaken};
 use ken_kernel::{
     infer, whnf, ConstructorDecl, Context, Decl, GlobalEnv, GlobalId, InductiveDecl, KernelError,
@@ -397,20 +397,116 @@ impl ClassifyMemo {
     }
 }
 
-/// What can raise a program fault (`42 §2`) when it runs: a division whose
-/// divisor is not a nonzero literal, a definition that reaches one, and a call
-/// of a function the body does not know. The default, empty set makes
-/// normalization exactly the kernel's.
+/// One kind of work, named by what runs it: partial primitives applied to an
+/// operand that can fault (`42 §2`), definitions, and calls of a function the
+/// body does not know. The default, empty set names no work.
 #[derive(Default)]
-pub(crate) struct FaultSet {
+pub(crate) struct Reach {
     partial: BTreeSet<GlobalId>,
     definitions: BTreeSet<GlobalId>,
     /// Definitions whose result is a type. A type never runs.
     types: BTreeSet<GlobalId>,
     unknown_calls: bool,
+    /// Whether an eliminator that uses an induction hypothesis is a member.
+    folds: bool,
 }
 
-impl FaultSet {
+/// The work normalization may not move or copy freely. The default, with both
+/// sets empty, makes normalization exactly the kernel's.
+#[derive(Default)]
+pub(crate) struct KeptWork {
+    /// Work that can fault: it stays where the interpreter runs it.
+    faults: Reach,
+    /// Work that can lead back to the definition being normalized: a call in
+    /// its recursive cycle or a call of an unknown function. Copying it to a
+    /// second place that runs doubles the work at every level. A fold is here
+    /// too: native lowering refuses two copies of one in sequence over the same
+    /// recursive result.
+    calls: Reach,
+    /// The definitions each recursive definition names.
+    callees: BTreeMap<GlobalId, BTreeSet<GlobalId>>,
+    /// The host computation tree. A value of this type is performed, not
+    /// computed, so binding it would not run it once.
+    host_tree: Option<GlobalId>,
+}
+
+impl KeptWork {
+    pub(crate) fn of(
+        env: &GlobalEnv,
+        barrier: &GlobalEnv,
+        bodies: &[(GlobalId, &Term)],
+        folds: &BTreeSet<GlobalId>,
+        host_tree: GlobalId,
+    ) -> Self {
+        let faults = Reach::of(env, barrier, bodies, folds);
+        let calls = Reach {
+            types: type_valued(env),
+            unknown_calls: true,
+            folds: true,
+            ..Reach::default()
+        };
+        let recursive = recursive_transparent_ids(env);
+        let callees = recursive
+            .iter()
+            .filter_map(|id| {
+                let (_, body) = env.transparent_body(*id)?;
+                let mut named = BTreeSet::new();
+                named_constants(&body, &mut named);
+                Some((*id, named.intersection(&recursive).copied().collect()))
+            })
+            .collect();
+        Self {
+            faults,
+            calls,
+            callees,
+            host_tree: Some(host_tree),
+        }
+    }
+
+    /// Prepare to normalize the body of `id`: its cycle is every definition
+    /// that it reaches and that reaches it.
+    pub(crate) fn enter_definition(&mut self, id: GlobalId) {
+        let reached = |from: GlobalId| {
+            let mut seen = BTreeSet::new();
+            let mut open = vec![from];
+            while let Some(at) = open.pop() {
+                for next in self.callees.get(&at).into_iter().flatten() {
+                    if seen.insert(*next) {
+                        open.push(*next);
+                    }
+                }
+            }
+            seen
+        };
+        let cycle = reached(id)
+            .into_iter()
+            .filter(|other| !self.calls.types.contains(other) && reached(*other).contains(&id))
+            .collect();
+        self.calls.definitions = cycle;
+    }
+
+    fn mentions(&self, env: &GlobalEnv, t: &Term) -> bool {
+        self.faults.mentions(env, t) || self.calls.mentions(env, t)
+    }
+}
+
+/// Definitions whose result is a type.
+fn type_valued(env: &GlobalEnv) -> BTreeSet<GlobalId> {
+    env.decls()
+        .filter_map(|decl| match decl {
+            Decl::Transparent { id, ty, .. } => {
+                let mut result = ty;
+                while let Term::Pi(_, codomain) = result {
+                    result = codomain;
+                }
+                matches!(result, Term::Type(_) | Term::Omega(_)).then_some(*id)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+impl Reach {
     /// The set for a program whose executable declarations are `bodies`. `env`
     /// is the checked environment; its barrier view hides recursive bodies.
     ///
@@ -434,30 +530,22 @@ impl FaultSet {
                 _ => None,
             })
             .collect();
-        let types: BTreeSet<GlobalId> = env
-            .decls()
-            .filter_map(|decl| match decl {
-                Decl::Transparent { id, ty, .. } => {
-                    let mut result = ty;
-                    while let Term::Pi(_, codomain) = result {
-                        result = codomain;
-                    }
-                    matches!(result, Term::Type(_) | Term::Omega(_)).then_some(*id)
-                }
-                _ => None,
-            })
-            .collect();
-        let start = |unknown_calls| FaultSet {
+        let types = type_valued(env);
+        let start = |unknown_calls| Reach {
             partial: partial.clone(),
             definitions: BTreeSet::new(),
             types: types.clone(),
             unknown_calls,
+            folds: false,
         };
         let sources = start(false).close(env, &BTreeMap::new());
         if !bodies.iter().any(|(_, body)| sources.mentions(env, body)) {
             return Self::default();
         }
-        let widest = start(true).close(env, &BTreeMap::new());
+        let widest = KeptWork {
+            faults: start(true).close(env, &BTreeMap::new()),
+            ..KeptWork::default()
+        };
         let mut memo = ClassifyMemo::new();
         let kept: BTreeMap<GlobalId, Term> = bodies
             .iter()
@@ -466,6 +554,7 @@ impl FaultSet {
                     *id,
                     normalize_runtime_body(
                         barrier,
+                        env,
                         &mut Context::new(),
                         body,
                         folds,
@@ -503,8 +592,8 @@ impl FaultSet {
         }
     }
 
-    /// Whether running `t`, or a function inside its value, can fault. Types,
-    /// motives and proofs are not run.
+    /// Whether running `t`, or a function inside its value, does this work.
+    /// Types, motives and proofs are not run.
     fn mentions(&self, env: &GlobalEnv, t: &Term) -> bool {
         match t {
             Term::Const { id, .. } => self.partial.contains(id) || self.definitions.contains(id),
@@ -536,8 +625,10 @@ impl FaultSet {
             | Term::TruncProj(x) => self.mentions(env, x),
             Term::Pair(a, b) => self.mentions(env, a) || self.mentions(env, b),
             Term::Let { val, body, .. } => self.mentions(env, val) || self.mentions(env, body),
-            Term::Elim { methods, scrut, .. } => {
-                self.mentions(env, scrut) || methods.iter().any(|m| self.mentions(env, m))
+            Term::Elim { fam, methods, scrut, .. } => {
+                (self.folds && uses_induction(env, *fam, methods))
+                    || self.mentions(env, scrut)
+                    || methods.iter().any(|m| self.mentions(env, m))
             }
             Term::QuotElim { method, scrut, .. } => {
                 self.mentions(env, method) || self.mentions(env, scrut)
@@ -546,25 +637,59 @@ impl FaultSet {
         }
     }
 
-    /// Whether evaluating `t` to a value can fault. A function that would
-    /// fault when called is already a value.
-    fn evaluation_can_fault(&self, env: &GlobalEnv, t: &Term) -> bool {
+    /// Whether evaluating `t` to a value does this work. A function that would
+    /// do it when called is already a value.
+    fn evaluation_reaches(&self, env: &GlobalEnv, t: &Term) -> bool {
         match t {
             Term::Lam(..) => false,
-            Term::Ascript(x, _) => self.evaluation_can_fault(env, x),
+            Term::Ascript(x, _) => self.evaluation_reaches(env, x),
             Term::Pair(a, b) => {
-                self.evaluation_can_fault(env, a) || self.evaluation_can_fault(env, b)
+                self.evaluation_reaches(env, a) || self.evaluation_reaches(env, b)
             }
             Term::Const { .. } | Term::App(..) => {
                 let (args, waits) = application_arguments(env, t);
                 if waits {
-                    args.into_iter().any(|a| self.evaluation_can_fault(env, a))
+                    args.into_iter().any(|a| self.evaluation_reaches(env, a))
                 } else {
                     self.mentions(env, t)
                 }
             }
             _ => self.mentions(env, t),
         }
+    }
+}
+
+/// Every constant `t` names where it runs.
+fn named_constants(t: &Term, found: &mut BTreeSet<GlobalId>) {
+    match t {
+        Term::Const { id, .. } => {
+            found.insert(*id);
+        }
+        Term::Lam(_, x)
+        | Term::Ascript(x, _)
+        | Term::Cast(_, _, _, x)
+        | Term::J(_, x, _)
+        | Term::Proj1(x)
+        | Term::Proj2(x)
+        | Term::QuotClass(x)
+        | Term::TruncProj(x) => named_constants(x, found),
+        Term::App(a, b) | Term::Pair(a, b) => {
+            named_constants(a, found);
+            named_constants(b, found);
+        }
+        Term::Let { val, body, .. } => {
+            named_constants(val, found);
+            named_constants(body, found);
+        }
+        Term::Elim { methods, scrut, .. } => {
+            named_constants(scrut, found);
+            methods.iter().for_each(|m| named_constants(m, found));
+        }
+        Term::QuotElim { method, scrut, .. } => {
+            named_constants(method, found);
+            named_constants(scrut, found);
+        }
+        _ => {}
     }
 }
 
@@ -615,10 +740,14 @@ fn is_nonzero_literal(env: &GlobalEnv, t: &Term) -> bool {
 
 /// Weak-head reduction in the reference evaluator's order (`42 §3`): the same
 /// reductions as the kernel's, except that a computation which can fault is
-/// bound where it runs instead of being substituted away or postponed.
+/// bound where it runs instead of being substituted away or postponed, and a
+/// repeated call that leads back to the definition being normalized is bound
+/// once instead of being copied to each use.
 struct StrictHead<'a> {
     env: &'a GlobalEnv,
-    faults: &'a FaultSet,
+    /// Where the body was admitted: a stuck `J` is typed here.
+    checked: &'a GlobalEnv,
+    work: &'a KeptWork,
 }
 
 /// A kept binding: its type and value, each scoped under the ones before it.
@@ -632,8 +761,8 @@ impl StrictHead<'_> {
         let mut kept = Vec::new();
         let mut cur = t.clone();
         loop {
-            if !self.faults.mentions(env, &cur) {
-                return (kept, whnf(env, ctx, &cur));
+            if !self.work.mentions(env, &cur) {
+                return (kept, whnf_admitted(env, self.checked, ctx, &cur));
             }
             match cur {
                 Term::Ascript(x, _) => cur = *x,
@@ -656,9 +785,10 @@ impl StrictHead<'_> {
                         return self.enter(ctx, kept, first, *dom, body);
                     }
                     cur = apply(f, &mut args);
-                    if self.faults.mentions(env, &cur) {
+                    if self.work.faults.mentions(env, &cur) {
                         return (kept, cur);
                     }
+                    return (kept, whnf_admitted(env, self.checked, ctx, &cur));
                 }
                 Term::Const { id, ref level_args } => match env.transparent_body(id) {
                     Some((params, body)) => cur = subst_levels(&body, &params, level_args),
@@ -679,7 +809,7 @@ impl StrictHead<'_> {
                     let depth = ctx.len();
                     let p = self.reduce(ctx, &mut kept, pair);
                     let ty = ty.map(|ty| weaken(&ty, (ctx.len() - depth) as i64));
-                    match self.settle(ctx, &mut kept, p, ty) {
+                    match self.settle(ctx, &mut kept, p, ty, &self.work.faults) {
                         Term::Pair(a, b) => cur = if first { *a } else { *b },
                         p => {
                             return (
@@ -712,7 +842,7 @@ impl StrictHead<'_> {
                         _ => None,
                     };
                     let s = if method.is_some() {
-                        self.settle(ctx, &mut kept, s, None)
+                        self.settle(ctx, &mut kept, s, None, &self.work.faults)
                     } else {
                         s
                     };
@@ -754,14 +884,14 @@ impl StrictHead<'_> {
                     let x = self.reduce(ctx, &mut kept, &x);
                     let w = |t: &Term| Box::new(weaken(t, (ctx.len() - depth) as i64));
                     let cast = Term::Cast(w(&a), w(&b), w(&e), Box::new(x));
-                    return (kept, whnf(env, ctx, &cast));
+                    return (kept, whnf_admitted(env, self.checked, ctx, &cast));
                 }
                 Term::J(m, d, e) => {
                     let depth = ctx.len();
                     let d = self.reduce(ctx, &mut kept, &d);
                     let w = |t: &Term| Box::new(weaken(t, (ctx.len() - depth) as i64));
                     let j = Term::J(w(&m), Box::new(d), w(&e));
-                    return (kept, whnf(env, ctx, &j));
+                    return (kept, whnf_admitted(env, self.checked, ctx, &j));
                 }
                 Term::QuotElim {
                     motive,
@@ -808,21 +938,28 @@ impl StrictHead<'_> {
         ty: Term,
         body: Term,
     ) -> (Vec<Kept>, Term) {
-        if !self.must_run(ctx, &val, &ty) {
+        let runs = self.must_run(ctx, &val, &ty);
+        let shares = path_uses(self.env, &body, 0, 0) > 1 && self.shareable(ctx, &val, &ty);
+        if !runs && !shares {
             let head = self.reduce(ctx, &mut kept, &subst0(&body, &val));
             return (kept, head);
         }
         let depth = ctx.len();
-        let v = self.reduce(ctx, &mut kept, &val);
-        let ty_v = weaken(&ty, (ctx.len() - depth) as i64);
-        let v = self.settle(ctx, &mut kept, v, Some(ty_v));
+        let mut v = self.reduce(ctx, &mut kept, &val);
+        for (wanted, set) in [(runs, &self.work.faults), (shares, &self.work.calls)] {
+            if wanted {
+                let ty_v = weaken(&ty, (ctx.len() - depth) as i64);
+                v = self.settle(ctx, &mut kept, v, Some(ty_v), set);
+            }
+        }
         let by = (ctx.len() - depth) as i64;
         let body = shift(&body, by, 1);
-        if !self.faults.evaluation_can_fault(self.env, &v) {
+        let ty = weaken(&ty, by);
+        let faults = self.work.faults.evaluation_reaches(self.env, &v);
+        if !faults && !(shares && self.shareable(ctx, &v, &ty) && !builds_value(self.env, &v)) {
             let head = self.reduce(ctx, &mut kept, &subst0(&body, &v));
             return (kept, head);
         }
-        let ty = weaken(&ty, by);
         ctx.push(ty.clone());
         let (more, head) = self.head(ctx, &body);
         // The first and only thing the body runs is this value: running it in
@@ -837,11 +974,19 @@ impl StrictHead<'_> {
         (kept, head)
     }
 
-    /// Bind the fields of a constructor, pair or partial application that can
-    /// still fault, in order. Any other term is returned as it is.
-    fn settle(&self, ctx: &mut Context, kept: &mut Vec<Kept>, v: Term, ty: Option<Term>) -> Term {
+    /// Bind the fields of a constructor, pair or partial application whose
+    /// evaluation still reaches `set`, in order. Any other term is returned as
+    /// it is.
+    fn settle(
+        &self,
+        ctx: &mut Context,
+        kept: &mut Vec<Kept>,
+        v: Term,
+        ty: Option<Term>,
+        set: &Reach,
+    ) -> Term {
         let env = self.env;
-        if !self.faults.evaluation_can_fault(env, &v) {
+        if !set.evaluation_reaches(env, &v) {
             return v;
         }
         let depth = ctx.len();
@@ -849,11 +994,11 @@ impl StrictHead<'_> {
             let Some(Term::Sigma(dom, cod)) = ty.map(|ty| whnf(env, ctx, &ty)) else {
                 return v;
             };
-            let first = self.field(ctx, kept, a, Some(*dom));
+            let first = self.field(ctx, kept, a, Some(*dom), set);
             let at = ctx.len();
             let by = (at - depth) as i64;
             let second_ty = subst0(&shift(&cod, by, 1), &first);
-            let second = self.field(ctx, kept, &weaken(b, by), Some(second_ty));
+            let second = self.field(ctx, kept, &weaken(b, by), Some(second_ty), set);
             return Term::pair(weaken(&first, (ctx.len() - at) as i64), second);
         }
         let (args, waits) = application_arguments(env, &v);
@@ -863,7 +1008,7 @@ impl StrictHead<'_> {
         let mut settled = Vec::new();
         for a in args {
             let a = weaken(a, (ctx.len() - depth) as i64);
-            let a = self.field(ctx, kept, &a, None);
+            let a = self.field(ctx, kept, &a, None, set);
             settled.push((a, ctx.len()));
         }
         let end = ctx.len();
@@ -874,24 +1019,39 @@ impl StrictHead<'_> {
             })
     }
 
-    fn field(&self, ctx: &mut Context, kept: &mut Vec<Kept>, a: &Term, ty: Option<Term>) -> Term {
-        if !self.faults.evaluation_can_fault(self.env, a) {
+    fn field(
+        &self,
+        ctx: &mut Context,
+        kept: &mut Vec<Kept>,
+        a: &Term,
+        ty: Option<Term>,
+        set: &Reach,
+    ) -> Term {
+        if !set.evaluation_reaches(self.env, a) {
             return a.clone();
         }
         let Some(ty) = ty.or_else(|| infer_node(self.env, ctx, a).ok()) else {
             return a.clone();
         };
-        if !self.must_run(ctx, a, &ty) {
+        let sharing = std::ptr::eq(set, &self.work.calls);
+        let wanted = |ctx: &Context, a: &Term, ty: &Term| {
+            if sharing {
+                self.shareable(ctx, a, ty)
+            } else {
+                self.must_run(ctx, a, ty)
+            }
+        };
+        if !wanted(ctx, a, &ty) {
             return a.clone();
         }
         let depth = ctx.len();
         let v = self.reduce(ctx, kept, a);
         let ty_v = weaken(&ty, (ctx.len() - depth) as i64);
-        let v = self.settle(ctx, kept, v, Some(ty_v));
-        if !self.faults.evaluation_can_fault(self.env, &v) {
+        let v = self.settle(ctx, kept, v, Some(ty_v), set);
+        let ty = weaken(&ty, (ctx.len() - depth) as i64);
+        if !set.evaluation_reaches(self.env, &v) || (sharing && builds_value(self.env, &v)) {
             return v;
         }
-        let ty = weaken(&ty, (ctx.len() - depth) as i64);
         ctx.push(ty.clone());
         kept.push((ty, v));
         Term::var(0)
@@ -899,9 +1059,110 @@ impl StrictHead<'_> {
 
     /// Proofs are erased, so they never run.
     fn must_run(&self, ctx: &Context, val: &Term, ty: &Term) -> bool {
-        self.faults.evaluation_can_fault(self.env, val)
+        self.work.faults.evaluation_reaches(self.env, val)
             && !is_omega_classified(self.env, ctx, ty).unwrap_or(false)
     }
+
+    /// Whether running `val` twice would repeat a call whose result can be
+    /// bound: not a proof, a type, a function or a host computation.
+    fn shareable(&self, ctx: &Context, val: &Term, ty: &Term) -> bool {
+        if !self.work.calls.evaluation_reaches(self.env, val) {
+            return false;
+        }
+        let shape = whnf(self.env, ctx, ty);
+        match application_head(&shape) {
+            Term::Pi(..) | Term::Type(_) | Term::Omega(_) => false,
+            Term::IndFormer { id, .. } if Some(*id) == self.work.host_tree => false,
+            _ => !is_omega_classified(self.env, ctx, ty).unwrap_or(false),
+        }
+    }
+}
+
+/// Whether `t` is a constructor, pair, function or partial application: its
+/// parts may run, but it is not itself a call.
+fn builds_value(env: &GlobalEnv, t: &Term) -> bool {
+    match t {
+        Term::Lam(..) | Term::Pair(..) => true,
+        Term::Ascript(x, _) => builds_value(env, x),
+        _ => application_arguments(env, t).1,
+    }
+}
+
+/// The field and induction-hypothesis binder counts of each method of `fam`.
+fn method_binders(env: &GlobalEnv, fam: GlobalId) -> Vec<(usize, usize)> {
+    env.inductive(fam).map_or_else(Vec::new, |ind| {
+        ind.constructors
+            .iter()
+            .map(|c| {
+                let hypotheses = recursive_shapes(env, c, fam, ind.params.len());
+                (c.args.len(), hypotheses.map_or(0, |shapes| shapes.len()))
+            })
+            .collect()
+    })
+}
+
+/// Whether a method uses an induction hypothesis, so the eliminator recurs. A
+/// method that does not bind its hypotheses in place counts as using them.
+fn uses_induction(env: &GlobalEnv, fam: GlobalId, methods: &[Term]) -> bool {
+    methods
+        .iter()
+        .zip(method_binders(env, fam))
+        .any(|(method, (fields, hypotheses))| {
+            let mut body = method;
+            for _ in 0..fields + hypotheses {
+                let Term::Lam(_, inner) = body else {
+                    return hypotheses > 0;
+                };
+                body = inner;
+            }
+            (0..hypotheses).any(|i| runtime_uses(body, i) > 0)
+        })
+}
+
+/// How often one run of `t`, applied to `args` arguments, can evaluate variable
+/// `i`: 0, 1, or 2 for more than once. Match arms are alternatives. A function
+/// that is not applied here, or a method that recurs, can run any number of
+/// times. Types, motives and equations do not run.
+fn path_uses(env: &GlobalEnv, t: &Term, i: usize, args: usize) -> usize {
+    let many = |uses: usize| if uses > 0 { 2 } else { 0 };
+    let uses = match t {
+        Term::Var(j) => usize::from(*j == i),
+        Term::Lam(_, x) if args > 0 => path_uses(env, x, i + 1, args - 1),
+        Term::Lam(_, x) => many(path_uses(env, x, i + 1, 0)),
+        Term::App(f, a) => path_uses(env, f, i, args + 1) + path_uses(env, a, i, 0),
+        Term::Pair(a, b) => path_uses(env, a, i, 0) + path_uses(env, b, i, 0),
+        Term::Ascript(x, _) | Term::Cast(_, _, _, x) | Term::J(_, x, _) => {
+            path_uses(env, x, i, args)
+        }
+        Term::Proj1(x) | Term::Proj2(x) | Term::QuotClass(x) | Term::TruncProj(x) => {
+            path_uses(env, x, i, 0)
+        }
+        Term::Let { val, body, .. } => {
+            path_uses(env, val, i, 0) + path_uses(env, body, i + 1, args)
+        }
+        Term::Elim {
+            fam,
+            methods,
+            scrut,
+            ..
+        } => {
+            let recurs = uses_induction(env, *fam, methods);
+            let in_methods = methods
+                .iter()
+                .zip(method_binders(env, *fam))
+                .map(|(method, (fields, hypotheses))| {
+                    path_uses(env, method, i, fields + hypotheses + args)
+                })
+                .max()
+                .unwrap_or(0);
+            path_uses(env, scrut, i, 0) + if recurs { many(in_methods) } else { in_methods }
+        }
+        Term::QuotElim { method, scrut, .. } => {
+            path_uses(env, scrut, i, 0) + path_uses(env, method, i, args + 1)
+        }
+        _ => 0,
+    };
+    uses.min(2)
 }
 
 /// Whether a head normal form is stuck on variable 0.
@@ -940,20 +1201,23 @@ fn runtime_uses(t: &Term, i: usize) -> usize {
 
 fn keep_bindings(
     env: &GlobalEnv,
+    checked: &GlobalEnv,
     ctx: &mut Context,
     mut bindings: std::collections::VecDeque<Kept>,
     head: &Term,
     folds: &BTreeSet<GlobalId>,
-    faults: &FaultSet,
+    work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
     let Some((ty, val)) = bindings.pop_front() else {
-        return normalize_components(env, ctx, head.clone(), folds, faults, memo);
+        return normalize_components(env, checked, ctx, head.clone(), folds, work, memo);
     };
-    let val = normalize_components(env, ctx, val, folds, faults, memo);
+    let val = normalize_components(env, checked, ctx, val, folds, work, memo);
     let body = memo
         .under_binding(ctx, ty.clone(), |ctx, memo| {
-            Ok(keep_bindings(env, ctx, bindings, head, folds, faults, memo))
+            Ok(keep_bindings(
+                env, checked, ctx, bindings, head, folds, work, memo,
+            ))
         })
         .unwrap_or_else(|_| unreachable!("the binding body is infallible"));
     Term::Let {
@@ -961,6 +1225,29 @@ fn keep_bindings(
         val: Box::new(val),
         body: Box::new(body),
     }
+}
+
+/// Takes the `J` step that `h` is stuck on, if any. The kernel types a `J`
+/// before reducing it. Where recursive functions are opaque an admitted base
+/// can fail to type, so the step is taken in the checked environment.
+fn step_stuck_j(checked: &GlobalEnv, ctx: &Context, h: &Term) -> Option<Term> {
+    match h {
+        Term::J(motive, base, eq) => ken_kernel::obs::j_reduce(checked, ctx, motive, base, eq),
+        Term::App(f, a) => Some(Term::app(step_stuck_j(checked, ctx, f)?, (**a).clone())),
+        Term::Proj1(p) => Some(Term::proj1(step_stuck_j(checked, ctx, p)?)),
+        Term::Proj2(p) => Some(Term::proj2(step_stuck_j(checked, ctx, p)?)),
+        _ => None,
+    }
+}
+
+/// Weak-head reduction in the view `env`, taking each stuck `J` step in the
+/// environment `checked`, where the body was admitted.
+fn whnf_admitted(env: &GlobalEnv, checked: &GlobalEnv, ctx: &Context, t: &Term) -> Term {
+    let mut h = whnf(env, ctx, t);
+    while let Some(next) = step_stuck_j(checked, ctx, &h) {
+        h = whnf(env, ctx, &next);
+    }
+    h
 }
 
 /// Runtime-build normalization of a checked executable body. This uses the
@@ -971,58 +1258,80 @@ fn keep_bindings(
 /// still go through both gates. Each gate only declines kernel reductions,
 /// so the result is a reduct of `t`, convertible at the same type (`16 §8.2`).
 /// J subtrees keep the kernel's folding treatment, including recorded endpoints.
+/// `env` decides what unfolds; `checked`, where the body was admitted, decides
+/// whether a stuck `J` is well typed.
 pub(crate) fn normalize_runtime_body(
     env: &GlobalEnv,
+    checked: &GlobalEnv,
     ctx: &mut Context,
     t: &Term,
     folds: &BTreeSet<GlobalId>,
-    faults: &FaultSet,
+    work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
-    let is_proof = infer_node(env, ctx, t)
+    let ty = infer_node(env, ctx, t);
+    // A type is not run.
+    let is_type = matches!(&ty, Ok(ty) if matches!(whnf(env, ctx, ty), Term::Type(_)));
+    let is_proof = ty
         .and_then(|ty| memo.classify(env, ctx, &ty))
         .unwrap_or(false);
     if is_proof {
         return t.clone();
     }
-    if faults.mentions(env, t) {
+    if !is_type && work.mentions(env, t) {
         let depth = ctx.len();
-        let (bindings, head) = StrictHead { env, faults }.head(ctx, t);
+        let (bindings, head) = StrictHead { env, checked, work }.head(ctx, t);
         ctx.truncate(depth);
-        return keep_bindings(env, ctx, bindings.into(), &head, folds, faults, memo);
+        return keep_bindings(
+            env,
+            checked,
+            ctx,
+            bindings.into(),
+            &head,
+            folds,
+            work,
+            memo,
+        );
     }
-    let h = whnf(env, ctx, t);
+    let h = whnf_admitted(env, checked, ctx, t);
     if let Some((head, args)) = ken_kernel::folded_application(t, &h, folds) {
         return args.into_iter().fold(head.clone(), |f, a| {
-            Term::app(f, normalize_runtime_body(env, ctx, a, folds, faults, memo))
+            Term::app(
+                f,
+                normalize_runtime_body(env, checked, ctx, a, folds, work, memo),
+            )
         });
     }
-    normalize_components(env, ctx, h, folds, faults, memo)
+    normalize_components(env, checked, ctx, h, folds, work, memo)
 }
 
 /// Normalize the immediate subterms of a weak-head normal term.
 fn normalize_components(
     env: &GlobalEnv,
+    checked: &GlobalEnv,
     ctx: &mut Context,
     h: Term,
     folds: &BTreeSet<GlobalId>,
-    faults: &FaultSet,
+    work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
     let n = |ctx: &mut Context, memo: &mut ClassifyMemo, s: &Term| {
-        normalize_runtime_body(env, ctx, s, folds, faults, memo)
+        normalize_runtime_body(env, checked, ctx, s, folds, work, memo)
     };
     fn under(
         env: &GlobalEnv,
+        checked: &GlobalEnv,
         ctx: &mut Context,
         folds: &BTreeSet<GlobalId>,
-        faults: &FaultSet,
+        work: &KeptWork,
         memo: &mut ClassifyMemo,
         domain: &Term,
         body: &Term,
     ) -> Term {
         match memo.under_binding(ctx, domain.clone(), |ctx, memo| {
-            Ok(normalize_runtime_body(env, ctx, body, folds, faults, memo))
+            Ok(normalize_runtime_body(
+                env, checked, ctx, body, folds, work, memo,
+            ))
         }) {
             Ok(term) => term,
             Err(_) => unreachable!("the binding body is infallible"),
@@ -1031,15 +1340,15 @@ fn normalize_components(
     match &h {
         Term::Pi(a, b) => {
             let a_n = n(ctx, memo, a);
-            Term::pi(a_n, under(env, ctx, folds, faults, memo, a, b))
+            Term::pi(a_n, under(env, checked, ctx, folds, work, memo, a, b))
         }
         Term::Lam(a, body) => {
             let a_n = n(ctx, memo, a);
-            Term::lam(a_n, under(env, ctx, folds, faults, memo, a, body))
+            Term::lam(a_n, under(env, checked, ctx, folds, work, memo, a, body))
         }
         Term::Sigma(a, b) => {
             let a_n = n(ctx, memo, a);
-            Term::sigma(a_n, under(env, ctx, folds, faults, memo, a, b))
+            Term::sigma(a_n, under(env, checked, ctx, folds, work, memo, a, b))
         }
         Term::Pair(a, b) => {
             let a_n = n(ctx, memo, a);
@@ -1522,11 +1831,9 @@ fn visit(
                 // A checked eliminator head has the kernel's result type
                 // `M ī s` (`14 §3`; `infer_elim` step 6). Read it off the node
                 // instead of re-inferring: re-inference re-checks every method,
-                // including Ω-classified proof methods, which `visit` erases
-                // and need not be typable under the recursion-barrier
-                // environment (a folded Ω-valued recursive definition such as
-                // `list_elem` no longer unfolds there). The Elim node itself is
-                // still visited below with its method types passed down.
+                // including Ω-classified proof methods, which `visit` erases.
+                // The Elim node itself is still visited below with its method
+                // types passed down.
                 let mut ty = match head {
                     Term::Elim {
                         motive,
@@ -2125,14 +2432,153 @@ mod tests {
         assert_eq!(
             normalize_runtime_body(
                 &barrier,
+                &env.env,
                 &mut Context::new(),
                 body,
                 &BTreeSet::new(),
-                &FaultSet::default(),
+                &KeptWork::default(),
                 &mut ClassifyMemo::new(),
             ),
             expected,
         );
+    }
+
+    /// Durable invariant. MEASURED: the use count of one variable in checked
+    /// eliminators over `Nat`. CLAIMED: match arms are alternatives, and a
+    /// function that is not applied, or a method of an eliminator that uses its
+    /// induction hypothesis, can run any number of times. Counting such a use
+    /// as one would copy a call that repeats. GAP:
+    /// `an_argument_used_inside_a_fold` covers the last case natively, for one
+    /// program.
+    #[test]
+    fn path_uses_counts_what_one_run_can_evaluate() {
+        let env = ElabEnv::new().expect("checked prelude");
+        let nat = env.globals["Nat"];
+        let nat_ty = || Term::indformer(nat, vec![]);
+        // The counted variable is 0 outside; a `Suc` method binds two more.
+        let split = |zero: Term, suc_body: Term, scrut: Term| Term::Elim {
+            fam: nat,
+            level_args: vec![],
+            params: vec![],
+            motive: Box::new(Term::lam(nat_ty(), nat_ty())),
+            methods: vec![zero, Term::lam(nat_ty(), Term::lam(nat_ty(), suc_body))],
+            indices: vec![],
+            scrut: Box::new(scrut),
+        };
+        let uses = |t: &Term| path_uses(&env.env, t, 0, 0);
+        let (counted, other) = (Term::var(0), Term::var(1));
+
+        let alternatives = split(counted.clone(), Term::var(2), other.clone());
+        assert_eq!(uses(&alternatives), 1);
+        let scrutinee_and_arm = split(other.clone(), Term::var(2), counted.clone());
+        assert_eq!(uses(&scrutinee_and_arm), 2);
+
+        let field_and_use = Term::pair(Term::var(1), Term::var(2));
+        assert_eq!(uses(&split(other.clone(), field_and_use, other.clone())), 1);
+        let hypothesis_and_use = Term::pair(Term::var(0), Term::var(2));
+        assert_eq!(uses(&split(other.clone(), hypothesis_and_use, other.clone())), 2);
+
+        let function = Term::lam(nat_ty(), Term::var(1));
+        assert_eq!(uses(&function), 2);
+        assert_eq!(uses(&Term::app(function, other)), 1);
+    }
+
+    /// Promise class: durable invariant (15 §4, 16 §8.2, 42 §3.2). `t` is
+    /// recursive and takes a proof of `Holds (small k)`; the body transports
+    /// `t n k p` along a variable equation. MEASURED: with `p` a proof of
+    /// `Holds (small (Suc k))` the body is planned in the checked environment
+    /// and refused where recursive functions are opaque, and normalization
+    /// computes the transport. With `p` a proof of `Holds (small m)`, for
+    /// another variable, both refuse the plan and the transport stays. CLAIMED:
+    /// planning and normalization agree with the kernel on the premise; neither
+    /// skips the check. THE GAP: the call is under a `J`, because the planner
+    /// does not re-check the arguments of a plain checked call.
+    #[test]
+    fn a_premise_is_typed_where_its_body_was_admitted() {
+        let mut elaborated = ElabEnv::new().expect("checked prelude");
+        elaborated
+            .elaborate_file(
+                "fn Holds (b : Bool) : Prop = Equal Bool b True\n\
+                 fn small (n : Nat) : Bool = match n { Zero ↦ True; Suc m ↦ small m }\n\
+                 fn t (n : Nat) (k : Nat) (p : Holds (small k)) : Nat = \
+                 match n { Zero ↦ Zero; Suc m ↦ t m k p }",
+            )
+            .expect("checked declarations");
+        let env = &elaborated.env;
+        let global = |name: &str| Term::const_(elaborated.globals[name], Vec::new());
+        let nat = Term::indformer(elaborated.globals["Nat"], Vec::new());
+        let suc = |n| {
+            Term::app(
+                Term::constructor(elaborated.globals["Suc"], Vec::new()),
+                n,
+            )
+        };
+        let holds_small = |n| Term::app(global("Holds"), Term::app(global("small"), n));
+        let opaque = env
+            .with_recursion_barriers(&[elaborated.globals["small"], elaborated.globals["t"]])
+            .expect("recursive functions are opaque");
+        let call = [Term::var(4), Term::var(3), Term::var(0)]
+            .into_iter()
+            .fold(global("t"), Term::app);
+        // λ n k m (e : Eq Nat m k) (p : premise). J (λ _ _. Nat) (t n k p) e
+        let equation = |m, k| {
+            Term::Eq(
+                Box::new(nat.clone()),
+                Box::new(Term::var(m)),
+                Box::new(Term::var(k)),
+            )
+        };
+        // The kernel infers a `J` motive, so it carries its type.
+        let motive = Term::Ascript(
+            Box::new(Term::lam(
+                nat.clone(),
+                Term::lam(equation(3, 0), nat.clone()),
+            )),
+            Box::new(Term::pi(
+                nat.clone(),
+                Term::pi(equation(3, 0), Term::Type(Level::zero())),
+            )),
+        );
+        let telescope = |premise: Term, end: Term, bind: fn(Term, Term) -> Term| {
+            [premise, equation(0, 1), nat.clone(), nat.clone(), nat.clone()]
+                .into_iter()
+                .fold(end, |body, domain| bind(domain, body))
+        };
+        for (premise, admitted) in [
+            (holds_small(suc(Term::var(2))), true),
+            (holds_small(Term::var(1)), false),
+        ] {
+            let transport = Term::J(
+                Box::new(motive.clone()),
+                Box::new(call.clone()),
+                Box::new(Term::var(1)),
+            );
+            let body = telescope(premise.clone(), transport.clone(), Term::lam);
+            let ty = telescope(premise.clone(), nat.clone(), Term::pi);
+            assert_eq!(
+                ken_kernel::check(env, &Context::new(), &body, &ty).is_ok(),
+                admitted,
+                "the kernel's own verdict"
+            );
+            assert_eq!(omega_erasure_plan(env, &body, &ty).is_ok(), admitted);
+            omega_erasure_plan(&opaque, &body, &ty)
+                .expect_err("the premise needs `small` to unfold");
+            let normalized = normalize_runtime_body(
+                &opaque,
+                env,
+                &mut Context::new(),
+                &body,
+                &BTreeSet::new(),
+                &KeptWork::default(),
+                &mut ClassifyMemo::new(),
+            );
+            let mut inner = &normalized;
+            while let Term::Lam(_, next) = inner {
+                inner = next;
+            }
+            assert_eq!(*inner == call, admitted, "{inner:?}");
+            assert_eq!(matches!(inner, Term::J(..)), !admitted, "{inner:?}");
+        }
     }
 
     fn folding_family(env: &mut GlobalEnv, argument_type: &Term) -> Term {
@@ -2160,10 +2606,11 @@ mod tests {
         };
         normalize_runtime_body(
             env,
+            env,
             ctx,
             t,
             &BTreeSet::from([*id]),
-            &FaultSet::default(),
+            &KeptWork::default(),
             &mut ClassifyMemo::new(),
         )
     }
