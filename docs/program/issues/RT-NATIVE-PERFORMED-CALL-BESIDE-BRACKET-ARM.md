@@ -41,6 +41,11 @@ fuel that prints and then calls its function parameter.
 - **`cat` stops here.** `cat_each` binds `cat_operand`, whose arms are
   `read_stdin` and `cat_file`. Its refusal names `read_stdin`, formal
   parameter 4. Writing the arguments as lambdas does not change it.
+- **Behind the refusal, `cat` is slow to build.** With its file arm replaced by
+  a pure result, erasure passes, and the build then runs past 1500 s of wall
+  time on a loaded machine without finishing. Which pass takes the time is not
+  measured. `RT-NATIVE-TREE-MIRROR-K-CAPTURE-STATIC-SOURCE` removes one slow
+  pass, so measure on a base that has it.
 - **The likely site:** rule two, `performed_split_bind_ret`
   (`crates/ken-elaborator/src/erasure.rs`), does not apply when
   `reaches_bracket_node` finds a bracket anywhere in the scrutinee. The value
@@ -66,7 +71,8 @@ written for. Then the repair.
   continuation runs; a row shows the order. The rows that
   `RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE` pinned do not move.
 - **AC-3.** `examples/cat` is built once and its next first refusal is quoted
-  verbatim, or it builds.
+  verbatim, or it builds. If it does not finish in 30 CPU minutes, name the
+  pass it is in.
 - **Mutation.** Restoring the guard turns AC-1 red with the text above.
 
 ## Stop
