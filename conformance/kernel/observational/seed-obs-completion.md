@@ -134,6 +134,92 @@ open-index stuck case are discriminated purely by the §3.2 guard).
 
 ---
 
+## Cast reads weak heads (`16 §3.2`, `§8.1(2)`)
+
+These are typed kernel queries. For the inductive rows, let `D : Nat → Type`
+have one constructor `mk : (n : Nat) → D (Suc n)`, except where the row changes
+its declared index. Let `m : Nat` be opaque. The fixtures assume the stated
+type equalities; the rows test reduction under those assumptions, not whether
+the equalities can be proved in an empty context.
+
+### kernel/observational/cast-reads-constructor-from-call
+- spec: `16 §3.2` (inductive cast), `§8.1(2)`
+- given: cast from `D (Suc Zero)` to `D (Suc m)` along an assumed type
+  equality. Compare the operand `mk Zero` with a call `make Zero`, where
+  the transparent function `make` returns `mk Zero`.
+- expect: both casts infer at `D (Suc m)` and their WHNF is `mk m`, which
+  also checks at that target type.
+- why: matching on the raw operand would compute for the direct constructor
+  and leave the call stuck. Weak-head inspection exposes the same constructor
+  and the index rewrite takes `m` from the target.
+- test: `ken-kernel::obs_cast_reads_weak_head`,
+  `an_index_changing_cast_reduces_its_value` (`literal` and `call`).
+  `ken-elaborator::lang_cast_reduces_its_value`,
+  `a_transported_call_equals_its_transported_constructor`, also checks this
+  distinction for `Fin` at the surface with a wrong-constructor control.
+
+### kernel/observational/cast-reads-quotient-class-from-call
+- spec: `16 §3.2` (quotient cast), `§8.1(2)`
+- given: cast from `Nat / R` to `Nat / S`, both formed quotients, along an
+  assumed type equality `e`. Compare the operand `[m]` with a call to a
+  transparent function returning `[m]`.
+- expect: both casts infer at `Nat / S` and their WHNF is the class
+  `[cast Nat Nat e.1 m]`, which checks at the target. With an opaque
+  operand of type `Nat / R` instead, the original cast stays neutral.
+- why: the rule reads the class head and transports its representative.
+  A raw-operand match fires for the literal but not the call. The opaque
+  control exposes no class even after weak-head reduction.
+- test: `ken-kernel::obs_cast_reads_weak_head`,
+  `a_quotient_cast_reduces_its_value` (`literal`, `call`, and
+  `neutral quotient value`).
+
+### kernel/observational/neutral-cast-keeps-written-operand
+- spec: `16 §3.2` (index rewrite guard), `§8.1(2)`
+- given: a transparent constant `v : D (Suc Zero)` defined as `mk Zero`.
+  In a fixture assuming `e : Eq Type (D (Suc Zero)) (D Zero)`, infer and
+  weak-head reduce `cast (D (Suc Zero)) (D Zero) e v`.
+- expect: inference accepts at `D Zero` under the assumption, and WHNF is
+  structurally the original cast with operand `v`, not a cast of `mk Zero`.
+- why: the operand reduces to a constructor, but the endpoint indices have
+  different heads and the rewrite cannot fire. Inspecting the operand does
+  not authorize replacing it in a neutral result. The incompatible equality
+  is a fixture assumption, not a closed proof.
+- test: `ken-kernel::obs_cast_reads_weak_head`,
+  `a_cast_with_no_constructor_to_read_stays_stuck`
+  (`target index has another head`).
+
+### kernel/observational/cast-reads-source-and-target-index-calls
+- spec: `16 §3.2` (index rewrite), `§8.1(2)`
+- given: cast `mk Zero` from `D (Suc Zero)` to `D (Suc m)` along an assumed
+  type equality. Let `succ` be the transparent function `λn. Suc n`.
+  Replace `Suc Zero` with `succ Zero` in the source only, replace `Suc m`
+  with `succ m` in the target only, and then replace both. In each row use
+  the assumed equality at the endpoints as written.
+- expect: each cast infers at its target and reduces to exactly `mk m`,
+  which checks at that target type.
+- why: the calls expose the same `Suc` heads as the direct indices. The
+  source-only and target-only rows isolate the two head reads; a raw match
+  at either endpoint leaves its row stuck rather than rebuilding `mk m`.
+- test: `ken-kernel::obs_cast_reads_weak_head`,
+  `an_index_changing_cast_reduces_the_endpoint_indices` (all three rows).
+
+### kernel/observational/cast-reads-declared-index-and-its-argument
+- spec: `16 §3.2` (index rewrite), `§8.1(2)`
+- given: keep the direct endpoints `D (Suc Zero)` and `D (Suc m)` and the
+  operand `mk Zero`. Declare `mk` with result `D (succ n)` in one fixture
+  and `D (Suc (id n))` in another, where `succ` is as above and `id` is the
+  transparent identity on `Nat`.
+- expect: in each fixture the cast infers at the target and reduces to
+  exactly `mk m`, which checks there.
+- why: the first fixture exposes `Suc` by reducing the declared index; the
+  second already has that head but exposes the bound `n` only by reducing
+  its argument. Both reads use the constructor's binder context so the
+  rewrite identifies the forced argument.
+- test: `ken-kernel::obs_cast_reads_weak_head`,
+  `an_index_changing_cast_reduces_the_declared_index` (both rows).
+
+---
+
 ## Regression — existing obs corpus unchanged
 
 ### kernel/observational/obs-completion-no-regression (soundness)

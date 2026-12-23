@@ -769,8 +769,8 @@ naive rewrite was not.
 **Where the guard sits.** The index rewrite fires **only** when every
 index equality `eq_idx,m` decomposes **canonically** — `i_m` and `j_m` are
 headed by the **same index constructor**, so the forced arguments are
-exposed. If any index equality is **neutral** (an index is a variable, not
-constructor-headed, or the two heads differ without the structural
+exposed. If any index equality is **neutral** (an index is a variable, does
+not reduce to a constructor, or the two heads differ without the structural
 decomposition reducing), the cast stays **neutral** — it does **not**
 fabricate a re-indexed constructor. (When the indices are headed by
 *different* constructors, `Eq Type (D … i-bar)(D … j-bar)` reduces to
@@ -783,8 +783,8 @@ deferred past a fired redex. Index maps that are not constructor patterns
 (non-invertible index expressions) remain **sound-stuck** — out of scope,
 not wrong.
 
-**Neutral case.** When the scrutinee is not constructor-headed, `cast` is
-neutral.
+**Neutral case.** When the scrutinee does not reduce to a constructor,
+`cast` is neutral.
 
 ---
 
@@ -802,8 +802,8 @@ The proof `e : Eq Type (A1/R) (A2/S)` reduces structurally (par. 2) to
 underlying type equality `e0` to transport the representative, and the
 quotient class wrapping preserves the quotient structure.
 
-**Neutral case.** When `a` is not headed by `[_]`, or when `e0` is
-neutral, `cast` is neutral.
+**Neutral case.** When `a` does not reduce to a class `[_]`, or when `e0`
+is neutral, `cast` is neutral.
 
 ---
 
@@ -1203,6 +1203,11 @@ rule selection is:
    - Compute `whnf(A)` and `whnf(B)`.
    - If both are canonical with the **same head**, apply the corresponding
      structural reduction from par. 3.2.
+   - For a rule that reads the **value's** head (the inductive and quotient
+     cases, par. 3.2), first compute `whnf(a)` and match on the weak-head
+     form. The index rewrite likewise reads the weak-head forms of the source
+     and target indices, and of the constructor's declared index and that
+     index's arguments. A cast left neutral keeps its value as written.
    - If `A ≡ B` and `e` is `refl`, apply regularity: reduce to `a`.
    - If heads differ, or either is neutral, `cast` is neutral.
 

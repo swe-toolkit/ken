@@ -899,6 +899,15 @@ fn type_eq_has_components(env: &GlobalEnv, ctx: &Context, a: &Term, b: &Term) ->
     matches!(eq_at_type(env, ctx, a, b), Some(Term::Sigma(..)))
 }
 
+/// Whether two whnf'd types are instances of one inductive family. A cast
+/// between any other pair of applications is neutral whatever its value is.
+fn same_inductive_family(a: &Term, b: &Term) -> bool {
+    matches!(
+        (spine_head(a), spine_head(b)),
+        (Term::IndFormer { id: x, .. }, Term::IndFormer { id: y, .. }) if x == y
+    )
+}
+
 /// Reduce `cast a b e t` by recursion on the (whnf'd) types `a`,`b` (`16 §3.2`).
 /// Returns the reduct, or `None` if the cast is stuck. `a`,`b` are whnf'd by the
 /// caller. The proof `e` is **never inspected** for content — `cast` computes
@@ -925,11 +934,18 @@ pub fn cast_reduce(
             Some(cast_at_sigma(env, ctx, a1, b1, a2, b2, e, t))
         }
         (Term::Omega(_), Term::Omega(_)) => Some(t.clone()), // cast Ω Ω e P ⇝ P
-        (Term::App(_, _) | Term::IndFormer { .. }, Term::App(_, _) | Term::IndFormer { .. }) => {
-            cast_at_inductive(env, ctx, a, b, e, t)
+        // The rule reads the value's head, so reduce the value first (`16
+        // §8.1`). Reduce it here, not inside `cast_at_inductive`: that frame is
+        // large, and a value that is itself a cast recurses through it. A cast
+        // that stays stuck keeps its original value.
+        (Term::App(_, _) | Term::IndFormer { .. }, Term::App(_, _) | Term::IndFormer { .. })
+            if same_inductive_family(a, b) =>
+        {
+            let value = whnf(env, ctx, t);
+            cast_at_inductive(env, ctx, a, b, e, &value)
         }
         (Term::Quot(_, _, _), Term::Quot(_, _, _)) if type_eq_has_components(env, ctx, a, b) => {
-            cast_at_quot(a, b, e, t)
+            cast_at_quot(a, b, e, &whnf(env, ctx, t))
         }
         // `cast Type Type (refl _) A ⇝ A`; non-refl type-equality at a universe
         // is (oracle) neutral (`16 §3.2`).
@@ -1081,7 +1097,7 @@ fn constructor_indices_match_target(
 /// `cast (D Δp ī) (D Δp j̄) e (c_k ā) ⇝ c_k (cast A_1 A_1' eq_1 a_1, …)` — each
 /// constructor argument is transported from its `i`-bar type to its `j`-bar type
 /// (`16 §3.2`). The sub-equalities come from the `Eq Type (D ī) (D j̄)`
-/// decomposition of `e`.
+/// decomposition of `e`. The caller passes the value `t` in weak-head form.
 fn cast_at_inductive(
     env: &GlobalEnv,
     ctx: &Context,
@@ -1204,14 +1220,28 @@ fn cast_at_inductive(
     // template whose `Var(k)` slots identify ctor arg positions: nat_pos =
     // (n_ctor - 1) - k. The target inner value at that position gives the
     // forced value.
+    //
+    // Every head read here is a weak-head form: a family index and a declared
+    // index can each be a call that returns a constructor. The template lives
+    // under the constructor's own argument binders, so reduce it there.
+    let mut template_ctx = ctx.clone();
+    for (j, arg) in c.args.iter().enumerate() {
+        template_ctx.push(subst_levels(
+            &subst_outer(arg, m, a_param_args, j),
+            &ind2.level_params,
+            &level_args,
+        ));
+    }
     let mut forced_values: Vec<Option<Term>> = vec![None; n_ctor];
     let mut forced_indices: Vec<Option<usize>> = vec![None; n_ctor];
     for p in 0..i_bar.len() {
         if convert_type(env, ctx, &i_bar[p], &j_bar[p]) {
             continue; // this index slot agrees — skip
         }
-        let (i_head, i_inner) = peel_app(&i_bar[p]);
-        let (j_head, j_inner) = peel_app(&j_bar[p]);
+        let i_w = whnf(env, ctx, &i_bar[p]);
+        let j_w = whnf(env, ctx, &j_bar[p]);
+        let (i_head, i_inner) = peel_app(&i_w);
+        let (j_head, j_inner) = peel_app(&j_w);
         let i_ctor = match i_head {
             Term::Constructor { id, .. } => id,
             _ => return None, // neutral index — stuck (§3.2 guard)
@@ -1228,7 +1258,8 @@ fn cast_at_inductive(
             &ind2.level_params,
             &level_args,
         );
-        let (ti_head, ti_inner) = peel_app(&ti);
+        let ti_w = whnf(env, &template_ctx, &ti);
+        let (ti_head, ti_inner) = peel_app(&ti_w);
         let ti_ctor = match ti_head {
             Term::Constructor { id, .. } => id,
             _ => return None,
@@ -1237,8 +1268,8 @@ fn cast_at_inductive(
             return None;
         }
         for (ti_arg, j_val) in ti_inner.iter().zip(j_inner.iter()) {
-            if let Term::Var(vi) = ti_arg {
-                let vi = *vi as usize;
+            if let Term::Var(vi) = whnf(env, &template_ctx, ti_arg) {
+                let vi = vi as usize;
                 if vi < n_ctor {
                     let pos = (n_ctor - 1) - vi;
                     if forced_values[pos]
@@ -1395,7 +1426,8 @@ fn cast_at_inductive(
 
 /// `cast (A1/R) (A2/S) e [a] ⇝ [cast A1 A2 e0 a]` where `e0 = e.1` is the
 /// underlying type equality from the decomposition of `e` (`16 §3.2`). The class
-/// structure is preserved; a non-class representative leaves the cast neutral.
+/// structure is preserved; a value that is not a class leaves the cast neutral.
+/// The caller passes the value `t` in weak-head form.
 fn cast_at_quot(a: &Term, b: &Term, e: &Term, t: &Term) -> Option<Term> {
     let e0 = Term::proj1(e.clone());
     let a_inner = match a {

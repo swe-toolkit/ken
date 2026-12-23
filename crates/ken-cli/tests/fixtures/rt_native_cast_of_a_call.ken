@@ -1,0 +1,71 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (print_line)
+
+import Capability.Process.Exit (host_bind, host_console, host_program_then, host_pure)
+
+fn idN (n : Nat) : Nat = n
+
+theorem rflT (t : Type) : Eq Type t t = Refl
+
+theorem rflN (n : Nat) : Equal Nat n n = Refl
+
+fn tcast (ty : Type) (ty2 : Type) (e : Eq Type ty ty2) (t : ty) : ty2 = J (λx _. x) t e
+
+fn addZ (n : Nat) : Nat =
+  match n {
+    Zero ↦ Zero;
+    Suc k ↦ Suc (addZ k)
+  }
+
+theorem addZ_id (n : Nat) : Equal Nat (addZ n) n =
+  match n {
+    Zero ↦ rflN Zero;
+    Suc k ↦ addZ_id k
+  }
+
+theorem same_fn : Equal (Nat → Nat) addZ idN = λn. addZ_id n
+
+data CFn (f : Nat → Nat) : Type where {
+  MkCFn : CFn f
+}
+
+theorem congT
+      (ff : (Nat → Nat) → Type) (f : Nat → Nat) (g : Nat → Nat) (e : Equal (Nat → Nat) f g)
+    : Eq Type (ff f) (ff g) =
+  J (λh _. Eq Type (ff f) (ff h)) (rflT (ff f)) e
+
+fn Res (f : Nat → Nat) : Type = Nat → CFn f
+
+const answer : Nat =
+  match tcast
+    (Nat → CFn addZ)
+    (Nat → CFn idN)
+    (congT Res addZ idN same_fn)
+    (λk.MkCFn addZ)
+    Zero {
+    MkCFn ↦ Suc Zero
+  }
+
+proc ticks (n : Nat) : HostIO APartial Unit visits [Console] =
+  match n {
+    Zero ↦ host_pure APartial Unit MkUnit;
+    Suc m ↦
+      host_bind
+        APartial
+        Unit
+        Unit
+        (host_console APartial Unit (print_line "tick"))
+        (λ_. ticks m)
+  }
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  host_bind
+    APartial
+    Unit
+    ExitCode
+    (ticks answer)
+    (λ_. host_program_then APartial (print_line "end") ExitCode.Success)
