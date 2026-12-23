@@ -1177,6 +1177,24 @@ caught actions. The glibc-internal caught signal 33 likewise resets on
 `exec` and is not a Ken setting. PX10 explicitly resets SIGPIPE rather
 than relying on a particular Rust runtime's spawn choice.
 
+#### 1.10.1 Effective-root startup admission
+
+For a checked program, interpreter and native startup use the effective
+user ID observed once at startup. This check does not use the real user ID
+or any other privilege predicate. If the effective user ID is nonzero, this
+check passes regardless of the header marker. If it is zero, the check
+passes only if the checked header contains `RootExecution Allow`
+(`33 §3.2.1`). Passing this check does not waive any other startup or
+authority check.
+
+This check precedes construction of `ProcessContext`, minting or
+installing any capability grant, or performing any program effect. If
+admission fails, `main` does not run. The canonical terminal outcome is
+`TerminalErrorV1::RootExecutionDenied`, with exit status `1` through the
+shared process-exit mapping. It is not a host effect: the effect trace,
+filesystem delta, and program stdout and stderr are empty. A tool diagnostic
+from the invoking runner is outside that program observation.
+
 ### 1.11 Bracketed child spawn plans and wait (PX10-SPAWN-PLAN-WAIT)
 
 > **Section 1.11 status: Process and stream operations native.**

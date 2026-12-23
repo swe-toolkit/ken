@@ -267,6 +267,14 @@ program's `FS` operations, as specified in `38 §1.12`. Omission selects
 forms and diagnostics. The walks to the declared root, the `Resolve` table
 and Unix socket paths refuse every symbolic link under either policy.
 
+A program may opt in to execution as effective user 0 with a final
+`, RootExecution Allow`, for example `program capabilities FS AFull,
+RootExecution Allow`. An omitted marker does not allow such a run. The
+marker is checked startup metadata, not a capability, an FS right, or a
+field of `ProgramCaps`. It neither supplies a missing declaration nor
+changes the authority of any grant. No command-line flag or environment
+variable can supply the marker. The startup rule is in `38 §1.10.1`.
+
 The `arguments` field of the `ProcessInput` passed to `main` contains
 only the launch arguments after the program name, as raw bytes in launch
 order. `ken run f.ken -- a b` and a native artifact launched as `prog a b`

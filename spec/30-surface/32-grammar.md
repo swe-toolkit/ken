@@ -16,6 +16,7 @@ program_hdr ::= "program" admits_clause? capabilities_clause?
 package_hdr ::= "package" admits_clause?
 admits_clause ::= "admits" ModPath ("," ModPath)*
 capabilities_clause ::= "capabilities" capability_decl ("," capability_decl)*
+                        ("," "RootExecution" "Allow")?
 capability_decl ::= "FS" ConId string? "FollowWithinScope"?
                   | "Net" net_class+
                   | "Resolve" "Table" string
@@ -152,6 +153,15 @@ root (`38 §1.13.3`). An extra root string or `FollowWithinScope` on any other
 family is a surface error at the offending token. Omit the policy word to
 select `NoFollow`; writing `NoFollow` or any other unsupported word in the
 `FS` policy position is a syntax error whose diagnostic names that word.
+
+Only a `program` header may end its `capabilities` clause with
+`, RootExecution Allow`, after at least one capability declaration. The
+marker is not a capability family. In the first position of the list,
+`RootExecution` is an unknown capability family (`E0007`). A constructor
+identifier other than `Allow` after the final `RootExecution` is a syntax
+error whose diagnostic expects `Allow` after `RootExecution`. No further
+list item may follow the marker, including a second occurrence. See
+`33 §3.2.1` for its meaning.
 
 The keyword is `capabilities`: unlike `grants`, it does not imply that a program
 grants authority to itself; unlike `requires`, it cannot be confused with a
