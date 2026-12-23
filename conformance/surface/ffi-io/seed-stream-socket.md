@@ -319,6 +319,22 @@ They do not change AC-2's two outside rows or four guard rows.
 - why: the requested address contains no `..`; refusal pins parent-symlink
   handling.
 
+### surface/ffi-io/socket-unix-root-followwithin-scope-does-not-follow
+
+- promise class: durable invariant.
+- spec: `33 §3.2.1` and `38 §1.13` Unix acquisition.
+- given: use the AC-1 fixture with `R = D/jail`, a live listener at
+  `D/outside/svc.sock`, and `D/jail/link -> ../outside`. The source header
+  declares `FS AFull "./jail" FollowWithinScope, Net Unix`. Connect to
+  `D/jail/link/svc.sock`.
+- expect: return `ResourceHostIO IOError.CapabilityDenied` before any socket
+  syscall; the outside listener receives no connection. In a paired fresh run
+  with the same header and fixture but target `R/svc.sock`, the connection
+  reaches the in-root listener.
+- why: `FollowWithinScope` controls this program's FS operations, not the
+  separate Unix-socket path walk. A link remains refused even under the
+  following FS policy.
+
 ### surface/ffi-io/socket-unix-root-connect-leaf-symlink
 
 - promise class: durable invariant.

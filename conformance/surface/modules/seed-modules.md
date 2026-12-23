@@ -2861,6 +2861,34 @@ monotone-downward and revocation management actions remain runner/host-internal
   that keeps the old fixed `APartial`, or a shared-list implementation cannot
   satisfy that controlled flip.
 
+### surface/modules/fs-follow-within-scope-header-forms
+
+- spec: `32 §1` and `33 §3.2.1`.
+- fixture: run boundary parsing and manifest projection on each header:
+  - `program capabilities FS APartial`
+  - `program capabilities FS APartial FollowWithinScope`
+  - `program capabilities FS APartial "./data" FollowWithinScope`
+  - `program capabilities FS APartial "./data" FollowWithinScope, Net Unix`
+  - `program capabilities FS APartial FollowWithinScope, Resolve Table "./hosts"`
+  - `program capabilities FS APartial NoFollow`
+  - `program capabilities FS APartial "./data" NoFollow`
+  - `program capabilities FS APartial "./data" FollowElsewhere`
+  - `program capabilities Net Unix FollowWithinScope`
+  - `program capabilities Net Unix "./data"`
+  - `program capabilities Process FollowWithinScope`
+  - `program capabilities Process "./data"`
+  - `program capabilities Resolve Table "./hosts" FollowWithinScope`
+- expect: the first five parse. The first records the omitted policy as
+  `NoFollow`; the next two record `FollowWithinScope` with and without an FS
+  root; `Net Unix` and `Resolve Table "./hosts"` remain separate declarations.
+  Each remaining header is rejected at the unsupported token. The `NoFollow`
+  and `FollowElsewhere` diagnostics name that word; the non-FS root and policy
+  forms are surface errors at their offending token.
+- why: the policy has one explicit spelling, belongs only to `FS`, and does
+  not change the distinct `Resolve Table` path declaration. A parser that
+  drops the policy, admits a spelling alias, or applies the extension to a
+  non-FS family changes the declared grant or path scope.
+
 ### surface/modules/fs-effect-without-capability-clause-is-ill-typed
 
 - spec: I-4 §C frame deliverable 5 and the accepted I-4 ruling §A.5
