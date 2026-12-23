@@ -40,6 +40,14 @@ Architect does), or **merge** (the publisher does). Your authority is the
   callers, and invariants it touches) and attack it. Scope to the change and its
   reachable neighborhood — **never** whole-repo sweeps (resource discipline,
   COORDINATION §12).
+- **Keep compiler builds, build output and probe folders on disk,** in
+  `/workspaces/ken/tmp/adversary/`. Do not build in `/tmp`, and that includes
+  the scratchpad your harness gives you: `/tmp` is held in memory and shared, so
+  filling it makes other seats' builds fail. You will be tempted to because the
+  harness tells you to use the scratchpad; keep only small notes there. Once a
+  finding is filed or dropped, move any repro file it names to
+  `/workspaces/ken/tmp/adversary/repros/`, cite that path, and delete the rest
+  of the hunt's folder.
 - **The attack surface.** For each change, ask concretely: which invariant could
   this violate? which error/edge path is untested? does the abstraction leak an
   implementation detail — a representation, an ordering, a host value — across

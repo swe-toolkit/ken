@@ -1,7 +1,7 @@
 ---
 id: RT-SYMLINK-LANE
 title: "cat LINK, wc LINK and ls LINKDIR fail with Capability denied even when the link stays inside the granted directory. ADR 0017's FollowWithinScope policy has no native code, and nothing ever grants it. Let a program follow a link that stays in scope"
-status: ready
+status: active
 owner: foundation
 size: M
 tier: T1
@@ -52,7 +52,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Deliverable
 
-**AC-0, to the Architect before code.** Four questions:
+**AC-0 is ruled** (`evt_40wwth4ncgt61`); build from it. The header word
+`FollowWithinScope` asks to follow. One resolver in `ken-host` serves both
+executors and `CaptureHost`. An operation on the entry itself (create, remove,
+rename, `file_metadata`) never follows its last component, under either policy.
+The four questions it answers were:
 
 1. **Who chooses?** `cat` follows a link and `du` must not, so one choice for
    the whole grant may be too coarse. The candidates are the program's
@@ -77,13 +81,20 @@ first client.
   program that reads both files and opens `dirlink` as a directory gives the
   same answer in `ken run` and in a native build. `wc` itself makes no native
   claim.
-- **AC-2.** These are refused in both, with ADR 0017's reason and no byte of
-  the outside file read: an absolute target, a relative target that climbs
-  above the root, a chain whose last link leaves, and a cycle.
-- **AC-3.** A program that does not ask to follow is refused exactly as
-  today. `tree_mirror`, `du` and the socket rows pass unchanged.
+- **AC-2.** These are refused in both, with no byte of an outside file read. An
+  absolute target, a relative target that climbs above the root and a chain
+  whose last link leaves give `ScopeEscape`. A cycle, or more than 40 links,
+  gives the host's own `ELOOP`.
+- **AC-3.** A program that does not ask to follow is refused exactly as today
+  for every operation that would follow a link. `tree_mirror`, `du` and the
+  socket rows pass unchanged. The five `ken-verify` scenarios on a link change
+  as section 4 of the ruling says.
+- **AC-4.** The rows of the ruling's section 6 pass in both lanes, and the two
+  resolver faults it confirms (`..` in a link's text applied too early, its
+  trailing `/` dropped) are reproduced and then repaired.
 - **Mutation.** Dropping the check on `..` above the root reddens AC-2's
-  second row and leaves AC-1 green.
+  second row and leaves AC-1 green. The six mutants of the ruling's section 6
+  each redden a named row.
 
 ## Stop
 
@@ -92,7 +103,7 @@ first client.
 - The repair needs authority outside the granted root.
 
 Out of scope: `..` written in an operand, absolute operands, and creating or
-reading a link's text.
+reading a link's text, and `mv` moving a link as GNU does.
 
 Checks: 2 fired: three walks reach an open, one native and two in the
 interpreter, and only `fs_resolve` can follow. 6 fired: grepped `crates/` for

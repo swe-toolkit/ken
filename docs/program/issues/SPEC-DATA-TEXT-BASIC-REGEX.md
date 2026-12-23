@@ -56,7 +56,7 @@ Each row is `csplit in '%PATTERN%'` on a line without its newline.
 
 - A back-reference is not a regular language. The parser refuses one with its
   own error, and the client states the divergence.
-- The largest interval is the contract's to choose, below GNU's, and refused
+- The largest interval is 255 and the largest pattern 4,096 bytes, both refused
   before anything of that size is built.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
@@ -70,15 +70,18 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect).** Rules the home, the names, the error type, how anchors
-  and word edges reach a matcher that sees only symbols, and the law list. It
-  covers at least: a pattern with no special byte matches exactly the lines
-  that contain it.
+- **AC-0 (Architect).** Ruled in `evt_2bsxxnbc09ney`, corrected by
+  `evt_3e5qskgjs8hcm`: after a word edge or an anchor written directly, a
+  repetition sign is a plain character, and there is no repeated-edge error.
+  It rules the home, the names, the error type, how anchors and word edges
+  reach a matcher that sees only symbols, and six laws. One of them: a pattern
+  with no special byte matches exactly the lines that contain it.
 - **AC-1.** The chapter states the function and each law by public type, and
   the package proves them. CV and Architect review, then a Decision.
 - **AC-2.** The seed and the test carry every row. Two mutants, each red and
   then restored: a leading `*` read as repetition, and `[]a]` closed at its
-  first `]`.
+  first `]`. Two more come from the ruling: a gap allowed more than once, and
+  an edge pushed as an ordinary symbol.
 
 ## Stop
 

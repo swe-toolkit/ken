@@ -117,7 +117,9 @@ Internal. None is accepted wrongly.
 - **Two indices.** `build_index_equation_convoy_body` declines a family with
   more than one index. For `Two : Nat → Nat → Type` with a recursive field, the
   Boolean comparison written like `feq` is itself refused with K0014, so no
-  soundness proof is reachable.
+  soundness proof is reachable. The Adversary reports the same for a plain
+  function to `Nat` that matches `Tw n (Suc m)` (`evt_5634fryxfvbxq`, not
+  repeated here).
 - **An index type without `Nat`'s shape.** The same proof over a family indexed
   by `data Shape = Ground | Up Shape | Fork Shape Shape` is refused with K0004.
   The AC-1 second family, indexed by `data Level = Ground | Up Level`, checks.

@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-PRINTF
 title: "Add printf: the client that puts the format reader, the escape decoder and the operand quoter together, with GNU's repeat rule, its partial output before an error and its exit codes"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
