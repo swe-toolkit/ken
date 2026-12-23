@@ -1,4 +1,4 @@
-# `Regex` — whole-word matching and infix search
+# `Regex` — whole-word, infix, and longest-prefix matching
 
 Describe a finite-word language over symbol classes, then decide membership or
 search for a contiguous member without growing the expression.
@@ -20,9 +20,9 @@ An atom describes a class of symbols, not just a literal. A caller supplies
 except one symbol each take one atom; neither enumerates the alphabet.
 
 Use `regex_matches` to decide the whole word, or `regex_search` to accept any
-contiguous part of the word, including the empty part. Neither operation
-returns positions. Both are proved against `regex_lang`, which defines the
-language without referring to either computation.
+contiguous part of the word, including the empty part. Use
+`regex_longest_prefix` for the length of the longest accepted prefix, if any.
+All three use the same independent language definition, `regex_lang`.
 
 ## 2. Definition
 
@@ -34,6 +34,12 @@ list, or occurrence.
 ```ken
 import Data.Collections.Derived (list_append, list_concat, list_all)
 
+import Data.Collections.List (length)
+
+import Data.Numeric.Nat.Arithmetic (add)
+
+import Data.Numeric.Nat.Order (leq_nat_weaken_right)
+
 import Core.Logic.And (And, Both)
 
 import Core.Logic.Or (Or, Inl, Inr)
@@ -41,7 +47,7 @@ import Core.Logic.Or (Or, Inl, Inr)
 import Core.Logic.Transport (cong, trans, sym)
 
 import Core.Classes.LawfulClasses
-  (bool_or, bool_and, or_left, or_right, or_cases, and_true, and_cases)
+  (bool_or, bool_and, or_left, or_right, or_cases, and_true, and_cases, leq_nat)
 
 pub data Regex c =
   Fail
@@ -200,6 +206,52 @@ fn run (a : Type) (c : Type) (has : c → a → Bool) (m : Marked c) (w : List a
   match w {
     Nil ↦ final c m;
     Cons x rest ↦ run a c has (shift a c has x False m) rest
+  }
+
+pub fn regex_longest_prefix
+      (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a)
+    : Option Nat =
+  let best : Option Nat =
+    record_prefix (empty c (start c r)) Zero (None Nat)
+  in
+    match w {
+      Nil ↦ best;
+      Cons x rest ↦ longest a c has (shift a c has x True (start c r)) rest (Suc Zero) best
+    }
+
+fn longest
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (m : Marked c)
+      (w : List a)
+      (n : Nat)
+      (best : Option Nat)
+    : Option Nat =
+  let now : Option Nat =
+    record_prefix (final c m) n best
+  in
+    match w {
+      Nil ↦ now;
+      Cons x rest ↦ longest a c has (shift a c has x False m) rest (Suc n) now
+    }
+
+pub data PrefixOf (a : Type) (p : List a → Omega) (w : List a) (n : Nat) : Type where {
+  MkPrefixOf :
+    (found : List a)
+    → (after : List a)
+    → Equal (List a) (list_append a found after) w
+    → Equal Nat (length a found) n
+    → p found
+    → PrefixOf a p w n
+}
+
+export MkPrefixOf
+
+fn record_prefix (accepts : Bool) (n : Nat) (best : Option Nat) : Option Nat =
+  match accepts {
+    True ↦ Some Nat n;
+    False ↦ best
   }
 
 fn scan (a : Type) (c : Type) (has : c → a → Bool) (m : Marked c) (w : List a) : Bool =
@@ -2571,6 +2623,477 @@ pub theorem regex_matches_complete
   }
 ```
 
+### Prefix laws
+
+After each step, `run` would accept exactly when that prefix reaches the
+current final mark. The longest-prefix observer saves the corresponding
+length. Induction over the input transfers this fact to saved lengths;
+induction over any accepted prefix shows that the saved length reaches
+or exceeds it. The existing whole-word laws provide the language
+witnesses in both directions.
+
+```ken
+fn prefix_witness (p : Nat → Omega) (best : Option Nat) : Omega =
+  match best {
+    None ↦ Top;
+    Some n ↦ p n
+  }
+
+fn prefix_bound (k : Nat) (best : Option Nat) : Omega =
+  match best {
+    None ↦ Bottom;
+    Some n ↦ Equal Bool (leq_nat k n) True
+  }
+
+theorem record_prefix_keeps
+      (p : Option Nat → Omega) (ok : Bool) (n : Nat) (best : Option Nat)
+    : p best → (Equal Bool ok True → p (Some Nat n)) → p (record_prefix ok n best) =
+  match ok {
+    True ↦ λprior. λcurrent. current Proved;
+    False ↦ λprior. λcurrent. prior
+  }
+
+theorem scan_prefixes
+      (a : Type) (c : Type) (has : c → a → Bool) (p : Option Nat → Omega) (w : List a)
+    : (m : Marked c)
+      → (n : Nat)
+      → (best : Option Nat)
+      → p best
+      → ((u : List a)
+          → (v : List a)
+          → Equal
+          (List a)
+          (list_append a u v)
+          w
+          → Equal
+          Bool
+          (run a c has m u)
+          True
+          → p
+          (Some Nat (add n (length a u))))
+      → p (longest a c has m w n best) =
+  match w {
+    Nil ↦
+      λm.
+        λn.
+          λbest.
+            λprior.
+              λcurrent.
+                record_prefix_keeps p (final c m) n best prior (current (Nil a) (Nil a) Proved);
+    Cons x rest ↦
+      λm.
+        λn.
+          λbest.
+            λprior.
+              λcurrent.
+                scan_prefixes
+                  a
+                  c
+                  has
+                  p
+                  rest
+                  (shift a c has x False m)
+                  (Suc n)
+                  (record_prefix (final c m) n best)
+                  (record_prefix_keeps
+                    p
+                    (final c m)
+                    n
+                    best
+                    prior
+                    (current (Nil a) (Cons a x rest) Refl))
+                  (λu.
+                    λv.
+                      λeq.
+                        λok.
+                          carry
+                            Nat
+                            (λk. p (Some Nat k))
+                            (Suc (add n (length a u)))
+                            (add (Suc n) (length a u))
+                            (sym
+                              Nat
+                              (add (Suc n) (length a u))
+                              (Suc (add n (length a u)))
+                              ((proof suc_l for add) n (length a u)))
+                            (current
+                              (Cons a x u)
+                              v
+                              (cong (List a) (List a) (list_append a u v) rest (Cons a x) eq)
+                              ok))
+  }
+
+theorem prefix_add_bound
+      (k : Nat) (n : Nat) (extra : Nat)
+    : Equal Bool (leq_nat k n) True → Equal Bool (leq_nat k (add n extra)) True =
+  match extra {
+    Zero ↦ λle. le;
+    Suc j ↦ λle. leq_nat_weaken_right k (add n j) (prefix_add_bound k n j le)
+  }
+
+theorem kept_bound
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (w : List a)
+      (m : Marked c)
+      (k : Nat)
+      (n : Nat)
+      (best : Option Nat)
+    : Equal Bool (leq_nat k n) True
+      → prefix_bound k best
+      → prefix_bound k (longest a c has m w n best) =
+  λle.
+    λprior.
+      scan_prefixes
+        a
+        c
+        has
+        (prefix_bound k)
+        w
+        m
+        n
+        best
+        prior
+        (λu. λv. λeq. λok. prefix_add_bound k n (length a u) le)
+
+fn after_recording
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (w : List a)
+      (m : Marked c)
+      (n : Nat)
+      (recorded : Option Nat)
+    : Option Nat =
+  match w {
+    Nil ↦ recorded;
+    Cons x rest ↦ longest a c has (shift a c has x False m) rest (Suc n) recorded
+  }
+
+theorem bound_after_hit
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (w : List a)
+      (m : Marked c)
+      (n : Nat)
+      (best : Option Nat)
+      (ok : Bool)
+    : Equal Bool ok True
+      → prefix_bound n (after_recording a c has w m n (record_prefix ok n best)) =
+  match ok {
+    False ↦ λyes. absurd yes;
+    True ↦
+      match w {
+        Nil ↦ λyes. (proof refl for leq_nat) n;
+        Cons x rest ↦
+          λyes.
+            kept_bound
+              a
+              c
+              has
+              rest
+              (shift a c has x False m)
+              n
+              (Suc n)
+              (Some Nat n)
+              (leq_nat_weaken_right n n ((proof refl for leq_nat) n))
+              ((proof refl for leq_nat) n)
+      }
+  }
+
+theorem hit_bound
+      (a : Type) (c : Type) (has : c → a → Bool) (found : List a)
+    : (after : List a)
+      → (m : Marked c)
+      → (n : Nat)
+      → (best : Option Nat)
+      → Equal Bool (run a c has m found) True
+      → prefix_bound
+        (add n (length a found))
+        (longest a c has m (list_append a found after) n best) =
+  match found {
+    Nil ↦ λafter. λm. λn. λbest. λok. bound_after_hit a c has after m n best (final c m) ok;
+    Cons x rest ↦
+      λafter.
+        λm.
+          λn.
+            λbest.
+              λok.
+                carry
+                  Nat
+                  (λk.
+                    prefix_bound
+                      k
+                      (longest a c has m (Cons a x (list_append a rest after)) n best))
+                  (add (Suc n) (length a rest))
+                  (Suc (add n (length a rest)))
+                  ((proof suc_l for add) n (length a rest))
+                  (hit_bound
+                    a
+                    c
+                    has
+                    rest
+                    after
+                    (shift a c has x False m)
+                    (Suc n)
+                    (record_prefix (final c m) n best)
+                    ok)
+  }
+
+theorem first_index (n : Nat) : Equal Nat (add (Suc Zero) n) (Suc n) =
+  trans
+    Nat
+    (add (Suc Zero) n)
+    (Suc (add Zero n))
+    (Suc n)
+    ((proof suc_l for add) Zero n)
+    (cong Nat Nat (add Zero n) n Suc ((proof zero_l for add) n))
+
+theorem all_word_prefixes
+      (a : Type)
+      (c : Type)
+      (has : c → a → Bool)
+      (r : Regex c)
+      (p : Option Nat → Omega)
+      (w : List a)
+    : p (None Nat)
+      → ((u : List a)
+          → (v : List a)
+          → Equal
+          (List a)
+          (list_append a u v)
+          w
+          → regex_lang
+          a
+          c
+          has
+          r
+          u
+          → p
+          (Some Nat (length a u)))
+      → p (regex_longest_prefix a c has r w) =
+  match w {
+    Nil ↦
+      λprior.
+        λwitness.
+          record_prefix_keeps
+            p
+            (empty c (start c r))
+            Zero
+            (None Nat)
+            prior
+            (λok. witness (Nil a) (Nil a) Proved (nil_sound a c has r ok));
+    Cons x xs ↦
+      λprior.
+        λwitness.
+          scan_prefixes
+            a
+            c
+            has
+            p
+            xs
+            (shift a c has x True (start c r))
+            (Suc Zero)
+            (record_prefix (empty c (start c r)) Zero (None Nat))
+            (record_prefix_keeps
+              p
+              (empty c (start c r))
+              Zero
+              (None Nat)
+              prior
+              (λok. witness (Nil a) (Cons a x xs) Refl (nil_sound a c has r ok)))
+            (λu.
+              λv.
+                λeq.
+                  λok.
+                    carry
+                      Nat
+                      (λj. p (Some Nat j))
+                      (Suc (length a u))
+                      (add (Suc Zero) (length a u))
+                      (sym
+                        Nat
+                        (add (Suc Zero) (length a u))
+                        (Suc (length a u))
+                        (first_index (length a u)))
+                      (witness
+                        (Cons a x u)
+                        v
+                        (cong (List a) (List a) (list_append a u v) xs (Cons a x) eq)
+                        (regex_matches_sound a c has r (Cons a x u) ok)))
+  }
+
+theorem prefix_of_intro
+      (a : Type) (p : List a → Omega) (w : List a) (u : List a) (v : List a)
+    : Equal (List a) (list_append a u v) w → p u → ‖ PrefixOf a p w (length a u) ‖ =
+  λsplit. λmember. trunc_intro (MkPrefixOf a p w (length a u) u v split Refl member)
+
+pub theorem regex_longest_prefix_sound
+      (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) (n : Nat)
+    : Equal (Option Nat) (regex_longest_prefix a c has r w) (Some Nat n)
+      → ‖ PrefixOf a (regex_lang a c has r) w n ‖ =
+  λeq.
+    let member : Nat → Omega =
+      λk. ‖ PrefixOf a (regex_lang a c has r) w k ‖
+    in
+      carry
+        (Option Nat)
+        (prefix_witness member)
+        (regex_longest_prefix a c has r w)
+        (Some Nat n)
+        eq
+        (all_word_prefixes
+          a
+          c
+          has
+          r
+          (prefix_witness member)
+          w
+          Proved
+          (prefix_of_intro a (regex_lang a c has r) w))
+
+theorem recorded_zero
+      (ok : Bool)
+    : Equal Bool ok True
+      → Equal (Option Nat) (record_prefix ok Zero (None Nat)) (Some Nat Zero) =
+  match ok {
+    True ↦ λyes. Proved;
+    False ↦ λyes. absurd yes
+  }
+
+theorem empty_prefix_bound
+      (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a)
+    : Equal Bool (empty c (start c r)) True
+      → prefix_bound Zero (regex_longest_prefix a c has r w) =
+  match w {
+    Nil ↦
+      λok.
+        carry
+          (Option Nat)
+          (prefix_bound Zero)
+          (Some Nat Zero)
+          (record_prefix (empty c (start c r)) Zero (None Nat))
+          (sym
+            (Option Nat)
+            (record_prefix (empty c (start c r)) Zero (None Nat))
+            (Some Nat Zero)
+            (recorded_zero (empty c (start c r)) ok))
+          Proved;
+    Cons x xs ↦
+      λok.
+        kept_bound
+          a
+          c
+          has
+          xs
+          (shift a c has x True (start c r))
+          Zero
+          (Suc Zero)
+          (record_prefix (empty c (start c r)) Zero (None Nat))
+          Proved
+          (carry
+            (Option Nat)
+            (prefix_bound Zero)
+            (Some Nat Zero)
+            (record_prefix (empty c (start c r)) Zero (None Nat))
+            (sym
+              (Option Nat)
+              (record_prefix (empty c (start c r)) Zero (None Nat))
+              (Some Nat Zero)
+              (recorded_zero (empty c (start c r)) ok))
+            Proved)
+  }
+
+theorem prefix_length_bound
+      (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (u : List a)
+    : (v : List a)
+      → regex_lang a c has r u
+      → prefix_bound (length a u) (regex_longest_prefix a c has r (list_append a u v)) =
+  match u {
+    Nil ↦ λv. λh. empty_prefix_bound a c has r v (nil_complete a c has r h);
+    Cons x xs ↦
+      λv.
+        λh.
+          let whole : List a =
+            Cons a x (list_append a xs v)
+          in
+            carry
+              Nat
+              (λj. prefix_bound j (regex_longest_prefix a c has r whole))
+              (add (Suc Zero) (length a xs))
+              (Suc (length a xs))
+              (first_index (length a xs))
+              (hit_bound
+                a
+                c
+                has
+                xs
+                v
+                (shift a c has x True (start c r))
+                (Suc Zero)
+                (record_prefix (empty c (start c r)) Zero (None Nat))
+                (regex_matches_complete a c has r (Cons a x xs) h))
+  }
+
+theorem all_prefixes_bounded
+      (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) (k : Nat)
+    : ‖ PrefixOf a (regex_lang a c has r) w k ‖
+      → prefix_bound k (regex_longest_prefix a c has r w) =
+  λh.
+    elim_trunc
+      (prefix_bound k (regex_longest_prefix a c has r w))
+      (λwitness.
+        match witness {
+          MkPrefixOf u v split size member ↦
+            carry
+              Nat
+              (λj. prefix_bound j (regex_longest_prefix a c has r w))
+              (length a u)
+              k
+              size
+              (carry
+                (List a)
+                (λz. prefix_bound (length a u) (regex_longest_prefix a c has r z))
+                (list_append a u v)
+                w
+                split
+                (prefix_length_bound a c has r u v member))
+        })
+      h
+
+pub theorem regex_longest_prefix_longest
+      (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) (n : Nat) (k : Nat)
+    : Equal (Option Nat) (regex_longest_prefix a c has r w) (Some Nat n)
+      → ‖ PrefixOf a (regex_lang a c has r) w k ‖
+      → Equal Bool (leq_nat k n) True =
+  λeq.
+    λwitness.
+      carry
+        (Option Nat)
+        (prefix_bound k)
+        (regex_longest_prefix a c has r w)
+        (Some Nat n)
+        eq
+        (all_prefixes_bounded a c has r w k witness)
+
+pub theorem regex_longest_prefix_none
+      (a : Type) (c : Type) (has : c → a → Bool) (r : Regex c) (w : List a) (k : Nat)
+    : Equal (Option Nat) (regex_longest_prefix a c has r w) (None Nat)
+      → ‖ PrefixOf a (regex_lang a c has r) w k ‖
+      → Bottom =
+  λeq.
+    λwitness.
+      carry
+        (Option Nat)
+        (prefix_bound k)
+        (regex_longest_prefix a c has r w)
+        (None Nat)
+        eq
+        (all_prefixes_bounded a c has r w k witness)
+```
+
 ### Infix laws
 
 A scan can finish a match already in progress or find a fresh infix in the
@@ -3171,8 +3694,9 @@ cost of the supplied membership tests. The state holds a fixed number of
 Booleans per node; this is not a bound on the caller's word or the runtime's
 allocation and reclamation policy.
 
+The prefix scan additionally keeps its current and last accepting lengths.
 Anchors can be represented by a client's own begin and end symbols. Parsing
-regex syntax and choosing an occurrence are outside this package.
+regex syntax and choosing among different starts are outside this package.
 
 ## 6. References
 
@@ -3186,10 +3710,12 @@ regex syntax and choosing an occurrence are outside this package.
 ## 7. Trust & derivation
 
 The checked definitions use `List`, `Bool`, equality, truncation, structural
-recursion, and the shared list and Boolean operations from `Derived` and
-`LawfulClasses`. No local axiom, primitive, foreign declaration, or trusted
-identity is added. The state, transition, and size invariant are private;
-clients use the four public laws rather than depending on a representation.
+recursion, and shared list, Boolean, and natural-number operations. No
+local axiom, primitive, foreign declaration, or trusted identity is added.
+The state, transition, and size invariant are private; clients use the
+seven public laws rather than depending on a representation.
 
-The [conformance seed](../../../../conformance/stdlib/formal-languages/seed-regex.md)
-checks whole-word and infix cases against their independent denotation.
+The [Boolean seed](../../../../conformance/stdlib/formal-languages/seed-regex.md)
+covers whole-word and infix cases. The
+[span seed](../../../../conformance/stdlib/text/seed-basic-regex-match-span.md)
+also covers direct longest-prefix observations.
