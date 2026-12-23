@@ -253,6 +253,9 @@ visible failure, never a too-strong `Γ` (which could mask a real burden):
   the equation `(_ : Eq A x e)` with term evidence `refl`: kernel `Let`
   substitutes the bound expression. Later obligations may rewrite using
   that checked equality, not an unrepresented Γ-only assumption.
+  Where a later hypothesis or the goal is well typed only with the value of
+  `x`, the closed goal states it with `e` in place of `x`; `x` and its
+  equation stay bound.
 - **`match` / case split.** Elaborated to an eliminator (`elim_D`, `14 §3`,
   `../30-surface/39 §2.6`). Every constructor branch binds its fields.
   For an **unindexed** family `A`, it also binds the checked scrutinee

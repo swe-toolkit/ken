@@ -277,10 +277,8 @@ fn if_condition_validation_closes_an_active_result_premise() {
          }",
     )
     .expect("IfOut");
-    env.elaborate_decl(
-        "fn inspect_if_cell (index : Nat) (cell : IfCell index) : Bool = True",
-    )
-    .expect("inspect_if_cell");
+    env.elaborate_decl("fn inspect_if_cell (index : Nat) (cell : IfCell index) : Bool = True")
+        .expect("inspect_if_cell");
 
     env.elaborate_file(
         "fn if_live_a (fuel : Nat) (index : Nat) (flag : Bool) \
@@ -373,7 +371,7 @@ fn if_result_classifier_closes_a_substituted_refined_core() {
     .expect("the contextual inference view must expose the active premise");
 }
 
-fn compound_result_transport(record_declaration: &str) -> Result<(), ElabError> {
+fn compound_result_transport(record_declaration: &str, extra_arm: &str) -> Result<(), ElabError> {
     let mut env = ElabEnv::new().expect("base env");
     env.elaborate_decl(record_declaration)?;
     env.elaborate_decl(
@@ -382,24 +380,24 @@ fn compound_result_transport(record_declaration: &str) -> Result<(), ElabError> 
              -> CompBoth whole index tag \
          }",
     )?;
-    env.elaborate_file(
+    env.elaborate_file(&format!(
         "fn comp_a (fuel : Nat) (index : Nat) (flag : Bool) \
            : CompBoth (CompMkIx index flag) index True = \
-         match fuel { \
+         match fuel {{ \
            Zero ↦ MkCompBoth (CompMkIx index flag) index True; \
-           Suc smaller ↦ match (CompMkIx index flag) { \
-             CompMkIx local local_flag ↦ comp_b smaller local local_flag \
-           } \
-         }\n\
+           Suc smaller ↦ match (CompMkIx index flag) {{ \
+             CompMkIx local local_flag ↦ comp_b smaller local local_flag{extra_arm} \
+           }} \
+         }}\n\
          fn comp_b (fuel : Nat) (index : Nat) (flag : Bool) \
            : CompBoth (CompMkIx index flag) index True = \
-         match fuel { \
+         match fuel {{ \
            Zero ↦ MkCompBoth (CompMkIx index flag) index True; \
-           Suc smaller ↦ match (CompMkIx index flag) { \
-             CompMkIx local local_flag ↦ comp_a smaller local local_flag \
-           } \
-         }",
-    )
+           Suc smaller ↦ match (CompMkIx index flag) {{ \
+             CompMkIx local local_flag ↦ comp_a smaller local local_flag{extra_arm} \
+           }} \
+         }}"
+    ))
     .map(|_| ())
 }
 
@@ -412,7 +410,7 @@ fn hidden_result_transport_refines_whole_record_and_component_indices() {
     // non-reflexive result-index equality through the shared walker. THE GAP:
     // the whole-record-only control cannot detect a skipped component, while
     // removing reflexive synthesis makes this three-position plan atomic-fail.
-    compound_result_transport("data CompIx = CompMkIx Nat Bool")
+    compound_result_transport("data CompIx = CompMkIx Nat Bool", "")
         .expect("transport must refine both result-family index positions");
 }
 
@@ -496,8 +494,12 @@ fn multi_constructor_component_projection_boundary_remains_fail_closed() {
     // projection remains limited to single-constructor, non-indexed records.
     // THE GAP: the positive fixture proves this rejection is not caused by the
     // result shape; matching the kernel mismatch pins fail-closed transport.
-    let error = compound_result_transport("data CompIx = CompMkIx Nat Bool | CompOtherIx Nat Bool")
-        .expect_err("multi-constructor component projection must fail closed");
+    let error = compound_result_transport(
+        "data CompIx = CompMkIx Nat Bool | CompOtherIx Nat Bool",
+        "; CompOtherIx local local_flag ↦ \
+         MkCompBoth (CompOtherIx local local_flag) index True",
+    )
+    .expect_err("multi-constructor component projection must fail closed");
 
     assert!(
         matches!(
