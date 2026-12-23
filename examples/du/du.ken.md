@@ -82,6 +82,9 @@ import Data.Filesystem.ApparentUsage
     walk_total,
     walk_lines)
 
+import Data.Filesystem.Metadata
+  (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind, metadata_size)
+
 import Data.Numeric.Binary
   (BinPos, PosOne, PosBit, BinNat, BinZero, BinOf, bin_add, bin_of_digits, nat_of_bin)
 
@@ -469,20 +472,29 @@ proc visit
       match observed {
         Err failure ↦ host_pure APartial Visited (absent (cannot_access path (cause failure)));
         Ok metadata ↦
-          match metadata {
-            FileMetadata.MkFileMetadata size kind _ _ major minor inode _ _ _ _ ↦
-              match kind {
-                FileKind.KDirectory ↦
-                  visit_directory cap levels path (file_key inode major minor);
-                FileKind.KFile ↦ leaf path size (file_key inode major minor);
-                FileKind.KSymlink ↦ leaf path size (file_key inode major minor);
-                FileKind.KOther ↦ leaf path size (file_key inode major minor)
-              }
+          match metadata_kind metadata {
+            FileKind.KDirectory ↦ visit_directory cap levels path (metadata_key metadata);
+            FileKind.KFile ↦ leaf path metadata;
+            FileKind.KSymlink ↦ leaf path metadata;
+            FileKind.KOther ↦ leaf path metadata;
+            FileKind.KFifo ↦ leaf path metadata;
+            FileKind.KSocket ↦ leaf path metadata;
+            FileKind.KBlockDevice ↦ leaf path metadata;
+            FileKind.KCharDevice ↦ leaf path metadata
           }
       })
 
-fn leaf (path : Bytes) (size : Int) (key : Option FileKey) : HostIO APartial Visited =
-  host_pure APartial Visited (File (Plain path) (size_of_int size) key)
+fn metadata_key (metadata : FileMetadata) : Option FileKey =
+  file_key
+    (metadata_inode metadata)
+    (metadata_device_major metadata)
+    (metadata_device_minor metadata)
+
+fn leaf (path : Bytes) (metadata : FileMetadata) : HostIO APartial Visited =
+  host_pure
+    APartial
+    Visited
+    (File (Plain path) (size_of_int (metadata_size metadata)) (metadata_key metadata))
 
 proc visit_directory
       (cap : Cap APartial) (levels : Nat) (path : Bytes) (key : Option FileKey)
@@ -1403,8 +1415,8 @@ entries (`spec/50-stdlib/91-apparent-usage.md` section 5). `-l` skips it.
 ## Divergences from GNU du
 
 - **Apparent sizes only.** GNU reports disk blocks unless `-b` or
-  `--apparent-size` is given. `MkFileMetadata` has no block count, so the
-  tool cannot, and prints its usage line.
+  `--apparent-size` is given. The tool does not read the allocated block
+  count that `metadata_blocks` gives, so it prints its usage line.
 - **`--apparent-size` needs a unit.** Without `-b` or `-h` GNU prints apparent
   sizes in blocks of 1024 bytes. The tool prints its usage line.
 - **No other options.** Every option that is not listed above, including

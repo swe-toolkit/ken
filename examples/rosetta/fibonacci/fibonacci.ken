@@ -6,6 +6,8 @@ import Capability.Process.Exit (host_program)
 
 import Core.Classes.LawfulClasses (intToChar)
 
+import Data.Numeric.Nat.Arithmetic (nat_to_int)
+
 -- Rosetta Code: Fibonacci sequence
 -- https://rosettacode.org/wiki/Fibonacci_sequence
 --
@@ -25,12 +27,6 @@ fn natAdd (a : Nat) (b : Nat) : Nat =
   match a {
     Zero ↦ b;
     Suc m ↦ Suc (natAdd m b)
-  }
-
-fn natToInt (n : Nat) : Int =
-  match n {
-    Zero ↦ 0 : Int;
-    Suc m ↦ (1 : Int) + natToInt m
   }
 
 -- ── Fibonacci (iterative accumulator) ────────────────────────────────────────
@@ -150,7 +146,7 @@ fn div10Fueled (fuel : Nat) (n : Nat) (q : Nat) : Nat =
 fn div10 (n : Nat) : Nat = div10Fueled n n Zero
 
 fn digitChar (d : Nat) : String =
-  match intToChar ((48 : Int) + natToInt d) {
+  match intToChar ((48 : Int) + nat_to_int d) {
     Some c ↦ list_char_to_string (Cons Char c (Nil Char));
     None ↦ list_char_to_string (Nil Char)
   }

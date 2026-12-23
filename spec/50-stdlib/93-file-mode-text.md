@@ -41,11 +41,9 @@ both renderers over all 4096 admitted integers, with adjacent refusals at
 ## 2. Symbolic text
 
 `mode_symbolic` returns ten ASCII bytes. The first is the kind: `-` for
-`KFile`, `d` for `KDirectory`, `l` for `KSymlink`, and `?` for `KOther`.
-Ken reports FIFOs, sockets, character devices, and block devices as
-`FileKind.KOther`. For those kinds this diverges from GNU's respective
-`p`, `s`, `c`, and `b`. The renderer cannot recover types that the input
-does not distinguish.
+`KFile`, `d` for `KDirectory`, `l` for `KSymlink`, `p` for `KFifo`, `s` for
+`KSocket`, `b` for `KBlockDevice`, `c` for `KCharDevice`, and `?` for
+`KOther`, a type that the host does not name.
 
 The remaining nine bytes are the owner, group, and other triples in that
 order. Within each triple, read is `r` if set and `-` otherwise; write is
@@ -127,7 +125,7 @@ pub theorem mode_octal_no_leading_zero (mode : ModeBits)
 - `mode_symbolic_printable` lets clients emit that column without escaping.
 - `mode_symbolic_readback` fixes the interpretation of each glyph for `%A`.
 - `mode_symbolic_injective` lets a client compare outputs without losing
-  any distinction among the four Ken kinds or the twelve mode bits.
+  any distinction among the eight Ken kinds or the twelve mode bits.
 - `mode_octal_readback` ties the digits printed by `%a` to the same mode.
 - `mode_octal_no_leading_zero`, together with readback, pins `%a` to the
   shortest nonempty octal spelling, including `0` for zero.

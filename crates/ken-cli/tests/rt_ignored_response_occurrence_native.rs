@@ -181,6 +181,9 @@ fn run_plain_recursive_match_census() {
     // canonical `int_to_uint8_raw (IntLit 7)`, which interns one more name
     // ahead of the tagged names: the six tag literals move by 0x15 in their
     // name-span half; no other byte changes. Capacity routing is unchanged.
+    // RT-FS-METADATA-OWNER-BLOCKS-KIND adds four FileKind constructors, whose
+    // names intern ahead of the tagged name: one tag literal moves by 0x9f in
+    // its name-span half; no other byte changes. Capacity routing is unchanged.
     assert_eq!(emitted_ir.trim_end_matches('\n').as_bytes(),
         PLAIN_MATCH_CAPACITY_IR.trim_end_matches('\n').as_bytes(),
         "the measured zero-S native unit IR differs from reviewed capacity routing");

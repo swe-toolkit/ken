@@ -547,7 +547,11 @@ the eight `Data.Numeric.FixedWidth` names.
       FileKind.KFile ↦ True;
       FileKind.KDirectory ↦ True;
       FileKind.KSymlink ↦ False;
-      FileKind.KOther ↦ False
+      FileKind.KOther ↦ False;
+      FileKind.KFifo ↦ False;
+      FileKind.KSocket ↦ False;
+      FileKind.KBlockDevice ↦ False;
+      FileKind.KCharDevice ↦ False
     }
 
   const metadata_control : FileMetadata =
@@ -563,6 +567,12 @@ the eight `Data.Numeric.FixedWidth` names.
       (None Instant)
       (Some Instant (Instant.MkInstant 303))
       (Some Instant (Instant.MkInstant 404))
+      (Some Int 1000)
+      (Some Int 100)
+      (Some Int 8)
+      4096
+      (None Int)
+      (None Int)
 
   const entry_control : DirEntry =
     DirEntry.MkDirEntry b"file" FileKind.KDirectory
@@ -585,17 +595,22 @@ the eight `Data.Numeric.FixedWidth` names.
   either family.
 
   The complete public constructor sets are `ReadResult.Chunk` and
-  `ReadResult.Eof`; `FileKind.KFile`, `KDirectory`, `KSymlink`, and `KOther`;
+  `ReadResult.Eof`; `FileKind.KFile`, `KDirectory`, `KSymlink`, `KOther`,
+  `KFifo`, `KSocket`, `KBlockDevice`, and `KCharDevice`;
   `FileMetadata.MkFileMetadata`; `DirEntry.MkDirEntry`; and `StateOp.Get` and
   `StateOp.Put`. For `FileMetadata.MkFileMetadata`, the ordered argument
   types are `Int`, `FileKind`, `Option Int`, `Option Int`, `Int`, `Int`,
   `Option Int`, then four `Option Instant` fields: modified, changed,
-  accessed, and born. Size and kind are required; mode, link count, inode,
-  and times are optional. `None` means the optional statx field was not
-  reported; `Some` carries its value. Device major and minor are plain `Int`
-  with no availability bits. Times use existing `Instant` values in signed
-  nanoseconds since the Unix epoch.
-  The control value exercises all eleven constructor arguments. Both `Some`
+  accessed, and born; then `Option Int` for owner, group and allocated
+  blocks, `Int` for the preferred I/O size, and `Option Int` for the major
+  and minor numbers of a device node. Size and kind are required; mode, link
+  count, inode, times, owner, group and blocks are optional. `None` means the
+  optional statx field was not reported; `Some` carries its value. Device
+  major and minor and the preferred I/O size are plain `Int` with no
+  availability bits. The device-node numbers are present only for the two
+  device kinds. Times use existing `Instant` values in signed nanoseconds
+  since the Unix epoch.
+  The control value exercises all seventeen constructor arguments. Both `Some`
   and `None` occur for `Option Int` and `Option Instant`. For each listed
   `T.C`, make a separate positive client using the qualified constructor and a
   paired client that changes only `T.C` to bare `C`, with no local binding or
@@ -620,7 +635,7 @@ the eight `Data.Numeric.FixedWidth` names.
   negative client uses `State Bool` as a type; its positive control uses
   `StateOp Bool` as the checked operation carrier.
 - measured: each unimported reference's resolved `GlobalId`, each constructor
-  parent, and type-checking of the full eleven-argument metadata application
+  parent, and type-checking of the full seventeen-argument metadata application
   against the canonical constructor. Also measure the `resp_state` result types
   at `Get` and `Put`, and each paired client's elaboration verdict.
 - claimed: each new floor identity is available without import at its exact
@@ -641,9 +656,9 @@ the eight `Data.Numeric.FixedWidth` names.
   maps each statx availability bit to the corresponding `Some` or `None`, nor
   does it establish the metadata values returned by either lane.
 - expect: all no-import clients accept and resolve the snapshotted IDs.
-  The metadata control accepts as an eleven-argument application, with
+  The metadata control accepts as a seventeen-argument application, with
   `Some` and `None` values for both `Option Int` and `Option Instant` fields.
-  `ReadResult.Chunk`/`Eof`, the four `FileKind` cases, both single-constructor
+  `ReadResult.Chunk`/`Eof`, the eight `FileKind` cases, both single-constructor
   families, and `StateOp.Get`/`Put` are complete; every listed bare `C` pair
   refuses with `UnboundName` naming `C`. The `Get` response has type `Bool`
   and the `Put` response has type `Unit`. Each same-name floor replacement

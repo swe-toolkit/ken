@@ -60,12 +60,16 @@ import Capability.Filesystem.Authority (change_mode, file_metadata)
 fn kind_text (answer : Result FileError FileMetadata) : String =
   match answer {
     Err error |-> error_text error;
-    Ok (FileMetadata.MkFileMetadata _ kind _ _ _ _ _ _ _ _ _) |->
+    Ok (FileMetadata.MkFileMetadata _ kind _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) |->
       match kind {
         FileKind.KFile |-> "KFile";
         FileKind.KDirectory |-> "KDirectory";
         FileKind.KSymlink |-> "KSymlink";
-        FileKind.KOther |-> "KOther"
+        FileKind.KOther |-> "KOther";
+        FileKind.KFifo |-> "KFifo";
+        FileKind.KSocket |-> "KSocket";
+        FileKind.KBlockDevice |-> "KBlockDevice";
+        FileKind.KCharDevice |-> "KCharDevice"
       }
   }
 
@@ -367,7 +371,7 @@ fn change_mode_holds_an_entry_without_reading_it() {
     let program = Program::rooted(None, PROBE);
     // The path, the answer, an entry to look at afterwards and its mode.
     let rows = [
-        ("fifo", "KOther done", "fifo", 0o644),
+        ("fifo", "KFifo done", "fifo", 0o644),
         ("sealed", "KFile done", "sealed", 0o644),
         ("unlisted", "KDirectory done", "unlisted", 0o644),
         ("unlisted/", "KDirectory done", "unlisted", 0o644),
@@ -699,7 +703,8 @@ fn an_absolute_root_is_held_or_refused_in_one_line() {
             "link to /etc as root",
             open,
             "passwd",
-            Ok("KFile PermissionDenied"),
+            // EPERM: the file belongs to another user.
+            Ok("KFile Other"),
         );
     }
     assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");

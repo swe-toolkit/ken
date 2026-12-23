@@ -117,7 +117,7 @@ Neither arm is a catch-all (`64 §1`).
 | **`state_put`** | internal provision: source-required State write operation (`36 §4.5`) | exact checked operation identity; bare `put` remains unreserved. |
 | **`ReadResult`** | internal provision: Console-read reply type (`38 §1.12`) | exact checked scoped family with `ReadResult.Chunk` and `ReadResult.Eof`. |
 | **`FileMetadata`** | internal provision: native metadata reply and source result use (`38 §1.12`) | exact checked scoped family with `FileMetadata.MkFileMetadata`. |
-| **`FileKind`** | internal provision: native metadata and directory reply kind (`38 §1.12`) | exact checked scoped family with all four `FileKind.C` cases. |
+| **`FileKind`** | internal provision: native metadata and directory reply kind (`38 §1.12`) | exact checked scoped family with all eight `FileKind.C` cases. |
 | **`DirEntry`** | internal provision: native directory reply (`38 §1.12`) | exact checked scoped family with `DirEntry.MkDirEntry`. |
 | **`FileOperation`** | internal provision: native FileError operation and source case analysis (`33 §3.3`, `38 §1.12`) | exact checked scoped family with ten path-operation `FileOperation.Op*` cases; its former home retires. |
 | **`StateOp`** | internal provision: direct State tree carrier (`36 §4.2`) | exact checked scoped `StateOp.Get`/`StateOp.Put` family; `State` is the effect label, not this type. |
@@ -258,7 +258,9 @@ possession.
   `MappingProt.ReadWrite`, `ChildExit.Exited`, `ChildExit.Signaled`,
   `ReadResult.Chunk`, `ReadResult.Eof`, `FileMetadata.MkFileMetadata`,
   `FileKind.KFile`, `FileKind.KDirectory`, `FileKind.KSymlink`,
-  `FileKind.KOther`, `DirEntry.MkDirEntry`, `FileOperation.OpReadFile`,
+  `FileKind.KOther`, `FileKind.KFifo`, `FileKind.KSocket`,
+  `FileKind.KBlockDevice`, `FileKind.KCharDevice`,
+  `DirEntry.MkDirEntry`, `FileOperation.OpReadFile`,
   `FileOperation.OpWriteFile`, `FileOperation.OpAppendFile`,
   `FileOperation.OpMetadata`, `FileOperation.OpReadDirectory`,
   `FileOperation.OpCreateDirectory`, `FileOperation.OpRemoveFile`,

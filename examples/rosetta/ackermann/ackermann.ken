@@ -6,6 +6,8 @@ import Capability.Process.Exit (host_program)
 
 import Core.Classes.LawfulClasses (intToChar)
 
+import Data.Numeric.Nat.Arithmetic (nat_to_int)
+
 -- Rosetta Code: Ackermann function
 -- https://rosettacode.org/wiki/Ackermann_function
 --
@@ -21,13 +23,6 @@ import Core.Classes.LawfulClasses (intToChar)
 -- inner `ack p (ack (Suc p) q)` call holds `m` fixed at `Suc p` while `q`
 -- (n-1, structurally smaller than `Suc q`) decreases -- a lexicographic
 -- (m, n) descent, not a single always-decreasing argument.
--- ── Nat helpers ──────────────────────────────────────────────────────────────
-fn natToInt (n : Nat) : Int =
-  match n {
-    Zero ↦ 0 : Int;
-    Suc m ↦ (1 : Int) + natToInt m
-  }
-
 -- ── Ackermann ─────────────────────────────────────────────────────────────
 fn ack (m : Nat) (n : Nat) : Nat =
   match m {
@@ -126,7 +121,7 @@ fn div10Fueled (fuel : Nat) (n : Nat) (q : Nat) : Nat =
 fn div10 (n : Nat) : Nat = div10Fueled n n Zero
 
 fn digitChar (d : Nat) : String =
-  match intToChar ((48 : Int) + natToInt d) {
+  match intToChar ((48 : Int) + nat_to_int d) {
     Some c ↦ list_char_to_string (Cons Char c (Nil Char));
     None ↦ list_char_to_string (Nil Char)
   }

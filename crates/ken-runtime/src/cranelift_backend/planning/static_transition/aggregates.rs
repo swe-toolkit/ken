@@ -4016,6 +4016,10 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
             N::nullary(R::FileKindDirectory),
             N::nullary(R::FileKindSymlink),
             N::nullary(R::FileKindOther),
+            N::nullary(R::FileKindFifo),
+            N::nullary(R::FileKindSocket),
+            N::nullary(R::FileKindBlockDevice),
+            N::nullary(R::FileKindCharDevice),
         ]));
     const OPTIONAL_INT: SynthesizedAggregateNode =
         N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
@@ -4047,6 +4051,12 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
             OPTIONAL_INSTANT,
             OPTIONAL_INSTANT,
             OPTIONAL_INSTANT,
+            OPTIONAL_INT,
+            OPTIONAL_INT,
+            OPTIONAL_INT,
+            N::native_int(),
+            OPTIONAL_INT,
+            OPTIONAL_INT,
         ],
     };
     const DIRECTORY_ENTRY: SynthesizedAggregateNode = N::Fixed {
@@ -14208,11 +14218,15 @@ mod tests {
                 (path(OK, &[field(1), alt(1)]), Fixed(R::FileKindDirectory)),
                 (path(OK, &[field(1), alt(2)]), Fixed(R::FileKindSymlink)),
                 (path(OK, &[field(1), alt(3)]), Fixed(R::FileKindOther)),
+                (path(OK, &[field(1), alt(4)]), Fixed(R::FileKindFifo)),
+                (path(OK, &[field(1), alt(5)]), Fixed(R::FileKindSocket)),
+                (path(OK, &[field(1), alt(6)]), Fixed(R::FileKindBlockDevice)),
+                (path(OK, &[field(1), alt(7)]), Fixed(R::FileKindCharDevice)),
             ]);
-            for slot in [2, 3, 6, 7, 8, 9, 10] {
+            for slot in [2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16] {
                 roles.push((path(OK, &[field(slot), alt(0)]), Fixed(R::OptionNone)));
                 roles.push((path(OK, &[field(slot), alt(1)]), Fixed(R::OptionSome)));
-                if slot >= 7 {
+                if (7..=10).contains(&slot) {
                     roles.push((
                         path(OK, &[field(slot), alt(1), field(0)]),
                         Fixed(R::MkInstant),

@@ -182,6 +182,10 @@ fn admitted_scoped_families_expose_only_qualified_checked_constructors() {
         ("FileKind.KDirectory", roles.file_kind_directory),
         ("FileKind.KSymlink", roles.file_kind_symlink),
         ("FileKind.KOther", roles.file_kind_other),
+        ("FileKind.KFifo", roles.file_kind_fifo),
+        ("FileKind.KSocket", roles.file_kind_socket),
+        ("FileKind.KBlockDevice", roles.file_kind_block_device),
+        ("FileKind.KCharDevice", roles.file_kind_char_device),
         ("FileMetadata.MkFileMetadata", roles.file_metadata),
         ("DirEntry.MkDirEntry", roles.dir_entry),
         ("FileOperation.OpReadFile", roles.file_operation_read),
@@ -222,7 +226,16 @@ fn admitted_scoped_families_expose_only_qualified_checked_constructors() {
         ("ConsoleOp", vec!["Read", "Write", "Flush", "IsTerminal"]),
         (
             "FileKind",
-            vec!["KFile", "KDirectory", "KSymlink", "KOther"],
+            vec![
+                "KFile",
+                "KDirectory",
+                "KSymlink",
+                "KOther",
+                "KFifo",
+                "KSocket",
+                "KBlockDevice",
+                "KCharDevice",
+            ],
         ),
         ("FileMetadata", vec!["MkFileMetadata"]),
         ("DirEntry", vec!["MkDirEntry"]),
@@ -281,7 +294,7 @@ fn admitted_scoped_families_expose_only_qualified_checked_constructors() {
     source.push_str(
         "const chunk : ReadResult = ReadResult.Chunk (bytes_encode \"x\")\n\
          const eof : ReadResult = ReadResult.Eof\n\
-         const metadata : FileMetadata = FileMetadata.MkFileMetadata 1 FileKind.KFile (Option.None Int) (Option.None Int) 0 0 (Option.None Int) (Option.None Instant) (Option.None Instant) (Option.None Instant) (Option.None Instant)\n\
+         const metadata : FileMetadata = FileMetadata.MkFileMetadata 1 FileKind.KFile (Option.None Int) (Option.None Int) 0 0 (Option.None Int) (Option.None Instant) (Option.None Instant) (Option.None Instant) (Option.None Instant) (Option.None Int) (Option.None Int) (Option.None Int) 4096 (Option.None Int) (Option.None Int)\n\
          const entry : DirEntry = DirEntry.MkDirEntry (bytes_encode \"n\") FileKind.KFile\n\
          const get : StateOp Nat = StateOp.Get Nat\n\
          const put : StateOp Nat = StateOp.Put Nat Zero\n\
@@ -309,7 +322,7 @@ fn admitted_scoped_families_expose_only_qualified_checked_constructors() {
         (
             "FileMetadata",
             "MkFileMetadata",
-            "MkFileMetadata 1 FileKind.KFile (Option.None Int) (Option.None Int) 0 0 (Option.None Int) (Option.None Instant) (Option.None Instant) (Option.None Instant) (Option.None Instant)",
+            "MkFileMetadata 1 FileKind.KFile (Option.None Int) (Option.None Int) 0 0 (Option.None Int) (Option.None Instant) (Option.None Instant) (Option.None Instant) (Option.None Instant) (Option.None Int) (Option.None Int) (Option.None Int) 4096 (Option.None Int) (Option.None Int)",
         ),
         (
             "DirEntry",

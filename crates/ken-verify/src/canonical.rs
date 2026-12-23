@@ -109,6 +109,12 @@ pub enum CanonicalMutation {
     FileMetadataChanged,
     FileMetadataAccessed,
     FileMetadataBorn,
+    FileMetadataOwner,
+    FileMetadataGroup,
+    FileMetadataBlocks,
+    FileMetadataBlockSize,
+    FileMetadataSpecialMajor,
+    FileMetadataSpecialMinor,
     DirectoryEntryName,
     DirectoryEntryKind,
     UnknownFamilyIdentity,
@@ -329,6 +335,56 @@ pub fn apply_canonical_mutation(
                 Some(0)
             };
         }
+        CanonicalMutation::FileMetadataOwner => {
+            let metadata = first_metadata_reply_mut(&mut observation.effect_trace)
+                .ok_or_else(|| missing("metadata control needs FileMetadata"))?;
+            metadata.owner = if metadata.owner.is_some() {
+                None
+            } else {
+                Some(0)
+            };
+        }
+        CanonicalMutation::FileMetadataGroup => {
+            let metadata = first_metadata_reply_mut(&mut observation.effect_trace)
+                .ok_or_else(|| missing("metadata control needs FileMetadata"))?;
+            metadata.group = if metadata.group.is_some() {
+                None
+            } else {
+                Some(0)
+            };
+        }
+        CanonicalMutation::FileMetadataBlocks => {
+            let metadata = first_metadata_reply_mut(&mut observation.effect_trace)
+                .ok_or_else(|| missing("metadata control needs FileMetadata"))?;
+            metadata.blocks = if metadata.blocks.is_some() {
+                None
+            } else {
+                Some(0)
+            };
+        }
+        CanonicalMutation::FileMetadataBlockSize => {
+            let metadata = first_metadata_reply_mut(&mut observation.effect_trace)
+                .ok_or_else(|| missing("metadata control needs FileMetadata"))?;
+            metadata.block_size = metadata.block_size.wrapping_add(1);
+        }
+        CanonicalMutation::FileMetadataSpecialMajor => {
+            let metadata = first_metadata_reply_mut(&mut observation.effect_trace)
+                .ok_or_else(|| missing("metadata control needs FileMetadata"))?;
+            metadata.special_major = if metadata.special_major.is_some() {
+                None
+            } else {
+                Some(0)
+            };
+        }
+        CanonicalMutation::FileMetadataSpecialMinor => {
+            let metadata = first_metadata_reply_mut(&mut observation.effect_trace)
+                .ok_or_else(|| missing("metadata control needs FileMetadata"))?;
+            metadata.special_minor = if metadata.special_minor.is_some() {
+                None
+            } else {
+                Some(0)
+            };
+        }
         CanonicalMutation::DirectoryEntryName => {
             let entry = first_directory_entry_mut(&mut observation.effect_trace)
                 .ok_or_else(|| missing("directory-name control needs DirectoryEntries"))?;
@@ -505,7 +561,13 @@ fn first_directory_entry_mut(events: &mut [EffectEvent]) -> Option<&mut DirEntry
 fn different_kind(kind: FsNodeKindV1) -> FsNodeKindV1 {
     match kind {
         FsNodeKindV1::File => FsNodeKindV1::Directory,
-        FsNodeKindV1::Directory | FsNodeKindV1::Symlink | FsNodeKindV1::Other => FsNodeKindV1::File,
+        FsNodeKindV1::Directory
+        | FsNodeKindV1::Symlink
+        | FsNodeKindV1::Other
+        | FsNodeKindV1::Fifo
+        | FsNodeKindV1::Socket
+        | FsNodeKindV1::BlockDevice
+        | FsNodeKindV1::CharDevice => FsNodeKindV1::File,
     }
 }
 
@@ -643,6 +705,12 @@ mod tests {
             CanonicalMutation::FileMetadataChanged,
             CanonicalMutation::FileMetadataAccessed,
             CanonicalMutation::FileMetadataBorn,
+            CanonicalMutation::FileMetadataOwner,
+            CanonicalMutation::FileMetadataGroup,
+            CanonicalMutation::FileMetadataBlocks,
+            CanonicalMutation::FileMetadataBlockSize,
+            CanonicalMutation::FileMetadataSpecialMajor,
+            CanonicalMutation::FileMetadataSpecialMinor,
             CanonicalMutation::DirectoryEntryName,
             CanonicalMutation::DirectoryEntryKind,
             CanonicalMutation::UnknownFamilyIdentity,
@@ -683,6 +751,12 @@ mod tests {
             CanonicalMutation::FileMetadataChanged,
             CanonicalMutation::FileMetadataAccessed,
             CanonicalMutation::FileMetadataBorn,
+            CanonicalMutation::FileMetadataOwner,
+            CanonicalMutation::FileMetadataGroup,
+            CanonicalMutation::FileMetadataBlocks,
+            CanonicalMutation::FileMetadataBlockSize,
+            CanonicalMutation::FileMetadataSpecialMajor,
+            CanonicalMutation::FileMetadataSpecialMinor,
             CanonicalMutation::DirectoryEntryName,
             CanonicalMutation::DirectoryEntryKind,
             CanonicalMutation::UnknownFamilyIdentity,

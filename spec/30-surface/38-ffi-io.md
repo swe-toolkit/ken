@@ -885,13 +885,13 @@ first operation that needs it, by a probe that performs none of the
 operation's effects. While the probe has found its facility absent, each
 listed operation returns `IOError.Unsupported` in its existing error
 form before using the facility, with no fallback, whatever errno the
-kernel or a policy such as seccomp gave the probe; a policy's `EPERM` is
-not `PermissionDenied` here. If a probe fails without establishing absence,
-the current operation stops at that facility check and reports the probe's
-error through the operation's existing error mapping. No availability
-verdict is cached, and the next operation that needs the facility probes
-again. An operation whose facility
-is present behaves as if no probe existed.
+kernel or a policy such as seccomp gave the probe; a policy's `EPERM` at
+the probe gives `Unsupported`, not `Other 1`. If a probe fails without
+establishing absence, the current operation stops at that facility check and
+reports the probe's error through the operation's existing error mapping. No
+availability verdict is cached, and the next operation that needs the
+facility probes again. An operation whose facility is present behaves as if
+no probe existed.
 
 | Facility | Needed by |
 |---|---|
@@ -906,6 +906,11 @@ Descriptor closure in a spawned child is performed by the C library's
 spawn machinery, whose mechanism Ken does not observe, so it is not
 probed. A policy that denies a host call outside this table reaches that
 operation's ordinary error mapping.
+
+(4) `EPERM` and `EACCES` are different causes. For every host operation, a
+failure with errno `EACCES` is `IOError.PermissionDenied`, and one with errno
+`EPERM` is `IOError.Other 1`. A refusal that Ken makes itself, with no errno,
+keeps its named cause. Item (3) decides a facility probe first.
 
 ### 1.9 Memory mappings as opaque runtime-owned regions and bounded views (ABI-S6)
 
@@ -1412,15 +1417,15 @@ resource-discipline errors, not `SystemError` causes. There is no parallel
 checked `IOError` identities:
 
 - `IOError.NotFound` for ENOENT;
-- `IOError.PermissionDenied` for EACCES or EPERM;
+- `IOError.PermissionDenied` for EACCES;
 - `IOError.InvalidInput` for a malformed plan: NUL in program,
   argument or environment bytes; an empty or `=`-containing key;
   duplicate/invalid descriptor entries; or empty argv at spawn;
 - `IOError.CapabilityDenied` when EXECUTE is absent;
 - `IOError.Revoked` when the originating grant was revoked;
 - `IOError.BrokenPipe` when writing to a closed pipe; and
-- `IOError.Other errno` for other failures, including ENOEXEC, E2BIG,
-  ETXTBSY and ECHILD.
+- `IOError.Other errno` for other failures, including EPERM, ENOEXEC,
+  E2BIG, ETXTBSY and ECHILD.
 
 The child begins with SIGPIPE at `SIG_DFL`: the spawn path explicitly
 resets Ken's ignored SIGPIPE, rather than relying on a particular Rust
@@ -1604,11 +1609,12 @@ at least one octet and may hold fewer than asked for, and `Eof` reports
 end of input. A caller that needs all the input reads until `Eof`.
 
 The existing exact checked FS result carriers `FileKind` (`KFile`,
-`KDirectory`, `KSymlink`, `KOther`), `FileMetadata` and `DirEntry`
-(`MkDirEntry Bytes FileKind`) also enter the scoped floor. Native
-metadata and directory replies select their checked constructors;
-source uses only `FileKind.KFile` and its three sibling qualified
-cases, `FileMetadata.MkFileMetadata` and `DirEntry.MkDirEntry`.
+`KDirectory`, `KSymlink`, `KOther`, `KFifo`, `KSocket`, `KBlockDevice`,
+`KCharDevice`), `FileMetadata` and `DirEntry` (`MkDirEntry Bytes FileKind`)
+also enter the scoped floor. Native metadata and directory replies select
+their checked constructors; source uses only `FileKind.KFile` and its seven
+sibling qualified cases, `FileMetadata.MkFileMetadata` and
+`DirEntry.MkDirEntry`.
 `FileOperation` has ten exact checked path-operation cases and is named
 by source in `Capability.System.Error` (§33 §3.3). It moved from that
 package home to the scoped floor in Increment 3a. Its complete cases
@@ -1626,22 +1632,30 @@ Native stable-symbol leaves and runtime IDs do not change for the cases
 that remain, including all ten `FileOperation` cases. The six retired
 leaves have no stable symbol or runtime ID.
 
-For ABI-S4, `FileMetadata` grows in place, retaining its scoped-floor
-family and the qualified `FileMetadata.MkFileMetadata` constructor.
-The complete constructor shape, in field order, is:
+`FileMetadata` grows in place, retaining its scoped-floor family and the
+qualified `FileMetadata.MkFileMetadata` constructor. The complete
+constructor shape, in field order, is:
 
 ```text
 MkFileMetadata Int FileKind (Option Int) (Option Int) Int Int (Option Int)
   (Option Instant) (Option Instant) (Option Instant) (Option Instant)
+  (Option Int) (Option Int) (Option Int) Int (Option Int) (Option Int)
 ```
+
+`Data.Filesystem.Metadata` has one reader for each field, with a checked law
+that it returns that field. A program that reads fields through the package
+does not change when the record grows; one that matches on the constructor
+does.
 
 Both `file_metadata` and `resourceMetadata` obtain all fields from one
 Linux `statx` result for an already-opened file or handle. The fields are,
 in order:
 
 1. Size in bytes (`Int`), required from `STATX_SIZE`.
-2. Kind (`FileKind`), required from `STATX_TYPE`. A FIFO reported by
-   `STATX_TYPE` has kind `FileKind.KOther`.
+2. Kind (`FileKind`), required from `STATX_TYPE`: `KFile` for a regular
+   file, `KDirectory`, `KSymlink`, `KFifo`, `KSocket`, `KBlockDevice` and
+   `KCharDevice` for the type each one names, and `KOther` for a type that
+   the host does not name. `readDirectoryBatch` reports the same kinds.
 3. Mode (`Option Int`): `stx_mode & 0o7777` when `STATX_MODE` is set,
    regardless of file kind.
 4. Hard-link count (`Option Int`), reported by `STATX_NLINK`.
@@ -1652,11 +1666,21 @@ in order:
 9. Status-change time (`Option Instant`), reported by `STATX_CTIME`.
 10. Access time (`Option Instant`), reported by `STATX_ATIME`.
 11. Birth time (`Option Instant`), reported by `STATX_BTIME`.
+12. Owner's numeric user id (`Option Int`), reported by `STATX_UID`.
+13. Numeric group id (`Option Int`), reported by `STATX_GID`.
+14. Allocated blocks (`Option Int`), reported by `STATX_BLOCKS`. The unit is
+    512 bytes, whatever field 15 is.
+15. Preferred size in bytes of one read or write (`Int`).
+16. Major number of the device that a device node stands for (`Option Int`).
+17. Minor number of the same device (`Option Int`).
 
-The device numbers are not optional: `statx` supplies them without
-availability bits. For each optional field, `Some` carries the value
-exactly when its corresponding bit is set in the returned mask; otherwise
-it is `None`. No zero or value from another field substitutes for absence.
+Fields 5, 6 and 15 are not optional: `statx` supplies them without
+availability bits. Fields 16 and 17 have no bit either. `statx` defines them
+only for a device node, so both are `Some` when the kind is `KBlockDevice`
+or `KCharDevice`, and both are `None` for every other kind. For each other
+optional field, `Some` carries the value exactly when its corresponding bit
+is set in the returned mask; otherwise it is `None`. No zero or value from
+another field substitutes for absence.
 The mask itself and all other `statx` fields are outside this carrier.
 
 Each reported time uses the existing `Instant` in the same unit and epoch

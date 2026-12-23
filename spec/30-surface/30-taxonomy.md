@@ -459,7 +459,9 @@ at their exact checked constructor IDs; none reserves a bare leaf.
 only as qualified paths to their exact checked IDs (§38 §1.13.4).
 Increment 3a admits six more complete scoped families:
 `ReadResult.Chunk`/`ReadResult.Eof`, `FileKind.KFile`/
-`FileKind.KDirectory`/`FileKind.KSymlink`/`FileKind.KOther`,
+`FileKind.KDirectory`/`FileKind.KSymlink`/`FileKind.KOther`/
+`FileKind.KFifo`/`FileKind.KSocket`/`FileKind.KBlockDevice`/
+`FileKind.KCharDevice`,
 `FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`, the ten exact checked
 path-operation cases of `FileOperation` as `FileOperation.Op*` paths
 (§38 §1.12), and `StateOp.Get`/`StateOp.Put` (§36 §4.2). The `State`
@@ -664,9 +666,13 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `DirectoryHandle` | B | Scoped type; constructor and projection private, no H row. |
 | `DirectoryProgress` | B | `DirectoryProgress.DirectoryEntries` and `DirectoryProgress.DirectoryEnd`, no H row. |
 | `Eof` | B | `ReadResult.Eof`, not bare. |
+| `KBlockDevice` | B | `FileKind.KBlockDevice`, not bare. |
+| `KCharDevice` | B | `FileKind.KCharDevice`, not bare. |
 | `KDirectory` | B | `FileKind.KDirectory`, not bare. |
+| `KFifo` | B | `FileKind.KFifo`, not bare. |
 | `KFile` | B | `FileKind.KFile`, not bare. |
 | `KOther` | B | `FileKind.KOther`, not bare. |
+| `KSocket` | B | `FileKind.KSocket`, not bare. |
 | `KSymlink` | B | `FileKind.KSymlink`, not bare. |
 | `MkFileMetadata` | B | `FileMetadata.MkFileMetadata`, not bare. |
 | `Not` | R: import `Not` from `Core.Logic.Not` for `p → Bottom` | Definitional equality for the same proposition; other uses Q. |

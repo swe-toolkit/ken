@@ -76,6 +76,10 @@ pub struct NativeProcessSymbols {
     pub file_kind_directory: RuntimeSymbol,
     pub file_kind_symlink: RuntimeSymbol,
     pub file_kind_other: RuntimeSymbol,
+    pub file_kind_fifo: RuntimeSymbol,
+    pub file_kind_socket: RuntimeSymbol,
+    pub file_kind_block_device: RuntimeSymbol,
+    pub file_kind_char_device: RuntimeSymbol,
     pub file_operation_rename: RuntimeSymbol,
     pub file_operation_read_directory: RuntimeSymbol,
     pub file_operation_create_directory: RuntimeSymbol,
@@ -176,6 +180,10 @@ impl NativeProcessSymbols {
             file_kind_directory: "ctor:prelude::FileKind::KDirectory".to_string(),
             file_kind_symlink: "ctor:prelude::FileKind::KSymlink".to_string(),
             file_kind_other: "ctor:prelude::FileKind::KOther".to_string(),
+            file_kind_fifo: "ctor:prelude::FileKind::KFifo".to_string(),
+            file_kind_socket: "ctor:prelude::FileKind::KSocket".to_string(),
+            file_kind_block_device: "ctor:prelude::FileKind::KBlockDevice".to_string(),
+            file_kind_char_device: "ctor:prelude::FileKind::KCharDevice".to_string(),
             file_operation_rename:
                 "ctor:prelude::FileOperation::OpRename".to_string(),
             file_operation_read_directory:

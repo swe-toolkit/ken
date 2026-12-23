@@ -372,25 +372,12 @@ impl Fixture {
                     panic!("expected FileMetadata: {actual:?}")
                 };
                 assert_eq!(*id, self.fs.mk_file_metadata_id);
-                let [size, kind, mode, links, major, minor, inode, modified, changed, accessed, born] =
-                    args.as_slice()
-                else {
+                let [size, rest @ ..] = args.as_slice() else {
                     panic!("expected complete FileMetadata payload: {args:?}");
                 };
                 let size = if *size == EvalVal::Int(100) { 101 } else { 100 };
-                let different = vec![
-                    EvalVal::Int(size),
-                    kind.clone(),
-                    mode.clone(),
-                    links.clone(),
-                    major.clone(),
-                    minor.clone(),
-                    inode.clone(),
-                    modified.clone(),
-                    changed.clone(),
-                    accessed.clone(),
-                    born.clone(),
-                ];
+                let mut different = vec![EvalVal::Int(size)];
+                different.extend(rest.iter().cloned());
                 self.construct("FileMetadata.MkFileMetadata", different)
             }
             other => {

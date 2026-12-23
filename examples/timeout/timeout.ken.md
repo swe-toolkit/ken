@@ -106,6 +106,8 @@ import Data.Collections.Derived (list_append, reverse)
 
 import Data.Numeric.FixedWidth (intToUInt8)
 
+import Data.Numeric.Nat.Arithmetic (nat_to_int)
+
 import Data.Text.OperandQuote (quote_operand_list)
 
 import Data.Time.DurationText (DecimalSeconds, MkDecimalSeconds, parse_duration)
@@ -285,7 +287,8 @@ fn signal_option (found : Options) (value : Bytes) : Update =
             (bytes_concat (quoted value) (t ": invalid signal\n"))));
     Some number ↦
       match found {
-        MkOptions _ _ kill preserve ↦ Updated (MkOptions (nat_int number) value kill preserve)
+        MkOptions _ _ kill preserve ↦
+          Updated (MkOptions (nat_to_int number) value kill preserve)
       }
   }
 
@@ -317,12 +320,6 @@ fn is_prefix (xs : List UInt8) (ys : List UInt8) : Bool =
             False ↦ False
           }
       }
-  }
-
-fn nat_int (n : Nat) : Int =
-  match n {
-    Zero ↦ (0 : Int);
-    Suc smaller ↦ add_int (1 : Int) (nat_int smaller)
   }
 ```
 

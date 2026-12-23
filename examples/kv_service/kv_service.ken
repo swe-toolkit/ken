@@ -45,6 +45,8 @@ import Data.Collections.Derived (list_append)
 
 import Data.Collections.List (length)
 
+import Data.Filesystem.Metadata (metadata_size)
+
 import Data.Numeric.Nat.Arithmetic (add)
 
 import Data.Serialization.JsonText
@@ -840,8 +842,7 @@ proc read_sized_log
     (λobserved.
       match observed {
         Err _ ↦ startup_error;
-        Ok (FileMetadata.MkFileMetadata size _ _ _ _ _ _ _ _ _ _) ↦
-          open_buffer cap log address file size
+        Ok metadata ↦ open_buffer cap log address file (metadata_size metadata)
       })
 
 proc open_buffer

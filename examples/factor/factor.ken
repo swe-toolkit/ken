@@ -6,7 +6,7 @@ import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Data.Numeric.Nat.Arithmetic (add, mul)
+import Data.Numeric.Nat.Arithmetic (add, mul, nat_to_int)
 
 import Algorithm.Numeric.Factor (factors)
 
@@ -140,14 +140,7 @@ fn spaced (ps : List Nat) : Bytes =
   }
 
 fn decimal (n : Nat) : Bytes =
-  bytes_encode (list_char_to_string (render_decimal (int_of (0 : Int) n)))
-
--- The value of `n` as an Int, counted one Suc at a time.
-fn int_of (acc : Int) (n : Nat) : Int =
-  match n {
-    Zero ↦ acc;
-    Suc m ↦ int_of (add_int acc (1 : Int)) m
-  }
+  bytes_encode (list_char_to_string (render_decimal (nat_to_int n)))
 
 -- Writes one line to stdout, then runs `next`; exits with 3 if the write
 -- fails. `next` is a function so that the rest of the run is built only after

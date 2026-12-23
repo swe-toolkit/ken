@@ -661,7 +661,7 @@ pub struct HostEffectWireLayoutV1 {
     pub resource_error_mapping_limit: u64,
 }
 
-/// Options in constructor field order; the first three carry Int, the last four Instant.
+/// Options in constructor field order. The times carry Instant, the rest Int.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileMetadataReplyLayoutV1 {
     pub present: u32,
@@ -669,7 +669,8 @@ pub struct FileMetadataReplyLayoutV1 {
     pub kind: u32,
     pub device_major: u32,
     pub device_minor: u32,
-    pub options: [(u64, u32); 7],
+    pub block_size: u32,
+    pub options: [(u64, u32); 12],
 }
 
 pub fn file_metadata_reply_layout_v1() -> Result<FileMetadataReplyLayoutV1, TerminalErrorV1> {
@@ -689,6 +690,7 @@ pub fn file_metadata_reply_layout_v1() -> Result<FileMetadataReplyLayoutV1, Term
         kind: offset("kind")?,
         device_major: offset("device_major")?,
         device_minor: offset("device_minor")?,
+        block_size: offset("block_size")?,
         options: [
             option("mode")?,
             option("links")?,
@@ -697,6 +699,11 @@ pub fn file_metadata_reply_layout_v1() -> Result<FileMetadataReplyLayoutV1, Term
             option("changed")?,
             option("accessed")?,
             option("born")?,
+            option("owner")?,
+            option("group")?,
+            option("blocks")?,
+            option("special_major")?,
+            option("special_minor")?,
         ],
     })
 }
@@ -5517,6 +5524,11 @@ pub enum IoErrorIdentityV1 {
 /// The one host-neutral mapping from Rust I/O errors into Ken's semantic
 /// error identity. Both interpreter and native executors reify this value.
 pub fn io_error_identity_v1(error: &io::Error) -> IoErrorIdentityV1 {
+    // Rust gives EPERM and EACCES one kind. EPERM keeps its errno: the
+    // operation is not allowed at all, whatever the file's permission bits.
+    if error.raw_os_error() == Some(libc::EPERM) {
+        return IoErrorIdentityV1::Other(libc::EPERM);
+    }
     match error.kind() {
         io::ErrorKind::NotFound => IoErrorIdentityV1::NotFound,
         io::ErrorKind::PermissionDenied => IoErrorIdentityV1::PermissionDenied,
@@ -5685,10 +5697,21 @@ pub struct FileMetadataV1 {
     pub changed: Option<i128>,
     pub accessed: Option<i128>,
     pub born: Option<i128>,
+    pub owner: Option<u64>,
+    pub group: Option<u64>,
+    /// Allocated blocks of 512 bytes, whatever `block_size` says.
+    pub blocks: Option<u64>,
+    /// Preferred I/O size. Linux always supplies it.
+    pub block_size: u64,
+    /// The device a block or character device node stands for. Both are
+    /// `None` for every other kind.
+    pub special_major: Option<u64>,
+    pub special_minor: Option<u64>,
 }
 
 impl FileMetadataV1 {
-    /// Starting point for a synthetic metadata observation, not a host fallback.
+    /// Starting point for a synthetic metadata observation, not a host
+    /// fallback. The I/O size is an arbitrary 4096.
     pub fn without_optional_fields(
         size: u64,
         kind: FsNodeKindV1,
@@ -5707,6 +5730,12 @@ impl FileMetadataV1 {
             changed: None,
             accessed: None,
             born: None,
+            owner: None,
+            group: None,
+            blocks: None,
+            block_size: 4096,
+            special_major: None,
+            special_minor: None,
         }
     }
 }
@@ -5862,7 +5891,46 @@ pub enum FsNodeKindV1 {
     File,
     Directory,
     Symlink,
+    /// A type the host does not name, such as an eventfd's.
     Other,
+    Fifo,
+    Socket,
+    BlockDevice,
+    CharDevice,
+}
+
+impl FsNodeKindV1 {
+    /// Every kind, each at the index of its tag.
+    pub const ALL: [Self; 8] = [
+        Self::File,
+        Self::Directory,
+        Self::Symlink,
+        Self::Other,
+        Self::Fifo,
+        Self::Socket,
+        Self::BlockDevice,
+        Self::CharDevice,
+    ];
+
+    /// The kind's number in the trace wire, the metadata reply record and the
+    /// directory reply.
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::File => 0,
+            Self::Directory => 1,
+            Self::Symlink => 2,
+            Self::Other => 3,
+            Self::Fifo => 4,
+            Self::Socket => 5,
+            Self::BlockDevice => 6,
+            Self::CharDevice => 7,
+        }
+    }
+
+    /// The kind with this `tag`, if there is one.
+    pub fn from_tag(tag: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.tag() == tag)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -8641,6 +8709,41 @@ mod tests {
         assert!(!HostOpV1::MappingReadView.is_ambient());
         assert!(!HostOpV1::MappingWriteView.is_ambient());
         assert!(!HostOpV1::MappingAcquireFile.is_ambient());
+    }
+
+    /// Durable invariant: the table that both executors and the native bounds
+    /// read. MEASURED: each kind's tag is its index in `ALL`, `from_tag` gives
+    /// that kind back, and the first tag after the table names none. CLAIMED:
+    /// no kind has a tag outside the bound the native lane takes from the
+    /// table. THE GAP: `ALL` is written by hand, so a kind missing from it is
+    /// only visible here if a listed kind's tag moved.
+    #[test]
+    fn the_kind_table_is_ordered_by_tag_and_closed() {
+        for (index, kind) in FsNodeKindV1::ALL.into_iter().enumerate() {
+            assert_eq!(usize::from(kind.tag()), index, "{kind:?}");
+            assert_eq!(FsNodeKindV1::from_tag(kind.tag()), Some(kind));
+        }
+        let after = u8::try_from(FsNodeKindV1::ALL.len()).unwrap();
+        assert_eq!(FsNodeKindV1::from_tag(after), None);
+    }
+
+    /// Promise class: normative compatibility vector (38 §1.8 (4)).
+    /// MEASURED: the identity of four errors. CLAIMED: EPERM is told apart by
+    /// its errno, so an error of the same Rust kind with no errno, such as a
+    /// scope escape, keeps `PermissionDenied`. THE GAP: no system call is
+    /// made here; `cat_rt_host_eperm_identity` in ken-cli takes both errnos from
+    /// the kernel.
+    #[test]
+    fn eperm_keeps_its_errno_and_eacces_is_permission_denied() {
+        let raw = |errno| io_error_identity_v1(&io::Error::from_raw_os_error(errno));
+        assert_eq!(raw(libc::EPERM), IoErrorIdentityV1::Other(1));
+        assert_eq!(raw(libc::EACCES), IoErrorIdentityV1::PermissionDenied);
+        assert_eq!(raw(libc::ENAMETOOLONG), IoErrorIdentityV1::Other(36));
+        let refused = io::Error::new(io::ErrorKind::PermissionDenied, "ScopeEscape");
+        assert_eq!(
+            io_error_identity_v1(&refused),
+            IoErrorIdentityV1::PermissionDenied
+        );
     }
 
     /// Promise class: normative compatibility vector. MEASURED: D4 retains its

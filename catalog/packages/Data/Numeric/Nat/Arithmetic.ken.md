@@ -332,6 +332,51 @@ fn pred_nat (n : Nat) : Nat =
   }
 ```
 
+## Conversion to `Int`
+
+`nat_to_int` gives a natural number as an `Int`. It counts one `Suc` at a time
+into an accumulator, so the recursive call is the whole result of its branch.
+
+Two laws describe it without the accumulator: `Zero` converts to 0, and
+`Suc n` converts to one more than `n` does. The `Suc` law is a theorem about
+the accumulator, proved by induction on `n` for every starting value. An `Int`
+literal cannot be written inside a type, so the laws name 0 and 1 as constants.
+
+```ken
+pub fn nat_to_int (n : Nat) : Int = nat_to_int_from (0 : Int) n
+
+fn nat_to_int_from (acc : Int) (n : Nat) : Int =
+  match n {
+    Zero ↦ acc;
+    Suc rest ↦ nat_to_int_from (add_int acc (1 : Int)) rest
+  }
+
+const int_zero : Int = 0
+
+const int_one : Int = 1
+
+pub proof zero for nat_to_int : Equal Int (nat_to_int Zero) int_zero = Proved
+
+pub proof suc for nat_to_int
+      (n : Nat)
+    : Equal Int (nat_to_int (Suc n)) (add_int (nat_to_int n) int_one) =
+  (proof suc for nat_to_int_from) n (0 : Int)
+
+proof suc for nat_to_int_from
+      (n : Nat)
+    : (acc : Int)
+      → Equal Int (nat_to_int_from acc (Suc n)) (add_int (nat_to_int_from acc n) int_one) =
+  match n {
+    Zero ↦ λacc. Refl;
+    Suc rest ↦ λacc. (proof suc for nat_to_int_from) rest (add_int acc (1 : Int))
+  }
+```
+
+There is no law that `nat_to_int (add a b)` is the sum of the two conversions.
+Its first case needs `add_int x 0` to equal `x` for every `x`. Ken computes
+`add_int` only on literals and has no `Int` law that proves that equation, and
+this package adds no axiom for it.
+
 ## How the document is layered
 
 `add` and `mul` recurse on their second argument. The third value-producing
@@ -364,10 +409,13 @@ The operations remain ordinary values and reduce on concrete naturals.
 const add_two_three : Nat = add (Suc (Suc Zero)) (Suc (Suc (Suc Zero)))
 
 const mul_two_three : Nat = mul (Suc (Suc Zero)) (Suc (Suc (Suc Zero)))
+
+const three_as_int : Int = nat_to_int (Suc (Suc (Suc Zero)))
 ```
 
 ## Trust derivation
 
 The operations and attached proofs are ordinary checked
 definitions. Structural recursion is on `Nat`; no trusted declaration or
-numeric instance is introduced.
+numeric instance is introduced. `nat_to_int` uses the registered primitive
+`add_int`, which is already in the trusted base.

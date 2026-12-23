@@ -77,6 +77,8 @@ import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
 
 import Data.Collections.Derived (list_append, map)
 
+import Data.Filesystem.Metadata (metadata_kind, metadata_mode, metadata_size)
+
 import Data.Numeric.Nat.Arithmetic (mul)
 
 const Relative : Type = List (List UInt8)
@@ -588,6 +590,26 @@ proc walk_child
             AFull
             (Result WalkFailure Listing)
             (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+        FileKind.KFifo ↦
+          host_pure
+            AFull
+            (Result WalkFailure Listing)
+            (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+        FileKind.KSocket ↦
+          host_pure
+            AFull
+            (Result WalkFailure Listing)
+            (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+        FileKind.KBlockDevice ↦
+          host_pure
+            AFull
+            (Result WalkFailure Listing)
+            (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+        FileKind.KCharDevice ↦
+          host_pure
+            AFull
+            (Result WalkFailure Listing)
+            (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
         FileKind.KFile ↦ walk_metadata cap root relative below listing;
         FileKind.KDirectory ↦ walk_metadata cap root relative below listing
       }
@@ -617,16 +639,22 @@ proc walk_metadata
               (Result WalkFailure Listing)
               (Err WalkFailure Listing (walk_error "cannot read metadata: " path));
           Ok metadata ↦
-            match metadata {
-              FileMetadata.MkFileMetadata size kind maybe_mode _ _ _ _ _ _ _ _ ↦
-                match maybe_mode {
-                  None ↦
-                    host_pure
-                      AFull
-                      (Result WalkFailure Listing)
-                      (Err WalkFailure Listing (walk_error "entry has no mode: " path));
-                  Some mode ↦ walk_observed cap root relative kind size mode below listing
-                }
+            match metadata_mode metadata {
+              None ↦
+                host_pure
+                  AFull
+                  (Result WalkFailure Listing)
+                  (Err WalkFailure Listing (walk_error "entry has no mode: " path));
+              Some mode ↦
+                walk_observed
+                  cap
+                  root
+                  relative
+                  (metadata_kind metadata)
+                  (metadata_size metadata)
+                  mode
+                  below
+                  listing
             }
         })
 
@@ -684,6 +712,26 @@ proc walk_observed
         (Result WalkFailure Listing)
         (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
     FileKind.KOther ↦
+      host_pure
+        AFull
+        (Result WalkFailure Listing)
+        (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+    FileKind.KFifo ↦
+      host_pure
+        AFull
+        (Result WalkFailure Listing)
+        (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+    FileKind.KSocket ↦
+      host_pure
+        AFull
+        (Result WalkFailure Listing)
+        (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+    FileKind.KBlockDevice ↦
+      host_pure
+        AFull
+        (Result WalkFailure Listing)
+        (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+    FileKind.KCharDevice ↦
       host_pure
         AFull
         (Result WalkFailure Listing)
@@ -977,13 +1025,9 @@ proc check_staged_size
         (match observed {
           Err _ ↦ ResourceBodyErr Bytes Unit (text "cannot read metadata of staging handle");
           Ok metadata ↦
-            match metadata {
-              FileMetadata.MkFileMetadata size _ _ _ _ _ _ _ _ _ _ ↦
-                match eq_int expected size {
-                  True ↦ ResourceBodyOk Bytes Unit MkUnit;
-                  False ↦
-                    ResourceBodyErr Bytes Unit (text "staging length does not match source")
-                }
+            match eq_int expected (metadata_size metadata) {
+              True ↦ ResourceBodyOk Bytes Unit MkUnit;
+              False ↦ ResourceBodyErr Bytes Unit (text "staging length does not match source")
             }
         }))
 

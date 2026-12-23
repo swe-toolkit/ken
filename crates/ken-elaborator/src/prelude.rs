@@ -262,6 +262,11 @@ canonical_runtime_roles! {
     create_or_truncate => "CreateOrTruncate",
     create_or_keep => "CreateOrKeep",
     option_none => "None",
+    // The rest of the Linux file kinds.
+    file_kind_fifo => "KFifo",
+    file_kind_socket => "KSocket",
+    file_kind_block_device => "KBlockDevice",
+    file_kind_char_device => "KCharDevice",
 }
 
 /// A zeroed placeholder `PreludeEnv` for `ElabEnv` construction. `GlobalId(0)`
@@ -1153,9 +1158,9 @@ fn register_prelude_inductives(elab: &mut ElabEnv) -> Result<(), ElabError> {
     .map_err(|e| ElabError::Internal(format!("prelude FileOperation failed: {}", e)))?;
     elab.elaborate_decl("data FileError = MkFileError FileOperation (Option Bytes) IOError")
         .map_err(|e| ElabError::Internal(format!("prelude FileError failed: {}", e)))?;
-    elab.elaborate_decl("data FileKind = KFile | KDirectory | KSymlink | KOther")
+    elab.elaborate_decl("data FileKind = KFile | KDirectory | KSymlink | KOther | KFifo | KSocket | KBlockDevice | KCharDevice")
         .map_err(|e| ElabError::Internal(format!("prelude FileKind failed: {}", e)))?;
-    elab.elaborate_decl("data FileMetadata = MkFileMetadata Int FileKind (Option Int) (Option Int) Int Int (Option Int) (Option Instant) (Option Instant) (Option Instant) (Option Instant)")
+    elab.elaborate_decl("data FileMetadata = MkFileMetadata Int FileKind (Option Int) (Option Int) Int Int (Option Int) (Option Instant) (Option Instant) (Option Instant) (Option Instant) (Option Int) (Option Int) (Option Int) Int (Option Int) (Option Int)")
         .map_err(|e| ElabError::Internal(format!("prelude FileMetadata failed: {}", e)))?;
     elab.elaborate_decl("data DirEntry = MkDirEntry Bytes FileKind")
         .map_err(|e| ElabError::Internal(format!("prelude DirEntry failed: {}", e)))?;

@@ -6,6 +6,8 @@ import Capability.Process.Exit (host_program)
 
 import Core.Classes.LawfulClasses (intToChar)
 
+import Data.Numeric.Nat.Arithmetic (nat_to_int)
+
 -- Rosetta Code: Factorial
 -- https://rosettacode.org/wiki/Factorial
 --
@@ -14,7 +16,7 @@ import Core.Classes.LawfulClasses (intToChar)
 -- Uses Nat structural recursion (the landed machinery from L2 + L3 prelude).
 -- Nat is the only type supporting structural pattern-match recursion on the
 -- predecessor; Int does not have a `Suc`/`Zero` decomposition.
--- `natToInt` converts the result to a readable Int for the oracle.
+-- `nat_to_int` converts the result to a readable Int for the oracle.
 --
 -- No gaps blocking this task. Decimal printing was blocked pending
 -- `wp/RTP1-interp-sharing` (eager-IH-computation cost, `natToDecimal`
@@ -30,13 +32,6 @@ fn natMul (a : Nat) (b : Nat) : Nat =
   match a {
     Zero ↦ Zero;
     Suc m ↦ natAdd b (natMul m b)
-  }
-
--- Convert a Nat to Int for human-readable output.
-fn natToInt (n : Nat) : Int =
-  match n {
-    Zero ↦ 0 : Int;
-    Suc m ↦ (1 : Int) + natToInt m
   }
 
 -- ── Factorial ────────────────────────────────────────────────────────────────
@@ -142,7 +137,7 @@ fn div10Fueled (fuel : Nat) (n : Nat) (q : Nat) : Nat =
 fn div10 (n : Nat) : Nat = div10Fueled n n Zero
 
 fn digitChar (d : Nat) : String =
-  match intToChar ((48 : Int) + natToInt d) {
+  match intToChar ((48 : Int) + nat_to_int d) {
     Some c ↦ list_char_to_string (Cons Char c (Nil Char));
     None ↦ list_char_to_string (Nil Char)
   }

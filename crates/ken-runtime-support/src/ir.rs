@@ -318,6 +318,11 @@ runtime_host_spine_v1! {
     px12_signal_2,
     px12_signal_3,
     px12_signal_4,
+    // The rest of the Linux file kinds append in the producer's order.
+    file_kind_fifo,
+    file_kind_socket,
+    file_kind_block_device,
+    file_kind_char_device,
 }
 
 /// The decoded, validated checked-runtime role record.

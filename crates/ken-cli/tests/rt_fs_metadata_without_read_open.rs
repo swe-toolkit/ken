@@ -64,12 +64,16 @@ fn kind_text (kind : FileKind) (five : Bool) : String =
     FileKind.KFile |-> sized five "KFile 5" "KFile other";
     FileKind.KDirectory |-> "KDirectory";
     FileKind.KSymlink |-> sized five "KSymlink 5" "KSymlink other";
-    FileKind.KOther |-> "KOther"
+    FileKind.KOther |-> "KOther";
+    FileKind.KFifo |-> "KFifo";
+    FileKind.KSocket |-> "KSocket";
+    FileKind.KBlockDevice |-> "KBlockDevice";
+    FileKind.KCharDevice |-> "KCharDevice"
   }
 
 fn metadata_text (metadata : FileMetadata) : String =
   match metadata {
-    FileMetadata.MkFileMetadata size kind _ _ _ _ _ _ _ _ _ |->
+    FileMetadata.MkFileMetadata size kind _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ |->
       kind_text kind (eq_int size (5 : Int))
   }
 "#;
@@ -339,7 +343,7 @@ fn file_metadata_describes_an_entry_without_reading_it() {
             ("five", "KFile 5"),
             ("plain", "KFile other"),
             ("absent", "NotFound"),
-            ("fifo", "KOther"),
+            ("fifo", "KFifo"),
             ("fifo/", "NotDirectory"),
             ("sealed", "KFile 5"),
             ("sealed-dir", "KDirectory"),
@@ -375,7 +379,7 @@ fn an_open_for_metadata_describes_an_entry_without_reading_it() {
         &[ANSWERS, DESCRIPTIONS, RESOURCE_METADATA],
         &[
             ("five", "KFile 5"),
-            ("fifo", "KOther"),
+            ("fifo", "KFifo"),
             ("sealed", "KFile 5"),
             ("sealed-dir/", "KDirectory"),
             (".", "KDirectory"),

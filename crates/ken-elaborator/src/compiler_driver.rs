@@ -3748,6 +3748,10 @@ fn emit_native_program_preparation(
                 file_kind_directory: host_spine.file_kind_directory.to_string(),
                 file_kind_symlink: host_spine.file_kind_symlink.to_string(),
                 file_kind_other: host_spine.file_kind_other.to_string(),
+                file_kind_fifo: host_spine.file_kind_fifo.to_string(),
+                file_kind_socket: host_spine.file_kind_socket.to_string(),
+                file_kind_block_device: host_spine.file_kind_block_device.to_string(),
+                file_kind_char_device: host_spine.file_kind_char_device.to_string(),
                 file_operation_rename: host_spine.file_operation_rename.to_string(),
                 file_operation_read_directory: host_spine.file_operation_read_directory.to_string(),
                 file_operation_create_directory: host_spine
@@ -4983,6 +4987,10 @@ fn checked_host_spine_v1(
         file_kind_directory: resolve_id(roles.file_kind_directory)?,
         file_kind_symlink: resolve_id(roles.file_kind_symlink)?,
         file_kind_other: resolve_id(roles.file_kind_other)?,
+        file_kind_fifo: resolve_id(roles.file_kind_fifo)?,
+        file_kind_socket: resolve_id(roles.file_kind_socket)?,
+        file_kind_block_device: resolve_id(roles.file_kind_block_device)?,
+        file_kind_char_device: resolve_id(roles.file_kind_char_device)?,
         file_operation_rename: resolve_id(roles.file_operation_rename)?,
         file_operation_read_directory: resolve_id(roles.file_operation_read_directory)?,
         file_operation_create_directory: resolve_id(roles.file_operation_create_directory)?,
@@ -5315,6 +5323,11 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         &spine.px12_signal_symbols[2],
         &spine.px12_signal_symbols[3],
         &spine.px12_signal_symbols[4],
+        // The rest of the Linux file kinds append in the same order.
+        &spine.file_kind_fifo,
+        &spine.file_kind_socket,
+        &spine.file_kind_block_device,
+        &spine.file_kind_char_device,
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());
@@ -10919,6 +10932,16 @@ mod d1b_role_c1_roster_identity {
             ),
             ("file_kind_symlink", record.spine.file_kind_symlink.clone()),
             ("file_kind_other", record.spine.file_kind_other.clone()),
+            ("file_kind_fifo", record.spine.file_kind_fifo.clone()),
+            ("file_kind_socket", record.spine.file_kind_socket.clone()),
+            (
+                "file_kind_block_device",
+                record.spine.file_kind_block_device.clone(),
+            ),
+            (
+                "file_kind_char_device",
+                record.spine.file_kind_char_device.clone(),
+            ),
             (
                 "file_operation_rename",
                 record.spine.file_operation_rename.clone(),

@@ -88,10 +88,14 @@ const VECTORS: &[(u16, &str, &str, &str)] = &[
     (0o7777, "KFile", "-rwsrwsrwt", "7777"),
     (0o0755, "KDirectory", "drwxr-xr-x", "755"),
     (0o0755, "KSymlink", "lrwxr-xr-x", "755"),
+    (0o0644, "KFifo", "prw-r--r--", "644"),
+    (0o0755, "KSocket", "srwxr-xr-x", "755"),
+    (0o0660, "KBlockDevice", "brw-rw----", "660"),
+    (0o0666, "KCharDevice", "crw-rw-rw-", "666"),
     (0o0755, "KOther", "?rwxr-xr-x", "755"),
 ];
 
-/// Normative compatibility vectors: the fourteen GNU rows and three kind
+/// Normative compatibility vectors: the GNU rows and the derived kind
 /// cases. By-value observations, not a decoder round-trip. In particular
 /// 4000 distinguishes `S` from `s`, and 1755 distinguishes sticky from
 /// set-group-ID; 1000 and 0755 also distinguish sticky from group execute.
