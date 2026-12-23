@@ -1,7 +1,7 @@
 ---
 id: RT-FS-METADATA-OWNER-BLOCKS-KIND
 title: "FileMetadata has no owner, group or allocated size, and calls a FIFO, a socket and a device all KOther, although the statx reply already holds each. ls -l, stat and du without --apparent-size cannot be written. Carry them"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T1

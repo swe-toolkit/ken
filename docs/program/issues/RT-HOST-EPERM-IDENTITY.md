@@ -1,7 +1,7 @@
 ---
 id: RT-HOST-EPERM-IDENTITY
 title: "chmod on a file you do not own fails with EPERM, and Ken reports PermissionDenied, the same cause as an unreadable file, so every tool prints Permission denied where GNU prints Operation not permitted. Keep the two apart"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1

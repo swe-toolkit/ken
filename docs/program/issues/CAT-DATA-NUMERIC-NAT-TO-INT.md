@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-NUMERIC-NAT-TO-INT
 title: "Fifteen files each write their own Nat to Int conversion, three of them in the catalog. Export one from Data.Numeric.Nat.Arithmetic with its laws, and import it"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T2
