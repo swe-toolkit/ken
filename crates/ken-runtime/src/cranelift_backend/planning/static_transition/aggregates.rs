@@ -29,7 +29,7 @@ use super::continuations::{
     ContinuationValueSourceAuthority, ExactAliasProbe,
 };
 use super::{
-    inline_synthesized_seat_emission_owners, occurrence_authority,
+    UnitEmissionOrigins, inline_synthesized_seat_emission_owners, occurrence_authority,
     occurrence_subtree_contains,
     planner_capacity_error, planner_error, AbiCaptureProvenance, AbiUnitDefinition,
     BoundaryReferentOwner, ContinuationCallIdentity, ContinuationEmissionOwner,
@@ -6391,6 +6391,7 @@ fn source_child_residual_owner(
 pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate_ownership_plan(
     plan: &StaticTransitionPlan<'_>,
 ) -> Result<Vec<PlannedAggregateOwnership>, CraneliftBackendError> {
+    let origins = UnitEmissionOrigins::of(plan)?;
     let mut records = Vec::new();
     for occurrence in plan.source_occurrences.iter().flatten() {
         let shape = match occurrence.expr {
@@ -6511,7 +6512,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
             continue;
         };
         let seat = occurrence.static_origin;
-        for owner in inline_synthesized_seat_emission_owners(plan, seat)? {
+        for owner in inline_synthesized_seat_emission_owners(plan, &origins, seat)? {
             for semantic_use in &uses {
                 let mut children = Vec::with_capacity(semantic_use.children.len());
                 for (position, child) in semantic_use.children.iter().enumerate() {
@@ -6583,7 +6584,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
     // record has no fields, so no compiler-created field-name authority is
     // needed or inferred.
     for (seat, position) in unit_boundary_environment_fields(plan)? {
-        for owner in inline_synthesized_seat_emission_owners(plan, seat)? {
+        for owner in inline_synthesized_seat_emission_owners(plan, &origins, seat)? {
             records.push(PlannedAggregateOwnership {
                 id: AggregateOccurrenceId(0),
                 producer: AggregateOccurrenceProducer::SynthesizedUse {
@@ -6617,7 +6618,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
         };
         let seat = occurrence.static_origin;
         let _ = captures;
-        let mut owners = inline_synthesized_seat_emission_owners(plan, seat)?;
+        let mut owners = inline_synthesized_seat_emission_owners(plan, &origins, seat)?;
         owners.extend(
             continuation_result_proofs
                 .iter()
@@ -6716,7 +6717,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
             if !matches!(plan.planned_occurrence_expr(member)?, RuntimeExpr::LexicalClosure { .. }) {
                 continue;
             }
-            for owner in inline_synthesized_seat_emission_owners(plan, member)? {
+            for owner in inline_synthesized_seat_emission_owners(plan, &origins, member)? {
                 let Some(environment) = records.iter().find(|record| {
                     matches!(
                         &record.producer,
@@ -11610,6 +11611,7 @@ impl StaticTransitionPlan<'_> {
             }
         }
         let emitted_units = self.emittable_units()?;
+        let origins = UnitEmissionOrigins::of(self)?;
         let mut records = BTreeSet::new();
         for (&(declaration, _), members) in self.closure_argument_flows() {
             for &member in members {
@@ -11619,7 +11621,7 @@ impl StaticTransitionPlan<'_> {
                 ) {
                     continue;
                 }
-                let owners = inline_synthesized_seat_emission_owners(self, member)?;
+                let owners = inline_synthesized_seat_emission_owners(self, &origins, member)?;
                 if owners.is_empty() {
                     return Err(unpaired());
                 }
@@ -11786,12 +11788,16 @@ pub(super) fn issue_closure_argument_flow_carriers(
     plan: &StaticTransitionPlan<'_>,
 ) -> Result<Vec<ClosureArgumentFlowCarrier>, CraneliftBackendError> {
     let mut carriers = Vec::new();
+    if plan.closure_argument_flows().is_empty() {
+        return Ok(carriers);
+    }
+    let origins = UnitEmissionOrigins::of(plan)?;
     for (&(declaration, position), members) in plan.closure_argument_flows() {
         for &member in members {
             if !matches!(plan.planned_occurrence_expr(member)?, RuntimeExpr::LexicalClosure { .. }) {
                 continue;
             }
-            for owner in inline_synthesized_seat_emission_owners(plan, member)? {
+            for owner in inline_synthesized_seat_emission_owners(plan, &origins, member)? {
                 let find = |root: SynthesizedAggregateRoot, role: SynthesizedAggregateRole| {
                     plan.aggregate_ownership.iter().find(|record| {
                         matches!(
@@ -12017,9 +12023,10 @@ fn boundary_bind_continuation_is_authorized(
 
     // Both values are emitted in the same owner. Otherwise a source occurrence
     // could borrow another specialization's environment record.
-    if !inline_synthesized_seat_emission_owners(plan, seat)?
+    let origins = UnitEmissionOrigins::of(plan)?;
+    if !inline_synthesized_seat_emission_owners(plan, &origins, seat)?
         .contains(&environment.owner())
-        || !inline_synthesized_seat_emission_owners(plan, *resume_site)?
+        || !inline_synthesized_seat_emission_owners(plan, &origins, *resume_site)?
             .contains(&environment.owner())
     {
         return Ok(false);
@@ -13679,7 +13686,8 @@ mod tests {
             .find(|occurrence| matches!(occurrence.expr, RuntimeExpr::Effect { .. }))
             .expect("the fixture has an effect seat")
             .static_origin;
-        let owner = *inline_synthesized_seat_emission_owners(&plan, seat)
+        let origins = UnitEmissionOrigins::of(&plan).expect("the units' origins read");
+        let owner = *inline_synthesized_seat_emission_owners(&plan, &origins, seat)
             .expect("the seat has emission owners")
             .first()
             .expect("a seat is emitted by at least its own predeclared unit");

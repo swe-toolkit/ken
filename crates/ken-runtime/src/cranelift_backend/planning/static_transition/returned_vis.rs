@@ -440,10 +440,11 @@ impl StaticTransitionPlan<'_> {
             // A relay can be minted in an emitted specialization body even
             // when no prefusion result edge points at its construct. The
             // producer, not its eventual response row, needs the record tail.
+            let origins = super::UnitEmissionOrigins::of(self)?;
             for relay in protocol.contexts.iter().flat_map(|context| &context.members)
                 .filter(|member| member.relay)
             {
-                for owner in super::emission_owners_containing(self, relay.origin)? {
+                for owner in super::emission_owners_containing(self, &origins, relay.origin)? {
                     graft_frames.insert(match owner {
                         super::ContinuationEmissionOwner::Predeclared(unit) =>
                             PendingVisFrameOwner::Unit(unit),
