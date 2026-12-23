@@ -116,13 +116,16 @@ fn run_reference(name: &str, source: &str) -> (i32, String) {
 /// The native run's exit status and output, or the refusal's text.
 fn native(source: &str) -> Result<(i32, String), String> {
     let dir = tempfile::tempdir().expect("isolated artifact directory");
+    // The starter profile's 64 nodes are fewer than the last response row needs.
+    let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
+    profile.invocation.nodes = 1024;
     let built = ken_cli::build_native_program_with_roots(
         source,
         ken_cli::SourceFormat::Ken,
         &catalog_roots(),
         "native-program",
         dir.path(),
-        ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+        profile,
     )
     .map_err(|error| error.to_string())?;
     let run = std::process::Command::new(&built.artifact.executable_path)
@@ -325,8 +328,8 @@ proc start (first : Int) (second : Int) : HostIO AFull ExitCode visits [Console]
 /// Promise class: durable invariant. MEASURED: each program passes closures to
 /// a function that uses them after an operation answers, and exits as the
 /// interpreter does. In the last one the closure computes the offset that the
-/// operation writes at, 8, from three captured words; any two of them exchanged
-/// put the write past the end of the buffer, and the program exits with 170.
+/// operation writes at, 8, from three captured words; `u` and `v` exchanged put
+/// the write past the end of the buffer, and the program exits with 170.
 /// CLAIMED: a closure over a function parameter reaches an operation's
 /// arguments and its response. THE GAP: one operation.
 #[test]
