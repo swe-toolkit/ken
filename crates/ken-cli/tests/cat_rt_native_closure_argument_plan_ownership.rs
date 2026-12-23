@@ -64,6 +64,10 @@
 use std::os::unix::{ffi::OsStrExt, process::CommandExt};
 use std::path::{Path, PathBuf};
 
+#[path = "support/native_frames.rs"]
+mod native_frames;
+use native_frames::assert_no_call_kept_on_a_cycle;
+
 use ken_runtime::boundary_resource_profile::{
     BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
     RuntimeResourceLimitsV2,
@@ -73,7 +77,8 @@ use ken_runtime::{
     CapturingWorkerDefinitionObservation, ClosureArgumentResponseRowObservation,
     LabelledDispatchObservation,
     SelectedPendingCallAdmissionObservation, SelectedPendingCallOutcomeObservation,
-    SelfTailCallObservation, StaticFormalRunObservation, TemplateOnlyOverrideObservation,
+    SelfTailCallObservation, StaticFormalRunObservation, TailCallCycleObservation,
+    TemplateOnlyOverrideObservation,
 };
 
 const LSCA_REFUSAL: &str = concat!(
@@ -179,6 +184,8 @@ struct Observed {
     /// Per compilation, every capturing worker lowering could define: live
     /// (with its first emitting caller and instruction kind) or dead.
     worker_definitions: Vec<Vec<CapturingWorkerDefinitionObservation>>,
+    /// Every cycle of tail calls that lowering defined as a loop.
+    tail_call_cycles: Vec<TailCallCycleObservation>,
     /// Every dispatch over a saved continuation's labels, as emitted.
     labelled_dispatches: Vec<LabelledDispatchObservation>,
 }
@@ -259,18 +266,22 @@ fn build_source_observed(
                         (run(), Vec::new())
                     }
                 };
-                let (((observed, template_only_overrides), worker_definitions), labelled_dispatches) =
-                    ken_runtime::with_labelled_dispatch_observations(|| {
-                        ken_runtime::with_capturing_worker_definition_observations(|| {
-                            ken_runtime::with_template_only_override_observations(|| {
-                                if suppress_reissue {
-                                    ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
-                                } else {
-                                    windowed()
-                                }
-                            })
+                let definitions = || {
+                    ken_runtime::with_capturing_worker_definition_observations(|| {
+                        ken_runtime::with_template_only_override_observations(|| {
+                            if suppress_reissue {
+                                ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
+                            } else {
+                                windowed()
+                            }
                         })
-                    });
+                    })
+                };
+                let cycles = || ken_runtime::with_tail_call_cycle_observations(definitions);
+                let (
+                    (((observed, template_only_overrides), worker_definitions), tail_call_cycles),
+                    labelled_dispatches,
+                ) = ken_runtime::with_labelled_dispatch_observations(cycles);
                 let ((((((built, families), rows), runs), environment_refusals), admissions), meet_refusals) =
                     observed;
                 let (built, refusal, code) = match built {
@@ -296,6 +307,7 @@ fn build_source_observed(
                     template_only_overrides,
                     admissions,
                     worker_definitions,
+                    tail_call_cycles,
                     labelled_dispatches,
                 }
             })
@@ -584,6 +596,7 @@ fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
             );
         }
     }
+    assert_no_call_kept_on_a_cycle("line_service", &observed.tail_call_cycles);
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and
@@ -1019,6 +1032,7 @@ fn build_and_run_source_with(example: &str, source: &str, arguments: &[Vec<u8>])
                         template_only_overrides: Vec::new(),
                         admissions,
                         worker_definitions: Vec::new(),
+                        tail_call_cycles: Vec::new(),
                         labelled_dispatches: Vec::new(),
                     },
                     self_tail_calls,

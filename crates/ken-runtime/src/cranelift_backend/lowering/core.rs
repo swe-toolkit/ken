@@ -3287,7 +3287,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         response_bracket_exits,
         deferred_bracket_owner_closes: Vec::new(),
         worker_demand: Default::default(),
-        self_tail_calls: Default::default(),
+        tail_calls: Default::default(),
         bracket_view,
         bracket_clause_body: None,
         bracket_ledger,
@@ -3421,7 +3421,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         // emitted capturing-worker references are read at its definition.
         super::units::open_capturing_worker_demand(&mut compiler, unit_bundle)?;
         compiler
-            .self_tail_calls
+            .tail_calls
             .record_store_scalar(helpers.boundary_value_abi.store_scalar);
         super::units::define_static_continuation_fusion_bodies(
             &mut module,
@@ -3556,6 +3556,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
             process_mode,
             project_public_scalar_root,
         )?;
+        compiler.tail_calls.define_held_functions(&mut module)?;
         compiler.recursive_call_markers.close()?;
         // Every generated `Function` that can own a causal token now exists
         // and has recorded itself, so the composite closeout runs here.

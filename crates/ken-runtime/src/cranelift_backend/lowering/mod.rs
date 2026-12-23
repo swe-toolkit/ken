@@ -26,8 +26,13 @@ mod bracket_ledger;
 mod bracket_emission;
 mod carried_resume;
 mod self_tail_call;
+mod tail_call_cycle;
 #[cfg(feature = "px8-ds-test-support")]
 pub use self_tail_call::{with_self_tail_call_observations, SelfTailCallObservation};
+#[cfg(feature = "px8-ds-test-support")]
+pub use tail_call_cycle::{
+    with_tail_call_cycle_observations, CycleCallObservation, TailCallCycleObservation,
+};
 use bracket_ledger::BracketSettlementLedger;
 use frame_validation::{FrameEventKind, FrameEvents, FrameTerminalKind};
 
@@ -3718,7 +3723,7 @@ struct Lowering<'a> {
     worker_demand: units::CapturingWorkerDemand,
     /// RT-NATIVE-BRACKET-CONTINUATION-CONSTANT-STACK: what running a self tail
     /// call as a loop needs to know beyond the Function.
-    self_tail_calls: self_tail_call::SelfTailCallFacts,
+    tail_calls: self_tail_call::TailCallFacts,
     bracket_view: BracketSettlementControlView,
     /// Exact source body currently being lowered into this function. The
     /// return-clause check must not infer it from an emission owner: one raw
