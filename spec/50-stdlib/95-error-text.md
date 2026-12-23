@@ -112,5 +112,20 @@ uses the existing `Bytes` view of [§18a](../10-kernel/18a-primitive-registry.md
 This package adds no native lowering; a native client needs the compiler
 support for the integer division used by `render_decimal`.
 
+## 5. Host cause of a resource error
+
+```ken
+pub fn resource_io_error (e : ResourceError) : Option IOError
+```
+
+For `ResourceHostIO cause` and `ReleaseFailed _ _ cause`, the function
+returns `Some IOError cause` with the payload unchanged. For every other
+constructor it returns `None IOError`. The match names each constructor
+explicitly: adding a constructor requires a new arm.
+
+This operation neither performs I/O nor renders text. A caller can use
+`io_error_text` on a present cause and choose its own wording when the
+result is `None`.
+
 [package]: ../../catalog/packages/Capability/System/ErrorText.ken.md
 [seed]: ../../conformance/stdlib/system/seed-error-text.md

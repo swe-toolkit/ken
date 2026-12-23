@@ -29,6 +29,22 @@ import Data.Text.Lines (is_newline)
 
 import Capability.Parsing.Numeric (render_decimal)
 
+pub fn resource_io_error (e : ResourceError) : Option IOError =
+  match e {
+    ResourceError.ResourceHostIO cause ↦ Some IOError cause;
+    ResourceError.Closed ↦ None IOError;
+    ResourceError.MalformedResource ↦ None IOError;
+    ResourceError.RightNotHeld _ _ ↦ None IOError;
+    ResourceError.ReleaseFailed _ _ cause ↦ Some IOError cause;
+    ResourceError.ResourceKindMismatch _ _ ↦ None IOError;
+    ResourceError.BufferLimit ↦ None IOError;
+    ResourceError.AllocationFailed ↦ None IOError;
+    ResourceError.InvalidOffset ↦ None IOError;
+    ResourceError.InvalidBounds ↦ None IOError;
+    ResourceError.NoProgress ↦ None IOError;
+    ResourceError.MappingLimit ↦ None IOError
+  }
+
 pub fn io_error_text (e : IOError) : Bytes = list_to_bytes (io_error_octets e)
 
 pub fn errno_text (n : Int) : Bytes = list_to_bytes (errno_octets n)
@@ -306,6 +322,10 @@ has a bare errno. For example, `io_error_text (IOError.Other 28)` gives
 `No space left on device`, and `errno_text 20` gives `Not a directory`.
 Neither function performs I/O. Use `Capability.Filesystem.Errors` to
 print a constructor name instead of a reason.
+
+Given a `ResourceError`, call `resource_io_error` to find its host cause.
+Pass the payload of `Some` to `io_error_text` for a reason, or choose the
+program's own words on `None`.
 
 ## Laws & proofs
 
