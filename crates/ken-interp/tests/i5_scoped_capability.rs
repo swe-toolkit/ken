@@ -16,6 +16,7 @@ struct FsEnv {
     elab: ken_elaborator::ElabEnv,
     read_bytes: ken_kernel::GlobalId,
     write_file: ken_kernel::GlobalId,
+    append_file: ken_kernel::GlobalId,
     change_mode: ken_kernel::GlobalId,
     file_metadata: ken_kernel::GlobalId,
     afull: ken_kernel::GlobalId,
@@ -34,6 +35,7 @@ fn fs_env() -> FsEnv {
     FsEnv {
         read_bytes: get("read_bytes"),
         write_file: get("write_file"),
+        append_file: get("append_file"),
         change_mode: get("change_mode"),
         file_metadata: get("file_metadata"),
         afull: get("AFull"),
@@ -49,6 +51,7 @@ fn fs_env() -> FsEnv {
 enum DriverOp<'a> {
     Read,
     Write(&'a [u8]),
+    Append(&'a [u8]),
     ChangeMode(i64),
     Metadata,
 }
@@ -64,6 +67,7 @@ fn drive(
     let id = match op {
         DriverOp::Read => env.read_bytes,
         DriverOp::Write(_) => env.write_file,
+        DriverOp::Append(_) => env.append_file,
         DriverOp::ChangeMode(_) => env.change_mode,
         DriverOp::Metadata => env.file_metadata,
     };
@@ -106,6 +110,9 @@ fn drive(
             &env.elab.env,
             &mut store,
         );
+    } else if let DriverOp::Append(bytes) = op {
+        let bytes = EvalVal::Bytes(bytes.to_vec());
+        tree = ken_interp::apply(tree, bytes, &env.elab.env, &mut store);
     } else if let DriverOp::ChangeMode(mode) = op {
         tree = ken_interp::apply(tree, EvalVal::Int(mode), &env.elab.env, &mut store);
     }
@@ -320,11 +327,12 @@ fn metadata_reports_a_final_link_itself_or_follows_it_by_policy_on_both_hosts() 
 /// Promise class: durable invariant (ADR 0017 §3b step 4).
 ///
 /// MEASURED: on `PosixHost` under `FollowWithinScope`, a link that ends at a
-/// directory the resolver already holds: reading or replacing it is
-/// `IsDirectory`, and changing its mode changes that directory. CLAIMED: the
-/// resolver holds parents without opening them for reading, and never hands
-/// such a hold to an operation that reads or writes. THE GAP: an append and
-/// the other two policies resolve as this write does, but are not driven.
+/// directory the resolver already holds: reading, replacing or appending to
+/// it is `IsDirectory`, and changing its mode changes that directory. The
+/// directory is unreadable for the write and the append, so opening it for
+/// reading would give `PermissionDenied`. CLAIMED: the resolver refuses a
+/// write there without opening the directory again. THE GAP: the other two
+/// write policies resolve as this one does, but are not driven.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
@@ -347,8 +355,17 @@ fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
             SymlinkPolicy::FollowWithinScope,
         )
         .unwrap();
+    let allow = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(directory.join("dir1"), mode).unwrap();
+    };
     for path in [b"self".as_slice(), b"real/up"] {
-        for operation in [DriverOp::Read, DriverOp::Write(b"new")] {
+        for (mode, operation) in [
+            (0o755, DriverOp::Read),
+            (0o311, DriverOp::Write(b"new")),
+            (0o311, DriverOp::Append(b"new")),
+        ] {
+            allow(mode);
             let answer = drive(&env, &mut posix, &cap, path, operation);
             assert_err(&env, &answer);
             let EvalVal::Ctor { args, .. } = &answer else {
@@ -367,11 +384,7 @@ fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
             let found = std::fs::metadata(directory.join("dir1")).unwrap();
             found.permissions().mode() & 0o7777
         };
-        std::fs::set_permissions(
-            directory.join("dir1"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        allow(0o755);
         assert_ok(
             &env,
             &drive(&env, &mut posix, &cap, path, DriverOp::ChangeMode(0o700)),
