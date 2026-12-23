@@ -774,7 +774,7 @@ impl StrictHead<'_> {
                     if self.work.faults.mentions(env, &cur) {
                         return (kept, cur);
                     }
-                    return (kept, whnf(env, ctx, &cur));
+                    return (kept, whnf_admitted(env, self.checked, ctx, &cur));
                 }
                 Term::Const { id, ref level_args } => match env.transparent_body(id) {
                     Some((params, body)) => cur = subst_levels(&body, &params, level_args),
