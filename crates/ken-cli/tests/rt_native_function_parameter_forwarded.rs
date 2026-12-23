@@ -263,20 +263,19 @@ proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console
 }
 
 /// Promise class: durable invariant. MEASURED: the closure keeps `u` = 1 and
-/// `v` = 2 and passes on `next`, which captured 4; after an effect the exit
-/// status is `100 * u + 10 * v + 4`. CLAIMED: each captured word is read from
-/// its own place, since any two of them exchanged give another status. THE GAP:
-/// three words of one type.
+/// `v` = 2, passes on `next`, which captured 4, and calls back into the
+/// function that made it after an effect. The exit status is
+/// `100 * u + 10 * v + 4`. CLAIMED: each captured word is read from its own
+/// place, since any two of them exchanged give another status. THE GAP: three
+/// words of one type.
 #[test]
 fn a_nested_closure_keeps_its_captured_words_in_order() {
     let declarations = r#"proc handle (fuel : Nat) (go : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
   match fuel { Zero ↦ line Zero "handle" (go (0 : Int)); Suc s ↦ handle s go }
-proc finish (fuel : Nat) (total : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
-  match fuel { Zero ↦ next total; Suc s ↦ finish s total next }
 proc walk (fuel : Nat) (u : Int) (v : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
   match fuel {
-    Zero ↦ next u;
-    Suc _ ↦ handle (Suc Zero) (λd. finish (Suc Zero) (add_int d (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int)))) next)
+    Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int)));
+    Suc s ↦ handle (Suc Zero) (λd. walk s (add_int u d) v next)
   }
 proc start (first : Int) (second : Int) : HostIO AFull ExitCode visits [Console] =
   walk (Suc Zero) first (add_int first (1 : Int)) (λm. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m second))))"#;
