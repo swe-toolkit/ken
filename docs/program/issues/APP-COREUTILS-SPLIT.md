@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-SPLIT
 title: "Add split: cut a file or standard input into pieces by lines or by bytes, into numbered files or, with --filter, into one command per piece. First tool that feeds a child through a pipe piece by piece"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

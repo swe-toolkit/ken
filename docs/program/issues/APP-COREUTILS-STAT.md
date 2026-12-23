@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-STAT
 title: "Add stat: print a file's metadata under a format, as GNU stat -c and stat -t do. First client of the format scanner's stat dialect and of the owner, group, block and device fields"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
