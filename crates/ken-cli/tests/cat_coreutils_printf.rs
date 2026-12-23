@@ -9,7 +9,7 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 // A run took 19 to 37 s on a busy shared machine, checking included. The
@@ -18,6 +18,21 @@ const RUN: Duration = Duration::from_secs(240);
 
 /// The arguments, the output, the messages and the exit code.
 type Row = (&'static [&'static [u8]], &'static [u8], &'static str, i32);
+
+/// Where standard output goes.
+#[derive(Clone, Copy, PartialEq)]
+enum Output {
+    /// A file of its own.
+    Apart,
+    /// The file that standard error goes to.
+    Together,
+    /// `/dev/full`, where every write fails.
+    Full,
+    /// A pipe that nobody reads.
+    Unread,
+    /// Nowhere: the descriptor is closed.
+    Closed,
+}
 
 const REPEAT_ROWS: [Row; 4] = [
     (&[b"%s-%s\\n", b"a", b"b", b"c"], b"a-b\nc-\n", "", 0),
@@ -203,6 +218,87 @@ const DIVERGENCE_ROWS: [Row; 6] = [
     (&[b"--version"], b"--version", "", 0),
 ];
 
+/// One of the tool's stated divergences that depends on where its output goes
+/// or on `POSIXLY_CORRECT`.
+struct Stated {
+    name: &'static str,
+    /// What GNU does.
+    gnu: &'static str,
+    args: &'static [&'static [u8]],
+    output: Output,
+    posixly_correct: bool,
+    /// What the tool writes to its own output file, if it has one.
+    stdout: &'static [u8],
+    stderr: &'static str,
+    code: i32,
+}
+
+const STATED_ROWS: [Stated; 6] = [
+    Stated {
+        name: "a `*` in a refused directive reads no argument",
+        gnu: "complains about 'x' first",
+        args: &[b"%*y", b"x"],
+        output: Output::Apart,
+        posixly_correct: false,
+        stdout: b"",
+        stderr: "printf: %*y: invalid conversion specification\n",
+        code: 1,
+    },
+    Stated {
+        name: "POSIXLY_CORRECT is not read",
+        gnu: "gives no warning",
+        args: &[b"%d\\n", b"'AB"],
+        output: Output::Apart,
+        posixly_correct: true,
+        stdout: b"65\n",
+        stderr: "printf: warning: B: character(s) following character constant have been ignored\n",
+        code: 0,
+    },
+    Stated {
+        name: "output comes before every message",
+        gnu: "writes `a`, the first message, `0` and the second message",
+        args: &[b"a%d%y\\n", b"x"],
+        output: Output::Together,
+        posixly_correct: false,
+        stdout: b"",
+        stderr: "a0printf: 'x': expected a numeric value\n\
+                 printf: %y: invalid conversion specification\n",
+        code: 1,
+    },
+    Stated {
+        name: "a write error after a message has its reason",
+        gnu: "ends with `printf: write error` alone",
+        args: &[b"a%d%y\\n", b"x"],
+        output: Output::Full,
+        posixly_correct: false,
+        stdout: b"",
+        stderr: "printf: 'x': expected a numeric value\n\
+                 printf: %y: invalid conversion specification\n\
+                 printf: write error: No space left on device\n",
+        code: 1,
+    },
+    Stated {
+        name: "a reader that has gone is a write error",
+        gnu: "dies of SIGPIPE without a message",
+        args: &[b"a"],
+        output: Output::Unread,
+        posixly_correct: false,
+        stdout: b"",
+        stderr: "printf: write error: Broken pipe\n",
+        code: 1,
+    },
+    Stated {
+        name: "a closed standard output takes every write",
+        gnu: "prints `printf: write error: Bad file descriptor` and exits 1",
+        args: &[b"a"],
+        output: Output::Closed,
+        posixly_correct: false,
+        stdout: b"",
+        stderr: "",
+        code: 0,
+    },
+];
+
 const WIDEST: usize = 65535;
 
 /// One column more is refused.
@@ -230,30 +326,47 @@ fn source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/printf/printf.ken.md")
 }
 
-/// Runs the tool, with stdout going to `/dev/full` if `full`, and returns its
-/// stdout, stderr and exit code.
-fn run(args: &[&[u8]], full: bool) -> (Vec<u8>, String, Option<i32>) {
+/// Runs the tool, and returns what it wrote to a stdout file of its own, its
+/// stderr and its exit code.
+fn run(args: &[&[u8]], output: Output, posixly_correct: bool) -> (Vec<u8>, String, Option<i32>) {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let (out, err) = (dir.path().join("out"), dir.path().join("err"));
-    let stdout = if full {
-        File::options().write(true).open("/dev/full").unwrap()
+    let stderr = File::create(&err).unwrap();
+    let ken = env!("CARGO_BIN_EXE_ken");
+    let mut command = if output == Output::Closed {
+        let mut shell = Command::new("sh");
+        shell.args(["-c", "exec \"$@\" >&-", "sh", ken]);
+        shell
     } else {
-        File::create(&out).unwrap()
+        Command::new(ken)
     };
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    let stdout = match output {
+        Output::Apart => Stdio::from(File::create(&out).unwrap()),
+        Output::Together => Stdio::from(stderr.try_clone().unwrap()),
+        Output::Full => Stdio::from(File::options().write(true).open("/dev/full").unwrap()),
+        Output::Unread => {
+            let (reader, writer) = std::io::pipe().unwrap();
+            drop(reader);
+            Stdio::from(writer)
+        }
+        Output::Closed => Stdio::null(),
+    };
     command
         .arg("run")
         .arg(source())
         .arg("--")
         .args(args.iter().map(|arg| OsStr::from_bytes(arg)))
         .current_dir(dir.path())
+        .env_remove("POSIXLY_CORRECT")
         .stdout(stdout)
-        .stderr(File::create(&err).unwrap());
+        .stderr(stderr);
+    if posixly_correct {
+        command.env("POSIXLY_CORRECT", "1");
+    }
     let code = finish(command, RUN);
-    let written = if full {
-        Vec::new()
-    } else {
-        std::fs::read(&out).unwrap()
+    let written = match output {
+        Output::Apart => std::fs::read(&out).unwrap(),
+        _ => Vec::new(),
     };
     let messages = std::fs::read(&err).unwrap();
     (written, String::from_utf8(messages).unwrap(), code)
@@ -261,10 +374,7 @@ fn run(args: &[&[u8]], full: bool) -> (Vec<u8>, String, Option<i32>) {
 
 /// Runs `command` to its end, or panics after `limit`.
 fn finish(mut command: Command, limit: Duration) -> Option<i32> {
-    command
-        .env_remove("RUST_MIN_STACK")
-        .env_remove("POSIXLY_CORRECT")
-        .stdin(std::process::Stdio::null());
+    command.env_remove("RUST_MIN_STACK").stdin(Stdio::null());
     let started = Instant::now();
     let mut child = command.spawn().expect("spawn");
     let status = loop {
@@ -288,7 +398,7 @@ fn assert_rows(rows: &[Row]) {
             .iter()
             .map(|arg| arg.escape_ascii().to_string())
             .collect();
-        let (written, messages, exit) = run(args, false);
+        let (written, messages, exit) = run(args, Output::Apart, false);
         assert_eq!(
             written.escape_ascii().to_string(),
             expected.escape_ascii().to_string(),
@@ -353,6 +463,27 @@ fn stated_divergences_from_gnu() {
     assert_rows(&DIVERGENCE_ROWS);
 }
 
+/// Promise class: normative compatibility vector; the tool's own output, its
+/// stated divergences in the order of the streams, a failed or refused write
+/// and the environment.
+#[test]
+fn stated_divergences_in_streams_and_environment() {
+    for row in &STATED_ROWS {
+        let (written, messages, exit) = run(row.args, row.output, row.posixly_correct);
+        assert_eq!(
+            (written.escape_ascii().to_string(), messages.as_str(), exit),
+            (
+                row.stdout.escape_ascii().to_string(),
+                row.stderr,
+                Some(row.code)
+            ),
+            "{}; GNU {}",
+            row.name,
+            row.gnu
+        );
+    }
+}
+
 /// Promise class: normative compatibility vector. The widest field the tool
 /// makes, which GNU makes too.
 #[test]
@@ -365,7 +496,7 @@ fn the_widest_field_is_written() {
 #[test]
 fn a_failed_write_is_reported() {
     for (args, message, code) in FULL_ROWS {
-        let (_, messages, exit) = run(args, true);
+        let (_, messages, exit) = run(args, Output::Full, false);
         assert_eq!((messages.as_str(), exit), (message, Some(code)));
     }
 }
