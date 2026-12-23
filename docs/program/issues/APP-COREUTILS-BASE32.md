@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-BASE32
 title: "The coreutils base32 tool does not exist. Build examples/base32 over the proved strict codec so its output matches base32 byte for byte, encoding and decoding"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

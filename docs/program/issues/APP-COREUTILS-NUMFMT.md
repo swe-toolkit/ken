@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-NUMFMT
 title: "The coreutils numfmt tool does not exist. Build examples/numfmt over Data.Text.HumanSize so numfmt --to=si|iec|iec-i matches GNU byte for byte on 64-bit counts"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

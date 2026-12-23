@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TSORT-DIAGNOSTICS-ONTO-SHELL-ESCAPE
 title: "tsort prints FILE raw in every diagnostic, where GNU 9.7 shell-quotes it. Quote it through Data.Text.ShellEscape"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

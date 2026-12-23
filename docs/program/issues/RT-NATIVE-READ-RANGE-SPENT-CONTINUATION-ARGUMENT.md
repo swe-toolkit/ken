@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-READ-RANGE-SPENT-CONTINUATION-ARGUMENT
 title: "After READ-RANGE AC-1, tree_mirror's native build refuses at ClosureArgument: parameter 10 (spent) of read_range_doubling is not passed unchanged at a recursive call. Lower the changed continuation argument, or have the Architect rule the refusal lawful"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1
