@@ -17,6 +17,18 @@ pub(in crate::cranelift_backend) struct ProducerAlternativeSet {
     pub(in crate::cranelift_backend) members: Vec<ContinuationCallIdentity>,
 }
 
+#[cfg(feature = "px8-ds-test-support")]
+impl ProducerAlternativeSet {
+    /// An identity with this set's owner and result that the set does not hold.
+    pub(super) fn foreign_test_member(&self) -> ContinuationCallIdentity {
+        let first = self.members.first().expect("an issued set has members");
+        (0..=self.members.len() as u32)
+            .map(|position| first.with_test_recursive_position(position))
+            .find(|identity| !self.members.contains(identity))
+            .expect("n issued identities leave a foreign recursive position among n + 1")
+    }
+}
+
 /// A reader either has the one original static producer or exactly the
 /// closed member set the planner issued for this owner and result.
 pub(in crate::cranelift_backend) enum ProducerResultResolution<'a> {
@@ -33,6 +45,19 @@ pub struct ProducerAlternativeReaderNegativeObservation {
     pub issued_members: usize,
     pub extra_member_refusal: Option<String>,
     pub dropped_member_refusal: Option<String>,
+    /// The same question asked of the checked-IH transports themselves.
+    /// `None` when the set's members have no transports in the final plan.
+    pub transports: Option<CheckedIhTransportReaderNegativeObservation>,
+}
+
+/// Test-only unrefined readers of one issued set's transports: the exact
+/// population, then one transport removed, then one given a foreign identity.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedIhTransportReaderNegativeObservation {
+    pub exact_resolves_every_member: bool,
+    pub dropped_transport_refusal: Option<String>,
+    pub foreign_transport_refusal: Option<String>,
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -60,6 +85,34 @@ pub fn with_producer_alternative_reader_negative_observations<T>(
             .expect("alternative reader observation window")
     });
     (result, observations)
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn producer_alternative_reader_negatives_active() -> bool {
+    PRODUCER_ALTERNATIVE_READER_NEGATIVES.with(|slot| slot.borrow().is_some())
+}
+
+/// Complete the newest row of one set, which this plan wrote when it issued
+/// the set and before it had transports.
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn record_checked_ih_transport_reader_negative(
+    set: &ProducerAlternativeSet,
+    transports: CheckedIhTransportReaderNegativeObservation,
+) {
+    PRODUCER_ALTERNATIVE_READER_NEGATIVES.with(|slot| {
+        slot.borrow_mut()
+            .as_mut()
+            .expect("the observer is active")
+            .iter_mut()
+            .rev()
+            .find(|row| {
+                row.result == set.result.0
+                    && row.issued_members == set.members.len()
+                    && row.transports.is_none()
+            })
+            .expect("the plan recorded this set when it issued it")
+            .transports = Some(transports);
+    });
 }
 
 impl StaticTransitionPlan<'_> {
@@ -120,19 +173,17 @@ impl StaticTransitionPlan<'_> {
     /// window and cannot change the plan or its emission.
     #[cfg(feature = "px8-ds-test-support")]
     pub(in crate::cranelift_backend) fn record_producer_alternative_reader_negatives(&self) {
-        let active = PRODUCER_ALTERNATIVE_READER_NEGATIVES.with(|slot| slot.borrow().is_some());
-        if !active {
+        if !producer_alternative_reader_negatives_active() {
             return;
         }
         for set in &self.producer_alternative_sets {
-            let [first, second] = set.members.as_slice() else {
-                continue;
-            };
-            let foreign = (0..=set.members.len() as u32)
-                .map(|position| first.with_test_recursive_position(position))
-                .find(|identity| !set.members.contains(identity))
-                .expect("two issued identities leave a foreign recursive position");
-            let extra = [first, second, &foreign];
+            let first = set.members.first().expect("an issued set has members");
+            let foreign = set.foreign_test_member();
+            let extra = set
+                .members
+                .iter()
+                .chain(std::iter::once(&foreign))
+                .collect::<Vec<_>>();
             let dropped = [first];
             let extra_member_refusal = self
                 .resolve_producer_alternative_members(&extra)
@@ -151,6 +202,7 @@ impl StaticTransitionPlan<'_> {
                         issued_members: set.members.len(),
                         extra_member_refusal,
                         dropped_member_refusal,
+                        transports: None,
                     });
             });
         }

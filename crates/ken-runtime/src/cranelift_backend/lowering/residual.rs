@@ -191,7 +191,7 @@ impl<'a> Lowering<'a> {
         Ok(match LabelledArm::judge(label, false, decodes) {
             LabelledArm::OnlyRefuses => {
                 let has_transport = plan.checked_ih_environment_transport_for_invocation(
-                    owner, Some(body), continuation_origin, recursive_position,
+                    owner, body, continuation_origin, recursive_position,
                 )?.is_some();
                 LabelledArm::judge(label, has_transport, decodes)
             }

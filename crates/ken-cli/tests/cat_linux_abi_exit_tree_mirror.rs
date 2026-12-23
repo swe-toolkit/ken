@@ -188,18 +188,18 @@ impl HostHandler for ScriptedHost {
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// Transition sentinel: retire or retarget when tree_mirror's first native
-/// refusal moves. RT-NATIVE-BRACKET-RESULT-MATCH-WRITING-ARMS owns this one,
-/// a planner invariant that two environment transports match one checked-IH
-/// invocation, and should move it.
+/// refusal moves. It is now a named refusal: the catalog's `sort` passes its
+/// comparison parameter on to `insert`, and that argument is not a closure
+/// written at the call.
 ///
-/// Before RT-NATIVE-TREE-MIRROR-K-CAPTURE-STATIC-SOURCE the first refusal was
-/// "a K capture has no closed static source coordinate", at the answer of
-/// `copy_mapping`'s mapping bracket. Reverting that package's join rule
-/// reddens this row with that text. A different first refusal is not evidence
-/// of this boundary. This is a diagnostic transition sentinel, not a normative
-/// behavior vector.
+/// Before RT-NATIVE-BRACKET-RESULT-MATCH-WRITING-ARMS the first refusal was
+/// "one checked-IH invocation resolves more than one authorized environment
+/// transport", at the two arms of `stage_bytes`. Reverting that package's
+/// planner change reddens this row with that text. A different first refusal is
+/// not evidence of this boundary. This is a diagnostic transition sentinel, not
+/// a normative behavior vector.
 #[test]
-fn tree_mirror_native_refuses_a_checked_ih_invocation_with_two_transports() {
+fn tree_mirror_native_refuses_a_comparison_passed_on_to_insert() {
     use ken_runtime::boundary_resource_profile::{
         BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
         RuntimeResourceLimitsV2,
@@ -243,10 +243,10 @@ fn tree_mirror_native_refuses_a_checked_ih_invocation_with_two_transports() {
                 assert_eq!(
                     error.to_string(),
                     concat!(
-                        "ObjectEmission/checked_process_object: Cranelift backend failure: ",
-                        "native static transition planner invariant failed; please report ",
-                        "this compiler bug: one checked-IH invocation resolves more than one ",
-                        "authorized environment transport"
+                        "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
+                        "ClosureArgument: the argument at parameter 1 of ",
+                        "decl:native-program::Data::Collections::Derived::insert is not a static ",
+                        "lexical closure"
                     ),
                     "first native build refusal changed: {error:?}"
                 );

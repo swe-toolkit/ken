@@ -182,6 +182,7 @@ pub use planning::{
     with_static_response_context_demand_mutation, with_static_response_feasibility_diagnostics,
     with_producer_alternative_reader_negative_observations,
     ProducerAlternativeReaderNegativeObservation,
+    CheckedIhTransportReaderNegativeObservation,
     with_pending_checked_ret_sink_applications,
     with_closure_argument_owner_refusal_families,
     with_boundary_environment_owner_refusal_observations, BoundaryEnvironmentOwnerRefusalObservation,
