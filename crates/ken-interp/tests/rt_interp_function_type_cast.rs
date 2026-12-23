@@ -216,12 +216,12 @@ const answer : Nat =
     });
 }
 
-/// Transition sentinel, retired by a cast between pair types. MEASURED: the
-/// kernel gives 2 for the second part of a pair that is itself the refined part
-/// of `(pair, proof)`, and the interpreter reports the hole. Erasure drops the
-/// proof and leaves the pair type unmarked, so a push through pairs that does
-/// not first tell the two apart returns the wrong part of this value. The event
-/// that retires this row must make it 2, never another value.
+/// Promise: durable invariant. MEASURED: the kernel and the interpreter both
+/// give 2 for the second part of a pair that is itself the refined part of
+/// `(pair, proof)`. CLAIMED: erasure drops the proof from the value and from its
+/// type alike, so the cast meets the pair the value is; a push that still saw
+/// the refinement as a pair would return the wrong part. THE GAP: one shape;
+/// the others are in `rt_interp_pair_type_cast`.
 #[test]
 fn a_refined_pair_is_not_cast_as_an_ordinary_pair() {
     on_stated_stack(|| {
@@ -239,7 +239,7 @@ const answer : Nat = (refined three at0 at1).1.1.2
 "
         ));
         assert_eq!(row.kernel_count(&row.body), Some(2));
-        assert_eq!(row.value, EvalVal::Unknown);
+        assert_eq!(row.count(&row.value).as_deref(), Some("2"));
     });
 }
 

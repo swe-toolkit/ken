@@ -1265,6 +1265,11 @@ fn resume<'a>(
             {
                 return Ctl::Return(tv);
             }
+            if !eq_type_eq(&av, &bv) {
+                if let Some((env, term)) = cast_push_sigma(&av, &bv, &ev, &tv, store) {
+                    return Ctl::Eval(Rc::new(env), TermRef::owned(Rc::new(term)));
+                }
+            }
             Ctl::Return(cast_reduce_in(av, bv, ev, tv, globals, store))
         }
         Kont::Eq(env, node, mut done) => {

@@ -1,0 +1,429 @@
+-- Each answer passes through a cast between two pair types, or between two
+-- types that hold a pair. Its theorem states the value the kernel computes.
+data Fin : Nat → Type where {
+  FZero : (n : Nat) → Fin (Suc n);
+  FSuc : (n : Nat) → Fin n → Fin (Suc n)
+}
+
+data Opt (a : Type) : Type where {
+  Non : Opt a;
+  Som : a → Opt a
+}
+
+fn Two (u : Nat) : Type = (a : Nat) × Nat
+
+data Refined (a : Type) : Type where {
+  MkRefined : ((p : ((w : Two Zero) × a)) × Equal Nat Zero Zero) → Refined a
+}
+
+data Checked (a : Type) : Type where {
+  MkChecked : (x : a) → Equal a x x → Checked a
+}
+
+data Late (a : Type) : Type where {
+  MkLate : Equal Nat Zero Zero → ((x : a) × Equal a x x) → Late a
+}
+
+fn value (n : Nat) (x : Fin n) : Nat =
+  match x {
+    FZero m ↦ Zero;
+    FSuc m i ↦ Suc (value m i)
+  }
+
+theorem same (n : Nat) : Equal Nat n n = Refl
+
+theorem itself (a : Type) (x : a) : Equal a x x = Refl
+
+const one : Nat = Suc Zero
+
+const two : Nat = Suc one
+
+const three : Nat = Suc two
+
+const at0 : Fin three = FZero two
+
+const at1 : Fin three = FSuc two (FZero one)
+
+const at2 : Fin three = FSuc two (FSuc one (FZero Zero))
+
+fn pair_of_data_at (n : Nat) (x : Fin n) (y : Fin n) : ((f : Fin n) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ (FZero m, Suc Zero);
+        FSuc _ j ↦ (FZero m, Suc Zero)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ (FZero m, Suc Zero);
+        FSuc _ j ↦ (FZero m, Suc Zero)
+      }
+  }
+
+const pair_of_data : Nat = (pair_of_data_at three at0 at1).2
+
+theorem pair_of_data_is : Equal Nat pair_of_data (Suc Zero) = same (Suc Zero)
+
+fn pair_with_function_at (n : Nat) (x : Fin n) (y : Fin n) : ((f : Fin n → Nat) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ (λz.value (Suc m) z, Zero);
+        FSuc _ j ↦ (λz.value (Suc m) z, Zero)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ (λz.value (Suc m) z, Zero);
+        FSuc _ j ↦ (λz.value (Suc m) z, Zero)
+      }
+  }
+
+const pair_with_function : Nat = (pair_with_function_at three at0 at1).1 at2
+
+theorem pair_with_function_is : Equal Nat pair_with_function (Suc (Suc Zero)) =
+  same (Suc (Suc Zero))
+
+fn function_to_pair_at (n : Nat) (x : Fin n) (y : Fin n) : Fin n → ((a : Fin n) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ λz. (z, value (Suc m) z);
+        FSuc _ j ↦ λz. (z, value (Suc m) z)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ λz. (z, value (Suc m) z);
+        FSuc _ j ↦ λz. (z, value (Suc m) z)
+      }
+  }
+
+const function_to_pair : Nat = (function_to_pair_at three at0 at1 at2).2
+
+theorem function_to_pair_is : Equal Nat function_to_pair (Suc (Suc Zero)) =
+  same (Suc (Suc Zero))
+
+fn option_of_pair_at (n : Nat) (x : Fin n) (y : Fin n) : Opt ((f : Fin n → Nat) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ Som ((f : Fin (Suc m) → Nat) × Nat) (λz.value (Suc m) z, Zero);
+        FSuc _ j ↦ Som ((f : Fin (Suc m) → Nat) × Nat) (λz.value (Suc m) z, Zero)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ Som ((f : Fin (Suc m) → Nat) × Nat) (λz.value (Suc m) z, Zero);
+        FSuc _ j ↦ Som ((f : Fin (Suc m) → Nat) × Nat) (λz.value (Suc m) z, Zero)
+      }
+  }
+
+const option_of_pair : Nat =
+  match option_of_pair_at three at0 at1 {
+    Non ↦ Zero;
+    Som h ↦ h.1 at2
+  }
+
+theorem option_of_pair_is : Equal Nat option_of_pair (Suc (Suc Zero)) = same (Suc (Suc Zero))
+
+fn nested_pair_at (n : Nat) (x : Fin n) (y : Fin n) : ((w : Two Zero) × (Fin n → Nat)) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ ((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z);
+        FSuc _ j ↦ ((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ ((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z);
+        FSuc _ j ↦ ((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z)
+      }
+  }
+
+const nested_pair : Nat = (nested_pair_at three at0 at1).1.2
+
+theorem nested_pair_is : Equal Nat nested_pair (Suc (Suc Zero)) = same (Suc (Suc Zero))
+
+fn refined_number_at (n : Nat) (x : Fin n) (y : Fin n) : ((z : Nat) × Equal Nat n n) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ (Suc Zero, Refl);
+        FSuc _ j ↦ (Suc Zero, Refl)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ (Suc Zero, Refl);
+        FSuc _ j ↦ (Suc Zero, Refl)
+      }
+  }
+
+const refined_number : Nat = (refined_number_at three at0 at1).1
+
+theorem refined_number_is : Equal Nat refined_number (Suc Zero) = same (Suc Zero)
+
+fn proof_packed_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : Equal Nat n n → ((z : Nat) × Equal Nat n n) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ λq. (Suc Zero, q);
+        FSuc _ j ↦ λq. (Suc Zero, q)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ λq. (Suc Zero, q);
+        FSuc _ j ↦ λq. (Suc Zero, q)
+      }
+  }
+
+const proof_packed : Nat = (proof_packed_at three at0 at1 (same three)).1
+
+theorem proof_packed_is : Equal Nat proof_packed (Suc Zero) = same (Suc Zero)
+
+fn closed_proof_packed_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : Equal Nat Zero Zero → ((z : Fin n) × Equal Nat Zero Zero) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ λq. (FZero m, q);
+        FSuc _ j ↦ λq. (FZero m, q)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ λq. (FZero m, q);
+        FSuc _ j ↦ λq. (FZero m, q)
+      }
+  }
+
+const closed_proof_packed : Nat =
+  Suc (value three (closed_proof_packed_at three at0 at1 (same Zero)).1)
+
+theorem closed_proof_packed_is : Equal Nat closed_proof_packed (Suc Zero) = same (Suc Zero)
+
+fn dependent_proof_at (n : Nat) (x : Fin n) (y : Fin n) : ((z : Fin n) × Equal (Fin n) z z) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ (FZero m, Refl);
+        FSuc _ j ↦ (FZero m, Refl)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ (FZero m, Refl);
+        FSuc _ j ↦ (FZero m, Refl)
+      }
+  }
+
+const dependent_proof : Nat = Suc (value three (dependent_proof_at three at0 at1).1)
+
+theorem dependent_proof_is : Equal Nat dependent_proof (Suc Zero) = same (Suc Zero)
+
+fn refined_pair_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : ((p : ((w : Two Zero) × (Fin n → Nat))) × Equal Nat Zero Zero) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved);
+        FSuc _ j ↦ (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved);
+        FSuc _ j ↦ (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved)
+      }
+  }
+
+const refined_pair : Nat = (refined_pair_at three at0 at1).1.1.2
+
+theorem refined_pair_is : Equal Nat refined_pair (Suc (Suc Zero)) = same (Suc (Suc Zero))
+
+fn refined_pair_function_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : ((p : ((w : Two Zero) × (Fin n → Nat))) × Equal Nat Zero Zero) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved);
+        FSuc _ j ↦ (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved);
+        FSuc _ j ↦ (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved)
+      }
+  }
+
+const refined_pair_function : Nat = (refined_pair_function_at three at0 at1).1.2 at2
+
+theorem refined_pair_function_is : Equal Nat refined_pair_function (Suc (Suc Zero)) =
+  same (Suc (Suc Zero))
+
+fn option_of_refined_pair_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : Opt ((p : ((w : Two Zero) × (Fin n → Nat))) × Equal Nat Zero Zero) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦
+          Som
+            ((p : ((w : Two Zero) × (Fin (Suc m) → Nat))) × Equal Nat Zero Zero)
+            (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved);
+        FSuc _ j ↦
+          Som
+            ((p : ((w : Two Zero) × (Fin (Suc m) → Nat))) × Equal Nat Zero Zero)
+            (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦
+          Som
+            ((p : ((w : Two Zero) × (Fin (Suc m) → Nat))) × Equal Nat Zero Zero)
+            (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved);
+        FSuc _ j ↦
+          Som
+            ((p : ((w : Two Zero) × (Fin (Suc m) → Nat))) × Equal Nat Zero Zero)
+            (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved)
+      }
+  }
+
+const option_of_refined_pair : Nat =
+  match option_of_refined_pair_at three at0 at1 {
+    Non ↦ Zero;
+    Som h ↦ h.1.1.2
+  }
+
+theorem option_of_refined_pair_is : Equal Nat option_of_refined_pair (Suc (Suc Zero)) =
+  same (Suc (Suc Zero))
+
+fn refined_pair_field_at (n : Nat) (x : Fin n) (y : Fin n) : Refined (Fin n → Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦
+          MkRefined
+            (Fin (Suc m) → Nat)
+            (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved);
+        FSuc _ j ↦
+          MkRefined
+            (Fin (Suc m) → Nat)
+            (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦
+          MkRefined
+            (Fin (Suc m) → Nat)
+            (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved);
+        FSuc _ j ↦
+          MkRefined
+            (Fin (Suc m) → Nat)
+            (((Suc Zero, Suc (Suc Zero)), λz.value (Suc m) z), Proved)
+      }
+  }
+
+const refined_pair_field : Nat =
+  match refined_pair_field_at three at0 at1 {
+    MkRefined h ↦ h.1.1.2
+  }
+
+theorem refined_pair_field_is : Equal Nat refined_pair_field (Suc (Suc Zero)) =
+  same (Suc (Suc Zero))
+
+fn proof_first_at (n : Nat) (x : Fin n) (y : Fin n) : ((q : Equal Nat n n) × Fin n) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ (Refl, FZero m);
+        FSuc _ j ↦ (Refl, FZero m)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ (Refl, FZero m);
+        FSuc _ j ↦ (Refl, FZero m)
+      }
+  }
+
+const proof_first : Nat = Suc (value three (proof_first_at three at0 at1).2)
+
+theorem proof_first_is : Equal Nat proof_first (Suc Zero) = same (Suc Zero)
+
+fn proof_field_at (n : Nat) (x : Fin n) (y : Fin n) : Checked ((f : Fin n) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦
+          MkChecked
+            ((f : Fin (Suc m)) × Nat)
+            (FZero m, Suc Zero)
+            (itself ((f : Fin (Suc m)) × Nat) (FZero m, Suc Zero));
+        FSuc _ j ↦
+          MkChecked
+            ((f : Fin (Suc m)) × Nat)
+            (FZero m, Suc Zero)
+            (itself ((f : Fin (Suc m)) × Nat) (FZero m, Suc Zero))
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦
+          MkChecked
+            ((f : Fin (Suc m)) × Nat)
+            (FZero m, Suc Zero)
+            (itself ((f : Fin (Suc m)) × Nat) (FZero m, Suc Zero));
+        FSuc _ j ↦
+          MkChecked
+            ((f : Fin (Suc m)) × Nat)
+            (FZero m, Suc Zero)
+            (itself ((f : Fin (Suc m)) × Nat) (FZero m, Suc Zero))
+      }
+  }
+
+const proof_field : Nat =
+  match (proof_field_at three at0 at1) {
+    MkChecked p q ↦ p.2
+  }
+
+theorem proof_field_is : Equal Nat proof_field (Suc Zero) = same (Suc Zero)
+
+fn proof_then_refined_field_at (n : Nat) (x : Fin n) (y : Fin n) : Late ((f : Fin n) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦
+          MkLate
+            ((f : Fin (Suc m)) × Nat)
+            (same Zero)
+            ((FZero m, Suc (Suc Zero)),
+              itself ((f : Fin (Suc m)) × Nat) (FZero m, Suc (Suc Zero)));
+        FSuc _ j ↦
+          MkLate
+            ((f : Fin (Suc m)) × Nat)
+            (same Zero)
+            ((FZero m, Suc (Suc Zero)),
+              itself ((f : Fin (Suc m)) × Nat) (FZero m, Suc (Suc Zero)))
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦
+          MkLate
+            ((f : Fin (Suc m)) × Nat)
+            (same Zero)
+            ((FZero m, Suc (Suc Zero)),
+              itself ((f : Fin (Suc m)) × Nat) (FZero m, Suc (Suc Zero)));
+        FSuc _ j ↦
+          MkLate
+            ((f : Fin (Suc m)) × Nat)
+            (same Zero)
+            ((FZero m, Suc (Suc Zero)),
+              itself ((f : Fin (Suc m)) × Nat) (FZero m, Suc (Suc Zero)))
+      }
+  }
+
+const proof_then_refined_field : Nat =
+  match (proof_then_refined_field_at three at0 at1) {
+    MkLate q p ↦ p.1.2
+  }
+
+theorem proof_then_refined_field_is : Equal Nat proof_then_refined_field (Suc (Suc Zero)) =
+  same (Suc (Suc Zero))
