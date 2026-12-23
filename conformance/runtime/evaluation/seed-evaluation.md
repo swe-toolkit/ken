@@ -349,6 +349,33 @@ fn strict_control (divisor : Int) : Int = let quotient : Int = div_int 10 diviso
   is a strict source computation even though `quotient` is unread. Forcing
   both computations loses the first answer; skipping both loses the fault.
 
+### runtime/evaluation/nested-untaken-arm-counts-as-reading-recursive-result
+
+- spec: `42 §3.3` (readness of generated recursive results), `14 §3`
+  (eliminator methods), and `18a §5.2` (`div_int`).
+- given: the following closed core term of type `Int`. `elim_Nat` and
+  `elim_Bool` denote core eliminators, not surface constants, and the
+  method labels identify the corresponding constructors.
+
+```text
+elim_Nat (λ (_ : Nat). Int)
+  { Zero ↦ div_int 10 0;
+    Suc  ↦ λ (_ : Nat).
+      elim_Bool (λ (_ : Bool). Int → Int)
+        { True  ↦ λ (_ : Int). 7;
+          False ↦ λ (ih : Int). ih }
+        True }
+  (Suc Zero)
+```
+
+- expect: a runtime zero-divisor fault, not the value `7`. `Suc` selects
+  the outer method, which takes a predecessor and then its generated
+  recursive result. That result evaluates the outer eliminator on `Zero`.
+  Only the nested `False` arm reads it, but that occurrence suffices.
+- why: looking only in the nested `True` arm would drop the recursive
+  evaluation and return `7`. The `False` arm itself is not evaluated;
+  it is the generated argument to the outer method that faults.
+
 [the strict-fault seed]: seed-strict-faults.md
 
 ---
