@@ -1,7 +1,7 @@
 ---
 id: LANG-LET-VALUE-LOST-IN-OBLIGATION-GOAL
 title: "A proof obligation raised after a let closes over the binder and drops its value, so a valid program is refused with K0004 at the next a / b, requires call or refined type. Close the goal with the let's value known"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: LANG-NESTED-ARM-SCRUTINEE-NAME
 title: "Inside a nested match arm, the inner scrutinee's name does not mean the constructor it was matched against, so a valid proof by Refl is refused. Rebind the name through the outer arm's refined alias"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1
