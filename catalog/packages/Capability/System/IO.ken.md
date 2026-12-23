@@ -48,7 +48,8 @@ import Capability.System.Buffer
     transfer_count_remaining)
 
 import Capability.System.Resource
-  (ResourceBodyOk,
+  (ResourceBodyErr,
+    ResourceBodyOk,
     ResourceBodyResult,
     ResourceBracketBodyAndReleaseError,
     ResourceBracketBodyError,
@@ -83,6 +84,7 @@ export write_all_exact_prefix_prop,
   file_fold_opened,
   file_fold_ended,
   file_fold_bracket,
+  file_fold_body_result,
   file_fold_eof_folds,
   file_fold_complete_exceeds,
   file_fold_short_exceeds,
@@ -91,7 +93,11 @@ export write_all_exact_prefix_prop,
   file_fold_step_failed_unreadable,
   file_fold_body_error_unreadable,
   file_fold_release_error_unreadable,
-  file_fold_body_and_release_error_unreadable
+  file_fold_body_and_release_error_unreadable,
+  file_fold_unreadable_fails_body,
+  file_fold_folded_completes_body,
+  file_fold_unopenable_completes_body,
+  file_fold_exceeded_completes_body
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -420,16 +426,24 @@ gives `FileUnopenable cause`; the operation and the name it drops are
 foldFile's open and the caller's own `path`. Every other failure gives
 `FileUnreadable reason`, where `reason` is the `ResourceError` that caused
 it: a buffer error, a read or step error, or a bracket error. When both the
-body and the release fail, the body's error is the reason. Both brackets
-take `ResourceError` as the body's error type, though the bodies only return
-`ResourceBodyOk`. The two arms let a client word an open failure and a read
-failure differently, as GNU tac does. A client renders the reason itself;
-this package does not turn an `IOError` into text.
+body and the release fail, the body's error is the reason. Both bodies end
+in `file_fold_body_result`, which returns `FileUnreadable reason` to its
+bracket as `ResourceBodyErr reason` and every other outcome as
+`ResourceBodyOk`. A bracket whose body succeeded and whose release failed
+keeps only the release error, so a read error returned as `ResourceBodyOk`
+would be lost there.
 
-The nine laws after `file_fold_bracket` state each arm, with the exact
-reason each failure carries, and close by computation. The five over
-`file_fold_ended` exhaust `ReadRangeEnd` and `ReadRangeError`, so together
-they state that `FileFolded` comes only from `ReadRangeEof`.
+The two arms let a client word an open failure and a read failure differently,
+as GNU tac does. A client renders the reason itself; this package does not
+turn an `IOError` into text.
+
+The first nine laws below state each arm of `file_fold_opened`,
+`file_fold_ended` and `file_fold_bracket`, with the exact reason each failure
+carries, and close by computation. The five over `file_fold_ended` exhaust
+`ReadRangeEnd` and `ReadRangeError`, so together they state that `FileFolded`
+comes only from `ReadRangeEof`. The next four state `file_fold_body_result` on
+each `FileFold` constructor. How a bracket combines the body's result with its
+release is a private prelude step, which no law here can name.
 
 A fold keeps only its state, so a file need not fit in memory to be counted
 or summarized. A `Bytes` fold that appends each chunk with `bytes_concat`
@@ -490,9 +504,8 @@ proc file_fold_open
       host_pure
         a
         (ResourceBodyResult ResourceError (FileFold state))
-        (ResourceBodyOk
-          ResourceError
-          (FileFold state)
+        (file_fold_body_result
+          state
           (match buffered {
             Err e ↦ FileUnreadable state e;
             Ok bracket ↦ file_fold_bracket state bracket
@@ -525,7 +538,7 @@ proc file_fold_body
       host_pure
         a
         (ResourceBodyResult ResourceError (FileFold state))
-        (ResourceBodyOk ResourceError (FileFold state) (file_fold_ended state ended)))
+        (file_fold_body_result state (file_fold_ended state ended)))
 
 proc file_fold_step
       (a : Auth)
@@ -579,6 +592,17 @@ pub fn file_fold_bracket
     ResourceBracketBodyError e ↦ FileUnreadable state e;
     ResourceBracketReleaseError e ↦ FileUnreadable state e;
     ResourceBracketBodyAndReleaseError body _ ↦ FileUnreadable state body
+  }
+
+pub fn file_fold_body_result
+      (state : Type) (outcome : FileFold state)
+    : ResourceBodyResult ResourceError (FileFold state) =
+  match outcome {
+    FileUnreadable reason ↦ ResourceBodyErr ResourceError (FileFold state) reason;
+    FileFolded acc ↦ ResourceBodyOk ResourceError (FileFold state) (FileFolded state acc);
+    FileUnopenable cause ↦
+      ResourceBodyOk ResourceError (FileFold state) (FileUnopenable state cause);
+    FileExceeded ↦ ResourceBodyOk ResourceError (FileFold state) (FileExceeded state)
   }
 
 pub theorem file_fold_eof_folds
@@ -688,6 +712,38 @@ pub theorem file_fold_body_and_release_error_unreadable
           (ResourceBracketBodyAndReleaseError ResourceError (FileFold state) body error))
         (FileUnreadable state body) =
   Refl
+
+pub theorem file_fold_unreadable_fails_body
+      (state : Type) (reason : ResourceError)
+    : Equal
+        (ResourceBodyResult ResourceError (FileFold state))
+        (file_fold_body_result state (FileUnreadable state reason))
+        (ResourceBodyErr ResourceError (FileFold state) reason) =
+  Refl
+
+pub theorem file_fold_folded_completes_body
+      (state : Type) (acc : state)
+    : Equal
+        (ResourceBodyResult ResourceError (FileFold state))
+        (file_fold_body_result state (FileFolded state acc))
+        (ResourceBodyOk ResourceError (FileFold state) (FileFolded state acc)) =
+  Refl
+
+pub theorem file_fold_unopenable_completes_body
+      (state : Type) (cause : IOError)
+    : Equal
+        (ResourceBodyResult ResourceError (FileFold state))
+        (file_fold_body_result state (FileUnopenable state cause))
+        (ResourceBodyOk ResourceError (FileFold state) (FileUnopenable state cause)) =
+  Refl
+
+pub theorem file_fold_exceeded_completes_body
+      (state : Type)
+    : Equal
+        (ResourceBodyResult ResourceError (FileFold state))
+        (file_fold_body_result state (FileExceeded state))
+        (ResourceBodyOk ResourceError (FileFold state) (FileExceeded state)) =
+  Proved
 
 -- The client buffer's capacity in octets.
 const file_fold_chunk_capacity : Int = 4096
