@@ -66,7 +66,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "support/native_frames.rs"]
 mod native_frames;
-use native_frames::assert_no_call_kept_on_a_cycle;
+use native_frames::{assert_frames_are_bounded, assert_no_call_kept_on_a_cycle};
 
 use ken_runtime::boundary_resource_profile::{
     BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
@@ -77,7 +77,8 @@ use ken_runtime::{
     CapturingWorkerDefinitionObservation, ClosureArgumentResponseRowObservation,
     LabelledDispatchObservation,
     SelectedPendingCallAdmissionObservation, SelectedPendingCallOutcomeObservation,
-    SelfTailCallObservation, StaticFormalRunObservation, TailCallCycleObservation,
+    FrameSlotObservation, SelfTailCallObservation, StaticFormalRunObservation,
+    TailCallCycleObservation,
     TemplateOnlyOverrideObservation,
 };
 
@@ -188,6 +189,8 @@ struct Observed {
     tail_call_cycles: Vec<TailCallCycleObservation>,
     /// Every dispatch over a saved continuation's labels, as emitted.
     labelled_dispatches: Vec<LabelledDispatchObservation>,
+    /// The named stack slots of every Function that was defined.
+    frame_slots: Vec<FrameSlotObservation>,
 }
 
 /// Build `example` in process, as `ken native-build` does for an isolated
@@ -278,10 +281,11 @@ fn build_source_observed(
                     })
                 };
                 let cycles = || ken_runtime::with_tail_call_cycle_observations(definitions);
-                let (
-                    (((observed, template_only_overrides), worker_definitions), tail_call_cycles),
-                    labelled_dispatches,
-                ) = ken_runtime::with_labelled_dispatch_observations(cycles);
+                let dispatches = || ken_runtime::with_labelled_dispatch_observations(cycles);
+                let (observed, frame_slots) = ken_runtime::with_frame_slot_observations(dispatches);
+                let (observed, labelled_dispatches) = observed;
+                let (((observed, template_only_overrides), worker_definitions), tail_call_cycles) =
+                    observed;
                 let ((((((built, families), rows), runs), environment_refusals), admissions), meet_refusals) =
                     observed;
                 let (built, refusal, code) = match built {
@@ -309,6 +313,7 @@ fn build_source_observed(
                     worker_definitions,
                     tail_call_cycles,
                     labelled_dispatches,
+                    frame_slots,
                 }
             })
             .unwrap()
@@ -597,6 +602,7 @@ fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
         }
     }
     assert_no_call_kept_on_a_cycle("line_service", &observed.tail_call_cycles);
+    assert_frames_are_bounded("line_service", &observed.frame_slots);
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and
@@ -1034,6 +1040,7 @@ fn build_and_run_source_with(example: &str, source: &str, arguments: &[Vec<u8>])
                         worker_definitions: Vec::new(),
                         tail_call_cycles: Vec::new(),
                         labelled_dispatches: Vec::new(),
+                        frame_slots: Vec::new(),
                     },
                     self_tail_calls,
                     native_status: process.status.code(),

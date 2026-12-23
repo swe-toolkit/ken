@@ -32,6 +32,7 @@
 //! `tail_call_cycle` covers tail calls between different units, by the same
 //! match and the same pin.
 
+use super::tail_call_cycle::HeldFunction;
 use super::units::{resolve_stack_address, IndexedFunction};
 use super::{backend_module, verify_cranelift_function, Lowering, LoweringCause};
 use crate::activation_services::{UNIT_CALL_FRAME_HOST_DISPATCH_CONTEXT, UNIT_CALL_FRAME_SLOTS};
@@ -116,7 +117,7 @@ pub(super) struct TailCallFacts {
     pub(super) writers: ScalarWriters,
     /// Finished Functions that call another unit, held until every tail call
     /// between units is known.
-    pub(super) held: BTreeMap<FuncId, cranelift_codegen::Context>,
+    pub(super) held: BTreeMap<FuncId, HeldFunction>,
     /// The declaration each defined unit is the body of.
     #[cfg(feature = "px8-ds-test-support")]
     pub(super) declarations: BTreeMap<FuncId, String>,
@@ -237,7 +238,7 @@ fn rewrite(
                 }
             };
             if pin.is_none() {
-                pin = Some(StackAddressPin::new(&func, writers)?);
+                pin = Some(StackAddressPin::new(&func, writers, true)?);
             }
             match pin
                 .as_ref()
@@ -301,11 +302,15 @@ pub(super) fn enter_own_frame(
         .ins()
         .load(pointer, MemFlags::trusted(), frame, UNIT_CALL_FRAME_SLOTS);
     for (word, offset) in words.into_iter().zip(&callee.inputs) {
-        cursor.ins().store(MemFlags::trusted(), word, slots, *offset);
+        cursor
+            .ins()
+            .store(MemFlags::trusted(), word, slots, *offset);
     }
     let zero = cursor.ins().iconst(types::I64, 0);
     for offset in &callee.cleared {
-        cursor.ins().store(MemFlags::trusted(), zero, slots, *offset);
+        cursor
+            .ins()
+            .store(MemFlags::trusted(), zero, slots, *offset);
     }
 }
 
@@ -664,6 +669,9 @@ struct AddressSources {
 /// scalars and does not pass this seam's caller.
 pub(super) struct StackAddressPin<'f, 'g> {
     func: &'g IndexedFunction<'f>,
+    /// Whether the first parameter is a frame that a generated caller owns, as
+    /// every unit's is.
+    has_frame: bool,
     /// Every value stored into each stack slot of this Function.
     stores: BTreeMap<StackSlot, Vec<Value>>,
     /// The words stored at an exact offset of a stack slot.
@@ -677,9 +685,11 @@ impl<'f, 'g> StackAddressPin<'f, 'g> {
     pub(super) fn new(
         func: &'g IndexedFunction<'f>,
         writers: &ScalarWriters,
+        has_frame: bool,
     ) -> Result<Self, CraneliftBackendError> {
         let mut pin = Self {
             func,
+            has_frame,
             stores: BTreeMap::new(),
             words: BTreeSet::new(),
             scalars: Ok(()),
@@ -855,6 +865,9 @@ impl<'f, 'g> StackAddressPin<'f, 'g> {
     /// Whether `value` is this unit's own frame envelope or its slot region.
     /// The next activation writes over that region.
     fn is_incoming_frame(&self, value: Value) -> bool {
+        if !self.has_frame {
+            return false;
+        }
         let func = self.func;
         let Some(entry) = func.layout.entry_block() else {
             return true;
@@ -959,6 +972,62 @@ fn is_comparison(func: &Function, inst: Inst) -> bool {
             | InstructionData::IntCompareImm { .. }
             | InstructionData::FloatCompare { .. }
     )
+}
+
+/// How `func` could keep the address of one of its own stack slots in a node.
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn keeps_an_own_address(
+    func: &Function,
+    writers: &ScalarWriters,
+) -> Result<Option<String>, CraneliftBackendError> {
+    let func = IndexedFunction::new(func);
+    Ok(StackAddressPin::new(&func, writers, false)?.scalars.err())
+}
+
+/// How `func` could keep the address of a frame or an out slot that its caller
+/// owns: in a node, or, for a helper that writes an out slot, by any use of
+/// that slot's address but a store to it or a call. It takes the first
+/// parameter for a frame, which the root adapter's is not.
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn keeps_a_callers_address(
+    func: &Function,
+    id: FuncId,
+    writers: &ScalarWriters,
+) -> Result<Option<String>, CraneliftBackendError> {
+    let func = IndexedFunction::new(func);
+    if let Err(reason) = StackAddressPin::new(&func, writers, true)?.scalars {
+        return Ok(Some(reason));
+    }
+    let entry = func.layout.entry_block();
+    let Some(&[_, out, ..]) = entry.map(|entry| func.dfg.block_params(entry)) else {
+        return Ok(None);
+    };
+    if !writers.transfer_helpers.contains(&id) {
+        return Ok(None);
+    }
+    for inst in func.insts() {
+        let uses = |values: &[Value]| {
+            values
+                .iter()
+                .any(|value| func.dfg.resolve_aliases(*value) == out)
+        };
+        let written = match &func.dfg.insts[inst] {
+            InstructionData::Store {
+                args: [stored, _], ..
+            } => !uses(&[*stored]),
+            InstructionData::Call { .. } => {
+                direct_callee(&func, inst) != writers.store_scalar || writers.store_scalar.is_none()
+            }
+            _ => false,
+        };
+        if !written && uses(&func.dfg.inst_values(inst).collect::<Vec<_>>()) {
+            let inst = func.dfg.display_inst(inst);
+            return Ok(Some(format!(
+                "the out slot's address has another use: {inst}"
+            )));
+        }
+    }
+    Ok(None)
 }
 
 /// One finished Function that called itself as emitted.

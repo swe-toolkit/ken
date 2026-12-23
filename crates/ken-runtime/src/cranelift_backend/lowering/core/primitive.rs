@@ -1836,7 +1836,7 @@ impl<'a> Lowering<'a> {
         let refs = self.carrier_refs()?;
         let arena = self.carrier_arena()?;
         let pointer = builder.func.dfg.value_type(arena);
-        let (slot, out) = Self::carrier_out_slot(builder, pointer);
+        let (slot, out) = self.carrier_out_slot(builder, pointer);
         let index = builder.ins().iconst(types::I64, position);
         let call = builder.ins().call(refs.field, &[arena, node, index, out]);
         Self::seam_require_ok(builder, builder.inst_results(call)[0]);
@@ -1880,7 +1880,7 @@ impl<'a> Lowering<'a> {
         let arena = self.carrier_arena()?;
         let pointer = builder.func.dfg.value_type(arena);
         let cons = self.synthesized_fixed_identity(Role::ListCons)?.tag_abi_word()?;
-        let (slot, out) = Self::carrier_out_slot(builder, pointer);
+        let (slot, out) = self.carrier_out_slot(builder, pointer);
         let tag = builder.ins().iconst(types::I64, BoundaryTag::InvocationAggregate as i64);
         let class = builder.ins().iconst(types::I64, BoundaryClass::Constructor as i64);
         let two = builder.ins().iconst(types::I64, 2);
@@ -1942,7 +1942,7 @@ impl<'a> Lowering<'a> {
                 builder.switch_to_block(walk);
                 let node = builder.block_params(walk)[0];
                 let tail = self.seam_field(builder, node, 1)?;
-                let (slot, out) = Self::carrier_out_slot(builder, pointer);
+                let (slot, out) = self.carrier_out_slot(builder, pointer);
                 let call = builder.ins().call(refs.field_count, &[arena, tail, out]);
                 Self::seam_require_ok(builder, builder.inst_results(call)[0]);
                 let count = builder.ins().stack_load(types::I64, slot, 0);

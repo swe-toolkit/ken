@@ -2787,11 +2787,7 @@ impl<'a> Lowering<'a> {
                 .flatten();
             let payload_bytes =
                 pending_region.map_or(target.header.frame_bytes, |region| region.frame_bytes);
-            let payload = builder.create_sized_stack_slot(StackSlotData::new(
-                StackSlotKind::ExplicitSlot,
-                payload_bytes,
-                3,
-            ));
+            let payload = self.function_local.scratch.begin_payload(builder, payload_bytes);
             #[cfg(feature = "px8-ds-test-support")]
             if let Some(PendingVisFrameOwner::ResponseOwner(response)) = target.frame_owner {
                 record_pending_vis_caller_payload_observation(
@@ -2961,12 +2957,7 @@ impl<'a> Lowering<'a> {
                     .ok_or_else(|| backend_module(LoweringCause::PlannerInvariant, "unit call has no services pointer".to_string()))?,
             );
             let slots = builder.ins().stack_addr(pointer_type, payload, 0);
-            let envelope = builder.create_sized_stack_slot(StackSlotData::new(
-                StackSlotKind::ExplicitSlot,
-                u32::try_from(crate::activation_services::UNIT_CALL_FRAME_BYTES)
-                    .expect("unit call frame byte count fits u32"),
-                3,
-            ));
+            let envelope = self.function_local.scratch.payload_header(builder, payload);
             builder.ins().stack_store(
                 slots,
                 envelope,
@@ -3257,6 +3248,7 @@ impl<'a> Lowering<'a> {
             });
             #[cfg(not(any(test, feature = "px8-ds-test-support")))]
             let word = builder.ins().stack_load(types::I64, payload, result_offset);
+            self.function_local.scratch.end(payload);
             self.function_local.pending_call_result_obligations.push(PendingCallResultObligation {
                 identity: target.result_contract.map(units::DeclaredResultContract::identity),
                 realization_required: target.result_contract.is_some(),
