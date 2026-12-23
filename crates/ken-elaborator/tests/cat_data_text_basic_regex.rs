@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use ken_elaborator::ElabEnv;
-use ken_interp::eval::{eval_checked, EvalStore, EvalVal};
+use ken_elaborator::{ElabEnv, NumericLitVal};
+use ken_interp::eval::{eval_checked, EvalStore, EvalVal, ListCharIds};
 use ken_kernel::Decl;
 
 const MODULE: &str = "Data.Text.BasicRegex";
@@ -62,6 +62,14 @@ const ROWS: &[Row] = &[
     ("opposite_edge_empty", br"\B", br"", Search(true)),
     ("literal_second_caret", br"^^a", br"^a", Search(true)),
     ("dollar_repeated", br"$*", br"$$", Search(true)),
+    ("dollar_repeated_consumes", br"^$*a$", br"$a", Search(true)),
+    ("dollar_repeated_empty", br"^$*a$", br"a", Search(true)),
+    (
+        "dollar_repeated_nonmember",
+        br"^$*a$",
+        br"xa",
+        Search(false),
+    ),
     ("plus_of_leading_star", br"^*\+$", br"**", Search(true)),
     ("leading_plus", br"^\+$", br"+", Search(true)),
     ("leading_question", br"^\?$", br"?", Search(true)),
@@ -249,26 +257,15 @@ fn evaluated(env: &ElabEnv, store: &mut EvalStore, name: &str) -> EvalVal {
         .unwrap_or_else(|error| panic!("evaluate {name}: {error:?}"))
 }
 
+fn catalog() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")
+}
+
 #[test]
 fn basic_regex_matches_the_byte_contract() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
     let mut env = ElabEnv::new().expect("prelude");
-    for provider in [
-        "Algorithm.FormalLanguages.Regex",
-        "Data.Collections.Derived",
-        "Data.Collections.List",
-        "Core.Logic.Compare",
-        "Data.Numeric.Nat.Arithmetic",
-        "Data.Numeric.Nat.Order",
-    ] {
-        env.elaborate_module_from_roots(std::slice::from_ref(&root), provider)
-            .unwrap_or_else(|error| panic!("load {provider}: {error:?}"));
-    }
-    let before: BTreeSet<_> = env.env.trusted_base().into_iter().collect();
-    let owned = env
-        .elaborate_module_from_roots(&[root], MODULE)
+    env.elaborate_module_from_roots(&[catalog()], MODULE)
         .expect("load BasicRegex");
-    assert_eq!(before, env.env.trusted_base().into_iter().collect());
 
     let mut fixture = r#"
         import Data.Text.BasicRegex
@@ -321,6 +318,23 @@ fn basic_regex_matches_the_byte_contract() {
     env.elaborate_file(&fixture)
         .expect("closed byte fixtures elaborate");
     let mut store = EvalStore::for_prelude(&env.prelude_env);
+    store.list_char_ids = Some(ListCharIds {
+        nil_id: env.prelude_env.nil_id,
+        cons_id: env.prelude_env.cons_id,
+    });
+    for (id, literal) in &env.num_values {
+        let value = match literal {
+            NumericLitVal::Int(n) => EvalVal::from(n.clone()),
+            NumericLitVal::Float(f) => EvalVal::Float(*f),
+            NumericLitVal::Float32(f) => EvalVal::Float32(*f),
+            NumericLitVal::Decimal { coeff, exp } => {
+                ken_interp::decimal_value(env.prelude_env.mkdecimalpair_id, coeff.clone(), *exp)
+            }
+            NumericLitVal::Str(s) => EvalVal::Str(s.clone()),
+            NumericLitVal::Bytes(b) => EvalVal::Bytes(b.clone()),
+        };
+        store.num_values.insert(*id, value);
+    }
     for (name, _, _, _) in ROWS {
         let got = evaluated(&env, &mut store, &format!("got_{name}"));
         let want = evaluated(&env, &mut store, &format!("want_{name}"));
@@ -333,14 +347,44 @@ fn basic_regex_matches_the_byte_contract() {
             "{ctor}"
         );
     }
-    for law in [
+}
+
+#[test]
+fn basic_regex_exports_checked_laws_without_new_trust() {
+    let root = catalog();
+    let mut env = ElabEnv::new().expect("prelude");
+    for provider in [
+        "Algorithm.FormalLanguages.Regex",
+        "Data.Collections.Derived",
+        "Data.Collections.List",
+        "Core.Classes.LawfulClasses",
+        "Core.Logic.And",
+        "Core.Logic.Or",
+        "Core.Logic.Transport",
+        "Core.Logic.Compare",
+        "Data.Numeric.Nat.Arithmetic",
+        "Data.Numeric.Nat.Order",
+    ] {
+        env.elaborate_module_from_roots(std::slice::from_ref(&root), provider)
+            .unwrap_or_else(|error| panic!("load {provider}: {error:?}"));
+    }
+    let before: BTreeSet<_> = env.env.trusted_base().into_iter().collect();
+    let owned = env
+        .elaborate_module_from_roots(&[root], MODULE)
+        .expect("load BasicRegex");
+    assert_eq!(before, env.env.trusted_base().into_iter().collect());
+
+    let laws = [
         "basic_regex_search_sound",
         "basic_regex_search_complete",
         "basic_regex_plain_sound",
         "basic_regex_plain_complete",
         "interval_sound",
         "interval_complete",
-    ] {
+    ];
+    env.elaborate_file(&format!("import {MODULE} ({})", laws.join(", ")))
+        .expect("all six laws are public");
+    for law in laws {
         let id = env.globals[&format!("{MODULE}.{law}")];
         assert!(owned.contains(&id), "{law} must belong to BasicRegex");
         assert!(

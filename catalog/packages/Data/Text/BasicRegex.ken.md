@@ -1367,11 +1367,13 @@ No rule here chooses an occurrence, line separator, or diagnostic prefix.
 
 ## 4. Laws & proofs
 
-The six public laws in [§98.5](../../../../spec/50-stdlib/98-basic-regex.md#5-completion-laws)
-connect the decisions to independent witnesses. Search is equivalent to
+The six public laws in [§98.5][completion-laws] connect the decisions to
+independent witnesses. Search is equivalent to
 `Occurrence`. A plain pattern parses as its literal expression and search
 is equivalent to byte-wise substring membership. An interval's language
 is that of its counted pieces between the same neighbours.
+
+[completion-laws]: ../../../../spec/50-stdlib/98-basic-regex.md#5-completion-laws
 
 ### Search soundness
 
@@ -5728,10 +5730,12 @@ Error precedence is defined by this parser, not by GNU's implementation.
 
 ## 6. References
 
-- [Basic regular expressions](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap09.html)
-  — POSIX Base Definitions, chapter 9; orientation to the byte-pattern forms.
+- [POSIX Base Definitions, chapter 9][posix-regex] — orientation to the
+  byte-pattern forms.
 - [Chapter 98](../../../../spec/50-stdlib/98-basic-regex.md) — normative
   contract and divergences.
+
+[posix-regex]: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap09.html
 
 ## 7. Trust & derivation
 

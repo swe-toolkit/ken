@@ -2,11 +2,13 @@
 
 `Data.Text.BasicRegex` reads C-locale basic regular expressions over
 `List UInt8`. It returns a typed error or an expression in the existing
-`Algorithm.FormalLanguages.Regex` carrier ([§61.4](61-formal-languages.md#4-regular-expressions-and-linear-matching)).
+`Algorithm.FormalLanguages.Regex` carrier ([§61.4][matcher]).
 It also searches a line for a contiguous match. The client supplies the
 line without its delimiter and owns diagnostic context and any decision
 about where to split. The package neither performs I/O nor returns match
 positions, captures, or a leftmost-longest occurrence.
+
+[matcher]: 61-formal-languages.md#4-regular-expressions-and-linear-matching
 
 ## 1. Public operations
 
@@ -95,9 +97,11 @@ paired with another backslash is not a delimiter. Without that delimiter,
 including in `a\{1\\}`, report `UnmatchedInterval` before inspecting the
 contents. With it, bad content or descending bounds give `BadInterval`.
 
-A finite bound of 255 is allowed; a larger number gives `TooBig`. This
-is below GNU's 32,767. Repetition that would emit more than 4,096 atom
-occurrences also gives `TooBig`. For that check, concatenation and
+After checking the content's syntax, check both numeric bounds against
+255 before comparing their order. A finite bound of 255 is allowed; a
+larger number gives `TooBig`. This is below GNU's 32,767. Repetition that
+would emit more than 4,096 atom occurrences also gives `TooBig`. For that
+check, concatenation and
 alternation add atom counts, finite repetition multiplies by the upper
 bound, and unbounded repetition multiplies by the minimum plus one
 copy under `Star`. Nested counts multiply. The parser checks the compact
