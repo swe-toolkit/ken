@@ -58,7 +58,7 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, freeze)
 
-import Capability.System.ErrorText (io_error_errno, io_error_text)
+import Capability.System.ErrorText (io_error_errno, io_error_text, resource_io_error)
 
 import Capability.System.IO
   (ReadRangeComplete,
@@ -1015,19 +1015,9 @@ const too_large : Bytes = t "File too large"
 -- A host error has the C library's text. Every other resource failure is the
 -- tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
-  match failure {
-    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
-    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
-    ResourceError.Closed ↦ t "Unrecognized error";
-    ResourceError.MalformedResource ↦ t "Unrecognized error";
-    ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
-    ResourceError.BufferLimit ↦ t "Unrecognized error";
-    ResourceError.AllocationFailed ↦ t "Unrecognized error";
-    ResourceError.InvalidOffset ↦ t "Unrecognized error";
-    ResourceError.InvalidBounds ↦ t "Unrecognized error";
-    ResourceError.NoProgress ↦ t "Unrecognized error";
-    ResourceError.MappingLimit ↦ t "Unrecognized error"
+  match resource_io_error failure {
+    Some cause ↦ io_error_text cause;
+    None ↦ t "Unrecognized error"
   }
 
 fn either (a : Bool) (b : Bool) : Bool =

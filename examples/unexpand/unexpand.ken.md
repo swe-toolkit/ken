@@ -64,7 +64,7 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze)
 
-import Capability.System.ErrorText (errno_text, io_error_text)
+import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
 import Capability.System.IO (readAt)
 
@@ -760,19 +760,9 @@ fn unreadable_message (name : Bytes) (why : Bytes) : Bytes =
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
-  match failure {
-    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
-    ResourceError.Closed ↦ t "Unrecognized error";
-    ResourceError.MalformedResource ↦ t "Unrecognized error";
-    ResourceError.RightNotHeld _ _ ↦ t "Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
-    ResourceError.ResourceKindMismatch _ _ ↦ t "Unrecognized error";
-    ResourceError.BufferLimit ↦ t "Unrecognized error";
-    ResourceError.AllocationFailed ↦ t "Unrecognized error";
-    ResourceError.InvalidOffset ↦ t "Unrecognized error";
-    ResourceError.InvalidBounds ↦ t "Unrecognized error";
-    ResourceError.NoProgress ↦ t "Unrecognized error";
-    ResourceError.MappingLimit ↦ t "Unrecognized error"
+  match resource_io_error failure {
+    Some cause ↦ io_error_text cause;
+    None ↦ t "Unrecognized error"
   }
 
 const file_too_large : Bytes = errno_text 27
@@ -834,9 +824,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   of 1000 was stopped after 75 s, on a busy machine where a short line took
   34 s. The test of the read boundary keeps its columns small with BS. The
   repair belongs to the package.
-- **Copied code.** `resource_reason` and the options loop are copied from
-  `examples/sort`, `after` and `equals` from `examples/numfmt`, and the
-  standard input loop from both. No catalog function matches a literal
-  against an argument, or reads standard input to its end. The digits are
-  read by `Data.Numeric.Binary` instead of the arithmetic in
-  `examples/expand`.
+- **Copied code.** The options loop is copied from `examples/sort`, `after`
+  and `equals` from `examples/numfmt`, and the standard input loop from both.
+  No catalog function matches a literal against an argument, or reads standard
+  input to its end. The digits are read by `Data.Numeric.Binary` instead of
+  the arithmetic in `examples/expand`.
