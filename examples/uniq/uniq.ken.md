@@ -1699,9 +1699,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.
 
-Two limits have no row. An input that takes 2^54 reads or more prints `File too large`,
-and `render_decimal`, which writes the counts, is specified for numbers below
-10^16.
+One limit has no row. An input that takes 2^54 reads or more prints
+`File too large`.
 
 ## What is proved elsewhere
 
