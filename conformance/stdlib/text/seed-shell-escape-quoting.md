@@ -226,8 +226,6 @@ operand octets     double  output
 
 ## Always-quoted diagnostic names
 
-**RED-UNTIL-APP-COREUTILS-SHELL-QUOTE-ADOPTION**
-
 - spec: §7 and §§2–4.
 - promise class: normative compatibility vector.
 - given: call `shell_escape_always_bytes` and `shell_escape_bytes` on
