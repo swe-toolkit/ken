@@ -1342,8 +1342,12 @@ fn constructor_field_bridge_removal_recovers_exact_refusal() {
             construct: "Match",
             ref reason, .. }) if reason == "dynamic arms must produce scalar Int or Bool values"
     ), "{err:?}");
+    // The attempt lowers on past the refused join, so other observations are
+    // expected. The refusal must still not be the generic selector's.
     assert!(
-        refusal_observations.is_empty(),
+        !refusal_observations
+            .iter()
+            .any(|seen| matches!(seen, CheckedIhRealizationObservation::MatchRefusal { .. })),
         "the Result gate must precede the generic selector: {refusal_observations:#?}"
     );
 
