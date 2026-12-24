@@ -20,9 +20,10 @@ from unittest.mock import patch
 
 from ci_audit_exclusions import INVENTORY as UNTRACED_INVENTORY
 from ci_group_selection import projection
-from ci_read_audit import (ERROR_TRACE_BYTES, AuditError, Policy, Read, RuntimeFindings, audit_build, audit_runtime,
-                           audit_trace, dep_inputs, emit_findings, main, root_fd_probe, tracked_inputs, trace_events,
-                           trace_paths)
+from ci_read_audit import (CONTEXT_AFTER, CONTEXT_BEFORE, CONTEXT_LAST, ERROR_TRACE_BYTES, AuditError,
+                           OpaqueRecordError, Policy, Read, RuntimeFindings, audit_build, audit_runtime,
+                           audit_trace, dep_inputs, emit_findings, main, opaque_context, root_fd_probe,
+                           tracked_inputs, trace_events, trace_paths)
 
 
 class SetupTests(unittest.TestCase):
@@ -536,6 +537,85 @@ class ParserTests(unittest.TestCase):
                 except AuditError as error:  # refused earlier by the record census
                     self.assertNotIn('exec', str(error))
 
+    # Reduced from a local strace 6.13 trace of a program that forks children
+    # and kills each at once. 57 such entries were provoked while each child's
+    # next call would have made a directory of its own: none was made.
+    kill_entry = '439222 ???( <unfinished ...>'
+    kill_start = [
+        '436975 execve("/tmp/race", ["race"], 0x1) = 0',
+        '436975 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, '
+        'child_tidptr=0x77a914137a10) = 439222',
+    ]
+    kill_call = '436975 kill(439222, SIGKILL <unfinished ...>'
+    kill_result = '436975 <... kill resumed>)              = 0'
+    kill_entry_end = '439222 <... ??? resumed>)               = ?'
+    kill_reap = '439222 +++ killed by SIGKILL +++'
+    kill_end = ['436975 exit_group(0)                     = ?', '436975 +++ exited with 0 +++']
+
+    def test_opaque_entry_discharged_by_sigkill_in_flight(self):
+        for tail in ([], [self.kill_entry_end]):
+            with self.subTest(paired=bool(tail)):
+                discharged = []
+                reads = list(trace_events(
+                    [*self.kill_start, self.kill_call, self.kill_entry, self.kill_result, *tail, self.kill_reap,
+                     *self.kill_end], '/', group_exit_unfinished=lambda *item: discharged.append(item)))
+                self.assertEqual([read.path for read in reads], ['/tmp/race'])
+                self.assertEqual(discharged, [('439222', 'sigkill')])
+
+    def test_opaque_entry_sigkill_refusals(self):
+        # Each row leaves open that the entry's call ran before the process died.
+        start, call, entry, result, reap, end = (self.kill_start, self.kill_call, self.kill_entry,
+                                                 self.kill_result, self.kill_reap, self.kill_end)
+        thread = ('439222 clone(child_stack=0x1, flags=CLONE_VM|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD) = 439223')
+        for label, records in (
+            ('k1 no recorded sender', [*start, entry, reap, *end]),
+            ('k2 kill begins after the entry', [*start, entry, call, result, reap, *end]),
+            ('k3 kill fails', [*start, call, entry, result.replace('= 0', '= -1 EPERM (Operation not permitted)'),
+                               reap, *end]),
+            ('k4 kill of another process', [*start, call.replace('439222', '439221'), entry, result, reap, *end]),
+            ('k5 another signal is sent', [*start, call.replace('SIGKILL', 'SIGTERM'), entry, result, reap, *end]),
+            ('k6 kill returns after the reap', [*start, call, entry, reap, result, *end]),
+            ('k7 reaped by another signal', [*start, call, entry, result, reap.replace('SIGKILL', 'SIGTERM'), *end]),
+            ('k8 exits normally', [*start, call, entry, result, '439222 +++ exited with 0 +++', *end]),
+            ('k9 its process still makes calls',
+             [*start, thread, call, entry, result, '439223 openat(AT_FDCWD, "/tmp/input", O_RDONLY) = 3',
+              '439223 +++ killed by SIGKILL +++', reap, *end]),
+            ('k10 the entry ends before the kill returns',
+             [*start, call, entry, self.kill_entry_end, result, reap, *end]),
+        ):
+            with self.subTest(label):
+                discharged = []
+                with self.assertRaises(AuditError) as error:
+                    list(trace_events(records, '/', group_exit_unfinished=lambda *item: discharged.append(item)))
+                self.assertEqual(str(error.exception),
+                                 f'audit inconclusive (opaque record) without known group exit: {entry!r}')
+                self.assertEqual(discharged, [])
+
+    def test_opaque_context_is_the_group_and_what_reaches_it(self):
+        start, call, entry, reap, end = (self.kill_start, self.kill_call.replace('SIGKILL', 'SIGTERM'),
+                                         self.kill_entry, self.kill_reap, self.kill_end)
+        unrelated = '436975 access("/tmp/unrelated", R_OK) = 0'
+        records = [*start, unrelated, call, entry, self.kill_result, unrelated, reap, *end]
+        with self.assertRaises(OpaqueRecordError) as error:
+            list(trace_events(records, '/'))
+        source, *shown = opaque_context(records, error.exception)
+        self.assertEqual(source, 'nothing discharged the record by the end of the trace; group 439222; '
+                         f'record {entry!r}')
+        self.assertEqual(shown, [start[1], call, entry, self.kill_result, reap])
+
+    def test_opaque_context_is_bounded_and_keeps_the_last_reap(self):
+        own = [f'439222 access("/tmp/{n}", R_OK) = 0' for n in range(300)]
+        sibling = [line.replace('439222', '439223', 1) for line in own]
+        clone = '439222 clone(child_stack=0x1, flags=CLONE_VM|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD) = 439223'
+        reaps = ['439223 +++ exited with 0 +++', self.kill_reap]
+        with self.assertRaises(OpaqueRecordError) as error:
+            list(trace_events([*self.kill_start, clone, *own, self.kill_entry, *sibling, *reaps, *self.kill_end], '/'))
+        _, *shown = opaque_context(
+            [*self.kill_start, clone, *own, self.kill_entry, *sibling, *reaps, *self.kill_end], error.exception)
+        omitted = len(sibling) + len(reaps) - CONTEXT_AFTER - CONTEXT_LAST
+        self.assertEqual(shown, [*own[1 - CONTEXT_BEFORE:], self.kill_entry, *sibling[:CONTEXT_AFTER],
+                                 f'({omitted} records omitted)', *[*sibling, *reaps][-CONTEXT_LAST:]])
+
     def test_archived_unpaired_mrc_group_exit(self):
         # Reduced from the archived local strace 6.13 MRC capture around line
         # 14997. Start at the decoded group parent; omit independent TIDs.
@@ -600,7 +680,11 @@ class ReapProducerTests(unittest.TestCase):
         return trace.read_text().splitlines()
 
     def parse(self, lines):
-        return list(trace_events(lines, str(self.root)))
+        try:
+            return list(trace_events(lines, str(self.root)))
+        except OpaqueRecordError as error:
+            error.add_note('\n'.join(opaque_context(lines, error)))
+            raise
 
     def test_root_children_and_orphans_have_real_reap_records(self):
         probe = self.root / 'child-input'
@@ -1408,6 +1492,36 @@ class PolicyTests(unittest.TestCase):
                     self.assertIn(f'truncated raw trace (original {len(payload)} bytes)'.encode(), raw)
                 else:
                     self.assertEqual(raw, payload)
+
+    def test_opaque_record_error_prints_its_source_group_and_records(self):
+        exec_1, opaque = '1 execve("/tmp/probe", ["probe"], 0x1) = 0', '1 ???( <unfinished ...>'
+        probe, reap = '1 access("/tmp/probe", F_OK) = 0', '1 +++ killed by SIGKILL +++'
+        for records, source, group in (
+            ([exec_1, opaque, reap], 'nothing discharged the record by the end of the trace', '1'),
+            ([probe, opaque, reap], 'thread group unknown', 'unknown'),
+        ):
+            # Blank lines carry no record. With them the trace outgrows the
+            # kept copy, which then holds its two ends and not the record.
+            for filler in ('', '\n' * ERROR_TRACE_BYTES):
+                with (self.subTest(source=source, long=bool(filler)), tempfile.TemporaryDirectory() as d,
+                      patch('ci_read_audit.Policy', return_value=self.policy())):
+                    root = Path(d)
+                    (root / 'traces').mkdir()
+                    (root / 'metadata.json').write_text('{}')
+                    (root / 'listing.json').write_text(json.dumps(self.listing()))
+                    (root / 'traces/probe-123.42').write_text(
+                        f'{records[0]}\n{filler}{records[1]}\n{filler}{records[2]}\n')
+                    with (root / 'stderr').open('w+') as err, redirect_stdout(StringIO()) as log:
+                        self.assertEqual(main(['--report', str(root / 'report.tsv'), str(root / 'metadata.json'),
+                                               'runtime', str(root / 'listing.json'), str(root / 'traces')],
+                                              diagnostic_fd=err.fileno()), 2)
+                        err.seek(0)
+                        self.assertIn('audit inconclusive (opaque record) without known group exit', err.read())
+                    printed = [line.removeprefix('CI_READ_AUDIT opaque probe: ')
+                               for line in log.getvalue().splitlines() if line.startswith('CI_READ_AUDIT opaque ')]
+                    self.assertEqual(printed, [f'{source}; group {group}; record {opaque!r}', *records])
+                    kept = (root / 'report.tsv.error-trace').read_text()
+                    self.assertEqual(opaque in kept, not filler)
 
     def test_missing_trace_for_executed_binary_fails_closed(self):
         with tempfile.TemporaryDirectory() as d:

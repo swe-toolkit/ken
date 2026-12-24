@@ -37,7 +37,16 @@ class TraceAuditError(AuditError):
         self.trace = trace
 
 
+class OpaqueRecordError(AuditError):
+    """An identity-free entry that no recorded fact shows did not execute."""
+    def __init__(self, line, source, group, members):
+        super().__init__(f"audit inconclusive (opaque record) without known group exit: {line!r}")
+        self.line, self.source, self.group, self.members = line, source, group, members
+
+
 ERROR_TRACE_BYTES = 8 * 1024 * 1024
+# How many records to print around an inconclusive opaque record.
+CONTEXT_BEFORE, CONTEXT_AFTER, CONTEXT_LAST = 20, 60, 20
 
 
 def save_error_trace(trace, report):
@@ -85,6 +94,7 @@ RESUME = re.compile(r"(\d+)\s+<\.\.\. (\w+) resumed>(.*)$")
 DETACHED = re.compile(r"(\d+)\s+(\w+)\((.*)\s*<detached \.\.\.>$")
 NONRETURN = {"?", "? <unavailable>"}
 OPAQUE_CALL = re.compile(r"(\d+)\s+\?\?\?\(\)\s+=\s+(\?|\? <unavailable>)$")
+KILL_ARGS = re.compile(r"(\d+), SIGKILL$")
 OPAQUE_START = re.compile(r"(\d+)\s+\?\?\?\(\s*<unfinished \.\.\.>$")
 OPAQUE_END = re.compile(r"(\d+)\s+<\.\.\. \?\?\? resumed>\)\s+= \?$")
 EXITED = re.compile(r"(\d+)\s+\+\+\+ exited with \d+ \+\+\+$")
@@ -379,8 +389,11 @@ def trace_records(lines, *, require_closed=True):
                 opaque[pid] = line
                 # Name the TIDs with an exec entry still in flight. A
                 # successful exec kills every other thread of its group.
-                in_exec = ",".join(other for other, entry in pending.items() if entry[1] in EXECS)
-                queued[index] = (pid, "???", in_exec, None, line)
+                in_exec = frozenset(other for other, entry in pending.items() if entry[1] in EXECS)
+                # Likewise each SIGKILL still being sent, by its sender.
+                in_kill = frozenset((other, sent[1]) for other, entry in pending.items()
+                                    if entry[1] == "kill" and (sent := KILL_ARGS.fullmatch(entry[2])))
+                queued[index] = (pid, "???", (in_exec, in_kill), None, line)
             else:
                 if killed[1] in opaque:
                     terminal.add(killed[1])
@@ -511,7 +524,14 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
     groups, group_exits, killed_groups, discharged = {}, collections.defaultdict(set), set(), {}
     # Opaque entries without a prior group witness, in record order. Each may
     # still be discharged by its own fatal-signal reap (see the "killed" arm).
-    undischarged = {}  # pid -> (entry line, group, group records since, signals delivered before, TIDs in exec)
+    # pid -> (entry line, group, group records since, signals delivered before, TIDs in exec,
+    #         senders of a SIGKILL to the group, those of them that returned 0)
+    undischarged = {}
+
+    def opaque_error(line, source, group, tid):
+        members = {other for other, known in groups.items() if known == group} if group is not None else set()
+        return OpaqueRecordError(line, source, group, frozenset(members | {tid}))
+
     reaped = set()
     delivered = collections.defaultdict(set)  # group -> signals with a delivery stop so far
     null_statx_tids = []
@@ -541,11 +561,21 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                     # catchable signal before the entry, the entry's next
                     # record is this reap, and every group record since the
                     # entry, this one included, is a reap by the same signal.
-                    _, _, since, before, _ = entry
+                    _, _, since, before, _, _, sent = entry
                     if (args in before and args != "SIGKILL"
                             and all(seen == ("killed", args) for seen in since)):
                         del undischarged[pid]
                         discharged[pid] = "killed"
+                    # SIGKILL has no delivery stop. Its witness is the sender:
+                    # a kill of this process was in flight at the entry and
+                    # returned 0 before the entry ended (see "??? resumed") and
+                    # before this reap, and the group shows only that end and
+                    # SIGKILL reaps in between. The kernel skips a call whose
+                    # entry stop a fatal signal ends.
+                    elif (args == "SIGKILL" and sent
+                            and all(seen in {("killed", args), ("??? resumed", "")} for seen in since)):
+                        del undischarged[pid]
+                        discharged[pid] = "sigkill"
                 if group is not None:
                     killed_groups.add(group)
                 elif not require_closed:
@@ -553,25 +583,35 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                 continue
             if syscall == "???":
                 if group is None:
-                    raise AuditError(f"audit inconclusive (opaque record) without known group exit: {line!r}")
+                    raise opaque_error(line, "thread group unknown", None, pid)
                 if group in killed_groups or group_exits[group] - {pid}:
                     discharged[pid] = "unpaired"
                 else:
                     # No prior witness shows that this entry did not execute.
-                    undischarged[pid] = (line, group, [], frozenset(delivered[group]),
-                                         frozenset(filter(None, args.split(","))))
+                    in_exec, in_kill = args
+                    undischarged[pid] = (line, group, [], frozenset(delivered[group]), in_exec,
+                                         {sender for sender, target in in_kill if target == group}, set())
                 continue
             if syscall == "??? resumed":
                 if pid in discharged:
                     discharged[pid] = "paired"
+                elif (entry := undischarged.get(pid)) is not None and not entry[-1]:
+                    # The call ended with no kill known to have succeeded, so
+                    # it may have run. A kill that returns later proves nothing.
+                    entry[-2].clear()
                 continue
+            if syscall == "kill" and result == "0":
+                for *_, senders, sent in undischarged.values():
+                    if pid in senders:
+                        senders.discard(pid)
+                        sent.add(pid)
             if syscall in EXECS and result == "0" and group is not None:
                 # A successful exec kills every other thread of its group
                 # before it returns, the same kill exit_group makes. Discharge
                 # an entry only if this exec was already in flight at the
                 # entry, the entry's thread is reaped before the exec returns,
                 # and every group record between them is an exit reap.
-                for other, (_, entry_group, since, _, in_exec) in list(undischarged.items()):
+                for other, (_, entry_group, since, _, in_exec, *_) in list(undischarged.items()):
                     if (entry_group == group and other != pid and pid in in_exec and other in reaped
                             and all(seen == ("exited", "") for seen in since[:-1])):
                         del undischarged[other]
@@ -639,17 +679,63 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                 parents.pop(pid, None)
                 cwds.pop(pid, None)
                 fd_tables.pop(pid, None)
+        except OpaqueRecordError as error:
+            error.args = (f"{error}: {line!r}",)
+            raise
         except (ValueError, SyntaxError, IndexError, StopIteration) as error:
             raise AuditError(f"{error}: {line!r}") from error
     if undischarged:
-        first, *_ = next(iter(undischarged.values()))
-        raise AuditError(f"audit inconclusive (opaque record) without known group exit: {first!r}")
+        tid, (first, group, *_) = next(iter(undischarged.items()))
+        raise opaque_error(first, "nothing discharged the record by the end of the trace", group, tid)
     if tolerated_null_statx is not None:
         for pid in null_statx_tids:
             tolerated_null_statx(pid)
     if group_exit_unfinished is not None:
         for pid, form in discharged.items():
             group_exit_unfinished(pid, form)
+
+
+def opaque_context(lines, error):
+    """The records that decide an inconclusive opaque record, read from the whole trace.
+
+    They are those of its thread group, and those by which another thread
+    created, signalled or waited for a member.
+    """
+    names = CREATION | {"kill", "tkill", "tgkill", "wait4", "waitid"}
+    before = collections.deque(maxlen=CONTEXT_BEFORE)
+    after, last, omitted = [], collections.deque(maxlen=CONTEXT_LAST), 0
+    following = set()  # threads whose unfinished call names a member
+    found = False
+    for raw in trace_body(lines)[0]:
+        line = raw.strip()
+        if not (prefix := TID_PREFIX.match(line)):
+            continue
+        tid, rest = prefix[1] or prefix[2], line[prefix.end():]
+        relevant = tid in error.members
+        if not relevant:
+            relevant = tid in following
+            following.discard(tid)
+            if (call := re.match(r"(?:<\.\.\. )?(\w+)", rest)) and call[1] in names:
+                if error.members & set(re.findall(r"\d+", rest)):
+                    relevant = True
+                    if rest.endswith("<unfinished ...>"):
+                        following.add(tid)
+        if not relevant:
+            continue
+        if not found:
+            before.append(line)
+            found = line == error.line  # a TID has one opaque entry and is never reused
+        elif len(after) < CONTEXT_AFTER:
+            after.append(line)
+        else:
+            omitted += len(last) == last.maxlen
+            last.append(line)
+    yield f"{error.source}; group {error.group or 'unknown'}; record {error.line!r}"
+    yield from before
+    yield from after
+    if omitted:
+        yield f"({omitted} records omitted)"
+    yield from last
 
 
 def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root, *, null_statx=None):
@@ -1098,6 +1184,10 @@ def audit_trace(policy, binary, package, trace, cwd, findings, kept, *, executab
                 record_read(policy, binary, package, read, findings, kept, executable=executable)
             return saw_call
     except (AuditError, OSError, UnicodeError) as error:
+        if isinstance(error, OpaqueRecordError):
+            with trace.open(encoding="utf-8", errors="backslashreplace") as lines:
+                for line in opaque_context(lines, error):
+                    print(f"CI_READ_AUDIT opaque {binary}: {line}")
         raise TraceAuditError(trace, f"{binary}: {trace.name}: {error}") from error
 
 
