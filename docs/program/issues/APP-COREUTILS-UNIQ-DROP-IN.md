@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-UNIQ-DROP-IN
 title: "examples/uniq reads one named file whole and takes no option. Give it GNU uniq's whole option surface, standard input, an output file, error lines and exit codes, in bounded memory"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-NUMERIC-DECIMAL-PRINTER
 title: "The shared decimal printer gives a wrong number from 10^17 on, so three tools wrote their own. Make it right for every number from zero up, and use it"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2

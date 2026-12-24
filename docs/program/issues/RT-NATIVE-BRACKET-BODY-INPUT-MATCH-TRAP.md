@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-BODY-INPUT-MATCH-TRAP
 title: "A native program crashes when a bracket's body matches the program's input and then writes. It builds without a diagnostic, and ken run gives the right output"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1
