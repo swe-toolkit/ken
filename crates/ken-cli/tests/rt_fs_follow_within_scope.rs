@@ -499,21 +499,24 @@ fn metadata_describes_the_link_and_an_open_describes_its_target() {
     both_lanes("open-describe", ASKS, &open_describe(), &rows);
 }
 
-/// Promise class: durable invariant (spec 38 §1.12).
-///
-/// MEASURED: in both lanes, with `/proc` as the working directory, what an
-/// open for metadata prints for links that the user may not read and for two
-/// that they may, and what `file_metadata` and an open that does not follow
-/// print for the first. CLAIMED: an open that follows describes the target or
-/// fails; it never describes the link in its place. THE GAP: a link put there
-/// between the walk and the open is refused by the same check and has no row.
+/// Links in `/proc` that an ordinary user can see and not read.
+const UNREADABLE: [&str; 4] = ["1/exe", "1/cwd", "1/root", "1/ns/net"];
+
+/// A path through one of them. No system has the name, so nothing is at stake
+/// even if a fault lets a write or a removal through.
+const BELOW: &str = "1/cwd/ken-row-names-nothing";
+
+/// One program: its name, its header, the text after `SHARED`, and the answer
+/// for each path.
+type InProc = (&'static str, &'static str, String, Vec<(&'static str, &'static str)>);
+
+/// Builds each program and runs it on its paths in both lanes, with `/proc` as
+/// the working directory.
 ///
 /// NEEDS: an ordinary user, and a process 1 that belongs to another user, so
 /// that its links can be seen and not read. An ordinary file system has no
 /// such link. A host without one fails here and does not pass.
-#[test]
-fn an_open_for_metadata_refuses_a_link_that_cannot_be_read() {
-    const UNREADABLE: [&str; 4] = ["1/exe", "1/cwd", "1/root", "1/ns/net"];
+fn check_in_proc(programs: &[InProc]) {
     let proc = Path::new("/proc");
     for path in UNREADABLE {
         let link = proc.join(path);
@@ -526,11 +529,47 @@ fn an_open_for_metadata_refuses_a_link_that_cannot_be_read() {
              Reading it gave {read:?}"
         );
     }
+    let wrong = Mutex::new(Vec::new());
+    std::thread::scope(|threads| {
+        let wrong = &wrong;
+        for (name, header, program, rows) in programs {
+            threads.spawn(move || {
+                let built = build(name, header, program);
+                for (path, expected) in rows {
+                    for lane in ["interpreted", "native"] {
+                        let (command, limit) = built.command(lane, path);
+                        let found = answer(command, proc, limit);
+                        if found != *expected {
+                            wrong
+                                .lock()
+                                .unwrap()
+                                .push(format!("{name} {lane} {path}: {found}, not {expected}"));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let mut wrong = wrong.into_inner().unwrap();
+    wrong.sort();
+    assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");
+}
+
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: in both lanes, what an open for metadata prints for links that
+/// the user may not read and for two that they may, and what `file_metadata`
+/// and an open that does not follow print for the first. CLAIMED: an open that
+/// follows describes the target or fails; it never describes the link in its
+/// place. THE GAP: the walk refuses these links itself. One put there between
+/// the walk and the open is refused by `refuse_held_link_v1` and has no row.
+#[test]
+fn an_open_for_metadata_refuses_a_link_that_cannot_be_read() {
     let refused = UNREADABLE.map(|path| (path, "PermissionDenied"));
     let itself = UNREADABLE.map(|path| (path, "KSymlink"));
     // `mounts` leads through `self` to a file.
     let readable = [("mounts", "KFile"), ("self", "KDirectory")];
-    let programs = [
+    check_in_proc(&[
         (
             "open",
             ASKS,
@@ -544,30 +583,51 @@ fn an_open_for_metadata_refuses_a_link_that_cannot_be_read() {
             itself.to_vec(),
         ),
         ("describe", ASKS, describe(), itself.to_vec()),
-    ];
-    let wrong = Mutex::new(Vec::new());
-    std::thread::scope(|threads| {
-        let wrong = &wrong;
-        for (name, header, program, rows) in &programs {
-            threads.spawn(move || {
-                let built = build(name, header, program);
-                for (path, expected) in rows {
-                    for lane in ["interpreted", "native"] {
-                        let (command, limit) = built.command(lane, path);
-                        let found = answer(command, proc, limit);
-                        if found != *expected {
-                            wrong.lock().unwrap().push(format!(
-                                "{name} {lane} {path}: {found}, not {expected}"
-                            ));
-                        }
-                    }
-                }
-            });
-        }
-    });
-    let mut wrong = wrong.into_inner().unwrap();
-    wrong.sort();
-    assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");
+    ]);
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
+///
+/// MEASURED: in both lanes, the answers of a read, a truncating write, an
+/// append, a removal and an open for metadata through a link that the user may
+/// not read, and of a read of one. CLAIMED: the refusal is the answer, so no
+/// program takes the link for something that is not there. THE GAP: the other
+/// operations share the walk, whose unit row covers every rule.
+#[test]
+fn a_refused_link_read_is_the_answer_of_every_operation() {
+    const DENIED: &str = "PermissionDenied";
+    let acts = r#"
+import Capability.Filesystem.Authority (append_file, remove_file, write_file)
+
+fn shown (answer : Result FileError Unit) : Bytes =
+  match answer {
+    Err error |-> bytes_concat (error_text error) (bytes_encode " ");
+    Ok _ |-> bytes_encode "done "
+  }
+
+proc perform (cap : Cap AFull) (path : Bytes)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result FileError Unit) ExitCode
+    (host_fs AFull (Result FileError Unit)
+      (write_file AFull cap path CreatePolicy.CreateOrTruncate (bytes_encode "new")))
+    (\written. host_bind AFull (Result FileError Unit) ExitCode
+      (host_fs AFull (Result FileError Unit) (append_file AFull cap path (bytes_encode "new")))
+      (\appended. host_bind AFull (Result FileError Unit) ExitCode
+        (host_fs AFull (Result FileError Unit) (remove_file AFull cap path))
+        (\removed. say
+          (bytes_concat (shown written) (bytes_concat (shown appended) (shown removed))))))
+"#;
+    let changed = "PermissionDenied PermissionDenied PermissionDenied ";
+    check_in_proc(&[
+        (
+            "read",
+            ASKS,
+            read(),
+            vec![("1/exe", DENIED), (BELOW, DENIED)],
+        ),
+        ("open", ASKS, open_describe(), vec![(BELOW, DENIED)]),
+        ("change", ASKS, acts.to_owned(), vec![(BELOW, changed)]),
+    ]);
 }
 
 /// Promise class: durable invariant (ADR 0017 §4 step 4).

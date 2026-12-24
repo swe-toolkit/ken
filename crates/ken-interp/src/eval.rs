@@ -5184,16 +5184,24 @@ impl CaptureHost {
 impl ken_host::LinkTreeV1 for CaptureHost {
     type Dir = VfsNodeId;
 
-    fn link(&self, directory: &VfsNodeId, name: &[u8]) -> Option<ken_host::LinkV1> {
-        let id = self.fs_entries.get(&(*directory, name.to_vec()))?;
-        match self.fs_nodes.get(id)? {
-            // This model has no owners, so no link is another user's.
-            VirtualFsNode::Symlink(text) => Some(ken_host::LinkV1 {
+    fn link(
+        &self,
+        directory: &VfsNodeId,
+        name: &[u8],
+    ) -> Result<Option<ken_host::LinkV1>, ken_host::FileErrorCauseV1> {
+        let node = self
+            .fs_entries
+            .get(&(*directory, name.to_vec()))
+            .and_then(|id| self.fs_nodes.get(id));
+        Ok(match node {
+            // This model has no owners, so every link may be read and none is
+            // another user's.
+            Some(VirtualFsNode::Symlink(text)) => Some(ken_host::LinkV1 {
                 text: text.clone(),
                 may_follow: true,
             }),
-            VirtualFsNode::File(_) | VirtualFsNode::Directory => None,
-        }
+            Some(VirtualFsNode::File(_) | VirtualFsNode::Directory) | None => None,
+        })
     }
 
     fn enter(

@@ -7,7 +7,8 @@
 //!
 //! Every row runs in `root`, beside a folder `out` that no operand names. It
 //! compares both folders before and after: each name's inode, kind and
-//! contents. So every row also says that nothing outside the tree was lost.
+//! contents. So every row also says that nothing outside the tree was lost. The
+//! rows on links that may not be read run in `/proc` instead.
 //!
 //! A row test checks the tool once, forks, and runs the checked program in one
 //! child for each row, on the real host, with the library function behind
@@ -93,6 +94,8 @@ struct Row {
     setup: Vec<Setup>,
     output: Output,
     terminal: bool,
+    /// Where the row runs, if not in its own folder.
+    at: Option<&'static str>,
     walks: bool,
     code: i32,
     stdout: String,
@@ -108,6 +111,7 @@ fn row(args: &[&str]) -> Row {
         setup: FIXTURE.to_vec(),
         output: Kept,
         terminal: false,
+        at: None,
         walks: false,
         code: 0,
         stdout: String::new(),
@@ -130,6 +134,12 @@ impl Row {
     /// Standard input is a terminal.
     fn at_a_terminal(mut self) -> Row {
         self.terminal = true;
+        self
+    }
+
+    /// Runs in `/proc`, and removes nothing.
+    fn in_proc(mut self) -> Row {
+        self.at = Some("/proc");
         self
     }
 
@@ -335,6 +345,7 @@ fn run_row(program: Program, row: &Row, root: &Path, out: &Path) -> Result<i32, 
             return Err(text(std::io::Error::last_os_error()));
         }
     }
+    let root = row.at.map_or(root, Path::new);
     std::env::set_current_dir(root).map_err(text)?;
     let environment = vec![(b"LC_ALL".to_vec(), b"C".to_vec())];
     let arguments: Vec<Vec<u8>> = row.args.iter().map(|arg| arg.clone().into()).collect();
@@ -535,6 +546,49 @@ fn files_and_links_match_gnu() {
                 "cannot remove 'f': Permission denied",
                 "cannot remove 'e': Is a directory",
             ]),
+        ],
+    );
+}
+
+/// RT-FS-LINK-READ-REFUSAL-LOST. Promise class: normative compatibility vector.
+///
+/// MEASURED: what the tool says and returns for a name behind a link that the
+/// user may not read, for a missing one, and for one below a file. CLAIMED:
+/// `-f` keeps quiet only about what is not there, and never about a refusal.
+/// THE GAP: the native lane is in `rt_fs_follow_within_scope`.
+///
+/// NEEDS: an ordinary user, and a process 1 that belongs to another user. A
+/// host without that fails here and does not pass.
+#[test]
+fn a_link_that_may_not_be_read_matches_gnu() {
+    for link in ["/proc/1/cwd", "/proc/1/exe"] {
+        let read = std::fs::read_link(link).map_err(|error| error.kind());
+        assert_eq!(
+            read,
+            Err(std::io::ErrorKind::PermissionDenied),
+            "this row needs an ordinary user who may not read {link}"
+        );
+    }
+    // No system has these names, so no fault here can remove anything.
+    let refused = "cannot remove '1/cwd/ken-row-names-nothing': Permission denied";
+    check_rows(
+        "refused links",
+        vec![
+            row(&["-f", "1/cwd/ken-row-names-nothing"])
+                .in_proc()
+                .fails(&[refused]),
+            row(&["1/cwd/ken-row-names-nothing"])
+                .in_proc()
+                .fails(&[refused]),
+            row(&["-f", "1/exe/ken-row-names-nothing"])
+                .in_proc()
+                .fails(&["cannot remove '1/exe/ken-row-names-nothing': Permission denied"]),
+            row(&[
+                "-f",
+                "ken-row-names-nothing",
+                "version/ken-row-names-nothing",
+            ])
+            .in_proc(),
         ],
     );
 }
