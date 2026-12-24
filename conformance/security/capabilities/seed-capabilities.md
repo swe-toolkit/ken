@@ -591,15 +591,15 @@ against a naive path-string implementation is not an acceptable substitute.
 - spec: `38 §1.12`.
 - given: declare `program capabilities FS AFull "dir1" FollowWithinScope`.
   Create `self -> .`, directory `sub` owned by the effective user, and
-  `sub-alias -> sub`. Run `readFile`, `read_directory`, `file_metadata`,
+  `sub/here -> .`. Run `readFile`, `read_directory`, `file_metadata`,
   `ResourceMetadata`, `change_mode`, and `CreateOrTruncate` write through
-  `self` and `sub-alias`; use direct `.` as the root control.
+  `self` and `sub/here`; use direct `.` as the root control.
 - expect: `readFile` through `self` and `.` returns `IsDirectory`.
   `read_directory self` returns the same root entries as `read_directory .`,
   distinct from `sub`. `file_metadata self` reports `KSymlink`, while
   `ResourceMetadata self` describes the root directory. `change_mode` and
   write through either spelling of root return `InvalidInput`. Through
-  `sub-alias`, `change_mode` succeeds; `readFile` and write return
+  `sub/here`, `change_mode` succeeds; `readFile` and write return
   `IsDirectory`.
 - why: `Held` at the FS root has a different mutation result from a held
   directory below it. A resolver that treats both as an ordinary directory
