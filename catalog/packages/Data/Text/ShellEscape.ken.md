@@ -16,7 +16,8 @@ The `ls` and `sha256sum` diagnostics need one C-locale spelling for an
 arbitrary operand. Whether the output needs delimiters and which mode to
 use depend on the whole operand, not on each byte independently. `printf`
 uses the same rendering modes for `%q`, but a colon alone does not make it
-quote the operand.
+quote the operand. Other messages, such as `mv: cannot stat 'a'`, quote every
+name, whether it needs it or not.
 
 ## Definition
 
@@ -40,6 +41,8 @@ pub fn shell_escape_operand_bytes (b : Bytes) : Bytes =
 
 pub fn shell_escape_operand_needs_quote (xs : List UInt8) : Bool =
   needs_quote operand_always_quote xs
+
+pub fn shell_escape_always_bytes (b : Bytes) : Bytes = always (bytes_to_list b)
 
 fn needs_quote (triggers_quote : UInt8 → Bool) (xs : List UInt8) : Bool =
   match xs {
@@ -82,6 +85,8 @@ fn render_operand (b : Bytes) (needs : Bool) : Bytes =
     False ↦ b;
     True ↦ list_to_bytes (shell_escape_list (bytes_to_list b))
   }
+
+fn always (xs : List UInt8) : Bytes = list_to_bytes (render xs True (shell_escape_double xs))
 
 fn render (xs : List UInt8) (needs : Bool) (double : Bool) : List UInt8 =
   match needs {
@@ -207,6 +212,9 @@ output as a command.
 For `%q`, use `shell_escape_operand_bytes`: `a:b` stays bare instead of
 becoming `'a:b'`. In `a:b c` the space still requires quotes, so both
 functions render `'a:b c'`.
+
+For a message that quotes every name, use `shell_escape_always_bytes`: `abc`
+becomes `'abc'`, and `it's` becomes `"it's"` as before.
 
 ## Laws & proofs
 
@@ -456,6 +464,72 @@ pub proof quoted for shell_escape_operand_bytes
         (shell_escape_operand_bytes b)
         (list_to_bytes (shell_escape_list (bytes_to_list b))) =
   operand_quoted_case b (shell_escape_operand_needs_quote (bytes_to_list b)) needs
+```
+
+The laws of the form that always quotes split on the double-quote guard
+alone. Where `shell_escape_bytes` quotes, the two functions agree.
+
+```ken
+theorem always_double_case
+      (xs : List UInt8) (double : Bool)
+    : IsTrue double
+      → Equal Bytes
+        (list_to_bytes (render xs True double))
+        (list_to_bytes
+          (Cons UInt8 double_byte (list_append UInt8 xs (singleton double_byte)))) =
+  match double {
+    False ↦ λyes. absurd yes;
+    True ↦ λyes. Refl
+  }
+
+pub proof double_quoted for shell_escape_always_bytes
+      (b : Bytes) (double : IsTrue (shell_escape_double (bytes_to_list b)))
+    : Equal Bytes
+        (shell_escape_always_bytes b)
+        (list_to_bytes
+          (Cons
+            UInt8
+            double_byte
+            (list_append UInt8 (bytes_to_list b) (singleton double_byte)))) =
+  always_double_case (bytes_to_list b) (shell_escape_double (bytes_to_list b)) double
+
+theorem always_single_case
+      (xs : List UInt8) (double : Bool)
+    : IsTrue (bool_not double)
+      → Equal Bytes
+        (list_to_bytes (render xs True double))
+        (list_to_bytes (Cons UInt8 tick_byte (shell_escape_body False xs))) =
+  match double {
+    True ↦ λno. absurd no;
+    False ↦ λno. Refl
+  }
+
+pub proof single_quoted for shell_escape_always_bytes
+      (b : Bytes) (no_double : IsTrue (bool_not (shell_escape_double (bytes_to_list b))))
+    : Equal Bytes
+        (shell_escape_always_bytes b)
+        (list_to_bytes (Cons UInt8 tick_byte (shell_escape_body False (bytes_to_list b)))) =
+  always_single_case (bytes_to_list b) (shell_escape_double (bytes_to_list b)) no_double
+
+theorem always_agrees_case
+      (xs : List UInt8) (needs : Bool) (double : Bool)
+    : IsTrue needs
+      → Equal Bytes
+        (list_to_bytes (render xs True double))
+        (list_to_bytes (render xs needs double)) =
+  match needs {
+    False ↦ λyes. absurd yes;
+    True ↦ λyes. Refl
+  }
+
+pub proof agrees for shell_escape_always_bytes
+      (b : Bytes) (needs : IsTrue (shell_escape_needs_quote (bytes_to_list b)))
+    : Equal Bytes (shell_escape_always_bytes b) (shell_escape_bytes b) =
+  always_agrees_case
+    (bytes_to_list b)
+    (shell_escape_needs_quote (bytes_to_list b))
+    (shell_escape_double (bytes_to_list b))
+    needs
 ```
 
 ## Design notes

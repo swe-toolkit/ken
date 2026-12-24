@@ -99,7 +99,7 @@ import Data.Text.Lines (split_lines)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_bytes, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 import Data.Text.Translate (byte_member)
 
@@ -971,13 +971,27 @@ proc file_chunk
 
 ## Writing a piece
 
-Lines are gathered until there are more than 8192 octets of them, and then
-written 8192 at a time. A writer takes the offset in the piece and the octets,
-and answers with a message if it fails. The lines that `%REGEXP%` skips go to a
-writer that drops them.
+A piece is written in blocks of 4096 octets, as GNU writes it. A line is gathered
+with those before it while they fit in one block together. If they do not, every
+full block is written at once, and the rest waits. What still waits at the end of
+the piece is written when the piece is closed. A first line that fills a block
+exactly does not wait.
+
+The blocks decide which message a failed write gets. One that fails while the
+piece is still being cut is a `write error for` the piece, and one that fails at
+the end is reported like a failed close, with the name alone. 4096 octets is the
+block of the file systems tried here. GNU may use another size on another one.
+
+A writer takes which of the two it is, the offset in the piece and the octets, and
+answers with a message if it fails. The lines that `%REGEXP%` skips go to a writer
+that drops them.
 
 ```ken
-const Writer : Type = Int → Bytes → HostIO AFull (Option Bytes)
+data Moment = Cutting | Closing
+
+const Writer : Type = Moment → Int → Bytes → HostIO AFull (Option Bytes)
+
+const block : Int = 4096
 
 -- The octets that wait to be written, and how many are written.
 data Out = MkOut Bytes Int
@@ -998,7 +1012,7 @@ proc add
       let more : Out =
         MkOut (bytes_concat waiting line) written
       in
-        match leq_int (add_int (bytes_length waiting) (bytes_length line)) chunk_capacity {
+        match waits (add_int written (bytes_length waiting)) more {
           True ↦ host_pure AFull (Result Bytes Out) (Ok Bytes Out more);
           False ↦
             repeat
@@ -1011,6 +1025,17 @@ proc add
         }
   }
 
+-- Whether what is gathered fits in one block. `before` is the size of the piece
+-- without the last line.
+fn waits (before : Int) (gathered : Out) : Bool =
+  match gathered {
+    MkOut waiting _ ↦
+      match before {
+        0 ↦ leq_int (add_int (bytes_length waiting) 1) block;
+        _ ↦ leq_int (bytes_length waiting) block
+      }
+  }
+
 proc write_full
       (writer : Writer) (out : Out)
     : HostIO AFull (Turn Out (Result Bytes Out))
@@ -1018,16 +1043,16 @@ proc write_full
   match out {
     MkOut waiting written ↦
       let left : Int =
-        sub_int (bytes_length waiting) chunk_capacity
+        sub_int (bytes_length waiting) block
       in
-        match leq_int left 0 {
-          True ↦ done Out (Result Bytes Out) (Ok Bytes Out out);
-          False ↦
+        match leq_int 0 left {
+          False ↦ done Out (Result Bytes Out) (Ok Bytes Out out);
+          True ↦
             host_bind
               AFull
               (Option Bytes)
               (Turn Out (Result Bytes Out))
-              (writer written (part waiting 0 chunk_capacity))
+              (writer Cutting written (part waiting 0 block))
               (λfailed.
                 host_pure
                   AFull
@@ -1038,9 +1063,7 @@ proc write_full
                       Again
                         Out
                         (Result Bytes Out)
-                        (MkOut
-                          (part waiting chunk_capacity left)
-                          (add_int written chunk_capacity))
+                        (MkOut (part waiting block left) (add_int written block))
                   }))
         }
   }
@@ -1064,7 +1087,9 @@ proc add_all
           })
   }
 
-fn drop_octets (_offset : Int) (_octets : Bytes) : HostIO AFull (Option Bytes) =
+fn drop_octets
+      (_moment : Moment) (_offset : Int) (_octets : Bytes)
+    : HostIO AFull (Option Bytes) =
   host_pure AFull (Option Bytes) (None Bytes)
 ```
 
@@ -1088,8 +1113,8 @@ afterwards. So on 7 lines `8` is an error, but `--suppress-matched 8` is not.
 
 ```ken
 -- Why a cut could not be made. After `Unwritten`, the piece's size means
--- nothing.
-data Trouble = Refused Bytes | Unwritten Bytes
+-- nothing. `Late` is found only when the piece is already closed.
+data Trouble = Refused Bytes | Late Bytes | Unwritten Bytes
 
 -- `Moved`: the cut is made. `AllWritten`: the input is over, which ends the run
 -- without an error.
@@ -1153,7 +1178,11 @@ proc cut_at_line
     λstart. write_lines source writer start nothing_out (sub_int line (first_unwritten start))
   in
     match suppress {
-      False ↦ and_then (cut text) missing (λreached out. with_line source missing reached out);
+      False ↦
+        and_then
+          (cut text)
+          missing
+          (λreached out. with_line source (if_late reached missing) reached out);
       True ↦
         and_then
           (with_line source missing text nothing_out)
@@ -1161,6 +1190,22 @@ proc cut_at_line
           (λstart _.
             and_then (cut start) missing (λreached out. without_first source reached out))
     }
+
+-- GNU removes an empty piece before it reports that no line follows the cut, but
+-- after it if no line is left at all.
+fn if_late (text : Text) (missing : Trouble) : Trouble =
+  match text {
+    MkText behind _ _ _ ↦
+      match behind {
+        Nil ↦ missing;
+        Cons _ _ ↦
+          match missing {
+            Refused why ↦ Late why;
+            Late _ ↦ missing;
+            Unwritten _ ↦ missing
+          }
+      }
+  }
 
 -- Goes on after a cut that was made. If the input ended before it, there is no
 -- line to cut at, and `missing` says so.
@@ -1657,6 +1702,10 @@ A piece's size is printed when the piece is closed, also when the cut that ended
 it failed. With `-z` an empty piece is made, then removed, and the next piece
 gets its number, so an old file of that name is gone as with GNU.
 
+A piece that cannot be removed is reported, and the run goes on: the next piece is
+written to the same file. That alone does not change the exit code. A piece that
+is already gone is not reported.
+
 After an error the pieces of this run are removed, unless `-k` is given. That
 does not bring back a file that a piece has replaced.
 
@@ -1768,7 +1817,7 @@ proc next_piece
                         pattern
                         repetition
                         text
-                        (λoffset octets. drop_octets offset octets))
+                        (λmoment offset octets. drop_octets moment offset octets))
                       (λpassage. after_move cap manner run passage)
                 }
             }
@@ -1787,13 +1836,15 @@ fn keeps_lines (pattern : Pattern) : Bool =
 fn piece_name (prefix : Bytes) (digits : Int) (count : Int) : Bytes =
   bytes_concat prefix (padded digits (decimal count))
 
--- Prints the size, or removes an empty piece, and then goes on.
+-- Prints the size, or removes an empty piece, and then goes on. An empty piece at
+-- which the run stops is removed after the reason is reported, or before a `Late`
+-- one, also under `-k`.
 proc after_piece
       (cap : Cap AFull) (manner : Manner) (run : Run) (name : Bytes) (opened : Opened)
     : HostIO AFull (Turn Run ExitCode)
     visits [FS, Console] =
   match opened {
-    NotOpened why ↦ stop_run cap manner run why;
+    NotOpened why ↦ stop_run cap manner run (Nil Bytes) why;
     WasOpened passage ↦
       match passage {
         MkPassage text out move ↦
@@ -1804,16 +1855,16 @@ proc after_piece
                 MkManner _ _ _ quiet elide _ ↦
                   match elided elide (out_size out) {
                     True ↦
-                      host_bind
-                        AFull
-                        (Option Bytes)
-                        (Turn Run ExitCode)
-                        (remove cap name)
-                        (λfailed.
-                          match failed {
-                            Some why ↦ stop_run cap manner run why;
-                            None ↦ after_move cap manner run passage
-                          });
+                      match trouble_of move {
+                        Some why ↦ stop_run cap manner run (Cons Bytes name (Nil Bytes)) why;
+                        None ↦
+                          host_bind
+                            AFull
+                            Unit
+                            (Turn Run ExitCode)
+                            (remove_all cap (Cons Bytes name (Nil Bytes)))
+                            (λ_. after_move cap manner run passage)
+                      };
                     False ↦
                       host_bind
                         AFull
@@ -1839,7 +1890,21 @@ fn is_unwritten (move : Move) : Bool =
     Halted trouble ↦
       match trouble {
         Refused _ ↦ False;
+        Late _ ↦ False;
         Unwritten _ ↦ True
+      }
+  }
+
+-- What to report before an empty piece is removed.
+fn trouble_of (move : Move) : Option Bytes =
+  match move {
+    Moved ↦ None Bytes;
+    AllWritten ↦ None Bytes;
+    Halted trouble ↦
+      match trouble {
+        Refused why ↦ Some Bytes why;
+        Late _ ↦ None Bytes;
+        Unwritten why ↦ Some Bytes why
       }
   }
 
@@ -1894,8 +1959,9 @@ proc after_move
         Moved ↦ host_pure AFull (Turn Run ExitCode) (Again Run ExitCode (next_use text run));
         Halted trouble ↦
           match trouble {
-            Refused why ↦ stop_run cap manner run why;
-            Unwritten why ↦ stop_run cap manner run why
+            Refused why ↦ stop_run cap manner run (Nil Bytes) why;
+            Late why ↦ stop_run cap manner run (Nil Bytes) why;
+            Unwritten why ↦ stop_run cap manner run (Nil Bytes) why
           }
       }
   }
@@ -1922,8 +1988,9 @@ fn is_repeated (pattern : Pattern) (repetition : Int) : Bool =
       }
   }
 
+-- Reports why, and removes the empty piece and, without `-k`, the others.
 proc stop_run
-      (cap : Cap AFull) (manner : Manner) (run : Run) (why : Bytes)
+      (cap : Cap AFull) (manner : Manner) (run : Run) (empty : List Bytes) (why : Bytes)
     : HostIO AFull (Turn Run ExitCode)
     visits [FS, Console] =
   match manner {
@@ -1936,16 +2003,22 @@ proc stop_run
             (Turn Run ExitCode)
             (report why)
             (λ_.
-              match keep {
-                True ↦ ended True run;
-                False ↦
-                  host_bind
-                    AFull
-                    Unit
-                    (Turn Run ExitCode)
-                    (remove_all cap made)
-                    (λ_. ended True run)
-              })
+              host_bind
+                AFull
+                Unit
+                (Turn Run ExitCode)
+                (remove_all cap empty)
+                (λ_.
+                  match keep {
+                    True ↦ ended True run;
+                    False ↦
+                      host_bind
+                        AFull
+                        Unit
+                        (Turn Run ExitCode)
+                        (remove_all cap made)
+                        (λ_. ended True run)
+                  }))
       }
   }
 
@@ -1960,6 +2033,7 @@ proc ended (failed : Bool) (run : Run) : HostIO AFull (Turn Run ExitCode) visits
         (λcode. done Run ExitCode code)
   }
 
+-- Why the file is still there, if it is.
 proc remove (cap : Cap AFull) (name : Bytes) : HostIO AFull (Option Bytes) visits [FS] =
   host_bind
     AFull
@@ -1972,8 +2046,29 @@ proc remove (cap : Cap AFull) (name : Bytes) : HostIO AFull (Option Bytes) visit
         (Option Bytes)
         (match removed {
           Ok _ ↦ None Bytes;
-          Err (MkFileError _ _ cause) ↦ Some Bytes (about name (io_error_text cause))
+          Err (MkFileError _ _ cause) ↦
+            match is_missing cause {
+              True ↦ None Bytes;
+              False ↦ Some Bytes (about name (io_error_text cause))
+            }
         }))
+
+fn is_missing (cause : IOError) : Bool =
+  match cause {
+    IOError.NotFound ↦ True;
+    IOError.NotDirectory ↦ False;
+    IOError.PermissionDenied ↦ False;
+    IOError.CapabilityDenied ↦ False;
+    IOError.BrokenPipe ↦ False;
+    IOError.Interrupted ↦ False;
+    IOError.AlreadyExists ↦ False;
+    IOError.InvalidInput ↦ False;
+    IOError.IsDirectory ↦ False;
+    IOError.NotEmpty ↦ False;
+    IOError.Unsupported ↦ False;
+    IOError.Revoked ↦ False;
+    IOError.Other _ ↦ False
+  }
 
 proc remove_all
       (cap : Cap AFull) (names : List Bytes)
@@ -2160,7 +2255,7 @@ proc write_whole
                     AFull
                     (Option Bytes)
                     Passage
-                    (writer written waiting)
+                    (writer Closing written waiting)
                     (λfailed.
                       host_pure
                         AFull
@@ -2193,6 +2288,7 @@ proc file_writer
       (name : Bytes)
       (buffer : BufferHandle)
       (file : Resource ResourceKind.FsHandle)
+      (moment : Moment)
       (offset : Int)
       (octets : Bytes)
     : HostIO AFull (Option Bytes)
@@ -2207,9 +2303,16 @@ proc file_writer
         AFull
         (Option Bytes)
         (match written {
-          Err e ↦ Some Bytes (about name (resource_reason e));
+          Err e ↦ Some Bytes (not_written moment name (resource_reason e));
           Ok _ ↦ None Bytes
         }))
+
+fn not_written (moment : Moment) (name : Bytes) (why : Bytes) : Bytes =
+  match moment {
+    Cutting ↦
+      bytes_concat (around b"write error for " (shell_escape_always_bytes name) b": ") why;
+    Closing ↦ about name why
+  }
 
 -- The value a body returned, and the error of a failed release.
 data End r = MkEnd (Option r) (Option ResourceError)
@@ -2286,8 +2389,8 @@ const nine : Nat = Suc eight
 Every message is one line that starts with `csplit: `. A pattern is quoted by
 `Data.Text.OperandQuote`, and a file name by `shell_escape_bytes`, which adds
 quotes only when a shell would need them. The name in `cannot open` is always
-quoted. A size that cannot be printed does not stop the run, and is reported at
-the end.
+quoted, by `shell_escape_always_bytes`. A size that cannot be printed does not
+stop the run, and is reported at the end.
 
 ```ken
 proc finish
@@ -2357,16 +2460,9 @@ fn unsupported (name : Bytes) : Ending = Refusal (around b"unsupported option '"
 fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 
 fn cannot_open (file : Bytes) (cause : IOError) : Bytes =
-  bytes_concat (around b"cannot open " (quoted file) b" for reading: ") (io_error_text cause)
-
-fn quoted (name : Bytes) : Bytes =
-  let octets : List UInt8 =
-    bytes_to_list name
-  in
-    match shell_escape_double octets {
-      True ↦ around b"\"" name b"\"";
-      False ↦ list_to_bytes (Cons UInt8 39 (shell_escape_body False octets))
-    }
+  bytes_concat
+    (around b"cannot open " (shell_escape_always_bytes file) b" for reading: ")
+    (io_error_text cause)
 
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)
@@ -2381,7 +2477,8 @@ fn resource_reason (failure : ResourceError) : Bytes =
 
 ## Exit codes
 
-- **0:** The input was cut at every pattern, or a `{*}` came to its end.
+- **0:** The input was cut at every pattern, or a `{*}` came to its end. An empty
+  piece that could not be removed does not change that.
 - **1:** An option, operand or pattern was refused, and nothing was made. Or the
   input could not be opened or read, a pattern found no place to cut, a piece
   could not be written, or standard output refused a size. The pieces are
@@ -2431,7 +2528,7 @@ last:
   the search, about 3.6 ms for each octet of a line. It grows evenly: a line of
   3000 octets took twice as long to search as one of 1500.
 - **What it holds in memory.** The tool holds one chunk of input, the start of a
-  line that crosses the end of a chunk, and up to 8192 octets that wait to be
+  line that crosses the end of a chunk, and up to 4096 octets that wait to be
   written. A line is held whole, however long it is. With a negative offset
   the lines since the last cut are held too, until the match is found. The peak
   resident size was 113 MiB for the 2000 lines and 107 MiB for one line.
@@ -2444,8 +2541,7 @@ last:
 - **Repeated helpers.** Other tools hold these too, and export none of them.
   `repeat` and `bracket_end` are in `split`, `as_error` in `split` and `tee`,
   and `stdin_chunk` and `file_chunk` in `split` and `unexpand`. The long options
-  are read as in `mv`, `split` and `stat`. `quoted` is in ten other tools. The
-  catalog has no option parser, no loop whose step reads and writes, and no
-  reader of standard input.
+  are read as in `mv`, `split` and `stat`. The catalog has no option parser, no
+  loop whose step reads and writes, and no reader of standard input.
 - **Names are simpler than in `split`.** They are decimal numbers with zeros
   before them, so nothing of `split`'s suffixes is needed.

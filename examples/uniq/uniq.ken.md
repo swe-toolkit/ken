@@ -86,7 +86,7 @@ import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_bytes, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
@@ -1648,17 +1648,7 @@ proc complain (message : Bytes) : HostIO AFull ExitCode visits [Console] =
 fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 
 fn read_error (name : Bytes) (why : Bytes) : Bytes =
-  bytes_concat (around b"error reading " (quoted name) b": ") why
-
--- The name in quotes, whether it needs them or not.
-fn quoted (name : Bytes) : Bytes =
-  let octets : List UInt8 =
-    bytes_to_list name
-  in
-    match shell_escape_double octets {
-      True ↦ around b"\"" name b"\"";
-      False ↦ list_to_bytes (Cons UInt8 39 (shell_escape_body False octets))
-    }
+  bytes_concat (around b"error reading " (shell_escape_always_bytes name) b": ") why
 
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)
