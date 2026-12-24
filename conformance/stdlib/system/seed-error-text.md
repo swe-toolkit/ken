@@ -1,7 +1,8 @@
 # Host error text conformance seed
 
-[§95](../../../spec/50-stdlib/95-error-text.md) fixes the reason bytes
-alone. The results below do not contain a separator, final NUL or LF.
+[§95](../../../spec/50-stdlib/95-error-text.md) fixes the `io_error_text`
+reason bytes and §6's lost-output text. The results below omit the tool name
+and final LF, and contain no final NUL.
 
 ## stdlib/system/error-text-named-causes
 
@@ -236,6 +237,41 @@ In the table, constructor names in the input column are qualified by
 | `InvalidBounds` | `None IOError` |
 | `NoProgress` | `None IOError` |
 | `MappingLimit` | `None IOError` |
+
+## stdlib/system/lost-output-state-machine
+
+- spec: §95.6 and §95.2.
+- promise class: normative compatibility vector.
+- given: Start each row from `NoneLost`. Apply the listed events in order;
+  `after_write` records one standard-output line result, and `after_message`
+  one standard-error diagnostic. Observe the final state and call
+  `write_error_text` once.
+- expect: the exact final state and `Option Bytes` shown.
+
+| Ordered events from `NoneLost` | Final state | `write_error_text` |
+| --- | --- | --- |
+| none | `NoneLost` | `None Bytes` |
+| `after_message` | `NoneLost` | `None Bytes` |
+| `after_write (Ok IOError Unit MkUnit)` | `NoneLost` | `None Bytes` |
+| `after_write (Err IOError Unit (IOError.Other 28))` | `LostWithReason (IOError.Other 28)` | `Some Bytes b"write error: No space left on device"` |
+| `after_write (Err IOError Unit (IOError.Other 28))` → `after_message` | `LostWithoutReason` | `Some Bytes b"write error"` |
+| `after_write (Err IOError Unit (IOError.Other 28))` → `after_message` → `after_message` | `LostWithoutReason` | `Some Bytes b"write error"` |
+| `after_write (Err IOError Unit (IOError.Other 28))` → `after_write (Err IOError Unit (IOError.Other 5))` | `LostWithReason (IOError.Other 5)` | `Some Bytes b"write error: Input/output error"` |
+| `after_write (Err IOError Unit (IOError.Other 28))` → `after_message` → `after_write (Err IOError Unit (IOError.Other 5))` | `LostWithReason (IOError.Other 5)` | `Some Bytes b"write error: Input/output error"` |
+| `after_write (Err IOError Unit (IOError.Other 28))` → `after_write (Ok IOError Unit MkUnit)` | `LostWithReason (IOError.Other 28)` | `Some Bytes b"write error: No space left on device"` |
+| `after_write (Err IOError Unit (IOError.Other 28))` → `after_message` → `after_write (Ok IOError Unit MkUnit)` | `LostWithoutReason` | `Some Bytes b"write error"` |
+
+- measured: no compiler execution is claimed; outputs follow from §95.6 and
+  the §95.2 vectors for `IOError.Other 28` and `IOError.Other 5`.
+- claimed: each event class updates the public record as specified, and the
+  end-of-run text distinguishes no loss, a retained reason, and a dropped
+  reason.
+- gap: these finite histories cover the state/event classes, not every error
+  payload or each tool's integration path.
+- why: `Other 28` and `Other 5` distinguish a new cause from stale or
+  first-failure retention. The no-loss, reason and no-reason outputs distinguish
+  the three states; the later-message and successful-write rows pin their
+  state-preserving behavior.
 
 ## Provenance
 
