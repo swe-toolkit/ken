@@ -147,7 +147,6 @@ fn bool_value(env: &ElabEnv, value: &EvalVal) -> bool {
     match value {
         EvalVal::Ctor { id, .. } if *id == env.globals["True"] => true,
         EvalVal::Ctor { id, .. } if *id == env.globals["False"] => false,
-        EvalVal::Bool(value) => *value,
         other => panic!("expected Bool, got {other:?}"),
     }
 }
@@ -171,7 +170,6 @@ fn path_parts<'a>(env: &PosixFixture, value: &'a EvalVal) -> (bool, &'a EvalVal)
             let absolute = match &args[0] {
                 EvalVal::Ctor { id, .. } if *id == env.globals["True"] => true,
                 EvalVal::Ctor { id, .. } if *id == env.globals["False"] => false,
-                EvalVal::Bool(value) => *value,
                 other => panic!("Path absolute flag must be Bool, got {other:?}"),
             };
             (absolute, &args[1])

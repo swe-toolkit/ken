@@ -240,7 +240,6 @@ fn decode_ken_bool(
     let true_id = env.prelude_env.runtime_roles.bool_true;
     let false_id = env.prelude_env.runtime_roles.bool_false;
     match value {
-        EvalVal::Bool(value) => Ok(value),
         EvalVal::Ctor { id, .. } if id == true_id => Ok(true),
         EvalVal::Ctor { id, .. } if id == false_id => Ok(false),
         other => Err(check_error(

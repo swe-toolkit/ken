@@ -309,7 +309,6 @@ fn same_ground(globals: &GlobalEnv, nat: &CheckedNatIds, lhs: &EvalVal, rhs: &Ev
                 .all(|(x, y)| same_ground(globals, nat, x, y));
     }
     match (lhs, rhs) {
-        (EvalVal::Bool(a), EvalVal::Bool(b)) => a == b,
         (EvalVal::Int(a), EvalVal::Int(b)) => a == b,
         (EvalVal::BigInt(a), EvalVal::BigInt(b)) => a == b,
         _ => false,
@@ -336,7 +335,7 @@ fn eval_row(env: &mut ElabEnv, label: &str, ty: &str, observed: &str, expected: 
             .stack_size(EVAL_STACK_BYTES)
             .spawn_scoped(scope, move || {
                 let mut store = EvalStore::for_prelude(prelude);
-                store.num_values.insert(nil_record, EvalVal::Bool(false));
+                store.num_values.insert(nil_record, EvalVal::Int(0));
                 let start = Instant::now();
                 let got = eval(&[], &observed, globals, &mut store);
                 let elapsed = start.elapsed();

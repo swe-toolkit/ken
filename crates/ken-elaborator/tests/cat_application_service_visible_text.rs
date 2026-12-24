@@ -130,7 +130,6 @@ fn same_ground(lhs: &EvalVal, rhs: &EvalVal) -> bool {
                 && xs.len() == ys.len()
                 && xs.iter().zip(ys.iter()).all(|(x, y)| same_ground(x, y))
         }
-        (EvalVal::Bool(a), EvalVal::Bool(b)) => a == b,
         (EvalVal::Unknown, EvalVal::Unknown) => true,
         (EvalVal::IndFormerVal { id: a }, EvalVal::IndFormerVal { id: b }) => a == b,
         _ => false,

@@ -334,7 +334,6 @@ fn tree(names: &BTreeMap<GlobalId, String>, value: &EvalVal) -> Option<Tree> {
         EvalVal::Nat(NatVal::Small(n)) => Some(Tree::Number(i128::from(*n))),
         EvalVal::Nat(other) => panic!("Nat {other:?} fits in u64"),
         EvalVal::Int(n) => Some(Tree::Number(i128::from(*n))),
-        EvalVal::Bool(b) => Some(Tree::Node(b.to_string(), Vec::new())),
         EvalVal::Bytes(bytes) => Some(Tree::Bytes(bytes.clone())),
         EvalVal::Ctor { id, args } => {
             let name = names

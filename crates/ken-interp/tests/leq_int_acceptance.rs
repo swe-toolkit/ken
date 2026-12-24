@@ -1,13 +1,13 @@
 //! AC-L acceptance tests (`conformance/surface/numbers/seed-decimal-char-demote.md`).
 //!
-//! Covers the pulled-up `leq_int` `prim_reduce` arm (`18a §5.2.2`) against
-//! `ken_interp::eval::prim_reduce` directly. Golden verdicts
+//! Covers the pulled-up `leq_int` arm (`18a §5.2.2`) against
+//! `ken_interp::eval::prim_decide` directly. Golden verdicts
 //! are hand-determined from the total order on ℤ — never computed by calling
 //! `num-bigint`'s own `Ord`/`<=` on both sides (the F1 AC2 discipline,
 //! extended from `eq_int` to comparison; green-vs-green is the trap this
 //! guards against).
 
-use ken_interp::eval::{prim_reduce, EvalVal};
+use ken_interp::eval::{prim_decide, EvalVal};
 use num_bigint::BigInt;
 
 /// Construct `2^n` as an `EvalVal` via `Shl` — a distinct code path from the
@@ -66,10 +66,10 @@ fn leq_int_bignum_differential_oracle() {
     ];
 
     for (label, a, b, expected) in cases {
-        let result = prim_reduce("leq_int", &[a.clone(), b.clone()]);
+        let result = prim_decide("leq_int", &[a.clone(), b.clone()]);
         assert_eq!(
             result,
-            EvalVal::Bool(*expected),
+            Some(*expected),
             "{label}: leq_int must agree with the independent order on ℤ"
         );
     }
@@ -87,6 +87,6 @@ fn leq_int_reversed_is_false_exactly_when_strictly_less() {
         ("-5 < 3", neg(EvalVal::Int(5)), EvalVal::Int(3), true),
         ("3 < -5", EvalVal::Int(3), neg(EvalVal::Int(5)), false),
     ] {
-        assert_eq!(prim_reduce("leq_int", &[b, a]), EvalVal::Bool(!less), "{label}");
+        assert_eq!(prim_decide("leq_int", &[b, a]), Some(!less), "{label}");
     }
 }

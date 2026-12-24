@@ -11,7 +11,7 @@ pub mod eval;
 pub mod proof_erasure_checker;
 
 pub use eval::{
-    apply, check_fs_capability, decimal_value, drive_h, drive_h_instrumented, eval,
+    apply, bool_value, check_fs_capability, decimal_value, drive_h, drive_h_instrumented, eval,
     fs_target_components, run_io, run_io_effect_observation, with_program_scope, CapabilityDenied,
     CaptureHost, ClockIds, ClockTrace, ConsoleIds, ConsoleStream, ConsoleTrace, CoproductIds, Env,
     EvalStore, EvalVal, FSIds, Fields, FsLeafSuffix, FsOpKind, FsTarget, FsTrace, HostCreatePolicy,
@@ -2050,12 +2050,12 @@ mod eff_tests {
         let tree_val = eval(&[], &tree_term, &env, &mut store);
 
         let mut ops_performed: Vec<EvalVal> = vec![];
-        let mock_resp = EvalVal::Bool(true); // mock Unit response
+        let mock_resp = EvalVal::Int(1); // mock Unit response
         let result = drive_h(
             tree_val,
             &mut |op: EvalVal| {
                 ops_performed.push(op.clone());
-                EvalVal::Bool(true)
+                EvalVal::Int(1)
             },
             &it.ids,
             &env,
@@ -2186,7 +2186,7 @@ mod eff_tests {
                     }
                     _ => trace_ids.push(0),
                 }
-                EvalVal::Bool(true) // mock response (ignored by λ _)
+                EvalVal::Int(1) // mock response (ignored by λ _)
             },
             &it.ids,
             &env,
@@ -2241,7 +2241,7 @@ mod eff_tests {
         let tree_term = mk_vis(op1_term, k1, it.vis_id);
         let tree_val = eval(&[], &tree_term, &env, &mut store);
 
-        // Mock H: for op1 (a Closure) return a distinct sentinel; for op2 (whatever op1's resp was) return Bool(true).
+        // Mock H: for op1 (a Closure) return a distinct sentinel; for op2 (whatever op1's resp was) return another mock response.
         let mut ops: Vec<EvalVal> = vec![];
         let sentinel = EvalVal::Int(42); // H's response to op1
         let result = drive_h(
@@ -2251,7 +2251,7 @@ mod eff_tests {
                 if ops.len() == 1 {
                     sentinel.clone() // response to op1
                 } else {
-                    EvalVal::Bool(true) // response to op2
+                    EvalVal::Int(1) // response to op2
                 }
             },
             &it.ids,
@@ -2475,7 +2475,7 @@ mod eff_tests {
             unhandled_val,
             &mut |_op: EvalVal| {
                 h_calls += 1;
-                EvalVal::Bool(true)
+                EvalVal::Int(1)
             },
             &it.ids,
             &env,
@@ -2487,7 +2487,7 @@ mod eff_tests {
         );
         assert_eq!(
             driven_result,
-            EvalVal::Bool(true),
+            EvalVal::Int(1),
             "driven result must be the handler's response"
         );
     }
@@ -2541,7 +2541,7 @@ mod eff_tests {
             tree_val,
             &mut |op: EvalVal| {
                 trace.push(op.clone());
-                EvalVal::Bool(true) // uniform mock response
+                EvalVal::Int(1) // uniform mock response
             },
             &it.ids,
             &env,
@@ -2622,7 +2622,7 @@ mod eff_tests {
                 tree_val,
                 &mut |_: EvalVal| {
                     h_called = true;
-                    EvalVal::Bool(true)
+                    EvalVal::Int(1)
                 },
                 &it.ids,
                 &env,
@@ -2650,7 +2650,7 @@ mod eff_tests {
                 tree_val,
                 &mut |_: EvalVal| {
                     h_called = true;
-                    EvalVal::Bool(true)
+                    EvalVal::Int(1)
                 },
                 &it.ids,
                 &env,
@@ -2660,7 +2660,7 @@ mod eff_tests {
             assert!(h_called, "(b) H must be called for a hole-free op");
             assert_eq!(
                 result,
-                EvalVal::Bool(true),
+                EvalVal::Int(1),
                 "(b) hole-free must yield real result"
             );
         }

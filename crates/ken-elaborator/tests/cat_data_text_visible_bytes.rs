@@ -516,7 +516,6 @@ fn assert_rows(env: &ElabEnv, rows: &[(String, Vec<u8>)]) {
 fn bool_of(env: &ElabEnv, name: &str) -> bool {
     let mut store = make_store(env);
     match evaluate(env, &mut store, name) {
-        EvalVal::Bool(b) => b,
         EvalVal::Ctor { id, .. } => {
             let names: BTreeMap<GlobalId, &String> =
                 env.globals.iter().map(|(n, id)| (*id, n)).collect();

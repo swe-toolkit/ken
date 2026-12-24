@@ -23,7 +23,7 @@
 //! check the kernel side only, because the interpreter panics there.
 
 use ken_elaborator::ElabEnv;
-use ken_interp::eval::{eval, prim_reduce, EvalStore, EvalVal};
+use ken_interp::eval::{eval, prim_decide, EvalStore, EvalVal};
 use ken_kernel::env::Context;
 use ken_kernel::term::Term;
 use ken_kernel::{whnf, GlobalId};
@@ -146,14 +146,14 @@ fn byte_rows_agree_with_the_interpreter_on_every_operand_pair() {
                 Term::Const { id, .. } if id == bottom => false,
                 other => panic!("Eq UInt8 {a} {b} did not decide: {other:?}"),
             };
-            let interp = prim_reduce(
+            let interp = prim_decide(
                 "eq_int",
                 &[
                     p.interp(&mut store, &call1(widen, ra.clone())),
                     p.interp(&mut store, &call1(widen, rb)),
                 ],
             );
-            assert_eq!(EvalVal::Bool(verdict), interp, "Eq UInt8 {a} {b}");
+            assert_eq!(Some(verdict), interp, "Eq UInt8 {a} {b}");
         }
     }
     // Every wrapping pair computes, and checked addition computes exactly the
@@ -217,7 +217,8 @@ fn int_rows_agree_with_the_interpreter_on_the_boundary_set() {
                         Term::Constructor { id, .. } if id == false_id => false,
                         other => panic!("{label} did not decide: {other:?}"),
                     };
-                    assert_eq!(p.interp(&mut store, &t), EvalVal::Bool(k), "{label}");
+                    let expected = ken_interp::bool_value(true_id, false_id, k);
+                    assert_eq!(p.interp(&mut store, &t), expected, "{label}");
                     continue;
                 }
                 agree(&p, &mut store, &t, &label);

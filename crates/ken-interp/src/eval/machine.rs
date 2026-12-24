@@ -966,6 +966,9 @@ fn saturate(
             store.stuck_divisors += 1;
             return EvalVal::Neutral;
         }
+        if let Some(answer) = prim_decide(symbol, &args) {
+            return decided_bool(id, symbol, answer, globals);
+        }
         return prim_reduce_inner(symbol, &args);
     }
     make_ctor(id, args, store)
@@ -986,16 +989,6 @@ fn elim_step<'a>(
     match &scrut {
         EvalVal::Unknown => Ctl::Return(EvalVal::Unknown),
         EvalVal::Neutral => Ctl::Return(EvalVal::Neutral),
-        // `eq_int`/`leq_int`/`eq_float(32)` return the interpreter's native `EvalVal::Bool` immediate, but
-        // `Bool` is a REAL inductive (`data Bool = True | False`) and
-        // `Term::Elim` dispatches by constructor INDEX. `True`/`False` are
-        // declared in that exact index order (0/1) with arity 0, so the
-        // selected method needs no argument application: this is the zero-arg
-        // `Ctor` case reached from the other value representation of `Bool`.
-        EvalVal::Bool(b) => {
-            let k = if *b { 0 } else { 1 };
-            Ctl::Eval(cx.env.clone(), cx.method(k))
-        }
         _ => {
             let Some((ctor_id, view)) = ctor_view(&scrut, store.checked_nat_ids()) else {
                 return Ctl::Return(EvalVal::Neutral);

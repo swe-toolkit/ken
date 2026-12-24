@@ -434,7 +434,6 @@ fn boolean(env: &ElabEnv, val: &EvalVal) -> bool {
         {
             false
         }
-        EvalVal::Bool(b) => *b,
         other => panic!("expected runtime Bool, got {other:?}"),
     }
 }

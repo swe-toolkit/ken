@@ -191,7 +191,6 @@ fn decode_init_rule(ids: &FokIds, v: &EvalVal) -> (usize, usize) {
 
 fn decode_bool(ids: &FokIds, v: &EvalVal) -> bool {
     match v {
-        EvalVal::Bool(b) => *b,
         EvalVal::Ctor { id, .. } if *id == ids.ktrue => true,
         EvalVal::Ctor { id, .. } if *id == ids.kfalse => false,
         other => panic!("expected a Bool value, got {other:?}"),

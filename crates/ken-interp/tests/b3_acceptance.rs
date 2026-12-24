@@ -146,7 +146,6 @@ fn decode_op(val: &EvalVal) -> (String, String, String) {
 
 fn decode_resp(val: &EvalVal) -> String {
     match val {
-        EvalVal::Bool(b) => b.to_string(),
         EvalVal::Int(n) => n.to_string(),
         _ => "()".to_string(),
     }
@@ -233,7 +232,7 @@ fn run_two_effect_tree(
     let mut seq: u64 = 0;
     drive_h_instrumented(
         tree_val,
-        &mut |_op: EvalVal| EvalVal::Bool(true),
+        &mut |_op: EvalVal| EvalVal::Int(1),
         &it.ids,
         env,
         store,
@@ -392,7 +391,7 @@ fn no_event_outside_perform_point() {
         let mut seq = 0u64;
         drive_h_instrumented(
             tree_val,
-            &mut |_| EvalVal::Bool(true),
+            &mut |_| EvalVal::Int(1),
             &it.ids,
             &env,
             &mut store,
@@ -461,7 +460,7 @@ fn correlated_events_link_uncorrelated_dont() {
         let mut seq = 0u64;
         drive_h_instrumented(
             tree_val,
-            &mut |_| EvalVal::Bool(false),
+            &mut |_| EvalVal::Int(0),
             &it.ids,
             &env,
             &mut store,

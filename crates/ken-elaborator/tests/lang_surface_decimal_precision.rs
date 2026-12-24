@@ -78,7 +78,11 @@ fn decimal_eq_decides_wide_exactness_through_target() {
     let result = eval_view(
         "const equal = (9223372036854775808d + 1d) == 9223372036854775809d",
     );
-    assert_eq!(result, EvalVal::Bool(true));
+    // Every `ElabEnv` registers the prelude in the same order, so the ids of
+    // this one hold in the one that evaluated the program.
+    let ids = ElabEnv::new().expect("base env").numeric_env;
+    let yes = ken_interp::bool_value(ids.bool_true_id, ids.bool_false_id, true);
+    assert_eq!(result, yes);
 }
 
 #[test]

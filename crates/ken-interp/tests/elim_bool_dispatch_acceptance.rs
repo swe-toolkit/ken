@@ -1,28 +1,14 @@
-//! Direct discriminating test for `elim_reduce`'s `EvalVal::Bool` dispatch
-//! arm (`eval.rs`), added while wiring `decimalAdd`'s alignment (WP
-//! decimal-char-demote-build).
+//! A `Bool` that a primitive computed selects the same branch as a written one
+//! (`42 §1`, `§3.3`), because it is the same value.
 //!
-//! `eq_int`/`leq_int`/`eq_float`/`eq_float32` return the interpreter's native `EvalVal::Bool(bool)`
-//! immediate from `prim_reduce`, but `Bool` is a real inductive (`data Bool
-//! = True | False`) whose bare-literal values reduce to `EvalVal::Ctor{id:
-//! true_id/false_id}` via the constructor path — a DIFFERENT representation
-//! of the same logical type. `Term::Elim`'s ι-reduction (`elim_reduce`)
-//! previously only dispatched on `EvalVal::Ctor`, so a `match` scrutinizing
-//! a COMPUTED `Bool` silently got stuck at `Neutral` instead of picking a
-//! branch. The fix added an `EvalVal::Bool(b)` arm selecting
-//! `methods[0]`/`methods[1]` directly.
-//!
-//! Architect's hard gate (`evt_536pz1sn0nr9m`): the old failure was safely
-//! STUCK; a flipped branch-index mapping in the fix would be a WRONG VALUE
-//! — strictly worse than stuck. This test pins the mapping directly: it
-//! must select the SAME branch whether the scrutinee is a computed `Bool`
-//! (via `eq_int`) or a bare `True`/`False` literal (the pre-existing,
-//! already-correct `Ctor` dispatch path) — confirming `methods[0] ≡ True` /
-//! `methods[1] ≡ False` matches `data Bool = True | False`'s declared order
-//! on BOTH representations, not just one.
+//! The four primitives that answer a `Bool` hand over its constructor, `True`
+//! or `False`, found from their checked result type. A wrong constructor would
+//! be a wrong value, which is worse than a stuck one, so the rows pin the
+//! orientation twice: at the primitive, against the prelude's constructor ids,
+//! and at the `match`, against the written constructor.
 
 use ken_elaborator::{ElabEnv, NumericLitVal};
-use ken_interp::eval::{eval, EvalStore, EvalVal};
+use ken_interp::eval::{eval, prim_reduce, prim_reduce_elaborated, EvalStore, EvalVal};
 use ken_kernel::Decl;
 
 fn eval_view(src: &str) -> EvalVal {
@@ -79,9 +65,8 @@ fn computed_bool_false_dispatches_to_second_method() {
 /// Computed-Bool and literal-Bool dispatch agreement:
 /// a computed `Bool` and a bare `True`/`False` literal scrutinee must
 /// dispatch to the IDENTICAL branch for the "same" logical value — pins
-/// that the fix's new `EvalVal::Bool` arm agrees with the pre-existing,
-/// already-correct `EvalVal::Ctor{true_id/false_id}` literal path, not just
-/// that it happens to produce SOME value.
+/// that the computed constructor is the literal's, not just that the match
+/// happens to produce SOME value.
 /// runtime/evaluation/computed-bool-agrees-with-constructor
 #[test]
 fn computed_bool_agrees_with_literal_bool_dispatch() {
@@ -97,7 +82,7 @@ fn computed_bool_agrees_with_literal_bool_dispatch() {
 /// Computed-Bool dispatch through `leq_int`: the
 /// exact shape `decimalAdd`'s alignment needs: `leq_int`-computed `Bool` as
 /// a match scrutinee (not `eq_int`), confirming the fix isn't narrowly
-/// specific to one prim symbol's `EvalVal::Bool` output.
+/// specific to one prim symbol.
 /// runtime/evaluation/computed-bool-elimination-producer-independent
 #[test]
 fn computed_bool_via_leq_int_dispatches_correctly() {
@@ -105,4 +90,96 @@ fn computed_bool_via_leq_int_dispatches_correctly() {
     assert_eq!(le, EvalVal::Int(1), "leq_int 3 5 is True — must select methods[0]");
     let gt = eval_view("const t = match (leq_int 5 3) { True |-> 1 ; False |-> 2 }");
     assert_eq!(gt, EvalVal::Int(2), "leq_int 5 3 is False — must select methods[1]");
+}
+
+/// The answer of `symbol` for each pair of operands is the constructor that the
+/// prelude records for that truth value.
+fn answers(symbol: &str, rows: &[(EvalVal, EvalVal, bool)]) {
+    let env = ElabEnv::new().expect("prelude init");
+    let roles = &env.prelude_env.runtime_roles;
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
+    for (a, b, answer) in rows {
+        let expected = ken_interp::bool_value(roles.bool_true, roles.bool_false, *answer);
+        let got = prim_reduce_elaborated(symbol, &[a.clone(), b.clone()], &env, &mut store);
+        assert_eq!(got, expected, "{symbol} {a:?} {b:?}");
+    }
+}
+
+// Promise class of the four rows below: normative compatibility vector (`18a
+// §5.2`, `§5.2.2`, IEEE 754 equality). MEASURED: the reduction of one primitive
+// on ground operands, by constructor id. CLAIMED: it answers with the `Bool` of
+// the prelude, the right way round. GAP: the path of a program to the
+// primitive, which the `match` rows above take for the two integer ones.
+
+#[test]
+fn eq_int_answers_the_prelude_constructors() {
+    let int = EvalVal::Int;
+    answers("eq_int", &[(int(5), int(5), true), (int(5), int(6), false)]);
+}
+
+#[test]
+fn leq_int_answers_the_prelude_constructors() {
+    let int = EvalVal::Int;
+    answers(
+        "leq_int",
+        &[
+            (int(5), int(5), true),
+            (int(5), int(6), true),
+            (int(6), int(5), false),
+        ],
+    );
+}
+
+#[test]
+fn eq_float_answers_the_prelude_constructors() {
+    let float = EvalVal::Float;
+    answers(
+        "eq_float",
+        &[
+            (float(1.5), float(1.5), true),
+            (float(1.5), float(2.5), false),
+            (float(f64::NAN), float(f64::NAN), false),
+            (float(0.0), float(-0.0), true),
+        ],
+    );
+}
+
+#[test]
+fn eq_float32_answers_the_prelude_constructors() {
+    let float = EvalVal::Float32;
+    answers(
+        "eq_float32",
+        &[
+            (float(1.5), float(1.5), true),
+            (float(1.5), float(2.5), false),
+            (float(f32::NAN), float(f32::NAN), false),
+            (float(0.0), float(-0.0), true),
+        ],
+    );
+}
+
+/// An operand that is unknown, or of another type, settles nothing.
+#[test]
+fn an_unsettled_comparison_stays_unknown_or_stuck() {
+    let env = ElabEnv::new().expect("prelude init");
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
+    for symbol in ["eq_int", "leq_int", "eq_float", "eq_float32"] {
+        for (operand, expected) in [
+            (EvalVal::Unknown, EvalVal::Unknown),
+            (EvalVal::Neutral, EvalVal::Neutral),
+            (EvalVal::Str("1".into()), EvalVal::Neutral),
+        ] {
+            let operands = [operand, EvalVal::Int(1)];
+            let got = prim_reduce_elaborated(symbol, &operands, &env, &mut store);
+            assert_eq!(got, expected, "{symbol} {operands:?}");
+        }
+    }
+}
+
+/// Without an environment a settled comparison has no constructor to answer
+/// with, and must not pass for a stuck one.
+#[test]
+#[should_panic(expected = "eq_int answers a Bool")]
+fn a_settled_comparison_needs_the_environment() {
+    prim_reduce("eq_int", &[EvalVal::Int(5), EvalVal::Int(5)]);
 }

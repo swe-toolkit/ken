@@ -238,7 +238,7 @@ fn row(env: &mut ElabEnv, name: &str, ty: &str, lhs: &str, rhs: &str) {
     let mut store = EvalStore::for_prelude(&env.prelude_env);
     store
         .num_values
-        .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));
+        .insert(env.class_env.record_nil_val_id, EvalVal::Int(0));
     let mut value = |binding: &str| {
         let Some(Decl::Transparent { body, .. }) = env.env.lookup(env.globals[binding]) else {
             panic!("{binding} did not elaborate to a transparent body");

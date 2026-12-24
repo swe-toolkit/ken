@@ -172,7 +172,6 @@ fn decide(
 ) -> bool {
     let applied = apply(function.clone(), left, &env.env, store);
     match apply(applied, right, &env.env, store) {
-        EvalVal::Bool(value) => value,
         EvalVal::Ctor { id, .. } if id == env.globals["True"] => true,
         EvalVal::Ctor { id, .. } if id == env.globals["False"] => false,
         other => panic!("expected a Bool decision, got {other:?}"),

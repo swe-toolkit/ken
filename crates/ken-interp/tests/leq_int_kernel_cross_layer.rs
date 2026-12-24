@@ -3,7 +3,7 @@
 //! order. Promise class: durable cross-layer behavioral invariant.
 
 use ken_elaborator::ElabEnv;
-use ken_interp::eval::{prim_reduce, EvalVal};
+use ken_interp::eval::{prim_decide, EvalVal};
 use ken_kernel::env::Context;
 use ken_kernel::term::Term;
 use ken_kernel::whnf;
@@ -63,11 +63,11 @@ fn registered_kernel_and_interpreter_agree_at_signed_and_bignum_boundaries() {
             "kernel {label}: {m} <= {n}"
         );
         assert_eq!(
-            prim_reduce(
+            prim_decide(
                 "leq_int",
                 &[EvalVal::BigInt(m.clone()), EvalVal::BigInt(n.clone())]
             ),
-            EvalVal::Bool(expected),
+            Some(expected),
             "interpreter {label}: {m} <= {n}"
         );
     }

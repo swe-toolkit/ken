@@ -1,14 +1,14 @@
 //! Cross-layer same-decider pin (ADR 0013 Layer 2, the Architect's required
 //! guard): the kernel's `Eq`-at-registered-literal reduction
 //! (`ken_kernel::obs::eq_reduce`) and the interpreter's `eq_int` evaluation
-//! (`ken_interp::eval::prim_reduce`) must decide the SAME relation —
+//! (`ken_interp::eval::prim_decide`) must decide the SAME relation —
 //! `num_bigint::BigInt` value equality, the same crate/type/operator, not
 //! two independently-written comparisons that happen to agree today. This
 //! test constructs the identical `BigInt` values on both sides and asserts
 //! they agree, so any future drift (a different comparison, a different
 //! BigInt version) fails loud here rather than silently diverging.
 
-use ken_interp::eval::{prim_reduce, EvalVal};
+use ken_interp::eval::{prim_decide, EvalVal};
 use ken_kernel::check::register_checked_int_lit_carrier;
 use ken_kernel::env::{Context, PrimReduction};
 use ken_kernel::term::{Level, Term};
@@ -64,10 +64,8 @@ fn kernel_eq_int(env: &GlobalEnv, prim_t: ken_kernel::GlobalId, m: &BigInt, n: &
 }
 
 fn interp_eq_int(m: &BigInt, n: &BigInt) -> bool {
-    match prim_reduce("eq_int", &[EvalVal::BigInt(m.clone()), EvalVal::BigInt(n.clone())]) {
-        EvalVal::Bool(b) => b,
-        other => panic!("interp eq_int did not decide: {:?}", other),
-    }
+    prim_decide("eq_int", &[EvalVal::BigInt(m.clone()), EvalVal::BigInt(n.clone())])
+        .expect("interp eq_int decides two integers")
 }
 
 #[test]

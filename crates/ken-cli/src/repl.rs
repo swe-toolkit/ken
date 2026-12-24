@@ -140,7 +140,6 @@ fn show_val(v: &EvalVal, nat_ids: Option<&ken_interp::eval::CheckedNatIds>) -> S
 /// Render a value with no constructor or pair structure.
 fn show_leaf(v: &EvalVal) -> String {
     match v {
-        EvalVal::Bool(b) => b.to_string(),
         EvalVal::Int(n) => n.to_string(),
         EvalVal::Nat(_) | EvalVal::Ctor { .. } | EvalVal::Pair { .. } => {
             unreachable!("rendered by show_val")
@@ -649,7 +648,7 @@ mod show_val_stack_tests {
             ]),
         };
         let pair = EvalVal::Pair {
-            fst: ken_interp::PairPart::new(EvalVal::Bool(true)),
+            fst: ken_interp::PairPart::new(EvalVal::Int(6)),
             snd: ken_interp::PairPart::new(small.clone()),
         };
         let id1 = GlobalId(1);
@@ -657,7 +656,7 @@ mod show_val_stack_tests {
         assert_eq!(show_val(&small, None), format!("ctor({id2}) 5 ctor({id1})"));
         assert_eq!(
             show_val(&pair, None),
-            format!("(true, ctor({id2}) 5 ctor({id1}))")
+            format!("(6, ctor({id2}) 5 ctor({id1}))")
         );
     }
 }
