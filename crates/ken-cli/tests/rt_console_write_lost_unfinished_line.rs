@@ -117,6 +117,9 @@ fn lanes() -> [(&'static str, Command); 2] {
     ]
 }
 
+/// The program's names for standard output and standard error.
+const STREAMS: [&str; 2] = ["stdout", "err"];
+
 type Said = [(&'static str, Option<i32>, String); 2];
 
 /// What both lanes say about one write of `x` to `stream`, which `prepare`
@@ -140,15 +143,22 @@ fn both_say(answer: &str) -> Said {
 
 /// Promise class: durable invariant.
 ///
-/// MEASURED: in both lanes, the answer to a write of `x` into `/dev/full`.
-/// CLAIMED: the write itself reports a line that cannot be delivered, although
-/// no newline ends it. THE GAP: one kind of error, and one octet.
+/// MEASURED: in both lanes, the answer to a write of `x` to standard output and
+/// to standard error, each into `/dev/full`. CLAIMED: the write itself reports
+/// a line that cannot be delivered, although no newline ends it. THE GAP: one
+/// kind of error, and one octet.
 #[test]
 fn an_unfinished_line_that_is_lost_answers_an_error() {
-    let answers = one_write("stdout", |command| {
-        command.stdout(File::options().write(true).open("/dev/full").unwrap());
-    });
-    assert_eq!(answers, both_say("error"));
+    let full = || File::options().write(true).open("/dev/full").unwrap();
+    let answers = [
+        one_write("stdout", |command| {
+            command.stdout(full());
+        }),
+        one_write("err", |command| {
+            command.stderr(full());
+        }),
+    ];
+    assert_eq!(answers, [(); 2].map(|()| both_say("error")));
 }
 
 /// Closes `descriptor` in the child, just before the program starts.
@@ -235,11 +245,15 @@ impl FullPipe {
     }
 }
 
+/// The lines on the one output of `child` that the test holds.
 fn lines_of(child: &mut Child) -> Receiver<String> {
     let (send, lines) = mpsc::channel();
-    let stderr = BufReader::new(child.stderr.take().unwrap());
+    let output: Box<dyn Read + Send> = match child.stdout.take() {
+        Some(stdout) => Box::new(stdout),
+        None => Box::new(child.stderr.take().unwrap()),
+    };
     std::thread::spawn(move || {
-        for line in stderr.lines() {
+        for line in BufReader::new(output).lines() {
             if send.send(line.unwrap()).is_err() {
                 return;
             }
@@ -252,6 +266,7 @@ fn lines_of(child: &mut Child) -> Receiver<String> {
 /// before the pipe is emptied, and for a flush and a write after it.
 #[derive(Debug, PartialEq)]
 struct Recovered {
+    stream: &'static str,
     lane: &'static str,
     answer: String,
     delivered: String,
@@ -259,68 +274,89 @@ struct Recovered {
     later_delivered: String,
 }
 
-/// Writes `first` into a full pipe with `room` octets free, empties the pipe,
-/// and lets the program flush and then write `y` and a newline.
+/// Writes `first` to each stream, a full pipe with `room` octets free, empties
+/// the pipe, and lets the program flush and then write `y` and a newline.
 fn write_then_recover(first: &str, room: usize) -> Vec<Recovered> {
-    let mut found = Vec::new();
-    for (lane, mut command) in lanes() {
-        let mut pipe = FullPipe::new();
-        pipe.reader.read_exact(&mut vec![0; room]).unwrap();
-        let mut child = command
-            .args(["stdout", first, "", "y\n"])
-            .stdin(Stdio::piped())
-            .stdout(pipe.writer.try_clone().unwrap())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        let lines = lines_of(&mut child);
-        let mut answer = || {
-            lines.recv_timeout(LIMIT).unwrap_or_else(|error| {
-                let _ = child.kill();
-                panic!("{lane}: no answer: {error}")
-            })
-        };
-        let first_answer = answer();
-        let mut before = pipe.drain();
-        let delivered = before.split_off(pipe.held - room);
-        assert!(before.iter().all(|octet| *octet == b'.'), "{lane}");
-        // One octet for each wait: after the first write and after the flush.
-        stdin.write_all(b"..").unwrap();
-        let later_answers = [answer(), answer()];
-        drop(stdin);
-        assert!(child.wait().unwrap().success(), "{lane}");
-        found.push(Recovered {
-            lane,
-            answer: first_answer,
-            delivered: String::from_utf8(delivered).unwrap(),
-            later_answers,
-            later_delivered: String::from_utf8(pipe.drain()).unwrap(),
-        });
+    STREAMS
+        .into_iter()
+        .flat_map(|stream| {
+            lanes().map(|(lane, command)| recover(stream, lane, command, first, room))
+        })
+        .collect()
+}
+
+fn recover(
+    stream: &'static str,
+    lane: &'static str,
+    mut command: Command,
+    first: &str,
+    room: usize,
+) -> Recovered {
+    let mut pipe = FullPipe::new();
+    pipe.reader.read_exact(&mut vec![0; room]).unwrap();
+    let target = pipe.writer.try_clone().unwrap();
+    command
+        .args([stream, first, "", "y\n"])
+        .stdin(Stdio::piped());
+    match stream {
+        "stdout" => command.stdout(target).stderr(Stdio::piped()),
+        _ => command.stdout(Stdio::piped()).stderr(target),
+    };
+    let mut child = command.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let lines = lines_of(&mut child);
+    let mut answer = || {
+        lines.recv_timeout(LIMIT).unwrap_or_else(|error| {
+            let _ = child.kill();
+            panic!("{stream}, {lane}: no answer: {error}")
+        })
+    };
+    let first_answer = answer();
+    let mut before = pipe.drain();
+    let delivered = before.split_off(pipe.held - room);
+    assert!(
+        before.iter().all(|octet| *octet == b'.'),
+        "{stream}, {lane}"
+    );
+    // One octet for each wait: after the first write and after the flush.
+    stdin.write_all(b"..").unwrap();
+    let later_answers = [answer(), answer()];
+    drop(stdin);
+    assert!(child.wait().unwrap().success(), "{stream}, {lane}");
+    Recovered {
+        stream,
+        lane,
+        answer: first_answer,
+        delivered: String::from_utf8(delivered).unwrap(),
+        later_answers,
+        later_delivered: String::from_utf8(pipe.drain()).unwrap(),
     }
-    found
 }
 
 /// The first write fails after `delivered`, and nothing else of it follows.
 fn lost_after(delivered: &str) -> Vec<Recovered> {
-    ["interpreted", "native"]
-        .map(|lane| Recovered {
-            lane,
-            answer: "error".to_owned(),
-            delivered: delivered.to_owned(),
-            later_answers: ["ok".to_owned(), "ok".to_owned()],
-            later_delivered: "y\n".to_owned(),
+    STREAMS
+        .into_iter()
+        .flat_map(|stream| {
+            ["interpreted", "native"].map(|lane| Recovered {
+                stream,
+                lane,
+                answer: "error".to_owned(),
+                delivered: delivered.to_owned(),
+                later_answers: ["ok".to_owned(), "ok".to_owned()],
+                later_delivered: "y\n".to_owned(),
+            })
         })
-        .into()
+        .collect()
 }
 
 /// Promise class: durable invariant.
 ///
-/// MEASURED: in both lanes, a write of `x` into a full pipe that does not
-/// wait, and what the reader gets once the pipe is empty and a flush and a
-/// write of `y` and a newline follow. CLAIMED: neither a later flush nor a
-/// later write delivers text that was reported as lost. THE GAP: the pipe is
-/// emptied once, so no row has two lost writes.
+/// MEASURED: in both lanes and for both streams, a write of `x` into a full
+/// pipe that does not wait, and what the reader gets once the pipe is empty and
+/// a flush and a write of `y` and a newline follow. CLAIMED: neither a later
+/// flush nor a later write delivers text that was reported as lost. THE GAP:
+/// the pipe is emptied once, so no row has two lost writes.
 #[test]
 fn lost_text_does_not_arrive_with_a_later_operation() {
     assert_eq!(write_then_recover("x", 0), lost_after(""));
