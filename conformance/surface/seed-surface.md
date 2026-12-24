@@ -30,3 +30,28 @@ prototype's gaps (the f64 defect; stubbed sum types; no exhaustiveness).
 - expect: a **surface error** with a span (never a silent default, except the
   declared numeric/level defaults)
 - why: no guessing past genuine ambiguity.
+
+## surface/elaboration/retired-bool-names-and-derived-values
+
+- spec: `18a §5.4`, `55 §8`, `33 §6.1`.
+- promise class: normative compatibility vector.
+- given: place each retired expression in its own source as the body of a
+  standalone function and run `ken check`. For each derived expression, import
+  the operation from `Core.Classes.LawfulClasses` and run a separate program
+  whose `main` returns `ExitCode.Success` only for the listed `Bool` value,
+  and `ExitCode.Failure 1` for the other constructor.
+- expect: `ken check` refuses each retired expression as
+  `UnboundName { name: <retired name> }`. `ken run` accepts the paired derived
+  expression and exits normally iff it evaluates to the listed value.
+
+| retired expression | refusal | derived expression | value |
+|---|---|---|---|
+| `and_bool True False` | `UnboundName` | `bool_and True False` | `False` |
+| `or_bool False True` | `UnboundName` | `bool_or False True` | `True` |
+| `not_bool True` | `UnboundName` | `bool_not True` | `False` |
+
+- why: each negative and positive row uses the same constructors; only the
+  operation name changes. The result is observed by the program's exit status,
+  not inferred from the source spelling.
+- gap: these three closed inputs do not assert the full truth tables or general
+  behavior on abstract operands.
