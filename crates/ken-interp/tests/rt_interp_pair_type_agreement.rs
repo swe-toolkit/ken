@@ -9,8 +9,6 @@ use ken_elaborator::ElabEnv;
 use ken_interp::eval::{eval_checked, CheckedNatIds, EvalStore};
 use ken_kernel::{normalize, Context, Decl, Term};
 
-const STACK_BYTES: usize = 64 * 1024 * 1024;
-
 const DECLARATIONS: &str = "\
 data Fin : Nat → Type where {
   FZero : (n : Nat) → Fin (Suc n);
@@ -257,15 +255,6 @@ const DIFFERENT: [(&str, &str, &str, &str); 13] = [
     ),
 ];
 
-fn on_stated_stack(row: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new()
-        .stack_size(STACK_BYTES)
-        .spawn(row)
-        .expect("spawn the rows' thread")
-        .join()
-        .expect("a row panicked");
-}
-
 fn elaborate(source: &str) -> ElabEnv {
     let mut env = ElabEnv::new().expect("prelude");
     env.elaborate_file(source)
@@ -346,7 +335,7 @@ const {name} : Nat =
 /// constant.
 #[test]
 fn types_written_alike_agree() {
-    on_stated_stack(|| equal_rows_give_one(&AS_WRITTEN));
+    equal_rows_give_one(&AS_WRITTEN);
 }
 
 /// Promise: durable invariant. MEASURED: eleven lists, cast between two
@@ -356,7 +345,7 @@ fn types_written_alike_agree() {
 /// spellings that hold a function value, or that only the kernel's η relates.
 #[test]
 fn types_written_differently_agree_by_value() {
-    on_stated_stack(|| equal_rows_give_one(&BY_VALUE));
+    equal_rows_give_one(&BY_VALUE);
 }
 
 /// Promise: durable invariant. MEASURED: two lists that an indexed match
@@ -368,26 +357,25 @@ fn types_written_differently_agree_by_value() {
 /// of the two tests above are not repeated here.
 #[test]
 fn a_list_returned_by_an_indexed_match_agrees() {
-    on_stated_stack(|| {
-        let mut source = DECLARATIONS.to_owned();
-        for (name, cell, value, read) in [
-            (
-                "beside_a_function",
-                "(Both ((a : Nat) × Fam idn) (Fin @))",
-                "(MkBoth ((a : Nat) × Fam idn) (Fin (Suc m)) (one, MkFam idn) (FZero m))",
-                "match h { MkBoth p q ↦ p.1 }",
-            ),
-            (
-                "indexed_second_part",
-                "((a : Nat) × Fin @)",
-                "(one, FZero m)",
-                "h.1",
-            ),
-        ] {
-            let (ty, made) = (cell.replace('@', "n"), cell.replace('@', "(Suc m)"));
-            let arm = format!("Cons {made} {value} (Nil {made})");
-            source += &format!(
-                "\
+    let mut source = DECLARATIONS.to_owned();
+    for (name, cell, value, read) in [
+        (
+            "beside_a_function",
+            "(Both ((a : Nat) × Fam idn) (Fin @))",
+            "(MkBoth ((a : Nat) × Fam idn) (Fin (Suc m)) (one, MkFam idn) (FZero m))",
+            "match h { MkBoth p q ↦ p.1 }",
+        ),
+        (
+            "indexed_second_part",
+            "((a : Nat) × Fin @)",
+            "(one, FZero m)",
+            "h.1",
+        ),
+    ] {
+        let (ty, made) = (cell.replace('@', "n"), cell.replace('@', "(Suc m)"));
+        let arm = format!("Cons {made} {value} (Nil {made})");
+        source += &format!(
+            "\
 fn {name}_at (n : Nat) (x : Fin n) (y : Fin n) : List {ty} =
   match x {{
     FZero m ↦ match y {{ FZero _ ↦ {arm}; FSuc _ j ↦ {arm} }};
@@ -396,14 +384,13 @@ fn {name}_at (n : Nat) (x : Fin n) (y : Fin n) : List {ty} =
 const {name} : Nat =
   match {name}_at two (FZero one) (FSuc one (FZero Zero)) {{ Nil ↦ Zero; Cons h t ↦ {read} }}
 "
-            );
-        }
-        let env = elaborate(&source);
-        for name in ["beside_a_function", "indexed_second_part"] {
-            let found = (kernel_gives_one(&env, name), interpreted(&env, name));
-            assert_eq!(found, (Some(true), Ok("1".to_owned())), "{name}");
-        }
-    });
+        );
+    }
+    let env = elaborate(&source);
+    for name in ["beside_a_function", "indexed_second_part"] {
+        let found = (kernel_gives_one(&env, name), interpreted(&env, name));
+        assert_eq!(found, (Some(true), Ok("1".to_owned())), "{name}");
+    }
 }
 
 /// Promise: durable invariant. AC-2. MEASURED: thirteen lists cast between
@@ -414,11 +401,10 @@ const {name} : Nat =
 /// last row, whose stuck form its full normaliser does not finish.
 #[test]
 fn types_that_differ_do_not_agree() {
-    on_stated_stack(|| {
-        let mut source = DECLARATIONS.to_owned();
-        for (name, from, to, value) in DIFFERENT {
-            source += &format!(
-                "\
+    let mut source = DECLARATIONS.to_owned();
+    for (name, from, to, value) in DIFFERENT {
+        source += &format!(
+            "\
 axiom {name}_false : Eq Type (List {from}) (List {to})
 const {name} : Nat =
   match transport (List {from}) (List {to}) {name}_false (Cons {from} {value} (Nil {from})) {{
@@ -426,14 +412,13 @@ const {name} : Nat =
     Cons h t ↦ one
   }}
 "
-            );
-        }
-        let env = elaborate(&source);
-        for (name, ..) in &DIFFERENT[..DIFFERENT.len() - 1] {
-            assert_eq!(kernel_gives_one(&env, name), None, "kernel: {name}");
-        }
-        let found = DIFFERENT.map(|(name, ..)| (name, interpreted(&env, name)));
-        let expected = DIFFERENT.map(|(name, ..)| (name, Err("Unknown".to_owned())));
-        assert_eq!(found, expected);
-    });
+        );
+    }
+    let env = elaborate(&source);
+    for (name, ..) in &DIFFERENT[..DIFFERENT.len() - 1] {
+        assert_eq!(kernel_gives_one(&env, name), None, "kernel: {name}");
+    }
+    let found = DIFFERENT.map(|(name, ..)| (name, interpreted(&env, name)));
+    let expected = DIFFERENT.map(|(name, ..)| (name, Err("Unknown".to_owned())));
+    assert_eq!(found, expected);
 }
