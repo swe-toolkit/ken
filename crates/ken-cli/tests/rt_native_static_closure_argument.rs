@@ -457,7 +457,9 @@ fn r15_captured_static_formal_used_as_value_refuses() {
     check_row(
         "r15_captured_value.ken",
         8,
-        Some("ClosureArgument: a closure capturing a static closure argument is not admitted"),
+        Some(
+            "ClosureArgument: parameter 2 of decl:native-program::go is captured by a closure and also used as a value",
+        ),
     );
 }
 

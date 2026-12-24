@@ -506,22 +506,34 @@ enum SelfCallArgument {
     Operand(StaticOriginId),
     Missing,
 }
-use crate::RuntimeExpr;
+use crate::{RuntimeExpr, RuntimeSymbol};
 use crate::cranelift_backend::CraneliftBackendError;
 use crate::cranelift_backend::surface::{LoweringCause, unsupported};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct FormalUses {
     callee: bool,
     changed_self_argument: bool,
     captured: bool,
     other: bool,
+    /// Every occurrence that is exactly the argument of a call of another
+    /// declaration.
+    forwards: Vec<ForwardedFormal>,
+}
+
+/// A formal passed on, by itself, at `position` of a call of `callee`.
+#[derive(Clone)]
+struct ForwardedFormal {
+    operand: StaticOriginId,
+    callee: RuntimeSymbol,
+    position: usize,
 }
 
 #[derive(Clone, Copy)]
-enum Use {
+enum Use<'s> {
     Callee,
     SelfArgument(usize),
+    ForwardedArgument(&'s RuntimeSymbol, usize),
     Other,
 }
 
@@ -575,13 +587,25 @@ struct ClassifiedDeclaration {
     callees: Vec<(StaticOriginId, usize)>,
     /// Callee `Var` occurrences of flow candidates, with closure depth.
     flow_callees: Vec<(StaticOriginId, usize, u32)>,
+    /// Arguments of other declarations' calls that are exactly a static formal.
+    forwarded: Vec<(StaticOriginId, usize)>,
 }
 
-fn classify_declaration(
+/// One declaration's walk, before its formals are classified.
+struct WalkedDeclaration {
+    uses: Vec<FormalUses>,
+    self_calls: BTreeSet<StaticOriginId>,
+    self_call_arguments: Vec<Vec<SelfCallArgument>>,
+    capturing: Vec<CapturingClosure>,
+    callees: Vec<(StaticOriginId, usize)>,
+    callee_levels: Vec<u32>,
+}
+
+fn walk_declaration(
     plan: &StaticTransitionPlan<'_>,
     declaration_origin: StaticOriginId,
     symbol: &str,
-) -> Result<ClassifiedDeclaration, CraneliftBackendError> {
+) -> Result<WalkedDeclaration, CraneliftBackendError> {
     let arity = match plan.planned_occurrence_expr(declaration_origin)? {
         RuntimeExpr::Closure { params, .. } | RuntimeExpr::LexicalClosure { params, .. } => {
             params.len()
@@ -610,6 +634,11 @@ fn classify_declaration(
                             callee_levels.push(scope.level());
                         }
                         Use::SelfArgument(expected) if position == expected => {}
+                        Use::ForwardedArgument(callee, position) => uses.forwards.push(ForwardedFormal {
+                            operand: origin,
+                            callee: callee.clone(),
+                            position,
+                        }),
                         Use::SelfArgument(_) | Use::Other => uses.other = true,
                     }
                 }
@@ -644,6 +673,8 @@ fn classify_declaration(
                         Use::Callee
                     } else if self_call {
                         Use::SelfArgument(edge - 1)
+                    } else if let RuntimeExpr::DeclarationRef { symbol: target } = callee.as_ref() {
+                        Use::ForwardedArgument(target, edge - 1)
                     } else {
                         Use::Other
                     };
@@ -744,7 +775,79 @@ fn classify_declaration(
             }
         }
     }
-    let (parameters, flow_candidates) = classify_formals(symbol, uses)?;
+    Ok(WalkedDeclaration {
+        uses,
+        self_calls,
+        self_call_arguments,
+        capturing,
+        callees,
+        callee_levels,
+    })
+}
+
+/// The formals that become static. They are connected to a called formal by
+/// pass-on edges, in either direction, and have no other use: a formal that is
+/// stored, returned or changed at a self-call is dynamic, and so is one passed
+/// to a dynamic position.
+///
+/// A callee that never uses what it receives has a static formal too, because
+/// its caller's formal has no word to pass. A formal is static for every call
+/// of its function or for none, so each call must then have a static source.
+fn static_formals(
+    walked: &BTreeMap<&str, (StaticOriginId, WalkedDeclaration)>,
+) -> BTreeSet<(StaticOriginId, usize)> {
+    let formals = || walked.values().flat_map(|(origin, declaration)| {
+        declaration.uses.iter().enumerate().map(move |(position, uses)| ((*origin, position), uses))
+    });
+    let target = |forward: &ForwardedFormal| {
+        walked.get(forward.callee.as_str()).map(|(origin, _)| (*origin, forward.position))
+    };
+    let mut needed: BTreeSet<_> =
+        formals().filter(|(_, uses)| uses.callee).map(|(formal, _)| formal).collect();
+    loop {
+        let mut more = BTreeSet::new();
+        for (formal, uses) in formals() {
+            for callee in uses.forwards.iter().filter_map(target) {
+                if needed.contains(&callee) && !needed.contains(&formal) { more.insert(formal); }
+                if needed.contains(&formal) && !needed.contains(&callee) { more.insert(callee); }
+            }
+        }
+        if more.is_empty() { break; }
+        needed.extend(more);
+    }
+    let mut admitted: BTreeSet<_> = formals()
+        .filter(|(formal, uses)| needed.contains(formal) && !uses.other && !uses.changed_self_argument)
+        .map(|(formal, _)| formal)
+        .collect();
+    loop {
+        let dynamic: Vec<_> = formals()
+            .filter(|(formal, uses)| admitted.contains(formal)
+                && uses.forwards.iter().any(|f| !target(f).is_some_and(|t| admitted.contains(&t))))
+            .map(|(formal, _)| formal)
+            .collect();
+        if dynamic.is_empty() { return admitted; }
+        for formal in dynamic { admitted.remove(&formal); }
+    }
+}
+
+fn classify_declaration(
+    declaration_origin: StaticOriginId,
+    symbol: &str,
+    walked: WalkedDeclaration,
+    statics: &BTreeSet<(StaticOriginId, usize)>,
+) -> Result<ClassifiedDeclaration, CraneliftBackendError> {
+    let WalkedDeclaration {
+        uses, self_calls, self_call_arguments, mut capturing, mut callees, callee_levels,
+    } = walked;
+    let mut forwarded = Vec::new();
+    for (position, uses) in uses.iter().enumerate() {
+        if statics.contains(&(declaration_origin, position)) {
+            forwarded.extend(uses.forwards.iter().map(|forward| (forward.operand, position)));
+        }
+    }
+    let (parameters, flow_candidates) = classify_formals(symbol, uses, |position| {
+        statics.contains(&(declaration_origin, position))
+    })?;
     // A closure capturing only dynamic formals is an ordinary closure.
     let admitted = |formal: usize| parameters.iter().any(|&p| p as usize == formal);
     capturing.retain_mut(|closure| {
@@ -768,6 +871,7 @@ fn classify_declaration(
         capturing,
         callees,
         flow_callees,
+        forwarded,
     })
 }
 
@@ -793,13 +897,16 @@ fn changed_self_argument_refusal(p: u32, symbol: &str) -> CraneliftBackendError 
 fn classify_formals(
     symbol: &str,
     uses: Vec<FormalUses>,
+    is_static: impl Fn(usize) -> bool,
 ) -> Result<(Vec<u32>, Vec<u32>), CraneliftBackendError> {
     let mut admitted = Vec::new();
     let mut flow_candidates = Vec::new();
     for (p, uses) in uses.into_iter().enumerate() {
-        if !uses.callee {
+        if !uses.callee && !is_static(p) {
             continue;
         }
+        // Passing a dynamic formal on needs its value.
+        let other = uses.other || !is_static(p) && !uses.forwards.is_empty();
         let position = u32::try_from(p).map_err(|_| {
             planner_capacity_error("closure argument parameter position exhausted")
         })?;
@@ -814,23 +921,24 @@ fn classify_formals(
             let restored = std::env::var_os("KEN_SPENT_FLOW_RESTORE_REFUSAL").is_some();
             #[cfg(not(feature = "px8-ds-test-support"))]
             let restored = false;
-            if uses.other || restored {
+            if other || restored {
                 return Err(changed_self_argument_refusal(position, symbol));
             }
             flow_candidates.push(position);
             continue;
         }
         // Captured is admitted only when every occurrence reached through the
-        // capture slots is a callee or the unchanged self argument. A captured
-        // formal is never demoted to a dynamic value.
-        if uses.captured && uses.other {
+        // capture slots is a callee, the unchanged self argument, or passed on
+        // to a static position. A captured formal is never demoted to a
+        // dynamic value.
+        if uses.captured && other {
             return Err(unsupported(
                 LoweringCause::Fragment,
                 "ClosureArgument",
-                "a closure capturing a static closure argument is not admitted",
+                format!("parameter {position} of {symbol} is captured by a closure and also used as a value"),
             ));
         }
-        if !uses.other {
+        if !other {
             admitted.push(position);
         }
     }
@@ -922,13 +1030,22 @@ struct StaticDeclaration {
     classified: ClassifiedDeclaration,
 }
 
-/// A call whose static argument closures capture formals of the enclosing
-/// declaration. Its key is resolved once per specialization of that
+/// A call whose static arguments are, or capture, static formals of the
+/// enclosing declaration. Its key is resolved once per specialization of that
 /// declaration.
 struct ContextCall<'s> {
     reference: StaticOriginId,
     callee: &'s StaticDeclaration,
-    arguments: Vec<(u32, StaticOriginId)>,
+    arguments: Vec<(u32, StaticArgumentSource)>,
+}
+
+/// Where a call's static argument comes from.
+#[derive(Clone, Copy)]
+enum StaticArgumentSource {
+    /// A lexical closure at the call.
+    Closure(StaticOriginId),
+    /// A static formal of the enclosing declaration, passed on unchanged.
+    Formal(u32),
 }
 
 /// Resolve an unchanged formal or a concrete lexical site from the source
@@ -958,17 +1075,23 @@ pub(super) fn plan_closure_arguments(
     let mut flow_declarations = Vec::new();
     // Complete classification before resolving any concrete call: R1/R3
     // cannot be shadowed by an earlier R2 from a different caller.
+    let mut walked = BTreeMap::new();
     for (symbol, &declaration_origin) in &plan.declaration_occurrences {
-        let Some(&owner) = callable.get(&declaration_origin) else {
-            continue;
-        };
-        let classified = classify_declaration(plan, declaration_origin, symbol)?;
+        if callable.contains_key(&declaration_origin) {
+            let declaration = walk_declaration(plan, declaration_origin, symbol)?;
+            walked.insert(symbol.as_str(), (declaration_origin, declaration));
+        }
+    }
+    let statics = static_formals(&walked);
+    for (symbol, (declaration_origin, declaration)) in walked {
+        let owner = callable[&declaration_origin];
+        let classified = classify_declaration(declaration_origin, symbol, declaration, &statics)?;
         if !classified.flow_candidates.is_empty() {
-            flow_declarations.push((symbol.as_str(), declaration_origin, classified.clone()));
+            flow_declarations.push((symbol, declaration_origin, classified.clone()));
         }
         if !classified.parameters.is_empty() {
             static_targets.insert(
-                symbol.as_str(),
+                symbol,
                 StaticDeclaration { declaration_origin, owner, classified },
             );
         }
@@ -1026,6 +1149,16 @@ pub(super) fn plan_closure_arguments(
         }
     }
 
+    // Each passed-on formal, to the declaration and position it belongs to.
+    let mut forwarded = BTreeMap::new();
+    for declaration in static_targets.values() {
+        for &(operand, formal) in &declaration.classified.forwarded {
+            let formal = u32::try_from(formal)
+                .map_err(|_| planner_capacity_error("closure argument parameter position exhausted"))?;
+            forwarded.insert(operand, (declaration.declaration_origin, formal));
+        }
+    }
+
     let parents = source_parents(plan)?;
     let mut interner = BTreeMap::new();
     let mut context_calls: BTreeMap<StaticOriginId, Vec<ContextCall<'_>>> = BTreeMap::new();
@@ -1069,19 +1202,22 @@ pub(super) fn plan_closure_arguments(
                 unresolved(position);
                 continue 'references;
             };
-            let Some(closure_origin) = resolve_lexical_argument(plan, &parents, operand)?
-            else {
+            let (source, owner) = if let Some(&(owner, formal)) = forwarded.get(&operand) {
+                (StaticArgumentSource::Formal(formal), Some(owner))
+            } else if let Some(origin) = resolve_lexical_argument(plan, &parents, operand)? {
+                (StaticArgumentSource::Closure(origin), capturing_owner.get(&origin).copied())
+            } else {
                 unresolved(position);
                 continue 'references;
             };
-            if let Some(&owner) = capturing_owner.get(&closure_origin) {
+            if let Some(owner) = owner {
                 if context.replace(owner).is_some_and(|previous| previous != owner) {
                     return Err(planner_error(
                         "a closure argument call captures formals of two declarations",
                     ));
                 }
             }
-            arguments.push((position, closure_origin));
+            arguments.push((position, source));
         }
         if let Some(owner) = context {
             context_calls.entry(owner).or_default().push(ContextCall { reference, callee, arguments });
@@ -1089,9 +1225,14 @@ pub(super) fn plan_closure_arguments(
         }
         let key = ClosureArgumentSpecializationKey {
             declaration_origin: callee.declaration_origin,
-            arguments: arguments.into_iter().map(|(position, closure_origin)| {
-                (position, StaticClosureKey { closure_origin, worker: None })
-            }).collect(),
+            arguments: arguments.into_iter().map(|(position, source)| match source {
+                StaticArgumentSource::Closure(closure_origin) => {
+                    Ok((position, StaticClosureKey { closure_origin, worker: None }))
+                }
+                StaticArgumentSource::Formal(_) => {
+                    Err(planner_error("a passed-on closure argument has no enclosing declaration"))
+                }
+            }).collect::<Result<_, _>>()?,
         };
         let id = intern_declaration(plan, &mut result, &mut interner, callee, key)?;
         result.targets.insert((None, reference), ClosureArgumentTarget::Interned(id));
@@ -1122,12 +1263,26 @@ pub(super) fn plan_closure_arguments(
             intern_capturing_worker(plan, &mut result, record.id, closure, owner)?;
         }
         for call in context_calls.get(&record.declaration_origin).into_iter().flatten() {
-            let arguments = call.arguments.iter().map(|&(position, closure_origin)| {
-                (position, StaticClosureKey {
-                    closure_origin,
-                    worker: result.workers.get(&(record.id, closure_origin)).copied(),
-                })
-            }).collect();
+            let arguments = call.arguments.iter().map(|&(position, source)| {
+                let key = match source {
+                    StaticArgumentSource::Closure(closure_origin) => StaticClosureKey {
+                        closure_origin,
+                        worker: result.workers.get(&(record.id, closure_origin)).copied(),
+                    },
+                    // The callee takes the closure this specialization was
+                    // made for, so passing it on adds no new key.
+                    StaticArgumentSource::Formal(formal) => {
+                        let argument = record.arguments.iter()
+                            .find(|argument| argument.position == formal)
+                            .ok_or_else(|| planner_error("a passed-on formal has no specialized argument"))?;
+                        StaticClosureKey {
+                            closure_origin: argument.closure_origin,
+                            worker: argument.worker,
+                        }
+                    }
+                };
+                Ok((position, key))
+            }).collect::<Result<_, CraneliftBackendError>>()?;
             let key = ClosureArgumentSpecializationKey {
                 declaration_origin: call.callee.declaration_origin,
                 arguments,
@@ -2335,6 +2490,50 @@ impl StaticTransitionPlan<'_> {
             .ok_or_else(|| planner_error("a static capture run operand has no source capture"))
     }
 
+    /// The literal capture that word `ordinal` of a static argument's run holds,
+    /// as its closure and capture position. A specialized worker's run is its
+    /// retained captures, then the run of each of its own static arguments. A
+    /// worker is interned before any record that names it, so this ends.
+    pub(super) fn closure_argument_run_source(
+        &self,
+        argument: &StaticClosureArgument,
+        ordinal: u32,
+    ) -> Result<(StaticOriginId, u32), CraneliftBackendError> {
+        let outside = || planner_error("a static argument's run has no such word");
+        let (mut argument, mut ordinal) = (argument, ordinal);
+        loop {
+            if ordinal >= argument.captures {
+                return Err(outside());
+            }
+            let Some(worker) = argument.worker else {
+                return Ok((argument.closure_origin, ordinal));
+            };
+            let record = self.closure_argument_specialization(worker)?;
+            let ClosureArgumentScope::CapturingClosure { retained, .. } = record.scope else {
+                return Err(planner_error("a closure argument worker is not a capturing closure"));
+            };
+            let retained = u32::try_from(retained)
+                .map_err(|_| planner_capacity_error("closure argument captures exceeded"))?;
+            if ordinal < retained {
+                let position = (0..)
+                    .filter(|p| !record.arguments.iter().any(|a| a.position == *p))
+                    .nth(ordinal as usize)
+                    .ok_or_else(outside)?;
+                return Ok((argument.closure_origin, position));
+            }
+            ordinal -= retained;
+            let mut inner = None;
+            for candidate in &record.arguments {
+                if ordinal < candidate.captures {
+                    inner = Some(candidate);
+                    break;
+                }
+                ordinal -= candidate.captures;
+            }
+            argument = inner.ok_or_else(outside)?;
+        }
+    }
+
     /// The workers a call of a static formal can reach: that formal's argument
     /// worker in every specialization of its declaration. `None` when the
     /// callee is not a static formal.
@@ -2417,7 +2616,7 @@ impl StaticTransitionPlan<'_> {
                 let record = self.closure_argument_specialization(id)?;
                 let mut found = None;
                 for (index, argument) in record.arguments.iter().enumerate() {
-                    if argument.worker.is_some() || argument.captures == 0 {
+                    if argument.captures == 0 {
                         continue;
                     }
                     let run = super::continuations::closure_argument_static_formal_run(self, id, index)?;
