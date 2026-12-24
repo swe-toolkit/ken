@@ -4464,7 +4464,7 @@ impl HostHandler for PosixHost {
 
     fn console_write(&mut self, stream: ConsoleStream, bytes: &[u8]) -> io::Result<()> {
         match stream {
-            ConsoleStream::Stdout => io::stdout().lock().write_all(bytes),
+            ConsoleStream::Stdout => ken_host::write_stdout_v1(bytes),
             ConsoleStream::Stderr => {
                 io::stderr().lock().write_all(bytes)?;
                 if !bytes.is_empty() {

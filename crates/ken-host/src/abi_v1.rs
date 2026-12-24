@@ -955,7 +955,7 @@ impl HostEffectBackendV1 for ProcessHost {
         bytes: &[u8],
     ) -> Result<(), IoErrorIdentityV1> {
         let result = match stream {
-            ConsoleStreamV1::Stdout => io::stdout().lock().write_all(bytes),
+            ConsoleStreamV1::Stdout => crate::write_stdout_v1(bytes),
             ConsoleStreamV1::Stderr => io::stderr().lock().write_all(bytes),
             ConsoleStreamV1::Stdin => Err(io::ErrorKind::InvalidInput.into()),
         };
@@ -1758,11 +1758,6 @@ pub unsafe fn ken_host_invocation_v1_finish_with_integrity(
 
 impl ProcessContext {
     fn finalize_resources(&mut self, terminal_error: bool) {
-        // The starter's C main returns without Rust's runtime cleanup, so
-        // console bytes std still buffers (an unterminated line) are
-        // delivered here, as process exit delivers them to the interpreter.
-        let _ = io::stdout().lock().flush();
-        let _ = io::stderr().lock().flush();
         let settlements = {
             let host = &mut self.host;
             self.resources.finalize_all_with_mode(host, terminal_error)
