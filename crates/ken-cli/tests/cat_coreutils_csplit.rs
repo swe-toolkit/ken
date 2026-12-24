@@ -35,7 +35,7 @@ use Setup::{Dir, Fifo, File, Link, Mode};
 // busy shared machine. The watchdog leaves room for a shared CI runner.
 const RUN: Duration = Duration::from_secs(600);
 
-// One row in a forked child, without the checking. The longest took 6.0 s on
+// One row in a forked child, without the checking. The longest took 13 s on
 // that machine.
 const ROW: Duration = Duration::from_secs(120);
 
@@ -98,6 +98,11 @@ struct Row {
     stdin: &'static [u8],
     setup: Vec<Setup>,
     posix: bool,
+    /// No file may grow beyond this many octets.
+    limit: Option<libc::rlim_t>,
+    /// The piece to wait for, and the one to delete then, before standard input
+    /// ends.
+    deletes: Option<(&'static str, &'static str)>,
     output: Output,
     code: i32,
     stdout: String,
@@ -115,6 +120,8 @@ fn row(args: &[&str]) -> Row {
         stdin: b"",
         setup: Vec::new(),
         posix: false,
+        limit: None,
+        deletes: None,
         output: Kept,
         code: 0,
         stdout: String::new(),
@@ -145,6 +152,25 @@ impl Row {
     /// `POSIXLY_CORRECT` is set, to nothing.
     fn posix(mut self) -> Row {
         self.posix = true;
+        self
+    }
+
+    /// These stand there already, and the folder cannot be written.
+    fn shut_with_old(self, names: &[&'static str]) -> Row {
+        let old = names.iter().map(|name| File(name, b"old\n"));
+        let setup: Vec<Setup> = old.chain([Mode(".", 0o555)]).collect();
+        self.given(&setup)
+    }
+
+    fn limited_to(mut self, octets: libc::rlim_t) -> Row {
+        self.limit = Some(octets);
+        self
+    }
+
+    /// Standard input is a pipe. It ends when `awaited` is there and `deleted`
+    /// is gone.
+    fn deleting(mut self, awaited: &'static str, deleted: &'static str) -> Row {
+        self.deletes = Some((awaited, deleted));
         self
     }
 
@@ -297,12 +323,21 @@ fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
 
 /// Runs `main` of the checked program for `row` in this forked child, whose
 /// standard streams and working directory it replaces.
-fn run_row(program: Program, row: &Row, dir: &Path, out: &Path) -> Result<i32, String> {
+fn run_row(
+    program: Program,
+    row: &Row,
+    typed: Option<OwnedFd>,
+    dir: &Path,
+    out: &Path,
+) -> Result<i32, String> {
     let (env, results) = program;
     let text = |error: std::io::Error| error.to_string();
     std::fs::write(out.join("stdin"), row.stdin).map_err(text)?;
     let create = |name: &str| std::fs::File::create(out.join(name));
-    let stdin: OwnedFd = std::fs::File::open(out.join("stdin")).map_err(text)?.into();
+    let stdin: OwnedFd = match typed {
+        Some(pipe) => pipe,
+        None => std::fs::File::open(out.join("stdin")).map_err(text)?.into(),
+    };
     let stdout: OwnedFd = match row.output {
         Kept => create("stdout").map_err(text)?.into(),
         Full => {
@@ -321,6 +356,22 @@ fn run_row(program: Program, row: &Row, dir: &Path, out: &Path) -> Result<i32, S
         }
     }
     std::env::set_current_dir(dir).map_err(text)?;
+    if let Some(octets) = row.limit {
+        let limit = libc::rlimit {
+            rlim_cur: octets,
+            rlim_max: octets,
+        };
+        // SAFETY: the limit and the signal are this forked child's own, and
+        // `limit` outlives the call. Without the signal a write that goes
+        // beyond the limit returns an error.
+        let set = unsafe {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            libc::setrlimit(libc::RLIMIT_FSIZE, &limit)
+        };
+        if set != 0 {
+            return Err(text(std::io::Error::last_os_error()));
+        }
+    }
     let mut environment = vec![(b"LC_ALL".to_vec(), b"C".to_vec())];
     if row.posix {
         environment.push((b"POSIXLY_CORRECT".to_vec(), Vec::new()));
@@ -390,6 +441,7 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
                 both.read(true).write(true).open(pipe).unwrap()
             })
             .collect();
+        let typed = row.deletes.map(|_| pipe().unwrap());
         let begun = Instant::now();
         // The child writes through its copy of this process's standard
         // streams. Holding both locks across the fork, with nothing buffered,
@@ -406,7 +458,9 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
         if child == 0 {
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_row(program, row, dir.path(), out.path())
+                // The writing end closes here, so that the input can end.
+                let typed = typed.map(|(reading, _)| reading);
+                run_row(program, row, typed, dir.path(), out.path())
             }));
             let (name, text) = match ran {
                 Ok(Ok(code)) => ("code", code.to_string()),
@@ -418,9 +472,22 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
             unsafe { libc::_exit(0) };
         }
         drop((stdout, stderr));
+        if let (Some((reading, writing)), Some((awaited, deleted))) = (typed, row.deletes) {
+            drop(reading);
+            // The pipe holds all of it, so this does not wait for the child.
+            std::fs::File::from(writing.try_clone().unwrap())
+                .write_all(row.stdin)
+                .unwrap();
+            while !dir.path().join(awaited).exists() && begun.elapsed() < ROW {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = std::fs::remove_file(dir.path().join(deleted));
+            drop(writing);
+        }
         let ended = wait_for(child);
         drop(writers);
         longest = longest.max(begun.elapsed());
+        std::fs::set_permissions(dir.path(), Permissions::from_mode(0o755)).unwrap();
         // Read first, so that the folder can be removed whatever the row left.
         let seen_tree = tree(dir.path());
         let read = |name: &str| {
@@ -848,6 +915,164 @@ fn failures_match_gnu() {
             .fails(&["'/SEC/-9223372036854775808': line number out of range"]),
     ];
     check_rows("failures", rows);
+}
+
+/// AC-1 and AC-2 of APP-COREUTILS-CSPLIT-FAILURE-PATHS. Promise class:
+/// normative compatibility vector (GNU's messages, exit codes and files when a
+/// piece cannot be removed, and when one is already gone).
+#[test]
+fn failed_removals_match_gnu() {
+    let (first, second) = ("xx00: Permission denied", "xx01: Permission denied");
+    let rows = vec![
+        // The next piece goes into the file that stayed.
+        row(&["-z", "in", "/a/"])
+            .reading(b"a\nb\n")
+            .shut_with_old(&["xx00"])
+            .makes(&[b"a\nb\n"])
+            .prints("4\n")
+            .warns(&[first]),
+        row(&["-z", "-k", "in", "/a/"])
+            .reading(b"a\nb\n")
+            .shut_with_old(&["xx00"])
+            .makes(&[b"a\nb\n"])
+            .prints("4\n")
+            .warns(&[first]),
+        row(&["-z", "in", "/a/", "{*}"])
+            .reading(b"a\nb\na\n")
+            .shut_with_old(&["xx00", "xx01"])
+            .makes(&[b"a\nb\n", b"a\n"])
+            .prints("4\n2\n")
+            .warns(&[first]),
+        // The last piece is the empty one.
+        row(&["-z", "in", "/a/+1"])
+            .reading(b"a\n")
+            .shut_with_old(&["xx00", "xx01"])
+            .makes(&[b"a\n", b""])
+            .prints("2\n")
+            .warns(&[second]),
+        // After an error the pieces cannot be removed either.
+        row(&["-z", "in", "/a/", "/zz/"])
+            .reading(b"a\n")
+            .shut_with_old(&["xx00", "xx01"])
+            .makes(&[b"a\n"])
+            .prints("2\n")
+            .fails(&[first, "'/zz/': match not found", first]),
+        row(&["-z", "-k", "in", "/a/", "/zz/"])
+            .reading(b"a\n")
+            .shut_with_old(&["xx00", "xx01"])
+            .makes(&[b"a\n"])
+            .prints("2\n")
+            .fails(&[first, "'/zz/': match not found"]),
+        row(&["-z", "in", "/a/", "/b/"])
+            .reading(b"a\nb\n")
+            .shut_with_old(&["xx00"])
+            .makes(&[b"a\n"])
+            .prints("2\n")
+            .fails(&[first, second, first]),
+        row(&["in", "/b/", "/zz/"])
+            .reading(b"a\nb\n")
+            .shut_with_old(&["xx00", "xx01"])
+            .makes(&[b"a\n", b"b\n"])
+            .prints("2\n2\n")
+            .fails(&["'/zz/': match not found", second, first]),
+        // An empty piece at the error is removed after the message, with -k too.
+        row(&["-z", "in", "1"])
+            .reading(b"")
+            .shut_with_old(&["xx00"])
+            .makes(&[b""])
+            .fails(&["'1': line number out of range", first]),
+        row(&["-z", "-k", "in", "1"])
+            .reading(b"")
+            .shut_with_old(&["xx00"])
+            .makes(&[b""])
+            .fails(&["'1': line number out of range", first]),
+        // `xx00` is deleted by somebody else while the tool reads.
+        row(&["-", "2", "9"])
+            .typed(&LONG)
+            .deleting("xx01", "xx00")
+            .prints("9000\n11000\n")
+            .fails(&["'9': line number out of range"]),
+    ];
+    check_rows("removals", rows);
+}
+
+/// AC-1 of APP-COREUTILS-CSPLIT-FAILURE-PATHS. Promise class: normative
+/// compatibility vector (GNU's two messages for a piece that cannot be written,
+/// and the sizes at which it changes from one to the other). Blocks of 4096
+/// octets are written while the piece is cut, and the rest when it is closed.
+#[test]
+fn failed_writes_match_gnu() {
+    let cutting = "write error for 'xx00': File too large";
+    let closing = "xx00: File too large";
+    let mut rows = Vec::new();
+    for (sizes, limit, message) in [
+        (&[3000][..], 1024, closing),
+        // A block that is just full waits, and one more octet writes it.
+        (&[1000, 1000, 2096], 1024, closing),
+        (&[1000, 1000, 2097], 1024, cutting),
+        // The first line of a piece does not wait if it fills a block alone.
+        (&[4095], 1024, closing),
+        (&[4096], 1024, cutting),
+        (&[4096, 4096], 5120, closing),
+        (&[4096, 4097], 5120, cutting),
+        // A line that does not fit is written up to its last full block.
+        (&[100, 3996, 4096], 5120, cutting),
+        (&[100, 12188], 9216, cutting),
+        (&[100, 12187], 9216, closing),
+    ] {
+        let input = lines_of(sizes);
+        // The number of the line `END`. To search the long lines for it would
+        // take most of the time.
+        let end = (sizes.len() + 1).to_string();
+        let row = row(&["-k", "in", &end]).reading(input);
+        rows.push(
+            row.limited_to(limit)
+                .makes(&[&input[..limit as usize]])
+                .fails(&[message]),
+        );
+    }
+    let (small, large) = (lines_of(&[3000]), lines_of(&[4200]));
+    rows.extend([
+        // A piece that ends at the limit is no failure.
+        row(&["in", "3"])
+            .reading(lines_of(&[4096, 4096]))
+            .limited_to(8192)
+            .makes(&[&lines_of(&[4096, 4096])[..8192], b"END\nz\n"])
+            .prints("8192\n6\n"),
+        // Without -k the piece is removed. Both messages quote its name. The
+        // first row searches for the end of the piece.
+        row(&["in", "/END/"])
+            .reading(large)
+            .limited_to(1024)
+            .fails(&[cutting]),
+        row(&["-f", "x y", "in", "2"])
+            .reading(large)
+            .limited_to(1024)
+            .fails(&["write error for 'x y00': File too large"]),
+        row(&["-f", "x y", "in", "2"])
+            .reading(small)
+            .limited_to(1024)
+            .fails(&["'x y00': File too large"]),
+        // The last piece, which no pattern ends.
+        row(&["-k", "in", "1"])
+            .reading(large)
+            .limited_to(1024)
+            .makes(&[b"", &large[..1024]])
+            .prints("0\n")
+            .fails(&["write error for 'xx01': File too large"]),
+    ]);
+    check_rows("writes", rows);
+}
+
+/// Lines of these sizes, each with its LF, and then `END` and `z`.
+fn lines_of(sizes: &[usize]) -> &'static [u8] {
+    let mut text = Vec::new();
+    for size in sizes {
+        text.resize(text.len() + size - 1, b'x');
+        text.push(b'\n');
+    }
+    text.extend_from_slice(b"END\nz\n");
+    text.leak()
 }
 
 /// Promise class: normative compatibility vector (GNU's pattern syntax, and
