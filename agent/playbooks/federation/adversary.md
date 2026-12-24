@@ -40,6 +40,9 @@ Architect does), or **merge** (the publisher does). Your authority is the
   callers, and invariants it touches) and attack it. Scope to the change and its
   reachable neighborhood — **never** whole-repo sweeps (resource discipline,
   COORDINATION §12).
+- **Restarts.** A Steward restart names a merge and the items not done
+  (COORDINATION §10⁻a, item 3). Do those items and nothing else, and do not
+  acknowledge it.
 - **Keep compiler builds, build output and probe folders on disk,** in
   `/workspaces/ken/tmp/adversary/`. Do not build in `/tmp`, and that includes
   the scratchpad your harness gives you: `/tmp` is held in memory and shared, so
