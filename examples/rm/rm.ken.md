@@ -1,0 +1,1095 @@
+# `rm`: remove files and directory trees
+
+`rm [-r] [-R] [-f] [-d] [-v] [--] FILE...` removes each FILE, as GNU `rm` 9.7
+does with `LC_ALL=C`. It writes the same stdout and stderr, exits with the
+same status, and leaves the same files behind. Run it with filesystem write
+access, from the directory the operands are relative to:
+
+```sh
+ken run examples/rm/rm.ken.md -- [-r] [-R] [-f] [-d] [-v] [--] FILE...
+```
+
+- **`-r`, `-R`** remove a directory with everything in it.
+- **`-d`** removes an empty directory.
+- **`-f`** says nothing about a FILE that is not there, and accepts a command
+  line without a FILE.
+- **`-v`** names each thing it removed.
+
+**A symbolic link is never followed.** `rm` removes the link and leaves alone
+what it leads to, both for a FILE and for an entry inside a tree.
+
+## Contents
+
+1. [The program](#the-program)
+2. [Options](#options)
+3. [Operands](#operands)
+4. [Removing an entry](#removing-an-entry)
+5. [Reading a directory](#reading-a-directory)
+6. [Messages](#messages)
+7. [Exit codes](#exit-codes)
+8. [Divergences from GNU](#divergences-from-gnu)
+9. [Authoring findings](#authoring-findings)
+
+## The program
+
+The operands are removed in order, and one that fails does not stop the later
+ones. A refused option ends the run before anything is removed.
+
+```ken
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Filesystem.Authority
+  (FS, file_metadata, remove_directory, remove_file, withDirectory)
+
+import Capability.Filesystem.Path.Posix (Path, MkPath, path_parse, path_render)
+
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+
+import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
+
+import Capability.System.IO (readDirectoryBatch)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+import Core.Classes.LawfulClasses (bool_and, bool_or)
+
+import Data.Filesystem.Metadata (metadata_kind)
+
+import Data.Numeric.Nat.Arithmetic (mul)
+
+import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match parse (MkOptions False False False False) argv {
+            Refused problem ↦
+              host_bind AFull Bytes ExitCode (hint cap argv) (λadvice. refuse problem advice);
+            Parsed options operands ↦
+              match operands {
+                Nil ↦
+                  match forced options {
+                    True ↦ host_pure AFull ExitCode ExitCode.Success;
+                    False ↦ refuse (t "missing operand") b""
+                  };
+                Cons _ _ ↦
+                  host_bind
+                    AFull
+                    Status
+                    ExitCode
+                    (remove_operands cap options bound operands (MkStatus False AllWritten))
+                    (λstatus. finish status)
+              }
+          }
+      }
+  }
+
+-- Whether something could not be removed, and what became of stdout.
+data Status = MkStatus Bool Output
+
+-- `Held` is the error of a lost `-v` line after which nothing went to stderr.
+-- `Dropped` is a lost line that a message on stderr followed.
+data Output = AllWritten | Held IOError | Dropped
+
+proc remove_operands
+      (cap : Cap AFull)
+      (options : Options)
+      (limit : Nat)
+      (operands : List Bytes)
+      (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  match operands {
+    Nil ↦ host_pure AFull Status status;
+    Cons operand rest ↦
+      host_bind
+        AFull
+        Status
+        Status
+        (remove_operand cap options limit operand status)
+        (λnext. remove_operands cap options limit rest next)
+  }
+```
+
+## Options
+
+GNU reads options anywhere among the operands, until `--`; every argument after
+`--` is an operand. Letters may share a cluster (`-rf`). A lone dash and an
+empty argument are operands. Any other option letter, and any long option, ends
+the run with GNU's message and its `Try` line. The first refused option in
+argument order is the one named.
+
+A refused option is often a file whose name starts with a dash. GNU then says
+how to remove it. It looks at every argument that starts with a dash and has
+something after it, `--` and the arguments after it included, and names the
+first one that is there:
+
+    rm: invalid option -- 'x'
+    Try 'rm ./-x' to remove the file '-x'.
+    Try 'rm --help' for more information.
+
+```ken
+-- -r or -R, -f, -d and -v.
+data Options = MkOptions Bool Bool Bool Bool
+
+fn recursive (options : Options) : Bool =
+  match options {
+    MkOptions yes _ _ _ ↦ yes
+  }
+
+fn forced (options : Options) : Bool =
+  match options {
+    MkOptions _ yes _ _ ↦ yes
+  }
+
+fn empty_too (options : Options) : Bool =
+  match options {
+    MkOptions _ _ yes _ ↦ yes
+  }
+
+fn verbose (options : Options) : Bool =
+  match options {
+    MkOptions _ _ _ yes ↦ yes
+  }
+
+data Argument = Operand | EndOfOptions | LongOption | ShortOptions (List UInt8)
+
+fn argument_kind (argument : Bytes) : Argument =
+  match bytes_to_list argument {
+    Nil ↦ Operand;
+    Cons dash rest ↦
+      match is_byte dash (45 : Int) {
+        False ↦ Operand;
+        True ↦
+          match rest {
+            Nil ↦ Operand;
+            Cons second more ↦
+              match is_byte second (45 : Int) {
+                False ↦ ShortOptions rest;
+                True ↦
+                  match more {
+                    Nil ↦ EndOfOptions;
+                    Cons _ _ ↦ LongOption
+                  }
+              }
+          }
+      }
+  }
+
+-- The options so far, or the first letter that is none.
+data Letters = Flags Options | BadLetter UInt8
+
+fn letters (options : Options) (cluster : List UInt8) : Letters =
+  match cluster {
+    Nil ↦ Flags options;
+    Cons letter more ↦
+      match options {
+        MkOptions r f d v ↦
+          match uint8_to_int letter {
+            114 ↦ letters (MkOptions True f d v) more;
+            82 ↦ letters (MkOptions True f d v) more;
+            102 ↦ letters (MkOptions r True d v) more;
+            100 ↦ letters (MkOptions r f True v) more;
+            118 ↦ letters (MkOptions r f d True) more;
+            _ ↦ BadLetter letter
+          }
+      }
+  }
+
+data Parse = Parsed Options (List Bytes) | Refused Bytes
+
+fn parse (options : Options) (args : List Bytes) : Parse =
+  match args {
+    Nil ↦ Parsed options (Nil Bytes);
+    Cons argument rest ↦
+      match argument_kind argument {
+        Operand ↦
+          match parse options rest {
+            Refused problem ↦ Refused problem;
+            Parsed later operands ↦ Parsed later (Cons Bytes argument operands)
+          };
+        EndOfOptions ↦ Parsed options rest;
+        LongOption ↦ Refused (around b"unrecognized option '" argument b"'");
+        ShortOptions cluster ↦
+          match letters options cluster {
+            BadLetter letter ↦
+              Refused
+                (around
+                  b"invalid option -- '"
+                  (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
+                  b"'");
+            Flags now ↦ parse now rest
+          }
+      }
+  }
+
+-- The advice for a refused option, or nothing.
+proc hint (cap : Cap AFull) (args : List Bytes) : HostIO AFull Bytes visits [FS] =
+  match args {
+    Nil ↦ host_pure AFull Bytes b"";
+    Cons argument rest ↦
+      match argument_kind argument {
+        Operand ↦ hint cap rest;
+        EndOfOptions ↦ hint_file cap argument rest;
+        LongOption ↦ hint_file cap argument rest;
+        ShortOptions _ ↦ hint_file cap argument rest
+      }
+  }
+
+proc hint_file
+      (cap : Cap AFull) (argument : Bytes) (rest : List Bytes)
+    : HostIO AFull Bytes
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError FileMetadata)
+    Bytes
+    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap argument))
+    (λfound.
+      match found {
+        Err _ ↦ hint cap rest;
+        Ok _ ↦
+          host_pure
+            AFull
+            Bytes
+            (bytes_concat
+              (around b"Try 'rm ./" (shell_escape_bytes argument) b"' to remove the file ")
+              (bytes_concat (shell_escape_always_bytes argument) b".\n"))
+      })
+```
+
+## Operands
+
+`path_parse` splits an operand into its components. The host is given the
+components joined again, without trailing slashes, and the messages name the
+operand as it was written, with trailing slashes written as one: `rm -rv d//`
+prints `removed 'd/a'` and `removed directory 'd/'`.
+
+**Some operands are answered here, and never reach a removal:**
+
+- **An empty operand** is reported as missing. The host takes an empty path for
+  the working directory, so it must not be asked.
+- **An absolute operand** is refused with `Capability denied`. The host would
+  refuse it too. An operand of slashes alone has no components, and what is left
+  of it would again be the empty path.
+- **An operand that ends in `.` or `..`** is a directory that GNU does not
+  remove, and `-r` says so:
+
+      rm: refusing to remove '.' or '..' directory: skipping 'd/..'
+
+**A trailing slash asks for a directory.** The host is asked about the entry
+without the slash, so a link is seen as a link, and anything but a directory is
+reported as `Not a directory`. For a link that is so even under `-f`: it may lead
+to a directory that GNU would empty, and the tool does not hide that it did not.
+
+```ken
+proc remove_operand
+      (cap : Cap AFull) (options : Options) (limit : Nat) (operand : Bytes) (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  let label : Bytes =
+    list_to_bytes (one_last_slash (bytes_to_list operand))
+  in
+    match path_parse operand {
+      MkPath absolute segments ↦
+        match absolute {
+          True ↦ report label (io_error_text IOError.CapabilityDenied) status;
+          False ↦
+            match segments {
+              Nil ↦ fail options label IOError.NotFound status;
+              Cons _ _ ↦
+                match ending segments {
+                  Name ↦
+                    remove_entry
+                      cap
+                      options
+                      limit
+                      limit
+                      limit
+                      (ends_in_slash (bytes_to_list operand))
+                      (joined segments)
+                      label
+                      status;
+                  Dot ↦ keep_dot cap options limit (joined segments) label status;
+                  DotDot ↦ keep_parent cap options (joined (all_but_last segments)) label status
+                }
+            }
+        }
+    }
+
+data Ending = Name | Dot | DotDot
+
+fn ending (segments : List (List UInt8)) : Ending =
+  match segments {
+    Nil ↦ Name;
+    Cons segment rest ↦
+      match rest {
+        Nil ↦ segment_ending segment;
+        Cons _ _ ↦ ending rest
+      }
+  }
+
+fn segment_ending (segment : List UInt8) : Ending =
+  match list_to_bytes segment {
+    b"." ↦ Dot;
+    b".." ↦ DotDot;
+    _ ↦ Name
+  }
+
+fn all_but_last (segments : List (List UInt8)) : List (List UInt8) =
+  match segments {
+    Nil ↦ Nil (List UInt8);
+    Cons segment rest ↦
+      match rest {
+        Nil ↦ Nil (List UInt8);
+        Cons _ _ ↦ Cons (List UInt8) segment (all_but_last rest)
+      }
+  }
+
+fn joined (segments : List (List UInt8)) : Bytes = path_render (MkPath False segments)
+
+fn ends_in_slash (octets : List UInt8) : Bool =
+  match octets {
+    Nil ↦ False;
+    Cons octet rest ↦
+      match rest {
+        Nil ↦ is_byte octet (47 : Int);
+        Cons _ _ ↦ ends_in_slash rest
+      }
+  }
+
+-- The octets, with the slashes at their end written as one.
+fn one_last_slash (octets : List UInt8) : List UInt8 =
+  match octets {
+    Nil ↦ Nil UInt8;
+    Cons octet rest ↦
+      match is_byte octet (47 : Int) {
+        False ↦ Cons UInt8 octet (one_last_slash rest);
+        True ↦ slash_before octet (one_last_slash rest)
+      }
+  }
+
+fn slash_before (slash : UInt8) (rest : List UInt8) : List UInt8 =
+  match rest {
+    Nil ↦ Cons UInt8 slash rest;
+    Cons next more ↦
+      match more {
+        Nil ↦
+          match is_byte next (47 : Int) {
+            True ↦ rest;
+            False ↦ Cons UInt8 slash rest
+          };
+        Cons _ _ ↦ Cons UInt8 slash rest
+      }
+  }
+```
+
+Without `-r`, GNU reports the state of the directory that `.` or `..` names.
+`-d` removes only empty directories, so it reports `Directory not empty` where
+there is something in it, and refuses otherwise. A `..` always has something in
+it: the directory it was reached from. The host refuses a path with `..`, so
+what comes before the `..` is looked at instead. It has to be there and be a
+directory, or the operand names nothing. A link there would have to be followed.
+
+```ken
+proc keep_dot
+      (cap : Cap AFull)
+      (options : Options)
+      (limit : Nat)
+      (path : Bytes)
+      (label : Bytes)
+      (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result IOError Kind)
+    Status
+    (look cap path)
+    (λfound.
+      match found {
+        Err reason ↦ fail options label reason status;
+        Ok _ ↦
+          match recursive options {
+            True ↦ refuse_dots label status;
+            False ↦
+              match empty_too options {
+                False ↦ fail options label IOError.IsDirectory status;
+                True ↦
+                  host_bind
+                    AFull
+                    Listing
+                    Status
+                    (list_directory cap limit path)
+                    (λlisting.
+                      match listing {
+                        Unread reason ↦ report label reason status;
+                        Names names ↦
+                          match names {
+                            Nil ↦ refuse_dots label status;
+                            Cons _ _ ↦ fail options label IOError.NotEmpty status
+                          }
+                      })
+              }
+          }
+      })
+
+proc keep_parent
+      (cap : Cap AFull) (options : Options) (below : Bytes) (label : Bytes) (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result IOError Kind)
+    Status
+    (look cap below)
+    (λfound.
+      match found {
+        Err reason ↦ fail options label reason status;
+        Ok kind ↦
+          match kind {
+            Leaf ↦ fail options label IOError.NotDirectory status;
+            Link ↦ fail options label IOError.CapabilityDenied status;
+            Directory ↦
+              match recursive options {
+                True ↦ refuse_dots label status;
+                False ↦
+                  match empty_too options {
+                    True ↦ fail options label IOError.NotEmpty status;
+                    False ↦ fail options label IOError.IsDirectory status
+                  }
+              }
+          }
+      })
+```
+
+## Removing an entry
+
+`remove_entry` serves an operand and an entry of a tree alike. `path` goes to the
+host and `label` into the messages.
+
+**Three things keep the walk inside the tree:**
+
+- `file_metadata` describes a link itself, so a link is never taken for a
+  directory, and goes to `remove_file`, which removes the link.
+- The host opens no link as a directory, and refuses a path that goes through
+  one. If an entry becomes a link after it was looked at, the run reports
+  `Capability denied` and does not go in.
+- `remove_directory` is called without its recursive form, so nothing is removed
+  that this walk has not looked at.
+
+A directory goes after its contents. If something in it stays, the directory
+stays too, and GNU says nothing more about it. An unreadable directory may still
+be empty, so its removal is tried, and the report is the reason it could not be
+read.
+
+The walk is a recursion on a count of levels: 4096 times 4096 of them, more than
+a tree is deep. A deeper directory would be reported with `File name too long`.
+The host resolves a path one component at a time, so the length of a path sets
+no limit of its own. A `Nat` is unary, and the interpreter builds a constant
+again at each use. So `main` builds `bound` once and hands it down as `limit`,
+and `rounds` counts how often `levels` starts again from it.
+
+```ken
+const four : Nat = Suc (Suc (Suc (Suc Zero)))
+
+const sixty_four : Nat = mul four (mul four four)
+
+const bound : Nat = mul sixty_four sixty_four
+
+proc remove_entry
+      (cap : Cap AFull)
+      (options : Options)
+      (limit : Nat)
+      (rounds : Nat)
+      (levels : Nat)
+      (slash : Bool)
+      (path : Bytes)
+      (label : Bytes)
+      (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result IOError Kind)
+    Status
+    (look cap path)
+    (λfound.
+      match found {
+        Err reason ↦ fail options label reason status;
+        Ok kind ↦
+          match kind {
+            Directory ↦ remove_tree cap options limit rounds levels slash path label status;
+            Leaf ↦
+              match slash {
+                True ↦ fail options label IOError.NotDirectory status;
+                False ↦ remove_leaf cap options path label status
+              };
+            Link ↦
+              match slash {
+                True ↦ report label (io_error_text IOError.NotDirectory) status;
+                False ↦ remove_leaf cap options path label status
+              }
+          }
+      })
+
+proc remove_leaf
+      (cap : Cap AFull) (options : Options) (path : Bytes) (label : Bytes) (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  removal
+    options
+    b"removed "
+    label
+    (remove_file AFull cap path)
+    (λreason. fail options label reason status)
+    status
+
+-- What the entry itself is.
+proc look (cap : Cap AFull) (path : Bytes) : HostIO AFull (Result IOError Kind) visits [FS] =
+  host_bind
+    AFull
+    (Result FileError FileMetadata)
+    (Result IOError Kind)
+    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+    (λfound.
+      host_pure
+        AFull
+        (Result IOError Kind)
+        (match found {
+          Err problem ↦ Err IOError Kind (cause problem);
+          Ok metadata ↦ Ok IOError Kind (entry_kind (metadata_kind metadata))
+        }))
+
+-- What the walk needs to know of an entry.
+data Kind = Directory | Link | Leaf
+
+fn entry_kind (kind : FileKind) : Kind =
+  match kind {
+    FileKind.KDirectory ↦ Directory;
+    FileKind.KSymlink ↦ Link;
+    FileKind.KFile ↦ Leaf;
+    FileKind.KOther ↦ Leaf;
+    FileKind.KFifo ↦ Leaf;
+    FileKind.KSocket ↦ Leaf;
+    FileKind.KBlockDevice ↦ Leaf;
+    FileKind.KCharDevice ↦ Leaf
+  }
+
+proc remove_tree
+      (cap : Cap AFull)
+      (options : Options)
+      (limit : Nat)
+      (rounds : Nat)
+      (levels : Nat)
+      (slash : Bool)
+      (path : Bytes)
+      (label : Bytes)
+      (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  match bool_or (recursive options) (empty_too options) {
+    False ↦ fail options label IOError.IsDirectory status;
+    True ↦
+      host_bind
+        AFull
+        Listing
+        Status
+        (list_directory cap limit path)
+        (λlisting.
+          match listing {
+            Unread reason ↦
+              remove_emptied cap options path label (λ_. report label reason status) status;
+            Names names ↦
+              match names {
+                Nil ↦
+                  remove_emptied
+                    cap
+                    options
+                    path
+                    label
+                    (λreason. fail options label reason status)
+                    status;
+                Cons _ _ ↦
+                  match recursive options {
+                    False ↦ fail options label IOError.NotEmpty status;
+                    True ↦
+                      match levels {
+                        Suc fewer ↦
+                          remove_full
+                            cap
+                            options
+                            limit
+                            rounds
+                            fewer
+                            path
+                            label
+                            (child_prefix slash label)
+                            names
+                            status;
+                        Zero ↦
+                          match rounds {
+                            Zero ↦ report label name_too_long status;
+                            Suc left ↦
+                              remove_full
+                                cap
+                                options
+                                limit
+                                left
+                                limit
+                                path
+                                label
+                                (child_prefix slash label)
+                                names
+                                status
+                          }
+                      }
+                  }
+              }
+          })
+  }
+
+proc remove_emptied
+      (cap : Cap AFull)
+      (options : Options)
+      (path : Bytes)
+      (label : Bytes)
+      (failed : IOError → HostIO AFull Status)
+      (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  removal
+    options
+    b"removed directory "
+    label
+    (remove_directory AFull cap False path)
+    failed
+    status
+
+-- The entries first. Their own status says whether one of them stayed.
+proc remove_full
+      (cap : Cap AFull)
+      (options : Options)
+      (limit : Nat)
+      (rounds : Nat)
+      (levels : Nat)
+      (path : Bytes)
+      (label : Bytes)
+      (prefix : Bytes)
+      (names : List Bytes)
+      (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  match status {
+    MkStatus before output ↦
+      host_bind
+        AFull
+        Status
+        Status
+        (remove_entries
+          cap
+          options
+          limit
+          rounds
+          levels
+          (bytes_concat path b"/")
+          prefix
+          names
+          (MkStatus False output))
+        (λinside.
+          match inside {
+            MkStatus stayed now ↦
+              match stayed {
+                True ↦ host_pure AFull Status inside;
+                False ↦
+                  remove_emptied
+                    cap
+                    options
+                    path
+                    label
+                    (λreason. fail options label reason (MkStatus before now))
+                    (MkStatus before now)
+              }
+          })
+  }
+
+proc remove_entries
+      (cap : Cap AFull)
+      (options : Options)
+      (limit : Nat)
+      (rounds : Nat)
+      (levels : Nat)
+      (path_prefix : Bytes)
+      (label_prefix : Bytes)
+      (names : List Bytes)
+      (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  match names {
+    Nil ↦ host_pure AFull Status status;
+    Cons name rest ↦
+      host_bind
+        AFull
+        Status
+        Status
+        (remove_entry
+          cap
+          options
+          limit
+          rounds
+          levels
+          False
+          (bytes_concat path_prefix name)
+          (bytes_concat label_prefix name)
+          status)
+        (λnext.
+          remove_entries cap options limit rounds levels path_prefix label_prefix rest next)
+  }
+
+fn child_prefix (slash : Bool) (label : Bytes) : Bytes =
+  match slash {
+    True ↦ label;
+    False ↦ bytes_concat label b"/"
+  }
+```
+
+## Reading a directory
+
+`readDirectoryBatch` returns the entries from one kernel `getdents64` fill,
+without `.` and `..`, until it returns `DirectoryEnd`
+(`spec/30-surface/38-ffi-io.md` section 1.14.2). All names are read, and the
+directory is closed, before the first entry is removed: the walk holds one
+directory open at a time, and a removal cannot disturb the reading. The names
+keep the host's order, which is the order in which GNU removes the entries.
+
+A failed close loses nothing. The names therefore return through
+`ResourceBodyErr`: `withDirectory` keeps a body's error beside a release error,
+but drops a body's value. The loop has the same bound as the walk, for the
+batches of one directory.
+
+```ken
+data Listing = Names (List Bytes) | Unread Bytes
+
+proc list_directory
+      (cap : Cap AFull) (limit : Nat) (path : Bytes)
+    : HostIO AFull Listing
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError (ResourceBracketResult Listing Listing))
+    Listing
+    (withDirectory
+      AFull
+      Listing
+      Listing
+      cap
+      path
+      (λdir. read_names dir limit limit limit (Nil Bytes)))
+    (λopened.
+      host_pure
+        AFull
+        Listing
+        (match opened {
+          Err problem ↦ Unread (io_error_text (cause problem));
+          Ok bracket ↦
+            match bracket {
+              ResourceBracketOk listing ↦ listing;
+              ResourceBracketBodyError listing ↦ listing;
+              ResourceBracketReleaseError problem ↦ Unread (resource_reason problem);
+              ResourceBracketBodyAndReleaseError listing _ ↦ listing
+            }
+        }))
+
+-- `names` holds the names so far, newest first.
+proc read_names
+      (dir : DirectoryHandle) (limit : Nat) (rounds : Nat) (batches : Nat) (names : List Bytes)
+    : HostIO AFull (ResourceBodyResult Listing Listing)
+    visits [FS] =
+  match batches {
+    Zero ↦
+      match rounds {
+        Zero ↦ listed (Unread file_too_large);
+        Suc left ↦ read_names dir limit left limit names
+      };
+    Suc fewer ↦
+      host_bind
+        AFull
+        (Result ResourceError DirectoryProgress)
+        (ResourceBodyResult Listing Listing)
+        (readDirectoryBatch AFull dir)
+        (λread.
+          match read {
+            Err problem ↦ listed (Unread (resource_reason problem));
+            Ok progress ↦
+              match progress {
+                DirectoryProgress.DirectoryEnd ↦ listed (Names (in_order names (Nil Bytes)));
+                DirectoryProgress.DirectoryEntries entries ↦
+                  read_names dir limit rounds fewer (with_names entries names)
+              }
+          })
+  }
+
+fn listed (listing : Listing) : HostIO AFull (ResourceBodyResult Listing Listing) =
+  host_pure AFull (ResourceBodyResult Listing Listing) (ResourceBodyErr Listing Listing listing)
+
+fn with_names (entries : List DirEntry) (names : List Bytes) : List Bytes =
+  match entries {
+    Nil ↦ names;
+    Cons entry rest ↦
+      match entry {
+        DirEntry.MkDirEntry name _ ↦ with_names rest (Cons Bytes name names)
+      }
+  }
+
+fn in_order (newest : List Bytes) (later : List Bytes) : List Bytes =
+  match newest {
+    Nil ↦ later;
+    Cons name older ↦ in_order older (Cons Bytes name later)
+  }
+```
+
+## Messages
+
+A failure names the entry and the C library's reason, on stderr. `-v` lines go
+to stdout. Both quote a name as a shell word, always in quotes, with
+`shell_escape_always_bytes`:
+
+    rm: cannot remove 'e': Is a directory
+    removed "it's"
+
+`-f` keeps quiet about an entry that is not there: the reasons `No such file or
+directory` and `Not a directory`. Every other failure is still reported.
+
+```ken
+-- Runs one removal. A success is announced under -v.
+proc removal
+      (options : Options)
+      (done : Bytes)
+      (label : Bytes)
+      (operation : FS AFull (Result FileError Unit))
+      (failed : IOError → HostIO AFull Status)
+      (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result FileError Unit)
+    Status
+    (host_fs AFull (Result FileError Unit) operation)
+    (λremoved.
+      match removed {
+        Err problem ↦ failed (cause problem);
+        Ok _ ↦
+          match verbose options {
+            False ↦ host_pure AFull Status status;
+            True ↦ announce (around done (shell_escape_always_bytes label) b"\n") status
+          }
+      })
+
+proc announce (line : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    Status
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout line))
+    (λwritten.
+      host_pure
+        AFull
+        Status
+        (match written {
+          Ok _ ↦ status;
+          Err reason ↦
+            match status {
+              MkStatus stayed _ ↦ MkStatus stayed (Held reason)
+            }
+        }))
+
+proc fail
+      (options : Options) (label : Bytes) (reason : IOError) (status : Status)
+    : HostIO AFull Status
+    visits [Console] =
+  match bool_and (forced options) (is_absence reason) {
+    True ↦ host_pure AFull Status status;
+    False ↦ report label (io_error_text reason) status
+  }
+
+fn is_absence (reason : IOError) : Bool =
+  match reason {
+    IOError.NotFound ↦ True;
+    IOError.NotDirectory ↦ True;
+    IOError.PermissionDenied ↦ False;
+    IOError.CapabilityDenied ↦ False;
+    IOError.BrokenPipe ↦ False;
+    IOError.Interrupted ↦ False;
+    IOError.AlreadyExists ↦ False;
+    IOError.InvalidInput ↦ False;
+    IOError.IsDirectory ↦ False;
+    IOError.NotEmpty ↦ False;
+    IOError.Unsupported ↦ False;
+    IOError.Revoked ↦ False;
+    IOError.Other _ ↦ False
+  }
+
+proc report
+      (label : Bytes) (reason : Bytes) (status : Status)
+    : HostIO AFull Status
+    visits [Console] =
+  complain
+    (bytes_concat (around b"cannot remove " (shell_escape_always_bytes label) b": ") reason)
+    status
+
+proc refuse_dots (label : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+  complain
+    (bytes_concat
+      b"refusing to remove '.' or '..' directory: skipping "
+      (shell_escape_always_bytes label))
+    status
+
+proc complain (message : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    Status
+    (host_console
+      AFull
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (around b"rm: " message b"\n")))
+    (λ_.
+      match status {
+        MkStatus _ output ↦
+          host_pure
+            AFull
+            Status
+            (MkStatus
+              True
+              (match output {
+                AllWritten ↦ AllWritten;
+                Held _ ↦ Dropped;
+                Dropped ↦ Dropped
+              }))
+      })
+
+fn cause (problem : FileError) : IOError =
+  match problem {
+    MkFileError _ _ reason ↦ reason
+  }
+```
+
+A `ResourceError` that is no host error prints `Unrecognized error`.
+
+```ken
+fn resource_reason (problem : ResourceError) : Bytes =
+  match resource_io_error problem {
+    Some reason ↦ io_error_text reason;
+    None ↦ b"Unrecognized error"
+  }
+
+const name_too_long : Bytes = errno_text 36
+
+const file_too_large : Bytes = errno_text 27
+```
+
+## Exit codes
+
+- **0:** Every FILE was removed, or `-f` had nothing to say about it.
+- **1:** Something stays that should have been removed, and stderr says which;
+  the rest was still removed. Or an option was refused, or there was no FILE,
+  and stderr says so with GNU's `Try` line. Or a `-v` line could not be written,
+  and stderr ends with `rm: write error: REASON`.
+
+GNU gives the reason for a failed write only if it is still known at the end.
+A message on stderr after the last lost line makes GNU forget it, and the line
+is then `rm: write error`.
+
+```ken
+proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
+  match status {
+    MkStatus stayed output ↦
+      match output {
+        Held reason ↦ say (around b"rm: write error: " (io_error_text reason) b"\n");
+        Dropped ↦ say b"rm: write error\n";
+        AllWritten ↦
+          host_pure
+            AFull
+            ExitCode
+            (match stayed {
+              True ↦ ExitCode.Failure 1;
+              False ↦ ExitCode.Success
+            })
+      }
+  }
+
+proc refuse (problem : Bytes) (advice : Bytes) : HostIO AFull ExitCode visits [Console] =
+  say
+    (bytes_concat
+      (around b"rm: " problem b"\n")
+      (bytes_concat advice b"Try 'rm --help' for more information.\n"))
+
+-- Writes `message` to stderr and exits with 1. A failure to write it is not
+-- reported.
+proc say (message : Bytes) : HostIO AFull ExitCode visits [Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    ExitCode
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stderr message))
+    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+
+fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
+  bytes_concat before (bytes_concat text after)
+
+fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
+
+fn t (text : String) : Bytes = bytes_encode text
+```
+
+## Divergences from GNU
+
+Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row, and each
+refusal is reported under `-f` too.
+
+- **Only paths under the working directory.** An absolute operand, and one with
+  a `..` before its last component, fails with `Capability denied`, and nothing
+  is removed.
+- **Links before the last component.** So does an operand that goes through a
+  symbolic link, such as `ld/a`. GNU removes the file behind the link.
+- **A link with a slash after it.** `rm -r ld/` prints `Not a directory` and
+  removes nothing. GNU prints the same, but first empties the directory that
+  `ld` leads to. The tool prints this for every link with a slash. GNU gives
+  another reason without `-r` if the link leads to a directory, and says nothing
+  under `-f` in most cases.
+- **No question.** At a terminal GNU asks before it removes a write-protected
+  file. The tool never asks. It removes the file, as GNU does when standard
+  input is not a terminal.
+- **Other options.** `-i`, `-I` and every long option, `--help` included, are
+  refused in the words GNU has for an option that it does not know.
+- **A pipe whose reader has gone.** Both remove everything. GNU is then ended by
+  SIGPIPE, without a word. `ken` ignores that signal, so the tool reports
+  `write error: Broken pipe` and exits 1, as GNU does where SIGPIPE is ignored.
+- **A closed standard output** takes every `-v` line, with exit 0. GNU prints
+  `write error: Bad file descriptor` and exits 1.
+
+## Authoring findings
+
+- **The empty path is the working directory.** The host reads it so, where POSIX
+  has it name nothing. A tool that removes trees must therefore catch both an
+  empty operand and any path that its own rewriting could make empty.
+- **A `Nat` constant costs its size at each use.** The interpreter builds a unary
+  number of 65536 in 1.7 s of a debug build, and does it again wherever the
+  constant is named. In a loop over directories that is most of the time.
+- **Reading a directory is written here again.** `du` and `ls` have the same
+  loop. No catalog function returns the names in a directory.
