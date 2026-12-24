@@ -226,6 +226,22 @@ API (§C-C3), so it cannot bypass the check.
   **Trust level: `[landed producer]` enumeration + `[by construction]`
   completeness (both filter arms).**
 
+### security/trust-model/retired-bool-primitive-ids-are-absent
+- spec: `18a §5.4`, `55 §8`, `64 §1`
+- promise class: durable invariant.
+- given: the standard prelude `GlobalEnv` after loading
+  `Core.Classes.LawfulClasses`; resolve declaration names to `GlobalId`s and
+  obtain `trusted_base()`.
+- expect: the standard prelude has no `GlobalId` bound to `and_bool`,
+  `or_bool`, or `not_bool`, and `trusted_base()` contains no ID for those
+  names. The imported `bool_and`, `bool_or`, and `bool_not` are
+  `Decl::Transparent`, and their IDs are absent from `trusted_base()`.
+- why: this pins the named TCB removal, not an aggregate count. The existing
+  `registered-primitive-surfaces-in-delta` case is the positive audit control
+  for the primitive arm; it does not cover these named standard-prelude IDs.
+  `checked-definition-absent-from-trusted-base` covers the transparent
+  definitions. **Trust level: `[landed producer]`.**
+
 ## C. Authorship-independence (AC3 ★) — the de-Bruijn security reading
 
 > The pair is **{C1, C2}** — the **same** `Refl x` certificate in one

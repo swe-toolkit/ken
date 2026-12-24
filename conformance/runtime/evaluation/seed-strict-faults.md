@@ -59,6 +59,78 @@ fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial
   The twin separates a defect that discards unread computation from a defect
   in division itself.
 
+## runtime/evaluation/bool-and-evaluates-unneeded-right
+
+- spec: `42 §2`, `18a §5.4`, `33 §6.1`, `45 §4`.
+- promise class: durable invariant.
+- given: run this program in the interpreter and as a native executable. The
+  first argument `x` makes the divisor zero; the control argument `xxx` makes
+  it two.
+
+```ken
+program capabilities FS APartial
+
+import Capability.Process.Exit (host_pure)
+import Core.Classes.LawfulClasses (bool_and)
+
+proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode visits [FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 255);
+        Cons first _ ↦
+          let divisor = sub_int (bytes_length first) 1 in
+          match bool_and False (eq_int (div_int 14 divisor) 7) {
+            True ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+            False ↦ host_pure APartial ExitCode ExitCode.Success
+          }
+      }
+  }
+```
+
+- expect: with `x`, both lanes fault at runtime while evaluating the right
+  operand. With `xxx`, the right operand is `True`, `bool_and` returns `False`,
+  and both lanes complete normally.
+- why: a short-circuiting call would skip the faulting right operand and
+  complete the `x` row as `False`.
+
+## runtime/evaluation/bool-or-evaluates-unneeded-right
+
+- spec: `42 §2`, `18a §5.4`, `33 §6.1`, `45 §4`.
+- promise class: durable invariant.
+- given: run this program in the interpreter and as a native executable. The
+  first argument `x` makes the divisor zero; the control argument `xxx` makes
+  it two.
+
+```ken
+program capabilities FS APartial
+
+import Capability.Process.Exit (host_pure)
+import Core.Classes.LawfulClasses (bool_or)
+
+proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode visits [FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 255);
+        Cons first _ ↦
+          let divisor = sub_int (bytes_length first) 1 in
+          match bool_or True (eq_int (div_int 14 divisor) 7) {
+            True ↦ host_pure APartial ExitCode ExitCode.Success;
+            False ↦ host_pure APartial ExitCode (ExitCode.Failure 2)
+          }
+      }
+  }
+```
+
+- expect: with `x`, both lanes fault at runtime while evaluating the right
+  operand. With `xxx`, the right operand is `True`, `bool_or` returns `True`,
+  and both lanes complete normally.
+- why: a short-circuiting call would skip the faulting right operand and
+  complete the `x` row as `True`.
+
 ## runtime/evaluation/strict-fault-precedes-later-effect
 
 - spec: `42 §2` and `§6.4`, `45 §4`, `18a §5.2` (`div_int`), `§5.7`
