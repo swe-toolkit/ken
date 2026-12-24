@@ -69,7 +69,15 @@ import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze)
 
-import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
+import Capability.System.ErrorText
+  (LostOutput,
+    NoneLost,
+    after_message,
+    after_write,
+    errno_text,
+    io_error_text,
+    resource_io_error,
+    write_error_text)
 
 import Capability.System.IO (readAt, writeBytesAt)
 
@@ -1112,9 +1120,10 @@ passed. With it, that line must be there before the cut and is not asked for
 afterwards. So on 7 lines `8` is an error, but `--suppress-matched 8` is not.
 
 ```ken
--- Why a cut could not be made. After `Unwritten`, the piece's size means
--- nothing. `Late` is found only when the piece is already closed.
-data Trouble = Refused Bytes | Late Bytes | Unwritten Bytes
+-- Why a cut could not be made: the pattern found no place (`Refused`, or `Late`
+-- if the piece is already closed), the input failed, or the piece did. After
+-- `Unwritten`, the piece's size means nothing.
+data Trouble = Refused Bytes | Late Bytes | Unreadable Bytes | Unwritten Bytes
 
 -- `Moved`: the cut is made. `AllWritten`: the input is over, which ends the run
 -- without an error.
@@ -1202,6 +1211,7 @@ fn if_late (text : Text) (missing : Trouble) : Trouble =
           match missing {
             Refused why ↦ Late why;
             Late _ ↦ missing;
+            Unreadable _ ↦ missing;
             Unwritten _ ↦ missing
           }
       }
@@ -1256,7 +1266,7 @@ proc with_line
         AFull
         Passage
         (match observed {
-          Err why ↦ MkPassage text out (Halted (Refused why));
+          Err why ↦ MkPassage text out (Halted (Unreadable why));
           Ok fresh ↦
             match next_line fresh {
               None ↦ MkPassage fresh out (Halted missing);
@@ -1300,7 +1310,7 @@ proc pass_line
         AFull
         Passage
         (match observed {
-          Err why ↦ MkPassage text out (Halted (Refused why));
+          Err why ↦ MkPassage text out (Halted (Unreadable why));
           Ok fresh ↦
             match next_line fresh {
               None ↦ MkPassage fresh out Moved;
@@ -1406,7 +1416,7 @@ proc copy_lines
     (copy_line source writer)
     endless
     (MkCopying count text out)
-    (λ_. host_pure AFull Passage (MkPassage text out (Halted (Refused (errno_text 27)))))
+    (λ_. host_pure AFull Passage (MkPassage text out (Halted (Unreadable (errno_text 27)))))
 
 data Copying = MkCopying (Option Int) Text Out
 
@@ -1426,7 +1436,7 @@ proc copy_line
             (ready source text)
             (λobserved.
               match observed {
-                Err why ↦ done Copying Passage (MkPassage text out (Halted (Refused why)));
+                Err why ↦ done Copying Passage (MkPassage text out (Halted (Unreadable why)));
                 Ok fresh ↦
                   match next_line fresh {
                     None ↦ done Copying Passage (MkPassage fresh out AllWritten);
@@ -1606,14 +1616,15 @@ proc search
         (search_line source writer expression hold)
         endless
         (MkCopying (None Int) start out)
-        (λ_. host_pure AFull Passage (MkPassage start out (Halted (Refused (errno_text 27)))))
+        (λ_.
+          host_pure AFull Passage (MkPassage start out (Halted (Unreadable (errno_text 27)))))
   in
     match hold {
       True ↦ go text nothing_out;
       False ↦
         and_then
           (write_lines source writer text nothing_out (behind_count text))
-          (Refused (errno_text 5))
+          (Unreadable (errno_text 5))
           go
     }
 
@@ -1639,7 +1650,7 @@ proc search_line
         (ready source text)
         (λobserved.
           match observed {
-            Err why ↦ done Copying Passage (MkPassage text out (Halted (Refused why)));
+            Err why ↦ done Copying Passage (MkPassage text out (Halted (Unreadable why)));
             Ok fresh ↦
               match next_line fresh {
                 None ↦ done Copying Passage (MkPassage fresh out AllWritten);
@@ -1715,7 +1726,7 @@ data Manner = MkManner Bytes Int Bool Bool Bool Bool
 -- The patterns that are left, how often the first of them was used, the pieces,
 -- newest first, how many they are, the first failed write to standard output,
 -- and the text.
-data Run = MkRun (List Pattern) Int (List Bytes) Int (Option IOError) Text
+data Run = MkRun (List Pattern) Int (List Bytes) Int LostOutput Text
 
 proc csplit_settled
       (cap : Cap AFull) (settings : Settings)
@@ -1769,7 +1780,7 @@ proc read_and_cut
                 ExitCode
                 (next_piece cap buffer manner source)
                 endless
-                (MkRun patterns 0 (Nil Bytes) 0 (None IOError) at_the_start)
+                (MkRun patterns 0 (Nil Bytes) 0 NoneLost at_the_start)
                 (λ_. complain (errno_text 27))
           })
   }
@@ -1781,7 +1792,7 @@ proc next_piece
   match manner {
     MkManner prefix digits _ _ _ suppress ↦
       match run {
-        MkRun patterns repetition made count unwritten text ↦
+        MkRun patterns repetition made count output text ↦
           let name : Bytes =
             piece_name prefix digits count
           in
@@ -1818,7 +1829,7 @@ proc next_piece
                         repetition
                         text
                         (λmoment offset octets. drop_octets moment offset octets))
-                      (λpassage. after_move cap manner run passage)
+                      (λpassage. after_move cap manner (with_read_error passage run) passage)
                 }
             }
       }
@@ -1844,7 +1855,7 @@ proc after_piece
     : HostIO AFull (Turn Run ExitCode)
     visits [FS, Console] =
   match opened {
-    NotOpened why ↦ stop_run cap manner run (Nil Bytes) why;
+    NotOpened why ↦ stop_run cap manner (with_message run) (Nil Bytes) why;
     WasOpened passage ↦
       match passage {
         MkPassage text out move ↦
@@ -1856,14 +1867,20 @@ proc after_piece
                   match elided elide (out_size out) {
                     True ↦
                       match trouble_of move {
-                        Some why ↦ stop_run cap manner run (Cons Bytes name (Nil Bytes)) why;
+                        Some why ↦
+                          stop_run
+                            cap
+                            manner
+                            (with_read_error passage run)
+                            (Cons Bytes name (Nil Bytes))
+                            why;
                         None ↦
                           host_bind
                             AFull
-                            Unit
+                            Run
                             (Turn Run ExitCode)
-                            (remove_all cap (Cons Bytes name (Nil Bytes)))
-                            (λ_. after_move cap manner run passage)
+                            (remove_all cap (Cons Bytes name (Nil Bytes)) run)
+                            (λremoved. after_move cap manner removed passage)
                       };
                     False ↦
                       host_bind
@@ -1875,7 +1892,7 @@ proc after_piece
                           after_move
                             cap
                             manner
-                            (with_write written (with_piece name run))
+                            (with_write written (with_piece name (with_read_error passage run)))
                             passage)
                   }
               }
@@ -1891,6 +1908,7 @@ fn is_unwritten (move : Move) : Bool =
       match trouble {
         Refused _ ↦ False;
         Late _ ↦ False;
+        Unreadable _ ↦ False;
         Unwritten _ ↦ True
       }
   }
@@ -1904,6 +1922,7 @@ fn trouble_of (move : Move) : Option Bytes =
       match trouble {
         Refused why ↦ Some Bytes why;
         Late _ ↦ None Bytes;
+        Unreadable why ↦ Some Bytes why;
         Unwritten why ↦ Some Bytes why
       }
   }
@@ -1925,26 +1944,36 @@ proc print_size
 
 fn with_piece (name : Bytes) (run : Run) : Run =
   match run {
-    MkRun patterns repetition made count unwritten text ↦
-      MkRun patterns repetition (Cons Bytes name made) (add_int count 1) unwritten text
+    MkRun patterns repetition made count output text ↦
+      MkRun patterns repetition (Cons Bytes name made) (add_int count 1) output text
   }
 
 fn with_write (written : Result IOError Unit) (run : Run) : Run =
-  match written {
-    Ok _ ↦ run;
-    Err cause ↦
-      match run {
-        MkRun patterns repetition made count unwritten text ↦
-          MkRun
-            patterns
-            repetition
-            made
-            count
-            (match unwritten {
-              None ↦ Some IOError cause;
-              Some earlier ↦ Some IOError earlier
-            })
-            text
+  match run {
+    MkRun patterns repetition made count output text ↦
+      MkRun patterns repetition made count (after_write written output) text
+  }
+
+fn with_message (run : Run) : Run =
+  match run {
+    MkRun patterns repetition made count output text ↦
+      MkRun patterns repetition made count (after_message output) text
+  }
+
+-- GNU reports a read error at once, and then prints the size of the piece.
+fn with_read_error (passage : Passage) (run : Run) : Run =
+  match passage {
+    MkPassage _ _ move ↦
+      match move {
+        Moved ↦ run;
+        AllWritten ↦ run;
+        Halted trouble ↦
+          match trouble {
+            Refused _ ↦ run;
+            Late _ ↦ run;
+            Unreadable _ ↦ with_message run;
+            Unwritten _ ↦ run
+          }
       }
   }
 
@@ -1961,20 +1990,21 @@ proc after_move
           match trouble {
             Refused why ↦ stop_run cap manner run (Nil Bytes) why;
             Late why ↦ stop_run cap manner run (Nil Bytes) why;
-            Unwritten why ↦ stop_run cap manner run (Nil Bytes) why
+            Unreadable why ↦ stop_run cap manner run (Nil Bytes) why;
+            Unwritten why ↦ stop_run cap manner (with_message run) (Nil Bytes) why
           }
       }
   }
 
 fn next_use (text : Text) (run : Run) : Run =
   match run {
-    MkRun patterns repetition made count unwritten _ ↦
+    MkRun patterns repetition made count output _ ↦
       match patterns {
-        Nil ↦ MkRun patterns 0 made count unwritten text;
+        Nil ↦ MkRun patterns 0 made count output text;
         Cons pattern more ↦
           match is_repeated pattern repetition {
-            True ↦ MkRun patterns (add_int repetition 1) made count unwritten text;
-            False ↦ MkRun more 0 made count unwritten text
+            True ↦ MkRun patterns (add_int repetition 1) made count output text;
+            False ↦ MkRun more 0 made count output text
           }
       }
   }
@@ -1988,7 +2018,8 @@ fn is_repeated (pattern : Pattern) (repetition : Int) : Bool =
       }
   }
 
--- Reports why, and removes the empty piece and, without `-k`, the others.
+-- Reports why, and removes the empty piece and, without `-k`, the others. `run`
+-- already tells what the report does to the reason for a lost size.
 proc stop_run
       (cap : Cap AFull) (manner : Manner) (run : Run) (empty : List Bytes) (why : Bytes)
     : HostIO AFull (Turn Run ExitCode)
@@ -2005,31 +2036,31 @@ proc stop_run
             (λ_.
               host_bind
                 AFull
-                Unit
+                Run
                 (Turn Run ExitCode)
-                (remove_all cap empty)
-                (λ_.
+                (remove_all cap empty run)
+                (λreached.
                   match keep {
-                    True ↦ ended True run;
+                    True ↦ ended True reached;
                     False ↦
                       host_bind
                         AFull
-                        Unit
+                        Run
                         (Turn Run ExitCode)
-                        (remove_all cap made)
-                        (λ_. ended True run)
+                        (remove_all cap made reached)
+                        (λlast. ended True last)
                   }))
       }
   }
 
 proc ended (failed : Bool) (run : Run) : HostIO AFull (Turn Run ExitCode) visits [Console] =
   match run {
-    MkRun _ _ _ _ unwritten _ ↦
+    MkRun _ _ _ _ output _ ↦
       host_bind
         AFull
         ExitCode
         (Turn Run ExitCode)
-        (finish failed unwritten)
+        (finish failed output)
         (λcode. done Run ExitCode code)
   }
 
@@ -2071,22 +2102,27 @@ fn is_missing (cause : IOError) : Bool =
   }
 
 proc remove_all
-      (cap : Cap AFull) (names : List Bytes)
-    : HostIO AFull Unit
+      (cap : Cap AFull) (names : List Bytes) (run : Run)
+    : HostIO AFull Run
     visits [FS, Console] =
   match names {
-    Nil ↦ host_pure AFull Unit MkUnit;
+    Nil ↦ host_pure AFull Run run;
     Cons name more ↦
       host_bind
         AFull
         (Option Bytes)
-        Unit
+        Run
         (remove cap name)
         (λfailed.
           match failed {
-            None ↦ remove_all cap more;
+            None ↦ remove_all cap more run;
             Some why ↦
-              host_bind AFull (Result IOError Unit) Unit (report why) (λ_. remove_all cap more)
+              host_bind
+                AFull
+                (Result IOError Unit)
+                Run
+                (report why)
+                (λ_. remove_all cap more (with_message run))
           })
   }
 ```
@@ -2389,16 +2425,17 @@ const nine : Nat = Suc eight
 Every message is one line that starts with `csplit: `. A pattern is quoted by
 `Data.Text.OperandQuote`, and a file name by `shell_escape_bytes`, which adds
 quotes only when a shell would need them. The name in `cannot open` is always
-quoted, by `shell_escape_always_bytes`. A size that cannot be printed does not
-stop the run, and is reported at the end.
+quoted, by `shell_escape_always_bytes`.
+
+A size that cannot be printed does not stop the run, and is reported at the end.
+The reason is left out if a message came after the last lost size. GNU prints the
+sizes after its message for a pattern that finds no place, so that message leaves
+the reason in.
 
 ```ken
-proc finish
-      (failed : Bool) (unwritten : Option IOError)
-    : HostIO AFull ExitCode
-    visits [Console] =
-  match unwritten {
-    Some cause ↦ complain (bytes_concat b"write error: " (io_error_text cause));
+proc finish (failed : Bool) (output : LostOutput) : HostIO AFull ExitCode visits [Console] =
+  match write_error_text output {
+    Some problem ↦ complain problem;
     None ↦
       host_pure
         AFull
@@ -2418,13 +2455,7 @@ proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
         (Result IOError Unit)
         ExitCode
         (put text)
-        (λwritten.
-          finish
-            False
-            (match written {
-              Ok _ ↦ None IOError;
-              Err cause ↦ Some IOError cause
-            }))
+        (λwritten. finish False (after_write written NoneLost))
   }
 
 -- Reports the message and exits with 1, whether or not it could be written.

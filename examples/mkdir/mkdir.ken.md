@@ -50,7 +50,8 @@ import Capability.Filesystem.Path.Posix (Path, MkPath, path_normalize, path_pars
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-import Capability.System.ErrorText (io_error_text)
+import Capability.System.ErrorText
+  (LostOutput, NoneLost, after_message, after_write, io_error_text, write_error_text)
 
 import Data.Collections.Derived (list_append)
 
@@ -78,19 +79,15 @@ proc main
                     AFull
                     Status
                     ExitCode
-                    (make_all cap parents verbose operands (MkStatus False AllWritten))
+                    (make_all cap parents verbose operands (MkStatus False NoneLost))
                     (λstatus. finish status)
               }
           }
       }
   }
 
--- Whether an operand failed, and what became of stdout.
-data Status = MkStatus Bool Output
-
--- `Held` is the error of a lost `-v` line after which nothing went to stderr.
--- `Dropped` is a lost line that a message on stderr followed.
-data Output = AllWritten | Held IOError | Dropped
+-- Whether an operand failed, and what became of the `-v` lines.
+data Status = MkStatus Bool LostOutput
 
 proc make_all
       (cap : Cap AFull)
@@ -479,14 +476,6 @@ proc fail
         MkStatus _ output ↦ host_pure AFull Status (MkStatus True (after_message output))
       })
 
--- GNU forgets why a write failed when it writes a message to stderr.
-fn after_message (output : Output) : Output =
-  match output {
-    AllWritten ↦ AllWritten;
-    Held _ ↦ Dropped;
-    Dropped ↦ Dropped
-  }
-
 -- Under -v, one line on stdout. A failed write is remembered for the end
 -- of the run, as GNU does, and the run goes on.
 proc announce
@@ -509,12 +498,9 @@ proc announce
               (t "mkdir: created directory ")
               (bytes_concat (shell_escape_always_bytes name) (t "\n")))))
         (λwritten.
-          match written {
-            Ok _ ↦ host_pure AFull Status status;
-            Err cause ↦
-              match status {
-                MkStatus failed _ ↦ host_pure AFull Status (MkStatus failed (Held cause))
-              }
+          match status {
+            MkStatus failed output ↦
+              host_pure AFull Status (MkStatus failed (after_write written output))
           })
   }
 ```
@@ -535,15 +521,10 @@ is then `mkdir: write error`.
 proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
   match status {
     MkStatus failed output ↦
-      match output {
-        Dropped ↦ say (t "mkdir: write error\n") (ExitCode.Failure 1);
-        Held cause ↦
-          say
-            (bytes_concat
-              (t "mkdir: write error: ")
-              (bytes_concat (io_error_text cause) (t "\n")))
-            (ExitCode.Failure 1);
-        AllWritten ↦
+      match write_error_text output {
+        Some problem ↦
+          say (bytes_concat (t "mkdir: ") (bytes_concat problem (t "\n"))) (ExitCode.Failure 1);
+        None ↦
           match failed {
             True ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
             False ↦ host_pure AFull ExitCode ExitCode.Success

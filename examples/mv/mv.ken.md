@@ -57,7 +57,14 @@ import Capability.Filesystem.Authority (file_metadata, rename_file)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-import Capability.System.ErrorText (io_error_errno, io_error_text)
+import Capability.System.ErrorText
+  (LostOutput,
+    NoneLost,
+    after_message,
+    after_write,
+    io_error_errno,
+    io_error_text,
+    write_error_text)
 
 import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
 
@@ -547,9 +554,9 @@ source with the same name cannot replace the earlier one.
 ```ken
 -- Whether a source failed, the names moved into the directory, and the first
 -- error of a write to standard output.
-data Progress = MkProgress Bool (List Bytes) (Option IOError)
+data Progress = MkProgress Bool (List Bytes) LostOutput
 
-const nothing_done : Progress = MkProgress False (Nil Bytes) (None IOError)
+const nothing_done : Progress = MkProgress False (Nil Bytes) NoneLost
 
 proc mv_sources
       (cap : Cap AFull)
@@ -913,7 +920,7 @@ proc attempt
 
 fn with_moved (name : Bytes) (progress : Progress) : Progress =
   match progress {
-    MkProgress failed names unwritten ↦ MkProgress failed (Cons Bytes name names) unwritten
+    MkProgress failed names output ↦ MkProgress failed (Cons Bytes name names) output
   }
 
 fn rename_problem
@@ -1110,7 +1117,8 @@ fn up_to_slash (octets : List UInt8) : List UInt8 =
 ## Output and messages
 
 Every name in a message or a `-v` line is quoted as a shell word. A failed write
-of a `-v` line does not stop the moves. The first one is reported at the end.
+of a `-v` line does not stop the moves. It is reported at the end, with the reason
+only if no message came after the last lost line.
 
 ```ken
 proc announce
@@ -1140,19 +1148,8 @@ proc announce
   }
 
 fn with_write (written : Result IOError Unit) (progress : Progress) : Progress =
-  match written {
-    Ok _ ↦ progress;
-    Err cause ↦
-      match progress {
-        MkProgress failed names unwritten ↦
-          MkProgress
-            failed
-            names
-            (match unwritten {
-              None ↦ Some IOError cause;
-              Some earlier ↦ Some IOError earlier
-            })
-      }
+  match progress {
+    MkProgress failed names output ↦ MkProgress failed names (after_write written output)
   }
 
 proc fail (message : Bytes) (progress : Progress) : HostIO AFull Progress visits [Console] =
@@ -1166,7 +1163,7 @@ proc fail (message : Bytes) (progress : Progress) : HostIO AFull Progress visits
         AFull
         Progress
         (match progress {
-          MkProgress _ names unwritten ↦ MkProgress True names unwritten
+          MkProgress _ names output ↦ MkProgress True names (after_message output)
         }))
 
 proc put (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
@@ -1215,9 +1212,9 @@ These are GNU's codes.
 ```ken
 proc finish (progress : Progress) : HostIO AFull ExitCode visits [Console] =
   match progress {
-    MkProgress failed _ unwritten ↦
-      match unwritten {
-        Some cause ↦ complain (bytes_concat b"write error: " (io_error_text cause));
+    MkProgress failed _ output ↦
+      match write_error_text output {
+        Some problem ↦ complain problem;
         None ↦
           match failed {
             True ↦ host_pure AFull ExitCode (ExitCode.Failure 1);

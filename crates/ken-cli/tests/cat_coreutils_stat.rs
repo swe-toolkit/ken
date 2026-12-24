@@ -510,6 +510,24 @@ fn each_command_line_matches_gnu() {
         fx.row("a failed write", &["-c", "%n", "f", "d"])
             .to(Output::Full)
             .fails("stat: write error: No space left on device\n"),
+        fx.row(
+            "a failed write before a message",
+            &["-c", "%n", "f", "nope"],
+        )
+        .to(Output::Full)
+        .fails(
+            "stat: cannot statx 'nope': No such file or directory\n\
+                 stat: write error\n",
+        ),
+        fx.row(
+            "failed writes around a message",
+            &["-c", "%n", "f", "nope", "d"],
+        )
+        .to(Output::Full)
+        .fails(
+            "stat: cannot statx 'nope': No such file or directory\n\
+                 stat: write error: No space left on device\n",
+        ),
         fx.row("nothing to write", &["-c", "%5%", "f"])
             .to(Output::Full)
             .fails("stat: '%5%': invalid directive\n"),
@@ -722,16 +740,6 @@ fn each_divergence_is_as_stated() {
                  stat: cannot statx 'l/x': Capability denied\n\
                  stat: cannot statx '/dev/null': Capability denied\n\
                  stat: cannot statx '..': Capability denied\n",
-        ),
-        // GNU gives no reason here.
-        fx.row(
-            "a failed write before a message",
-            &["-c", "%n", "f", "nope"],
-        )
-        .to(Output::Full)
-        .fails(
-            "stat: cannot statx 'nope': No such file or directory\n\
-                 stat: write error: No space left on device\n",
         ),
         // GNU prints the years -001 and 10000.
         fx.row(

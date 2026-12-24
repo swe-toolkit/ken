@@ -734,6 +734,21 @@ fn several_sources_match_gnu() {
                 "cannot stat 'nofile': No such file or directory",
                 "write error: No space left on device",
             ]),
+        // The reason goes if a message comes after the last lost line.
+        row(&["-v", "a", "nofile", "d"])
+            .into_full()
+            .moves(&[("a", "d/a")])
+            .fails(&[
+                "cannot stat 'nofile': No such file or directory",
+                "write error",
+            ]),
+        row(&["-v", "nofile", "a", "d"])
+            .into_full()
+            .moves(&[("a", "d/a")])
+            .fails(&[
+                "cannot stat 'nofile': No such file or directory",
+                "write error: No space left on device",
+            ]),
         row(&["a", "z"]).into_full().moves(&[("a", "z")]),
     ];
     check_rows("several sources", rows);

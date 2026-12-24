@@ -44,7 +44,8 @@ import Capability.Console.Text (flush, write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.ErrorText (io_error_text)
+import Capability.System.ErrorText
+  (LostOutput, NoneLost, after_message, after_write, write_error_text)
 
 import Data.Collections.Derived (list_append, take)
 
@@ -135,7 +136,7 @@ proc main
     : HostIO APartial ExitCode
     visits [Console] =
   match input {
-    MkProcessInput argv _ _ ↦ emit (sorted_events (events argv))
+    MkProcessInput argv _ _ ↦ emit (events argv)
   }
 
 -- One thing the run writes: output, a warning, or a message that makes the
@@ -766,12 +767,15 @@ fn paired (parts : List Bytes) : List Bytes =
 ```
 
 The flush after the write finds an error that the host's buffer would
-otherwise keep to itself. The reason in the message is `io_error_text` from
-`Capability.System.ErrorText`. A message that cannot be written is dropped.
+otherwise keep to itself. A message that cannot be written is dropped.
+
+If the write fails, all output is lost. The error has a reason only if no message
+came after the last output, in the order of the events. `Capability.System.ErrorText`
+holds that rule, and `lost_output` applies it to one event after another.
 
 ```ken
-proc emit (report : Report) : HostIO APartial ExitCode visits [Console] =
-  match report {
+proc emit (all : List Event) : HostIO APartial ExitCode visits [Console] =
+  match sorted_events all {
     MkReport output messages failed ↦
       host_bind
         APartial
@@ -781,13 +785,36 @@ proc emit (report : Report) : HostIO APartial ExitCode visits [Console] =
         (λwritten.
           match written {
             Ok _ ↦ finish (all_of messages) failed;
-            Err cause ↦
+            Err _ ↦
               finish
                 (bytes_concat
                   (all_of messages)
-                  (message (bytes_concat (t "write error: ") (io_error_text cause))))
+                  (match write_error_text (lost_output written all NoneLost) {
+                    Some problem ↦ message problem;
+                    None ↦ t ""
+                  }))
                 True
           })
+  }
+
+fn lost_output
+      (written : Result IOError Unit) (all : List Event) (output : LostOutput)
+    : LostOutput =
+  match all {
+    Nil ↦ output;
+    Cons event more ↦
+      lost_output
+        written
+        more
+        (match event {
+          Output text ↦
+            match eq_int (bytes_length text) 0 {
+              True ↦ output;
+              False ↦ after_write written output
+            };
+          Warning _ ↦ after_message output;
+          Failure _ ↦ after_message output
+        })
   }
 
 proc write_output (text : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
@@ -846,9 +873,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **Order between the streams.** Output is written first and messages after
   it. GNU writes each message where it occurs, which shows if both streams go
   to the same place.
-- **A write error after a message.** GNU writes `printf: write error` without
-  a reason if there was output before the message. The tool always gives the
-  reason.
 - **`POSIXLY_CORRECT`** is not read. When it is set, GNU leaves out the
   warning about text after a character constant.
 - **A reader that goes away.** GNU dies of SIGPIPE. Ken ignores that signal,

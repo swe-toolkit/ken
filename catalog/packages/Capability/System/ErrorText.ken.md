@@ -16,6 +16,10 @@ Tools that report `NAME: REASON` need a common spelling for the reason,
 including an errno that has no named `IOError` constructor. This package
 returns only that reason and does not add separators or a newline.
 
+A tool that lost lines of standard output says so once, at the end of its run.
+GNU gives the reason there only if no message went to standard error after the
+last lost line. This package also keeps the record that decides it.
+
 ## Definition
 
 ```ken
@@ -68,6 +72,39 @@ pub fn io_error_errno (e : IOError) : Option Int =
     IOError.Unsupported ↦ Some Int 95;
     IOError.Revoked ↦ None Int;
     IOError.Other n ↦ Some Int n
+  }
+
+-- What became of the lines that a tool wrote to standard output.
+-- `LostWithoutReason`: a message on standard error followed the last lost line.
+
+pub data LostOutput = NoneLost | LostWithReason IOError | LostWithoutReason
+
+export NoneLost, LostWithReason, LostWithoutReason
+
+-- The record after a write to standard output.
+
+pub fn after_write (written : Result IOError Unit) (output : LostOutput) : LostOutput =
+  match written {
+    Ok _ ↦ output;
+    Err cause ↦ LostWithReason cause
+  }
+
+-- The record after a message on standard error.
+
+pub fn after_message (output : LostOutput) : LostOutput =
+  match output {
+    NoneLost ↦ NoneLost;
+    LostWithReason _ ↦ LostWithoutReason;
+    LostWithoutReason ↦ LostWithoutReason
+  }
+
+-- What to report at the end of the run, or nothing if no line was lost.
+
+pub fn write_error_text (output : LostOutput) : Option Bytes =
+  match output {
+    NoneLost ↦ None Bytes;
+    LostWithReason cause ↦ Some Bytes (bytes_concat b"write error: " (io_error_text cause));
+    LostWithoutReason ↦ Some Bytes b"write error"
   }
 
 pub fn printable_line (xs : List UInt8) : Bool =
@@ -327,6 +364,12 @@ Given a `ResourceError`, call `resource_io_error` to find its host cause.
 Pass the payload of `Some` to `io_error_text` for a reason, or choose the
 program's own words on `None`.
 
+A tool that goes on after a failed write starts with `NoneLost`. It passes the
+record through `after_write` for each write to standard output, and through
+`after_message` for each message on standard error. At the end
+`write_error_text` gives what to print after the tool's name, or `None`. The
+record holds no output, so each line can be written as soon as it is known.
+
 ## Laws & proofs
 
 The numeric path and the named causes use the same lookup. An empty
@@ -335,7 +378,32 @@ law checks the bytes emitted by the line scanner after it replaces any
 out-of-range octet with `?`. The proof of this property does not certify
 the table's spellings; the conformance vectors check those separately.
 
+The first four laws are for the record of lost output. A message after a lost
+line drops the reason, a later lost line brings one back, and neither a message
+nor a good write makes a loss out of nothing.
+
 ```ken
+pub theorem message_drops_reason
+      (cause : IOError) (output : LostOutput)
+    : Equal LostOutput
+        (after_message (after_write (Err IOError Unit cause) output))
+        LostWithoutReason =
+  Proved
+
+pub theorem later_loss_restores_reason
+      (cause : IOError) (output : LostOutput)
+    : Equal LostOutput
+        (after_write (Err IOError Unit cause) (after_message output))
+        (LostWithReason cause) =
+  Refl
+
+pub theorem message_loses_nothing : Equal LostOutput (after_message NoneLost) NoneLost = Proved
+
+pub theorem good_write_changes_nothing
+      (done : Unit) (output : LostOutput)
+    : Equal LostOutput (after_write (Ok IOError Unit done) output) output =
+  Refl
+
 pub theorem io_error_text_errno
       (e : IOError) (n : Int) (h : Equal (Option Int) (io_error_errno e) (Some Int n))
     : Equal Bytes (io_error_text e) (errno_text n) =

@@ -47,7 +47,15 @@ import Capability.Filesystem.Path.Posix (Path, MkPath, path_parse, path_render)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
+import Capability.System.ErrorText
+  (LostOutput,
+    NoneLost,
+    after_message,
+    after_write,
+    errno_text,
+    io_error_text,
+    resource_io_error,
+    write_error_text)
 
 import Capability.System.IO (readDirectoryBatch)
 
@@ -91,19 +99,15 @@ proc main
                     AFull
                     Status
                     ExitCode
-                    (remove_operands cap options bound operands (MkStatus False AllWritten))
+                    (remove_operands cap options bound operands (MkStatus False NoneLost))
                     (λstatus. finish status)
               }
           }
       }
   }
 
--- Whether something could not be removed, and what became of stdout.
-data Status = MkStatus Bool Output
-
--- `Held` is the error of a lost `-v` line after which nothing went to stderr.
--- `Dropped` is a lost line that a message on stderr followed.
-data Output = AllWritten | Held IOError | Dropped
+-- Whether something could not be removed, and what became of the `-v` lines.
+data Status = MkStatus Bool LostOutput
 
 proc remove_operands
       (cap : Cap AFull)
@@ -922,12 +926,8 @@ proc announce (line : Bytes) (status : Status) : HostIO AFull Status visits [Con
       host_pure
         AFull
         Status
-        (match written {
-          Ok _ ↦ status;
-          Err reason ↦
-            match status {
-              MkStatus stayed _ ↦ MkStatus stayed (Held reason)
-            }
+        (match status {
+          MkStatus stayed output ↦ MkStatus stayed (after_write written output)
         }))
 
 proc fail
@@ -982,17 +982,7 @@ proc complain (message : Bytes) (status : Status) : HostIO AFull Status visits [
       (write ConsoleStream.Stderr (around b"rm: " message b"\n")))
     (λ_.
       match status {
-        MkStatus _ output ↦
-          host_pure
-            AFull
-            Status
-            (MkStatus
-              True
-              (match output {
-                AllWritten ↦ AllWritten;
-                Held _ ↦ Dropped;
-                Dropped ↦ Dropped
-              }))
+        MkStatus _ output ↦ host_pure AFull Status (MkStatus True (after_message output))
       })
 
 fn cause (problem : FileError) : IOError =
@@ -1031,10 +1021,9 @@ is then `rm: write error`.
 proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
   match status {
     MkStatus stayed output ↦
-      match output {
-        Held reason ↦ say (around b"rm: write error: " (io_error_text reason) b"\n");
-        Dropped ↦ say b"rm: write error\n";
-        AllWritten ↦
+      match write_error_text output {
+        Some problem ↦ say (around b"rm: " problem b"\n");
+        None ↦
           host_pure
             AFull
             ExitCode
