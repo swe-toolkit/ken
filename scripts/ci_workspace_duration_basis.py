@@ -19,10 +19,10 @@ DERIVER = "scripts/ci_workspace_duration_basis.py"
 #   python3 scripts/ci_workspace_duration_basis.py ARTIFACTS OUTPUT DERIVER_COMMIT
 # OUTPUT is then this file's snapshot, byte for byte. The three pins below can
 # only be written in a later commit; the deriver prints them.
-DERIVER_COMMIT = "acd745c5905f4729cb21041a962d5effb9b31188"
-DERIVER_SHA256 = "342fb1b1737c55c8799b462c1679515ec465ba92fd72e7d1f13b7d80893e5641"
+DERIVER_COMMIT = "5fffec450d364c18b31151ff22732dfb4eee687b"
+DERIVER_SHA256 = "cabee7e29ec1afc525c1efbd910e33fb74cdf7b0dc29f5fa5fb3265a81fd8437"
 RULE = "passed terminal records only; exclude all fallback estimates"
-RECORDS_SHA256 = "caa3427d204e47cf8a7c999f60c231d92187c98d2c088987d9226de1ef62f91a"
+RECORDS_SHA256 = "228bf5b8625bcaf1670d1d80a9824ed60e4f5d5a8362b2871c3615713a002318"
 RAW_SHA256 = (
     "1574bf4f90baf45d4ca5e72217ccc41e3ca88fff1add6cc3cc4a2f6cc4772f12",
     "0be4ba6f8663ff854510edbc3bb32e3cb76ce9febb3510dbad72ca638247ad44",
