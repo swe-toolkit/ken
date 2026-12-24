@@ -1805,9 +1805,10 @@ fn define_alloc<M: Module>(
         b.ins()
             .store(MemFlags::trusted(), words_live, node, NODE_FIELDS_AT);
 
-        // The reservation is zero-initialized and node indices only ever
-        // increase, so the child slots this node just claimed are already zero.
-        // Re-zeroing them would be an O(field_count) loop buying nothing.
+        // The reservation is zero-initialized, and a loop that releases nodes
+        // clears their cells before it lowers a count (`loop_release`). So the
+        // child slots this node just claimed are already zero. Re-zeroing them
+        // would be an O(field_count) loop buying nothing.
         let next = b.ins().iadd_imm(count, 1);
         b.ins()
             .store(MemFlags::trusted(), next, region, ARENA_NODE_COUNT);

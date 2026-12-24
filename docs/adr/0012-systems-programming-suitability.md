@@ -173,6 +173,11 @@ answers it:
   regression. This *is* the bump-then-reset discipline that fits the leaf pattern
   (bounded input → bounded output → reset), and it never GC-pauses — which the
   kernel cannot tolerate.
+  *Note, 2026-12-24:* this describes the content-addressed value store. The
+  region a native activation allocates in is separate, and a native loop now
+  releases the nodes its finished iterations made, at the head of the loop
+  (RT-NATIVE-PER-ITERATION-NODE-RELEASE). `OQ-gc` permits that as a private
+  choice of the runtime.
 - **Per-space regions already exist.** Each `Space` owns a *separate* arena +
   index partition and is reclaimed independently (`:191-199`, spec `44 §3`).
   Nested/scoped regions were placed in B's *expensive* half; the structural half

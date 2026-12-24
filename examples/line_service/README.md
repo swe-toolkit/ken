@@ -36,6 +36,7 @@ holds a reply of at most 66 bytes plus the ordinal's digits; this is not a
 large-transfer example.
 
 The example also builds with `ken native-build`, and the executable takes the
-same two arguments. It matches the interpreter on small workloads only: a
-longer run exhausts the build profile's node limit, and the service dies. Use
-the interpreter for anything longer.
+same two arguments. Requests do not use up its storage: one connection has
+served 1,000 on the profile the tests use. Connections do, because each one runs
+the rest of the service inside its bracket. That profile has room for about 200,
+counting closed ones, and then the service dies. Use the interpreter for more.

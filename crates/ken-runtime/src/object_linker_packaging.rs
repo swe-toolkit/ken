@@ -548,13 +548,14 @@ fn run_bound_process_observation(
     } else {
         None
     };
-    // A count past its region's bound limit cannot come from the bump
+    // A live count past its region's bound limit cannot come from the bump
     // allocator, which refuses before it stores; refuse the record instead.
+    // What loops released has no bound to check.
     if let Some(end) = trace.region_end {
         let profile = artifact.boundary_resource_profile;
         for (counts, limits) in [
-            (end.invocation, profile.invocation),
-            (end.persistent, profile.persistent),
+            (end.invocation.live, profile.invocation),
+            (end.persistent.live, profile.persistent),
         ] {
             if counts.nodes > limits.nodes as u64
                 || counts.words > limits.words as u64

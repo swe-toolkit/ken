@@ -1099,10 +1099,9 @@ fn self_calls_of(label: &str, run: &NativeRun, declaration: &str) -> (usize, usi
 // made from a bracket's continuation runs in constant native stack. A call per
 // iteration needs 5,904 bytes of it here, so without the rewrite the artifact
 // dies of SIGSEGV at 1413 arguments. `units` recurses in a constructor field,
-// so its calls are not tail calls and every one must stay. THE GAP: the row
-// cannot run much further, because each iteration's nodes are kept and the
-// profile's 65,536 invocation nodes run out before 2300 arguments
-// (RT-NATIVE-PER-ITERATION-NODE-RELEASE owns their release).
+// so its calls are not tail calls and every one must stay. THE GAP: the count
+// is what the interpreter runs in reasonable time.
+// `rt_native_loop_node_release` runs the same loop natively for 20,000.
 #[test]
 fn bracketed_self_tail_call_runs_in_constant_native_stack() {
     let label = "bracket per argument";

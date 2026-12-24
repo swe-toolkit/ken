@@ -14,7 +14,7 @@
 pub use ken_runtime_support::{
     activation_abi, activation_services, artifact_validation, boundary_activation,
     boundary_resource_profile, boundary_value, canonical, hash, invocation_tickets, ir,
-    native_int, store, values,
+    loop_release, native_int, store, values,
 };
 /// `RT-FNSPLIT-B2V` — the emitted-code half of the boundary-value ABI.
 ///

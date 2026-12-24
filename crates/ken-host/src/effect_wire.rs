@@ -9,7 +9,7 @@ use crate::{
     ResourceSettlementOutcomeV1, ResourceTraceIdentityV1, SemanticErrorV1, TerminalExitClass,
 };
 
-const MAGIC: &[u8; 8] = b"KETRACE3";
+const MAGIC: &[u8; 8] = b"KETRACE4";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedEffectTrace {
@@ -20,14 +20,12 @@ pub struct LinkedEffectTrace {
     pub terminal_error: Option<crate::TerminalErrorV1>,
     pub effect_trace: Vec<EffectEvent>,
     pub terminal_exit: TerminalExitClass,
-    /// Both regions' live counts when the generated entry returned, or `None`
-    /// when no activation ran (a startup or pre-launch terminal).
+    /// Both regions' counts when the generated entry returned, or `None` when no
+    /// activation ran (a startup or pre-launch terminal).
     pub region_end: Option<ActivationRegionEndV1>,
 }
 
-/// One boundary region's live counts, read from its published header. Every
-/// emitted store to a count adds a non-negative amount, so a count read at the
-/// end of an activation is also that activation's high-water mark.
+/// One count for each table of a boundary region.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RegionCountsV1 {
     pub nodes: u64,
@@ -36,11 +34,35 @@ pub struct RegionCountsV1 {
     pub native_int_limbs: u64,
 }
 
-/// The invocation and persistent regions' counts at activation end.
+/// One region when the generated entry returned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RegionEndV1 {
+    /// What the region's published header still counts, so never more than its
+    /// limit. It is the most the region ever held only if `released` is zero.
+    pub live: RegionCountsV1,
+    /// What loops released. No limit bounds it. The stress build of loop
+    /// release moves survivors up, so there it wraps below zero.
+    pub released: RegionCountsV1,
+}
+
+impl RegionEndV1 {
+    /// All that generated code allocated in the region.
+    pub fn allocated(self) -> RegionCountsV1 {
+        let RegionEndV1 { live, released } = self;
+        RegionCountsV1 {
+            nodes: live.nodes.wrapping_add(released.nodes),
+            words: live.words.wrapping_add(released.words),
+            data_bytes: live.data_bytes.wrapping_add(released.data_bytes),
+            native_int_limbs: live.native_int_limbs.wrapping_add(released.native_int_limbs),
+        }
+    }
+}
+
+/// The invocation and persistent regions at activation end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ActivationRegionEndV1 {
-    pub invocation: RegionCountsV1,
-    pub persistent: RegionCountsV1,
+    pub invocation: RegionEndV1,
+    pub persistent: RegionEndV1,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -891,7 +913,12 @@ pub fn encode_linked_effect_trace(
         None => put_u8(&mut out, 0),
         Some(end) => {
             put_u8(&mut out, 1);
-            for counts in [end.invocation, end.persistent] {
+            for counts in [
+                end.invocation.live,
+                end.invocation.released,
+                end.persistent.live,
+                end.persistent.released,
+            ] {
                 put_u64(&mut out, counts.nodes);
                 put_u64(&mut out, counts.words);
                 put_u64(&mut out, counts.data_bytes);
@@ -1686,8 +1713,11 @@ pub fn decode_linked_effect_trace(bytes: &[u8]) -> Result<LinkedEffectTrace, Eff
                     native_int_limbs: cursor.u64()?,
                 })
             };
-            let invocation = counts()?;
-            let persistent = counts()?;
+            let mut region = || -> Result<RegionEndV1, EffectTraceWireError> {
+                Ok(RegionEndV1 { live: counts()?, released: counts()? })
+            };
+            let invocation = region()?;
+            let persistent = region()?;
             Some(ActivationRegionEndV1 { invocation, persistent })
         }
         _ => return Err(EffectTraceWireError),
@@ -3204,9 +3234,10 @@ mod tests {
         assert_eq!(decode_linked_effect_trace(&root_open_wire), Ok(root_open));
     }
 
-    /// Promise: normative compatibility vector for the KETRACE3 optional
+    /// Promise: normative compatibility vector for the KETRACE4 optional
     /// region-end suffix; durable invariant for malformed-tag and stale-version
-    /// refusal. Distinct fields pin both region order and each count's order.
+    /// refusal. Distinct fields pin the order of the regions, of live and released,
+    /// and of the counts.
     #[test]
     fn region_end_wire_round_trips_both_tags_and_refuses_unknown_and_old_magic() {
         let absent = representative_trace();
@@ -3215,17 +3246,33 @@ mod tests {
         assert_eq!(decode_linked_effect_trace(&encoded_absent), Ok(absent.clone()));
 
         let end = ActivationRegionEndV1 {
-            invocation: RegionCountsV1 {
-                nodes: 11,
-                words: 22,
-                data_bytes: 33,
-                native_int_limbs: 44,
+            invocation: RegionEndV1 {
+                live: RegionCountsV1 {
+                    nodes: 11,
+                    words: 22,
+                    data_bytes: 33,
+                    native_int_limbs: 44,
+                },
+                released: RegionCountsV1 {
+                    nodes: 55,
+                    words: 66,
+                    data_bytes: 77,
+                    native_int_limbs: 88,
+                },
             },
-            persistent: RegionCountsV1 {
-                nodes: 55,
-                words: 66,
-                data_bytes: 77,
-                native_int_limbs: 88,
+            persistent: RegionEndV1 {
+                live: RegionCountsV1 {
+                    nodes: 111,
+                    words: 122,
+                    data_bytes: 133,
+                    native_int_limbs: 144,
+                },
+                released: RegionCountsV1 {
+                    nodes: 155,
+                    words: 166,
+                    data_bytes: 177,
+                    native_int_limbs: 188,
+                },
             },
         };
         let present = LinkedEffectTrace {
@@ -3236,14 +3283,14 @@ mod tests {
         let suffix_at = encoded_absent.len() - 1;
         assert_eq!(&encoded_present[..suffix_at], &encoded_absent[..suffix_at]);
         assert_eq!(encoded_present[suffix_at], 1);
-        assert_eq!(encoded_present.len(), encoded_absent.len() + 8 * 8);
+        assert_eq!(encoded_present.len(), encoded_absent.len() + 16 * 8);
         assert_eq!(decode_linked_effect_trace(&encoded_present), Ok(present));
 
         let mut bad_tag = encoded_absent.clone();
         bad_tag[suffix_at] = 2;
         assert_eq!(decode_linked_effect_trace(&bad_tag), Err(EffectTraceWireError));
         let mut stale = encoded_absent;
-        stale[..8].copy_from_slice(b"KETRACE2");
+        stale[..8].copy_from_slice(b"KETRACE3");
         assert_eq!(decode_linked_effect_trace(&stale), Err(EffectTraceWireError));
     }
 
@@ -3365,7 +3412,7 @@ mod tests {
     /// caller's own raw request length without `validate_transfer_request_
     /// bound` correlating the decoded request. `effective_request` is the
     /// last 8 bytes of this single-event trace's `ReadSome` payload,
-    /// immediately before the KETRACE3 region-end tag, so mutating those
+    /// immediately before the KETRACE4 region-end tag, so mutating those
     /// bytes exercises exactly that field.
     #[test]
     fn wire_decoder_rejects_read_some_effective_request_zero_below_count_and_above_raw() {

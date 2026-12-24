@@ -166,6 +166,9 @@ pub struct BoundaryActivationV1 {
     call_events: Box<InvocationTicketIssuerV1>,
     /// Owns the stack backing in both linked and JIT activations.
     _control_stack: Box<crate::activation_abi::ControlStackV1>,
+    /// What the activation's loops released. Read by [`Self::published_region_end`]
+    /// only when no generated code runs.
+    loop_release: Box<crate::loop_release::LoopReleaseV1>,
     /// ⛔ Boxed for the same reason: generated code receives its address.
     services: Box<GeneratedActivationServicesV1>,
     /// The base [`BoundaryArenaV1::publish`] returned, remembered so the
@@ -270,12 +273,14 @@ impl BoundaryActivationV1 {
         call_events.bind_epoch_before_publication(epoch);
         // 4 — publish, and only now build the services record.
         let mut control_stack = Box::<crate::activation_abi::ControlStackV1>::default();
+        let mut loop_release = Box::<crate::loop_release::LoopReleaseV1>::default();
         let published_boundary_base = arena.publish();
         let services = Box::new(GeneratedActivationServicesV1::new(
             native_base,
             published_boundary_base,
             (&mut *call_events as *mut InvocationTicketIssuerV1).cast(),
             (&mut *control_stack as *mut crate::activation_abi::ControlStackV1).cast(),
+            (&mut *loop_release as *mut crate::loop_release::LoopReleaseV1).cast(),
         ));
 
         Ok(BoundaryActivationV1 {
@@ -285,6 +290,7 @@ impl BoundaryActivationV1 {
             arena,
             call_events,
             _control_stack: control_stack,
+            loop_release,
             services,
             published_boundary_base,
             published_persistent_base,
@@ -419,8 +425,9 @@ impl BoundaryActivationV1 {
         }
     }
 
-    /// Both regions' live counts **as generated code left them**, read from the
-    /// published headers on the same rule as [`Self::published_capacities`].
+    /// Each region as generated code left it: the live counts in its published
+    /// header, read on the same rule as [`Self::published_capacities`], and what
+    /// its loops released.
     ///
     /// # Safety
     ///
@@ -429,17 +436,21 @@ impl BoundaryActivationV1 {
         if !self.is_published() {
             return None;
         }
-        let counts = |base: *mut u64| unsafe {
-            ken_host::RegionCountsV1 {
-                nodes: header_word(base, ARENA_NODE_COUNT),
-                words: header_word(base, ARENA_WORD_COUNT),
-                data_bytes: header_word(base, ARENA_DATA_COUNT),
-                native_int_limbs: header_word(base, ARENA_LIMB_COUNT),
-            }
+        let counts = |[nodes, words, data_bytes, native_int_limbs]: [u64; 4]| {
+            ken_host::RegionCountsV1 { nodes, words, data_bytes, native_int_limbs }
+        };
+        // A loop lowers a header's counts when it releases, so the two are
+        // separate facts: neither can be read from the other.
+        let end = |base: *mut u64, persistent: bool| ken_host::RegionEndV1 {
+            live: counts(
+                [ARENA_NODE_COUNT, ARENA_WORD_COUNT, ARENA_DATA_COUNT, ARENA_LIMB_COUNT]
+                    .map(|offset| unsafe { header_word(base, offset) }),
+            ),
+            released: counts(self.loop_release.released(persistent)),
         };
         Some(ken_host::ActivationRegionEndV1 {
-            invocation: counts(self.published_boundary_base),
-            persistent: counts(self.published_persistent_base),
+            invocation: end(self.published_boundary_base, false),
+            persistent: end(self.published_persistent_base, true),
         })
     }
 

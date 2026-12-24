@@ -14,6 +14,7 @@ pub mod hash;
 #[doc(hidden)]
 pub mod invocation_tickets;
 pub mod ir;
+pub mod loop_release;
 pub mod native_int;
 pub mod store;
 pub mod text;

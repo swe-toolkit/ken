@@ -59,15 +59,19 @@ pub enum ActivationServiceField {
     CallEvents,
     /// The activation-owned raw-word control stack. No backing pointer is published.
     ControlStack,
+    /// The activation-owned account of what its loops released, with their side
+    /// tables. No backing pointer is published.
+    LoopRelease,
 }
 
 impl ActivationServiceField {
     /// Every field, in layout order.
-    pub const ALL: [ActivationServiceField; 4] = [
+    pub const ALL: [ActivationServiceField; 5] = [
         ActivationServiceField::NativeIntArena,
         ActivationServiceField::BoundaryArena,
         ActivationServiceField::CallEvents,
         ActivationServiceField::ControlStack,
+        ActivationServiceField::LoopRelease,
     ];
 
     /// This field's byte offset — its position, times the word width.
@@ -144,7 +148,8 @@ pub struct GeneratedUnitCallFrameV1 {
 ///
 /// The published arena bases may not move. The control stack publishes only
 /// an opaque boxed owner, not its backing: runtime helpers may grow its private
-/// backing without invalidating any pointer held by generated code.
+/// backing without invalidating any pointer held by generated code. The same
+/// holds for the loop release owner.
 ///
 /// ## Fail closed — there is no fallback equality
 ///
@@ -165,6 +170,8 @@ pub struct GeneratedActivationServicesV1 {
     pub call_events: *mut std::ffi::c_void,
     /// `*mut ControlStackV1` stored as an opaque service pointer.
     pub control_stack: *mut std::ffi::c_void,
+    /// Opaque pointer to the activation-owned `LoopReleaseV1`.
+    pub loop_release: *mut std::ffi::c_void,
 }
 
 impl Default for GeneratedActivationServicesV1 {
@@ -174,6 +181,7 @@ impl Default for GeneratedActivationServicesV1 {
             boundary_arena: std::ptr::null_mut(),
             call_events: std::ptr::null_mut(),
             control_stack: std::ptr::null_mut(),
+            loop_release: std::ptr::null_mut(),
         }
     }
 }
@@ -185,8 +193,15 @@ impl GeneratedActivationServicesV1 {
         boundary_arena: *mut u64,
         call_events: *mut std::ffi::c_void,
         control_stack: *mut std::ffi::c_void,
+        loop_release: *mut std::ffi::c_void,
     ) -> Self {
-        Self { native_int_arena, boundary_arena, call_events, control_stack }
+        Self {
+            native_int_arena,
+            boundary_arena,
+            call_events,
+            control_stack,
+            loop_release,
+        }
     }
 
     /// The address generated code receives as its `services_ptr`.
@@ -199,6 +214,7 @@ impl GeneratedActivationServicesV1 {
     pub fn is_published(&self) -> bool {
         !self.native_int_arena.is_null() && !self.boundary_arena.is_null()
             && !self.call_events.is_null() && !self.control_stack.is_null()
+            && !self.loop_release.is_null()
     }
 }
 
@@ -227,11 +243,13 @@ mod tests {
         let boundary = std::ptr::addr_of!(record.boundary_arena) as usize;
         let calls = std::ptr::addr_of!(record.call_events) as usize;
         let stack = std::ptr::addr_of!(record.control_stack) as usize;
+        let release = std::ptr::addr_of!(record.loop_release) as usize;
 
         assert_eq!(native - base, SERVICES_NATIVE_INT_ARENA as usize);
         assert_eq!(boundary - base, SERVICES_BOUNDARY_ARENA as usize);
         assert_eq!(calls - base, SERVICES_CALL_EVENTS as usize);
         assert_eq!(stack - base, SERVICES_CONTROL_STACK as usize);
+        assert_eq!(release - base, ActivationServiceField::LoopRelease.offset() as usize);
         assert_eq!(
             std::mem::size_of::<GeneratedActivationServicesV1>(),
             ACTIVATION_SERVICES_BYTES as usize
@@ -293,10 +311,14 @@ mod tests {
         assert!(!GeneratedActivationServicesV1::default().is_published());
         let opaque = pointer.cast::<std::ffi::c_void>();
         let null = std::ptr::null_mut();
-        assert!(!GeneratedActivationServicesV1::new(pointer, null, opaque, opaque).is_published());
-        assert!(!GeneratedActivationServicesV1::new(null, pointer, opaque, opaque).is_published());
-        assert!(!GeneratedActivationServicesV1::new(pointer, pointer, null.cast(), opaque).is_published());
-        assert!(!GeneratedActivationServicesV1::new(pointer, pointer, opaque, null.cast()).is_published());
-        assert!(GeneratedActivationServicesV1::new(pointer, pointer, opaque, opaque).is_published());
+        let published = |native, arena, events, stack, release| {
+            GeneratedActivationServicesV1::new(native, arena, events, stack, release).is_published()
+        };
+        assert!(!published(pointer, null, opaque, opaque, opaque));
+        assert!(!published(null, pointer, opaque, opaque, opaque));
+        assert!(!published(pointer, pointer, null.cast(), opaque, opaque));
+        assert!(!published(pointer, pointer, opaque, null.cast(), opaque));
+        assert!(!published(pointer, pointer, opaque, opaque, null.cast()));
+        assert!(published(pointer, pointer, opaque, opaque, opaque));
     }
 }
