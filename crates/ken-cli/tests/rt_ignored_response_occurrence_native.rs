@@ -184,6 +184,11 @@ fn run_plain_recursive_match_census() {
     // RT-FS-METADATA-OWNER-BLOCKS-KIND adds four FileKind constructors, whose
     // names intern ahead of the tagged name: one tag literal moves by 0x9f in
     // its name-span half; no other byte changes. Capacity routing is unchanged.
+    // RT-NATIVE-RUNTIME-STRING-FROM-CHARS declares the text import
+    // `ken_text_v1_nfc` module-wide. Each unit's preamble gains one uncalled
+    // import ref, so fn and sig references are renumbered and the unit ids
+    // move 47/48 -> 48/49. No instruction, block or call changes. Capacity
+    // routing is unchanged.
     assert_eq!(emitted_ir.trim_end_matches('\n').as_bytes(),
         PLAIN_MATCH_CAPACITY_IR.trim_end_matches('\n').as_bytes(),
         "the measured zero-S native unit IR differs from reviewed capacity routing");
