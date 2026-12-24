@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-RECURSIVE-CALL-CLOSURE-WRITES-LOST
 title: "A native program silently loses output: a recursive function that passes a new I/O closure to its own call drops what that closure writes. Certify every closure passed to a recursive call, or refuse it by name"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

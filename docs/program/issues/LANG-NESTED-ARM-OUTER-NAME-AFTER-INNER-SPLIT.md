@@ -1,7 +1,7 @@
 ---
 id: LANG-NESTED-ARM-OUTER-NAME-AFTER-INNER-SPLIT
 title: "A regression on main: inside a nested match, naming the outer scrutinee after the inner match has refined its index is refused with K0004. Keep the outer name's value and type in agreement"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1
