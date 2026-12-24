@@ -78,8 +78,7 @@ import Data.Filesystem.Metadata
 
 import Data.Filesystem.ModeText (mode_bits_from_int, mode_symbolic)
 
-import Data.Numeric.Binary
-  (BinNat, BinOf, BinZero, PosBit, PosOne, bin_leq, bin_of_digits, nat_of_bin)
+import Data.Numeric.Binary (BinNat, bin_leq, bin_of_digits, int_to_bin, nat_of_bin)
 
 import Data.Numeric.Nat.Arithmetic (mul)
 
@@ -714,7 +713,9 @@ fn known_field
 fn number_field
       (prefix : PercentPrefix) (style : PrintfUnsignedStyle) (value : Int)
     : List UInt8 =
-  render_printf_field (field_spec prefix) (PrintfUnsignedField style (binary value))
+  render_printf_field
+    (field_spec prefix)
+    (PrintfUnsignedField style (int_to_bin sixty_four value))
 
 fn field_spec (prefix : PercentPrefix) : PrintfFieldSpec =
   match prefix {
@@ -735,21 +736,7 @@ fn field_spec (prefix : PercentPrefix) : PrintfFieldSpec =
 fn count_of (digits : List UInt8) : Nat = nat_of_bin (bin_of_digits digits)
 
 -- Every number the kernel reports has at most 64 bits.
-fn binary (value : Int) : BinNat = low_bits (count_of (bytes_to_list b"64")) value
-
-fn low_bits (count : Nat) (value : Int) : BinNat =
-  match count {
-    Zero ↦ BinZero;
-    Suc fewer ↦
-      match value {
-        0 ↦ BinZero;
-        _ ↦
-          match low_bits fewer (div_int value 2) {
-            BinZero ↦ BinOf PosOne;
-            BinOf high ↦ BinOf (PosBit (eq_int (mod_int value 2) 1) high)
-          }
-      }
-  }
+const sixty_four : Nat = count_of (bytes_to_list b"64")
 ```
 
 ## Times
@@ -801,7 +788,9 @@ fn signed_decimal (value : Int) : Bytes =
   }
 
 fn decimal (value : Int) : List UInt8 =
-  render_printf_field plain_number (PrintfUnsignedField PrintfDecimal (binary value))
+  render_printf_field
+    plain_number
+    (PrintfUnsignedField PrintfDecimal (int_to_bin sixty_four value))
 
 const plain_number : PrintfFieldSpec =
   MkPrintfFieldSpec Zero (None Nat) False False False PrintfMinusOnly
@@ -811,7 +800,7 @@ const nine : Nat = count_of (bytes_to_list b"9")
 fn nine_digits (value : Int) : List UInt8 =
   render_printf_field
     (MkPrintfFieldSpec Zero (Some Nat nine) False False False PrintfMinusOnly)
-    (PrintfUnsignedField PrintfDecimal (binary value))
+    (PrintfUnsignedField PrintfDecimal (int_to_bin sixty_four value))
 ```
 
 `%X` and its kind print the seconds. A precision asks for that many digits of
@@ -1090,8 +1079,5 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
   is no `printf` conversion, so the tool builds its digits and sign and calls
   `pad_printf_octets`. `%a` uses the renderer too, because `mode_octal` has no
   precision, width or `#`.
-- **`Int` has no conversion to `BinNat`.** The renderer takes a `BinNat` and
-  the metadata an `Int`, so `binary` halves the number bit by bit. `du` goes
-  through decimal digits for the same reason.
 - **The checking dominates.** A check took about 65 s of processor time, of
   which the proofs of `Data.Time.CivilDate` were about 40 s.

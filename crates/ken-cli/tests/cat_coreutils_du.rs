@@ -372,10 +372,9 @@ fn directories_that_cannot_be_walked_keep_their_lines() {
 }
 
 /// Promise class: normative compatibility vector. `render_decimal` is
-/// specified below 10^16, so the sizes lie on both sides of it, and the zeros
-/// after the first digit are the ones a careless split would drop. On its own
-/// it happens to print seventeen digits, so only `beyond` and the total are
-/// red without the split.
+/// specified below 10^16, so the sizes lie on both sides of it. On its own it
+/// happens to print seventeen digits, so only `beyond` and the total are red
+/// if a size goes through it.
 #[test]
 fn sizes_beyond_ten_to_the_sixteenth_are_exact() {
     let fx = Fixture::empty_on_tmpfs();
