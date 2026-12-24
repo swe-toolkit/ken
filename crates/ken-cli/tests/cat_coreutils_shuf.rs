@@ -102,6 +102,14 @@ fn pieces(text: &[u8], end: u8) -> Vec<&[u8]> {
     pieces
 }
 
+enum Stdout {
+    Kept,
+    /// `/dev/full`, which refuses every write.
+    Full,
+    /// A pipe that nobody reads.
+    Gone,
+}
+
 /// One run in a folder of its own: its arguments, standard input and
 /// environment, and what it must print, write and return.
 struct Row {
@@ -110,8 +118,7 @@ struct Row {
     /// Standard input is the folder `d`.
     reads_folder: bool,
     env: Vec<(&'static str, &'static str)>,
-    /// Standard output is `/dev/full`.
-    full: bool,
+    stdout_is: Stdout,
     code: i32,
     stdout: Text,
     stderr: String,
@@ -127,7 +134,7 @@ fn row(args: &[&str], stdout: &[u8]) -> Row {
         input: b"",
         reads_folder: false,
         env: vec![("LC_ALL", "C"), ("PATH", "/usr/bin:/bin")],
-        full: false,
+        stdout_is: Stdout::Kept,
         code: 0,
         stdout: lines(stdout),
         stderr: String::new(),
@@ -156,7 +163,7 @@ impl Row {
     }
 
     fn into_full(mut self) -> Row {
-        self.full = true;
+        self.stdout_is = Stdout::Full;
         self
     }
 
@@ -236,9 +243,13 @@ fn run_row(program: Program, row: &Row, dir: &Path, out: &Path) -> Result<i32, S
         true => File::open(dir.join("d")),
         false => File::open(out.join("stdin")),
     };
-    let stdout = match row.full {
-        true => File::options().write(true).open("/dev/full"),
-        false => File::create(out.join("stdout")),
+    let stdout = match row.stdout_is {
+        Stdout::Kept => File::create(out.join("stdout")),
+        Stdout::Full => File::options().write(true).open("/dev/full"),
+        // The reader is dropped here.
+        Stdout::Gone => {
+            std::io::pipe().map(|(_, writer)| File::from(std::os::fd::OwnedFd::from(writer)))
+        }
     };
     let stderr = File::create(out.join("stderr"));
     for (file, stream) in [(stdin, 0), (stdout, 1), (stderr, 2)] {
@@ -651,6 +662,8 @@ fn output_files_and_failed_writes_match_gnu() {
         of("-n 0 -o none/x no").reports("none/x: No such file or directory"),
         of("-r -o none/x e").reports("none/x: No such file or directory"),
         of("-o d f").reports("d: Is a directory"),
+        of("-o d/ f").reports("d/: Is a directory"),
+        of("-o f/x g").reports("f/x: Not a directory"),
         of("-o ro f").reports("ro: Permission denied"),
         row(&["-o", "", "f"], b"").reports("'': No such file or directory"),
         of("f").into_full().reports(full),
@@ -682,57 +695,95 @@ fn each_divergence_is_as_stated() {
         // GNU reads a named pipe, and writes to one.
         of("pipe").reports("read error: Illegal seek"),
         of("-o pipe f").reports("write error: Illegal seek"),
+        // GNU prints `Is a directory` for both, and makes nothing either.
+        of("-o . f").reports(".: Invalid argument"),
+        of("-o new/ f")
+            .reports("new/: No such file or directory")
+            .leaves_out("new"),
     ];
     check_rows("each_divergence_is_as_stated", rows);
 }
 
-/// Runs the tool through `ken run` in a folder that `fill` made. With `octets`,
-/// every request for random octets gets the first ones of these. With None the
-/// host has no entropy.
-fn with_fixed_octets(args: &str, octets: Option<&[u8]>) -> (Option<i32>, String, String) {
+/// Runs the tool through `ken run`, in a folder that `fill` made, with the
+/// standard streams where the shell's `redirection` puts them. `library` is
+/// loaded before all others.
+fn ken_run(
+    args: &str,
+    redirection: &str,
+    library: Option<PathBuf>,
+) -> (Option<i32>, String, String) {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     fill(dir.path());
     let out = tempfile::tempdir_in("/tmp").unwrap();
-    let source = out.path().join("octets");
-    if let Some(octets) = octets {
-        std::fs::write(&source, octets).unwrap();
-    }
     let output = |name: &str| File::create(out.path().join(name)).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    let mut command = Command::new("/bin/sh");
     command
+        .args(["-c", &format!("exec \"$@\" {redirection}"), "sh"])
+        .arg(env!("CARGO_BIN_EXE_ken"))
         .arg("run")
         .arg(tool())
         .arg("--")
         .args(words(args))
         .current_dir(dir.path())
-        .env("LD_PRELOAD", replaced_urandom(out.path()))
-        .env("SHUF_TEST_OCTETS", &source)
         .env_remove("RUST_MIN_STACK")
         .env_remove("POSIXLY_CORRECT")
         .stdin(Stdio::null())
         .stdout(output("stdout"))
         .stderr(output("stderr"));
+    if let Some(library) = library {
+        command.env("LD_PRELOAD", library);
+    }
     let started = Instant::now();
     let code = exit_code(started, command.spawn().expect("spawn ken run"));
     let read = |name: &str| std::fs::read_to_string(out.path().join(name)).unwrap();
     (code, read("stdout"), read("stderr"))
 }
 
-/// A library that opens the file in `SHUF_TEST_OCTETS` for `/dev/urandom`.
-fn replaced_urandom(dir: &Path) -> PathBuf {
+/// Promise class: transition sentinel for the stated divergences of the standard
+/// streams. GNU ends by SIGPIPE when the reader has gone, and prints
+/// `Bad file descriptor` for a closed stream. A row retires when `ken` leaves
+/// SIGPIPE alone or the host reports a closed stream.
+#[test]
+fn closed_streams_end_as_stated() {
+    let quiet = (Some(0), String::new(), String::new());
+    std::thread::scope(|scope| {
+        let input = scope.spawn(|| ken_run("-", "<&-", None));
+        let output = ken_run("f", ">&-", None);
+        assert_eq!(input.join().unwrap(), quiet, "closed standard input");
+        assert_eq!(output, quiet, "closed standard output");
+    });
+    let mut gone = row(&words("-r f"), b"").reports("write error: Broken pipe");
+    gone.stdout_is = Stdout::Gone;
+    check_rows("closed_streams_end_as_stated", vec![gone]);
+}
+
+/// The same with a replaced `/dev/urandom`. With `octets`, every request for
+/// random octets gets the first ones of these. With None the host has no
+/// entropy.
+fn with_fixed_octets(args: &str, octets: Option<&[u8]>) -> (Option<i32>, String, String) {
+    let made = tempfile::tempdir_in("/tmp").unwrap();
+    let source = made.path().join("octets");
+    if let Some(octets) = octets {
+        std::fs::write(&source, octets).unwrap();
+    }
+    ken_run(args, "", Some(replaced_urandom(made.path(), &source)))
+}
+
+/// A library that opens `source` for `/dev/urandom`.
+fn replaced_urandom(dir: &Path, source: &Path) -> PathBuf {
+    let instead = source.to_str().unwrap();
     let one = |name: &str| {
         format!(
             "int {name}(const char *path, int flags, ...) {{\n\
              static int (*next)(const char *, int, ...) = 0;\n\
              if (!next) next = dlsym(RTLD_NEXT, \"{name}\");\n\
              va_list rest; va_start(rest, flags); int mode = va_arg(rest, int); va_end(rest);\n\
-             if (!strcmp(path, \"/dev/urandom\")) path = getenv(\"SHUF_TEST_OCTETS\");\n\
+             if (!strcmp(path, \"/dev/urandom\")) path = \"{instead}\";\n\
              return next(path, flags, mode);\n}}\n"
         )
     };
     let source = format!(
-        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <stdarg.h>\n#include <stdlib.h>\n\
-         #include <string.h>\n{}{}",
+        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <stdarg.h>\n#include <string.h>\n{}{}",
         one("open"),
         one("open64")
     );

@@ -880,7 +880,7 @@ const four : Nat = Suc (Suc (Suc (Suc Zero)))
 ```
 
 What is to be shuffled is a list of lines, or a range. A range is made into a
-list only if at least half of it is to be written.
+list only if more than half of it is to be written.
 
 ```ken
 data Items = Lines (List Bytes) | Numbers Range
@@ -903,7 +903,7 @@ proc write_once
             match leq_int too_many most {
               True ↦ host_pure AFull Outcome (Trouble b"memory exhausted");
               False ↦
-                match leq_int (mul_int most 2) size {
+                match is_short_choice most size {
                   False ↦
                     write_shuffled
                       Int
@@ -933,6 +933,14 @@ proc write_once
                 }
             }
       }
+  }
+
+-- Whether to choose from the range without making a list of it. An empty range
+-- has no share to choose by, so it goes the way of a list.
+fn is_short_choice (most : Int) (size : Int) : Bool =
+  match leq_int most 0 {
+    True ↦ False;
+    False ↦ leq_int (mul_int most 2) size
   }
 
 -- 2^60. No machine holds a list of so many.
@@ -1653,3 +1661,75 @@ fn resource_reason (failure : ResourceError) : Bytes =
     None ↦ b"Unrecognized error"
   }
 ```
+
+## Exit codes
+
+| Code | When |
+|---|---|
+| 0 | every line was written |
+| 1 | the arguments were refused, a file failed, there was nothing to repeat, or there were no random numbers |
+
+## Divergences from GNU
+
+Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
+
+- **Long options** are refused as unknown ones are, `--random-source`, `--help`
+  and `--version` included.
+- **Without random numbers** the tool prints
+  `cannot get random numbers: Operation not supported`. If the host's random
+  octets never change, a short choice from a range ends after 1024 rounds with
+  `the random numbers keep repeating`. Both exit 1.
+- **Only paths under the working directory.** An absolute path, a path through
+  `..` and a symbolic link fail with `Capability denied`. GNU follows them.
+- **A named pipe** as FILE or as the output fails with `Illegal seek` once its
+  other end is open, because files are read and written at an offset. GNU reads
+  it and writes to it. Standard input and output may be pipes.
+- **`-o .` and `-o new/`**, where `new` is not there, give `Invalid argument` and
+  `No such file or directory`. GNU gives `Is a directory` for both.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool prints `write error: Broken pipe` and exits 1.
+- **Closed standard streams.** A closed standard input is empty and a closed
+  standard output takes everything, with exit 0. GNU prints
+  `Bad file descriptor` and exits 1.
+
+One difference has no row. For a range of 2^60 numbers or more that has to be
+held, the tool prints `memory exhausted`, as GNU does. GNU also prints it for any
+smaller range that its memory cannot hold. This tool's run would then be ended by
+the system.
+
+Three loops are bounded by 2^54 steps: the reads, the calls for random octets and
+the calls that repeat lines. Past the bound the run would end with a message that
+says `File too large`, and exit 1. No real run gets there. A step of the last loop
+writes 128 lines and took 0.27 seconds, so its bound is over 100 million years
+away. The steps of the other two read 4096 octets, or draw up to 1024 octets, and
+the results are held, so memory runs out first.
+
+## Time and memory
+
+Single runs with a debug build of `ken` on a shared, busy machine, in seconds of
+processor time. About 14 of them go to checking the program and its proofs.
+
+| Command | Time |
+|---|---|
+| `-i 1-1000 -n 3` | 14 |
+| `-i 1-1000000000000 -n 3` | 14 |
+| `-r -n 12800 -i 1-3` | 41 |
+| 10,000 lines of 5 digits | 152 |
+| the same file with `examples/sort` | 567 |
+
+The run on 10,000 lines took 115 MiB at its peak. The lines are held, and so is a
+draw for each.
+
+## Authoring findings
+
+- **The native build is refused.** `ken native-build` ends after about four
+  minutes with `E0079`: `read_stdin requires a host-lowered closure at formal
+  parameter 4`. That parameter is what the bounded loop goes on with. The tool
+  runs in the interpreter and makes no native claim.
+- **A division by zero stops `ken run`** with a Rust panic and exit code 101, not
+  with a message of its own. An empty range led there in an early version.
+- **Copied code.** The option loop, the bounded loops, `write_pieces` and the
+  handling of brackets follow `examples/uniq`. No catalog package holds an option
+  parser, a loop over standard input or a write of more octets than a buffer
+  holds.
+- **`result` cannot name a parameter.** It gives `UnboundName`.
