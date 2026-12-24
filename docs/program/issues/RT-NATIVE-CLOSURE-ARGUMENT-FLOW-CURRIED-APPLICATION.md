@@ -60,7 +60,8 @@ first consumer: `tree_mirror` calls `readRange`, and so do the file tools.
   reads.
 - **AC-2.** `q1` refuses and names its parameter. Applying the arguments in the
   wrong order turns `k1` red. Evaluating an argument twice, or inside the arm,
-  turns a row red whose second argument faults.
+  turns a row red. A faulting argument cannot show this, because arguments have
+  no effects and nothing runs between the lambdas; the rows measure the cost.
 - **AC-3.** Every new test file has its
   `scripts/ci-read-sets.d/<test-stem>.tsv` row.
 
@@ -75,4 +76,4 @@ first consumer: `tree_mirror` calls `readRange`, and so do the file tools.
 
 Checks: 4 fired: the direction is text only, so AC-0 prototypes it first. 8
 fired: `k1` alone would pass with its arguments evaluated in the arm, so AC-2
-adds a faulting argument.
+adds rows that measure the cost.

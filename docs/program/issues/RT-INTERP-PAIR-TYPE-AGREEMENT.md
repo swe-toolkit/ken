@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-PAIR-TYPE-AGREEMENT
 title: "ken run stops with \"program evaluated to an open hole\" when a match on an index returns a non-empty list of pairs of plain data. The same program runs when the pair type has a name, so the answer depends on how a type is written"
-status: ready
+status: active
 owner: foundation
 size: M
 tier: T1
@@ -60,8 +60,9 @@ recursive field's cast avoids the comparison. Then the repair.
   row whose value would be wrong if they were.
 - **AC-3.** The nested comparison's work grows linearly with depth, shown by a
   count and not by time.
-- **Mutation.** Restoring the comparison of unused captures turns `unused.ken`
-  red.
+- **Mutation.** Restoring the comparison of unused captures turns row `r10` red:
+  `FR double`, with `fn FR (h : Nat → Nat) : Type = (a : Nat) × Fam idn`. The
+  other mutations are in the Architect's ruling, `evt_2rfym4hf21mt0`.
 
 ## Stop
 

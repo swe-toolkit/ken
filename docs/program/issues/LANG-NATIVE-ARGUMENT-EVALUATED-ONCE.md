@@ -44,6 +44,15 @@ many times `f` uses its parameter.
   arguments with `-e`; the form that uses `parts` once reached 3,640. That is
   consistent with the argument running twice. The implementer inferred it and
   did not read the lowering.
+- **Two services cannot be built for this reason** (`evt_570qyz7pgaf05`, main
+  `638570e0c`). `kv_service` and `file_service` run out of memory while
+  `Protocol.Http1.Message.scan` is normalized. `bit_push`, inside `octet_code`,
+  writes its argument four times and is nested eight deep. The normalized body
+  of `scan` has 38,943 + 416 x 4^bits terms: 1,742,879 at 6 bits, and about 27
+  million at the real 8. With the argument written once per branch, the same
+  nest does not grow this way.
+- The rule to prototype and what to measure are in `evt_28vdgsynhk1yd`. Programs:
+  `/workspaces/ken/tmp/language-wc-build/` (`gen4.py`, `gen5.py`).
 - **Probable site, read and not tested.** The native driver
   (`compiler_driver.rs:3262`) passes each executable body to
   `normalize_runtime_body` (`omega_erasure.rs:392`). That calls the kernel's
@@ -74,7 +83,10 @@ Then the repair. The kernel does not change.
 - **AC-3.** Native output matches the interpreter on both programs. The named
   native rows for bracket regions and staged results, listed in the AC-0
   answer, stay green.
-- **AC-4.** CI is green.
+- **AC-4.** `scan` normalizes: its term count at 4, 6 and 8 bits no longer
+  quadruples per bit. `kv_service` and `file_service` get past normalization,
+  and a later refusal is recorded by name.
+- **AC-5.** No program that builds today is refused. CI is green.
 
 ## Stop
 
