@@ -197,5 +197,5 @@ fn unexpand_words_a_causeless_failure() {
 #[test]
 fn wc_words_a_causeless_failure() {
     let words = "wc: f: Unrecognized error\n";
-    causeless("../../examples/wc/wc.ken", &["f"], 1, "", words);
+    causeless("../../examples/wc/wc.ken.md", &["f"], 1, "0 0 0 f\n", words);
 }

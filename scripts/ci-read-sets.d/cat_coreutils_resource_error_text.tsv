@@ -9,7 +9,7 @@ crates/ken-cli/tests/cat_coreutils_resource_error_text.rs	examples/sum/sum.ken	k
 crates/ken-cli/tests/cat_coreutils_resource_error_text.rs	examples/tac/tac.ken	ken-cli::cat_coreutils_resource_error_text
 crates/ken-cli/tests/cat_coreutils_resource_error_text.rs	examples/tee/tee.ken.md	ken-cli::cat_coreutils_resource_error_text
 crates/ken-cli/tests/cat_coreutils_resource_error_text.rs	examples/unexpand/unexpand.ken.md	ken-cli::cat_coreutils_resource_error_text
-crates/ken-cli/tests/cat_coreutils_resource_error_text.rs	examples/wc/wc.ken	ken-cli::cat_coreutils_resource_error_text
+crates/ken-cli/tests/cat_coreutils_resource_error_text.rs	examples/wc/wc.ken.md	ken-cli::cat_coreutils_resource_error_text
 crates/ken-cli/tests/cat_coreutils_resource_error_text.rs	membership:examples	ken-cli::cat_coreutils_resource_error_text
 crates/ken-cli/tests/cat_coreutils_resource_error_text.rs	membership:examples/base32	ken-cli::cat_coreutils_resource_error_text
 crates/ken-cli/tests/cat_coreutils_resource_error_text.rs	membership:examples/base64	ken-cli::cat_coreutils_resource_error_text

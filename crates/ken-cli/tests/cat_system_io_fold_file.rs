@@ -8,7 +8,7 @@
 //! instead of producing any of these lines.
 //!
 //! A non-`Bytes` state is witnessed by `examples/wc`, whose `cat_coreutils_wc`
-//! rows fold each file into `Data.Text.Lines.Counts` through the same call.
+//! rows fold each file into that tool's own tally through the same call.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
