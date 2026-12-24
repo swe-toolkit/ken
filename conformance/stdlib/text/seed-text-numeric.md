@@ -42,8 +42,6 @@ exact sequence of ASCII characters in that list.
 
 ### text/numeric/render-decimal-known-answers
 
-**RED-UNTIL-CAT-DATA-NUMERIC-DECIMAL-PRINTER**
-
 - spec: `59 §10`; `35 §2.1`.
 - frame: `CAT-DATA-NUMERIC-DECIMAL-PRINTER`, AC-1.
 - promise class: normative compatibility vector.
@@ -84,8 +82,6 @@ exact sequence of ASCII characters in that list.
   sign or a magnitude digit when the input is outside the old range.
 
 ### text/numeric/render-decimal-2000-digit-product
-
-**RED-UNTIL-CAT-DATA-NUMERIC-DECIMAL-PRINTER**
 
 - spec: `59 §10`; `35 §2.1`.
 - frame: `CAT-DATA-NUMERIC-DECIMAL-PRINTER`, AC-1.

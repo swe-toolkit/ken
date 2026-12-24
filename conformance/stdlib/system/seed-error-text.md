@@ -194,8 +194,6 @@ alone. The results below do not contain a separator, final NUL or LF.
   The `10^17` and `±2^64` values exercise exact magnitude rendering beyond
   the former bound and isolate sign prefixing.
 
-**RED-UNTIL-CAT-DATA-NUMERIC-DECIMAL-PRINTER**
-
 | Int value | Result |
 | ---: | --- |
 | 0 | `b"Unknown error 0"` |
