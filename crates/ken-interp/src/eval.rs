@@ -3168,11 +3168,6 @@ fn prim_reduce_inner(symbol: &str, args: &[EvalVal]) -> EvalVal {
         ("add_float32", [EvalVal::Float32(a), EvalVal::Float32(b)]) => EvalVal::Float32(a + b),
         ("eq_float32", [EvalVal::Float32(a), EvalVal::Float32(b)]) => EvalVal::Bool(a == b),
 
-        // ---- Bool ----
-        ("not_bool", [EvalVal::Bool(b)]) => EvalVal::Bool(!b),
-        ("and_bool", [EvalVal::Bool(a), EvalVal::Bool(b)]) => EvalVal::Bool(*a && *b),
-        ("or_bool", [EvalVal::Bool(a), EvalVal::Bool(b)]) => EvalVal::Bool(*a || *b),
-
         // Legacy `add`/`sub`/`mul` (wrapping i64) retired (`18a §5 F3`):
         // unregistered (no `reg_binop!`/`declare_primitive` in
         // `ken-elaborator/src/numbers.rs`) dead-but-live wrap arms — no
@@ -3216,16 +3211,6 @@ fn prim_reduce_inner(symbol: &str, args: &[EvalVal]) -> EvalVal {
         // Partial or unrecognised primitive: neutral (stuck on non-literals).
         _ => EvalVal::Neutral,
     }
-}
-
-/// Derived strict order (`18a §5.2.2(2)`): `lt a b := ¬(leq_int b a)` —
-/// Steward's locked minimal form (pure `leq`, no `eq`). No `lt_int` primitive
-/// is registered; this composes the two already-reducing prims via
-/// `prim_reduce` itself, so the composition is exercised end-to-end rather
-/// than shortcut with a raw Rust `!`.
-pub fn derived_lt_int(a: &EvalVal, b: &EvalVal) -> EvalVal {
-    let leq_b_a = prim_reduce("leq_int", &[b.clone(), a.clone()]);
-    prim_reduce("not_bool", std::slice::from_ref(&leq_b_a))
 }
 
 // ── eval / apply ─────────────────────────────────────────────────────────────
@@ -6186,7 +6171,7 @@ fn decode_stream(value: &EvalVal, ids: &ConsoleIds) -> Option<ConsoleStream> {
 }
 
 /// Decode a host `Bool` operand. A literal `True` or `False` arrives as its
-/// constructor node and a primitive's result (`eq_int`, `not_bool`, ...) as
+/// constructor node and a primitive's result (`eq_int`, `leq_int`, ...) as
 /// the `EvalVal::Bool` immediate; both are the same `Bool`. Every other value
 /// is a malformed request.
 fn decode_bool(value: &EvalVal, ids: &ConsoleIds) -> Option<bool> {
@@ -9229,8 +9214,6 @@ fn ctor_arity(id: GlobalId, globals: &GlobalEnv) -> usize {
 /// Arity of a known primitive operation.
 fn prim_arity(symbol: &str) -> usize {
     match symbol {
-        "not_bool" => 1,
-        "and_bool" | "or_bool" => 2,
         "add_int" | "sub_int" | "mul_int" | "div_int" | "mod_int" | "eq_int" | "leq_int" => 2,
         "add_float" | "sub_float" | "mul_float" | "div_float" | "eq_float" => 2,
         "add_float32" | "eq_float32" => 2,
