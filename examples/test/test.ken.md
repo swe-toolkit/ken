@@ -1010,12 +1010,7 @@ fn files_related
         Absent ↦ Ok Bytes Bool (is_newer relation);
         Described right ↦
           match relation {
-            OneFile ↦
-              told
-                Int
-                a
-                (metadata_inode left)
-                (λinode. bool_and (one_device left right) (has_inode inode right));
+            OneFile ↦ one_file a left b right;
             Newer ↦ times_related a left b right (λx. λy. later x y);
             Older ↦ times_related a left b right (λx. λy. later y x)
           }
@@ -1041,10 +1036,17 @@ fn one_device (left : FileMetadata) (right : FileMetadata) : Bool =
     (eq_int (metadata_device_major left) (metadata_device_major right))
     (eq_int (metadata_device_minor left) (metadata_device_minor right))
 
-fn has_inode (inode : Int) (metadata : FileMetadata) : Bool =
-  match metadata_inode metadata {
-    None ↦ False;
-    Some other ↦ eq_int inode other
+fn one_file
+      (a : Bytes) (left : FileMetadata) (b : Bytes) (right : FileMetadata)
+    : Result Bytes Bool =
+  match metadata_inode left {
+    None ↦ Err Bytes Bool (not_told a);
+    Some first ↦
+      told
+        Int
+        b
+        (metadata_inode right)
+        (λsecond. bool_and (one_device left right) (eq_int first second))
   }
 
 fn times_related
@@ -1157,12 +1159,16 @@ exits 2 with a message, also under `!` and beside `-a` and `-o`.
   the working directory, or leaves it with `..`. `-h` and `-L` still answer.
 - **`-t N`** for a descriptor from 3 up is not answered.
 
-Two things have no row, because they need another user. A block device is told
-by its kind like the others. And in a sticky directory that all may write, such
-as `/tmp`, the host refuses to follow a link that belongs to somebody else, with
-`Permission denied`. Linux does the same for every program unless
-`fs.protected_symlinks` is 0. Where it is 0, GNU follows the link and this tool
-answers "no".
+Three things have no row: the first two need another user, and the third needs a
+working directory under `/proc`.
+
+- **A block device** is told by its kind like the others.
+- **Somebody else's link in a sticky directory** that all may write, such as
+  `/tmp`. The host refuses to follow it, with `Permission denied`. Linux does the
+  same for every program unless `fs.protected_symlinks` is 0. Where it is 0, GNU
+  follows the link and this tool answers "no".
+- **Under `/proc`,** a link that stands for an open pipe, socket or namespace has
+  a text that names no file. GNU follows it and this tool answers "no".
 
 ## Authoring findings
 
