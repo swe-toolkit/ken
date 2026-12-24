@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-RESULT-MATCH-WRITING-ARMS
 title: "native-build refuses a program that writes to the console in two arms of a match on a bracket's result, and calls it a compiler bug (N0003). That is the ordinary way to use withBuffer or with_socket_accept_nonblocking"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1
