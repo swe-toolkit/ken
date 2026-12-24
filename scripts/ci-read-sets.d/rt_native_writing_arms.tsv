@@ -1,0 +1,3 @@
+crates/ken-cli/tests/rt_native_writing_arms.rs	catalog/packages/	ken-cli::rt_native_writing_arms
+crates/ken-elaborator/src/compiler_driver/px10_plan_census_tests.rs	crates/ken-cli/tests/fixtures/native_writing_arms/every_arm.ken	ken-elaborator
+crates/ken-elaborator/src/compiler_driver/px10_plan_census_tests.rs	crates/ken-cli/tests/fixtures/native_writing_arms/wildcard_arm.ken	ken-elaborator

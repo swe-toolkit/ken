@@ -131,6 +131,74 @@ fn px10_issued_set_reader_mismatch_refuses_at_planning() {
     });
 }
 
+const WILDCARD_ARM: &str =
+    include_str!("../../../ken-cli/tests/fixtures/native_writing_arms/wildcard_arm.ken");
+const EVERY_ARM: &str =
+    include_str!("../../../ken-cli/tests/fixtures/native_writing_arms/every_arm.ken");
+
+/// Promise class: durable invariant. MEASURED: two real plans issue one set
+/// each, of three and of two members. A reader with no worker body resolves
+/// each member's own transport, in the set's order, and refuses once one
+/// transport is removed or carries an identity the set does not hold.
+/// CLAIMED: an invocation that cannot name its worker body is answered by a
+/// whole issued set or not at all, and no member stands in for another. THE
+/// GAP: no source program is known to plan a partial or foreign population,
+/// so these change the transports of a finished plan. The native rows in
+/// `rt_native_writing_arms.rs` cannot see a wrong member, so this row alone
+/// pins that.
+#[test]
+fn issued_set_transport_reader_mismatch_refuses_at_planning() {
+    const DIFFERS: &str =
+        "the result reader's expected member set differs from the issued producer alternative set";
+    const LONE_MEMBER: &str =
+        "an unrefined checked-IH invocation reaches one member of an issued producer alternative set";
+    let two_arms = EVERY_ARM.replace("Ok _ ↦ say (t \"b\") failed", "Ok _ ↦ failed");
+    assert_ne!(two_arms, EVERY_ARM, "the fixture's wildcard arm moved");
+    for (name, source, members, dropped, foreign) in [
+        ("three", WILDCARD_ARM.to_owned(), 3, DIFFERS, DIFFERS),
+        ("two", two_arms, 2, LONE_MEMBER, DIFFERS),
+    ] {
+        in_census_thread("issued-set-transport-mismatch", move || {
+            let (built, readers) =
+                ken_runtime::with_producer_alternative_reader_negative_observations(|| {
+                    let root = tempfile::tempdir().expect("census output root");
+                    let preparation =
+                        prepare_native_program_sources(name, vec![px10_native_source(&source)])
+                            .expect("the program prepares");
+                    emit_native_program_preparation(
+                        preparation,
+                        root.path(),
+                        ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+                    )
+                });
+            // Read the observation first: lowering has its own check of the
+            // member order, which would otherwise hide this one.
+            let refused = built.err();
+            let [reader] = readers.as_slice() else {
+                panic!("{name}: expected one issued set: {readers:?}, {refused:?}");
+            };
+            assert_eq!(reader.issued_members, members, "{name}");
+            let transports = reader
+                .transports
+                .as_ref()
+                .unwrap_or_else(|| panic!("{name}: the set has no transports: {reader:?}"));
+            assert!(transports.exact_resolves_every_member, "{name}: {reader:?}");
+            for (change, refusal, expected) in [
+                ("dropped", &transports.dropped_transport_refusal, dropped),
+                ("foreign", &transports.foreign_transport_refusal, foreign),
+            ] {
+                assert!(
+                    refusal
+                        .as_deref()
+                        .is_some_and(|reason| reason.contains(expected)),
+                    "{name}, {change}: {refusal:?}"
+                );
+            }
+            assert!(refused.is_none(), "{name}: {refused:?}");
+        });
+    }
+}
+
 /// Promise class: transition sentinel from the pre-B2 unavailable Process
 /// diagnostic. MEASURED: the root-admitted smoke emits a native artifact and
 /// completes ProcessPlanOpen and wait with no terminal error. CLAIMED: native

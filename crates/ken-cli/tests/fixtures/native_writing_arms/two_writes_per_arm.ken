@@ -1,0 +1,72 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_pure, host_console)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+const inner_size : Int = 8
+
+const inner_body : HostIO AFull Body = passed
+
+fn t (text : String) : Bytes = bytes_encode text
+
+proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    Body
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. next)
+
+proc nested (action : HostIO AFull Bracket) : HostIO AFull Body visits [FS, Console] =
+  host_bind
+    AFull
+    Bracket
+    Body
+    action
+    (λobserved.
+      match observed {
+        Ok (ResourceBracketOk _) ↦ say (t "a") (say (t "A") passed);
+        Ok _ ↦ say (t "b") (say (t "B") failed);
+        Err _ ↦ say (t "c") (say (t "C") failed)
+      })
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (withBuffer
+          AFull
+          Unit
+          Unit
+          (8 : Int)
+          (λ_. nested (withBuffer AFull Unit Unit inner_size (λ_. inner_body))))
+        (λobserved.
+          match observed {
+            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (19 : UInt8));
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (20 : UInt8))
+          })
+  }

@@ -6062,7 +6062,7 @@ eliminated_origin: static_origin,
                                     |this, builder, body, carried_base| {
                                         let transport = this.static_transition_plan
                                             .checked_ih_environment_transport_for_invocation(
-                                                owner, Some(body),
+                                                owner, body,
                                                 coordinates.continuation_origin,
                                                 coordinates.recursive_position,
                                             )?.cloned();

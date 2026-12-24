@@ -5276,7 +5276,21 @@ impl StaticTransitionPlan<'_> {
         }).collect::<Vec<_>>();
         match matched.as_slice() {
             [] => Ok(None),
-            [transport] => Ok(Some(CheckedIhTransportResolution::Single(transport))),
+            [transport] => {
+                // With no body to refine by, a lone match that belongs to an
+                // issued set is a partial set: the slot label may name another
+                // member.
+                if worker_body_origin.is_none()
+                    && self
+                        .producer_alternative_set_of(&transport.source_call_identity)?
+                        .is_some()
+                {
+                    return Err(planner_error(
+                        "an unrefined checked-IH invocation reaches one member of an issued producer alternative set",
+                    ));
+                }
+                Ok(Some(CheckedIhTransportResolution::Single(transport)))
+            }
             _ => {
                 let identities = matched.iter()
                     .map(|transport| &transport.source_call_identity)
@@ -5347,10 +5361,72 @@ impl StaticTransitionPlan<'_> {
         assert_eq!(moved, 1, "one residual is bound to {context:?}");
     }
 
+    /// Ask the unrefined question of each issued set's transports, exactly and
+    /// with one transport changed. This runs only inside the test-support
+    /// observation window, and it restores the transports before it returns.
+    #[cfg(feature = "px8-ds-test-support")]
+    pub(in crate::cranelift_backend::planning::static_transition) fn record_checked_ih_transport_reader_negatives(
+        &mut self,
+    ) {
+        use super::alternatives as readers;
+        if !readers::producer_alternative_reader_negatives_active() {
+            return;
+        }
+        let exact = self.checked_ih_environment_transports.clone();
+        for set in self.producer_alternative_sets.clone() {
+            let Some(index) = exact
+                .iter()
+                .position(|transport| set.members.contains(&transport.source_call_identity))
+            else {
+                continue;
+            };
+            let probe = exact[index].clone();
+            let resolve = |plan: &Self| {
+                plan.resolve_checked_ih_environment_transports_for_invocation(
+                    probe.destination_owner,
+                    None,
+                    probe.source_continuation_origin,
+                    probe.source_recursive_position,
+                )
+                .map(|resolution| match resolution {
+                    Some(CheckedIhTransportResolution::Alternatives { members, .. }) => members
+                        .into_iter()
+                        .map(|transport| transport.source_call_identity.clone())
+                        .collect::<Vec<_>>(),
+                    Some(CheckedIhTransportResolution::Single(transport)) => {
+                        vec![transport.source_call_identity.clone()]
+                    }
+                    None => Vec::new(),
+                })
+                .map_err(|error| error.to_string())
+            };
+            let exact_resolves_every_member =
+                resolve(self).is_ok_and(|found| found == set.members);
+            self.checked_ih_environment_transports.remove(index);
+            let dropped_transport_refusal = resolve(self).err();
+            self.checked_ih_environment_transports = exact.clone();
+            self.checked_ih_environment_transports[index].source_call_identity =
+                set.foreign_test_member();
+            let foreign_transport_refusal = resolve(self).err();
+            self.checked_ih_environment_transports = exact.clone();
+            readers::record_checked_ih_transport_reader_negative(
+                &set,
+                readers::CheckedIhTransportReaderNegativeObservation {
+                    exact_resolves_every_member,
+                    dropped_transport_refusal,
+                    foreign_transport_refusal,
+                },
+            );
+        }
+    }
+
+    /// Resolve an invocation whose exact worker body is known. An invocation
+    /// without one may reach a whole issued alternative set, so it reads
+    /// [`Self::resolve_checked_ih_environment_transports_for_invocation`].
     pub(in crate::cranelift_backend) fn checked_ih_environment_transport_for_invocation(
         &self,
         destination_owner: ContinuationEmissionOwner,
-        worker_body_origin: Option<StaticOriginId>,
+        worker_body_origin: StaticOriginId,
         continuation_origin: StaticOriginId,
         recursive_position: u32,
     ) -> Result<Option<&CheckedIhEnvironmentTransport>, CraneliftBackendError> {
@@ -5359,8 +5435,7 @@ impl StaticTransitionPlan<'_> {
             .iter()
             .filter(|transport| {
                 transport.destination_owner == destination_owner
-                    && worker_body_origin
-                        .is_none_or(|body| transport.source_worker_body_origin == body)
+                    && transport.source_worker_body_origin == worker_body_origin
                     && transport.source_continuation_origin == continuation_origin
                     && transport.source_recursive_position == recursive_position
             });
@@ -8965,8 +9040,10 @@ fn checked_ih_fresh_result_route(
 
     // The same body-refined predicate lowering consumes at the direct return
     // edge. No body in the typed unit population means the same unrefined
-    // `None` query lowering makes; a declared body is never dropped here.
-    let direct_transport = plan.checked_ih_environment_transport_for_invocation(
+    // `None` query lowering makes; a declared body is never dropped here. An
+    // unrefined query may match every member of one issued alternative set.
+    // Only whether a transport exists is read here, so no member is chosen.
+    let direct_transport = plan.resolve_checked_ih_environment_transports_for_invocation(
         inheritance.capability.destination_owner,
         direct_query_body,
         final_step.callee_binding.frame_origin,

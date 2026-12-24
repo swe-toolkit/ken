@@ -1630,6 +1630,8 @@ impl<'src> Planner<'src> {
                 "execute-then-resume response-owner assignment changed the checked-IH transport source population",
             ));
         }
+        #[cfg(feature = "px8-ds-test-support")]
+        self.plan.record_checked_ih_transport_reader_negatives();
         // Resolve each admitted relay on the final continuation entry edges,
         // including the refreshed checked-IH transport population. The trap
         // catalogue exists before any lowering consumes the selected fact.
