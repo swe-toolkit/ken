@@ -312,27 +312,14 @@ fn r22_flow_past_the_member_bound_refuses() {
     );
 }
 
-// Durable refusal. A flow application in a `host_bind` producer position is a
-// call that performs, lowered as data; erasure refuses it. The computational
-// producer route it took before has no labelled select and refused it too.
+// Durable parity row. A flow application as the first half of a `host_bind`
+// performs at the call, so the bind runs it in place and the call dispatches
+// through the labelled select. Before LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL
+// the bind took the computational producer route, which has no such select, and
+// refused.
 #[test]
-fn r23_flow_application_as_a_producer_refuses() {
-    let root = tempfile::tempdir().unwrap();
-    let profile = root.path().join("profile.json");
-    fs::write(&profile, PROFILE).unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_ken"))
-        .arg("native-build")
-        .arg(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/native_static_closure/r23_flow_producer_call.ken"),
-        )
-        .arg(root.path().join("build"))
-        .arg(&profile)
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8(built.stderr).unwrap();
-    assert_eq!(built.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("[host_computation_as_data]"), "{stderr}");
+fn r23_flow_application_as_a_producer_matches_interpreter() {
+    check_row("r23_flow_producer_call.ken", 5, None);
 }
 
 // Durable parity row. A flow of HostIO continuations in a proc dispatches
