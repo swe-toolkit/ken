@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-MV
 title: "Add mv: rename files and directories one operand at a time, refusing what would lose data. First tool whose only write is a rename"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
