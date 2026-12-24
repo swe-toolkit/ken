@@ -142,6 +142,33 @@ fn a_defined_variable_unfolds_to_its_own_value() {
     assert_mismatch(f.infer(&under_lambda(0)));
 }
 
+/// MEASURED: after `Context::define`, `at_true : P x` is accepted for the
+/// value `true` and refused for `false`. A value of another type and a type
+/// that is not one are refused, after which the context has its old length,
+/// newest type and newest definition.
+/// CLAIMED: outside the kernel a definition enters a context only checked, and
+/// a refused one leaves no trace.
+/// THE GAP: that no other public method adds one is item visibility:
+/// `push_definition` is `pub(crate)`.
+#[test]
+fn a_context_takes_a_definition_only_with_its_value_checked() {
+    let f = Fixture::new();
+    let holds_at_newest =
+        |ctx: &Context| check(&f.env, ctx, &f.at_true, &f.p(var(0)));
+
+    let mut ctx = Context::new();
+    ctx.define(&f.env, f.bool_.clone(), f.false_.clone()).expect("false : Bool");
+    assert_mismatch(holds_at_newest(&ctx));
+    ctx.define(&f.env, f.bool_.clone(), f.true_.clone()).expect("true : Bool");
+    assert_eq!(holds_at_newest(&ctx), Ok(()));
+
+    assert_mismatch(ctx.define(&f.env, f.bool_.clone(), f.at_true.clone()));
+    assert!(ctx.define(&f.env, f.true_.clone(), f.true_.clone()).is_err());
+    assert_eq!(ctx.len(), 2);
+    assert_eq!(ctx.lookup(0), Some(&f.bool_));
+    assert_eq!(holds_at_newest(&ctx), Ok(()));
+}
+
 /// MEASURED: `λ x h. let y := true in h` checks at `(x : Bool) → P x → P x`
 /// and not at `(x : Bool) → P x → P true`.
 /// CLAIMED: `Let-Check` weakens its expected type past the new binder.
