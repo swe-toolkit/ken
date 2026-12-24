@@ -2,8 +2,7 @@
 //! arm (`eval.rs`), added while wiring `decimalAdd`'s alignment (WP
 //! decimal-char-demote-build).
 //!
-//! `eq_int`/`leq_int`/`not_bool`/`and_bool`/`or_bool`/`eq_float`/
-//! `eq_float32` return the interpreter's native `EvalVal::Bool(bool)`
+//! `eq_int`/`leq_int`/`eq_float`/`eq_float32` return the interpreter's native `EvalVal::Bool(bool)`
 //! immediate from `prim_reduce`, but `Bool` is a real inductive (`data Bool
 //! = True | False`) whose bare-literal values reduce to `EvalVal::Ctor{id:
 //! true_id/false_id}` via the constructor path — a DIFFERENT representation

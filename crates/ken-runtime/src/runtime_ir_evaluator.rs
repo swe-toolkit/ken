@@ -1664,9 +1664,6 @@ impl<'a> RuntimeIrEvaluatorState<'a> {
                 };
                 Ok(RuntimeIrOutcome::Value(value))
             }
-            "not_bool" => eval_bool_unop(&primitive.symbol, args, |value| !value),
-            "and_bool" => eval_bool_binop(&primitive.symbol, args, |lhs, rhs| lhs && rhs),
-            "or_bool" => eval_bool_binop(&primitive.symbol, args, |lhs, rhs| lhs || rhs),
             "bytes_length" => eval_bytes_length(&primitive.symbol, args),
             "bytes_at" => eval_bytes_at(&primitive.symbol, args, &primitive.partiality),
             "bytes_slice" => eval_bytes_slice(&primitive.symbol, args, &primitive.partiality),
@@ -1702,24 +1699,6 @@ fn eval_int_cmp(
     Ok(RuntimeIrOutcome::Value(EvaluatedValue::Bool(op(
         &lhs, &rhs,
     ))))
-}
-
-fn eval_bool_unop(
-    symbol: &str,
-    args: Vec<EvaluatedValue>,
-    op: impl FnOnce(bool) -> bool,
-) -> Result<RuntimeIrOutcome, RuntimeIrEvaluationError> {
-    let value = expect_one_bool(symbol, args)?;
-    Ok(RuntimeIrOutcome::Value(EvaluatedValue::Bool(op(value))))
-}
-
-fn eval_bool_binop(
-    symbol: &str,
-    args: Vec<EvaluatedValue>,
-    op: impl FnOnce(bool, bool) -> bool,
-) -> Result<RuntimeIrOutcome, RuntimeIrEvaluationError> {
-    let (lhs, rhs) = expect_two_bools(symbol, args)?;
-    Ok(RuntimeIrOutcome::Value(EvaluatedValue::Bool(op(lhs, rhs))))
 }
 
 fn eval_bytes_length(
@@ -1912,36 +1891,6 @@ fn expect_two_ints(
     let rhs = args.next().expect("arg count checked");
     let (EvaluatedValue::Int(lhs), EvaluatedValue::Int(rhs)) = (lhs, rhs) else {
         return Err(wrong_type(symbol, "Int, Int"));
-    };
-    Ok((lhs, rhs))
-}
-
-fn expect_one_bool(
-    symbol: &str,
-    args: Vec<EvaluatedValue>,
-) -> Result<bool, RuntimeIrEvaluationError> {
-    if args.len() != 1 {
-        return Err(wrong_arity(symbol, 1, args.len()));
-    }
-    let mut args = args.into_iter();
-    let EvaluatedValue::Bool(value) = args.next().expect("arg count checked") else {
-        return Err(wrong_type(symbol, "Bool"));
-    };
-    Ok(value)
-}
-
-fn expect_two_bools(
-    symbol: &str,
-    args: Vec<EvaluatedValue>,
-) -> Result<(bool, bool), RuntimeIrEvaluationError> {
-    if args.len() != 2 {
-        return Err(wrong_arity(symbol, 2, args.len()));
-    }
-    let mut args = args.into_iter();
-    let lhs = args.next().expect("arg count checked");
-    let rhs = args.next().expect("arg count checked");
-    let (EvaluatedValue::Bool(lhs), EvaluatedValue::Bool(rhs)) = (lhs, rhs) else {
-        return Err(wrong_type(symbol, "Bool, Bool"));
     };
     Ok((lhs, rhs))
 }

@@ -388,14 +388,14 @@ fn primitive_bool_string_and_bytes_values_lower_and_evaluate() {
 
     let package_name = "nc16_bool_pkg";
     let target = decl_symbol(package_name, "target");
-    let lit_true = StableSymbol::primitive("lit_bool_true");
-    let lit_false = StableSymbol::primitive("lit_bool_false");
-    let and_bool = StableSymbol::primitive("and_bool");
+    let one = StableSymbol::primitive("lit_int_1");
+    let zero = StableSymbol::primitive("lit_int_0");
+    let leq_int = StableSymbol::primitive("leq_int");
     let table = stable_table(&[
         (GlobalId(1), target.clone()),
-        (GlobalId(40), lit_true),
-        (GlobalId(41), lit_false),
-        (GlobalId(42), and_bool),
+        (GlobalId(40), one),
+        (GlobalId(41), zero),
+        (GlobalId(42), leq_int),
     ]);
     let (package, target) = primitive_package(
         package_name,
@@ -407,19 +407,19 @@ fn primitive_bool_string_and_bytes_values_lower_and_evaluate() {
         &table,
         [
             (
-                "lit_bool_true",
+                "lit_int_1",
                 PrimitiveReductionMetadata::Literal,
                 PartialityMetadata::Total,
                 LowerabilityStatus::Supported,
             ),
             (
-                "lit_bool_false",
+                "lit_int_0",
                 PrimitiveReductionMetadata::Literal,
                 PartialityMetadata::Total,
                 LowerabilityStatus::Supported,
             ),
             (
-                "and_bool",
+                "leq_int",
                 PrimitiveReductionMetadata::Op,
                 PartialityMetadata::Total,
                 LowerabilityStatus::Supported,
