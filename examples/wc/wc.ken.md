@@ -1236,9 +1236,9 @@ proc names_from
             }))
   }
 
--- GNU reads a list that is a regular file whole before it counts, so a failure
--- there ends the run. Another list has given no name yet: a directory gives
--- none, and a named pipe refuses the first read.
+-- GNU reads a regular file whole before it counts, if the list has an ordinary
+-- size, so a failure there ends the run. Another list has given no name yet: a
+-- directory gives none, and a named pipe refuses the first read.
 fn unreadable_list (origin : Bytes) (failure : ResourceError) : Listing =
   match resource_io_error failure {
     None ↦ Unlisted (read_error origin (resource_reason failure));
@@ -1459,7 +1459,7 @@ These are GNU's codes.
 
 ## Divergences from GNU
 
-Measured against coreutils 9.7 with `LC_ALL=C`. All but the last four have test
+Measured against coreutils 9.7 with `LC_ALL=C`. All but the last five have test
 rows:
 
 - **Standard input that is a regular file** is aligned as a pipe is, because a
@@ -1487,6 +1487,11 @@ rows:
   `Bad file descriptor` and exits 1.
 - **Names from standard input** are all read before the first file is counted.
   GNU counts each file as its name arrives.
+- **A list on standard input that is a regular file**, when a read fails, is
+  treated as a pipe is: the names before the failure are counted, and the
+  message is `wc: -: read error: REASON`. GNU counts nothing and prints
+  `wc: cannot read file names from '-'`, but a program cannot ask what kind of
+  file its standard input is.
 - **Sizes out of reach.** A file of 2^53 octets or more prints
   `File too large`.
 
