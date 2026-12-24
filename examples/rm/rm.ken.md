@@ -497,8 +497,14 @@ stays too, and GNU says nothing more about it. An unreadable directory may still
 be empty, so its removal is tried, and the report is the reason it could not be
 read.
 
-The walk is a recursion on a count of levels: 4096 times 4096 of them, more than
-a tree is deep. A deeper directory would be reported with `File name too long`.
+The walk is a recursion on a count of levels: 4096 times 4098 of them, or
+16,785,408. A deeper directory that is not empty would be reported with `File
+name too long`, and the exit code would be 1. No real run gets there. Under `ken
+run` a level took 0.27 seconds of processor time in a tree of 100 levels, and
+0.72 seconds in one of 800, since a longer path takes longer to resolve. Even at
+0.27 seconds, the bound is 52 days away. Memory runs out before that: each level
+takes about a tenth of a megabyte.
+
 The host resolves a path one component at a time, so the length of a path sets
 no limit of its own. A `Nat` is unary, and the interpreter builds a constant
 again at each use. So `main` builds `bound` once and hands it down as `limit`,
@@ -778,8 +784,14 @@ keep the host's order, which is the order in which GNU removes the entries.
 
 A failed close loses nothing. The names therefore return through
 `ResourceBodyErr`: `withDirectory` keeps a body's error beside a release error,
-but drops a body's value. The loop has the same bound as the walk, for the
-batches of one directory.
+but drops a body's value.
+
+The loop is bounded like the walk, but for the batches of one directory: 4096
+times 4097 of them, or 16,781,312. A larger directory would be reported with
+`File too large`, and the exit code would be 1. Under `ken run` a batch takes
+about a tenth of a second, whether it holds 117 names of 255 octets or 1,024
+short ones, so the bound is 19 days away. Memory runs out before that: a name
+takes about a kilobyte.
 
 ```ken
 data Listing = Names (List Bytes) | Unread Bytes
