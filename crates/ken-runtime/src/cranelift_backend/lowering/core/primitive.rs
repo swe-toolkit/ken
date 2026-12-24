@@ -28,9 +28,6 @@ pub(super) enum NativePrimitive {
     IntToUint16Raw,
     IntToUint32Raw,
     IntToUint64Raw,
-    NotBool,
-    AndBool,
-    OrBool,
     BytesLength,
     BytesAt,
     BytesSlice,
@@ -46,14 +43,11 @@ pub(super) enum NativePrimitive {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ScalarOperand { Int, Bool }
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum OperandRoute {
     /// The symbol consumes the raw operand list itself.
     Emitted,
-    /// A carried scalar is projected; a borrowed native leaf aborts.
-    Scalar(ScalarOperand),
+    /// A carried Int is projected; a borrowed native leaf aborts.
+    Int,
     /// One bytes operand; a carried one is viewed as a span.
     CarriedBytes,
     /// A bytes operand, then an ImmediateInt index.
@@ -63,7 +57,7 @@ pub(super) enum OperandRoute {
 }
 
 impl NativePrimitive {
-    pub(super) const ALL: [Self; 30] = [
+    pub(super) const ALL: [Self; 27] = [
         Self::AddInt,
         Self::SubInt,
         Self::MulInt,
@@ -79,9 +73,6 @@ impl NativePrimitive {
         Self::IntToUint16Raw,
         Self::IntToUint32Raw,
         Self::IntToUint64Raw,
-        Self::NotBool,
-        Self::AndBool,
-        Self::OrBool,
         Self::BytesLength,
         Self::BytesAt,
         Self::BytesSlice,
@@ -114,9 +105,6 @@ impl NativePrimitive {
             Self::IntToUint16Raw => "int_to_uint16_raw",
             Self::IntToUint32Raw => "int_to_uint32_raw",
             Self::IntToUint64Raw => "int_to_uint64_raw",
-            Self::NotBool => "not_bool",
-            Self::AndBool => "and_bool",
-            Self::OrBool => "or_bool",
             Self::BytesLength => "bytes_length",
             Self::BytesAt => "bytes_at",
             Self::BytesSlice => "bytes_slice",
@@ -139,24 +127,21 @@ impl NativePrimitive {
     #[deny(unreachable_patterns)]
     pub(super) fn operand_route(self) -> OperandRoute {
         match self {
-            Self::AddInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::SubInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::MulInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::DivInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::ModInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::EqInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::LeqInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::Uint8ToInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::Uint16ToInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::Uint32ToInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::Uint64ToInt => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::IntToUint8Raw => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::IntToUint16Raw => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::IntToUint32Raw => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::IntToUint64Raw => OperandRoute::Scalar(ScalarOperand::Int),
-            Self::NotBool => OperandRoute::Scalar(ScalarOperand::Bool),
-            Self::AndBool => OperandRoute::Scalar(ScalarOperand::Bool),
-            Self::OrBool => OperandRoute::Scalar(ScalarOperand::Bool),
+            Self::AddInt => OperandRoute::Int,
+            Self::SubInt => OperandRoute::Int,
+            Self::MulInt => OperandRoute::Int,
+            Self::DivInt => OperandRoute::Int,
+            Self::ModInt => OperandRoute::Int,
+            Self::EqInt => OperandRoute::Int,
+            Self::LeqInt => OperandRoute::Int,
+            Self::Uint8ToInt => OperandRoute::Int,
+            Self::Uint16ToInt => OperandRoute::Int,
+            Self::Uint32ToInt => OperandRoute::Int,
+            Self::Uint64ToInt => OperandRoute::Int,
+            Self::IntToUint8Raw => OperandRoute::Int,
+            Self::IntToUint16Raw => OperandRoute::Int,
+            Self::IntToUint32Raw => OperandRoute::Int,
+            Self::IntToUint64Raw => OperandRoute::Int,
             Self::BytesLength => OperandRoute::CarriedBytes,
             Self::BytesAt => OperandRoute::BytesAndIndex,
             Self::BytesSlice => OperandRoute::Emitted,
@@ -195,9 +180,6 @@ mod operand_table_tests {
             "int_to_uint16_raw",
             "int_to_uint32_raw",
             "int_to_uint64_raw",
-            "not_bool",
-            "and_bool",
-            "or_bool",
             "bytes_length",
             "bytes_at",
             "bytes_slice",
@@ -220,24 +202,21 @@ mod operand_table_tests {
     #[test]
     fn native_primitive_operand_routes_match_the_closed_table() {
         let expected = [
-            (NativePrimitive::AddInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::SubInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::MulInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::DivInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::ModInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::EqInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::LeqInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::Uint8ToInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::Uint16ToInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::Uint32ToInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::Uint64ToInt, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::IntToUint8Raw, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::IntToUint16Raw, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::IntToUint32Raw, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::IntToUint64Raw, OperandRoute::Scalar(ScalarOperand::Int)),
-            (NativePrimitive::NotBool, OperandRoute::Scalar(ScalarOperand::Bool)),
-            (NativePrimitive::AndBool, OperandRoute::Scalar(ScalarOperand::Bool)),
-            (NativePrimitive::OrBool, OperandRoute::Scalar(ScalarOperand::Bool)),
+            (NativePrimitive::AddInt, OperandRoute::Int),
+            (NativePrimitive::SubInt, OperandRoute::Int),
+            (NativePrimitive::MulInt, OperandRoute::Int),
+            (NativePrimitive::DivInt, OperandRoute::Int),
+            (NativePrimitive::ModInt, OperandRoute::Int),
+            (NativePrimitive::EqInt, OperandRoute::Int),
+            (NativePrimitive::LeqInt, OperandRoute::Int),
+            (NativePrimitive::Uint8ToInt, OperandRoute::Int),
+            (NativePrimitive::Uint16ToInt, OperandRoute::Int),
+            (NativePrimitive::Uint32ToInt, OperandRoute::Int),
+            (NativePrimitive::Uint64ToInt, OperandRoute::Int),
+            (NativePrimitive::IntToUint8Raw, OperandRoute::Int),
+            (NativePrimitive::IntToUint16Raw, OperandRoute::Int),
+            (NativePrimitive::IntToUint32Raw, OperandRoute::Int),
+            (NativePrimitive::IntToUint64Raw, OperandRoute::Int),
             (NativePrimitive::BytesLength, OperandRoute::CarriedBytes),
             (NativePrimitive::BytesAt, OperandRoute::BytesAndIndex),
             (NativePrimitive::BytesSlice, OperandRoute::Emitted),
@@ -487,35 +466,20 @@ impl<'a> Lowering<'a> {
                 })
                 .collect::<Result<Vec<_>, CraneliftBackendError>>()?
             }
-            Some(OperandRoute::Scalar(kind)) => {
+            Some(OperandRoute::Int) => {
             lowered_args
                 .into_iter()
                 .map(|arg| match arg {
                     LoweringOperand::Specialized(Lowered::BorrowedNativeValue { .. }) => {
-                        self.abort_borrowed_scalar(builder, kind)
+                        self.abort_borrowed_scalar(builder)
                     }
                     LoweringOperand::Specialized(value) => Ok(value),
                     LoweringOperand::Carried(word) => {
-                        Ok(match kind {
-                            ScalarOperand::Int => self.decode_carried_int_operand(builder, word)?,
-                            ScalarOperand::Bool => {
-                                let value = self.emit_carrier_scalar(builder, word)?;
-                                let tag = builder.ins().band_imm(
-                                    word.word,
-                                    crate::boundary_value::BOUNDARY_TAG_MASK as i64,
-                                );
-                                Self::require_i64(
-                                    builder,
-                                    tag,
-                                    crate::boundary_value::BoundaryTag::ImmediateBool as i64,
-                                );
-                                Lowered::Bool { value, known: None }
-                            }
-                        })
+                        self.decode_carried_int_operand(builder, word)
                     }
                     LoweringOperand::Residual(_) => Err(
                         CraneliftBackendError::ResidualRepresentationRequired {
-                            site: "a scalar primitive requires an ordinary value",
+                            site: "an Int primitive requires an ordinary value",
                         },
                     ),
                 })
@@ -594,21 +558,6 @@ impl<'a> Lowering<'a> {
                 };
                 Ok(value)
             }
-            NativePrimitive::NotBool => self.lower_bool_not(builder, lowered_args),
-            NativePrimitive::AndBool => self.lower_bool_binop(
-                builder,
-                native.symbol(),
-                lowered_args,
-                |builder, lhs, rhs| builder.ins().band(lhs, rhs),
-                |lhs, rhs| lhs && rhs,
-            ),
-            NativePrimitive::OrBool => self.lower_bool_binop(
-                builder,
-                native.symbol(),
-                lowered_args,
-                |builder, lhs, rhs| builder.ins().bor(lhs, rhs),
-                |lhs, rhs| lhs || rhs,
-            ),
             NativePrimitive::BytesLength => self.lower_bytes_length(builder, lowered_args),
             NativePrimitive::BytesAt => self.lower_bytes_at(builder, lowered_args, &primitive.partiality),
             NativePrimitive::BytesSlice => self.lower_bytes_slice(lowered_args, &primitive.partiality),
@@ -653,7 +602,6 @@ impl<'a> Lowering<'a> {
     fn abort_borrowed_scalar(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        kind: ScalarOperand,
     ) -> Result<Lowered, CraneliftBackendError> {
         let failure = builder.ins().iconst(types::I64, -1);
         builder.ins().return_(&[failure]);
@@ -661,10 +609,7 @@ impl<'a> Lowering<'a> {
         let unreachable = builder.create_block();
         builder.switch_to_block(unreachable);
         let zero = builder.ins().iconst(types::I64, 0);
-        Ok(match kind {
-            ScalarOperand::Int => self.lower_dynamic_small_int(builder, zero),
-            ScalarOperand::Bool => Lowered::Bool { value: zero, known: None },
-        })
+        Ok(self.lower_dynamic_small_int(builder, zero))
     }
 
     fn lower_int_binop(
@@ -808,65 +753,6 @@ impl<'a> Lowering<'a> {
         Self::require_one_of_i64(builder, value, &[0, 1]);
         Ok(Lowered::Bool {
             value,
-            known: lhs_known.and_then(|lhs| rhs_known.map(|rhs| eval(lhs, rhs))),
-        })
-    }
-
-    fn lower_bool_not(
-        &mut self,
-        builder: &mut FunctionBuilder<'_>,
-        args: Vec<Lowered>,
-    ) -> Result<Lowered, CraneliftBackendError> {
-        let [arg]: [Lowered; 1] = args.try_into().map_err(|args: Vec<Lowered>| {
-            unsupported(LoweringCause::PlannerInvariant,
-                "PrimitiveCall",
-                format!("not_bool expects 1 arg, got {}", args.len()),
-            )
-        })?;
-        let Lowered::Bool { value, known } = arg else {
-            return Err(unsupported(LoweringCause::Fragment,
-                "PrimitiveCall",
-                "not_bool only supports Bool arguments in native lowering",
-            ));
-        };
-        let one = builder.ins().iconst(types::I64, 1);
-        Ok(Lowered::Bool {
-            value: builder.ins().bxor(value, one),
-            known: known.map(|value| !value),
-        })
-    }
-
-    fn lower_bool_binop(
-        &mut self,
-        builder: &mut FunctionBuilder<'_>,
-        symbol: &'static str,
-        args: Vec<Lowered>,
-        emit: impl FnOnce(
-            &mut FunctionBuilder<'_>,
-            cranelift_codegen::ir::Value,
-            cranelift_codegen::ir::Value,
-        ) -> cranelift_codegen::ir::Value,
-        eval: impl FnOnce(bool, bool) -> bool,
-    ) -> Result<Lowered, CraneliftBackendError> {
-        let (lhs, rhs) = expect_two_args(symbol, args)?;
-        let (
-            Lowered::Bool {
-                value: lhs,
-                known: lhs_known,
-            },
-            Lowered::Bool {
-                value: rhs,
-                known: rhs_known,
-            },
-        ) = (lhs, rhs)
-        else {
-            return Err(unsupported(LoweringCause::Fragment,
-                "PrimitiveCall",
-                format!("{symbol} only supports Bool arguments in native lowering"),
-            ));
-        };
-        Ok(Lowered::Bool {
-            value: emit(builder, lhs, rhs),
             known: lhs_known.and_then(|lhs| rhs_known.map(|rhs| eval(lhs, rhs))),
         })
     }

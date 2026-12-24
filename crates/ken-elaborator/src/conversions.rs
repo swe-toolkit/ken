@@ -16,7 +16,7 @@
 //! `checkedAdd/Sub/MulIntN`/`saturatingAdd/Sub/MulIntN` families are
 //! **derived** Ken `view`s over the floor (`N/A` oracle-ref, `18a §5`
 //! ~L439-440) — no new native surface, reusing `leq_int`/`add_int`/
-//! `sub_int`/`mul_int`/`and_bool`/`Option`/`Some`/`None`, matching
+//! `sub_int`/`mul_int`/`Option`/`Some`/`None`, matching
 //! `decimal_char.rs`'s native-primitive + Ken-fn split (`intToChar`).
 //!
 //! `neg_intN` (signed widths only) stays NATIVE and checked — it does NOT
@@ -119,8 +119,7 @@ fn abi_scalar_specs() -> Result<Vec<AbiScalarSpec>, ElabError> {
     .collect()
 }
 
-/// Register a native unary op `A → B` (mirrors `numbers.rs`'s inline
-/// `not_bool` registration — no existing shared unary-op macro).
+/// Register a native unary op `A → B`.
 fn reg_unop(
     env: &mut GlobalEnv,
     globals: &mut HashMap<String, GlobalId>,
@@ -255,8 +254,11 @@ pub fn register_conversions(elab: &mut ElabEnv) -> Result<(), ElabError> {
         // constructing the `Option` — the `intToChar` pattern (`decimal_char.rs`).
         let int_to_n_src = format!(
             "fn intTo{name} (n : Int) : Option {name} = \
-             match (and_bool (leq_int {min} n) (leq_int n {max})) {{ \
-               True |-> Some {name} (int_to_{snake}_raw n) ; \
+             match leq_int {min} n {{ \
+               True |-> match leq_int n {max} {{ \
+                 True |-> Some {name} (int_to_{snake}_raw n) ; \
+                 False |-> None {name} \
+               }} ; \
                False |-> None {name} \
              }}",
             name = spec.name,
@@ -372,8 +374,11 @@ pub fn register_conversions(elab: &mut ElabEnv) -> Result<(), ElabError> {
 
         let src = format!(
             "fn intTo{name} (n : Int) : Result RangeError {name} = \
-             match (and_bool (leq_int {min} n) (leq_int n {max})) {{ \
-               True |-> Ok RangeError {name} (int_to_{snake}_raw n) ; \
+             match leq_int {min} n {{ \
+               True |-> match leq_int n {max} {{ \
+                 True |-> Ok RangeError {name} (int_to_{snake}_raw n) ; \
+                 False |-> Err RangeError {name} (MkRangeError \"{name}\" n {min} {max}) \
+               }} ; \
                False |-> Err RangeError {name} (MkRangeError \"{name}\" n {min} {max}) \
              }}",
             name = spec.name,

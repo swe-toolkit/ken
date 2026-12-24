@@ -96,14 +96,10 @@ operation. Carrier-specific operations below exist to define or realize those
 class fields; the public API and its compatibility posture are collected in
 Trust & derivation.
 
-`bool_or` is a REAL (transparent, match-based) `Bool` "or", used ONLY for
-`total`'s law-field TYPE (never for an operation field of any instance).
-It is deliberately NOT the `or_bool` PRIMITIVE (`numbers.rs`): a primitive
-never reduces regardless of argument concreteness (K1's `whnf` only unfolds
-`Decl::Transparent`), which would make `total` permanently unprovable for
-EVERY carrier, inductive or not. A transparent `bool_or` lets an inductive
-carrier's `total` instance be proved by case-split while costing nothing
-extra — it's ordinary Ken, not a new kernel feature.
+`bool_or` is an ordinary transparent function, a `match` on its first
+argument. The kernel can therefore unfold it, which `total` needs: an
+inductive carrier proves its instance by case split. An opaque primitive in
+its place would leave `total` unprovable for every carrier.
 
 ```ken
 pub fn bool_or (a : Bool) (b : Bool) : Bool =
