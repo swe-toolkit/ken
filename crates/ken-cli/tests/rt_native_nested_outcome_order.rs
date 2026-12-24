@@ -124,6 +124,19 @@ fn ignored_buffer_outcome_releases_before_continuation_output() {
     );
 }
 
+/// The bracket is settled in an inner bind and `outer step` is written by the
+/// outer one (RT-NATIVE-LEFT-NESTED-BIND-OVER-BRACKET).
+#[test]
+fn buffer_settled_in_an_inner_bind_releases_before_the_outer_step() {
+    assert_bracket_order(
+        include_str!("fixtures/nested_outcome_buffer_left_nested.ken"),
+        ResourceKindV1::Buffer,
+        b"buffer",
+        b"release buffer\nouter step\n",
+        false,
+    );
+}
+
 #[test]
 fn tail_buffer_outcome_releases_before_continuation_output() {
     assert_bracket_order(
