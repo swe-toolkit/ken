@@ -28,6 +28,9 @@ pub fn describe() -> &'static str {
     "ken reference interpreter (X1)"
 }
 
+#[cfg(test)]
+mod unread_recursive_result_tests;
+
 // ── tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
