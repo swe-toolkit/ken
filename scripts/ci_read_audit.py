@@ -721,6 +721,9 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root, *, null
             fd_path = descriptor_path(descriptor)
             fd_num = fd_number(descriptor)
             is_dir = bool(re.search(r"\bstx?_mode=S_IFDIR\b", args[data]))
+        elif syscall == "readlinkat":
+            fd_path = descriptor_path(descriptor)
+            fd_num = fd_number(descriptor)
         yield Read(syscall, resolved, result, flags, fd_path, is_dir=is_dir, empty_path=not path, fd=fd_num)
         if syscall == "chdir" and result == "0":
             cwds[pid] = resolved
@@ -738,6 +741,16 @@ def directory_hold(read):
     """A directory opened with O_PATH. Its descriptor can neither read nor list;
     a later open through it is audited on its own path."""
     return "O_PATH" in read.flags and directory_open(read)
+
+
+def held_not_a_link(read):
+    """An empty-path readlinkat that found its own descriptor to be no link.
+
+    The kernel answers ENOENT there, and EINVAL for a named entry. ENOENT for
+    a named entry says that the entry is absent, which is a different fact.
+    """
+    return (read.syscall == "readlinkat" and read.empty_path and read.fd is not None
+            and read.fd_path == read.path and result_class(read.result) == "ENOENT")
 
 
 def root_fd_probe(read, root):
@@ -868,7 +881,11 @@ class Policy:
     def ancestor_open(self, binary, package, read):
         if not directory_hold(read) and (
                 read.syscall != "openat" or read.fd_path != read.path
-                or "O_RDONLY" not in read.flags or not read.flags <= READ_ONLY_FLAGS | {"O_LARGEFILE"}):
+                or "O_RDONLY" not in read.flags
+                # A path walk holds an entry before it knows its kind, so it
+                # cannot ask for O_DIRECTORY. An O_PATH handle can do less than
+                # the read-only handle admitted here.
+                or not read.flags <= READ_ONLY_FLAGS | {"O_LARGEFILE", "O_PATH"}):
             return False
         p = Path(read.path)
         if p == self.root or not p.is_relative_to(self.root):
@@ -888,7 +905,8 @@ class Policy:
         # independent of the new fd admission and does not reveal entries.
         if ((read.path != str(self.root) or read.syscall in {"readlink", "readlinkat"})
                 and read.syscall not in LISTINGS
-                and self.structural(binary, package, read.syscall, read.path, read.result)):
+                and self.structural(binary, package, read.syscall, read.path, read.result,
+                                    held=held_not_a_link(read))):
             return None
         if self.membership_handle(binary, package, read) or self.ancestor_open(binary, package, read):
             return None
@@ -929,13 +947,13 @@ class Policy:
         directory = target.relative_to(self.root).as_posix()
         return directory in self.trees and self.listing_covered(binary, package, directory)
 
-    def structural(self, binary, package, syscall, path, result):
+    def structural(self, binary, package, syscall, path, result, *, held=False):
         if syscall not in PROBES or (syscall == "chdir" and result != "0"):
             return False
         # A probe with no result ("?") inherits the path-only proof below: no
         # non-selecting diff changes this tracked directory's result, whatever
         # that result was. The gate only checks that a printed result is consistent.
-        if result != "?" and not re.match(r"(?:0|[1-9][0-9]*)(?:\s|$)|-1 EINVAL(?:\s|$)", result):
+        if result != "?" and not held and not re.match(r"(?:0|[1-9][0-9]*)(?:\s|$)|-1 EINVAL(?:\s|$)", result):
             return False
         absolute_path = Path(path)
         if not absolute_path.is_relative_to(self.root):
