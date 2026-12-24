@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-WC-DROP-IN
 title: "examples/wc counts named files only and takes no option. Give it GNU wc's whole option surface, standard input, column widths, error lines and exit codes, in bounded memory"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

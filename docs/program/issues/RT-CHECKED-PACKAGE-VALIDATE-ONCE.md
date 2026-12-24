@@ -2,7 +2,7 @@
 id: RT-CHECKED-PACKAGE-VALIDATE-ONCE
 title: "The IH collector and the host declaration-closure walk call the raw body-view API once per declaration, and each call re-checks the package header, coherence and fingerprints. Validate each immutable package once per traversal through ValidatedCheckedCorePackage, as the closure index already does, with a fresh witness after a rewrite"
 status: ready
-owner: runtime
+owner: language
 size: S
 tier: T2
 gate: architect
@@ -28,6 +28,12 @@ validated witness. Selected views and artifact identities do not change.
   `checked_core.rs:1453`. The closure index already reuses them
   (`compiler_driver.rs:5999`).
 - A normalized package after a rewrite needs a fresh witness.
+- **Measured on `wc` and `mv`** (main `638570e0c`): `wc` takes 394 body views
+  and `mv` 296, each checking the whole package. In a family of programs, 16
+  files took 619 checks and 22.5 s; with one check per traversal, 7 checks and
+  0.85 s. Notes: `/workspaces/ken/tmp/language-wc-build/NOTES.md`.
+- Build this on one branch with `RT-NATIVE-PLANNER-REPEATED-WORK`, with one
+  Decision.
 
 Treat anchors as perishable. If a settled input is false on the landed
 base, stop and report the mismatch; do not build around it.
