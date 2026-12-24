@@ -29,12 +29,12 @@ functions being equated. That is the discriminator: the shape is identical, so
 what flips the verdict is solely whether the functions agree pointwise.
 
 - **Sound arm — `sound-funext-pointwise.ken` — should-PASS (if reachable).**
-  `f := \x. x` and `g := \x. and_bool x True`. These are **pointwise equal**
-  (`and_bool b True = b` on each `Bool`) but **not convertible as raw terms**:
-  `and_bool x True` on an abstract `x` is a **stuck** match, so `\x. and_bool x
+  `f := \x. x` and `g := \x. bool_and x True`. These are **pointwise equal**
+  (`bool_and b True = b` on each `Bool`) but **not convertible as raw terms**:
+  `bool_and x True` on an abstract `x` is a **stuck** match, so `\x. bool_and x
   True` does *not* β/η-reduce to `\x. x`. Proving `Equal (Bool→Bool) f g` is
   therefore possible **only** through the funext reduction: `Equal (Bool→Bool) f
-  g` reduces to `(x:Bool) → Equal Bool x (and_bool x True)`, discharged pointwise
+  g` reduces to `(x:Bool) → Equal Bool x (bool_and x True)`, discharged pointwise
   by case-split (`Refl` at each constructor). funext is **load-bearing** here —
   without the `eq_at_pi` reduction the goal is opaque and the proof cannot even
   be stated.
@@ -69,7 +69,7 @@ what flips the verdict is solely whether the functions agree pointwise.
 
 Does `Equal` at a function type **reduce pointwise** (funext-definitional), and
 does that reduction **stay sound** — admitting a pointwise proof for pointwise-
-*equal* functions (`\x.x` ≡ `\x. and_bool x True`, PASS) while **rejecting** the
+*equal* functions (`\x.x` ≡ `\x. bool_and x True`, PASS) while **rejecting** the
 identical proof shape for functions that **differ at a point** (`\x.True` vs
 `\x.x`, REJECT at `False`)? The shared proof shape makes the flip unambiguous:
 the *only* variable is pointwise agreement, which is exactly what funext turns
