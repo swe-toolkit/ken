@@ -11,7 +11,8 @@
 # at once machine-wide. 2 is correct for the 8-thread / 26 GB dev VM (two builds
 # at a time, each with -j4 from .cargo/config.toml; operator, 2026-12-06). Slots
 # above 1 need GNU `sem` (package `parallel`, installed by ken-setup.sh); without
-# it this falls back to the single flock below.
+# it this falls back to the single flock below. Waiting invocations start in the
+# order they arrived (see the queue below).
 set -euo pipefail
 
 # Refuse workspace-wide runs (COORDINATION §12): one crate at a time locally;
@@ -59,7 +60,6 @@ run() { cargo "$@" 9>&-; }
 # support archive from KEN_RUNTIME_SUPPORT_STATICLIB. Produce it on purpose
 # for commands that can build or run native rows, unless a parent already
 # did. The profile and lock flags of this invocation are forwarded.
-producer_launch=()
 ensure_support_archive() {
   [[ -n "${KEN_RUNTIME_SUPPORT_STATICLIB:-}" ]] && return 0
   case "$sub" in build|test|nextest|run|bench) ;; *) return 0 ;; esac
@@ -73,9 +73,62 @@ ensure_support_archive() {
     previous="$arg"
   done
   local archive
-  archive=$("${producer_launch[@]}" "$(dirname "$0")/build-runtime-support-archive" "${forward[@]}" 9>&-)
+  archive=$("$(dirname "$0")/build-runtime-support-archive" "${forward[@]}" 9>&-)
   export KEN_RUNTIME_SUPPORT_STATICLIB="$archive"
 }
+
+# The queue. `sem` gives a free slot to whichever waiter polls next, so the order
+# is decided in front of it: only the first in line asks `sem` for a slot. One
+# invocation has one place, for the support archive and its cargo command.
+#
+# A place is a numbered file that its owner keeps locked on fd 8. A waiter blocks
+# on the lock of each lower number in turn, so nothing polls, and a waiter that is
+# killed gives up its place because the kernel drops its lock.
+queue="$lockdir/queue"
+
+enter_queue() {
+  local place last=0
+  mkdir -p "$queue"
+  # Under this lock every place is taken, and locked, in one step.
+  exec 7>"$lockdir/queue.lock"
+  flock 7
+  for place in "$queue"/*; do
+    [[ -e "$place" ]] || continue
+    if flock -n "$place" true; then
+      rm -f -- "$place" # Its owner was killed.
+    else
+      last="${place##*/}"
+    fi
+  done
+  ticket=$(printf '%s/%09d' "$queue" "$((10#$last + 1))")
+  exec 8>"$ticket"
+  flock 8
+  exec 7>&-
+}
+
+# Block until every earlier place is gone, or fail after $1 seconds if given.
+await_turn() {
+  local place deadline="${1:+$((SECONDS + $1))}" left
+  for place in "$queue"/*; do
+    [[ "${place##*/}" < "${ticket##*/}" ]] || break
+    { exec 7<"$place"; } 2>/dev/null || continue
+    left="${deadline:+$((deadline > SECONDS ? deadline - SECONDS : 0))}"
+    # fd 8 is closed so that this child cannot outlive a killed owner's place.
+    flock -s ${left:+-w "$left"} 7 8>&- || return 1
+    exec 7<&-
+  done
+}
+
+# Reached through the `sem` below: this process has a slot, so it gives up the
+# place, and the next in line goes.
+if [[ -n "${KEN_CARGO_PLACE:-}" ]]; then
+  read -r keeper ticket <<<"$KEN_CARGO_PLACE"
+  unset KEN_CARGO_PLACE
+  rm -f -- "$ticket"
+  kill "$keeper" 2>/dev/null || true
+  ensure_support_archive "$@"
+  exec cargo "$@"
+fi
 
 # Reentrancy. A test may itself need to invoke cargo (e.g. an artifact-level
 # feature-gate control that must build two differently-featured binaries and
@@ -103,18 +156,39 @@ export KEN_CARGO_LOCK_HELD=1
 
 # Preferred: GNU `sem` gives a correct counting semaphore for slots > 1.
 if [[ "$slots" -gt 1 ]] && command -v sem >/dev/null 2>&1; then
-  producer_launch=(sem --id ken-build --fg -j "$slots" --)
-  ensure_support_archive "$@"
-  exec sem --id ken-build --fg -j "$slots" -- cargo "$@"
+  # The slots stay `ken-build`'s: other worktrees run older copies of this script
+  # that know only `sem`, and one semaphore is what keeps both kinds within it.
+  enter_queue
+  await_turn
+  # `sem` must not hold the place itself. It starts by forking helpers that sleep
+  # for hours, and they outlive it if it is killed then. A keeper holds the place
+  # instead: the kernel ends it with this process, which becomes `sem`, and the
+  # job ends it once it has a slot.
+  setpriv --pdeathsig KILL -- \
+    bash -c '[[ $PPID = "$1" ]] && exec sleep infinity' keeper "$$" &
+  export KEN_CARGO_PLACE="$! $ticket"
+  exec 8>&-
+  # `sem` hands its arguments to a shell, so quote them for it.
+  words=()
+  for word in "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" "$@"; do
+    words+=("$(printf '%q' "$word")")
+  done
+  exec env PARALLEL_SHELL="$BASH" sem --id ken-build --fg -j "$slots" -- "${words[@]}"
 fi
 
 # Default path: a single flock mutex (slots == 1, or no `sem` available).
 # Acquire fd 9 on a lock file; block until free, then run cargo holding the lock.
+wait_limit="${KEN_BUILD_WAIT:-1800}"
+enter_queue
 exec 9>"$lockdir/build.lock"
-if ! flock -w "${KEN_BUILD_WAIT:-1800}" 9; then
+SECONDS=0
+if ! await_turn "$wait_limit" ||
+  ! flock -w "$((wait_limit > SECONDS ? wait_limit - SECONDS : 0))" 9 8>&-; then
   echo "ken-cargo: timed out waiting for the build lock ($lockdir/build.lock)" >&2
   exit 1
 fi
+rm -f -- "$ticket"
+exec 8>&-
 
 # The semaphore path permits concurrent builders, so it skips this cleanup.
 # Here the exclusive flock guarantees no wrapper-managed test is using scratch.
