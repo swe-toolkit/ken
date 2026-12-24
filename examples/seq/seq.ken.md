@@ -43,15 +43,14 @@ import Capability.Console.Text (write)
 
 import Capability.Diagnostics.Core (Diagnostic)
 
-import Capability.Parsing.Numeric (parse_int_chars, parse_nat_chars, numeric_argument_origin)
+import Capability.Parsing.Numeric
+  (parse_int_chars, parse_nat_chars, numeric_argument_origin, render_decimal)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Core.Classes.LawfulClasses (intToChar)
 
 import Data.Collections.List (length)
-
-import Data.Collections.Derived (list_append)
 
 import Data.Numeric.Nat.Arithmetic (add, mul)
 
@@ -308,17 +307,16 @@ write. Output still streams, 100 values at a time.
 
 ```ken
 -- What the run needs at each value: the separator, the -w width (Zero
--- without -w), the increment, LAST, and the digit bound.
-data Plan = MkPlan Bytes Nat Int Int Nat
+-- without -w), the increment and LAST.
+data Plan = MkPlan Bytes Nat Int Int
 
 -- Where the run is: the next value and whether a value was printed yet,
 -- past LAST with that flag, or stopped by a failed write.
 data Cursor = Going Int Bool | Ended Bool | Broken
 
--- The wider operand text bounds the digits of every printed value, since
--- each lies between FIRST and LAST. With L that width, there are at most
--- 2 * 10^L + 1 values, so a block of depth L, which prints up to 100 * 10^L
--- values, reaches past LAST.
+-- Every printed value lies between FIRST and LAST. With L the width of the
+-- wider operand text, there are at most 2 * 10^L + 1 values, so a block of
+-- depth L, which prints up to 100 * 10^L values, reaches past LAST.
 proc seq_run (options : Options) (found : Bounds) : HostIO APartial ExitCode visits [Console] =
   match found {
     MkBounds first step last ↦
@@ -359,7 +357,6 @@ fn plan (sep : Bytes) (wide : Bool) (first : Number) (step : Number) (last : Num
     })
     (number_value step)
     (number_value last)
-    (Suc (span first last))
 
 -- A block of depth k prints up to 100 * 10^k values, as ten blocks of depth
 -- k - 1. At depth zero it renders up to 100 values and writes them in one
@@ -431,7 +428,7 @@ fn advance (p : Plan) (batch : Batch) : Batch =
         Broken ↦ batch;
         Going value printed ↦
           match p {
-            MkPlan sep width step last fuel ↦
+            MkPlan sep width step last ↦
               match past step last value {
                 True ↦ MkBatch output (Ended printed);
                 False ↦
@@ -443,7 +440,7 @@ fn advance (p : Plan) (batch : Batch) : Batch =
                           True ↦ sep;
                           False ↦ t ""
                         })
-                        (render width fuel value)))
+                        (render width value)))
                     (Going (add_int value step) True)
               }
           }
@@ -462,9 +459,8 @@ zeros and not counting a plus sign. INCREMENT does not count. So
 and `09`, `seq -w 007 9` prints `007` through `009`, and `seq -w 1 100 5`
 prints `1`.
 
-The digits are rendered here with `div_int` and `mod_int`. Their fuel is
-the same operand width bound, so it does not run out before the digits
-do.
+`render_decimal` from `Capability.Parsing.Numeric` prints the digits, of a
+number of any size from zero up.
 
 ```ken
 fn past (step : Int) (last : Int) (value : Int) : Bool =
@@ -481,55 +477,23 @@ fn lt_int (a : Int) (b : Int) : Bool =
 
 -- The decimal text of value: a minus sign for a negative value, then the
 -- zeros that bring it to width, then the digits.
-fn render (width : Nat) (fuel : Nat) (value : Int) : Bytes =
+fn render (width : Nat) (value : Int) : Bytes =
   match lt_int value (0 : Int) {
     True ↦
-      list_to_bytes
-        (Cons
-          UInt8
-          (45 : UInt8)
-          (padded width (Suc Zero) (digits fuel (sub_int (0 : Int) value) (Nil UInt8))));
-    False ↦ list_to_bytes (padded width Zero (digits fuel value (Nil UInt8)))
+      bytes_concat (t "-") (padded width (Suc Zero) (render_decimal (sub_int (0 : Int) value)));
+    False ↦ padded width Zero (render_decimal value)
   }
 
 -- The digits after `used` columns, preceded by the zeros that fill width.
-fn padded (width : Nat) (used : Nat) (ds : List UInt8) : List UInt8 =
-  list_append UInt8 (zeros (sub width (add used (length UInt8 ds)))) ds
+fn padded (width : Nat) (used : Nat) (digits : List Char) : Bytes =
+  bytes_concat
+    (list_to_bytes (zeros (sub width (add used (length Char digits)))))
+    (bytes_encode (list_char_to_string digits))
 
 fn zeros (n : Nat) : List UInt8 =
   match n {
     Zero ↦ Nil UInt8;
     Suc more ↦ Cons UInt8 (48 : UInt8) (zeros more)
-  }
-
--- The decimal digits of a value that is not negative. The fuel is the digit
--- bound from the operand widths, so it does not run out first.
-fn digits (fuel : Nat) (value : Int) (acc : List UInt8) : List UInt8 =
-  match fuel {
-    Zero ↦ acc;
-    Suc more ↦
-      match leq_int value (9 : Int) {
-        True ↦ Cons UInt8 (digit_byte digit_table value) acc;
-        False ↦
-          digits
-            more
-            (div_int value (10 : Int))
-            (Cons UInt8 (digit_byte digit_table (mod_int value (10 : Int))) acc)
-      }
-  }
-
--- There is no Int to UInt8 conversion, so a digit's byte is looked up in
--- the table of the ten digit bytes.
-const digit_table : List UInt8 = bytes_to_list b"0123456789"
-
-fn digit_byte (table : List UInt8) (d : Int) : UInt8 =
-  match table {
-    Nil ↦ (48 : UInt8);
-    Cons b rest ↦
-      match eq_int d (0 : Int) {
-        True ↦ b;
-        False ↦ digit_byte rest (sub_int d (1 : Int))
-      }
   }
 ```
 
@@ -663,14 +627,6 @@ fn t (text : String) : Bytes = bytes_encode text
   of its cells before the first value printed. The cause is the opaque
   `Int` noted in `catalog/packages/Capability/Parsing/Numeric.ken.md`
   section 4.
-- **`render_decimal` is specified only below 10^16.** The catalog renderer
-  in `Capability.Parsing.Numeric` runs on a fixed digit fuel, and its
-  package states its output only below 10^16, so it cannot carry the 2^64
-  row. The tool renders locally with `div_int` and `mod_int`, and its fuel
-  is the same operand width bound. A total `show_int` is the package's
-  named fast-follow.
-- **No `Int` to `UInt8` conversion, and `intToChar` returns an `Option`.**
-  A digit's output byte comes from the byte string `b"0123456789"`, walked
-  by the digit value. Turning operand bytes into the `List Char` the parser
-  takes goes through `intToChar`, whose `None` case cannot happen for a byte
-  but must still be handled.
+- **`intToChar` returns an `Option`.** Turning operand bytes into the
+  `List Char` the parser takes goes through `intToChar`, whose `None` case
+  cannot happen for a byte but must still be handled.

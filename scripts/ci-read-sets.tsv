@@ -45,7 +45,7 @@ crates/ken-cli/tests/cat_coreutils_tail.rs	examples/tail/tail.ken	ken-cli::cat_c
 crates/ken-cli/tests/cat_coreutils_tr.rs	catalog/packages/	ken-cli::cat_coreutils_tr
 crates/ken-cli/tests/cat_coreutils_tr.rs	examples/tr/tr.ken	ken-cli::cat_coreutils_tr
 crates/ken-cli/tests/cat_coreutils_uniq.rs	catalog/packages/	ken-cli::cat_coreutils_uniq
-crates/ken-cli/tests/cat_coreutils_uniq.rs	examples/uniq/uniq.ken	ken-cli::cat_coreutils_uniq
+crates/ken-cli/tests/cat_coreutils_uniq.rs	examples/uniq/uniq.ken.md	ken-cli::cat_coreutils_uniq
 crates/ken-cli/tests/cat_coreutils_wc.rs	catalog/packages/	ken-cli::cat_coreutils_wc
 crates/ken-cli/tests/cat_coreutils_wc.rs	examples/wc/wc.ken.md	ken-cli::cat_coreutils_wc
 crates/ken-cli/tests/cat_coreutils_cksum.rs	catalog/packages/	ken-cli::cat_coreutils_cksum

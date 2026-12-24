@@ -1407,7 +1407,7 @@ entries (`spec/50-stdlib/91-apparent-usage.md` section 5). `-l` skips it.
   save nothing: every entry needs its size and identity, and an operand has
   no `DirEntry`.
 - **No catalog module spells a `BinNat` in decimal.** `bin_of_digits` reads
-  the digits and has a value law, but nothing goes the other way for a number
-  of any size: `render_decimal` is bounded, and the renderer in
-  `Protocol.Http1.Message` takes a unary `Nat`. `digits_of` and its law are
-  written here, and belong in `Data.Numeric.Binary`.
+  the digits and has a value law, but nothing goes the other way:
+  `render_decimal` takes an `Int` and has no law about its value, and the
+  renderer in `Protocol.Http1.Message` takes a unary `Nat`. `digits_of` and its
+  law are written here, and belong in `Data.Numeric.Binary`.

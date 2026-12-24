@@ -751,21 +751,7 @@ fn limited (least : Int) (number : Int) : Option Int =
     False ↦ None Int
   }
 
--- 10^16, the first number that `render_decimal` does not print.
-const rendered_below : Int = 10000000000000000
-
--- Prints a number from 0 to `largest`. The last sixteen digits of a longer
--- number are printed on their own.
-fn decimal (number : Int) : Bytes =
-  match leq_int rendered_below number {
-    False ↦ rendered number;
-    True ↦
-      bytes_concat
-        (rendered (div_int number rendered_below))
-        (padded 16 (rendered (mod_int number rendered_below)))
-  }
-
-fn rendered (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
+fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
 
 -- Zeros before a number, up to this many digits.
 fn padded (digits : Int) (number : Bytes) : Bytes =
@@ -2461,8 +2447,5 @@ last:
   are read as in `mv`, `split` and `stat`. `quoted` is in ten other tools. The
   catalog has no option parser, no loop whose step reads and writes, and no
   reader of standard input.
-- **`render_decimal` stops at 10^16.** The package says so, and prints a wrong
-  number above it without a complaint. GNU's messages repeat line numbers up to
-  2^63 - 1, so `decimal` prints the number in two parts.
 - **Names are simpler than in `split`.** They are decimal numbers with zeros
   before them, so nothing of `split`'s suffixes is needed.

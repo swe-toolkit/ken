@@ -64,6 +64,7 @@ jobs:
           python3 scripts/test-ci-tested-merge.py
           python3 scripts/test-ci-group-selection.py cargo-metadata.json
           python3 scripts/test-ci-read-audit.py
+          python3 scripts/test-ci-rustc-timing.py
       # Required, not best effort: the publisher will not merge on a run that
       # has no record of its tested base, so a recording failure fails the run.
       - name: Record tested merge tree
@@ -211,6 +212,8 @@ jobs:
         run: echo "CI_PHASE_TIMING shard=${{ matrix.shard }} phase=install-nextest event=end unix_s=$(date -u +%s.%N)"
       # Match nextest list's workspace test targets and test profile before it
       # selects this shard, preserving Cargo's timing report for that build.
+      # The wrapper also compiles Ken's libraries at level 2; its docstring
+      # says which units, and why Cargo.toml does not.
       - name: Build workspace tests with Cargo timings
         env:
           RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-timing.py
@@ -372,6 +375,10 @@ jobs:
       - name: Test catalog unit rows with crate-private access
         if: matrix.catalog_part > 0
         shell: bash
+        env:
+          # This feature set builds ken-elaborator and its unit tests again.
+          # Without the wrapper they would be at level 0.
+          RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-timing.py
         run: |
           set -euo pipefail
           part=${{ matrix.catalog_part }}

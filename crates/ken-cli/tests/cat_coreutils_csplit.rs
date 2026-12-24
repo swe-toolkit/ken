@@ -828,7 +828,7 @@ fn failures_match_gnu() {
         row(&["in", "3", "{9223372036854775807}"])
             .prints("4\n10\n8\n")
             .fails(&["'3': line number out of range on repetition 2"]),
-        // On both sides of 10^16, where the catalog's number printer stops.
+        // The last number of sixteen digits, and the first of seventeen.
         row(&["in", "9999999999999999"])
             .prints("22\n")
             .fails(&["'9999999999999999': line number out of range"]),

@@ -1,8 +1,33 @@
 #!/usr/bin/env python3
-"""Measure rustc unit wall times and summarize the shard build categories.
+"""Set the optimization level of Ken's own crates in CI, and measure rustc.
 
-Cargo invokes this as RUSTC_WRAPPER. The recorded intervals classify compiler
-units as third-party dependencies, workspace crate chain, or test binaries.
+Cargo invokes this as RUSTC_WRAPPER.
+
+THE LEVEL. Tests spend most of their time inside Ken's libraries, so CI
+compiles these units at level 2 (CI-OPTIMIZED-DEVELOPMENT-BUILDS):
+
+- the libraries and binaries of OPTIMIZED_PACKAGES;
+- the unit tests of OPTIMIZED_UNIT_TESTS. The other packages' unit tests cost
+  more compile time in every shard than they save.
+
+Every other unit keeps the arguments Cargo gave it: integration tests, build
+scripts, third-party crates, and `ken-host` and `ken-runtime-support`, which
+make the runtime support archive. Cargo.toml keeps Ken's crates at level 0,
+because an optimized rebuild makes the local edit loop slower.
+
+Cargo does not know about the level. It therefore does not ask for debug
+assertions and overflow checks, which rustc turns off above level 0, so this
+script asks for both. Cargo also reuses a unit whatever its level: build at
+level 2 in a target directory of its own (docs/ops/compute-budget.md, 4a).
+
+What CI no longer sees: stack frames at level 2 are about six times smaller. A
+recursion that overflows its stack only in an unoptimized build fails locally
+and passes here.
+
+THE TIMING. The recorded intervals classify compiler units as third-party
+dependencies, workspace crate chain, or test binaries. `report` also prints
+the level of each kind of unit, and fails if a package named here has no unit
+at level 2, so that a renamed package cannot drop to level 0 unnoticed.
 """
 
 import json
@@ -16,6 +41,24 @@ CATEGORIES = (
     "third_party_dependencies",
     "workspace_crate_chain",
     "test_binaries",
+)
+
+OPTIMIZED_PACKAGES = (
+    "crates/ken-cli",
+    "crates/ken-diagnostic",
+    "crates/ken-elaborator",
+    "crates/ken-foundation",
+    "crates/ken-interp",
+    "crates/ken-kernel",
+    "crates/ken-runtime",
+    "crates/ken-verify",
+)
+OPTIMIZED_UNIT_TESTS = ("crates/ken-elaborator",)
+OPTIMIZED_LEVEL = "2"
+OPTIMIZED_ARGUMENTS = (
+    "-C", f"opt-level={OPTIMIZED_LEVEL}",
+    "-C", "debug-assertions=on",
+    "-C", "overflow-checks=on",
 )
 
 
@@ -67,6 +110,36 @@ def category_for(args, workspace, manifest=None):
     return "third_party_dependencies"
 
 
+def is_integration_test(args, workspace):
+    """Whether this is a test unit whose root source is under crates/<package>/tests/."""
+    if "--test" not in args or not workspace:
+        return False
+    for argument in args:
+        if argument.endswith(".rs") and os.path.isfile(argument):
+            root = os.path.relpath(os.path.realpath(argument), os.path.realpath(workspace))
+            parts = Path(root).parts
+            return len(parts) > 3 and parts[0] == "crates" and parts[2] == "tests"
+    return False
+
+
+def unit_kind(args, workspace, category):
+    if category != "test_binaries":
+        return category
+    return "integration_test" if is_integration_test(args, workspace) else "unit_test"
+
+
+def is_optimized(kind, package, name):
+    """Whether CI compiles this unit at OPTIMIZED_LEVEL."""
+    if kind == "workspace_crate_chain":
+        return package in OPTIMIZED_PACKAGES and not name.startswith("build_script_")
+    return kind == "unit_test" and package in OPTIMIZED_UNIT_TESTS
+
+
+def opt_level(args):
+    levels = [argument.split("=", 1)[1] for argument in args if argument.startswith("opt-level=")]
+    return levels[-1] if levels else "0"
+
+
 def append_record(path, record):
     if not path:
         raise RuntimeError("CI_RUSTC_TIMING_LOG is required")
@@ -96,6 +169,10 @@ def run_compiler(argv):
     workspace = os.environ.get("CI_RUSTC_TIMING_WORKSPACE") or os.environ.get("GITHUB_WORKSPACE")
     manifest = manifest_for(args)
     category = category_for(args, workspace, manifest)
+    package = package_label(manifest, workspace)
+    kind = unit_kind(args, workspace, category)
+    if is_optimized(kind, package, crate_name(args)):
+        args = [*args, *OPTIMIZED_ARGUMENTS]
     start_ns = time.monotonic_ns()
     try:
         result = subprocess.run([compiler, *args], close_fds=False, check=False)
@@ -107,10 +184,12 @@ def run_compiler(argv):
     record = {
         "category": category,
         "crate_name": crate_name(args),
-        "package": package_label(manifest, workspace),
+        "package": package,
         "start_ns": start_ns,
         "end_ns": end_ns,
         "return_code": return_code,
+        "kind": kind,
+        "opt_level": opt_level(args),
     }
     try:
         append_record(os.environ.get("CI_RUSTC_TIMING_LOG"), record)
@@ -163,6 +242,18 @@ def read_records(path):
     return records
 
 
+def missing_levels(records):
+    """The units this script should have optimized and did not see at that level."""
+    seen = {
+        (row.get("kind"), row.get("package"))
+        for row in records
+        if row.get("opt_level") == OPTIMIZED_LEVEL
+    }
+    wanted = [("workspace_crate_chain", package) for package in OPTIMIZED_PACKAGES]
+    wanted += [("unit_test", package) for package in OPTIMIZED_UNIT_TESTS]
+    return [f"{kind}:{package}" for kind, package in wanted if (kind, package) not in seen]
+
+
 def report(path, shard):
     if not Path(path).exists():
         records = []
@@ -191,6 +282,23 @@ def report(path, shard):
             f"compiler_units={len(rows)} unit_wall_seconds_sum={unit_seconds:.3f} "
             f"active_wall_seconds={active_seconds:.3f} failed_units={failed}"
         )
+    levels = {}
+    for row in records:
+        key = (row.get("kind", row["category"]), row.get("opt_level", "unknown"))
+        levels.setdefault(key, []).append(row["end_ns"] - row["start_ns"])
+    for (kind, level), times in sorted(levels.items()):
+        print(
+            f"CI_BUILD_LEVELS shard={shard} kind={kind} opt_level={level} "
+            f"compiler_units={len(times)} unit_wall_seconds_sum={sum(times) / 1_000_000_000:.3f}"
+        )
+    exit_code = 0
+    unoptimized = missing_levels(records)
+    if unoptimized:
+        print(
+            f"CI_BUILD_LEVELS shard={shard} status=not-optimized "
+            f"expected_opt_level={OPTIMIZED_LEVEL} units={','.join(unoptimized)}"
+        )
+        exit_code = 1
     missing = [category for category in CATEGORIES if not any(
         row["category"] == category for row in records
     )]
@@ -199,8 +307,8 @@ def report(path, shard):
             f"CI_BUILD_TIMING shard={shard} status=missing-timing-categories "
             f"categories={','.join(missing)}"
         )
-        return 1
-    return 0
+        exit_code = 1
+    return exit_code
 
 
 def main(argv):

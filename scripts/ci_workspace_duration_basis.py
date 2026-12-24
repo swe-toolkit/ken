@@ -9,30 +9,34 @@ import sys
 
 from ci_workspace_timings import validate_artifact
 
-RUN = "50599092850"
-HEAD = "ff79cb94ecbe95b6e8c196c0cf932989875b958d"
-SHARD_COUNTS = (1354, 1354, 1356, 1356, 1356, 208, 209, 222, 209, 209, 221, 209, 221)
+RUN = "51609854543"
+HEAD = "7232b65460171031823c8328d5b8a01d7660e249"
+SHARD_COUNTS = (1420, 1423, 1422, 1422, 1423, 253, 255, 248, 253, 253, 254, 248, 255)
 PATH = Path(f"docs/program/evidence/ci-workspace-run-{RUN}/duration-basis.jsonl")
 DERIVER = "scripts/ci_workspace_duration_basis.py"
-# To reproduce the snapshot, run the deriver at this commit.
-DERIVER_COMMIT = "acd745c5905f4729cb21041a962d5effb9b31188"
-DERIVER_SHA256 = "342fb1b1737c55c8799b462c1679515ec465ba92fd72e7d1f13b7d80893e5641"
+# To reproduce the snapshot, check out this commit and give the deriver the
+# run's downloaded realized-shard-* directories:
+#   python3 scripts/ci_workspace_duration_basis.py ARTIFACTS OUTPUT DERIVER_COMMIT
+# OUTPUT is then this file's snapshot, byte for byte. The three pins below can
+# only be written in a later commit; the deriver prints them.
+DERIVER_COMMIT = "5fffec450d364c18b31151ff22732dfb4eee687b"
+DERIVER_SHA256 = "cabee7e29ec1afc525c1efbd910e33fb74cdf7b0dc29f5fa5fb3265a81fd8437"
 RULE = "passed terminal records only; exclude all fallback estimates"
-RECORDS_SHA256 = "caa3427d204e47cf8a7c999f60c231d92187c98d2c088987d9226de1ef62f91a"
+RECORDS_SHA256 = "228bf5b8625bcaf1670d1d80a9824ed60e4f5d5a8362b2871c3615713a002318"
 RAW_SHA256 = (
-    "fe10d63c862fae154a8b0b3044c450457900d2d66ab340416d1aaa8913fb1444",
-    "8533e8772353df080b6255d9ebf52a460d269a246b4d48c42ca58656e7a9f6c3",
-    "e0221706e2c4f40d9147acb7a09521318bf3386ba12bf26774e7850537ae3152",
-    "59e6441c42428041efddbbf970e2f664a8b510cc796e1b45064ef84a709771bb",
-    "e16d2eda1e772f6c9dc977c5027bf0c1487dc78a58c5391323d6adf73574f089",
-    "5abefdec7082d75d08b770acde569395ec5ff8e413edfa5c9c4a33146242f14f",
-    "a398bcdaa2156db4c63e15ec0882d19acce60605bca6b4a567b25ffddaa5985d",
-    "14912b561fa1f094e92a9f424b804c8d07570e2768a8d73388997fa16d969327",
-    "3cd42e5d06187866eba80e864e14ac622505b8d784fd08e3361100000fbf8c74",
-    "5c12ca982ebd21b65389079920d4ba4c4c7aee69baf5892738e67f0875f36b6e",
-    "561153d08219dd8e3967b635118a5ca920cb5e14a63b72847887ef3e899839e9",
-    "6f629278f4e9a0d622089067bda150654a78a552186578bd0e3845c51fac1b8d",
-    "0acb90b5f92eaa7058ddf80371e9df5c986f52601f3b1d9624cb8670014b5448",
+    "1574bf4f90baf45d4ca5e72217ccc41e3ca88fff1add6cc3cc4a2f6cc4772f12",
+    "0be4ba6f8663ff854510edbc3bb32e3cb76ce9febb3510dbad72ca638247ad44",
+    "6a5cf043ab39bdb3e2b68f4655fb467fa97bd2dfa858ce40c4e6bb1f8db1ec3b",
+    "76ced4290fa838a558d05e731c9b0047de6e4a9eb8cc834ab5c715809eecff37",
+    "0f7463130b0ce62cdd01559ef8646f51d80e4f38d6dd4cf36be633e4a8a74bd5",
+    "b5c5e61faad3c6cf284cdd4fef6362546f50c4b4c085765a112444419f855af0",
+    "ccb413dc957b3468030cbfc47729f0eb7c34c3afc4ad4c9d85dc35b0d36092f8",
+    "b42f6401b633112ca86a37a4404170d43139b67075914b79d566a67fe9f36f1a",
+    "1d1debfec215473a1e99e1a31eff0473c402b1d1b7daf1067756c43ec083bad3",
+    "d977ff94fff0e8e982cfa24215513bfae930f5c207ffbe3a9360c7ef077daf25",
+    "799e5440e4f8040393c59ce7c1a5470567302c5526e4455a19f02b73083214b2",
+    "6abe2da0d6e090c3a6cfcafc131d23a1784d99d4e8bf4251b294af18fe2caeb8",
+    "5ef5c6b8ea4b2055c7f7425c83c9679ce53df4659d679e0b4d0fedb7c53bcf88",
 )
 
 
@@ -40,20 +44,22 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def validate(path):
+def validate(path, deriver=None, records=None):
+    """Read a snapshot, checking it against the pins unless told what to expect."""
+    deriver_commit, deriver_sha256 = deriver or (DERIVER_COMMIT, DERIVER_SHA256)
     try:
         header_line, body = path.read_bytes().split(b"\n", 1)
         h = json.loads(header_line)
         if (h["run_id"], h["head"], h["shard_count"], h["terminal_count"], h["exclusion"],
             h["deriver"]["path"], h["deriver"]["sha256"]) != (
                 RUN, HEAD, len(SHARD_COUNTS), sum(SHARD_COUNTS), RULE, DERIVER,
-                DERIVER_SHA256):
+                deriver_sha256):
             raise ValueError("incorrect source or derivation provenance")
-        if h["deriver"]["commit"] != DERIVER_COMMIT:
+        if h["deriver"]["commit"] != deriver_commit:
             raise ValueError("invalid derivation commit")
         if tuple(h["raw_sha256"]) != RAW_SHA256:
             raise ValueError("incorrect raw artifact SHA-256 list in shard order")
-        if sha256(body) != h["records_sha256"] or h["records_sha256"] != RECORDS_SHA256:
+        if sha256(body) != h["records_sha256"] or h["records_sha256"] != (records or RECORDS_SHA256):
             raise ValueError("duration rows do not match header digest")
         seen = {}
         counts = [0] * len(SHARD_COUNTS)
@@ -88,8 +94,10 @@ def read_workspace_durations(root, source_shards=None):
 
 def derive(source_dir, output, commit):
     git = ["git", "-C", str(Path(__file__).resolve().parent.parent), "show"]
-    if subprocess.check_output(git + [f"{commit}:{DERIVER}"]) != Path(__file__).read_bytes():
+    source = Path(__file__).read_bytes()
+    if subprocess.check_output(git + [f"{commit}:{DERIVER}"]) != source:
         raise ValueError("deriver differs from named commit")
+    source_sha256 = sha256(source)
     paths = {p.parent.name: p for p in source_dir.glob("realized-shard-*/workspace-timings.json")}
     if set(paths) != {f"realized-shard-{i}" for i in range(1, len(SHARD_COUNTS) + 1)}:
         raise ValueError("raw timing shard set must be exactly 1 through 13")
@@ -113,12 +121,15 @@ def derive(source_dir, output, commit):
     body = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in sorted(rows)).encode()
     header = {"run_id": RUN, "head": HEAD, "shard_count": len(SHARD_COUNTS),
               "terminal_count": len(identities), "exclusion": RULE, "raw_sha256": raw_hashes,
-              "deriver": {"path": DERIVER, "commit": commit, "sha256": sha256(Path(__file__).read_bytes())},
+              "deriver": {"path": DERIVER, "commit": commit, "sha256": source_sha256},
               "records_sha256": sha256(body)}
     output.write_bytes(json.dumps(header, sort_keys=True).encode() + b"\n" + body)
-    validate(output)
+    validate(output, deriver=(commit, source_sha256), records=header["records_sha256"])
+    return {"DERIVER_COMMIT": commit, "DERIVER_SHA256": source_sha256,
+            "RECORDS_SHA256": header["records_sha256"]}
 
 
 if __name__ == "__main__":
     source_dir, output, commit = sys.argv[1:]
-    derive(Path(source_dir), Path(output), commit)
+    for name, value in derive(Path(source_dir), Path(output), commit).items():
+        print(f'{name} = "{value}"')

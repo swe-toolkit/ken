@@ -561,7 +561,7 @@ fn calculated (calculation : Calculation) (left : Bytes) (right : Bytes) : Resul
         None ↦ Err Bytes Bytes not_a_number;
         Some b ↦
           let answer : Int → Result Bytes Bytes =
-            λvalue. Ok Bytes Bytes (decimal (bytes_concat left right) value)
+            λvalue. Ok Bytes Bytes (decimal value)
           in
             match calculation {
               Sum ↦ answer (add_int a b);
@@ -611,17 +611,17 @@ fn matched (evaluated : Bool) (text : Bytes) (pattern : Bytes) : Result Bytes By
                   None ↦ Ok Bytes Bytes b"0";
                   Some span ↦
                     match span {
-                      ByteSpan _ length ↦ Ok Bytes Bytes (small (nat_to_int length))
+                      ByteSpan _ length ↦ Ok Bytes Bytes (rendered (nat_to_int length))
                     }
                 }
             }
         }
   }
 
-fn length_of (text : Bytes) : Bytes = small (bytes_length text)
+fn length_of (text : Bytes) : Bytes = rendered (bytes_length text)
 
 fn index_of (text : Bytes) (wanted : Bytes) : Bytes =
-  small (first_place (bytes_to_list wanted) 1 (bytes_to_list text))
+  rendered (first_place (bytes_to_list wanted) 1 (bytes_to_list text))
 
 -- `place` is where the first of `octets` is.
 fn first_place (wanted : List UInt8) (place : Int) (octets : List UInt8) : Int =
@@ -674,11 +674,8 @@ fn part (octets : Bytes) (start : Int) (length : Int) : Bytes =
 one `-` before them. A `+` or a blank before them makes the text no number, and
 so do octets that are not UTF-8.
 
-`render_decimal` prints numbers below 10^16. A larger one is printed in parts of
-sixteen digits, the last part first. `room` bounds how many parts there are, one
-for each octet. Of two numbers with *m* and *n* digits, no sum, difference,
-product, quotient or remainder has more than *m* + *n* digits, so the two
-operands together are more room than any answer needs.
+`render_decimal` prints a number of any size from zero up, and the sign is put
+before it here.
 
 ```ken
 fn number (text : Bytes) : Option Int =
@@ -691,39 +688,14 @@ fn number (text : Bytes) : Option Int =
       }
   }
 
-fn decimal (room : Bytes) (value : Int) : Bytes =
+fn decimal (value : Int) : Bytes =
   match leq_int 0 value {
-    True ↦ digits (bytes_to_list room) value b"";
-    False ↦ bytes_concat b"-" (digits (bytes_to_list room) (sub_int 0 value) b"")
+    True ↦ rendered value;
+    False ↦ bytes_concat b"-" (rendered (sub_int 0 value))
   }
 
-fn digits (room : List UInt8) (value : Int) (later : Bytes) : Bytes =
-  match leq_int rendered_below value {
-    False ↦ bytes_concat (rendered value) later;
-    True ↦
-      match room {
-        Nil ↦ bytes_concat (rendered value) later;
-        Cons _ less ↦
-          digits
-            less
-            (div_int value rendered_below)
-            (bytes_concat (sixteen_digits (mod_int value rendered_below)) later)
-      }
-  }
-
--- A length or a place in an operand, which is always below 10^16.
-fn small (value : Int) : Bytes = rendered value
-
--- 10^16, the first number that `render_decimal` does not print.
-const rendered_below : Int = 10000000000000000
-
+-- A number from zero up.
 fn rendered (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
-
-fn sixteen_digits (value : Int) : Bytes =
-  let shown : Bytes =
-    rendered value
-  in
-    bytes_concat (part b"0000000000000000" 0 (sub_int 16 (bytes_length shown))) shown
 ```
 
 ## Empty or zero
@@ -1109,10 +1081,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   operands that are left. With the stack in the state there is one recursion on
   the operand list, one on the stack in `supply` and one in `reduce`. The checker
   accepts all three as they are.
-- **Numbers of any size need a printer.** `render_decimal` stops at 10^16 and
-  prints a wrong number above it without a complaint. The catalog has no printer
-  of an `Int` of any size, so `decimal` prints it in parts. `csplit` does the
-  same for two parts.
 - **`and_then` is private.** `Data.Sums.Combinators` defines it for `Result`,
   with its laws, but exports only `is_some`. So the tool has a copy.
 - **No number literal in a type.** A constructor's signature and a theorem's

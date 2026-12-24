@@ -248,6 +248,35 @@ class SelectionTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "duration rows do not match"):
                 basis.validate(path)
 
+    def test_deriver_validates_its_own_snapshot_before_the_pins_exist(self):
+        basis = importlib.import_module("ci_workspace_duration_basis")
+        with tempfile.TemporaryDirectory() as scratch:
+            source, output, raw = Path(scratch), Path(scratch) / "basis.jsonl", []
+            for shard in (1, 2):
+                path = source / f"realized-shard-{shard}" / "workspace-timings.json"
+                path.parent.mkdir()
+                path.write_text(json.dumps({
+                    "run_id": 7, "shard": shard, "shard_count": 2, "unit": "seconds",
+                    "records": [{"test_id": f"crate::file row_{shard}", "seconds": shard,
+                                 "result": "PASS"}], "fallbacks": []}))
+                raw.append(basis.sha256(path.read_bytes()))
+            commit = "c" * 40
+            with patch.multiple(basis, RUN="7", HEAD="d" * 40, SHARD_COUNTS=(1, 1),
+                                RAW_SHA256=tuple(raw)), \
+                    patch.object(basis.subprocess, "check_output",
+                                 return_value=Path(basis.__file__).read_bytes()):
+                pins = basis.derive(source, output, commit)
+                with self.assertRaisesRegex(SystemExit, "derivation provenance"):
+                    basis.validate(output)
+                for name in pins:
+                    wrong = {**pins, name: "0" * len(pins[name])}
+                    with self.subTest(wrong=name), patch.multiple(basis, **wrong):
+                        with self.assertRaisesRegex(SystemExit, "invalid workspace duration basis"):
+                            basis.validate(output)
+                with patch.multiple(basis, **pins):
+                    self.assertEqual(basis.validate(output), {
+                        "crate::file row_1": (1, 1), "crate::file row_2": (2, 2)})
+
     def test_workspace_read_set_inventory_covers_observed_read_mechanisms(self):
         targets, closures, packages, crate_dirs, _ = groups.metadata_targets(METADATA)
         individual = {directory: closures[pkg] for pkg, directory in packages.items()}

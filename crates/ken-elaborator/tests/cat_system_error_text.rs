@@ -61,7 +61,7 @@ fn eval_bytes(name: &str, env: &ElabEnv, store: &mut EvalStore) -> Vec<u8> {
 }
 
 // Expected bytes recorded from glibc 2.41, Linux x86-64, LC_ALL=C.
-const ERRNOS: &[(i64, &[u8])] = &[
+const ERRNOS: &[(i128, &[u8])] = &[
     (1, b"Operation not permitted"),
     (2, b"No such file or directory"),
     (3, b"No such process"),
@@ -195,7 +195,7 @@ const ERRNOS: &[(i64, &[u8])] = &[
     (133, b"Memory page has hardware error"),
 ];
 
-const UNLISTED: &[(i64, &[u8])] = &[
+const UNLISTED: &[(i128, &[u8])] = &[
     (0, b"Unknown error 0"),
     (-1, b"Unknown error -1"),
     (41, b"Unknown error 41"),
@@ -203,6 +203,12 @@ const UNLISTED: &[(i64, &[u8])] = &[
     (134, b"Unknown error 134"),
     (-2147483648, b"Unknown error -2147483648"),
     (2147483647, b"Unknown error 2147483647"),
+    (100000000000000000, b"Unknown error 100000000000000000"),
+    (18446744073709551616, b"Unknown error 18446744073709551616"),
+    (
+        -18446744073709551616,
+        b"Unknown error -18446744073709551616",
+    ),
 ];
 
 const CAUSES: &[(&str, &[u8])] = &[
@@ -220,7 +226,7 @@ const CAUSES: &[(&str, &[u8])] = &[
     ("Revoked", b"Capability revoked"),
 ];
 
-fn int_expr(n: i64) -> String {
+fn int_expr(n: i128) -> String {
     if n < 0 {
         format!("(sub_int (0 : Int) ({} : Int))", n.unsigned_abs())
     } else {
