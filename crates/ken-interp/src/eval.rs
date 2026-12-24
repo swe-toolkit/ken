@@ -154,6 +154,8 @@ pub struct EvalStore {
     /// `Cons` are polymorphic, so the same ids construct both element types.
     pub list_char_ids: Option<ListCharIds>,
     checked_nat: Option<CheckedNatIds>,
+    /// Placeholders held by the type comparisons now running (`types_equal`).
+    placeholders: u32,
 }
 
 impl EvalStore {
@@ -184,6 +186,7 @@ impl EvalStore {
             capacity_error: None,
             list_char_ids: None,
             checked_nat,
+            placeholders: 0,
         }
     }
 
@@ -463,6 +466,10 @@ const PAIR_TYPE_ID: u32 = u32::MAX;
 /// Chosen one below `PAIR_TYPE_ID` so a future 2-field synthetic can't collide
 /// with `Pair` (both use `Record` in the K3 store, distinguished by `type_id`).
 const QUOT_CLASS_TYPE_ID: u32 = u32::MAX - 1;
+
+/// The first placeholder of a type comparison (`types_equal`); further ones
+/// count down from here. No declaration has such an id.
+const FIRST_PLACEHOLDER_ID: u32 = u32::MAX - 2;
 
 /// Convert an `EvalVal` to a K3 `Value` for interning.
 /// Returns `None` if the value cannot be represented as a K3 compound
@@ -1237,28 +1244,18 @@ fn method_reads(method: &Term, skip: usize, globals: &GlobalEnv) -> bool {
 
 // ── observational reductions ─────────────────────────────────────────────────
 
-/// `castReduce A B e a` — C5 regularity: when `A` and `B` are the same
-/// canonical type value, `cast A B e a → a` for ANY proof `e`. `Eq` proofs are
-/// proof-irrelevant at the value layer (`42 §3.3`, `16 §1.2`), and the kernel's
-/// regularity likewise never inspects `e` (`obs.rs` `cast_reduce`).
-///
-/// The structural C6 push between distinct same-head types and the
-/// `cast Type Type` edge cases remain out of this release's scope and yield
-/// `Unknown` (`16 §9.1` oracle; not locked, not an error).
+/// `cast_reduce_in` for value-layer tests, with no declarations in scope.
+#[cfg(test)]
 fn cast_reduce(a_ty: EvalVal, b_ty: EvalVal, eq: EvalVal, val: EvalVal) -> EvalVal {
-    // cast on unknown = unknown (`42 §4`), for every operand.
-    if [&a_ty, &b_ty, &eq, &val]
-        .iter()
-        .any(|v| matches!(v, EvalVal::Unknown))
-    {
-        return EvalVal::Unknown;
-    }
-    if eq_type_eq(&a_ty, &b_ty) {
-        return val;
-    }
-    EvalVal::Unknown
+    let mut store = EvalStore::without_checked_nat();
+    cast_reduce_in(a_ty, b_ty, eq, val, &GlobalEnv::new(), &mut store)
 }
 
+/// `castReduce A B e a`. An unknown operand gives unknown (`42 §4`). C5
+/// regularity: between equal types the value is returned for ANY proof `e`.
+/// `Eq` proofs are proof-irrelevant at the value layer (`42 §3.3`, `16 §1.2`),
+/// and the kernel's regularity likewise never inspects `e`.
+///
 /// `cast A B e a` with C6's parameters-only push (`16 §3.2`, inductive
 /// case): when `A` and `B` are the same family at agreeing indices and `a` is
 /// constructor-headed, the reduct is the constructor re-applied at `B`'s
@@ -1282,10 +1279,25 @@ fn cast_reduce_in(
     if [&a_ty, &b_ty, &eq, &val]
         .iter()
         .any(|v| matches!(v, EvalVal::Unknown))
-        || eq_type_eq(&a_ty, &b_ty)
     {
-        return cast_reduce(a_ty, b_ty, eq, val);
+        return EvalVal::Unknown;
     }
+    if types_equal(&a_ty, &b_ty, globals, store) {
+        return val;
+    }
+    cast_between_unequal(a_ty, b_ty, eq, val, globals, store)
+}
+
+/// `cast_reduce_in` after its operands are known and its types were found
+/// unequal, so that a caller that has compared them does not compare again.
+fn cast_between_unequal(
+    a_ty: EvalVal,
+    b_ty: EvalVal,
+    eq: EvalVal,
+    val: EvalVal,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> EvalVal {
     match (&a_ty, &b_ty) {
         (EvalVal::PiTy { .. }, EvalVal::PiTy { .. }) => {
             cast_push_pi(&a_ty, &b_ty, eq, val, store).unwrap_or(EvalVal::Unknown)
@@ -1426,7 +1438,7 @@ fn cast_push_params(
     if !source[m..]
         .iter()
         .zip(target[m..].iter())
-        .all(|(i, j)| eq_type_eq(i, j))
+        .all(|(i, j)| types_equal(i, j, globals, store))
     {
         return None;
     }
@@ -1460,7 +1472,7 @@ fn cast_push_params(
         telescope = rest;
         let from = eval(&source_env, field_ty, globals, store);
         let to = eval(&target_env, field_ty, globals, store);
-        let moved = if eq_type_eq(&from, &to) {
+        let moved = if types_equal(&from, &to, globals, store) {
             field.clone()
         } else if !values_agree(&from, &to, true)
             // A plain difference stays stuck, as in the kernel. A field that
@@ -1471,7 +1483,7 @@ fn cast_push_params(
         {
             return None;
         } else {
-            cast_reduce_in(from, to, eq.clone(), field.clone(), globals, store)
+            cast_between_unequal(from, to, eq.clone(), field.clone(), globals, store)
         };
         if matches!(moved, EvalVal::Unknown) {
             return None;
@@ -1487,7 +1499,8 @@ fn cast_push_params(
     }
     indices.reverse();
     for (index, expected) in indices.iter().skip(m).zip(target[m..].iter()) {
-        if !eq_type_eq(&eval(&target_env, index, globals, store), expected) {
+        let made = eval(&target_env, index, globals, store);
+        if !types_equal(&made, expected, globals, store) {
             return None;
         }
     }
@@ -1575,6 +1588,12 @@ fn eq_reduce(
     EvalVal::Unknown
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Pairs of values or terms that `types_equal` compared, in either reading.
+    static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Structural value equality (not alpha-eq of closed terms). Used both for
 /// C5 type endpoints and for J-beta's checked, erased equation endpoints
 /// (`15 §4`). Pair components compare structurally; closures fail closed.
@@ -1591,6 +1610,8 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
     // long constructor spine is walked on the heap, not the native stack.
     let mut work = vec![(a, b)];
     while let Some((a, b)) = work.pop() {
+        #[cfg(test)]
+        COMPARED.with(|count| count.set(count.get() + 1));
         let agree = match (a, b) {
             (EvalVal::TypeUniverse(la), EvalVal::TypeUniverse(lb)) => la.equiv(lb),
             (EvalVal::OmegaUniverse(la), EvalVal::OmegaUniverse(lb)) => la.equiv(lb),
@@ -1657,18 +1678,21 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
                     cod: bc,
                     env: be,
                 },
+            )
+            | (
+                EvalVal::PiTy {
+                    dom: ad,
+                    cod: ac,
+                    env: ae,
+                },
+                EvalVal::PiTy {
+                    dom: bd,
+                    cod: bc,
+                    env: be,
+                },
             ) => {
                 work.push((&**ad, &**bd));
-                if !up_to_closures {
-                    work.extend(ae.iter().zip(be.iter()));
-                }
-                up_to_closures || (ac == bc && ae.len() == be.len())
-            }
-            // The value layer cannot settle whether two codomains agree, so
-            // like two functions these are at most not refuted.
-            (EvalVal::PiTy { dom: ad, .. }, EvalVal::PiTy { dom: bd, .. }) => {
-                work.push((&**ad, &**bd));
-                up_to_closures
+                up_to_closures || push_mentioned_captures(ac, ae, bc, be, &mut work)
             }
             (
                 EvalVal::Ctor {
@@ -1693,6 +1717,210 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
         }
     }
     true
+}
+
+/// Two codomains under one binder are the same term, and every captured value
+/// that the term mentions is queued to be compared. The others cannot matter.
+fn push_mentioned_captures<'a>(
+    a: &Term,
+    a_env: &'a [EvalVal],
+    b: &Term,
+    b_env: &'a [EvalVal],
+    work: &mut Vec<(&'a EvalVal, &'a EvalVal)>,
+) -> bool {
+    if a != b {
+        return false;
+    }
+    // Index 0 is the binder; index i + 1 is the i-th capture from the end.
+    let longest = a_env.len().max(b_env.len());
+    for i in (0..longest).filter(|i| term_var_free(a, i + 1)) {
+        match (a_env.iter().rev().nth(i), b_env.iter().rev().nth(i)) {
+            (Some(x), Some(y)) => work.push((x, y)),
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Whether two types, or two indices, are equal, so that a cast between them
+/// returns its value unchanged (C5, `16 §3.2`).
+///
+/// Two readings, either of which suffices. They are tried once each, here and
+/// not at every level, so the work is their sum and not a product per level.
+/// The first compares the types as written and evaluates nothing. The second
+/// compares what they evaluate to.
+fn types_equal(a: &EvalVal, b: &EvalVal, globals: &GlobalEnv, store: &mut EvalStore) -> bool {
+    if eq_type_eq(a, b) {
+        return true;
+    }
+    let held = store.placeholders;
+    let equal = types_equal_by_value(a, b, globals, store);
+    store.placeholders = held;
+    equal
+}
+
+/// Compare two function types, or two pair types, by evaluating both codomains
+/// at one shared argument that nothing is known about. What holds there holds
+/// at every argument. No function value is ever compared (`42 §1`).
+///
+/// The argument is a placeholder: a type former that no declaration has. No
+/// evaluation step can inspect one, so a match on it is stuck, and applying it
+/// records the arguments. Each binder has its own, or `(a : A) × (b : A) × F a`
+/// would equal the same type ending in `F b`.
+///
+/// Where an evaluation is stuck, both sides must apply the same named function,
+/// type or constructor, and their arguments are compared one by one in the same
+/// way. Anything else is unequal.
+fn types_equal_by_value(
+    a: &EvalVal,
+    b: &EvalVal,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> bool {
+    let mut work = vec![(a.clone(), b.clone())];
+    while let Some((a, b)) = work.pop() {
+        #[cfg(test)]
+        COMPARED.with(|count| count.set(count.get() + 1));
+        let args = match (&a, &b) {
+            (
+                EvalVal::SigmaTy {
+                    dom: ad,
+                    cod: ac,
+                    env: ae,
+                },
+                EvalVal::SigmaTy {
+                    dom: bd,
+                    cod: bc,
+                    env: be,
+                },
+            )
+            | (
+                EvalVal::PiTy {
+                    dom: ad,
+                    cod: ac,
+                    env: ae,
+                },
+                EvalVal::PiTy {
+                    dom: bd,
+                    cod: bc,
+                    env: be,
+                },
+            ) => {
+                work.push(((**ad).clone(), (**bd).clone()));
+                let placeholder = EvalVal::IndFormerVal {
+                    id: GlobalId(FIRST_PLACEHOLDER_ID - store.placeholders),
+                };
+                store.placeholders += 1;
+                let ae = env_extend(ae, placeholder.clone());
+                let be = env_extend(be, placeholder);
+                if !push_codomain_values((ac, &ae), (bc, &be), &mut work, globals, store) {
+                    return false;
+                }
+                continue;
+            }
+            (
+                EvalVal::IndTypeApp { id: ia, args: aa },
+                EvalVal::IndTypeApp { id: ib, args: ba },
+            )
+            | (
+                EvalVal::OpaquePrimType { id: ia, args: aa },
+                EvalVal::OpaquePrimType { id: ib, args: ba },
+            ) if ia == ib && aa.len() == ba.len() => aa.iter().zip(ba.iter()),
+            (EvalVal::Ctor { id: ia, args: aa }, EvalVal::Ctor { id: ib, args: ba })
+                if ia == ib && aa.len() == ba.len() =>
+            {
+                aa.iter().zip(ba.iter())
+            }
+            (EvalVal::Pair { fst: af, snd: asnd }, EvalVal::Pair { fst: bf, snd: bsnd }) => {
+                work.push(((**af).clone(), (**bf).clone()));
+                work.push(((**asnd).clone(), (**bsnd).clone()));
+                continue;
+            }
+            (a, b) => {
+                if !eq_type_eq(a, b) {
+                    return false;
+                }
+                continue;
+            }
+        };
+        work.extend(args.map(|(x, y)| (x.clone(), y.clone())));
+    }
+    true
+}
+
+/// Queue the values of two codomains, or of the arguments they give to one
+/// named head where a value is stuck. False where they cannot be compared.
+fn push_codomain_values(
+    (a, a_env): (&Term, &Env),
+    (b, b_env): (&Term, &Env),
+    work: &mut Vec<(EvalVal, EvalVal)>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> bool {
+    let mut terms = vec![(a, b)];
+    while let Some((a, b)) = terms.pop() {
+        #[cfg(test)]
+        COMPARED.with(|count| count.set(count.get() + 1));
+        let x = eval(a_env, a, globals, store);
+        let y = eval(b_env, b, globals, store);
+        if !is_stuck(&x) && !is_stuck(&y) {
+            work.push((x, y));
+            continue;
+        }
+        let ((f, xs), (g, ys)) = (named_spine(a), named_spine(b));
+        if f.is_none() || f != g || xs.is_empty() || xs.len() != ys.len() {
+            return false;
+        }
+        terms.extend(xs.into_iter().zip(ys));
+    }
+    true
+}
+
+/// Some part that a comparison would read is stuck: a component, or a captured
+/// value that a codomain mentions.
+fn is_stuck(value: &EvalVal) -> bool {
+    let mut work = vec![value];
+    while let Some(value) = work.pop() {
+        match value {
+            EvalVal::Neutral | EvalVal::Unknown => return true,
+            EvalVal::IndTypeApp { args, .. } | EvalVal::OpaquePrimType { args, .. } => {
+                work.extend(args.iter())
+            }
+            EvalVal::Ctor { args, .. } => work.extend(args.iter()),
+            EvalVal::Pair { fst, snd } => work.extend([&**fst, &**snd]),
+            EvalVal::SigmaTy { dom, cod, env } | EvalVal::PiTy { dom, cod, env } => {
+                work.push(dom);
+                work.extend(
+                    env.iter()
+                        .rev()
+                        .enumerate()
+                        .filter(|(i, _)| term_var_free(cod, i + 1))
+                        .map(|(_, captured)| captured),
+                );
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A term as a named head and its arguments; no head where it is anything else.
+fn named_spine(mut term: &Term) -> (Option<GlobalId>, Vec<&Term>) {
+    let mut args = Vec::new();
+    loop {
+        match term {
+            Term::App(f, arg) => {
+                args.push(&**arg);
+                term = f;
+            }
+            Term::Ascript(inner, _) => term = inner,
+            Term::Const { id, .. } | Term::IndFormer { id, .. } | Term::Constructor { id, .. } => {
+                args.reverse();
+                return (Some(*id), args);
+            }
+            _ => return (None, args),
+        }
+    }
 }
 
 /// A value that only application can observe: a closure, an unsaturated
@@ -1871,55 +2099,111 @@ mod ds5b_cast_regular_tests {
         );
     }
 
-    // Promise class: durable invariant. MEASURED: the value-layer C5 comparator
-    // accepts identical Σ coordinates and refuses independent changes to the
-    // domain, codomain, environment length, and each of two captured entries.
-    // CLAIMED: this sufficient-only arm cannot ignore a later captured entry.
-    // THE GAP: this unit test does not infer or kernel-check these synthetic
-    // type values; the CLI C5 test supplies the checked source-level route.
+    // Promise class: durable invariant. MEASURED: a cast between two pair or
+    // function types whose codomain is `Vec A x`-shaped, `A` and `x` captured,
+    // returns its value when the types agree, and refuses when the domain, the
+    // codomain, or either mentioned capture changes. Changing a capture that
+    // the codomain does not mention, or adding one, does not block it.
+    // CLAIMED: the comparison reads exactly what the types say. THE GAP: these
+    // are synthetic types; `rt_interp_pair_type_agreement` has checked ones.
     #[test]
-    fn sigma_type_cast_requires_matching_domain_codomain_and_environment() {
-        let sigma = |dom_id, cod, env| EvalVal::SigmaTy {
-            dom: Rc::new(EvalVal::OpaquePrimType {
-                id: GlobalId(dom_id),
-                args: Rc::new(vec![]),
-            }),
+    fn binder_type_cast_requires_matching_domain_codomain_and_mentioned_captures() {
+        let opaque = |id| EvalVal::OpaquePrimType {
+            id: GlobalId(id),
+            args: Rc::new(vec![]),
+        };
+        // Under the binder 0: the last capture is 1, the first of three is 3.
+        let applied = |first, second| {
+            let head = Term::app(Term::indformer(GlobalId(503), vec![]), Term::var(first));
+            Term::app(head, Term::var(second))
+        };
+        let captured = |a, unmentioned, b| [a, unmentioned, b].map(EvalVal::Int).to_vec();
+        let pair = |dom_id, cod, env| EvalVal::SigmaTy {
+            dom: Rc::new(opaque(dom_id)),
             cod: Rc::new(cod),
             env: Rc::new(env),
         };
-        let captured = || vec![EvalVal::Int(1), EvalVal::Int(3)];
-        let source = sigma(17, Term::Var(0), captured());
+        let function = |dom_id, cod, env| EvalVal::PiTy {
+            dom: Rc::new(opaque(dom_id)),
+            cod: Rc::new(cod),
+            env: Rc::new(env),
+        };
         let payload = EvalVal::Int(47);
-        assert_eq!(
-            cast_reduce(
-                source.clone(),
-                sigma(17, Term::Var(0), captured()),
-                EvalVal::Neutral,
-                payload.clone()
-            ),
-            payload
-        );
-        for (coordinate, target) in [
-            ("domain", sigma(18, Term::Var(0), captured())),
-            ("codomain", sigma(17, Term::Var(1), captured())),
-            (
-                "environment length",
-                sigma(17, Term::Var(0), vec![EvalVal::Int(1)]),
-            ),
-            (
-                "first environment entry",
-                sigma(17, Term::Var(0), vec![EvalVal::Int(2), EvalVal::Int(3)]),
-            ),
-            (
-                "later environment entry",
-                sigma(17, Term::Var(0), vec![EvalVal::Int(1), EvalVal::Int(2)]),
-            ),
+        let formers: [&dyn Fn(u32, Term, Env) -> EvalVal; 2] = [&pair, &function];
+        for (former, name) in formers.into_iter().zip(["pair", "function"]) {
+            let source = former(17, applied(3, 1), captured(1, 2, 3));
+            let cast = |target| {
+                let value = payload.clone();
+                cast_reduce(source.clone(), target, EvalVal::Neutral, value)
+            };
+            let longer = [vec![EvalVal::Int(9)], captured(1, 2, 3)].concat();
+            for (case, target) in [
+                ("same", former(17, applied(3, 1), captured(1, 2, 3))),
+                ("unmentioned", former(17, applied(3, 1), captured(1, 9, 3))),
+                ("longer environment", former(17, applied(3, 1), longer)),
+            ] {
+                assert_eq!(cast(target), payload, "{name}: {case}");
+            }
+            for (case, target) in [
+                ("domain", former(18, applied(3, 1), captured(1, 2, 3))),
+                ("codomain", former(17, applied(3, 2), captured(1, 2, 3))),
+                ("binder", former(17, applied(3, 0), captured(1, 2, 3))),
+                ("first", former(17, applied(3, 1), captured(9, 2, 3))),
+                ("last", former(17, applied(3, 1), captured(1, 2, 9))),
+            ] {
+                let refused = match cast(target) {
+                    EvalVal::Unknown => true,
+                    // A function's cast waits for its call.
+                    EvalVal::Closure { .. } => name == "function",
+                    _ => false,
+                };
+                assert!(refused, "{name}: {case} mismatch must not agree");
+            }
+        }
+    }
+
+    // Promise class: durable invariant (AC-3). MEASURED: how many pairs of
+    // values or terms one comparison of two left-nested pair types looks at,
+    // at depths 4, 8 and 16, for types equal as written, equal only by value,
+    // and different, in each case at the innermost level. Doubling the added
+    // depth doubles the added count. CLAIMED: the work is linear in the depth,
+    // in both readings together; comparing the inner type once more as a
+    // capture would double it per level. THE GAP: a type that mentions its
+    // parameter twice is itself twice as large per level.
+    #[test]
+    fn comparing_nested_pair_types_is_linear_in_the_depth() {
+        let former = || Term::indformer(GlobalId(503), vec![]);
+        let opaque = EvalVal::IndFormerVal { id: GlobalId(17) };
+        let pair = |dom, cod, inner| EvalVal::SigmaTy {
+            dom: Rc::new(dom),
+            cod: Rc::new(cod),
+            env: Rc::new(vec![EvalVal::Int(0), inner]),
+        };
+        // `fn P (u : Nat) (a : Type) : Type = (h : a) × V`, applied `depth`
+        // times to `(h : W) × V k`, whose second part is `innermost`.
+        let nested = |depth: usize, innermost: Term, k| {
+            let applied = Term::app(former(), innermost);
+            let base = pair(opaque.clone(), applied, EvalVal::Int(k));
+            (0..depth).fold(base, |ty, _| pair(ty.clone(), former(), ty))
+        };
+        let literal = |n: i64| Term::IntLit(BigInt::from(n));
+        let count = |depth, right: &(Term, i64), equal| {
+            let left = nested(depth, Term::var(1), 1);
+            let right = nested(depth, right.0.clone(), right.1);
+            let mut store = EvalStore::without_checked_nat();
+            COMPARED.with(|count| count.set(0));
+            let found = types_equal(&left, &right, &GlobalEnv::new(), &mut store);
+            assert_eq!(found, equal, "depth {depth}");
+            COMPARED.with(|count| count.get())
+        };
+        for (case, right, equal) in [
+            ("as written", (Term::var(1), 1), true),
+            ("by value", (literal(1), 1), true),
+            ("different", (Term::var(1), 2), false),
         ] {
-            assert_eq!(
-                cast_reduce(source.clone(), target, EvalVal::Neutral, payload.clone()),
-                EvalVal::Unknown,
-                "{coordinate} mismatch must not cast"
-            );
+            let [low, middle, high] = [4, 8, 16].map(|depth| count(depth, &right, equal));
+            assert!(low < middle, "{case}: {low}, {middle}");
+            assert_eq!(high - middle, 2 * (middle - low), "{case}");
         }
     }
 }
