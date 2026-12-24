@@ -1,0 +1,15 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+
+fn size (o : Option Bytes) : Int = match o { None ↦ 1; Some b ↦ add_int 2 (bytes_length b) }
+
+-- Three octets, and twice a span that passes the end: 5 + 1 + 1.
+const known : Int =
+  add_int (size (bytes_slice (bytes_encode "0123456789") 2 3))
+    (add_int (size (bytes_slice (bytes_encode "0123456789") 8 3))
+      (size (bytes_slice (bytes_encode "0123456789") 11 0)))
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw known))

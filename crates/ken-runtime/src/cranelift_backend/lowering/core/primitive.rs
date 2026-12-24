@@ -159,7 +159,7 @@ impl NativePrimitive {
             Self::OrBool => OperandRoute::Scalar(ScalarOperand::Bool),
             Self::BytesLength => OperandRoute::CarriedBytes,
             Self::BytesAt => OperandRoute::BytesAndIndex,
-            Self::BytesSlice => OperandRoute::SpecializedOnly,
+            Self::BytesSlice => OperandRoute::Emitted,
             Self::BytesConcat => OperandRoute::Emitted,
             Self::BytesEncode => OperandRoute::Emitted,
             Self::BytesDecode => OperandRoute::Emitted,
@@ -240,7 +240,7 @@ mod operand_table_tests {
             (NativePrimitive::OrBool, OperandRoute::Scalar(ScalarOperand::Bool)),
             (NativePrimitive::BytesLength, OperandRoute::CarriedBytes),
             (NativePrimitive::BytesAt, OperandRoute::BytesAndIndex),
-            (NativePrimitive::BytesSlice, OperandRoute::SpecializedOnly),
+            (NativePrimitive::BytesSlice, OperandRoute::Emitted),
             (NativePrimitive::BytesConcat, OperandRoute::Emitted),
             (NativePrimitive::BytesEncode, OperandRoute::Emitted),
             (NativePrimitive::BytesDecode, OperandRoute::Emitted),
@@ -266,6 +266,7 @@ use unicode_normalization::UnicodeNormalization;
 
 #[cfg(test)]
 mod tests;
+mod slice;
 mod text;
 pub(super) use text::declare_text_nfc;
 
@@ -400,6 +401,20 @@ impl<'a> Lowering<'a> {
                         ).map(LoweringOperand::Carried);
                     }
                 }
+            } else if native == Some(NativePrimitive::BytesSlice) {
+                // Literal Bytes with two known bounds still use the fold below.
+                if !matches!(
+                    lowered_args.as_slice(),
+                    [
+                        LoweringOperand::Specialized(Lowered::Bytes(_)),
+                        LoweringOperand::Specialized(Lowered::Int { known: Some(_), .. }),
+                        LoweringOperand::Specialized(Lowered::Int { known: Some(_), .. }),
+                    ],
+                ) {
+                    return self.lower_dynamic_bytes_slice(
+                        builder, static_origin, &lowered_args, &primitive.partiality,
+                    ).map(LoweringOperand::Carried);
+                }
             } else if native == Some(NativePrimitive::BytesEncode) {
                 // A literal String still uses the specialized fold below.
                 if let [operand @ LoweringOperand::Carried(_)] = lowered_args.as_slice() {
@@ -477,20 +492,7 @@ impl<'a> Lowering<'a> {
                 .into_iter()
                 .map(|arg| match arg {
                     LoweringOperand::Specialized(Lowered::BorrowedNativeValue { .. }) => {
-                        // Borrowed ingress supplies only Bytes and constructors. A
-                        // process-family match can emit a borrowed leaf even for a
-                        // list whose checked element type cannot come from ingress.
-                        // Fail closed in that leaf rather than rejecting the unit.
-                        let failure = builder.ins().iconst(types::I64, -1);
-                        builder.ins().return_(&[failure]);
-                        self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
-                        let unreachable = builder.create_block();
-                        builder.switch_to_block(unreachable);
-                        let zero = builder.ins().iconst(types::I64, 0);
-                        Ok(match kind {
-                            ScalarOperand::Int => self.lower_dynamic_small_int(builder, zero),
-                            ScalarOperand::Bool => Lowered::Bool { value: zero, known: None },
-                        })
+                        self.abort_borrowed_scalar(builder, kind)
                     }
                     LoweringOperand::Specialized(value) => Ok(value),
                     LoweringOperand::Carried(word) => {
@@ -642,6 +644,27 @@ impl<'a> Lowering<'a> {
         // ⭐ Back onto the spine: a primitive's result is a fresh specialized
         // value re-entering the phase sum.
         lowered.map(LoweringOperand::Specialized)
+    }
+
+    /// Borrowed ingress supplies only Bytes and constructors. A process-family
+    /// match can emit a borrowed leaf even for a list whose checked element type
+    /// cannot come from ingress. Fail closed in that leaf rather than rejecting
+    /// the unit.
+    fn abort_borrowed_scalar(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        kind: ScalarOperand,
+    ) -> Result<Lowered, CraneliftBackendError> {
+        let failure = builder.ins().iconst(types::I64, -1);
+        builder.ins().return_(&[failure]);
+        self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
+        let unreachable = builder.create_block();
+        builder.switch_to_block(unreachable);
+        let zero = builder.ins().iconst(types::I64, 0);
+        Ok(match kind {
+            ScalarOperand::Int => self.lower_dynamic_small_int(builder, zero),
+            ScalarOperand::Bool => Lowered::Bool { value: zero, known: None },
+        })
     }
 
     fn lower_int_binop(
@@ -1271,9 +1294,9 @@ impl<'a> Lowering<'a> {
             },
         ) = (bytes, start, len)
         else {
-            return Err(unsupported(LoweringCause::Fragment,
+            return Err(unsupported(LoweringCause::PlannerInvariant,
                 "PrimitiveCall",
-                "bytes_slice requires Bytes and statically known Int bounds",
+                "the bytes_slice fold takes literal Bytes and two known bounds",
             ));
         };
         let value = usize::try_from(start)

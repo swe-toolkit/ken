@@ -1,0 +1,115 @@
+program capabilities FS AFull
+
+-- One slice made at run time. The arguments are JOB START LENGTH and, for every
+-- job but 'l' and 'm', TEXT. The answer is "none", or the slice in brackets.
+--
+--   a   TEXT, with each bound used where it is computed
+--   c   the same, with the text and both bounds carried through a recursive
+--       function's parameters
+--   j   TEXT joined to itself
+--   l   the literal "0123456789abcdef", each bound used where it is computed
+--   m   the same literal, with both bounds carried
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+fn digits_value (acc : Int) (xs : List UInt8) : Int =
+  match xs {
+    Nil ↦ acc;
+    Cons d rest ↦
+      digits_value (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int d) (48 : Int))) rest
+  }
+
+fn signed (octets : List UInt8) : Int =
+  match octets {
+    Nil ↦ (0 : Int);
+    Cons first rest ↦
+      match eq_int (uint8_to_int first) (45 : Int) {
+        True ↦ sub_int (0 : Int) (digits_value (0 : Int) rest);
+        False ↦ digits_value (0 : Int) octets
+      }
+  }
+
+fn number (text : Bytes) : Int = signed (bytes_to_list text)
+
+fn shown (slice : Option Bytes) : Bytes =
+  match slice {
+    None ↦ b"none";
+    Some octets ↦ bytes_concat (bytes_concat b"[" octets) b"]"
+  }
+
+fn carried (turns : List UInt8) (text : Bytes) (start : Int) (length : Int) : Bytes =
+  match turns {
+    Nil ↦ shown (bytes_slice text start length);
+    Cons _ rest ↦ carried rest text start length
+  }
+
+fn carried_bounds (turns : List UInt8) (start : Int) (length : Int) : Bytes =
+  match turns {
+    Nil ↦ shown (bytes_slice b"0123456789abcdef" start length);
+    Cons _ rest ↦ carried_bounds rest start length
+  }
+
+fn from_text (job : Int) (start : Bytes) (length : Bytes) (text : Bytes) : Bytes =
+  match eq_int job (97 : Int) {
+    True ↦
+      shown
+        (bytes_slice text (add_int (number start) (0 : Int)) (add_int (number length) (0 : Int)));
+    False ↦
+      match eq_int job (99 : Int) {
+        True ↦ carried (bytes_to_list b"turns") text (number start) (number length);
+        False ↦ shown (bytes_slice (bytes_concat text text) (number start) (number length))
+      }
+  }
+
+fn from_literal (job : Int) (start : Bytes) (length : Bytes) : Bytes =
+  match eq_int job (108 : Int) {
+    True ↦
+      shown
+        (bytes_slice
+          b"0123456789abcdef"
+          (add_int (number start) (0 : Int))
+          (add_int (number length) (0 : Int)));
+    False ↦ carried_bounds (bytes_to_list b"turns") (number start) (number length)
+  }
+
+fn letter (text : Bytes) : Int =
+  match bytes_at text 0 {
+    None ↦ (0 : Int);
+    Some octet ↦ uint8_to_int octet
+  }
+
+fn answer (arguments : List Bytes) : Bytes =
+  match arguments {
+    Nil ↦ b"no job";
+    Cons job rest ↦
+      match rest {
+        Nil ↦ b"no start";
+        Cons start more ↦
+          match more {
+            Nil ↦ b"no length";
+            Cons length texts ↦
+              match texts {
+                Nil ↦ from_literal (letter job) start length;
+                Cons text _ ↦ from_text (letter job) start length text
+              }
+          }
+      }
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      host_bind
+        AFull
+        (Result IOError Unit)
+        ExitCode
+        (host_console
+          AFull
+          (Result IOError Unit)
+          (write ConsoleStream.Stdout (answer arguments)))
+        (λ_. host_pure AFull ExitCode ExitCode.Success)
+  }

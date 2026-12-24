@@ -29,7 +29,7 @@ pub(in crate::cranelift_backend::lowering::core) fn declare_text_nfc<M: Module>(
 /// one. No claim moves a published table today (`BoundaryRegion::reserve` says
 /// why), so this keeps the code correct if one ever does; no test can show it.
 #[derive(Clone, Copy)]
-enum TextSource {
+pub(super) enum TextSource {
     Carried(CarriedBoundaryWord),
     /// Host or process-input memory, which no claim moves.
     Span { data: Value, len: Value },
@@ -113,7 +113,7 @@ impl<'a> Lowering<'a> {
         Ok(builder.block_params(done)[0])
     }
 
-    fn store_text_byte(
+    pub(super) fn store_text_byte(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         word: CarriedBoundaryWord,
@@ -146,7 +146,7 @@ impl<'a> Lowering<'a> {
         Ok(value)
     }
 
-    fn view_text(
+    pub(super) fn view_text(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         source: TextSource,
@@ -591,28 +591,12 @@ impl<'a> Lowering<'a> {
                 "bytes_decode's checked result constructors are not the planned ones",
             ));
         }
-        let source = match operand {
-            LoweringOperand::Carried(word) => TextSource::Carried(*word),
-            LoweringOperand::Specialized(Lowered::ResponseBytes(span)) => {
-                TextSource::Span { data: span.pointer(), len: span.len() }
-            }
-            LoweringOperand::Specialized(Lowered::BorrowedNativeValue { pointer }) => {
-                let (data, len) = Self::borrowed_bytes_view(builder, *pointer);
-                TextSource::Span { data, len }
-            }
-            LoweringOperand::Residual(_) => {
-                return Err(CraneliftBackendError::ResidualRepresentationRequired {
-                    site: "bytes_decode requires an ordinary bytes value",
-                });
-            }
-            LoweringOperand::Specialized(_) => {
-                return Err(unsupported(
-                    LoweringCause::Fragment,
-                    "PrimitiveCall",
-                    "bytes_decode only supports Bytes arguments in native lowering",
-                ));
-            }
-        };
+        let source = Self::run_time_bytes(
+            builder,
+            operand,
+            "bytes_decode requires an ordinary bytes value",
+            "bytes_decode only supports Bytes arguments in native lowering",
+        )?;
         let [invalid_node, err_node, ok_node] = self.decoded_constructors(seat)?;
 
         let length = self.emit_nfc_length(builder, source)?;
@@ -638,6 +622,31 @@ impl<'a> Lowering<'a> {
 
         builder.switch_to_block(done);
         Ok(CarriedBoundaryWord { word: builder.block_params(done)[0] })
+    }
+
+    /// The source behind a `Bytes` operand the compiler does not know.
+    pub(super) fn run_time_bytes(
+        builder: &mut FunctionBuilder<'_>,
+        operand: &LoweringOperand,
+        residual: &'static str,
+        not_bytes: &'static str,
+    ) -> Result<TextSource, CraneliftBackendError> {
+        match operand {
+            LoweringOperand::Carried(word) => Ok(TextSource::Carried(*word)),
+            LoweringOperand::Specialized(Lowered::ResponseBytes(span)) => {
+                Ok(TextSource::Span { data: span.pointer(), len: span.len() })
+            }
+            LoweringOperand::Specialized(Lowered::BorrowedNativeValue { pointer }) => {
+                let (data, len) = Self::borrowed_bytes_view(builder, *pointer);
+                Ok(TextSource::Span { data, len })
+            }
+            LoweringOperand::Residual(_) => {
+                Err(CraneliftBackendError::ResidualRepresentationRequired { site: residual })
+            }
+            LoweringOperand::Specialized(_) => {
+                Err(unsupported(LoweringCause::Fragment, "PrimitiveCall", not_bytes))
+            }
+        }
     }
 
     /// The planned `[InvalidUtf8, Err, Ok]` nodes of one `bytes_decode` seat.
