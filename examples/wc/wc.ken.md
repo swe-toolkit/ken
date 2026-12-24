@@ -1453,7 +1453,7 @@ rows:
 - **Names from standard input** are all read before the first file is counted.
   GNU counts each file as its name arrives.
 - **Sizes out of reach.** A file of 2^53 octets or more prints
-  `File too large`, and `render_decimal` is specified for numbers below 10^16.
+  `File too large`.
 
 ## Memory and time
 

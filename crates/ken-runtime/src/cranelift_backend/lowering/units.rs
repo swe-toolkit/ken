@@ -23,7 +23,8 @@
 
 use super::core::{AmbientBodyAuthority, CheckedFrameFunctionScope, CheckedTokenFunctionScope};
 use super::*;
-use crate::cranelift_backend::surface::{LoweringCause, define_native_function};
+use super::scratch_slots::{define_with_merged_slots, ScratchSlots};
+use crate::cranelift_backend::surface::LoweringCause;
 // `close_host_effect_seat_ledger`'s own `#[cfg(test)]` mutation check reaches
 // these directly; moved to `effects.rs` at `RT-EMITTER-EFFECTS-SPLIT` `D1`.
 #[cfg(test)]
@@ -2443,6 +2444,7 @@ impl Lowering<'_> {
         module: &mut M,
         id: FuncId,
         ctx: &mut cranelift_codegen::Context,
+        scratch: ScratchSlots,
     ) -> Result<(), CraneliftBackendError> {
         self.recursive_call_markers.finish_function(id, &ctx.func)?;
         // RT-NATIVE-BRACKET-DEAD-CLOSURE-ARGUMENT-COPY: every generated
@@ -2451,10 +2453,10 @@ impl Lowering<'_> {
         self.worker_demand.observe(id, &ctx.func, true)?;
         // Last, so every validator above read the Function with its calls.
         self.loop_self_tail_calls(id, ctx, module.isa())?;
-        if self.tail_calls.hold_for_tail_call_cycles(id, ctx) {
+        let Some(scratch) = self.tail_calls.hold_for_tail_call_cycles(id, ctx, scratch) else {
             return Ok(());
-        }
-        define_native_function(module, id, ctx)
+        };
+        define_with_merged_slots(module, id, ctx, &scratch, &self.tail_calls.writers)
     }
 }
 
@@ -9826,7 +9828,8 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
-        compiler.define_finished_function(module, id, &mut ctx)?;
+        let scratch = std::mem::take(&mut compiler.function_local.scratch);
+        compiler.define_finished_function(module, id, &mut ctx, scratch)?;
         defined += 1;
     }
     Ok(defined)
@@ -10177,7 +10180,8 @@ pub(super) fn define_root_adapter<M: Module>(
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     record_native_function_entity_size(&ctx.func);
     check_function_entity_capacity(&ctx.func, "define")?;
-    compiler.define_finished_function(module, adapter_id, &mut ctx)
+    let scratch = std::mem::take(&mut compiler.function_local.scratch);
+    compiler.define_finished_function(module, adapter_id, &mut ctx, scratch)
 }
 
 /// **`D2` — define every declared unit against its declared activation frame.**
@@ -12624,7 +12628,7 @@ fn define_transfer_helper_bodies<M: Module>(
             emitted
         };
         ambient.release(compiler);
-        let helper_local = std::mem::replace(&mut compiler.function_local, caller_local);
+        let mut helper_local = std::mem::replace(&mut compiler.function_local, caller_local);
         emitted?;
         helper_local.require_static_closeout()?;
         verify_cranelift_function(&func, module.isa())?;
@@ -12638,7 +12642,8 @@ fn define_transfer_helper_bodies<M: Module>(
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
-        compiler.define_finished_function(module, id, &mut ctx)?;
+        let scratch = std::mem::take(&mut helper_local.scratch);
+        compiler.define_finished_function(module, id, &mut ctx, scratch)?;
     }
     Ok(())
 }
@@ -13557,7 +13562,8 @@ fn define_unit_body<M: Module>(
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     record_native_function_entity_size(&ctx.func);
     check_function_entity_capacity(&ctx.func, "define")?;
-    compiler.define_finished_function(module, id, &mut ctx)?;
+    let scratch = std::mem::take(&mut compiler.function_local.scratch);
+    compiler.define_finished_function(module, id, &mut ctx, scratch)?;
     define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
     // ⛔ Counted HERE, adjacent to `define_function`, and NOT at the call site
     // in the loop above -- where it was first written and where it was
@@ -14539,6 +14545,7 @@ pub(super) struct StagedResultBody {
     publication: Option<FunctionResultPublication>,
     required_contract: Option<ConstructorIdentity>,
     independent_contract: Option<ConstructorIdentity>,
+    scratch: ScratchSlots,
 }
 
 /// Every stack slot whose address contributes to `value`, including through
@@ -15118,7 +15125,7 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
-        compiler.define_finished_function(module, body.target, &mut ctx)?;
+        compiler.define_finished_function(module, body.target, &mut ctx, body.scratch)?;
     }
     Ok(())
 }
@@ -19500,5 +19507,6 @@ fn stage_result_body(
         publication,
         required_contract,
         independent_contract,
+        scratch: std::mem::take(&mut compiler.function_local.scratch),
     }
 }

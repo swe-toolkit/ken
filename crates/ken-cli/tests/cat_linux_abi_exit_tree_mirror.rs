@@ -190,9 +190,13 @@ impl HostHandler for ScriptedHost {
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// Transition sentinel: retire or retarget when tree_mirror's first native
-/// refusal moves. It is now a named refusal: the catalog's `sort` passes its
-/// comparison parameter on to `insert`, and that argument is not a closure
-/// written at the call.
+/// refusal moves. It is now `bytes_slice` with a start known only at run time,
+/// in `digit` or `hex_digit`: the refused operand is a carried word.
+/// RT-NATIVE-BYTES-SLICE-RUNTIME-SPAN lowers it.
+///
+/// Before RT-NATIVE-FUNCTION-PARAMETER-FORWARDED the first refusal was the
+/// comparison that the catalog's `sort` passes on to `insert`: "the argument at
+/// parameter 1 of ... insert is not a static lexical closure".
 ///
 /// Before RT-NATIVE-BRACKET-RESULT-MATCH-WRITING-ARMS the first refusal was
 /// "one checked-IH invocation resolves more than one authorized environment
@@ -201,7 +205,7 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// not evidence of this boundary. This is a diagnostic transition sentinel, not
 /// a normative behavior vector.
 #[test]
-fn tree_mirror_native_refuses_a_comparison_passed_on_to_insert() {
+fn tree_mirror_native_refuses_a_run_time_slice() {
     use ken_runtime::boundary_resource_profile::{
         BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
         RuntimeResourceLimitsV2,
@@ -246,9 +250,9 @@ fn tree_mirror_native_refuses_a_comparison_passed_on_to_insert() {
                     error.to_string(),
                     concat!(
                         "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
-                        "ClosureArgument: the argument at parameter 1 of ",
-                        "decl:native-program::Data::Collections::Derived::insert is not a static ",
-                        "lexical closure"
+                        "BoundaryCarrier: a primitive-call operand is a specialized-only surface ",
+                        "and a carried boundary word has no compile-time template for it to read; ",
+                        "the carrier's ruled route is an emitted helper call"
                     ),
                     "first native build refusal changed: {error:?}"
                 );

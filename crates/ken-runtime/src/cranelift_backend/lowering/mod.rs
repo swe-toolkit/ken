@@ -27,8 +27,11 @@ mod bracket_emission;
 mod carried_resume;
 mod self_tail_call;
 mod tail_call_cycle;
+mod scratch_slots;
 #[cfg(feature = "px8-ds-test-support")]
 pub use self_tail_call::{with_self_tail_call_observations, SelfTailCallObservation};
+#[cfg(feature = "px8-ds-test-support")]
+pub use scratch_slots::{with_frame_slot_observations, FrameSlotObservation};
 #[cfg(feature = "px8-ds-test-support")]
 pub use tail_call_cycle::{
     with_tail_call_cycle_observations, CycleCallObservation, TailCallCycleObservation,
@@ -1343,6 +1346,7 @@ impl ArtifactHelpers<'_> {
                 pop: module.declare_func_in_func(self.control_stack.pop, func),
             }),
             carried_resume_wiring: CarriedResumeWiring::default(),
+            scratch: Default::default(),
             record_region_capacity: Some(
                 module.declare_func_in_func(self.record_region_capacity, func),
             ),
@@ -1579,6 +1583,9 @@ struct FunctionLocalRefs {
     selected_call_issue: Option<FuncRef>,
     control_stack: Option<ControlStackHelpers<FuncRef>>,
     carried_resume_wiring: CarriedResumeWiring,
+    /// The stack slots of this `Function` that serve one use each, for the
+    /// merge at its definition.
+    scratch: scratch_slots::ScratchSlots,
     record_region_capacity: Option<FuncRef>,
     selected_call_consume: Option<FuncRef>,
     text_nfc: Option<FuncRef>,
@@ -9704,14 +9711,14 @@ impl<'a> Lowering<'a> {
 
     /// A one-word output slot plus its address, for a helper's `out` parameter.
     fn carrier_out_slot(
+        &mut self,
         builder: &mut FunctionBuilder<'_>,
         pointer_type: types::Type,
     ) -> (
         cranelift_codegen::ir::StackSlot,
         cranelift_codegen::ir::Value,
     ) {
-        let slot =
-            builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+        let slot = self.function_local.scratch.word(builder);
         let address = builder.ins().stack_addr(pointer_type, slot, 0);
         (slot, address)
     }
@@ -9757,7 +9764,7 @@ impl<'a> Lowering<'a> {
         let refs = self.carrier_refs()?;
         let arena = self.carrier_arena()?;
         let pointer_type = builder.func.dfg.value_type(arena);
-        let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+        let (slot, out) = self.carrier_out_slot(builder, pointer_type);
         let tag = builder.ins().iconst(types::I64, i64::from(tag as u8));
         let call = builder
             .ins()
@@ -9822,7 +9829,7 @@ impl<'a> Lowering<'a> {
         let refs = self.carrier_refs()?;
         let arena = self.carrier_arena()?;
         let pointer_type = builder.func.dfg.value_type(arena);
-        let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+        let (slot, out) = self.carrier_out_slot(builder, pointer_type);
         let call = builder.ins().call(refs.tag, &[arena, target.word, out]);
         Self::require_i64(builder, builder.inst_results(call)[0], BOUNDARY_OK);
         Ok(builder.ins().stack_load(types::I64, slot, 0))
@@ -9836,7 +9843,7 @@ impl<'a> Lowering<'a> {
         let refs = self.carrier_refs()?;
         let arena = self.carrier_arena()?;
         let pointer_type = builder.func.dfg.value_type(arena);
-        let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+        let (slot, out) = self.carrier_out_slot(builder, pointer_type);
         let call = builder.ins().call(refs.class, &[arena, target.word, out]);
         Self::require_i64(builder, builder.inst_results(call)[0], BOUNDARY_OK);
         Ok(builder.ins().stack_load(types::I64, slot, 0))
@@ -9867,7 +9874,7 @@ impl<'a> Lowering<'a> {
         let refs = self.carrier_refs()?;
         let arena = self.carrier_arena()?;
         let pointer_type = builder.func.dfg.value_type(arena);
-        let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+        let (slot, out) = self.carrier_out_slot(builder, pointer_type);
         let call = builder
             .ins()
             .call(refs.host_success, &[arena, target.word, out]);
@@ -9883,7 +9890,7 @@ impl<'a> Lowering<'a> {
         let refs = self.carrier_refs()?;
         let arena = self.carrier_arena()?;
         let pointer_type = builder.func.dfg.value_type(arena);
-        let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+        let (slot, out) = self.carrier_out_slot(builder, pointer_type);
         let call = builder
             .ins()
             .call(refs.host_payload, &[arena, target.word, out]);
@@ -9901,7 +9908,7 @@ impl<'a> Lowering<'a> {
         let refs = self.carrier_refs()?;
         let arena = self.carrier_arena()?;
         let pointer_type = builder.func.dfg.value_type(arena);
-        let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+        let (slot, out) = self.carrier_out_slot(builder, pointer_type);
         let call = builder.ins().call(refs.scalar, &[arena, target.word, out]);
         Self::require_i64(builder, builder.inst_results(call)[0], BOUNDARY_OK);
         Ok(builder.ins().stack_load(types::I64, slot, 0))
@@ -9995,7 +10002,7 @@ impl<'a> Lowering<'a> {
         let refs = self.carrier_refs()?;
         let arena = self.carrier_arena()?;
         let pointer_type = builder.func.dfg.value_type(arena);
-        let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+        let (slot, out) = self.carrier_out_slot(builder, pointer_type);
         let call = builder
             .ins()
             .call(refs.field_count, &[arena, target.word, out]);
@@ -10020,7 +10027,7 @@ impl<'a> Lowering<'a> {
         let refs = self.carrier_refs()?;
         let arena = self.carrier_arena()?;
         let pointer_type = builder.func.dfg.value_type(arena);
-        let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+        let (slot, out) = self.carrier_out_slot(builder, pointer_type);
         let index = Self::carrier_position_immediate(builder, position)?;
         let call = builder
             .ins()
@@ -10050,7 +10057,7 @@ impl<'a> Lowering<'a> {
         let arena = self.carrier_arena()?;
         let pointer = builder.func.dfg.value_type(arena);
         let count = self.emit_carrier_field_count(builder, original)?;
-        let (record_slot, out) = Self::carrier_out_slot(builder, pointer);
+        let (record_slot, out) = self.carrier_out_slot(builder, pointer);
         let tag = builder.ins().iconst(types::I64, BoundaryTag::InvocationAggregate as i64);
         let class = builder.ins().iconst(types::I64, BoundaryClass::Record as i64);
         let alloc = builder.ins().call(refs.alloc, &[arena, tag, class, count, out]);
@@ -10073,7 +10080,7 @@ impl<'a> Lowering<'a> {
         );
         builder.ins().brif(remaining, copy, &[], done, &[]);
         builder.switch_to_block(copy);
-        let (child_slot, child_out) = Self::carrier_out_slot(builder, pointer);
+        let (child_slot, child_out) = self.carrier_out_slot(builder, pointer);
         let read = builder.ins().call(refs.field, &[arena, original.word, index, child_out]);
         Self::require_i64(builder, builder.inst_results(read)[0], BOUNDARY_OK);
         let child = builder.ins().stack_load(types::I64, child_slot, 0);
@@ -12381,6 +12388,23 @@ fn active_recursor_frame<'a>(
         | EliminatorFrame::PendingLet(_)
         | EliminatorFrame::InvocationReturn(_) => None,
     })
+}
+/// The computational frame a value handed to `suffix` meets first, if that is
+/// what it meets. An `Active` cursor hands the value to its first pending frame
+/// (`resume_active_continuation`), and returns it when none is pending; its
+/// selected scope never consumes a value.
+fn first_computational_consumer<'s, 'f>(
+    mut suffix: &'s [EliminatorFrame<'f>],
+) -> Option<&'s ComputationalEliminatorFrame<'f>> {
+    loop {
+        match suffix.first()? {
+            EliminatorFrame::Computational(frame) => return Some(frame),
+            EliminatorFrame::Active(active) => suffix = active.pending,
+            EliminatorFrame::Ordinary(_)
+            | EliminatorFrame::PendingLet(_)
+            | EliminatorFrame::InvocationReturn(_) => return None,
+        }
+    }
 }
 fn find_continuation_cursor<'a>(
     active: &'a ActiveContinuationFrame<'a>,

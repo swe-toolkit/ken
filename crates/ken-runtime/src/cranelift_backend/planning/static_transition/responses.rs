@@ -2724,8 +2724,8 @@ fn frame_binding_for_source(
 
 /// The static closure a closure-argument specialization's static slot stands
 /// for, as its capture-run words bound to owner-frame inputs. `None` keeps the
-/// named refusal: the slot's argument has a specialized worker, the expansion
-/// does not replace the slot, or a run word is not an owner-frame input.
+/// named refusal: the expansion does not replace the slot, or a run word is not
+/// an owner-frame input.
 fn static_closure_response_binding(
     plan: &StaticTransitionPlan<'_>,
     emission: ContinuationEmissionOwner,
@@ -2747,9 +2747,6 @@ fn static_closure_response_binding(
         .closure_argument_static_index(specialization, source_abi_position)?
         .ok_or_else(|| planner_error("a static slot specialization names no static argument"))?;
     let record = plan.closure_argument_specialization(specialization)?;
-    if record.arguments[argument].worker.is_some() {
-        return Ok(None);
-    }
     let captures = record.arguments[argument].captures as usize;
     let words = super::continuations::closure_argument_continuation_inputs(
         plan,

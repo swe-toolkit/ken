@@ -1,7 +1,7 @@
 ---
 id: RT-FS-WRITE-WITHOUT-SECOND-DESCRIPTOR
 title: "With one file descriptor free, write_file empties the file and then fails, and writing to a FIFO without a reader never returns. Write through the descriptor that is already open"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T2

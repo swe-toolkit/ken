@@ -1,0 +1,67 @@
+---
+id: RT-NATIVE-PRINT-THEN-THAW-LIST-OWNER
+title: "A withBuffer body that prints and then fills its buffer with thaw fails to build natively with an internal planner error. Give the budget's list its owner"
+status: ready
+owner: runtime
+size: M
+tier: T1
+gate: architect
+depends_on: []
+blocks: []
+github: null
+origin: "Adversary evt_6pstjzm5k0vad, found while hunting 993a8b235, which did not cause it. Reproduced by the Steward 2026-12-24. Fund only reachable shapes (operator 2026-08-29): the program is ordinary source."
+---
+
+# Print, then fill a buffer
+
+## Objective
+
+A bracket body that performs a console step and then calls `thaw` with bytes that
+are not empty builds natively and agrees with `ken run`.
+
+## Fixed inputs
+
+Programs, with a `profile.json`: `/workspaces/ken/tmp/stw-thaw.gsYX/`. All seven
+were measured on `993a8b235`.
+
+| Body | Native |
+|---|---|
+| print, then `thaw` of a literal | refused |
+| print, then `thaw` of bytes from an argument | refused |
+| print, then `thaw`, no `match` on the answer | refused |
+| print, then `thaw` of `b""` | builds, agrees |
+| `thaw`, then print | builds, agrees |
+| `thaw`, then `thaw` | builds, agrees |
+| print, then print | builds, agrees |
+
+- **The refusal:** `N0003`, `synthesized aggregate use has no planned ownership
+  record for owner Specialization(ContinuationSpecializationId(1))`, root
+  `PrimitiveResult`, step `Alternative(0)`, role `Constructor(Fixed(ListNil))`.
+- The list is not in the user's source: `thaw` takes its budget from
+  `bytes_to_list` of the bytes (`crates/ken-elaborator/src/prelude.rs`).
+- **Likely place, not confirmed.** That `Nil` is emitted while a composed return
+  closes out (`emit_composed_return_ret_kmatch_closeout`, `lowering/core.rs`).
+  `inline_synthesized_seat_emission_owners` (`planning/static_transition.rs`)
+  does not list that owner for the seat.
+- `RT-NATIVE-LIST-FOLD-READAT-OFFSET-OWNERSHIP` repaired the same text for
+  operation arguments. This program fails with that repair in place.
+
+If a fixed input is false on the landed base, stop and report the mismatch.
+
+## Acceptance
+
+- **AC-0 (Architect), before code.** List every place in lowering that emits a
+  synthesized aggregate, and say for each whether the planner's list of owners
+  has it. The Architect rules whether one source should feed both.
+- **AC-1.** The three refused programs build and agree. The four others still do.
+- **AC-2.** Rows also cover a print between two `thaw` steps, and any other place
+  that AC-0 finds missing and that a source program reaches.
+- **AC-3.** Undoing the repair makes the first row fail with `N0003`. CI is green.
+
+## Stop
+
+- The repair would record owners that lowering never emits for.
+
+Checks: 4 fired: the refused program and one control were built and run here with a
+compiler of an older main; both answers match the report. 7 fired: the merged repair
+of the same text is present and does not cover this program.

@@ -156,6 +156,7 @@ fn run_checked_bounded_nat_fixture(
             selected_call_issue: None,
             control_stack: None,
             carried_resume_wiring: Default::default(),
+            scratch: Default::default(),
             record_region_capacity: None,
             selected_call_consume: None,
             text_nfc: None,

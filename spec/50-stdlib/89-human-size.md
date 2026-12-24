@@ -91,8 +91,8 @@ Let `human_digits n` be the ASCII bytes of `render_decimal` applied to
 the nonnegative integer represented by `n`. Use the existing renderer
 from `Capability.Parsing.Numeric`, not a second decimal renderer. All
 coefficients that require decimal rendering in the input domain are
-below 1024, within the renderer's documented `10^16` bound. Its checked
-digit law is not a read-back or injectivity law.
+below 1024. The renderer's checked digit law is not a read-back or
+injectivity law.
 
 For `k` from one through six, `human_suffix s k` selects these bytes:
 

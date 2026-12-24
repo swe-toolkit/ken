@@ -4181,13 +4181,10 @@ fn probe_directory_handle(parent: &RootedHandle, leaf: &[u8]) -> io::Result<()> 
 }
 
 /// Whether the leaf is a FIFO, which a write or an append refuses instead of
-/// waiting for a reader. An error, such as a missing leaf, is left to the open
-/// that follows.
+/// waiting for a reader. An error is the operation's answer.
 #[cfg(target_os = "linux")]
-fn names_fifo(parent: &RootedHandle, leaf: &[u8]) -> bool {
-    PathComponent::new(leaf)
-        .and_then(|leaf| ken_host::is_fifo_at(parent, &leaf))
-        .unwrap_or(false)
+fn names_fifo(parent: &RootedHandle, leaf: &[u8]) -> io::Result<bool> {
+    Ok(ken_host::is_fifo_at(parent, &PathComponent::new(leaf)?)?)
 }
 
 /// A walk's refusal in this module's terms. The walk names only identities
@@ -4690,7 +4687,7 @@ impl HostHandler for PosixHost {
                 // opened, even one that has just appeared.
                 HostCreatePolicy::CreateOrKeep => HostOpenRequest::CreateNew,
             };
-            if policy == HostCreatePolicy::CreateOrTruncate && names_fifo(parent, leaf) {
+            if policy == HostCreatePolicy::CreateOrTruncate && names_fifo(parent, leaf)? {
                 return Err(io::Error::from(io::ErrorKind::InvalidInput));
             }
             match openat_handle(parent, leaf, request) {
@@ -4737,7 +4734,7 @@ impl HostHandler for PosixHost {
     ) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         {
-            if names_fifo(parent, leaf) {
+            if names_fifo(parent, leaf)? {
                 return Err(ken_host::append_to_fifo_error_v1());
             }
             let handle = openat_handle(parent, leaf, HostOpenRequest::AppendOrCreate)?;

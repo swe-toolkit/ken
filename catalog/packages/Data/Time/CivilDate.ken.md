@@ -41,6 +41,8 @@ import Data.Numeric.Binary
     bin_mul,
     bin_divmod,
     bin_of_nat,
+    bin_to_int,
+    int_to_bin,
     nat_of_bin)
 
 data CivilDay = EraDay BinNat Position
@@ -77,7 +79,7 @@ pub fn utc_from_unix (seconds : Int) : Result UtcRangeError UtcDateTime =
           Ok
             UtcRangeError
             UtcDateTime
-            (utc_of_shifted (bounded_int_bits thirty_nine (add_int seconds epoch_shift)))
+            (utc_of_shifted (int_to_bin thirty_nine (add_int seconds epoch_shift)))
       }
   }
 
@@ -85,7 +87,7 @@ pub fn utc_to_unix (utc : UtcDateTime) : Int =
   let all_seconds : BinNat =
     join_parts seconds_per_day (civil_day_number (utc_date utc)) (second_of_day (utc_clock utc))
   in
-    sub_int (binary_to_int all_seconds) epoch_shift
+    sub_int (bin_to_int all_seconds) epoch_shift
 
 pub fn utc_from_fields
       (year : Int) (month : Int) (day : Int) (hour : Int) (minute : Int) (second : Int)
@@ -94,16 +96,16 @@ pub fn utc_from_fields
     False ↦ None UtcDateTime;
     True ↦
       let
-        era : BinNat = bounded_int_bits thirty_nine (div_int year 400);
+        era : BinNat = int_to_bin thirty_nine (div_int year 400);
         month_in_era : Int = add_int (mul_int (mod_int year 400) 12) (sub_int month 1);
-        slot : Nat = nat_of_bin (bounded_int_bits thirty_nine month_in_era);
+        slot : Nat = nat_of_bin (int_to_bin thirty_nine month_in_era);
         date : CivilDay =
-          EraDay era (At slot (nat_of_bin (bounded_int_bits thirty_nine (sub_int day 1))));
+          EraDay era (At slot (nat_of_bin (int_to_bin thirty_nine (sub_int day 1))));
         clock : CivilClock =
           ClockFields
-            (bounded_int_bits thirty_nine hour)
-            (bounded_int_bits thirty_nine minute)
-            (bounded_int_bits thirty_nine second)
+            (int_to_bin thirty_nine hour)
+            (int_to_bin thirty_nine minute)
+            (int_to_bin thirty_nine second)
       in
         match civil_day_valid date {
           False ↦ None UtcDateTime;
@@ -179,11 +181,11 @@ pub fn utc_date_text (date : CivilDay) : Bytes =
 
 pub fn utc_clock_text (clock : CivilClock) : Bytes =
   join_text
-    (Cons Bytes (pad2 (binary_to_int (civil_hour clock)))
+    (Cons Bytes (pad2 (bin_to_int (civil_hour clock)))
     (Cons Bytes (b":")
-    (Cons Bytes (pad2 (binary_to_int (civil_minute clock)))
+    (Cons Bytes (pad2 (bin_to_int (civil_minute clock)))
     (Cons Bytes (b":")
-    (Cons Bytes (pad2 (binary_to_int (civil_second clock)))
+    (Cons Bytes (pad2 (bin_to_int (civil_second clock)))
     (Nil Bytes))))))
 
 pub fn civil_fields (date : CivilDay) : CivilFields =
@@ -191,7 +193,7 @@ pub fn civil_fields (date : CivilDay) : CivilFields =
     EraDay era pos ↦ fields_from_parts era (month_parts date) (civil_month_day date)
   }
 
-pub fn civil_year (date : CivilDay) : Int = binary_to_int (civil_field_year (civil_fields date))
+pub fn civil_year (date : CivilDay) : Int = bin_to_int (civil_field_year (civil_fields date))
 
 pub fn civil_month (date : CivilDay) : Nat = Suc (civil_month_offset date)
 
@@ -2298,45 +2300,6 @@ theorem civil_month_bound_at
       (nat_of_bin (rem parts))
       (nat_of_bin (BinOf months_in_year))
       facts.2
-
-fn with_low_bit (bit : Bool) (higher : BinNat) : BinNat =
-  match higher {
-    BinZero ↦
-      match bit {
-        True ↦ one_bin;
-        False ↦ BinZero
-      };
-    BinOf p ↦ BinOf (PosBit bit p)
-  }
-
-fn bounded_int_bits (fuel : Nat) (value : Int) : BinNat =
-  match fuel {
-    Zero ↦ BinZero;
-    Suc more ↦
-      match leq_int value 0 {
-        True ↦ BinZero;
-        False ↦
-          with_low_bit (leq_int 1 (mod_int value 2)) (bounded_int_bits more (div_int value 2))
-      }
-  }
-
-fn pos_to_int (p : BinPos) : Int =
-  match p {
-    PosOne ↦ 1;
-    PosBit bit more ↦
-      add_int
-        (mul_int 2 (pos_to_int more))
-        (match bit {
-          True ↦ 1;
-          False ↦ 0
-        })
-  }
-
-fn binary_to_int (n : BinNat) : Int =
-  match n {
-    BinZero ↦ 0;
-    BinOf p ↦ pos_to_int p
-  }
 
 const epoch_shift : Int = 62167219200
 

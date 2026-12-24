@@ -22,9 +22,7 @@ where the first stopped. An empty file prints nothing.
 The number text is `Capability.Parsing.Numeric.render_decimal`, and its law
 `render_decimal_digits` is the tool's proved property: the text consists only
 of decimal digits. That law does not say the text is the number's value, and
-no round-trip law covers `render_decimal`. Its exact rendering is specified
-below 10^16. A number counts records and a file of 2^53 octets or more is
-refused, so only several files of nearly that size together could pass it.
+no round-trip law covers `render_decimal`.
 The six-column padding, the counter and the empty-record rule are the tool's
 own definitions and carry no proof.
 A number wider than six digits is printed whole; this follows from the

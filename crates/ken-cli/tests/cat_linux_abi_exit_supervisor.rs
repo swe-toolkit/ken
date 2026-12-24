@@ -51,16 +51,21 @@ fn until<T>(mut observe: impl FnMut() -> Option<T>, context: impl FnOnce() -> St
 /// The native process's stack, set on that process so that neither the
 /// caller's `ulimit -s` nor `RUST_MIN_STACK` decides a row.
 ///
-/// Linux's default soft limit. The largest workload here, two children ended
-/// by TERM, peaks at 3 MiB (the smallest whole MiB at which it passes), so this
-/// is 2.7 times the need. Each further launch adds about 0.8 MiB, because
-/// `run_actions` recurses inside the child's bracket.
+/// Linux's default soft limit. The largest workload here is `MANY_LAUNCHES`
+/// launches, which need about 0.6 MiB; two children ended by TERM need 128
+/// KiB. Each further launch adds about 20 KiB, because `run_actions` recurses
+/// inside the child's bracket.
 const NATIVE_STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
 
 /// RT-NATIVE-UNIT-FRAME-SIZE AC-1: the stack one child without a restart runs
-/// on. It needs 1.2 MiB. It needed 8.7 MiB while each copy of `run_actions`
-/// emitted a dispatch arm for every label of its sibling copies.
+/// on. It needs less than 0.1 MiB. It needed 8.7 MiB while each copy of `run_actions`
+/// emitted a dispatch arm for every label of its sibling copies, and 1.2 MiB
+/// while each use of a scratch slot had its own place in the frame.
 const ONE_CHILD_STACK_BYTES: libc::rlim_t = 4 * 1024 * 1024;
+
+/// More launches than `NATIVE_STACK_BYTES` held while each use of a scratch
+/// slot had its own place in the frame. It held 17 or 18.
+const MANY_LAUNCHES: usize = 26;
 
 /// What runs the supervisor.
 #[derive(Clone, Copy)]
@@ -485,9 +490,9 @@ fn native_build(source: &Path, directory: &Path) -> PathBuf {
     directory.join("artifact/ken-starter")
 }
 
-/// As `native_build`, in this process, to read the tail calls lowering turned
-/// into loops. The profile is the one `native_build` names.
-fn native_build_with_no_call_kept_on_a_cycle(source: &Path, directory: &Path) -> PathBuf {
+/// As `native_build`, in this process, to read what lowering leaves on the
+/// stack. The profile is the one `native_build` names.
+fn native_build_with_bounded_frames(source: &Path, directory: &Path) -> PathBuf {
     let started = Instant::now();
     let text = fs::read_to_string(source).unwrap();
     let artifact = directory.join("artifact");
@@ -523,14 +528,19 @@ fn native_build_with_no_call_kept_on_a_cycle(source: &Path, directory: &Path) ->
     };
     // The CLI runs native-build on its 256 MiB elaboration worker; this calls
     // the library directly, so it supplies the same stack.
-    let (executable, cycles) = thread::Builder::new()
+    let ((executable, cycles), frames) = thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
-        .spawn(move || ken_runtime::with_tail_call_cycle_observations(build))
+        .spawn(move || {
+            ken_runtime::with_frame_slot_observations(|| {
+                ken_runtime::with_tail_call_cycle_observations(build)
+            })
+        })
         .unwrap()
         .join()
         .unwrap();
     eprintln!("supervisor: native-build took {:?}", started.elapsed());
     native_frames::assert_no_call_kept_on_a_cycle("supervisor", &cycles);
+    native_frames::assert_frames_are_bounded("supervisor", &frames);
     executable
 }
 
@@ -549,18 +559,20 @@ fn assert_native_matches_interpreter(
 
 /// Durable invariant. MEASURED: for one native build of the example, the exit,
 /// stdout, stderr and number of launches of every scenario the rows above run,
-/// beside the same scenario under `ken run`; and, in both, that TERM and INT
-/// leave no child unreaped. The build itself keeps no call between the members
-/// of a cycle of tail calls (`native_frames`). CLAIMED: the supervisor builds
-/// natively and matches the interpreter on these workloads, on the default
-/// stack, and with one child and no restart on half of it. GAP: a run with more
-/// launches than the stack holds is not claimed (`NATIVE_STACK_BYTES`), and
-/// effect traces are not compared.
+/// and of a run of `MANY_LAUNCHES`, beside the same scenario under `ken run`;
+/// and, in both, that TERM and INT leave no child unreaped. The build itself
+/// keeps no call between the members of a cycle of tail calls and defines no
+/// large frame (`native_frames`).
+/// CLAIMED: the supervisor builds natively and matches the interpreter on these
+/// workloads, on the default stack, and with one child and no restart on half
+/// of it. GAP: a run with more launches than the stack or the profile's words
+/// hold is not claimed (`NATIVE_STACK_BYTES`), and effect traces are not
+/// compared.
 #[test]
 fn supervisor_native_build_matches_the_interpreter() {
     let root = tempfile::tempdir().unwrap();
     let source = example();
-    let executable = native_build_with_no_call_kept_on_a_cycle(&source, root.path());
+    let executable = native_build_with_bounded_frames(&source, root.path());
     let matches = |case: &str, scenario: &dyn Fn(Executor<'_>) -> Transcript| {
         assert_native_matches_interpreter(case, &source, &executable, NATIVE_STACK_BYTES, scenario);
     };
@@ -582,6 +594,10 @@ fn supervisor_native_build_matches_the_interpreter() {
             counted_child(on, policy, exit, launches)
         });
     }
+    matches("many launches", &|on| {
+        let restarts = (MANY_LAUNCHES - 1).to_string();
+        counted_child(on, &["restart", &restarts], "3", MANY_LAUNCHES)
+    });
     matches("TERM", &|on| shutdown(on, libc::SIGTERM, true, true));
     matches("INT", &|on| shutdown(on, libc::SIGINT, false, true));
     for argv in MALFORMED {

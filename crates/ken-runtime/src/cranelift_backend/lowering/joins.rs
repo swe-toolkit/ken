@@ -910,6 +910,8 @@ impl<'a> Lowering<'a> {
 
             builder.switch_to_block(borrowed);
             let pointer = self.emit_carrier_scalar(builder, scrutinee)?;
+            let (borrowed_arm_suffix, after_borrowed) =
+                self.borrowed_arm_suffix(cases, composed_suffix.unwrap_or(&[]));
             let borrowed_result = self.lower_borrowed_match(
                 builder,
                 pointer,
@@ -918,15 +920,10 @@ impl<'a> Lowering<'a> {
                 parent,
                 env,
                 &join_plan,
+                borrowed_arm_suffix,
             )?;
-        let borrowed_result = match composed_suffix {
-            Some(suffix) if !suffix.is_empty() => self.lower_computational_match_value_composed(
-                builder,
-                RoutedAnswer::direct(borrowed_result),
-                suffix,
-            )?,
-            Some(_) | None => borrowed_result,
-        };
+            let borrowed_result =
+                self.continue_joined_operand(builder, borrowed_result, after_borrowed)?;
             if self.seal_source_trap_branch(builder, &borrowed_result)? {
                 // This runtime representation has no continuing predecessor.
             } else {
@@ -1476,6 +1473,10 @@ impl<'a> Lowering<'a> {
 
         /// `static_origin` is the origin of the **match occurrence** whose cases
         /// these are; case *i*'s body is `child(static_origin, 1 + i)`.
+        ///
+        /// Each arm is lowered beneath `arm_suffix`, as the represented lane
+        /// lowers its own. An arm's effect must run in that continuation: a tree
+        /// built as a value first cannot be driven afterwards.
         pub(super) fn lower_borrowed_match(
             &mut self,
             builder: &mut FunctionBuilder<'_>,
@@ -1485,6 +1486,7 @@ impl<'a> Lowering<'a> {
             parent: SourceParent,
             env: &[LoweringEnvironmentBinding],
             join_plan: &JoinPlanToken,
+            arm_suffix: &[EliminatorFrame<'_>],
         ) -> Result<LoweringOperand, CraneliftBackendError> {
             // Process-family matches can emit a borrowed leaf even when the
             // checked element has no borrowed constructor identity.
@@ -1541,7 +1543,7 @@ impl<'a> Lowering<'a> {
                 );
                 // The single-case fast path is still case 0 of this match.
                 let body = self.case_body_occurrence(parent, 0, &case.body)?;
-                return self.lower_expr(builder, body, &arm_env);
+                return self.lower_join_arm(builder, body, &arm_env, arm_suffix);
             }
             let merge = join_plan
                 .has_continuing_predecessor
@@ -1584,7 +1586,7 @@ impl<'a> Lowering<'a> {
                     env,
                 );
                 let body = self.case_body_occurrence(parent, index, &case.body)?;
-                let lowered = self.lower_expr(builder, body, &arm_env)?;
+                let lowered = self.lower_join_arm(builder, body, &arm_env, arm_suffix)?;
                 if !self.seal_source_trap_branch(builder, &lowered)? {
                     let merge = merge.ok_or_else(|| {
                         backend_module(LoweringCause::PlannerInvariant,
@@ -1620,6 +1622,57 @@ impl<'a> Lowering<'a> {
                 "a borrowed `Match` join",
             )
         }
+}
+
+impl<'a> Lowering<'a> {
+    /// Splits the suffix of a borrowed match when its arms must join first.
+    ///
+    /// Which arm runs is known only at run time. A computational frame that a
+    /// lifted recursive result returns to needs that result seated for a
+    /// run-time value, which `make_computational_recursor` refuses by name.
+    /// Lowered beneath the frame, each arm selects one of its cases while
+    /// compiling and can miss that refusal: the program then builds and stops
+    /// at run time. So the frame receives the joined value, and that function
+    /// decides.
+    fn borrowed_arm_suffix<'s, 'f>(
+        &self,
+        cases: &[crate::RuntimeMatchCase],
+        suffix: &'s [EliminatorFrame<'f>],
+    ) -> (&'s [EliminatorFrame<'f>], Option<&'s [EliminatorFrame<'f>]>) {
+        let lifted_host = super::first_computational_consumer(suffix).is_some_and(|frame| {
+            self.is_lifted_host_target(frame.checked_frame_id)
+                || frame.cases.iter().any(|case| !case.lifted_host_positions.is_empty())
+        });
+        if cases.len() > 1 && lifted_host {
+            (&[], Some(suffix))
+        } else {
+            (suffix, None)
+        }
+    }
+
+    /// Match a borrowed process input under pending eliminators.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_borrowed_match_composed(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        pointer: cranelift_codegen::ir::Value,
+        cases: &[crate::RuntimeMatchCase],
+        default: &RuntimeTrap,
+        parent: SourceParent,
+        env: &[LoweringEnvironmentBinding],
+        eliminators: &[EliminatorFrame<'_>],
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let (arm_suffix, after_join) = match self.join_once_suffix(parent.static_origin, eliminators) {
+            (arm_suffix, None) => self.borrowed_arm_suffix(cases, arm_suffix),
+            joined_once => joined_once,
+        };
+        let join_plan = self.consumed_composed_join_plan_token(parent.static_origin, arm_suffix)?;
+        let joined = self.lower_borrowed_match(
+            builder, pointer, cases, default, parent, env, &join_plan, arm_suffix,
+        )?;
+        self.continue_joined_operand(builder, joined, after_join)
+    }
 }
 
 #[derive(Clone, Copy)]

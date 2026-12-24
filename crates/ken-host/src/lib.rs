@@ -318,13 +318,16 @@ mod linux {
     use rustix::fd::OwnedFd;
     use rustix::fs::{self, AtFlags, Mode, OFlags};
 
+    /// A held entry. The descriptor is kept as a `File`, whose operations take
+    /// `&File`, so none of them duplicates it: a duplicate can be refused
+    /// after an open has already emptied the file.
     #[derive(Debug)]
-    pub(super) struct Handle(pub(super) Arc<OwnedFd>);
+    pub(super) struct Handle(pub(super) Arc<File>);
 
     /// Unique descriptor owner for a dynamically acquired resource. Unlike
     /// `Handle`, this is deliberately neither cloneable nor reference-counted.
     #[derive(Debug)]
-    pub(super) struct ResourceHandle(pub(super) OwnedFd);
+    pub(super) struct ResourceHandle(pub(super) File);
 
     impl Clone for Handle {
         fn clone(&self) -> Self {
@@ -332,8 +335,10 @@ mod linux {
         }
     }
 
-    fn file(handle: &Handle) -> io::Result<File> {
-        Ok(File::from(handle.0.as_ref().try_clone()?))
+    impl From<OwnedFd> for Handle {
+        fn from(fd: OwnedFd) -> Self {
+            Self(Arc::new(fd.into()))
+        }
     }
 
     /// Hold a root directory without opening it for reading. A root that is
@@ -351,7 +356,7 @@ mod linux {
     }
 
     pub(super) fn open_root(path: &RootPath) -> io::Result<Handle> {
-        hold_directory(path.as_path()).map(|fd| Handle(Arc::new(fd)))
+        hold_directory(path.as_path()).map(Handle::from)
     }
 
     fn directory_identity(directory: impl rustix::fd::AsFd) -> io::Result<(u32, u32, u64)> {
@@ -365,14 +370,14 @@ mod linux {
     /// it is the working directory, whose identity needs no permission.
     pub(super) fn open_process_cwd() -> io::Result<Handle> {
         let refused = match hold_directory(Path::new(".")) {
-            Ok(fd) => return Ok(Handle(Arc::new(fd))),
+            Ok(fd) => return Ok(fd.into()),
             Err(error) => error,
         };
         let Ok(held) = std::env::current_dir().and_then(|path| hold_directory(&path)) else {
             return Err(refused);
         };
         if directory_identity(&held)? == directory_identity(fs::CWD)? {
-            Ok(Handle(Arc::new(held)))
+            Ok(held.into())
         } else {
             Err(refused)
         }
@@ -406,7 +411,7 @@ mod linux {
             flags,
             Mode::from_raw_mode(0o666),
         )
-        .map(|fd| Handle(Arc::new(fd)))
+        .map(Handle::from)
         .map_err(io::Error::from)
     }
 
@@ -421,12 +426,15 @@ mod linux {
         .map_err(io::Error::from)
     }
 
-    /// Whether `leaf` names a FIFO. The entry is only held, so this needs no
-    /// permission on it and does not wait for a reader.
+    /// Whether `leaf` names a FIFO; a missing entry does not. The entry is only
+    /// held, so this needs no permission on it and does not wait for a reader.
     pub(super) fn is_fifo_at(parent: &Handle, leaf: &PathComponent) -> io::Result<bool> {
         use std::os::unix::fs::FileTypeExt;
-        let held = open_at(parent, leaf, OpenRequest::Metadata)?;
-        Ok(file(&held)?.metadata()?.file_type().is_fifo())
+        match open_at(parent, leaf, OpenRequest::Metadata) {
+            Ok(held) => Ok(held.0.metadata()?.file_type().is_fifo()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     pub(super) fn open_resource_at(
@@ -457,7 +465,7 @@ mod linux {
             flags,
             Mode::from_raw_mode(0o666),
         )
-        .map(ResourceHandle)
+        .map(|fd| ResourceHandle(fd.into()))
         .map_err(io::Error::from)
     }
 
@@ -475,11 +483,11 @@ mod linux {
     }
 
     pub(super) fn reopen_directory(handle: &Handle) -> io::Result<Handle> {
-        reopen_directory_fd(handle).map(|fd| Handle(Arc::new(fd)))
+        reopen_directory_fd(handle).map(Handle::from)
     }
 
     pub(super) fn reopen_directory_resource(handle: &Handle) -> io::Result<ResourceHandle> {
-        reopen_directory_fd(handle).map(ResourceHandle)
+        reopen_directory_fd(handle).map(|fd| ResourceHandle(fd.into()))
     }
 
     /// The held directory itself as a resource, only to describe it.
@@ -520,7 +528,7 @@ mod linux {
 
     pub(super) fn metadata(handle: &Handle) -> io::Result<Metadata> {
         use std::os::unix::fs::{FileTypeExt, MetadataExt};
-        let metadata = file(handle)?.metadata()?;
+        let metadata = handle.0.metadata()?;
         let file_type = metadata.file_type();
         let kind = if file_type.is_file() {
             FileKind::File
@@ -584,7 +592,7 @@ mod linux {
         bytes: &mut [u8],
     ) -> io::Result<usize> {
         use std::os::unix::fs::FileExt;
-        File::from(handle.0.try_clone()?).read_at(bytes, offset)
+        handle.0.read_at(bytes, offset)
     }
 
     pub(super) fn resource_write_at(
@@ -593,18 +601,17 @@ mod linux {
         bytes: &[u8],
     ) -> io::Result<usize> {
         use std::os::unix::fs::FileExt;
-        File::from(handle.0.try_clone()?).write_at(bytes, offset)
+        handle.0.write_at(bytes, offset)
     }
 
     pub(super) fn resource_set_length(handle: &ResourceHandle, length: u64) -> io::Result<()> {
-        File::from(handle.0.try_clone()?).set_len(length)
+        handle.0.set_len(length)
     }
 
     pub(super) fn resource_sync(handle: &ResourceHandle, mode: FsSyncModeV1) -> io::Result<()> {
-        let file = File::from(handle.0.try_clone()?);
         match mode {
-            FsSyncModeV1::SyncFull => file.sync_all(),
-            FsSyncModeV1::SyncData => file.sync_data(),
+            FsSyncModeV1::SyncFull => handle.0.sync_all(),
+            FsSyncModeV1::SyncData => handle.0.sync_data(),
         }
     }
 
@@ -615,7 +622,8 @@ mod linux {
     #[test]
     fn resource_sync_full_refuses_a_pipe() {
         let (_read, write) = std::io::pipe().expect("create a live pipe");
-        let error = resource_sync(&ResourceHandle(write.into()), FsSyncModeV1::SyncFull)
+        let write = ResourceHandle(OwnedFd::from(write).into());
+        let error = resource_sync(&write, FsSyncModeV1::SyncFull)
             .expect_err("fsync on a pipe must not report success");
         assert_eq!(
             error.raw_os_error(),
@@ -624,7 +632,7 @@ mod linux {
     }
 
     pub(super) fn read(handle: &Handle) -> io::Result<Vec<u8>> {
-        let mut file = file(handle)?;
+        let mut file = &*handle.0;
         file.seek(SeekFrom::Start(0))?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
@@ -635,13 +643,17 @@ mod linux {
     /// wrote there last. The seek only refuses an entry that has no end, such
     /// as a FIFO.
     pub(super) fn append(handle: &Handle, bytes: &[u8]) -> io::Result<()> {
-        let mut file = file(handle)?;
+        let mut file = &*handle.0;
         file.seek(SeekFrom::End(0))?;
         file.write_all(bytes)
     }
 
     pub(super) fn write_new(handle: &Handle, bytes: &[u8]) -> io::Result<()> {
-        let mut file = file(handle)?;
+        let mut file = &*handle.0;
+        // `O_TRUNC` leaves a device as it is, so the open does not refuse one.
+        if !file.metadata()?.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         file.write_all(bytes)?;
         file.sync_all()
     }
@@ -1159,7 +1171,9 @@ pub fn probe_directory_at(parent: &RootedHandle, leaf: &PathComponent) -> HostRe
 
 /// Whether a leaf names a FIFO, asked before a write-only open, which would
 /// wait for a reader. A whole-file write or append has no handle to keep, so
-/// both lanes refuse a FIFO instead of waiting.
+/// both lanes refuse a FIFO instead of waiting. A missing leaf is no FIFO. Any
+/// other error leaves the question open, so the caller answers with it and
+/// does not go on to the open.
 pub fn is_fifo_at(parent: &RootedHandle, leaf: &PathComponent) -> HostResult<bool> {
     assert_current_target_abi()?;
     #[cfg(target_os = "linux")]

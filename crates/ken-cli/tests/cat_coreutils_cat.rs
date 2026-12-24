@@ -86,6 +86,7 @@ fn run(case: Case) -> Ran {
     if let Some((kind, name)) = case.fault {
         command
             .env("LD_PRELOAD", fault_preload(dir.path()))
+            .env("KEN_TEST_CLOSE_ARMED", dir.path().join("armed"))
             .env(kind, dir.path().join(name));
     }
     let started = Instant::now();
@@ -109,6 +110,12 @@ fn run(case: Case) -> Ran {
         case.args,
         started.elapsed()
     );
+    if let Some(("KEN_TEST_FAIL_CLOSE", name)) = case.fault {
+        assert!(
+            dir.path().join("armed").exists(),
+            "the close of {name} was never made to fail: no read of it armed the fault"
+        );
+    }
     Ran {
         code: status.code().expect("cat exited with a code"),
         stdout: if case.out == Out::Kept {
@@ -126,22 +133,21 @@ fn run(case: Case) -> Ran {
 // succeeds, and every later one fails with EIO.
 //
 // KEN_TEST_FAIL_CLOSE: the release of the file fails with EIO. The host
-// closes the file's own descriptor without going through libc, so `close`
-// cannot be interposed. Instead, the first read of the file, which the host
-// makes through libc `pread64` on a clone of that descriptor, finds the
-// descriptor it was cloned from and installs a seccomp filter: from then on,
-// close of that descriptor number fails with EIO and leaves it open. Clones
-// are other numbers and close normally. The descriptor never closes, so its
-// number is never reused.
+// closes the file's descriptor without going through libc, so `close` cannot
+// be interposed. Instead, the first read of the file, which the host makes
+// through libc `pread64` on that descriptor, installs a seccomp filter: from
+// then on, close of that descriptor number fails with EIO and leaves it open,
+// so its number is never reused. Once the filter is in place the library
+// creates the file that KEN_TEST_CLOSE_ARMED names, and `run` checks for it.
 fn fault_preload(dir: &Path) -> PathBuf {
     let source = dir.join("fault.c");
     let library = dir.join("libfault.so");
     std::fs::write(
         &source,
         r#"#define _GNU_SOURCE
-#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -164,25 +170,9 @@ static int is_named(int fd, const char *variable, struct stat *target) {
   return path && stat(path, target) == 0 && same_file(fd, target);
 }
 
-/* The lowest other descriptor on the target: the file's own descriptor,
-   of which `clone` is a copy. */
-static int original_of(int clone, const struct stat *target) {
-  DIR *dir = opendir("/proc/self/fd");
-  if (!dir) return -1;
-  int own = dirfd(dir), found = -1;
-  struct dirent *entry;
-  while ((entry = readdir(dir))) {
-    if (entry->d_name[0] == '.') continue;
-    int other = atoi(entry->d_name);
-    if (other == clone || other == own) continue;
-    if (same_file(other, target) && (found < 0 || other < found)) found = other;
-  }
-  closedir(dir);
-  return found;
-}
-
-/* Every thread's close(fd) now fails with EIO and leaves fd open. */
-static void fail_close_of(int fd) {
+/* Every thread's close(fd) now fails with EIO and leaves fd open.
+   Returns 0 once that holds. */
+static long fail_close_of(int fd) {
   struct sock_filter filter[] = {
     BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
     BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 0, 5),
@@ -195,17 +185,15 @@ static void fail_close_of(int fd) {
   };
   struct sock_fprog prog = {sizeof filter / sizeof filter[0], filter};
   prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
-  syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog);
+  return syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog);
 }
 
 static void arm_close(int fd) {
   static int armed = 0;
   struct stat target;
   if (armed || !is_named(fd, "KEN_TEST_FAIL_CLOSE", &target)) return;
-  int original = original_of(fd, &target);
-  if (original < 0) return;
-  armed = 1;
-  fail_close_of(original);
+  armed = fail_close_of(fd) == 0;
+  if (armed) close(creat(getenv("KEN_TEST_CLOSE_ARMED"), 0600));
 }
 
 static int transferred = 0;

@@ -45,6 +45,8 @@ import Core.Logic.Transport (cong, trans)
 
 import Core.Classes.LawfulClasses (IsTrue, bool_and, charToInt)
 
+import Data.Numeric.Nat.Arithmetic (mul)
+
 pub const numeric_empty_input_code : DiagnosticCode =
   MkDiagnosticCode "text.numeric.empty-input"
 
@@ -517,7 +519,7 @@ The format direction uses an explicit digit carrier. This makes its verified
 round trip a purely structural `List DecimalDigit`/`List Char` theorem. The
 String-facing wrapper remains only a function; no universal String bijection
 law is asserted. A total `show_int : Int → String` is a named fast-follow.
-The prelude's `div_int` and `mod_int` now divide opaque `Int`, and the bounded
+The prelude's `div_int` and `mod_int` now divide opaque `Int`, and
 `render_decimal` below uses them, but `Int` still has no destructor or
 `Int → Nat` bridge to drive a structural loop over all of its values. CC2 does
 not fake that missing operation with a bounded table or a non-structural
@@ -622,12 +624,13 @@ theorem format_digits_roundtrip
   }
 ```
 
-### Bounded decimal rendering
+### Decimal rendering
 
-`render_decimal` emits the unsigned decimal representation for values from
-zero up to (but excluding) 10^16. Outside that range only the digit property
-is specified. The law establishes that the output consists of decimal
-digits, not numeric injectivity or a parse/render round trip.
+`render_decimal` emits the unsigned decimal representation for every value
+from zero up. The depth that bounds it leaves room for 2^64 digits, more than
+any memory holds. A negative value gives `0`, so a caller prints the sign
+itself. The law establishes that the output consists of decimal digits, not
+numeric injectivity or a parse/render round trip.
 
 ```ken
 pub fn is_decimal (c : Char) : Bool =
@@ -661,6 +664,8 @@ data Digit : Type where {
 const four : Nat = Suc (Suc (Suc (Suc Zero)))
 
 const sixteen : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc four)))))))))))
+
+const sixty_four : Nat = mul four sixteen
 
 fn glyph_onto (glyph : List Char) (tail : List Char) : List Char =
   match glyph {
@@ -720,9 +725,14 @@ fn digit_of (value : Int) : Digit =
       }
   }
 
+-- The first sixteen digits go one step at a time. Only a longer number pays for
+-- `leading_digits`, whose depth leaves room for 2^64 more.
 fn decimal_digits (fuel : Nat) (value : Int) (acc : List Digit) : List Digit =
   match fuel {
-    Zero ↦ Cons Digit (digit_of value) acc;
+    Zero ↦
+      match leading_digits sixty_four value acc {
+        MkUnprinted _ digits ↦ digits
+      };
     Suc remaining ↦
       match leq_int value (9 : Int) {
         True ↦ Cons Digit (digit_of value) acc;
@@ -731,6 +741,30 @@ fn decimal_digits (fuel : Nat) (value : Int) (acc : List Digit) : List Digit =
             remaining
             (div_int value (10 : Int))
             (Cons Digit (digit_of (mod_int value (10 : Int))) acc)
+      }
+  }
+
+-- What is left of a number, and the digits already taken off its end.
+data Unprinted : Type where {
+  MkUnprinted : (rest : Int) → (digits : List Digit) → Unprinted
+}
+
+-- Takes up to 2^depth digits off the end of a number, at least one, and stops
+-- when nothing is left. `Int` has no destructor, so the depth is what bounds
+-- the recursion; each level runs the one below it twice.
+fn leading_digits (depth : Nat) (value : Int) (acc : List Digit) : Unprinted =
+  match depth {
+    Zero ↦
+      MkUnprinted
+        (div_int value (10 : Int))
+        (Cons Digit (digit_of (mod_int value (10 : Int))) acc);
+    Suc less ↦
+      match leading_digits less value acc {
+        MkUnprinted rest digits ↦
+          match leq_int rest (0 : Int) {
+            True ↦ MkUnprinted rest digits;
+            False ↦ leading_digits less rest digits
+          }
       }
   }
 

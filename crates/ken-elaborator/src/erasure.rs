@@ -531,19 +531,88 @@ fn direct_called_formals(
     Ok(required)
 }
 
+/// Every formal of `member` whose answer is read as performed, with the number
+/// of arguments it is applied to: the formals `member` calls, and those it
+/// passes straight on to a formal another member calls. One set governs every
+/// call of `member`, from outside and from its own group, so inside the body
+/// each of these formals holds a certified closure.
+fn demanded_host_formals(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    member: &StableSymbol,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    host_io: &StableSymbol,
+) -> Result<BTreeMap<usize, usize>, ErasureError> {
+    let Some(declaration) = declarations.get(member) else { return Ok(BTreeMap::new()) };
+    let mut demanded = BTreeMap::new();
+    for position in 0..checked_host_formals(declaration)?.0.len() {
+        let mut seen = BTreeSet::from([(member.clone(), position)]);
+        let mut pending = vec![(member.clone(), position)];
+        while let Some((symbol, formal)) = pending.pop() {
+            let Some(declaration) = declarations.get(&symbol) else { continue };
+            let called = direct_called_formals(semantic, &symbol, declaration, host_io)?;
+            if let Some(&arity) = called.get(&formal) {
+                if demanded.insert(position, arity).is_some_and(|prior| prior != arity) {
+                    return Err(refuse_uncertified_host_argument(member, member, position));
+                }
+            }
+            let (formals, body) = checked_host_formals(declaration)?;
+            try_walk_checked_body(body, formals.len(), &mut |term, depth| {
+                let (callee, arguments) = if let Some((view, arguments)) = recursive_application_spine(term) {
+                    (&view.symbol, arguments)
+                } else if let Some((callee, _, arguments)) = direct_application_spine(term) {
+                    (callee, arguments)
+                } else {
+                    return Ok::<(), ErasureError>(());
+                };
+                for (index, argument) in arguments.into_iter().enumerate() {
+                    if named_formal(argument, depth) == Some(formal)
+                        && seen.insert((callee.clone(), index))
+                    {
+                        pending.push((callee.clone(), index));
+                    }
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(demanded)
+}
+
+/// The formal a bare checked Variable names, `depth` binders inside its owner.
+/// A Variable bound inside the body gives a position past the last formal.
+fn named_formal(term: &CheckedCoreBodyTerm, depth: usize) -> Option<usize> {
+    let CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } = term else { return None };
+    depth.checked_sub(1)?.checked_sub(*de_bruijn_index)
+}
+
+/// Whether `argument`, in the body of `owner`, is one of the owner's own
+/// demanded formals at this arity. It was certified when `owner` was called.
+fn passes_certified_formal(
+    argument: &CheckedCoreBodyTerm,
+    arity: usize,
+    owner: &StableSymbol,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
+    host_io: &StableSymbol,
+) -> Result<bool, ErasureError> {
+    let Some(position) = context_depth
+        .checked_sub(branch_remap.map_or(0, |remap| remap.host_formal_base))
+        .and_then(|depth| named_formal(argument, depth)) else { return Ok(false) };
+    Ok(demanded_host_formals(semantic, owner, declarations, host_io)?.get(&position) == Some(&arity))
+}
+
 fn member_host_arguments(
     semantic: &checked_core::CheckedCoreSemanticInputs,
     member: &StableSymbol,
-    stack: &[StableSymbol],
     declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
     host_io: Option<&StableSymbol>,
 ) -> Result<BTreeMap<usize, usize>, ErasureError> {
-    if stack.last() != Some(member) {
-        if let (Some(host_io), Some(declaration)) = (host_io, declarations.get(member)) {
-            return direct_called_formals(semantic, member, declaration, host_io);
-        }
+    match host_io {
+        Some(host_io) => demanded_host_formals(semantic, member, declarations, host_io),
+        None => Ok(BTreeMap::new()),
     }
-    Ok(BTreeMap::new())
 }
 
 /// Arity-0 HostIO formals of an admitted recursive member, from its checked
@@ -1523,7 +1592,6 @@ fn lower_emitted_member_call(
     let required = member_host_arguments(
         semantic,
         symbol,
-        stack,
         declarations,
         native_plans.host_answer_family.as_ref(),
     )?;
@@ -1961,8 +2029,16 @@ fn performed_bind_call(
         ));
     };
     native_plans.retire_performed_bind_match(&owner, view)?;
+    if let (true, Some(spine)) = (recursive, spine) {
+        // The host route keeps the checked invocation wrapper and its marker,
+        // and lowers a closure the callee calls as a performing closure.
+        let call = lower_checked_host_computation(
+            &view.scrutinee, declarations, semantic, stack, root, context_depth, spine,
+            branch_remap, scrutinee_path, Some(native_plans), parent_oriented_frame,
+        )?;
+        return Ok(Some((call, ret_branch)));
+    }
     if recursive {
-        // Keep the checked invocation wrapper and its occurrence marker.
         let call = lower_body_term_with_plans(
             &view.scrutinee,
             declarations,
@@ -5360,10 +5436,22 @@ fn lower_body_term_with_plans(
         });
     }
     if let Some((view, arguments)) = recursive_application_spine(term) {
-        if let Some((&position, _)) = member_host_arguments(
-            semantic, &view.symbol, stack, declarations, native_plans.host_answer_family.as_ref(),
-        )?.first_key_value() {
-            return Err(refuse_uncertified_host_argument(root, &view.symbol, position));
+        if let Some(host_io) = native_plans.host_answer_family.clone() {
+            for (position, arity) in
+                demanded_host_formals(semantic, &view.symbol, declarations, &host_io)?
+            {
+                // This route certifies nothing itself.
+                let certified = match arguments.get(position) {
+                    Some(argument) => passes_certified_formal(
+                        argument, arity, &owner, declarations, semantic, context_depth,
+                        branch_remap, &host_io,
+                    )?,
+                    None => false,
+                };
+                if !certified {
+                    return Err(refuse_uncertified_host_argument(root, &view.symbol, position));
+                }
+            }
         }
         let occurrence = native_plans.consume_recursive_invocation(
             &owner,
@@ -5405,7 +5493,7 @@ fn lower_body_term_with_plans(
     }
     if let Some((symbol, level_args, arguments)) = direct_application_spine(term) {
         if let Some((&position, _)) = member_host_arguments(
-            semantic, symbol, stack, declarations, native_plans.host_answer_family.as_ref(),
+            semantic, symbol, declarations, native_plans.host_answer_family.as_ref(),
         )?.first_key_value() {
             return Err(refuse_uncertified_host_argument(root, symbol, position));
         }
@@ -6732,7 +6820,7 @@ fn lower_checked_host_computation(
                 && !admitted_recursive_member(semantic, symbol)
             {
                 let required =
-                    member_host_arguments(semantic, symbol, stack, declarations, Some(&spine.host_io))?;
+                    member_host_arguments(semantic, symbol, declarations, Some(&spine.host_io))?;
                 let authority = native_plans.as_deref().and_then(|plans| plans.performed_members.clone());
                 let mut values = Vec::new();
                 for (argument_index, (argument, erased)) in
@@ -7167,6 +7255,11 @@ fn lower_checked_host_computation(
             .transpose()?;
         let callee = lower_recursive_declaration_call(view, declarations, root)?;
         let authority = native_plans.as_deref().and_then(|plans| plans.performed_members.clone());
+        let demanded = if native_plans.is_some() {
+            demanded_host_formals(semantic, &view.symbol, declarations, &spine.host_io)?
+        } else {
+            BTreeMap::new()
+        };
         let args = recursive_runtime_arguments(view, arguments, declarations, root)?
             .into_iter()
             .map(|(argument_index, argument)| {
@@ -7183,8 +7276,19 @@ fn lower_checked_host_computation(
                         return Ok(thunk);
                     }
                 }
-                let argument = lower_checked_host_value(
+                // The callee reads this formal's answer as performed. A closure
+                // lowered as data would lose its effects.
+                let arity = demanded.get(&argument_index).copied();
+                let passed_on = match arity {
+                    Some(arity) => passes_certified_formal(
+                        argument, arity, &owner, declarations, semantic, context_depth,
+                        branch_remap, &spine.host_io,
+                    )?,
+                    None => false,
+                };
+                let (argument, certified) = lower_host_member_argument(
                     argument,
+                    arity,
                     declarations,
                     semantic,
                     stack,
@@ -7196,6 +7300,9 @@ fn lower_checked_host_computation(
                     native_plans.as_deref_mut(),
                     parent_oriented_frame,
                 )?;
+                if arity.is_some() && !certified && !passed_on {
+                    return Err(refuse_uncertified_host_argument(root, &view.symbol, argument_index));
+                }
                 refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
                 Ok(argument)
             })
@@ -13746,10 +13853,18 @@ mod px7l_tests {
             argument: Box::new(variable(0)),
         };
         let body = (0..=eta.len()).fold(variable(0), |body, _| arch_nest_lambda(body));
+        // `Type 0 -> .. -> Type 0`: the call reads its callee's signature to
+        // learn which formals need a closure, and here none does.
+        let mut tags = ["pi", "type", "level_zero"].repeat(1 + eta.len());
+        tags.extend(["type", "level_zero"]);
+        let checked_type = tags
+            .into_iter()
+            .flat_map(|tag| [&(tag.len() as u64).to_be_bytes(), tag.as_bytes()].concat())
+            .collect();
         let declaration = checked_core::CheckedCoreDeclarationBodyView {
             symbol: root.clone(),
             level_params: Vec::new(),
-            checked_type: Vec::new(),
+            checked_type,
             body,
         };
         let mut plans = NativeLoweringPlanCollector::new(None, vec![seed], vec![], vec![]);

@@ -6,7 +6,7 @@ owner: language
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-NODES-DOUBLE-PER-CONNECTION, LANG-NATIVE-KEPT-LET-BESIDE-BRACKET]
+depends_on: [RT-NATIVE-NODES-DOUBLE-PER-CONNECTION, LANG-NATIVE-KEPT-LET-BESIDE-BRACKET, RT-NATIVE-FUNCTION-PARAMETER-FORWARDED, LANG-ERASURE-PLAN-LET-DEFINITION]
 blocks: []
 github: null
 origin: "Architect evt_3ay8jd9rjv2m0, measured while reviewing SPEC-DATA-TEXT-PRINTF-FORMAT: a program that reads and prints one number took 650 s to build natively and was 17.1 MB. Steward-framed 2026-12-22."
@@ -63,9 +63,26 @@ many times `f` uses its parameter.
 Treat anchors as perishable. If a fixed input is false on the landed base,
 stop and report the mismatch; do not build around it.
 
+## AC-0 is ruled
+
+`evt_2e382mjzc7abr` (2026-12-24), with one row corrected in
+`evt_4trbhpfszwj2w`, gives the rule, its two parts in the
+normalizer, the rows with their mutations, and the two landed rows that change.
+**Build from it.** The prototype is `d3eea7c4e`, branch
+`architect/argument-once-ruled`; it is a probe and does not land.
+
+- Bind an argument that still computes after reduction, is used more than once
+  where the program runs, and is not a proof, a type, a function or a host
+  computation.
+- Measured on a chain of five functions that each use their parameter more than
+  once: 14,056,790 bytes without the rule, 1,492,326 with it. A chain of six is
+  refused today and builds with it.
+- **Accepted limit:** a value bound in front of a function is computed once per
+  call of that function, not once in all.
+
 ## Deliverable
 
-**AC-0, to the Architect before code.** Confirm the site by printing the
+**The question AC-0 answered.** Confirm the site by printing the
 normalized body of the reproducer. Measure whether the copies also run more
 than once: count the work of `as_box` for one, two and three uses, and for a
 chain of functions that each use their parameter twice. Propose the rule for

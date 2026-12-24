@@ -24,6 +24,8 @@ const ARGUMENTS: &str = "Capability.Process.Arguments";
 
 const TRANSPORT: &str = "Core.Logic.Transport";
 
+const ARITHMETIC: &str = "Data.Numeric.Nat.Arithmetic";
+
 static NUMERIC_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Parsing/Numeric.ken.md"))
         .expect("catalog test fixture must be present")
@@ -121,6 +123,7 @@ fn owned_refs(env: &ElabEnv, owned: &BTreeSet<GlobalId>) -> BTreeSet<GlobalId> {
 struct DirectNumeric {
     env: ElabEnv,
     transport: BTreeSet<GlobalId>,
+    arithmetic: BTreeSet<GlobalId>,
     diagnostics: BTreeSet<GlobalId>,
     numeric: BTreeSet<GlobalId>,
 }
@@ -131,6 +134,8 @@ fn direct_numeric() -> DirectNumeric {
     let transport = module_ids(&env, TRANSPORT);
     load(&mut env, DC);
     let diagnostics = module_ids(&env, DC);
+    load(&mut env, ARITHMETIC);
+    let arithmetic = module_ids(&env, ARITHMETIC);
     let before_trust = env.env.trusted_base();
     let before_classes = env.class_env.class_entries().count();
     let before_instances = env.class_env.instances.len();
@@ -141,6 +146,7 @@ fn direct_numeric() -> DirectNumeric {
     DirectNumeric {
         env,
         transport,
+        arithmetic,
         diagnostics,
         numeric,
     }
@@ -364,8 +370,8 @@ fn parsing_numeric_loader_visible_inventory_is_exact() {
 /// Promise class: durable invariant.
 ///
 /// MEASURED: Numeric's checked references intersect its normalized provider
-/// closure at twelve Diagnostics.Core and two Transport identities, while
-/// remaining disjoint from Cursor, Decoder, and both group siblings; loading
+/// closure at twelve Diagnostics.Core identities, two of Transport and one of
+/// Nat.Arithmetic, while remaining disjoint from Cursor, Decoder, and both group siblings; loading
 /// adds no trust, class, or instance. The ten direct Diagnostics.Core imports
 /// induce two additional checked identities, `byte_range_start` and
 /// `byte_range_end`, through the transparent `origin_range_start` and
@@ -405,6 +411,14 @@ fn parsing_numeric_provider_closure_is_exact_and_sibling_disjoint() {
     assert_eq!(
         module_surface_names(&direct.env, TRANSPORT, &actual_transport),
         names(&["cong", "trans"])
+    );
+    let actual_arithmetic = refs
+        .intersection(&direct.arithmetic)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        module_surface_names(&direct.env, ARITHMETIC, &actual_arithmetic),
+        names(&["mul"])
     );
     let loaded = loaded_numeric();
     let refs = owned_refs(&loaded.env, &loaded.numeric);

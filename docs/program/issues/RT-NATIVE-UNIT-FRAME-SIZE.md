@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-UNIT-FRAME-SIZE
 title: "Nine generated functions of the native supervisor have stack frames of 2.3 to 3.3 MiB each, so it crashes on an 8 MiB stack as soon as it starts one child. Make a generated unit's frame small"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1

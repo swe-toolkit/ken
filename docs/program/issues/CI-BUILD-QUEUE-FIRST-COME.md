@@ -1,7 +1,7 @@
 ---
 id: CI-BUILD-QUEUE-FIRST-COME
 title: "Waiting local builds are served at random, so an unlucky one can wait an hour while later ones pass it. Make scripts/ken-cargo serve them in the order they arrived"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T2

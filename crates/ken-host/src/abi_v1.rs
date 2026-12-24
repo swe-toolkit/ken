@@ -850,9 +850,8 @@ impl ProcessHost {
             // even one that a competing process has just created.
             CreatePolicyV1::CreateOrKeep => OpenRequest::CreateNew,
         };
-        // An error here, such as a missing entry, is left to the open.
         if policy == CreatePolicyV1::CreateOrTruncate
-            && crate::is_fifo_at(parent, leaf).unwrap_or(false)
+            && crate::is_fifo_at(parent, leaf).map_err(host_error)?
         {
             return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
         }
@@ -1000,8 +999,7 @@ impl HostEffectBackendV1 for ProcessHost {
         if target.directory_leaf {
             return Err(Self::directory_leaf_write_refusal(&target));
         }
-        // An error here, such as a missing entry, is left to the open.
-        if crate::is_fifo_at(&target.parent, &target.leaf).unwrap_or(false) {
+        if crate::is_fifo_at(&target.parent, &target.leaf).map_err(host_error)? {
             return Err(FileErrorCauseV1::Io(crate::io_error_identity_v1(
                 &crate::append_to_fifo_error_v1(),
             )));

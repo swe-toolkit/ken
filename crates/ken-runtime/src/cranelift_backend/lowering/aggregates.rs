@@ -2673,7 +2673,7 @@ impl<'a> Lowering<'a> {
             let refs = self.carrier_refs()?;
             let arena = self.carrier_arena()?;
             let pointer_type = builder.func.dfg.value_type(arena);
-            let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+            let (slot, out) = self.carrier_out_slot(builder, pointer_type);
             let tag = builder.ins().iconst(types::I64, i64::from(tag as u8));
             let class = builder.ins().iconst(types::I64, class as i64);
             let count = builder.ins().iconst(
@@ -2776,7 +2776,7 @@ impl<'a> Lowering<'a> {
             let refs = self.carrier_refs()?;
             let arena = self.carrier_arena()?;
             let pointer_type = builder.func.dfg.value_type(arena);
-            let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+            let (slot, out) = self.carrier_out_slot(builder, pointer_type);
             let immediate_tag = builder.ins().iconst(types::I64, i64::from(tag as u8));
             let call = builder
                 .ins()
@@ -3028,7 +3028,7 @@ impl<'a> Lowering<'a> {
                 .ins()
                 .call(refs.store_int_tag, &[arena, word.word, region]);
             Self::require_i64(builder, builder.inst_results(marked)[0], BOUNDARY_OK);
-            let (_span_slot, span) = Self::carrier_out_slot(builder, pointer_type);
+            let (_span_slot, span) = self.carrier_out_slot(builder, pointer_type);
             let claim = builder.ins().call(
                 refs.store_int_limbs,
                 &[arena, word.word, sign, length, span],
@@ -3129,7 +3129,7 @@ impl<'a> Lowering<'a> {
                 class,
                 0,
             )?;
-            let (_span_slot, span) = Self::carrier_out_slot(builder, pointer_type);
+            let (_span_slot, span) = self.carrier_out_slot(builder, pointer_type);
             let length = builder.ins().iconst(
                 types::I64,
                 i64::try_from(content.len()).map_err(|_| {
@@ -3233,7 +3233,7 @@ impl<'a> Lowering<'a> {
                 class,
                 0,
             )?;
-            let (_span_slot, span) = Self::carrier_out_slot(builder, pointer_type);
+            let (_span_slot, span) = self.carrier_out_slot(builder, pointer_type);
             let claim = builder
                 .ins()
                 .call(refs.store_bytes_len, &[arena, word.word, len, span]);
@@ -3509,7 +3509,7 @@ impl<'a> Lowering<'a> {
             let refs = self.carrier_refs()?;
             let arena = self.carrier_arena()?;
             let pointer_type = builder.func.dfg.value_type(arena);
-            let (slot, out) = Self::carrier_out_slot(builder, pointer_type);
+            let (slot, out) = self.carrier_out_slot(builder, pointer_type);
             let identity = Self::carrier_identity_immediate(builder, identity);
             let call = builder
                 .ins()
@@ -7667,7 +7667,7 @@ impl<'a> Lowering<'a> {
                     callee
                 }
             };
-            let (slot, out) = Self::carrier_out_slot(builder, pointer);
+            let (slot, out) = self.carrier_out_slot(builder, pointer);
             let mut arguments = vec![services, out];
             arguments.extend(leaves);
             let call = builder.ins().call(callee, &arguments);
@@ -7921,11 +7921,7 @@ impl<'a> Lowering<'a> {
                     callee
                 }
             };
-            let slot = builder.create_sized_stack_slot(StackSlotData::new(
-                StackSlotKind::ExplicitSlot,
-                bytes,
-                3,
-            ));
+            let slot = self.function_local.scratch.begin_decode(builder, bytes);
             let out = builder.ins().stack_addr(pointer, slot, 0);
             let call = builder.ins().call(callee, &[services, out, residual.word()]);
             let status = builder.inst_results(call)[0];
@@ -7957,6 +7953,7 @@ impl<'a> Lowering<'a> {
             };
             let worker = (0..worker_count).map(&mut load).collect::<Result<Vec<_>, _>>()?;
             let context_words = (worker_count..words).map(&mut load).collect::<Result<Vec<_>, _>>()?;
+            self.function_local.scratch.end(slot);
             Ok(Some((worker, context_words)))
         }
 }

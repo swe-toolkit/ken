@@ -47,8 +47,6 @@ import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (file_metadata, withDirectory)
 
-import Capability.Parsing.Numeric (render_decimal)
-
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
@@ -86,7 +84,7 @@ import Data.Filesystem.Metadata
   (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind, metadata_size)
 
 import Data.Numeric.Binary
-  (BinPos, PosOne, PosBit, BinNat, BinZero, BinOf, bin_add, bin_of_digits, nat_of_bin)
+  (BinPos, PosOne, PosBit, BinNat, BinZero, BinOf, bin_add, int_to_bin, nat_of_bin)
 
 import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_r)
 
@@ -494,7 +492,7 @@ fn leaf (path : Bytes) (metadata : FileMetadata) : HostIO APartial Visited =
   host_pure
     APartial
     Visited
-    (File (Plain path) (size_of_int (metadata_size metadata)) (metadata_key metadata))
+    (File (Plain path) (int_to_bin sixty_four (metadata_size metadata)) (metadata_key metadata))
 
 proc visit_directory
       (cap : Cap APartial) (levels : Nat) (path : Bytes) (key : Option FileKey)
@@ -680,44 +678,8 @@ fn with_names (entries : List DirEntry) (names : List Bytes) : List Bytes =
 
 ## Numbers
 
-The host reports a size as an `Int`, and `ApparentUsage` totals `BinNat`s.
-`size_of_int` goes through the decimal digits, which `bin_of_digits` reads
-back by its value law, and builds no unary `Nat`.
-
-`render_decimal` is specified only below `10^16`, and from `10^17` it prints
-wrong digits. A file can report more than that, so `decimal` renders a larger
-size in two parts: the quotient by `10^16`, and the remainder padded with
-zeros to sixteen digits. That covers every number below `10^32`, and the
-host reports a size in 64 bits.
-
-```ken
-fn size_of_int (size : Int) : BinNat = bin_of_digits (bytes_to_list (decimal size))
-
-const ten_to_16 : Int = (10000000000000000 : Int)
-
-fn decimal (value : Int) : Bytes =
-  match leq_int ten_to_16 value {
-    False ↦ digits value;
-    True ↦
-      bytes_concat (digits (div_int value ten_to_16)) (sixteen_digits (mod_int value ten_to_16))
-  }
-
--- `value` is below 10^16. The leading 1 of 10^16 + value holds its zeros,
--- so the upper and lower eight digits are rendered apart and each loses
--- that 1.
-fn sixteen_digits (value : Int) : Bytes =
-  bytes_concat (eight_digits (div_int value ten_to_8)) (eight_digits (mod_int value ten_to_8))
-
-const ten_to_8 : Int = (100000000 : Int)
-
-fn eight_digits (value : Int) : Bytes =
-  match bytes_to_list (digits (add_int ten_to_8 value)) {
-    Nil ↦ t "";
-    Cons _ rest ↦ list_to_bytes rest
-  }
-
-fn digits (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
-```
+The host reports a size as an `Int` of at most 64 bits, and `ApparentUsage`
+totals `BinNat`s. `int_to_bin` converts the size and builds no unary `Nat`.
 
 A total is a sum of any number of sizes, so nothing bounds it, and it does
 not go through an `Int`. `size_text` builds its digits from its bits, from
@@ -1445,7 +1407,7 @@ entries (`spec/50-stdlib/91-apparent-usage.md` section 5). `-l` skips it.
   save nothing: every entry needs its size and identity, and an operand has
   no `DirEntry`.
 - **No catalog module spells a `BinNat` in decimal.** `bin_of_digits` reads
-  the digits and has a value law, but nothing goes the other way for a number
-  of any size: `render_decimal` is bounded, and the renderer in
-  `Protocol.Http1.Message` takes a unary `Nat`. `digits_of` and its law are
-  written here, and belong in `Data.Numeric.Binary`.
+  the digits and has a value law, but nothing goes the other way:
+  `render_decimal` takes an `Int` and has no law about its value, and the
+  renderer in `Protocol.Http1.Message` takes a unary `Nat`. `digits_of` and its
+  law are written here, and belong in `Data.Numeric.Binary`.

@@ -38,7 +38,7 @@ exits 0; a failed bracket exits 70.
   entry's restart bound plus one, then two more. Exhaustion requests shutdown
   through the same transition function and returns through bracket settlement.
 - The example also builds with `ken native-build`, and the executable takes the
-  same arguments. On the usual 8 MiB stack it has room for nine launches,
-  counting restarts. Each further launch needs about 0.8 MiB more. Without it
-  the program crashes and can leave children running. For a longer run, raise
-  the limit first with `ulimit -s`, or use the interpreter.
+  same arguments. On the usual 8 MiB stack it has room for about 400 launches,
+  counting restarts. A longer run fails and can leave children running. A
+  larger stack gains little, because the run then reaches the build profile's
+  limit on words of invocation data. Use the interpreter for a longer run.
