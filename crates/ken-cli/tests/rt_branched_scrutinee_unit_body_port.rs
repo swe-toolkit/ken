@@ -204,12 +204,14 @@ fn suppressing_match_branch_entry_is_a_recorder_positive_control_body() {
     // origin each, and no other ordinary event remains. THE GAP: the arrival
     // and route origins are not keyed to a separate checked-source plane;
     // they are pinned for consistent recurrence, not absolute identity.
+    // The arms of a bracket's acquire join before what follows the bracket, so
+    // the Tail is lowered once (was twice).
     assert_eq!(arrivals.len(), 1, "one constructor site supplies the residual arrival");
     assert_eq!(routes.len(), 1, "one checked source site supplies route 1");
     assert!(arrivals.is_disjoint(&routes) && !arrivals.contains(&consumed_origin)
         && !routes.contains(&consumed_origin),
         "arrival, route and settled Vis must name distinct source constructs");
-    assert_eq!(segments.len(), 3, "two settlement-consumed branched Tails");
+    assert_eq!(segments.len(), 2, "one settlement-consumed branched Tail");
     assert!(segments[0].is_empty(), "the ordinary prefix must be empty");
     let expected = BTreeMap::from([
         ("Consumed", 1), ("ResidualArrival", 1), ("Route1", 1),
@@ -219,7 +221,7 @@ fn suppressing_match_branch_entry_is_a_recorder_positive_control_body() {
             "branched segment {index} changed from its complete footprint");
     }
     for footprint in ["ResidualArrival", "Route1"] {
-        assert_eq!(non_consumed.remove(footprint), Some(2),
+        assert_eq!(non_consumed.remove(footprint), Some(1),
             "branched counterfactual footprint member changed: {footprint}");
     }
     assert!(non_consumed.is_empty(),
@@ -235,8 +237,8 @@ fn suppressing_match_branch_entry_is_a_recorder_positive_control_body() {
     // run records. Select by the recorded property, as the sibling test does,
     // and do not freeze the total.
     assert!(!rows.is_empty(), "the resolver entry remains observable");
-    assert_eq!(rows.iter().filter(|row| row.route1).count(), 2,
-        "exactly two selected routes follow the authenticated Tail: {rows:?}");
+    assert_eq!(rows.iter().filter(|row| row.route1).count(), 1,
+        "exactly one selected route follows the authenticated Tail: {rows:?}");
     assert!(
         rows.iter()
             .all(|row| !row.match_branch_entered && row.match_arms_walked == 0),

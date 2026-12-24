@@ -2663,15 +2663,20 @@ impl<'a> Lowering<'a> {
 
 impl<'a> Lowering<'a> {
     /// Splits the suffix a runtime branch's arms would otherwise each lower.
-    /// After an ordinary eliminator, when the planner gives this branch's own
-    /// join the boundary-word lane, the arms lower to that join and the suffix
-    /// is lowered once from the joined value, so which arm ran does not name
-    /// the code after it. That lane carries each arm's value with its
+    /// When the suffix may follow the join (below) and the planner gives this
+    /// branch's own join the boundary-word lane, the arms lower to that join
+    /// and the suffix is lowered once from the joined value, so which arm ran
+    /// does not name the code after it. That lane carries each arm's value with its
     /// constructor, so the suffix head still selects by constructor. The
     /// scalar lane does not: it refuses a static constructor, and an ExitCode
     /// status does not record which constructor made it. A branch planned on
-    /// the scalar lane keeps the per-arm form, as do other heads, whose
-    /// continuation is specialized per producer alternative.
+    /// the scalar lane keeps the per-arm form.
+    ///
+    /// The suffix may follow the join under an ordinary eliminator, and under
+    /// a computational one at a bracket's acquire dispatch: there one arm
+    /// returns the failure and the other settles the bracket in place, so both
+    /// hand over a finished result. Other heads keep the per-arm form, because
+    /// their continuation is specialized per producer alternative.
     ///
     /// The lane is read from the same token the branch's own join consumes.
     /// A lookup error answers per-arm here and is raised by that consumption.
@@ -2680,17 +2685,25 @@ impl<'a> Lowering<'a> {
         origin: StaticOriginId,
         suffix: &'s [EliminatorFrame<'f>],
     ) -> (&'s [EliminatorFrame<'f>], Option<&'s [EliminatorFrame<'f>]>) {
-        match suffix.first() {
-            Some(EliminatorFrame::Ordinary(_))
-                if self
-                    .consumed_composed_join_plan_token(origin, &[])
-                    .is_ok_and(|local| {
-                        local.representation == JoinResultRepresentation::CarrierWord
-                    }) =>
-            {
-                (&[], Some(suffix))
-            }
-            _ => (suffix, None),
+        let joins = match suffix.first() {
+            Some(EliminatorFrame::Ordinary(_)) => true,
+            Some(EliminatorFrame::Computational(_)) => self
+                .checked_placement_owner(self.emitting_function_owner)
+                .is_ok_and(|placement| {
+                    self.bracket_view.settles_acquire_dispatched_at(origin, placement)
+                }),
+            _ => false,
+        };
+        let carried = joins
+            && self
+                .consumed_composed_join_plan_token(origin, &[])
+                .is_ok_and(|local| {
+                    local.representation == JoinResultRepresentation::CarrierWord
+                });
+        if carried {
+            (&[], Some(suffix))
+        } else {
+            (suffix, None)
         }
     }
 }

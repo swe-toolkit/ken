@@ -142,6 +142,7 @@ pub(in crate::cranelift_backend) struct BracketSettlementRegion {
     pub(super) key: BracketRegionKey,
     pub(super) context: BracketResponseContextKey,
     pub(super) acquire: StaticOriginId,
+    pub(super) acquire_dispatch: StaticOriginId,
     pub(super) acquire_failure_resume: StaticOriginId,
     pub(super) body_entry: StaticOriginId,
     pub(super) body: BTreeSet<StaticOriginId>,
@@ -179,6 +180,7 @@ pub(in crate::cranelift_backend) enum BracketSettlementMode {
 pub(in crate::cranelift_backend) struct BracketSettlement {
     id: BracketSettlementId,
     parent: Option<BracketSettlementId>,
+    acquire_dispatch: StaticOriginId,
     settlement: StaticOriginId,
     clause_origin: Option<StaticOriginId>,
     clause_scrutinee: BTreeSet<StaticOriginId>,
@@ -385,6 +387,7 @@ impl BracketSettlementControlView {
             };
             if view.regions.insert(region.id, BracketSettlement {
                 id: region.id, parent: region.parent,
+                acquire_dispatch: region.acquire_dispatch,
                 settlement: region.settlement, clause_origin, clause_scrutinee,
                 body_exit: region.body_exit, outcome_merge: region.outcome_merge,
                 resume: region.resume, mode, row, k_placement, k_transfer_claims,
@@ -449,6 +452,21 @@ impl BracketSettlementControlView {
                 region.row.is_some(), region.k_placement)))
             .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
         project_bracket_clauses(&candidates, placement)
+    }
+
+    /// Whether `origin` dispatches the acquire of a region that settles, by its
+    /// own row, in the emission placed at `placement`. Both arms then hand over a
+    /// finished result, so the code after the bracket needs no copy per arm.
+    /// A region without a row is left out: its release is built as a `Vis` that
+    /// the code after the bracket performs.
+    pub(in crate::cranelift_backend) fn settles_acquire_dispatched_at(
+        &self, origin: StaticOriginId, placement: Option<ContinuationEmissionOwner>,
+    ) -> bool {
+        self.regions.values().any(|region| {
+            region.acquire_dispatch == origin
+                && region.row.is_some()
+                && region.k_placement == placement
+        })
     }
 
     /// The settlement region instance `placement` lowers at `origin` (item 3).
@@ -546,6 +564,9 @@ pub(super) fn project_bracket_clauses<T: Copy, K: Copy + Ord>(
 pub(super) struct BracketStaticRegion {
     pub(super) key: BracketRegionKey,
     pub(super) acquire: StaticOriginId,
+    /// The Match on the acquire's response: its failure arm returns, and its
+    /// other arm reaches the settlement.
+    pub(super) acquire_dispatch: StaticOriginId,
     pub(super) acquire_failure_resume: StaticOriginId,
     pub(super) body_entry: StaticOriginId,
     pub(super) body: BTreeSet<StaticOriginId>,
@@ -966,7 +987,7 @@ pub(super) fn build_bracket_static_regions(plan: &StaticTransitionPlan<'_>,
         #[cfg(feature = "px8-ds-test-support")]
         record_region_exit_owner(RegionExitPlane::ReturnFold, settlement, f);
         regions.push(BracketStaticRegion {
-            key, acquire: a, acquire_failure_resume: acquire_error, body_entry, body,
+            key, acquire: a, acquire_dispatch: k, acquire_failure_resume: acquire_error, body_entry, body,
             settlement, outcome_merge, resume, crossed_settlements: crossed, parent: None,
         });
     }
@@ -1109,6 +1130,7 @@ pub(super) fn bind_bracket_contexts(
             regions.push(BracketSettlementRegion {
                 id, parent: None, key: template.key.clone(), context: key.clone(),
                 acquire: template.acquire,
+                acquire_dispatch: template.acquire_dispatch,
                 acquire_failure_resume: template.acquire_failure_resume,
                 body_entry: template.body_entry, body: template.body.clone(),
                 body_exit: template.settlement,
@@ -1382,7 +1404,8 @@ mod tests {
         BracketStaticRegion {
             key: BracketRegionKey { owner: "measured-bracket-owner".into(),
                 ok_resource_binder_path: vec![0, 1] },
-            acquire: StaticOriginId(1), acquire_failure_resume: StaticOriginId(2),
+            acquire: StaticOriginId(1), acquire_dispatch: StaticOriginId(6),
+            acquire_failure_resume: StaticOriginId(2),
             body_entry: StaticOriginId(3), body: BTreeSet::from([StaticOriginId(3)]),
             settlement: StaticOriginId(settlement), outcome_merge: StaticOriginId(4),
             resume: StaticOriginId(5), crossed_settlements: BTreeSet::new(), parent: None,
@@ -1396,6 +1419,25 @@ mod tests {
             result_ok: "checked-Ok".into(), completed: "checked-Completed".into(),
             would_block: "checked-WouldBlock".into(),
         }
+    }
+
+    /// Promise class: durable invariant. A region without a row settles through
+    /// the driver, which needs the code after the bracket, so its acquire
+    /// dispatch must not be reported as one whose arms can join.
+    #[test]
+    fn a_region_without_a_row_does_not_join_at_its_acquire() {
+        let id = BracketSettlementId(0);
+        let dispatch = StaticOriginId(6);
+        let mut view = BracketSettlementControlView::default();
+        view.regions.insert(id, BracketSettlement {
+            id, parent: None, acquire_dispatch: dispatch, settlement: StaticOriginId(1),
+            clause_origin: None, clause_scrutinee: BTreeSet::new(),
+            body_exit: StaticOriginId(1), outcome_merge: StaticOriginId(4),
+            resume: StaticOriginId(5), mode: BracketSettlementMode::Deferred, row: None,
+            k_placement: None, k_transfer_claims: None, response_owners: BTreeSet::new(),
+        });
+        assert_eq!(view.regions_at(None).count(), 1, "an inline region is visible at every placement");
+        assert!(!view.settles_acquire_dispatched_at(dispatch, None));
     }
 
     fn assert_refusal<T: std::fmt::Debug>(
