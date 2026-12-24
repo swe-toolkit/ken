@@ -171,9 +171,10 @@ or handoff triggers the Architect WIP audit. Details:
 ## §6. Adversary and review traffic
 
 The Adversary is not a merge gate and is never dispatched per candidate. The
-only Steward-to-Adversary traffic is the post-merge notification defined by
-`COORDINATION.md §10⁻a` and M8. Reports are advisory; act through product work or
-do not act. Never reply to an Adversary report.
+only Steward-to-Adversary traffic is a restart of a missed hunt
+(`COORDINATION.md §10⁻a`, item 3). The lieutenant sends the post-merge
+notification (M8). Reports are advisory; act through product work or do not act.
+Never reply to an Adversary report.
 
 Use only the reviewer required by the touched domain and current law. Do not add
 observers, confirmation hops, or precautionary review rounds.

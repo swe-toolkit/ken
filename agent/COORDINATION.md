@@ -419,16 +419,24 @@ over them in product work, or they wait. The permitted traffic, in full:
 1. The lieutenant **compacts, then notifies** the adversary on a code merge
    (M8; operator, 2026-09-26 and 2026-09-27).
 2. The Steward **may receive** reports.
-3. **Nothing else.**
+3. The Steward **may restart a missed hunt**: one the lieutenant's M8 notice
+   called for that was never delivered, was stopped, or ended with named items
+   not done (operator, 2026-12-24). One message, at top level, holding only the
+   merge SHA, the items not done, and what interrupted them. It adds no scope,
+   suggests no flaw, and says nothing about past findings. The Adversary resumes
+   and does not reply; it reports findings as usual. **One restart per hunt:** if
+   that fails too, the Steward tells the operator.
+4. **Nothing else.** A hunt that finished and found nothing is not a missed
+   hunt.
 
 **No acknowledgement** of any kind: no "taken", no "committed as `<sha>`", no
 thanks, routing note, queuing explanation, reframing, or reply saying no reply
 is owed. Act on a report inside product work, or do not. **No conversation,
-no thread**: do not ask it to hunt, confirm, agree or disagree with a finding,
-or invite follow-up. You will be tempted to ack because withholding feels
-rude; the ack is where the servicing loop restarts, and a Steward who may
-reply "just this once" has no rule. Incidents:
-`COORDINATION-INCIDENTS.md#s10minus-a`.
+no thread**: do not ask it to confirm, agree or disagree with a finding, do not
+invite follow-up, and do not ask it to hunt, except to restart a missed hunt
+(item 3). You will be tempted to ack because withholding feels rude; the ack is
+where the servicing loop restarts, and a Steward who may reply "just this once"
+has no rule. Incidents: `COORDINATION-INCIDENTS.md#s10minus-a`.
 
 ## 10. Knowledge promotion and workflow ownership
 
