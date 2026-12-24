@@ -839,6 +839,10 @@ fn failures_match_gnu() {
         row(&["in", "/SEC/+9223372036854775804"])
             .prints("22\n")
             .fails(&["'/SEC/+9223372036854775804': line number out of range"]),
+        row(&["-k", "in", "/SEC/+9223372036854775804"])
+            .makes(&[INPUT])
+            .prints("22\n")
+            .fails(&["'/SEC/+9223372036854775804': line number out of range"]),
         row(&["in", "/SEC/-9223372036854775808"])
             .prints("0\n")
             .fails(&["'/SEC/-9223372036854775808': line number out of range"]),
@@ -1307,6 +1311,11 @@ fn each_divergence_is_as_stated() {
             .fails(&["read error: Illegal seek"]),
         // GNU's sum overflows, and it prints `4`.
         row(&["in", "/SEC/+9223372036854775805"])
+            .prints("22\n")
+            .fails(&["'/SEC/+9223372036854775805': line number out of range"]),
+        // GNU prints `4` and keeps the two lines before the match.
+        row(&["-k", "in", "/SEC/+9223372036854775805"])
+            .makes(&[INPUT])
             .prints("22\n")
             .fails(&["'/SEC/+9223372036854775805': line number out of range"]),
         // GNU is ended by SIGPIPE when it prints the sizes, and removes the
