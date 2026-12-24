@@ -121,6 +121,17 @@ fn the_answer_of_an_inner_bracket_returns_to_the_outer_one() {
     assert_reads_only_at(&observed, Site::ComposedReturn);
 }
 
+/// Promise class: durable invariant. MEASURED: as in the first row, but the
+/// outer bracket is settled in an inner bind and the recursive call is in an
+/// outer one. CLAIMED: the nest keeps its placement when erasure moves the
+/// outer step into the inner bind (RT-NATIVE-LEFT-NESTED-BIND-OVER-BRACKET).
+/// Without either repair the build is refused. THE GAP: one shape, with the
+/// left-nested bind around the nest and not inside it.
+#[test]
+fn a_nest_settled_in_an_inner_bind_reaches_the_outer_step() {
+    assert_matches("settled_in_an_inner_bind.ken", &[(None, 16)]);
+}
+
 /// As above, for an inner body that performs a second read before it answers.
 #[test]
 fn an_inner_body_that_reads_twice_returns_to_the_outer_bracket() {
