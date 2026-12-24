@@ -13,8 +13,8 @@
 ## Motivation
 
 Tools that report `NAME: REASON` need a common spelling for the reason,
-including an errno that has no named `IOError` constructor. This package
-returns only that reason and does not add separators or a newline.
+including an errno that has no named `IOError` constructor. `io_error_text`
+returns only that reason, without separators or a newline.
 
 A tool that lost lines of standard output says so once, at the end of its run.
 GNU gives the reason there only if no message went to standard error after the

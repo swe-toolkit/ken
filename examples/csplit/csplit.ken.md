@@ -1724,7 +1724,7 @@ does not bring back a file that a piece has replaced.
 data Manner = MkManner Bytes Int Bool Bool Bool Bool
 
 -- The patterns that are left, how often the first of them was used, the pieces,
--- newest first, how many they are, the first failed write to standard output,
+-- newest first, how many they are, what became of the lines for standard output,
 -- and the text.
 data Run = MkRun (List Pattern) Int (List Bytes) Int LostOutput Text
 

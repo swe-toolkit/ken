@@ -552,8 +552,8 @@ The tool notes the names that it has moved into the directory, so that a later
 source with the same name cannot replace the earlier one.
 
 ```ken
--- Whether a source failed, the names moved into the directory, and the first
--- error of a write to standard output.
+-- Whether a source failed, the names moved into the directory, and what became
+-- of the `-v` lines.
 data Progress = MkProgress Bool (List Bytes) LostOutput
 
 const nothing_done : Progress = MkProgress False (Nil Bytes) NoneLost
