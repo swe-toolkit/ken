@@ -374,11 +374,10 @@ comparisons on `charToInt c` joined by `bool_and`, not the existing
 an ASCII decimal digit; this includes the empty list. Neither operation
 changes the existing decimal parser.
 
-For `0 ≤ value < 10^16`, `render_decimal` returns the ordinary unsigned
-base-ten digits, most significant first, with no leading zeros except
-`0` itself. It matches the mirror writer's decimal spelling in that range
-and uses the same sixteen-step fuel. Outside the range its represented
-value is unspecified, but the output still contains only decimal digits.
+For every `value` from zero up, `render_decimal` returns its unsigned
+base-ten numeral as ASCII digits, most significant first, with no leading
+zeros. Zero is the single digit `0`. A negative `value` also returns `0`;
+callers that need signed text render the magnitude and add the sign.
 
 ### 10.1 Completion laws
 
@@ -394,9 +393,10 @@ The proof proceeds through a private ten-constructor digit carrier:
 choosing a digit does not require a proof of the arithmetic that chose
 it, and each constructor renders as an ASCII digit. This proves the
 output alphabet, not injectivity, a parse-after-render law, or agreement
-with the existing writer by kernel reduction. `div_int` and `mod_int`
-remain opaque to kernel conversion. Writer agreement in the stated range
-is a runtime contract. Architect AC-0 checked the open composition with
+with the existing writer by kernel reduction. `div_int` and `mod_int` do
+not reduce on abstract `Int` operands. Exact decimal spelling, including
+agreement with the mirror writer on its checksum inputs, is a runtime
+contract. Architect AC-0 checked the open composition with
 the manifest law in scratch (`evt_3779x1qh0v41`). Ergo QA then checked it
 across the split packages in `cat_mirror_manifest` at child `7ca1284`, on
 the same Ergo paths. The exact trusted `GlobalId` set (114 entries) stayed

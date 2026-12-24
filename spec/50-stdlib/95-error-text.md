@@ -53,15 +53,14 @@ spellings recorded in the [errno table seed][seed]. The numbers are for
 Linux x86-64 and other Linux targets using that same generic errno table.
 The result does not adapt to a different target's assignments or locale.
 
-For an unlisted number, `errno_text` returns `unknown_errno_text`. This
-is `Unknown error ` followed by the number in decimal, with a leading
-minus for a negative number, when its magnitude is below 10^16. This
-range is the supported domain of `Capability.Parsing.Numeric.render_decimal`
-and includes the full signed 32-bit host payload range. Beyond it, the
-function still returns nonempty printable bytes; no exact decimal
-spelling is specified. Zero is deliberately `Unknown error 0`, not
-`Success`: the host also supplies `Other 0` for a failure without an OS
-error number. There is no such override for other unlisted C `int` values.
+For every unlisted number, `errno_text` returns `unknown_errno_text`.
+This is `Unknown error ` followed by the exact decimal spelling of the
+number. Use
+[`render_decimal`](59-parsing-syntax-diagnostics.md#10-decimal-rendering)
+on its magnitude and prepend a minus sign if the number is negative.
+Zero is deliberately `Unknown error 0`, not `Success`: the host also
+supplies `Other 0` for a failure without an OS error number. There is no
+such override for other unlisted C `int` values.
 
 ## 3. Host boundary
 
@@ -102,8 +101,7 @@ pub theorem io_error_text_printable (e : IOError)
 - `errno_text_unlisted` lets a tool with a bare errno use the same
   fallback as a tool with `Other n`.
 - `io_error_text_printable` lets a tool put the reason in one diagnostic
-  line without escaping it. This law also applies to `Other n` outside
-  the exact decimal range.
+  line without escaping it, including for every `Other n`.
 
 The laws do not establish the contents of the errno table. The seed
 checks those bytes position by position. The [checked package][package]
