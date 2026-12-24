@@ -20,6 +20,7 @@
 //! call with work left after it, such as a bracket's release or a control-stack
 //! check, stays a call and enters the loop anew.
 
+use super::scratch_slots::{define_with_merged_slots, ScratchSlots};
 use super::self_tail_call::{
     direct_callee, enter_own_frame, match_tail_call, remove_from, StackAddressPin, TailCall,
     TailCallFacts, UnitFrameLayout,
@@ -29,7 +30,7 @@ use super::{backend_module, verify_cranelift_function, LoweringCause};
 use crate::activation_services::{
     UNIT_CALL_FRAME_BYTES, UNIT_CALL_FRAME_HOST_DISPATCH_CONTEXT, UNIT_CALL_FRAME_SLOTS,
 };
-use crate::cranelift_backend::surface::{define_native_function, CraneliftBackendError};
+use crate::cranelift_backend::surface::CraneliftBackendError;
 use cranelift_codegen::cursor::{Cursor, FuncCursor};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
@@ -47,10 +48,22 @@ struct UnitCall {
     tail: Result<TailCall, String>,
 }
 
+/// A finished Function, and what its definition still needs to know.
+pub(super) struct HeldFunction {
+    ctx: Context,
+    scratch: ScratchSlots,
+}
+
 impl TailCallFacts {
     /// Keep a finished Function that calls another unit: whether it is on a
-    /// cycle is known only when every Function is finished.
-    pub(super) fn hold_for_tail_call_cycles(&mut self, id: FuncId, ctx: &mut Context) -> bool {
+    /// cycle is known only when every Function is finished. Any other Function
+    /// can be defined now, and gets its scratch slots back.
+    pub(super) fn hold_for_tail_call_cycles(
+        &mut self,
+        id: FuncId,
+        ctx: &mut Context,
+        scratch: ScratchSlots,
+    ) -> Option<ScratchSlots> {
         let func = &ctx.func;
         let calls_a_unit = func
             .layout
@@ -58,11 +71,12 @@ impl TailCallFacts {
             .flat_map(|block| func.layout.block_insts(block))
             .filter_map(|inst| direct_callee(func, inst))
             .any(|callee| callee != id && self.frames.contains_key(&callee));
-        if calls_a_unit {
-            let held = std::mem::replace(ctx, Context::new());
-            self.held.insert(id, held);
+        if !calls_a_unit {
+            return Some(scratch);
         }
-        calls_a_unit
+        let ctx = std::mem::replace(ctx, Context::new());
+        self.held.insert(id, HeldFunction { ctx, scratch });
+        None
     }
 
     /// Define every held Function, each cycle of tail calls as one loop.
@@ -72,14 +86,20 @@ impl TailCallFacts {
     ) -> Result<(), CraneliftBackendError> {
         let mut held = std::mem::take(&mut self.held);
         let mut edges = BTreeMap::new();
-        for (id, ctx) in &held {
-            edges.insert(*id, self.unit_calls(*id, &ctx.func, &held)?);
+        for (id, function) in &held {
+            edges.insert(*id, self.unit_calls(*id, &function.ctx.func, &held)?);
         }
         for members in cycles(&edges) {
             self.define_cycle(module, &members, &mut edges, &mut held)?;
         }
-        for (id, mut ctx) in held {
-            define_native_function(module, id, &mut ctx)?;
+        for (id, mut function) in held {
+            define_with_merged_slots(
+                module,
+                id,
+                &mut function.ctx,
+                &function.scratch,
+                &self.writers,
+            )?;
         }
         Ok(())
     }
@@ -93,7 +113,7 @@ impl TailCallFacts {
         &self,
         id: FuncId,
         func: &Function,
-        held: &BTreeMap<FuncId, Context>,
+        held: &BTreeMap<FuncId, HeldFunction>,
     ) -> Result<Vec<UnitCall>, CraneliftBackendError> {
         let mut unit_calls = Vec::new();
         let Some(own) = self.layout(id) else {
@@ -123,7 +143,7 @@ impl TailCallFacts {
                 }
             };
             if pin.is_none() {
-                pin = Some(StackAddressPin::new(&func, &self.writers)?);
+                pin = Some(StackAddressPin::new(&func, &self.writers, true)?);
             }
             let admitted = pin.as_ref().expect("built above").admits(&tail, layout)?;
             unit_calls.push(UnitCall {
@@ -139,7 +159,7 @@ impl TailCallFacts {
         module: &mut M,
         members: &[FuncId],
         edges: &mut BTreeMap<FuncId, Vec<UnitCall>>,
-        held: &mut BTreeMap<FuncId, Context>,
+        held: &mut BTreeMap<FuncId, HeldFunction>,
     ) -> Result<(), CraneliftBackendError> {
         let layouts = members
             .iter()
@@ -157,7 +177,7 @@ impl TailCallFacts {
                 .position(|member| *member == unit)
                 .map(|index| index as i64 + 1)
         };
-        let unit_signature = held[&members[0]].func.signature.clone();
+        let unit_signature = held[&members[0]].ctx.func.signature.clone();
         let mut body_signature = unit_signature.clone();
         body_signature.returns.push(AbiParam::new(types::I64));
         let mut loop_signature = unit_signature.clone();
@@ -182,7 +202,7 @@ impl TailCallFacts {
         self.record_tail_call_cycle(members, edges);
 
         for (member, body) in members.iter().zip(&bodies) {
-            let mut ctx = held.remove(member).expect("a member is held");
+            let HeldFunction { mut ctx, scratch } = held.remove(member).expect("a member is held");
             let sites = edges
                 .remove(member)
                 .unwrap_or_default()
@@ -205,7 +225,7 @@ impl TailCallFacts {
             ctx.flowgraph();
             ctx.eliminate_unreachable_code(module.isa())
                 .map_err(|error| backend_module(LoweringCause::FinishedCode, error.to_string()))?;
-            define(module, *body, ctx)?;
+            self.define(module, *body, ctx, &scratch)?;
         }
 
         let mut func = Function::with_name_signature(
@@ -213,7 +233,8 @@ impl TailCallFacts {
             loop_signature.clone(),
         );
         build_loop(module, &mut func, &bodies, &layouts, outcome);
-        define(module, run, Context::for_function(func))?;
+        let unshared = ScratchSlots::default();
+        self.define(module, run, Context::for_function(func), &unshared)?;
 
         for (index, member) in members.iter().enumerate() {
             let mut func = Function::with_name_signature(
@@ -228,19 +249,21 @@ impl TailCallFacts {
                 index as i64 + 1,
                 outcome,
             );
-            define(module, *member, Context::for_function(func))?;
+            self.define(module, *member, Context::for_function(func), &unshared)?;
         }
         Ok(())
     }
-}
 
-fn define<M: Module>(
-    module: &mut M,
-    id: FuncId,
-    mut ctx: Context,
-) -> Result<(), CraneliftBackendError> {
-    verify_cranelift_function(&ctx.func, module.isa())?;
-    define_native_function(module, id, &mut ctx)
+    fn define<M: Module>(
+        &self,
+        module: &mut M,
+        id: FuncId,
+        mut ctx: Context,
+        scratch: &ScratchSlots,
+    ) -> Result<(), CraneliftBackendError> {
+        verify_cranelift_function(&ctx.func, module.isa())?;
+        define_with_merged_slots(module, id, &mut ctx, scratch, &self.writers)
+    }
 }
 
 /// The groups of units that tail-call each other, directly or not.
@@ -803,8 +826,11 @@ mod tests {
             builder.seal_all_blocks();
             builder.finalize();
             verify_cranelift_function(&ctx.func, module.isa()).expect("the unit verifies");
+            let scratch = ScratchSlots::default();
             assert!(
-                facts.hold_for_tail_call_cycles(id, &mut ctx),
+                facts
+                    .hold_for_tail_call_cycles(id, &mut ctx, scratch)
+                    .is_none(),
                 "a unit that calls another is held"
             );
         }
@@ -822,7 +848,7 @@ mod tests {
         fn verdicts(&self, caller: FuncId) -> Vec<Option<String>> {
             let held = &self.facts.held;
             self.facts
-                .unit_calls(caller, &held[&caller].func, held)
+                .unit_calls(caller, &held[&caller].ctx.func, held)
                 .expect("decides")
                 .into_iter()
                 .map(|call| call.tail.err())

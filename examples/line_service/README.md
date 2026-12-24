@@ -37,5 +37,5 @@ large-transfer example.
 
 The example also builds with `ken native-build`, and the executable takes the
 same two arguments. It matches the interpreter on small workloads only: a
-longer run exhausts the native stack or the build profile's node limit, and
-the service dies. Use the interpreter for anything longer.
+longer run exhausts the build profile's node limit, and the service dies. Use
+the interpreter for anything longer.

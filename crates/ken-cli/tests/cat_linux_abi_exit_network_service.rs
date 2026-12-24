@@ -540,10 +540,11 @@ fn assert_native_matches_interpreter(
 /// exhausted budget, and three invalid argument lists.
 /// CLAIMED: line_service builds natively and matches the interpreter on these
 /// workloads. The rows above pin what that behavior is.
-/// GAP: parity is claimed for these workloads only. The native service runs
-/// out of stack or invocation nodes on a longer run that the interpreter
-/// serves; RT-NATIVE-TAIL-CALL-CYCLE-CONSTANT-STACK and
-/// RT-NATIVE-PER-ITERATION-NODE-RELEASE own that. No limit is asserted here.
+/// GAP: parity is claimed for these workloads only. On a longer run that the
+/// interpreter serves, the native service runs out of invocation nodes, which
+/// RT-NATIVE-PER-ITERATION-NODE-RELEASE owns. Its stack also grows with each
+/// connection, because an accept nests the rest of the run within its bracket.
+/// No limit is asserted here.
 /// Effect traces are not compared.
 #[test]
 fn line_service_native_build_matches_the_interpreter() {
