@@ -99,7 +99,7 @@ import Data.Text.Lines (split_lines)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_bytes, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 import Data.Text.Translate (byte_member)
 
@@ -2309,7 +2309,8 @@ proc file_writer
 
 fn not_written (moment : Moment) (name : Bytes) (why : Bytes) : Bytes =
   match moment {
-    Cutting ↦ bytes_concat (around b"write error for " (quoted name) b": ") why;
+    Cutting ↦
+      bytes_concat (around b"write error for " (shell_escape_always_bytes name) b": ") why;
     Closing ↦ about name why
   }
 
@@ -2388,8 +2389,8 @@ const nine : Nat = Suc eight
 Every message is one line that starts with `csplit: `. A pattern is quoted by
 `Data.Text.OperandQuote`, and a file name by `shell_escape_bytes`, which adds
 quotes only when a shell would need them. The name in `cannot open` is always
-quoted. A size that cannot be printed does not stop the run, and is reported at
-the end.
+quoted, by `shell_escape_always_bytes`. A size that cannot be printed does not
+stop the run, and is reported at the end.
 
 ```ken
 proc finish
@@ -2459,16 +2460,9 @@ fn unsupported (name : Bytes) : Ending = Refusal (around b"unsupported option '"
 fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 
 fn cannot_open (file : Bytes) (cause : IOError) : Bytes =
-  bytes_concat (around b"cannot open " (quoted file) b" for reading: ") (io_error_text cause)
-
-fn quoted (name : Bytes) : Bytes =
-  let octets : List UInt8 =
-    bytes_to_list name
-  in
-    match shell_escape_double octets {
-      True ↦ around b"\"" name b"\"";
-      False ↦ list_to_bytes (Cons UInt8 39 (shell_escape_body False octets))
-    }
+  bytes_concat
+    (around b"cannot open " (shell_escape_always_bytes file) b" for reading: ")
+    (io_error_text cause)
 
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)
@@ -2547,8 +2541,7 @@ last:
 - **Repeated helpers.** Other tools hold these too, and export none of them.
   `repeat` and `bracket_end` are in `split`, `as_error` in `split` and `tee`,
   and `stdin_chunk` and `file_chunk` in `split` and `unexpand`. The long options
-  are read as in `mv`, `split` and `stat`. `quoted` is in ten other tools. The
-  catalog has no option parser, no loop whose step reads and writes, and no
-  reader of standard input.
+  are read as in `mv`, `split` and `stat`. The catalog has no option parser, no
+  loop whose step reads and writes, and no reader of standard input.
 - **Names are simpler than in `split`.** They are decimal numbers with zeros
   before them, so nothing of `split`'s suffixes is needed.

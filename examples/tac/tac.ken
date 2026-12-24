@@ -9,11 +9,11 @@ import Capability.System.ErrorText (io_error_text, resource_io_error)
 import Capability.System.IO
   (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
 
-import Data.Collections.Derived (list_append, reverse)
+import Data.Collections.Derived (reverse)
 
 import Data.Text.Lines (lines)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_bytes, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 -- tac FILE... prints the records of each file in reverse order, file by file
 -- in argument order. The records are Data.Text.Lines.lines of the whole file,
@@ -152,7 +152,9 @@ fn resource_reason (failure : ResourceError) : Bytes =
 fn cannot_open (path : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     (t "tac: failed to open ")
-    (bytes_concat (quoted path) (bytes_concat (t " for reading: ") (io_error_text cause)))
+    (bytes_concat
+      (shell_escape_always_bytes path)
+      (bytes_concat (t " for reading: ") (io_error_text cause)))
 
 -- GNU's message for a file tac opened but cannot read: `tac: NAME: read
 -- error: REASON`, NAME quoted only when it needs quoting.
@@ -162,20 +164,3 @@ fn read_error (path : Bytes) (why : ResourceError) : Bytes =
     (bytes_concat
       (shell_escape_bytes path)
       (bytes_concat (t ": read error: ") (resource_reason why)))
-
--- GNU's shell-escape-always quoting: double quotes when the name holds a
--- single quote and nothing double quotes would expand, single quotes
--- otherwise, as Data.Text.ShellEscape writes a name that needs quoting.
-fn quoted (name : Bytes) : Bytes =
-  let octets =
-    bytes_to_list name
-  in
-    list_to_bytes
-      (match shell_escape_double octets {
-        True ↦
-          Cons
-            UInt8
-            (34 : UInt8)
-            (list_append UInt8 octets (Cons UInt8 (34 : UInt8) (Nil UInt8)));
-        False ↦ Cons UInt8 (39 : UInt8) (shell_escape_body False octets)
-      })
