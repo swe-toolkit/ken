@@ -433,17 +433,20 @@ fn million_record_native_build_reports_worker_overflow() {
     );
 }
 
-/// MEASURED: fmt --check on a million-deep record gives one final C0023.
-/// CLAIMED: the formatter's recursive span collection runs inside the same
-/// child. THE GAP: the N=400 C0016 control separately checks the non-overflow
-/// path, and a release build has no such row. There the span collection fits
-/// in 256 MiB, and the layout after it takes minutes on this source.
+/// MEASURED: fmt --check on a million-deep record gives one final C0023 on a
+/// 32-MiB debug worker. CLAIMED: the formatter's recursive span collection runs
+/// inside the same child. The other commands' rows overflow the full 256 MiB;
+/// this one cannot. When Ken's libraries are optimized, as in CI, the span
+/// collection of this source fits in 256 MiB and the layout after it takes
+/// minutes, and a source deep enough to overflow needs more than 6 GB.
+/// THE GAP: the N=400 C0016 control separately checks the non-overflow path,
+/// and a release build has no such row, because it cannot lower the stack.
 #[cfg(all(unix, debug_assertions))]
 #[test]
 fn million_record_fmt_reports_worker_overflow() {
     let (_dir, path) = million_nested_record();
-    let output = invoke("fmt", Path::new("--check"), &[&path]);
-    assert_c0023(&output, "N=1M fmt --check");
+    let output = lowered_stack("fmt", Path::new("--check"), &[&path], 32 * 1024);
+    assert_c0023(&output, "32-MiB worker, N=1M fmt --check");
     assert!(
         output.stdout.is_empty(),
         "fmt --check must not write stdout"
@@ -481,20 +484,26 @@ fn lowered_stack(command: &str, path: &Path, extra: &[&Path], kib: usize) -> Out
 /// Measured with lldb on the worker child: r1 for check, run and
 /// native-build, and a literal Cons list for check, all overflow in name
 /// resolution's `modules::rewrite_rtype`, which recurses once per nested
-/// argument, before elaboration starts. On 4 MiB, r1 checks at K=400 and
-/// overflows at K=440; on 8 MiB it checks at K=800 and overflows at K=960.
-/// Each constant is about twice its threshold, so the overflow survives a
-/// smaller frame. A walk that iterates removes it, and then the rows fail on
-/// exit 0.
+/// argument, before elaboration starts. CI compiles Ken's libraries at level
+/// 2 and local builds at level 0, where frames are about six times larger, so
+/// each constant is about twice the level 2 threshold:
+///
+/// | Worker | Level 0 passes, overflows | Level 2 passes, overflows |
+/// |---|---|---|
+/// | 4 MiB | 400, 425 | 2,550, 2,700 |
+/// | 8 MiB | 850, 900 | 5,100, 5,400 |
+///
+/// The overflow then survives a smaller frame. A walk that iterates removes
+/// it, and then the rows fail on exit 0.
 ///
 /// Until LANG-CONVOY-PLANNER-SIBLING-REFUSALS these sources overflowed in the
 /// elaborator's `refresh_embedded_elim_evidence`, from K=76 on 4 MiB and K=163
 /// on 8 MiB. Their outermost match now keeps its index and does not enter that
 /// walk, so no row here reaches an overflow inside elaboration.
 #[cfg(all(unix, debug_assertions))]
-const FOUR_MIB_OVERFLOW_K: usize = 960;
+const FOUR_MIB_OVERFLOW_K: usize = 5_760;
 #[cfg(all(unix, debug_assertions))]
-const EIGHT_MIB_OVERFLOW_K: usize = 1920;
+const EIGHT_MIB_OVERFLOW_K: usize = 11_520;
 
 /// MEASURED: an 8192-KiB debug worker refuses r1 at `EIGHT_MIB_OVERFLOW_K`
 /// for check, run and native-build with C0023, each overflow in
@@ -566,23 +575,24 @@ fn debug_four_mib_worker_overflow_is_coded() {
     assert_c0023(&output, &context);
 }
 
-/// MEASURED: check and fmt --check both C0023 on a record nested 40,000 deep
-/// with an 8192-KiB debug worker. There check handles 600 levels, not 1,000,
-/// and fmt handles 10,000, not 20,000. CLAIMED: both walks over the parsed
-/// tree are contained by the child.
+/// MEASURED: check and fmt --check both C0023 on a record nested 240,000 deep
+/// with an 8192-KiB debug worker. At level 0 check handles 1,000 levels, not
+/// 1,100, and fmt handles 17,000, not 18,000. At level 2 the limits are 6,600
+/// to 7,200 and 102,000 to 108,000. CLAIMED: both walks over the parsed tree
+/// are contained by the child.
 /// THE GAP: N=400 fmt C0016 ensures this is not a blanket refusal.
 #[cfg(all(unix, debug_assertions))]
 #[test]
 fn debug_eight_mib_tree_walks_overflow_for_check_and_fmt() {
     let dir = tempfile::tempdir().expect("deep parser fixture directory");
     let path = dir.path().join("deep_record.ken");
-    std::fs::write(&path, nested_record_source(40_000)).expect("write deep parser fixture");
+    std::fs::write(&path, nested_record_source(240_000)).expect("write deep parser fixture");
     for (command, first, extra) in [
         ("check", path.as_path(), Vec::new()),
         ("fmt", Path::new("--check"), vec![path.as_path()]),
     ] {
         let output = lowered_stack(command, first, &extra, 8192);
-        assert_c0023(&output, &format!("8-MiB worker, N=40,000 {command}"));
+        assert_c0023(&output, &format!("8-MiB worker, N=240,000 {command}"));
     }
 }
 

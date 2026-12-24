@@ -48,7 +48,9 @@ debug = false
 # dependencies only, so our code keeps opt-level 0 and stays debuggable, and
 # backtraces through ken frames are unaffected. Semantics are unchanged
 # either way — this alters only how the dependency code is compiled, never
-# what is compiled or tested.
+# what is compiled or tested. CI's shard build does compile Ken's libraries at
+# level 2, through scripts/ci-rustc-timing.py. Here they stay at 0, because an
+# optimized rebuild makes the edit loop 1.2 to 3.9 times slower.
 #
 # Cost: dependencies compile more slowly, once per runner (there is
 # deliberately no cache — see .github/workflows/ci.yml, item C8). Watch the
