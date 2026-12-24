@@ -17,7 +17,7 @@
 //! **CLAIMED:** the captured value is the one the `let` bound, whatever call or
 //! primitive made it. **GAP:** the rows do not observe which slot was read.
 //! `a_second_kept_value` would show two swapped ones, and the planner unit row
-//! `bracket_let_sources_a_kept_call_or_primitive_at_its_own_slot` pins the
+//! `bracket_let_sources_a_kept_value_at_its_own_slot` pins the
 //! coordinate.
 
 #![cfg(target_os = "linux")]

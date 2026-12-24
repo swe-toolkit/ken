@@ -316,6 +316,104 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
     row.agrees(b"abc", 44, "end");
 }
 
+/// The inner step answers `value`, of type `answer`, and the outer one opens a
+/// bracket that captures it. `used` is the number the outer step reads from the
+/// answer `y`, twice.
+fn answers(answer: &str, value: &str, used: &str) -> String {
+    format!(
+        r#"
+data Two = MkTwo Int Int
+fn sum2 (p : Two) : Int = match p {{ MkTwo a b ↦ add_int a b }}
+const five : Int = add_int (2 : Int) (3 : Int)
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Int ExitCode
+    (host_bind AFull ({answer}) Int
+      (host_bind AFull Out ({answer}) (buffer (gives (3 : Int)))
+        (λo. host_pure AFull ({answer}) ({value})))
+      (λy. host_bind AFull Out Int (buffer (gives (add_int ({used}) (1 : Int))))
+        (λp. pure (add_int (num p) ({used})))))
+    (λz. host_bind AFull Unit ExitCode (say "end") (λ_. exit z))
+"#
+    )
+}
+
+#[test]
+fn a_later_bracket_captures_a_primitive() {
+    agrees(&answers("Int", "add_int (num o) (1 : Int)", "y"), 9, "end");
+}
+
+#[test]
+fn a_later_bracket_captures_a_literal() {
+    agrees(&answers("Int", "7 : Int", "y"), 15, "end");
+}
+
+#[test]
+fn a_later_bracket_captures_a_unit() {
+    agrees(&answers("Unit", "MkUnit", "match y { MkUnit ↦ (7 : Int) }"), 15, "end");
+}
+
+#[test]
+fn a_later_bracket_captures_a_constant() {
+    agrees(&answers("Int", "five", "y"), 11, "end");
+}
+
+#[test]
+fn a_later_bracket_captures_a_constructor() {
+    let value = "MkTwo (num o) (add_int (num o) (1 : Int))";
+    agrees(&answers("Two", value, "sum2 y"), 15, "end");
+}
+
+/// The outer step matches the inner one's answer and opens the later bracket in
+/// an arm.
+#[test]
+fn a_later_bracket_opens_in_an_arm_over_the_answer() {
+    agrees(
+        r#"
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Int ExitCode
+    (host_bind AFull (Option Int) Int
+      (host_bind AFull Out (Option Int) (buffer (gives (3 : Int)))
+        (λo. host_pure AFull (Option Int) (Some Int (num o))))
+      (λy. match y {
+        None ↦ pure (0 : Int);
+        Some v ↦ host_bind AFull Out Int (buffer (gives (add_int v (1 : Int))))
+          (λp. pure (add_int (num p) v)) }))
+    (λz. host_bind AFull Unit ExitCode (say "end") (λ_. exit z))
+"#,
+        7,
+        "end",
+    );
+}
+
+/// Each turn settles a bracket into a constructor and captures it in the next.
+#[test]
+fn a_loop_captures_a_constructor_on_every_turn() {
+    agrees(
+        r#"
+data Two = MkTwo Int Int
+fn sum2 (p : Two) : Int = match p { MkTwo a b ↦ add_int a b }
+proc go (n : Nat) (v : Int) : HostIO AFull Int visits [FS, Console] =
+  match n {
+    Zero ↦ host_pure AFull Int v;
+    Suc m ↦
+      host_bind AFull Two Int
+        (host_bind AFull Out Two (buffer (gives v))
+          (λo. host_pure AFull Two (MkTwo (num o) (1 : Int))))
+        (λy. host_bind AFull Out Int (buffer (gives (sum2 y)))
+          (λp. host_bind AFull Unit Int (say "s")
+            (λ_. go m (add_int (num p) (sum2 y))))) }
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Int ExitCode (go (Suc (Suc (Suc Zero))) (1 : Int))
+    (λz. host_bind AFull Unit ExitCode (say "end") (λ_. exit z))
+"#,
+        22,
+        "sssend",
+    );
+}
+
 /// Transition sentinel for RT-NATIVE-BRACKET-BODY-LEFT-NESTED-BRANCH: its
 /// repair turns this row red. The left-nested binds are the bracket's body.
 #[test]
