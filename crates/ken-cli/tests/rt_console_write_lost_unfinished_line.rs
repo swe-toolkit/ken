@@ -23,9 +23,10 @@ const LIMIT: Duration = Duration::from_secs(120);
 
 const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-/// Writes each argument to standard output, or flushes it for an empty one.
-/// After each it says on standard error what the host answered, and waits for
-/// an octet of standard input or its end.
+/// The first argument, `stdout` or `err`, names the stream that the program
+/// writes to. It writes each later argument there, or flushes the stream for an
+/// empty one. After each it says on the other stream what the host answered,
+/// and waits for an octet of standard input or its end.
 const PROGRAM: &str = r#"program capabilities FS AFull
 
 import Capability.Console.Text (flush, read, write)
@@ -38,32 +39,49 @@ fn answer_text (answer : Result IOError Unit) : Bytes =
     Err _ ↦ bytes_encode "error\n"
   }
 
-proc act (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
+proc act
+      (target : ConsoleStream) (text : Bytes)
+    : HostIO AFull (Result IOError Unit)
+    visits [Console] =
   match eq_int (bytes_length text) (0 : Int) {
-    True ↦ host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout);
-    False ↦ host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)
+    True ↦ host_console AFull (Result IOError Unit) (flush target);
+    False ↦ host_console AFull (Result IOError Unit) (write target text)
   }
 
-proc writes (arguments : List Bytes) : HostIO AFull ExitCode visits [Console] =
+proc writes
+      (target : ConsoleStream) (other : ConsoleStream) (arguments : List Bytes)
+    : HostIO AFull ExitCode
+    visits [Console] =
   match arguments {
     Nil ↦ host_pure AFull ExitCode ExitCode.Success;
     Cons text rest ↦
       host_bind AFull (Result IOError Unit) ExitCode
-        (act text)
+        (act target text)
         (λanswer.
           host_bind AFull (Result IOError Unit) ExitCode
-            (host_console AFull (Result IOError Unit)
-              (write ConsoleStream.Stderr (answer_text answer)))
+            (host_console AFull (Result IOError Unit) (write other (answer_text answer)))
             (λ_.
               host_bind AFull (Result IOError ReadResult) ExitCode
                 (host_console AFull (Result IOError ReadResult)
                   (read ConsoleStream.Stdin (1 : Int)))
-                (λ_. writes rest)))
+                (λ_. writes target other rest)))
   }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Console] =
-  match input { MkProcessInput arguments _ _ ↦ writes arguments }
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+        Cons stream rest ↦
+          match eq_int (bytes_length stream) (bytes_length (bytes_encode "stdout")) {
+            True ↦ writes ConsoleStream.Stdout ConsoleStream.Stderr rest;
+            False ↦ writes ConsoleStream.Stderr ConsoleStream.Stdout rest
+          }
+      }
+  }
 "#;
 
 /// The program, checked and built once.
@@ -99,17 +117,25 @@ fn lanes() -> [(&'static str, Command); 2] {
     ]
 }
 
-/// What both lanes say about one write of `x` to the standard output that
-/// `prepare` sets.
-fn one_write(prepare: impl Fn(&mut Command)) -> [(&'static str, Option<i32>, String); 2] {
+type Said = [(&'static str, Option<i32>, String); 2];
+
+/// What both lanes say about one write of `x` to `stream`, which `prepare`
+/// sets. They say it on the other stream.
+fn one_write(stream: &str, prepare: impl Fn(&mut Command)) -> Said {
     lanes().map(|(lane, mut command)| {
-        command.arg("x").stdin(Stdio::null());
+        command.args([stream, "x"]).stdin(Stdio::null());
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
         prepare(&mut command);
-        let output = command.stderr(Stdio::piped()).spawn().unwrap();
-        let output = output.wait_with_output().unwrap();
-        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        let output = command.spawn().unwrap().wait_with_output().unwrap();
+        // The stream under test is no pipe here, so it gives nothing.
+        let said = [output.stdout, output.stderr].concat();
+        let said = String::from_utf8_lossy(&said).into_owned();
         (lane, output.status.code(), said)
     })
+}
+
+fn both_say(answer: &str) -> Said {
+    ["interpreted", "native"].map(|lane| (lane, Some(0), format!("{answer}\n")))
 }
 
 /// Promise class: durable invariant.
@@ -119,37 +145,44 @@ fn one_write(prepare: impl Fn(&mut Command)) -> [(&'static str, Option<i32>, Str
 /// no newline ends it. THE GAP: one kind of error, and one octet.
 #[test]
 fn an_unfinished_line_that_is_lost_answers_an_error() {
-    assert_eq!(
-        one_write(|command| {
-            command.stdout(File::options().write(true).open("/dev/full").unwrap());
-        }),
-        ["interpreted", "native"].map(|lane| (lane, Some(0), "error\n".to_owned()))
-    );
+    let answers = one_write("stdout", |command| {
+        command.stdout(File::options().write(true).open("/dev/full").unwrap());
+    });
+    assert_eq!(answers, both_say("error"));
+}
+
+/// Closes `descriptor` in the child, just before the program starts.
+fn close_in_child(command: &mut Command, descriptor: i32) {
+    // SAFETY: `close` may be called between fork and exec.
+    unsafe {
+        command.pre_exec(move || match libc::close(descriptor) {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        });
+    }
 }
 
 /// Promise class: durable invariant (the exception in section 2.1).
 ///
-/// MEASURED: in both lanes, the answer when descriptor 1 is open for reading
-/// only, and when it is closed. CLAIMED: such a write answers `Ok`. THE GAP:
-/// `ken run` opens `/dev/null` in place of a closed descriptor when it starts,
-/// so only the native lane writes to a closed one.
+/// MEASURED: in both lanes, for standard output and for standard error, the
+/// answer when the descriptor is open for reading only, and when it is closed.
+/// CLAIMED: such a write answers `Ok`. THE GAP: `ken run` opens `/dev/null` in
+/// place of a closed descriptor when it starts, so only the native lane writes
+/// to a closed one.
 #[test]
-fn a_standard_output_that_is_closed_or_not_open_for_writing_answers_ok() {
-    let ok = ["interpreted", "native"].map(|lane| (lane, Some(0), "ok\n".to_owned()));
-    let read_only = one_write(|command| {
-        command.stdout(File::open("/dev/null").unwrap());
-    });
-    assert_eq!(read_only, ok, "open for reading only");
-    let closed = one_write(|command| {
-        // SAFETY: `close` may be called between fork and exec.
-        unsafe {
-            command.pre_exec(|| match libc::close(1) {
-                0 => Ok(()),
-                _ => Err(std::io::Error::last_os_error()),
-            });
-        }
-    });
-    assert_eq!(closed, ok, "closed");
+fn an_output_that_is_closed_or_not_open_for_writing_answers_ok() {
+    let read_only = || File::open("/dev/null").unwrap();
+    let answers = [
+        one_write("stdout", |command| {
+            command.stdout(read_only());
+        }),
+        one_write("stdout", |command| close_in_child(command, 1)),
+        one_write("err", |command| {
+            command.stderr(read_only());
+        }),
+        one_write("err", |command| close_in_child(command, 2)),
+    ];
+    assert_eq!(answers, [(); 4].map(|()| both_say("ok")));
 }
 
 /// A pipe whose two ends do not wait, filled to its last octet.
@@ -234,7 +267,7 @@ fn write_then_recover(first: &str, room: usize) -> Vec<Recovered> {
         let mut pipe = FullPipe::new();
         pipe.reader.read_exact(&mut vec![0; room]).unwrap();
         let mut child = command
-            .args([first, "", "y\n"])
+            .args(["stdout", first, "", "y\n"])
             .stdin(Stdio::piped())
             .stdout(pipe.writer.try_clone().unwrap())
             .stderr(Stdio::piped())
