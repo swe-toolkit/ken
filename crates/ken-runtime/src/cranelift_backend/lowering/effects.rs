@@ -388,6 +388,7 @@ fn runtime_producible_constructors(
         px12_readiness_symbols,
         px12_nonblocking_symbols,
         px12_signal_symbols,
+        utf8_invalid,
         resource_kind_symbols,
     } = symbols;
     // The program constructs the ITree/Coproduct spine and the sleep request
@@ -456,6 +457,7 @@ fn runtime_producible_constructors(
         directory_entries,
         directory_end,
         resource_mapping_limit,
+        utf8_invalid,
     ]
     .into_iter()
     .cloned()

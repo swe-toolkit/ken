@@ -7,10 +7,12 @@
 //!   transition sentinel. It pins the next first refusal of a plain
 //!   `readRange` program, and is retired or retargeted when that refusal is
 //!   closed. Since RT-NATIVE-READ-RANGE-SPENT-CONTINUATION-ARGUMENT Step 1
-//!   admits `spent` (parameter 10) as a closure-argument flow, that refusal
-//!   is the carried `list_char_to_string` operand of the fixture's own
-//!   `decimal`, which is not a readRange boundary. The refusal's text does
-//!   not name its primitive.
+//!   admits `spent` (parameter 10) as a closure-argument flow,
+//!   RT-NATIVE-CLOSURE-ARGUMENT-STATIC-RUN-ASSEMBLY runs a flow member that
+//!   captures another static closure argument, and
+//!   RT-NATIVE-RUNTIME-STRING-FROM-CHARS lowers the fixture's own `decimal`,
+//!   that refusal is `spent`'s curried application: its first call returns a
+//!   closure, which would have to cross a boundary.
 //! - `call_local_result_at_a_framed_callee_refuses` and
 //!   `disagreeing_results_at_one_framed_callee_refuse`: durable invariants.
 //!   Each pins one fail-closed refusal on a program authored to reach it.
@@ -173,9 +175,8 @@ fn plain_read_range_builds_past_the_recursive_endpoint_refusals() {
         error.to_string(),
         concat!(
             "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
-            "BoundaryCarrier: a primitive-call operand is a specialized-only surface ",
-            "and a carried boundary word has no compile-time template for it to read; ",
-            "the carrier's ruled route is an emitted helper call"
+            "Closure: a closure cannot cross the boundary: it is runtime-local and ",
+            "live-domain only, and it has no durable lane"
         ),
         "first native build refusal changed: {error:?}"
     );

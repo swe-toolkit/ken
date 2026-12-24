@@ -13,6 +13,13 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "support/native_frames.rs"]
+mod native_frames;
+use ken_runtime::boundary_resource_profile::{
+    BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
+    RuntimeResourceLimitsV2,
+};
+
 const WATCHDOG: Duration = Duration::from_secs(120);
 const LAUNCH_RECORD: &str = "pids";
 
@@ -478,6 +485,55 @@ fn native_build(source: &Path, directory: &Path) -> PathBuf {
     directory.join("artifact/ken-starter")
 }
 
+/// As `native_build`, in this process, to read the tail calls lowering turned
+/// into loops. The profile is the one `native_build` names.
+fn native_build_with_no_call_kept_on_a_cycle(source: &Path, directory: &Path) -> PathBuf {
+    let started = Instant::now();
+    let text = fs::read_to_string(source).unwrap();
+    let artifact = directory.join("artifact");
+    fs::create_dir(&artifact).unwrap();
+    let region = BoundaryRegionLimitsV1 {
+        nodes: 65536,
+        words: 262144,
+        data_bytes: 1048576,
+        native_int_limbs: 65536,
+    };
+    let profile = BoundaryResourceProfileV3 {
+        runtime: RuntimeResourceLimitsV2 {
+            invocation_epochs: u64::MAX,
+        },
+        call_events: InvocationCallLimitsV3 {
+            event_generations: u64::MAX,
+            live_pending_slots: 256,
+        },
+        invocation: region,
+        persistent: region,
+    };
+    let build = move || {
+        ken_cli::build_native_program_with_roots(
+            &text,
+            ken_cli::SourceFormat::Ken,
+            &[repository().join("catalog/packages")],
+            "native-program",
+            &artifact,
+            profile,
+        )
+        .map(|built| built.artifact.executable_path)
+        .unwrap_or_else(|error| panic!("supervisor: the native build refused: {error}"))
+    };
+    // The CLI runs native-build on its 256 MiB elaboration worker; this calls
+    // the library directly, so it supplies the same stack.
+    let (executable, cycles) = thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(move || ken_runtime::with_tail_call_cycle_observations(build))
+        .unwrap()
+        .join()
+        .unwrap();
+    eprintln!("supervisor: native-build took {:?}", started.elapsed());
+    native_frames::assert_no_call_kept_on_a_cycle("supervisor", &cycles);
+    executable
+}
+
 #[track_caller]
 fn assert_native_matches_interpreter(
     case: &str,
@@ -494,16 +550,17 @@ fn assert_native_matches_interpreter(
 /// Durable invariant. MEASURED: for one native build of the example, the exit,
 /// stdout, stderr and number of launches of every scenario the rows above run,
 /// beside the same scenario under `ken run`; and, in both, that TERM and INT
-/// leave no child unreaped. CLAIMED: the supervisor builds natively and matches
-/// the interpreter on these workloads, on the default stack, and with one child
-/// and no restart on half of it. GAP: a run with more launches than the stack
-/// holds is not claimed (`NATIVE_STACK_BYTES`), and effect traces are not
-/// compared.
+/// leave no child unreaped. The build itself keeps no call between the members
+/// of a cycle of tail calls (`native_frames`). CLAIMED: the supervisor builds
+/// natively and matches the interpreter on these workloads, on the default
+/// stack, and with one child and no restart on half of it. GAP: a run with more
+/// launches than the stack holds is not claimed (`NATIVE_STACK_BYTES`), and
+/// effect traces are not compared.
 #[test]
 fn supervisor_native_build_matches_the_interpreter() {
     let root = tempfile::tempdir().unwrap();
     let source = example();
-    let executable = native_build(&source, root.path());
+    let executable = native_build_with_no_call_kept_on_a_cycle(&source, root.path());
     let matches = |case: &str, scenario: &dyn Fn(Executor<'_>) -> Transcript| {
         assert_native_matches_interpreter(case, &source, &executable, NATIVE_STACK_BYTES, scenario);
     };

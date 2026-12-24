@@ -195,6 +195,10 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     FileKindSocket,
     FileKindBlockDevice,
     FileKindCharDevice,
+    // The two answers of `bytes_decode`, and the error the second one holds.
+    ResultOk,
+    ResultErr,
+    Utf8Invalid,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -324,6 +328,9 @@ impl SynthesizedFixedConstructorRole {
         Self::FileKindSocket,
         Self::FileKindBlockDevice,
         Self::FileKindCharDevice,
+        Self::ResultOk,
+        Self::ResultErr,
+        Self::Utf8Invalid,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -425,6 +432,9 @@ impl SynthesizedFixedConstructorRole {
             Self::SignalUser1 => &symbols.px12_signal_symbols[2],
             Self::SignalUser2 => &symbols.px12_signal_symbols[3],
             Self::SignalTerminate => &symbols.px12_signal_symbols[4],
+            Self::ResultOk => &symbols.result_ok,
+            Self::ResultErr => &symbols.result_err,
+            Self::Utf8Invalid => &symbols.utf8_invalid,
         }
     }
 }
@@ -1018,6 +1028,9 @@ pub(super) fn build_synthesized_constructor_inventory(
         SynthesizedFixedConstructorRole::SignalUser2,
         SynthesizedFixedConstructorRole::SignalTerminate,
         SynthesizedFixedConstructorRole::MkDeadline,
+        SynthesizedFixedConstructorRole::ResultOk,
+        SynthesizedFixedConstructorRole::ResultErr,
+        SynthesizedFixedConstructorRole::Utf8Invalid,
     ];
 
     let mut identities = BTreeMap::new();

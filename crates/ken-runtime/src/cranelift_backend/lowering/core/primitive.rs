@@ -40,6 +40,7 @@ pub(super) enum NativePrimitive {
     BytesToList,
     ListToBytes,
     ListCharToString,
+    StringToListChar,
     ByteLength,
     CharLength,
 }
@@ -62,7 +63,7 @@ pub(super) enum OperandRoute {
 }
 
 impl NativePrimitive {
-    pub(super) const ALL: [Self; 29] = [
+    pub(super) const ALL: [Self; 30] = [
         Self::AddInt,
         Self::SubInt,
         Self::MulInt,
@@ -90,6 +91,7 @@ impl NativePrimitive {
         Self::BytesToList,
         Self::ListToBytes,
         Self::ListCharToString,
+        Self::StringToListChar,
         Self::ByteLength,
         Self::CharLength,
     ];
@@ -124,6 +126,7 @@ impl NativePrimitive {
             Self::BytesToList => "bytes_to_list",
             Self::ListToBytes => "list_to_bytes",
             Self::ListCharToString => "list_char_to_string",
+            Self::StringToListChar => "string_to_list_char",
             Self::ByteLength => "byte_length",
             Self::CharLength => "char_length",
         }
@@ -159,10 +162,11 @@ impl NativePrimitive {
             Self::BytesSlice => OperandRoute::SpecializedOnly,
             Self::BytesConcat => OperandRoute::Emitted,
             Self::BytesEncode => OperandRoute::Emitted,
-            Self::BytesDecode => OperandRoute::SpecializedOnly,
+            Self::BytesDecode => OperandRoute::Emitted,
             Self::BytesToList => OperandRoute::Emitted,
             Self::ListToBytes => OperandRoute::Emitted,
-            Self::ListCharToString => OperandRoute::SpecializedOnly,
+            Self::ListCharToString => OperandRoute::Emitted,
+            Self::StringToListChar => OperandRoute::Emitted,
             Self::ByteLength => OperandRoute::SpecializedOnly,
             Self::CharLength => OperandRoute::SpecializedOnly,
         }
@@ -203,6 +207,7 @@ mod operand_table_tests {
             "bytes_to_list",
             "list_to_bytes",
             "list_char_to_string",
+            "string_to_list_char",
             "byte_length",
             "char_length",
         ];
@@ -238,10 +243,11 @@ mod operand_table_tests {
             (NativePrimitive::BytesSlice, OperandRoute::SpecializedOnly),
             (NativePrimitive::BytesConcat, OperandRoute::Emitted),
             (NativePrimitive::BytesEncode, OperandRoute::Emitted),
-            (NativePrimitive::BytesDecode, OperandRoute::SpecializedOnly),
+            (NativePrimitive::BytesDecode, OperandRoute::Emitted),
             (NativePrimitive::BytesToList, OperandRoute::Emitted),
             (NativePrimitive::ListToBytes, OperandRoute::Emitted),
-            (NativePrimitive::ListCharToString, OperandRoute::SpecializedOnly),
+            (NativePrimitive::ListCharToString, OperandRoute::Emitted),
+            (NativePrimitive::StringToListChar, OperandRoute::Emitted),
             (NativePrimitive::ByteLength, OperandRoute::SpecializedOnly),
             (NativePrimitive::CharLength, OperandRoute::SpecializedOnly),
         ];
@@ -260,6 +266,8 @@ use unicode_normalization::UnicodeNormalization;
 
 #[cfg(test)]
 mod tests;
+mod text;
+pub(super) use text::declare_text_nfc;
 
 fn lowered_char_list(value: &Lowered) -> Option<Vec<char>> {
     let Lowered::Constructor {
@@ -363,7 +371,36 @@ impl<'a> Lowering<'a> {
                 return self.lower_bytes_to_list(builder, static_origin, operand)
                     .map(LoweringOperand::Carried);
             }
-            if native == Some(NativePrimitive::BytesEncode) {
+            if native == Some(NativePrimitive::StringToListChar) {
+                let [operand] = lowered_args.as_slice() else {
+                    return Err(unsupported(
+                        LoweringCause::PlannerInvariant,
+                        "PrimitiveCall",
+                        "string_to_list_char requires exactly one String operand",
+                    ));
+                };
+                return self.lower_string_to_list_char(builder, static_origin, operand)
+                    .map(LoweringOperand::Carried);
+            }
+            if native == Some(NativePrimitive::ListCharToString) {
+                // A list of known scalars still uses the specialized fold below.
+                if let [operand] = lowered_args.as_slice() {
+                    let folds = matches!(operand, LoweringOperand::Specialized(list)
+                        if lowered_char_list(list).is_some());
+                    if !folds {
+                        return self.lower_list_char_to_string(builder, static_origin, operand);
+                    }
+                }
+            } else if native == Some(NativePrimitive::BytesDecode) {
+                // Literal Bytes still use the specialized fold below.
+                if let [operand] = lowered_args.as_slice() {
+                    if !matches!(operand, LoweringOperand::Specialized(Lowered::Bytes(_))) {
+                        return self.lower_dynamic_bytes_decode(
+                            builder, static_origin, operand, &primitive.partiality,
+                        ).map(LoweringOperand::Carried);
+                    }
+                }
+            } else if native == Some(NativePrimitive::BytesEncode) {
                 // A literal String still uses the specialized fold below.
                 if let [operand @ LoweringOperand::Carried(_)] = lowered_args.as_slice() {
                     return self.lower_carried_bytes_encode(builder, operand)
@@ -598,6 +635,9 @@ impl<'a> Lowering<'a> {
             NativePrimitive::CharLength => self.lower_string_char_length(builder, lowered_args),
             NativePrimitive::BytesToList => unreachable!("the emitted bytes_to_list returned above"),
             NativePrimitive::ListToBytes => unreachable!("the emitted list_to_bytes returned above"),
+            NativePrimitive::StringToListChar => {
+                unreachable!("the emitted string_to_list_char returned above")
+            }
         };
         // ⭐ Back onto the spine: a primitive's result is a fresh specialized
         // value re-entering the phase sum.
@@ -863,7 +903,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<BytesListConstructors, CraneliftBackendError> {
         let owner = self.defining_emission_owner.ok_or_else(|| {
             unsupported(LoweringCause::PlannerInvariant, "PrimitiveCall",
-                "bytes_to_list is not in a declared emission owner")
+                "a scalar list primitive is not in a declared emission owner")
         })?;
         let root = SynthesizedAggregatePath::root(SynthesizedAggregateRoot::PrimitiveResult);
         let nil = SynthesizedConstructorRole::Fixed(Role::ListNil);
@@ -880,7 +920,7 @@ impl<'a> Lowering<'a> {
             ]
         {
             return Err(unsupported(LoweringCause::PlannerInvariant, "PrimitiveCall",
-                "bytes_to_list requires planned Nil and Cons(Int, constructor link)"));
+                "a scalar list primitive requires planned Nil and Cons(Int, constructor link)"));
         }
         Ok(BytesListConstructors {
             nil: (
@@ -925,8 +965,20 @@ impl<'a> Lowering<'a> {
         tail: CarriedBoundaryWord,
     ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
         let byte = builder.ins().uextend(types::I64, byte);
-        let byte = self.lower_dynamic_small_int(builder, byte);
-        let head = self.emit_carrier_transfer(builder, seat, &byte)?;
+        self.prepend_scalar(builder, seat, constructors, byte, tail)
+    }
+
+    /// Prepend one Cons whose head is a small Int: an octet or a Char's scalar.
+    fn prepend_scalar(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        seat: StaticOriginId,
+        constructors: BytesListConstructors,
+        value: cranelift_codegen::ir::Value,
+        tail: CarriedBoundaryWord,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        let value = self.lower_dynamic_small_int(builder, value);
+        let head = self.emit_carrier_transfer(builder, seat, &value)?;
         self.emit_bytes_list_node(builder, constructors.cons, &[head, tail])
     }
 
@@ -1389,142 +1441,43 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Read a run-time List UInt8 word into fresh Bytes.
-    ///
-    /// Pass 1 counts the spine with a Floyd walk, because the store admits a
-    /// cycle and adoption, which refuses one, is not on this path. Pass 2
-    /// re-reads the spine from the word after the claim: words are handles, so
-    /// no pointer crosses the claim. Every malformed node fails closed through
-    /// `require_i64` at run time; nothing here is a build-time shape refusal.
+    /// Read a run-time List UInt8 word into fresh Bytes: count the spine, claim,
+    /// then store. Every malformed node fails closed at run time; nothing here
+    /// is a build-time shape refusal.
     fn lower_carried_list_to_bytes(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         seat: StaticOriginId,
         word: CarriedBoundaryWord,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        use cranelift_codegen::ir::condcodes::IntCC;
-        let nil = self.synthesized_fixed_identity(Role::ListNil)?.tag_abi_word()?;
-        let cons = self.synthesized_fixed_identity(Role::ListCons)?.tag_abi_word()?;
         #[cfg(test)]
         let word = self.test_list_to_bytes_carried_seam(builder, seat, word)?;
         #[cfg(not(test))]
         let _ = seat;
 
-        // Pass 1: (hare, tortoise, count, parity), starting at (word, word, 0, 0).
-        let visit = builder.create_block();
-        for _ in 0..4 {
-            builder.append_block_param(visit, types::I64);
-        }
-        let nil_node = builder.create_block();
-        let cons_node = builder.create_block();
-        let advance_tortoise = builder.create_block();
-        let step = builder.create_block();
-        builder.append_block_param(step, types::I64);
-        let counted = builder.create_block();
-        builder.append_block_param(counted, types::I64);
-        let zero = builder.ins().iconst(types::I64, 0);
-        builder
-            .ins()
-            .jump(visit, &[word.word.into(), word.word.into(), zero.into(), zero.into()]);
-
-        builder.switch_to_block(visit);
-        let hare = CarriedBoundaryWord { word: builder.block_params(visit)[0] };
-        let tortoise = CarriedBoundaryWord { word: builder.block_params(visit)[1] };
-        let count = builder.block_params(visit)[2];
-        let parity = builder.block_params(visit)[3];
-        self.require_canonical_list_node(builder, hare)?;
-        let tag = self.emit_carrier_tag(builder, hare)?;
-        let fields = self.emit_carrier_field_count(builder, hare)?;
-        let nil_tag = Self::carrier_identity_immediate(builder, nil);
-        let is_nil = builder.ins().icmp(IntCC::Equal, tag, nil_tag);
-        builder.ins().brif(is_nil, nil_node, &[], cons_node, &[]);
-
-        builder.switch_to_block(nil_node);
-        Self::require_i64(builder, fields, 0);
-        builder.ins().jump(counted, &[count.into()]);
-
-        builder.switch_to_block(cons_node);
-        let cons_tag = Self::carrier_identity_immediate(builder, cons);
-        let is_cons = builder.ins().icmp(IntCC::Equal, tag, cons_tag);
-        let is_cons = builder.ins().uextend(types::I64, is_cons);
-        Self::require_i64(builder, is_cons, 1);
-        Self::require_i64(builder, fields, 2);
-        let next_hare = self.emit_carrier_field(builder, hare, 1)?;
-        let next_count = builder.ins().iadd_imm(count, 1);
-        let slow = builder.ins().icmp_imm(IntCC::Equal, parity, 1);
-        builder
-            .ins()
-            .brif(slow, advance_tortoise, &[], step, &[tortoise.word.into()]);
-
-        builder.switch_to_block(advance_tortoise);
-        let next_tortoise = self.emit_carrier_field(builder, tortoise, 1)?;
-        builder.ins().jump(step, &[next_tortoise.word.into()]);
-
-        builder.switch_to_block(step);
-        let next_tortoise = builder.block_params(step)[0];
-        let next_parity = builder.ins().bxor_imm(parity, 1);
-        let same = builder.ins().icmp(IntCC::Equal, next_hare.word, next_tortoise);
-        let same = builder.ins().uextend(types::I64, same);
-        Self::require_i64(builder, same, 0);
-        builder.ins().jump(
-            visit,
-            &[
-                next_hare.word.into(),
-                next_tortoise.into(),
-                next_count.into(),
-                next_parity.into(),
-            ],
-        );
-
-        builder.switch_to_block(counted);
-        let count = builder.block_params(counted)[0];
+        let count = self.measure_carried_list(builder, word, |_, builder, _| {
+            Ok(builder.ins().iconst(types::I64, 1))
+        })?;
         let (tag, class) = Self::carrier_handle_disposition(&Lowered::Bytes(Vec::new()))?;
         let out = self.emit_carrier_bytes_claim(builder, tag, class, count)?;
-
-        // Pass 2: (node, index) from (word, 0), stopping at index == count.
-        let store = builder.create_block();
-        builder.append_block_param(store, types::I64);
-        builder.append_block_param(store, types::I64);
-        let body = builder.create_block();
-        let stored = builder.create_block();
-        let zero = builder.ins().iconst(types::I64, 0);
-        builder.ins().jump(store, &[word.word.into(), zero.into()]);
-
-        builder.switch_to_block(store);
-        let node = CarriedBoundaryWord { word: builder.block_params(store)[0] };
-        let index = builder.block_params(store)[1];
-        let finished = builder.ins().icmp(IntCC::Equal, index, count);
-        builder.ins().brif(finished, stored, &[], body, &[]);
-
-        builder.switch_to_block(body);
-        self.require_canonical_list_node(builder, node)?;
-        let tag = self.emit_carrier_tag(builder, node)?;
-        let cons_tag = Self::carrier_identity_immediate(builder, cons);
-        let is_cons = builder.ins().icmp(IntCC::Equal, tag, cons_tag);
-        let is_cons = builder.ins().uextend(types::I64, is_cons);
-        Self::require_i64(builder, is_cons, 1);
-        let fields = self.emit_carrier_field_count(builder, node)?;
-        Self::require_i64(builder, fields, 2);
-        let head = self.emit_carrier_field(builder, node, 0)?;
-        // Every UInt8 is in 0..=255, so an immediate is its only lawful
-        // carried form; a boxed head is never decoded and its slot never read.
-        let head_tag = builder
-            .ins()
-            .band_imm(head.word, crate::boundary_value::BOUNDARY_TAG_MASK as i64);
-        Self::require_i64(builder, head_tag, BoundaryTag::ImmediateInt as i64);
-        let value = self.emit_carrier_scalar(builder, head)?;
-        Self::require_octet(builder, value);
-        let refs = self.carrier_refs()?;
-        let arena = self.carrier_arena()?;
-        let write = builder
-            .ins()
-            .call(refs.store_byte, &[arena, out.word, index, value]);
-        Self::require_i64(builder, builder.inst_results(write)[0], BOUNDARY_OK);
-        let tail = self.emit_carrier_field(builder, node, 1)?;
-        let next = builder.ins().iadd_imm(index, 1);
-        builder.ins().jump(store, &[tail.word.into(), next.into()]);
-
-        builder.switch_to_block(stored);
+        self.store_carried_list(builder, word, count, |lowering, builder, node, index| {
+            let head = lowering.emit_carrier_field(builder, node, 0)?;
+            // Every UInt8 is in 0..=255, so an immediate is its only lawful
+            // carried form; a boxed head is never decoded and its slot never read.
+            let head_tag = builder
+                .ins()
+                .band_imm(head.word, crate::boundary_value::BOUNDARY_TAG_MASK as i64);
+            Self::require_i64(builder, head_tag, BoundaryTag::ImmediateInt as i64);
+            let value = lowering.emit_carrier_scalar(builder, head)?;
+            Self::require_octet(builder, value);
+            let refs = lowering.carrier_refs()?;
+            let arena = lowering.carrier_arena()?;
+            let write = builder
+                .ins()
+                .call(refs.store_byte, &[arena, out.word, index, value]);
+            Self::require_i64(builder, builder.inst_results(write)[0], BOUNDARY_OK);
+            Ok(builder.ins().iadd_imm(index, 1))
+        })?;
         Ok(LoweringOperand::Carried(out))
     }
 
@@ -1817,8 +1770,8 @@ impl<'a> Lowering<'a> {
     }
 }
 
-/// Test-only corruptions of a carried `list_to_bytes` operand, applied at the
-/// carried arm's entry before pass 1. Each writes through the ordinary carrier
+/// Test-only corruptions of a carried `list_to_bytes` or `list_char_to_string`
+/// operand, applied at the carried arm's entry before pass 1. Each writes through the ordinary carrier
 /// ABI; the seam's own failures return [`LIST_TO_BYTES_SEAM_FAILED`], never the
 /// arm's `-1`.
 #[cfg(test)]
@@ -1828,6 +1781,8 @@ pub(super) enum ListToBytesSeam {
     Cycle,
     /// Replace head 0 with a carried Big Int (2^64) word.
     BoxedHead,
+    /// Replace head 0 with an immediate Int, here one that is no Char.
+    ImmediateHead(i64),
     /// Rebuild the first two Cons nodes in the invocation region, with the
     /// first node's tail naming the second under the non-canonical
     /// InvocationBorrowed tag, and lower from the rebuilt first node.
@@ -2044,6 +1999,12 @@ impl<'a> Lowering<'a> {
                 );
                 let boxed = self.emit_carrier_transfer(builder, seat, &value)?;
                 self.seam_store_field(builder, word.word, 0, boxed.word)?;
+            }
+            ListToBytesSeam::ImmediateHead(value) => {
+                let value = builder.ins().iconst(types::I64, value);
+                let value = self.lower_dynamic_small_int(builder, value);
+                let head = self.emit_carrier_transfer(builder, seat, &value)?;
+                self.seam_store_field(builder, word.word, 0, head.word)?;
             }
             ListToBytesSeam::AliasTail => {
                 let (n0, _alias) = self.seam_invocation_alias_prefix(builder, word)?;

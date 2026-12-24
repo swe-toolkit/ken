@@ -25,9 +25,12 @@
 //! that stored its *incoming* frame pointer in a node would store an address
 //! in this Function's frame, and nothing here would see it. No current scalar
 //! writer does that. `frame_non_retaining` detects it, but today it certifies
-//! staged bodies only.
+//! staged bodies only. The pin does not follow a word stored through a pointer
+//! that is not one of this Function's own slots. The lowering stores only into
+//! its own incoming frame that way.
 //!
-//! A tail call to a different unit is not covered.
+//! `tail_call_cycle` covers tail calls between different units, by the same
+//! match and the same pin.
 
 use super::units::{resolve_stack_address, IndexedFunction};
 use super::{backend_module, verify_cranelift_function, Lowering, LoweringCause};
@@ -47,13 +50,13 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct UnitFrameLayout {
     /// Parameter and Capture slots, which a caller fills.
-    inputs: Vec<i32>,
+    pub(super) inputs: Vec<i32>,
     /// Every other slot, which a new activation starts with cleared.
-    cleared: Vec<i32>,
-    trap: i32,
-    result: i32,
+    pub(super) cleared: Vec<i32>,
+    pub(super) trap: i32,
+    pub(super) result: i32,
     /// The frame has a pending-Vis region past its declared slots.
-    pending_vis: bool,
+    pub(super) pending_vis: bool,
 }
 
 impl UnitFrameLayout {
@@ -105,15 +108,18 @@ impl UnitFrameLayout {
 /// What the pass needs to know beyond the Function itself, recorded where each
 /// fact is made.
 #[derive(Default)]
-pub(super) struct SelfTailCallFacts {
+pub(super) struct TailCallFacts {
     /// The frame of every unit some emitted call entered, by callee. `None`
     /// when two calls disagree on it, and then no call is rewritten.
-    frames: BTreeMap<FuncId, Option<UnitFrameLayout>>,
+    pub(super) frames: BTreeMap<FuncId, Option<UnitFrameLayout>>,
     /// The Functions whose arguments can become a node's scalar.
-    writers: ScalarWriters,
+    pub(super) writers: ScalarWriters,
+    /// Finished Functions that call another unit, held until every tail call
+    /// between units is known.
+    pub(super) held: BTreeMap<FuncId, cranelift_codegen::Context>,
     /// The declaration each defined unit is the body of.
     #[cfg(feature = "px8-ds-test-support")]
-    declarations: BTreeMap<FuncId, String>,
+    pub(super) declarations: BTreeMap<FuncId, String>,
 }
 
 /// The Functions through which a generated body stores a node scalar.
@@ -127,7 +133,7 @@ pub(super) struct ScalarWriters {
     pub(super) transfer_helpers: BTreeSet<FuncId>,
 }
 
-impl SelfTailCallFacts {
+impl TailCallFacts {
     pub(super) fn record_store_scalar(&mut self, id: FuncId) {
         self.writers.store_scalar = Some(id);
     }
@@ -167,8 +173,8 @@ impl Lowering<'_> {
         if emitted.is_empty() {
             return Ok(());
         }
-        let kept = match self.self_tail_calls.frames.get(&id) {
-            Some(Some(layout)) => rewrite(ctx, id, layout, &self.self_tail_calls.writers, isa)?,
+        let kept = match self.tail_calls.frames.get(&id) {
+            Some(Some(layout)) => rewrite(ctx, id, layout, &self.tail_calls.writers, isa)?,
             Some(None) | None => {
                 vec!["the callee has no one recorded unit frame".to_string(); emitted.len()]
             }
@@ -176,7 +182,7 @@ impl Lowering<'_> {
         #[cfg(feature = "px8-ds-test-support")]
         record_self_tail_calls(SelfTailCallObservation {
             function: id.as_u32(),
-            declaration: self.self_tail_calls.declarations.get(&id).cloned(),
+            declaration: self.tail_calls.declarations.get(&id).cloned(),
             emitted: emitted.len(),
             remaining: calls_of(&ctx.func, id).len(),
             kept,
@@ -196,14 +202,14 @@ fn calls_of(func: &Function, target: FuncId) -> Vec<Inst> {
         .collect()
 }
 
-fn direct_callee(func: &Function, inst: Inst) -> Option<FuncId> {
+pub(super) fn direct_callee(func: &Function, inst: Inst) -> Option<FuncId> {
     Lowering::decode_direct_callee(func, inst).ok()
 }
 
-/// A self call whose exits all pass through, and the frame it fills.
-struct SelfTailCall {
-    call: Inst,
-    payload: StackSlot,
+/// A unit call whose exits all pass through, and the frame it fills.
+pub(super) struct TailCall {
+    pub(super) call: Inst,
+    pub(super) payload: StackSlot,
 }
 
 /// Rewrite every self tail call of `id` that qualifies, and return why each
@@ -223,7 +229,7 @@ fn rewrite(
         // recursion is not a tail call pays only for the match.
         let mut pin = None;
         for call in calls_of(&func, id) {
-            let tail_call = match match_self_tail_call(&func, call, layout)? {
+            let tail_call = match match_tail_call(&func, call, layout, layout)? {
                 Ok(tail_call) => tail_call,
                 Err(reason) => {
                     kept.push(reason.to_string());
@@ -252,7 +258,6 @@ fn rewrite(
         .entry_block()
         .expect("a matched Function has an entry block");
     let frame = func.dfg.block_params(entry)[0];
-    let pointer = func.dfg.value_type(frame);
     let first = func
         .layout
         .first_inst(entry)
@@ -261,38 +266,10 @@ fn rewrite(
     func.layout.split_block(header, first);
     let mut cursor = FuncCursor::new(func).at_bottom(entry);
     cursor.ins().jump(header, &[]);
-    for SelfTailCall { call, payload } in tail_calls {
-        let mut cursor = FuncCursor::new(func).at_inst(call);
-        let words = layout
-            .inputs
-            .iter()
-            .map(|offset| cursor.ins().stack_load(types::I64, payload, *offset))
-            .collect::<Vec<_>>();
-        let slots = cursor
-            .ins()
-            .load(pointer, MemFlags::trusted(), frame, UNIT_CALL_FRAME_SLOTS);
-        for (word, offset) in words.into_iter().zip(&layout.inputs) {
-            cursor
-                .ins()
-                .store(MemFlags::trusted(), word, slots, *offset);
-        }
-        let zero = cursor.ins().iconst(types::I64, 0);
-        for offset in &layout.cleared {
-            cursor
-                .ins()
-                .store(MemFlags::trusted(), zero, slots, *offset);
-        }
-        cursor.ins().jump(header, &[]);
-        let block = func
-            .layout
-            .inst_block(call)
-            .expect("the call is in the layout");
-        while let Some(inst) = func.layout.last_inst(block) {
-            func.layout.remove_inst(inst);
-            if inst == call {
-                break;
-            }
-        }
+    for TailCall { call, payload } in tail_calls {
+        enter_own_frame(func, call, payload, frame, layout);
+        FuncCursor::new(func).at_inst(call).ins().jump(header, &[]);
+        remove_from(func, call);
     }
     // The exits of a rewritten call are unreachable now, and they name results
     // of an instruction that is gone.
@@ -303,7 +280,51 @@ fn rewrite(
     Ok(kept)
 }
 
-/// The words the exits of a self call can hold.
+/// Write a callee's inputs over this unit's own incoming frame, and clear the
+/// callee's other slots, as a caller does. All inputs are read before any is
+/// written.
+pub(super) fn enter_own_frame(
+    func: &mut Function,
+    call: Inst,
+    payload: StackSlot,
+    frame: Value,
+    callee: &UnitFrameLayout,
+) {
+    let pointer = func.dfg.value_type(frame);
+    let mut cursor = FuncCursor::new(func).at_inst(call);
+    let words = callee
+        .inputs
+        .iter()
+        .map(|offset| cursor.ins().stack_load(types::I64, payload, *offset))
+        .collect::<Vec<_>>();
+    let slots = cursor
+        .ins()
+        .load(pointer, MemFlags::trusted(), frame, UNIT_CALL_FRAME_SLOTS);
+    for (word, offset) in words.into_iter().zip(&callee.inputs) {
+        cursor.ins().store(MemFlags::trusted(), word, slots, *offset);
+    }
+    let zero = cursor.ins().iconst(types::I64, 0);
+    for offset in &callee.cleared {
+        cursor.ins().store(MemFlags::trusted(), zero, slots, *offset);
+    }
+}
+
+/// Remove `call` and everything after it in its block. A terminator inserted
+/// before it takes their place.
+pub(super) fn remove_from(func: &mut Function, call: Inst) {
+    let block = func
+        .layout
+        .inst_block(call)
+        .expect("the call is in the layout");
+    while let Some(inst) = func.layout.last_inst(block) {
+        func.layout.remove_inst(inst);
+        if inst == call {
+            break;
+        }
+    }
+}
+
+/// The words the exits of a unit call can hold.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ExitWord {
     Status,
@@ -333,15 +354,19 @@ enum ExitPhase {
     Returned { copied: bool },
 }
 
-type Matched<T> = Result<T, &'static str>;
+pub(super) type Matched<T> = Result<T, &'static str>;
 
-/// Match one self call against the whole protocol of a tail call.
-fn match_self_tail_call(
+/// Match one unit call against the whole protocol of a tail call.
+///
+/// `callee` lays out the frame the exits read, `own` the one they write. They
+/// are the same layout for a self call.
+pub(super) fn match_tail_call(
     func: &IndexedFunction<'_>,
     call: Inst,
-    layout: &UnitFrameLayout,
-) -> Result<Matched<SelfTailCall>, CraneliftBackendError> {
-    if layout.pending_vis {
+    callee: &UnitFrameLayout,
+    own: &UnitFrameLayout,
+) -> Result<Matched<TailCall>, CraneliftBackendError> {
+    if callee.pending_vis || own.pending_vis {
         return Ok(Err("the frame has a pending-Vis region"));
     }
     let Some(entry) = func.layout.entry_block() else {
@@ -363,8 +388,8 @@ fn match_self_tail_call(
         Ok(payload) => payload,
         Err(reason) => return Ok(Err(reason)),
     };
-    Ok(exits_pass_through(func, call, payload, frame, layout)
-        .map(|()| SelfTailCall { call, payload }))
+    Ok(exits_pass_through(func, call, payload, frame, callee, own)
+        .map(|()| TailCall { call, payload }))
 }
 
 /// The payload slot the callee frame `header` names at `call`.
@@ -454,7 +479,8 @@ fn exits_pass_through(
     call: Inst,
     payload: StackSlot,
     frame: Value,
-    layout: &UnitFrameLayout,
+    callee: &UnitFrameLayout,
+    own: &UnitFrameLayout,
 ) -> Matched<()> {
     let &[status] = func.dfg.inst_results(call) else {
         return Err("the call does not return one status");
@@ -535,8 +561,8 @@ fn exits_pass_through(
                 {
                     let offset = i32::from(*offset);
                     let loaded = match phase {
-                        ExitPhase::Succeeded if offset == layout.trap => ExitWord::Trap,
-                        ExitPhase::Returned { .. } if offset == layout.result => ExitWord::Result,
+                        ExitPhase::Succeeded if offset == callee.trap => ExitWord::Trap,
+                        ExitPhase::Returned { .. } if offset == callee.result => ExitWord::Result,
                         _ => return Err("an exit reads another word of the callee frame"),
                     };
                     words.insert(func.dfg.inst_results(inst)[0], loaded);
@@ -550,12 +576,12 @@ fn exits_pass_through(
                     let offset = i32::from(*offset);
                     phase = match (phase, word(&words, *stored)) {
                         (ExitPhase::Trapped { copied: false }, Some(ExitWord::Trap))
-                            if offset == layout.trap =>
+                            if offset == own.trap =>
                         {
                             ExitPhase::Trapped { copied: true }
                         }
                         (ExitPhase::Returned { copied: false }, Some(ExitWord::Result))
-                            if offset == layout.result =>
+                            if offset == own.result =>
                         {
                             ExitPhase::Returned { copied: true }
                         }
@@ -636,7 +662,7 @@ struct AddressSources {
 /// sources: the call's own Parameter and Capture words, the value of every
 /// `store_scalar`, and every leaf of every transfer helper, whose body stores
 /// scalars and does not pass this seam's caller.
-struct StackAddressPin<'f, 'g> {
+pub(super) struct StackAddressPin<'f, 'g> {
     func: &'g IndexedFunction<'f>,
     /// Every value stored into each stack slot of this Function.
     stores: BTreeMap<StackSlot, Vec<Value>>,
@@ -648,7 +674,7 @@ struct StackAddressPin<'f, 'g> {
 }
 
 impl<'f, 'g> StackAddressPin<'f, 'g> {
-    fn new(
+    pub(super) fn new(
         func: &'g IndexedFunction<'f>,
         writers: &ScalarWriters,
     ) -> Result<Self, CraneliftBackendError> {
@@ -688,7 +714,12 @@ impl<'f, 'g> StackAddressPin<'f, 'g> {
                     for slot in address.slots {
                         pin.stores.entry(slot).or_default().push(*stored);
                     }
-                    unresolved_addresses.extend(address.unresolved);
+                    unresolved_addresses.extend(
+                        address
+                            .unresolved
+                            .into_iter()
+                            .filter(|source| !pin.is_incoming_frame(*source)),
+                    );
                 }
                 InstructionData::Call { .. } => {
                     let first = match direct_callee(func, inst) {
@@ -724,9 +755,9 @@ impl<'f, 'g> StackAddressPin<'f, 'g> {
 
     /// Whether `call` can become a jump without a stack address outliving the
     /// iteration that made it.
-    fn admits(
+    pub(super) fn admits(
         &self,
-        tail_call: &SelfTailCall,
+        tail_call: &TailCall,
         layout: &UnitFrameLayout,
     ) -> Result<Result<(), String>, CraneliftBackendError> {
         if let Err(reason) = &self.scalars {
@@ -760,6 +791,9 @@ impl<'f, 'g> StackAddressPin<'f, 'g> {
             let value = func.dfg.resolve_aliases(value);
             if !seen.insert(value) {
                 continue;
+            }
+            if self.is_incoming_frame(value) {
+                return Ok(Some(format!("{value} points into the incoming frame")));
             }
             let inst = match func.dfg.value_def(value) {
                 ValueDef::Param(block, index) => {
@@ -799,7 +833,13 @@ impl<'f, 'g> StackAddressPin<'f, 'g> {
                     for slot in &address.slots {
                         pending.extend(self.stores.get(slot).into_iter().flatten());
                     }
-                    pending.extend(address.unresolved);
+                    // A word read out of the incoming frame is an input.
+                    pending.extend(
+                        address
+                            .unresolved
+                            .into_iter()
+                            .filter(|source| !self.is_incoming_frame(*source)),
+                    );
                 }
                 _ => match forwarded_operands(func, inst) {
                     Some(operands) => pending.extend(operands),
@@ -810,6 +850,19 @@ impl<'f, 'g> StackAddressPin<'f, 'g> {
             }
         }
         Ok(None)
+    }
+
+    /// Whether `value` is this unit's own frame envelope or its slot region.
+    /// The next activation writes over that region.
+    fn is_incoming_frame(&self, value: Value) -> bool {
+        let func = self.func;
+        let Some(entry) = func.layout.entry_block() else {
+            return true;
+        };
+        let Some(frame) = func.dfg.block_params(entry).first().copied() else {
+            return true;
+        };
+        value == frame || loads_frame_field(func, value, frame, UNIT_CALL_FRAME_SLOTS)
     }
 
     /// Where `address` can come from, by address arithmetic alone.

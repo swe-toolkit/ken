@@ -26,6 +26,21 @@ scripts/ken-cargo test  -p ken-kernel
   `parallel`, installed by `.devcontainer/ken-setup.sh`); without `sem` the
   wrapper falls back to the single flock. Every seat must use the same value: a
   seat on the flock path does not coordinate with seats on the `sem` path.
+- **Waiting builds start in the order they arrived.** Each `ken-cargo` run takes
+  one numbered place in `/tmp/ken-build-locks/queue`, and only the first in line
+  asks for a slot. The one place covers the runtime support archive and the
+  cargo command, so a test does not queue twice. A run leaves the line when it
+  gets its slot.
+- **A killed run gives up its place.** Its lock on the place goes with the
+  process, so nothing needs cleaning up. The next arrival removes the empty
+  file. Killing the `sem` process of a build that is running frees the slot, but
+  the cargo under it goes on: kill that too.
+- **Older copies of the script keep no order.** A worktree that has not been
+  rebased asks `sem` directly and can pass the line. It uses the same slots, so
+  there are never more than `KEN_BUILD_SLOTS` builds. The order is complete once
+  every worktree has the current script.
+- `scripts/test-ken-cargo-queue.sh` tests the order with a stand-in for cargo
+  and its own lock directories. It does not touch the real queue.
 - Never run raw `cargo build`/`cargo test` in an agent — it bypasses the lock.
 
 ### 1a. Build scratch lives on the repo volume, not `/tmp`

@@ -96,6 +96,8 @@ pub struct NativeProcessSymbols {
     pub px12_readiness_symbols: [RuntimeSymbol; 11],
     pub px12_nonblocking_symbols: [RuntimeSymbol; 2],
     pub px12_signal_symbols: [RuntimeSymbol; 5],
+    /// The error `bytes_decode` returns.
+    pub utf8_invalid: RuntimeSymbol,
 }
 
 impl NativeProcessSymbols {
@@ -224,6 +226,7 @@ impl NativeProcessSymbols {
                 .map(|name| format!("ctor:prelude::Nonblocking::{name}")),
             px12_signal_symbols: ["Hangup", "Interrupt", "User1", "User2", "Terminate"]
                 .map(|name| format!("ctor:prelude::Signal::{name}")),
+            utf8_invalid: "ctor:prelude::Utf8Error::InvalidUtf8".to_string(),
         }
     }
 }

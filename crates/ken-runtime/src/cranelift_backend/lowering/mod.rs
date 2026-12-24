@@ -26,8 +26,13 @@ mod bracket_ledger;
 mod bracket_emission;
 mod carried_resume;
 mod self_tail_call;
+mod tail_call_cycle;
 #[cfg(feature = "px8-ds-test-support")]
 pub use self_tail_call::{with_self_tail_call_observations, SelfTailCallObservation};
+#[cfg(feature = "px8-ds-test-support")]
+pub use tail_call_cycle::{
+    with_tail_call_cycle_observations, CycleCallObservation, TailCallCycleObservation,
+};
 use bracket_ledger::BracketSettlementLedger;
 use frame_validation::{FrameEventKind, FrameEvents, FrameTerminalKind};
 
@@ -1296,6 +1301,7 @@ struct ArtifactHelpers<'h> {
     control_stack: ControlStackHelpers<FuncId>,
     record_region_capacity: FuncId,
     selected_call_consume: FuncId,
+    text_nfc: FuncId,
     native_int: &'h crate::native_int_clif::NativeIntLocalFuncs,
     boundary_value_abi: &'h crate::boundary_value_clif::BoundaryLocalFuncs,
 }
@@ -1343,6 +1349,7 @@ impl ArtifactHelpers<'_> {
             selected_call_consume: Some(
                 module.declare_func_in_func(self.selected_call_consume, func),
             ),
+            text_nfc: Some(module.declare_func_in_func(self.text_nfc, func)),
             // ⛔ Dataflow results, not identities: `None` here is correct, and
             // each function derives its own from its entry block.
             host_dispatch_context: None,
@@ -1574,6 +1581,7 @@ struct FunctionLocalRefs {
     carried_resume_wiring: CarriedResumeWiring,
     record_region_capacity: Option<FuncRef>,
     selected_call_consume: Option<FuncRef>,
+    text_nfc: Option<FuncRef>,
     host_dispatch_context: Option<cranelift_codegen::ir::Value>,
     services_pointer: Option<cranelift_codegen::ir::Value>,
     /// Test rigs only: the boundary arena was bound from a raw parameter with
@@ -3715,7 +3723,7 @@ struct Lowering<'a> {
     worker_demand: units::CapturingWorkerDemand,
     /// RT-NATIVE-BRACKET-CONTINUATION-CONSTANT-STACK: what running a self tail
     /// call as a loop needs to know beyond the Function.
-    self_tail_calls: self_tail_call::SelfTailCallFacts,
+    tail_calls: self_tail_call::TailCallFacts,
     bracket_view: BracketSettlementControlView,
     /// Exact source body currently being lowered into this function. The
     /// return-clause check must not infer it from an emission owner: one raw

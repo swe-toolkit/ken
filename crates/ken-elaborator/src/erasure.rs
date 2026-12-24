@@ -2562,6 +2562,8 @@ pub(crate) struct CheckedHostSpineV1 {
     pub px12_readiness_symbols: [StableSymbol; 11],
     pub px12_nonblocking_symbols: [StableSymbol; 2],
     pub px12_signal_symbols: [StableSymbol; 5],
+    /// The error `bytes_decode` returns.
+    pub utf8_invalid: StableSymbol,
     pub resource_kind_symbols: [StableSymbol; ken_host::RESOURCE_KIND_COUNT_V1],
     /// Checked constructor for the parent write end of child stdin. Both take
     /// constructors share ProcessTakePipe but have different source arities.
@@ -13177,6 +13179,7 @@ mod px7l_tests {
                 .map(|name| StableSymbol::constructor(&family("Nonblocking"), name)),
             px12_signal_symbols: ["Hangup", "Interrupt", "User1", "User2", "Terminate"]
                 .map(|name| StableSymbol::constructor(&family("Signal"), name)),
+            utf8_invalid: StableSymbol::constructor(&family("Utf8Error"), "InvalidUtf8"),
             process_take_pipe_write_constructor: StableSymbol::constructor(
                 &family("FSOp"),
                 "PrivateProcessTakePipeWrite",
@@ -14376,6 +14379,7 @@ mod d1b_role_b_decoder_alignment {
             px12_readiness_symbols: std::array::from_fn(|i| sentinel(&format!("px12_readiness_{i}"))),
             px12_nonblocking_symbols: std::array::from_fn(|i| sentinel(&format!("px12_nonblocking_{i}"))),
             px12_signal_symbols: std::array::from_fn(|i| sentinel(&format!("px12_signal_{i}"))),
+            utf8_invalid: sentinel("utf8_invalid"),
             process_take_pipe_write_constructor: sentinel("take_stdin"),
             io_errors: (0..13)
                 .map(|i| sentinel(&format!("io_error_{i}")))
@@ -14523,6 +14527,7 @@ mod d1b_role_b_decoder_alignment {
                 spine.resource_mapping_limit.as_str(),
                 "resource_mapping_limit",
             ),
+            (spine.utf8_invalid.as_str(), "utf8_invalid"),
         ];
         for (decoded_symbol, field) in pairs {
             assert_eq!(

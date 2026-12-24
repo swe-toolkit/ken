@@ -84,6 +84,26 @@ fn malformed_primitive_arity_is_a_planner_invariant_at_each_guard() {
                 .map(|_| ()),
         ),
         (
+            "string_to_list_char",
+            lowering
+                .lower_primitive_call(
+                    &mut builder,
+                    &RuntimePrimitive {
+                        symbol: "string_to_list_char".to_string(),
+                        partiality: RuntimePartiality::Total,
+                    },
+                    &[],
+                    SourceParent {
+                        static_origin: StaticOriginId::for_test(0),
+                        body_owner: SourceBodyOwner::for_test(
+                            crate::cranelift_backend::planning::PredeclaredFunctionId::for_test(0),
+                        ),
+                    },
+                    &[],
+                )
+                .map(|_| ()),
+        ),
+        (
             "not_bool",
             lowering.lower_bool_not(&mut builder, vec![]).map(|_| ()),
         ),
@@ -130,6 +150,46 @@ fn malformed_primitive_arity_is_a_planner_invariant_at_each_guard() {
                 })
             ),
             "{symbol}: the native carrier remains Unsupported"
+        );
+    }
+}
+
+/// Promise class: durable invariant. A run-time `bytes_decode` builds its answer
+/// from planned constructor identities, so it refuses a call whose checked
+/// constructors are any others.
+#[test]
+fn run_time_bytes_decode_refuses_result_constructors_it_did_not_plan() {
+    let seed =
+        NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
+    let mut lowering = super::super::tests::control::root_authority_test_lowering(&seed);
+    let mut function = Function::new();
+    let mut context = FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut function, &mut context);
+    let entry = builder.create_block();
+    builder.switch_to_block(entry);
+    let word = CarriedBoundaryWord { word: builder.ins().iconst(types::I64, 0) };
+    let symbols = crate::NativeProcessSymbols::legacy_prelude();
+    let planned = [&symbols.result_err, &symbols.result_ok, &symbols.utf8_invalid];
+    for replaced in 0..planned.len() {
+        let [err, ok, error] = std::array::from_fn(|position| {
+            if position == replaced {
+                "ctor:fixture::Other".to_string()
+            } else {
+                planned[position].clone()
+            }
+        });
+        let refusal = lowering
+            .lower_dynamic_bytes_decode(
+                &mut builder,
+                StaticOriginId::for_test(0),
+                &LoweringOperand::Carried(word),
+                &RuntimePartiality::SafeResult { err, ok, error },
+            )
+            .map(|_| ())
+            .expect_err("a constructor outside the plan is refused");
+        assert!(
+            format!("{refusal:?}").contains("checked result constructors are not the planned ones"),
+            "{replaced}: {refusal:?}"
         );
     }
 }

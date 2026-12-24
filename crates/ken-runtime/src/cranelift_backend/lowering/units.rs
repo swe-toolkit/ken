@@ -2451,6 +2451,9 @@ impl Lowering<'_> {
         self.worker_demand.observe(id, &ctx.func, true)?;
         // Last, so every validator above read the Function with its calls.
         self.loop_self_tail_calls(id, ctx, module.isa())?;
+        if self.tail_calls.hold_for_tail_call_cycles(id, ctx) {
+            return Ok(());
+        }
         define_native_function(module, id, ctx)
     }
 }
@@ -13545,7 +13548,7 @@ fn define_unit_body<M: Module>(
     #[cfg(feature = "px8-ds-test-support")]
     record_plain_native_unit_ir(id, &func);
     #[cfg(feature = "px8-ds-test-support")]
-    compiler.self_tail_calls.record_declaration(
+    compiler.tail_calls.record_declaration(
         id,
         compiler.static_transition_plan.declaration_of_unit(&unit.definition),
     );

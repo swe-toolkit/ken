@@ -308,6 +308,10 @@ fn new_jit_module() -> Result<JITModule, CraneliftBackendError> {
         "ken_activation_v1_cstack_pop",
         crate::activation_abi::ken_activation_v1_cstack_pop as *const u8,
     );
+    builder.symbol(
+        "ken_text_v1_nfc",
+        ken_runtime_support::text::ken_text_v1_nfc as *const u8,
+    );
     Ok(JITModule::new(builder))
 }
 

@@ -3660,6 +3660,9 @@ pub(in crate::cranelift_backend) enum SynthesizedAggregateNode {
     /// unlike `SiteOperand`. It is also not a scalar: its exact referent-owner
     /// set is the singleton `{PersistentStore}` because the response span is
     /// copied before the parent is published.
+    ///
+    /// `bytes_decode`'s `Ok` child has the same owner for the same reason: its
+    /// String is a fresh persistent claim, filled before `Ok` is allocated.
     HostResponseReferent { class: BoundaryClass },
     /// A resource token the reply itself mints, as a constructor's child.
     ///
@@ -4310,7 +4313,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
 fn primitive_result_recipe(expr: &RuntimeExpr) -> Option<SynthesizedAggregateNode> {
     use SynthesizedAggregateNode as N;
     use SynthesizedFixedConstructorRole as R;
-    const BYTES_LIST: SynthesizedAggregateNode =
+    const SCALAR_LIST: SynthesizedAggregateNode =
         N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
             N::nullary(R::ListNil),
             N::Fixed {
@@ -4321,10 +4324,22 @@ fn primitive_result_recipe(expr: &RuntimeExpr) -> Option<SynthesizedAggregateNod
                 ],
             },
         ]));
-    match expr {
-        RuntimeExpr::PrimitiveCall { primitive, .. } if primitive.symbol == "bytes_to_list" => {
-            Some(BYTES_LIST)
-        }
+    // `bytes_decode`: Err InvalidUtf8, or Ok of the decoded String.
+    const DECODED: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::Fixed { role: R::ResultErr, children: &[N::nullary(R::Utf8Invalid)] },
+            N::Fixed {
+                role: R::ResultOk,
+                children: &[N::HostResponseReferent { class: BoundaryClass::String }],
+            },
+        ]));
+    let RuntimeExpr::PrimitiveCall { primitive, .. } = expr else {
+        return None;
+    };
+    match primitive.symbol.as_str() {
+        // A Char is carried as its scalar, so both lists are lists of Int.
+        "bytes_to_list" | "string_to_list_char" => Some(SCALAR_LIST),
+        "bytes_decode" => Some(DECODED),
         _ => None,
     }
 }

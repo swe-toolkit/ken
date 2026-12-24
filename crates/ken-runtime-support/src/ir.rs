@@ -323,6 +323,8 @@ runtime_host_spine_v1! {
     file_kind_socket,
     file_kind_block_device,
     file_kind_char_device,
+    // The bytes_decode error appends after every host role.
+    utf8_invalid,
 }
 
 /// The decoded, validated checked-runtime role record.

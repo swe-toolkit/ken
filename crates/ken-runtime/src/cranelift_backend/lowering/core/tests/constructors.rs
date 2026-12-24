@@ -357,7 +357,7 @@ fn run_dynamic_constructor_dispatch_fixture(
         emitting_function_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
-        self_tail_calls: Default::default(),
+        tail_calls: Default::default(),
         aggregate_allocations: None,
         host_effect_seats: None,
         process_object: false,
@@ -405,6 +405,7 @@ fn run_dynamic_constructor_dispatch_fixture(
             carried_resume_wiring: Default::default(),
             record_region_capacity: None,
             selected_call_consume: None,
+            text_nfc: None,
             host_dispatch_context: None,
             services_pointer: None,
             ownerless_boundary_arena: false,
@@ -2439,7 +2440,7 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
         emitting_function_owner: None,
         defining_function_id: None,
         transfer_helpers: Default::default(),
-        self_tail_calls: Default::default(),
+        tail_calls: Default::default(),
         aggregate_allocations: None,
         host_effect_seats: None,
         process_object: false,
@@ -2484,6 +2485,7 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
             carried_resume_wiring: Default::default(),
             record_region_capacity: None,
             selected_call_consume: None,
+            text_nfc: None,
             host_dispatch_context: None,
             services_pointer: None,
             ownerless_boundary_arena: false,
@@ -2918,6 +2920,9 @@ pub(in crate::cranelift_backend::lowering) fn ac_c7_try_compile_edge_with_operan
         Some(module.declare_func_in_func(native.compare, &mut context.func));
     compiler.function_local.native_int_binop =
         Some(module.declare_func_in_func(native.binop, &mut context.func));
+    let text_nfc = super::super::primitive::declare_text_nfc(&mut module)?;
+    compiler.function_local.text_nfc =
+        Some(module.declare_func_in_func(text_nfc, &mut context.func));
 
     let mut function_context = FunctionBuilderContext::new();
     let refused = {
@@ -10850,6 +10855,12 @@ use super::super::primitive::ListToBytesSeam;
 /// a carried-arm refusal is `-1` and a seam failure
 /// `LIST_TO_BYTES_SEAM_FAILED`.
 fn list_to_bytes_carried_round_trip(seam: Option<ListToBytesSeam>) -> i64 {
+    carried_list_round_trip("list_to_bytes", seam).0
+}
+
+/// The same for either primitive that reads a run-time list of scalars, with
+/// the persistent nodes the run allocated.
+fn carried_list_round_trip(primitive: &str, seam: Option<ListToBytesSeam>) -> (i64, usize) {
     use super::super::primitive::with_list_to_bytes_seam;
     let none = "ctor:prelude::Option::None";
     let some = "ctor:prelude::Option::Some";
@@ -10875,7 +10886,13 @@ fn list_to_bytes_carried_round_trip(seam: Option<ListToBytesSeam>) -> i64 {
         args: vec![RuntimeExpr::Value(RuntimeValue::Bytes(b"PX11".to_vec()))],
     };
     let args = vec![
-        list_to_bytes_fixture(list),
+        RuntimeExpr::PrimitiveCall {
+            primitive: RuntimePrimitive {
+                symbol: primitive.into(),
+                partiality: RuntimePartiality::Total,
+            },
+            args: vec![list],
+        },
         RuntimeExpr::PrimitiveCall {
             primitive: RuntimePrimitive {
                 symbol: "bytes_length".into(),
@@ -10979,7 +10996,9 @@ fn list_to_bytes_carried_round_trip(seam: Option<ListToBytesSeam>) -> i64 {
     let native = crate::native_int::NativeIntArenaV1::default();
     let mut store = crate::boundary_value::BoundaryValueStore::new();
     let (_arena, base) = b2f_d9_bind_wide_arena(&mut store, &native);
-    function(base, 0)
+    let before = store.image().0.node_count();
+    let answer = function(base, 0);
+    (answer, store.image().0.node_count() - before)
 }
 
 /// Durable invariant (A3): a run-time `List UInt8` word converts in list
@@ -11022,6 +11041,62 @@ fn list_to_bytes_carried_alias_tail_fails_closed() {
         "the fixture must reach the invocation region"
     );
     assert_eq!(list_to_bytes_carried_round_trip(Some(ListToBytesSeam::AliasTail)), -1);
+}
+
+/// The nodes of the four-element list both primitives read below.
+const FOUR_ELEMENT_LIST_NODES: usize = 5;
+
+/// Durable invariant: a run-time `List Char` becomes a String of its scalars in
+/// order. Its two nodes are the scratch bytes and the String.
+#[test]
+fn list_char_to_string_carried_list_preserves_length_and_order() {
+    let (answer, nodes) = carried_list_round_trip("list_char_to_string", None);
+    assert_eq!(
+        [answer >> 16, (answer >> 8) & 255, answer & 255],
+        [4, i64::from(b'P'), i64::from(b'1')]
+    );
+    assert_eq!(nodes, FOUR_ELEMENT_LIST_NODES + 2);
+}
+
+/// Durable invariant: a head that is not a Unicode scalar fails closed before
+/// anything is claimed. No Ken program can build one, because `Char` is refined
+/// to the scalars, so the seam stores each head.
+///
+/// MEASURED: the refusal and the nodes allocated. The normalizer would refuse
+/// most of these bytes too, so the status alone would not show which check
+/// fired; an allocation beyond the list would mean it was not this one.
+#[test]
+fn list_char_to_string_refuses_a_head_that_is_not_a_scalar() {
+    for seam in [
+        ListToBytesSeam::ImmediateHead(0xd800),
+        ListToBytesSeam::ImmediateHead(0xdfff),
+        ListToBytesSeam::ImmediateHead(0x11_0000),
+        ListToBytesSeam::ImmediateHead(-1),
+    ] {
+        assert_eq!(
+            carried_list_round_trip("list_char_to_string", Some(seam)),
+            (-1, FOUR_ELEMENT_LIST_NODES),
+            "{seam:?}"
+        );
+    }
+    // The scalars on either side of the gap are accepted by the same path.
+    for scalar in [0xd7ff, 0xe000, 0x10_ffff] {
+        let (answer, _) = carried_list_round_trip(
+            "list_char_to_string",
+            Some(ListToBytesSeam::ImmediateHead(scalar)),
+        );
+        let width = char::from_u32(scalar as u32).unwrap().len_utf8() as i64;
+        assert_eq!(answer >> 16, width + 3, "{scalar:#x}");
+    }
+}
+
+/// Durable invariant: a boxed head and a cyclic spine fail closed here as they
+/// do for `list_to_bytes`.
+#[test]
+fn list_char_to_string_refuses_a_boxed_head_and_a_cycle() {
+    for seam in [ListToBytesSeam::BoxedHead, ListToBytesSeam::Cycle] {
+        assert_eq!(carried_list_round_trip("list_char_to_string", Some(seam)).0, -1, "{seam:?}");
+    }
 }
 
 /// Transfer `literal` into the carrier, observe it through the `D4` observer,

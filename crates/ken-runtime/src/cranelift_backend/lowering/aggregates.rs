@@ -7722,7 +7722,7 @@ impl<'a> Lowering<'a> {
                     Ok(id)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            self.self_tail_calls.record_transfer_helpers(&ids);
+            self.tail_calls.record_transfer_helpers(&ids);
             Ok(ids)
         }
 
