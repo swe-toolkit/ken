@@ -261,8 +261,8 @@ claim with no conformance case is a claim no one can rely on
   and a size above 65536 is a read of at most 65536 octets, however large.
 - `surface/ffi-io/seed-console-write.md` — RT-CONSOLE-WRITE-LOST-UNFINISHED-LINE
   `36 §2.1`: a failed write may leave a prefix, but no later operation delivers
-  its unwritten suffix; closed or non-writable stdout retains the `Ok`
-  exception.
+  its unwritten suffix; closed or non-writable stdout and stderr retain the
+  `Ok` exception.
 - `surface/classes/seed-classes.md` — Lc typeclasses/constraints (classes-as-
   subobjects, `33 §5` + `39 §6`, ADR 0008): a `class` → a Σ+η **record**, an
   `instance` → a **record value** with real law proofs, and `where C A` → an
