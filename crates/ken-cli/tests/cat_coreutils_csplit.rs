@@ -1412,6 +1412,10 @@ fn files_match_gnu() {
         // The reason goes if one of these messages comes after the last lost
         // size. A pattern that finds no place is not one of them: GNU prints
         // the sizes after that message.
+        row(&["in", "3", "%zz%"]).into_full().fails(&[
+            "'%zz%': match not found",
+            "write error: No space left on device",
+        ]),
         row(&["in", "3"])
             .into_full()
             .given(&[Dir("xx01")])
