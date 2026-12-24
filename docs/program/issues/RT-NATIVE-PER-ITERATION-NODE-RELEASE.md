@@ -18,7 +18,9 @@ origin: "Split from RT-NATIVE-BRACKET-CONTINUATION-CONSTANT-STACK on the Archite
 
 A native tail-recursive loop uses a bounded number of invocation nodes,
 however many iterations it runs, when each iteration's live data is
-bounded. Its output equals the interpreter's.
+bounded. Its output equals the interpreter's. Work nested inside a bracket that
+is still open is not an iteration, and its nodes stay. Data bytes and limbs are
+released as nodes are.
 
 ## Fixed inputs (Architect `evt_6zs2b3m7wa1fh`, Adversary `evt_zstqabhenyt4`)
 
@@ -40,9 +42,10 @@ base, stop and report the mismatch; do not build around it.
 
 ## Order of work
 
-1. **AC-0 (Architect).** The release mechanism: when an iteration's nodes
-   are released, how the values the next iteration reaches survive, and
-   what happens to bracket and host-effect state that spans the release.
+1. **AC-0 (Architect), ruled:** `evt_5x9en5df2hn2s`. One Rust helper in
+   `ken-runtime-support` runs at the loop's head. It marks what the loop's
+   inputs reach among the nodes made since the loop began, slides those down,
+   and clears the rest. Measurements: `evt_4jskapc7pty74`.
 2. The ring builds the ruled mechanism.
 
 ## Acceptance
@@ -52,11 +55,18 @@ base, stop and report the mismatch; do not build around it.
 - **AC-2.** A loop whose accumulator grows, reading a value built in an
   early iteration at the end, equals the interpreter. A mutation that
   releases that value reddens it.
+- **AC-3.** `line_service`, one connection, 200 requests, on the 65,536-node
+  profile, equals the interpreter. On the base it stops after 50.
+- **AC-4.** c3 with a 100-byte literal for 20,000 iterations equals the
+  interpreter. On the base the 1 MiB data limit ends it.
+- **AC-5.** The stress mode, the skip count of zero and the five mutations of
+  the ruling.
 
 ## Stop
 
-Hand back if the mechanism needs a kernel change, a surface change, a
-tracing collector, or a new trusted primitive.
+Hand back if the mechanism needs a kernel change, a surface change, a new
+trusted primitive, or a collector that scans the stack, runs anywhere but a
+loop's head, or touches nodes older than the loop.
 
 Checks: 8 fired: AC-1 alone passes when live data is released early and
 not read again, so AC-2 pins the opposite failure. 6 fired: the node count
