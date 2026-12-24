@@ -1076,8 +1076,7 @@ otherwise.
 - **`POSIXLY_CORRECT`** is ignored. With it set, GNU takes every argument
   after the first operand as an operand, so `cat f -n` looks for a file `-n`.
 - **Sizes out of reach.** A file of 2^53 octets or more prints
-  `File too large`, and `render_decimal` is specified for numbers below
-  10^16. Neither can be tested.
+  `File too large`. This cannot be tested.
 
 ## Time
 

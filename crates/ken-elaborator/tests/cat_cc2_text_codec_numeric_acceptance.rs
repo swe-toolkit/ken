@@ -41,6 +41,10 @@ fn dependency_env() -> ElabEnv {
 }
 
 fn load_derived_dependencies(env: &mut ElabEnv) -> Vec<GlobalId> {
+    // Numeric and Derived both import this module. The fixture below forgets
+    // what Derived loads, so it is loaded once before.
+    env.elaborate_module_from_roots(&[catalog_or::catalog_root()], "Data.Numeric.Nat.Arithmetic")
+        .expect("Data.Numeric.Nat.Arithmetic must roots-load");
     catalog_or::load_derived_fixture(env);
     let diagnostic_owned = env
         .elaborate_module_from_roots(&[catalog_or::catalog_root()], "Capability.Diagnostics.Core")
@@ -544,6 +548,60 @@ fn located_numeric_discriminators_and_codec_boundary_are_checked() {
         ctor_args(&env, &non_ascii, "Some").last(),
         Some(&EvalVal::Bool(false))
     );
+}
+
+/// Promise class: normative compatibility vector (§59.10, from the seed's
+/// tables). Measured: the evaluated text of each number is its ordinary
+/// numeral, and `0` below zero. Claimed: `render_decimal` has no upper bound.
+/// The gap: these are ten numbers from zero up and two below it, not every one.
+/// The long product is (10^1000 - 1)^2, whose digits follow from arithmetic.
+#[test]
+fn render_decimal_is_exact_on_both_sides_of_sixteen_digits() {
+    const TEN_TO_16: u128 = 10_000_000_000_000_000;
+    let mut rows: Vec<(String, String)> = [
+        0,
+        9,
+        10,
+        120,
+        TEN_TO_16 - 1,
+        TEN_TO_16,
+        10 * TEN_TO_16 - 1,
+        10 * TEN_TO_16,
+        1 << 64,
+    ]
+    .iter()
+    .map(|number: &u128| (number.to_string(), number.to_string()))
+    .collect();
+    let nines = "9".repeat(1000);
+    rows.push((
+        format!("(mul_int {nines} {nines})"),
+        format!("{}8{}1", "9".repeat(999), "0".repeat(999)),
+    ));
+    for below in ["1", "18446744073709551616"] {
+        rows.push((format!("(sub_int 0 {below})"), "0".to_owned()));
+    }
+    let mut env = ElabEnv::new().expect("prelude");
+    env.elaborate_module_from_roots(&[catalog_or::catalog_root()], "Capability.Parsing.Numeric")
+        .expect("Numeric must roots-load");
+    let mut source = String::from("import Capability.Parsing.Numeric (render_decimal)\n");
+    for (row, (number, _)) in rows.iter().enumerate() {
+        source.push_str(&format!(
+            "const row_{row} : Bytes = bytes_encode (list_char_to_string (render_decimal {number}))\n"
+        ));
+    }
+    env.elaborate_file(&source).expect("rows elaborate");
+    let mut store = make_store(&env);
+    let mut wrong = Vec::new();
+    for (row, (number, text)) in rows.iter().enumerate() {
+        let EvalVal::Bytes(got) = eval_global(&env, &mut store, &format!("row_{row}")) else {
+            panic!("row {row} must evaluate to Bytes");
+        };
+        let got = String::from_utf8_lossy(&got).into_owned();
+        if got != *text {
+            wrong.push(format!("{number:.40}: got {got:.40}, want {text:.40}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
