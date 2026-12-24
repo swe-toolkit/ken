@@ -248,7 +248,7 @@ fn is_opaque_const(env: &ken_kernel::GlobalEnv, t: &Term) -> bool {
 
 /// Does `t` mention the global `id` anywhere (`Term::Const{id,..}`)? Used to
 /// confirm a law field's TYPE genuinely contains a specific sub-application
-/// (e.g. `or_bool`), not just that it type-checks.
+/// (e.g. `bool_or`), not just that it type-checks.
 fn mentions_const(t: &Term, id: ken_kernel::GlobalId) -> bool {
     match t {
         Term::Const { id: i, .. } => *i == id,
@@ -298,10 +298,6 @@ fn classes_are_transparent_structure_records_zero_delta() {
 /// declaration with a defective law field still elaborates fine — that's
 /// exactly how the slip got through the first time).
 ///
-/// (`bool_or` — not the `or_bool` PRIMITIVE — deliberately: a primitive
-/// never reduces regardless of argument concreteness, `51 §6`, which would
-/// make `total` permanently unprovable for ANY carrier, inductive or not;
-/// `Ord Bool`'s own `total` field, below, is a real proof that needs this.)
 /// Promise class: durable contract invariant. The owned Ord totality field
 /// references the owned, checked Bool disjunction rather than one direction.
 #[test]

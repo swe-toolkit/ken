@@ -9784,12 +9784,12 @@ pub(in crate::cranelift_backend) mod tests {
             scrutinee: Box::new(RuntimeExpr::If {
                 scrutinee: Box::new(RuntimeExpr::PrimitiveCall {
                     primitive: crate::RuntimePrimitive {
-                        symbol: "and_bool".into(),
+                        symbol: "leq_int".into(),
                         partiality: crate::RuntimePartiality::Total,
                     },
                     args: vec![
-                        RuntimeExpr::Value(RuntimeValue::Bool(true)),
-                        RuntimeExpr::Value(RuntimeValue::Bool(false)),
+                        RuntimeExpr::Value(RuntimeValue::Int(1_i64.into())),
+                        RuntimeExpr::Value(RuntimeValue::Int(0_i64.into())),
                     ],
                 }),
                 then_expr: Box::new(vis),

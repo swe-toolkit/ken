@@ -48,7 +48,7 @@ import Capability.Parsing.Numeric
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Core.Classes.LawfulClasses (intToChar)
+import Core.Classes.LawfulClasses (bool_and, intToChar)
 
 import Data.Collections.List (length)
 
@@ -125,7 +125,7 @@ fn argument_kind (argument : Bytes) : Argument =
   }
 
 fn is_digit_byte (b : UInt8) : Bool =
-  and_bool (leq_int (48 : Int) (uint8_to_int b)) (leq_int (uint8_to_int b) (57 : Int))
+  bool_and (leq_int (48 : Int) (uint8_to_int b)) (leq_int (uint8_to_int b) (57 : Int))
 
 -- What one option cluster leaves: options complete, options still waiting
 -- for the separator in the next argument, or an unsupported letter.

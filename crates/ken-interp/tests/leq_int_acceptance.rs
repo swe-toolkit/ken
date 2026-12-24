@@ -1,13 +1,13 @@
 //! AC-L acceptance tests (`conformance/surface/numbers/seed-decimal-char-demote.md`).
 //!
 //! Covers the pulled-up `leq_int` `prim_reduce` arm (`18a §5.2.2`) against
-//! `ken_interp::eval::prim_reduce`/`derived_lt_int` directly. Golden verdicts
+//! `ken_interp::eval::prim_reduce` directly. Golden verdicts
 //! are hand-determined from the total order on ℤ — never computed by calling
 //! `num-bigint`'s own `Ord`/`<=` on both sides (the F1 AC2 discipline,
 //! extended from `eq_int` to comparison; green-vs-green is the trap this
 //! guards against).
 
-use ken_interp::eval::{derived_lt_int, prim_reduce, EvalVal};
+use ken_interp::eval::{prim_reduce, EvalVal};
 use num_bigint::BigInt;
 
 /// Construct `2^n` as an `EvalVal` via `Shl` — a distinct code path from the
@@ -75,29 +75,18 @@ fn leq_int_bignum_differential_oracle() {
     }
 }
 
-/// surface/numbers/leq-int-bignum-differential-oracle — derived `lt` composite
-/// (soundness, hard-AC): `lt a b := ¬(leq_int b a)`, no `lt_int` primitive.
+/// surface/numbers/leq-int-bignum-differential-oracle — strict order
+/// (soundness, hard-AC): `a < b` is the negation of `leq_int b a`, and no
+/// `lt_int` primitive exists.
 #[test]
-fn derived_lt_composes_leq_and_not() {
-    assert_eq!(
-        derived_lt_int(&EvalVal::Int(5), &EvalVal::Int(5)),
-        EvalVal::Bool(false),
-        "lt 5 5 must be false (not strictly less)"
-    );
+fn leq_int_reversed_is_false_exactly_when_strictly_less() {
     let i64_max = EvalVal::Int(i64::MAX);
-    assert_eq!(
-        derived_lt_int(&i64_max, &i64_max_plus_1()),
-        EvalVal::Bool(true),
-        "lt (i64::MAX) (i64::MAX + 1) must be true"
-    );
-    assert_eq!(
-        derived_lt_int(&neg(EvalVal::Int(5)), &EvalVal::Int(3)),
-        EvalVal::Bool(true),
-        "lt (-5) 3 must be true"
-    );
-    assert_eq!(
-        derived_lt_int(&EvalVal::Int(3), &neg(EvalVal::Int(5))),
-        EvalVal::Bool(false),
-        "lt 3 (-5) must be false"
-    );
+    for (label, a, b, less) in [
+        ("5 < 5", EvalVal::Int(5), EvalVal::Int(5), false),
+        ("2^63 - 1 < 2^63", i64_max, i64_max_plus_1(), true),
+        ("-5 < 3", neg(EvalVal::Int(5)), EvalVal::Int(3), true),
+        ("3 < -5", EvalVal::Int(3), neg(EvalVal::Int(5)), false),
+    ] {
+        assert_eq!(prim_reduce("leq_int", &[b, a]), EvalVal::Bool(!less), "{label}");
+    }
 }
