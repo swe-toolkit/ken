@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-EXPR
 title: "Add expr: arithmetic on integers of any size, comparison, and pattern matching from the command line. First tool to use where a pattern matches"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

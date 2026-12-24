@@ -50,6 +50,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 ## Accepted divergences, each with its own row
 
 - An absolute operand is refused, as in `mkdir`.
+- **A path with `..` before its last component** (`rm d/../f`) and **a path
+  through a symbolic link** (`rm ld/a`) exit 1 with `Capability denied` and
+  remove nothing. GNU removes the file.
+- `-f` does not silence any of these three: the file exists, so a silent exit 0
+  would be a wrong result. Each has a row with `-f`.
 - **`rm -r ld/`:** GNU empties the directory behind the link and then reports an
   error. The tool reports the same error and removes nothing.
 - A write-protected file is removed without a question. GNU asks only when its
