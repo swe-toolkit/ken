@@ -62,7 +62,9 @@ pub trait LinkTreeV1 {
     type Dir: Clone;
 
     /// The link at `name`, or `None` if it is no link or cannot be examined.
-    /// `None` is safe: the open that follows never follows a link.
+    /// The open that follows never follows a link, so `None` opens nothing
+    /// outside the root. But an open for metadata can hold a link, and it must
+    /// refuse one where the policy asks for the target: `refuse_held_link_v1`.
     fn link(&self, directory: &Self::Dir, name: &[u8]) -> Option<LinkV1>;
 
     /// Hold the directory at `name`, which is not a link.

@@ -469,6 +469,14 @@ mod linux {
         .map_err(io::Error::from)
     }
 
+    pub(super) fn refuse_held_link(held: ResourceHandle) -> io::Result<ResourceHandle> {
+        let held = File::from(held.0);
+        if held.metadata()?.is_symlink() {
+            return Err(io::Error::from_raw_os_error(libc::EACCES));
+        }
+        Ok(ResourceHandle(held.into()))
+    }
+
     /// `openat(handle, ".", O_RDONLY | O_DIRECTORY)`: the handle's own
     /// directory, freshly opened. `.` is the handle's self entry, so no path
     /// component is resolved and no symlink can be followed.
@@ -1208,6 +1216,24 @@ pub fn open_resource_at_v1(
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (parent, leaf, request);
+        unsupported()
+    }
+}
+
+/// `held`, or `PermissionDenied` if it is itself a symbolic link. For an open
+/// that is to describe what a path leads to: the walk follows every link it
+/// can read, so a link held here is one that it could not read, or one that
+/// was put there after the walk.
+pub fn refuse_held_link_v1(held: ResourceHandleV1) -> HostResult<ResourceHandleV1> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::refuse_held_link(held.inner)
+            .map(|inner| ResourceHandleV1 { inner })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = held;
         unsupported()
     }
 }

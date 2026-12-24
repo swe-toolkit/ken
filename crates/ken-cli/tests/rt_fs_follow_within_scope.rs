@@ -255,11 +255,32 @@ fn answer(mut command: Command, root: &Path, limit: Duration) -> String {
     }
 }
 
-/// Checks and builds `header`, `SHARED` and `program`, then runs it on each
-/// row's path in both lanes. All rows run before the assertion, so a failure
-/// names every wrong one.
-fn both_lanes(name: &str, header: &str, program: &str, rows: &[Row]) {
-    let ken = env!("CARGO_BIN_EXE_ken");
+const KEN: &str = env!("CARGO_BIN_EXE_ken");
+
+/// One program, checked and built for both lanes.
+struct Built {
+    _directory: tempfile::TempDir,
+    source: PathBuf,
+    artifact: PathBuf,
+}
+
+impl Built {
+    /// The program in `lane` on `path`, and how long it may take.
+    fn command(&self, lane: &str, path: &str) -> (Command, Duration) {
+        if lane == "native" {
+            let mut command = Command::new(&self.artifact);
+            command.arg(path);
+            (command, NATIVE)
+        } else {
+            let mut command = Command::new(KEN);
+            command.arg("run").arg(&self.source).arg("--").arg(path);
+            (command, INTERPRETED)
+        }
+    }
+}
+
+/// Checks and builds `header`, `SHARED` and `program`.
+fn build(name: &str, header: &str, program: &str) -> Built {
     // Inside the checkout, so the program resolves the catalog.
     let build = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let source = build.path().join(format!("{name}.ken"));
@@ -272,7 +293,7 @@ fn both_lanes(name: &str, header: &str, program: &str, rows: &[Row]) {
     std::fs::write(&source, text).unwrap();
     let profile = build.path().join("profile.json");
     std::fs::write(&profile, RESOURCE_PROFILE).unwrap();
-    let built = Command::new(ken)
+    let built = Command::new(KEN)
         .arg("native-build")
         .args([&source, &build.path().join("native"), &profile])
         .output()
@@ -283,7 +304,17 @@ fn both_lanes(name: &str, header: &str, program: &str, rows: &[Row]) {
         String::from_utf8_lossy(&built.stderr)
     );
     let artifact = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
+    Built {
+        _directory: build,
+        source,
+        artifact,
+    }
+}
 
+/// Builds a program and runs it on each row's path in both lanes. All rows run
+/// before the assertion, so a failure names every wrong one.
+fn both_lanes(name: &str, header: &str, program: &str, rows: &[Row]) {
+    let built = build(name, header, program);
     let jobs: Vec<_> = rows
         .iter()
         .flat_map(|row| [("interpreted", row), ("native", row)])
@@ -298,15 +329,7 @@ fn both_lanes(name: &str, header: &str, program: &str, rows: &[Row]) {
                 {
                     let tree = Tree::new();
                     let before = tree.entries();
-                    let (command, limit) = if lane == "native" {
-                        let mut command = Command::new(&artifact);
-                        command.arg(path);
-                        (command, NATIVE)
-                    } else {
-                        let mut command = Command::new(ken);
-                        command.arg("run").arg(&source).arg("--").arg(path);
-                        (command, INTERPRETED)
-                    };
+                    let (command, limit) = built.command(lane, path);
                     let found = answer(command, &tree.root(), limit);
                     let changed: Vec<_> = tree
                         .entries()
@@ -401,36 +424,19 @@ fn a_program_that_does_not_ask_follows_nothing() {
     both_lanes("unasked", DOES_NOT_ASK, &read(), &rows);
 }
 
-/// Promise class: durable invariant (spec 38 §1.12).
-///
-/// MEASURED: in both lanes, the kind that `file_metadata` prints for a link,
-/// and that `resourceMetadata` prints after an open for metadata. CLAIMED:
-/// the first describes the link and the second what it leads to, so a program
-/// has both answers. THE GAP: only the kind is compared.
-#[test]
-fn metadata_describes_the_link_and_an_open_describes_its_target() {
-    let itself = [KINDS, &performing(
+/// Prints the kind that `file_metadata` gives.
+fn describe() -> String {
+    let perform = performing(
         "Capability.Filesystem.Authority (file_metadata)",
         "FileMetadata",
         &on_fs("FileMetadata", "file_metadata AFull cap path"),
         "metadata_text found",
-    )]
-    .concat();
-    let rows = [
-        ("in_scope", "KSymlink"),
-        ("dirlink", "KSymlink"),
-        ("dangling", "KSymlink"),
-        ("out", "KSymlink"),
-        ("dirlink/", "KDirectory"),
-        ("dirlink/.", "KDirectory"),
-        ("in_scope/", "NotDirectory"),
-        ("dirlink/g", "KFile"),
-        ("self/", "KDirectory"),
-        ("out/", "CapabilityDenied"),
-    ]
-    .map(|(path, answer)| (path, answer, None));
-    both_lanes("describe", ASKS, &itself, &rows);
+    );
+    [KINDS, &perform].concat()
+}
 
+/// Prints the kind that `resourceMetadata` gives after an open for metadata.
+fn open_describe() -> String {
     let body = r#"
 
 proc held (resource : Resource ResourceKind.FsHandle)
@@ -454,7 +460,32 @@ proc perform (cap : Cap AFull) (path : Bytes)
       Ok found |-> say (bracket_text found)
     })
 "#;
-    let target = [BRACKETS, KINDS, body, perform].concat();
+    [BRACKETS, KINDS, body, perform].concat()
+}
+
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: in both lanes, the kind that `file_metadata` prints for a link,
+/// and that `resourceMetadata` prints after an open for metadata. CLAIMED:
+/// the first describes the link and the second what it leads to, so a program
+/// has both answers. THE GAP: only the kind is compared.
+#[test]
+fn metadata_describes_the_link_and_an_open_describes_its_target() {
+    let rows = [
+        ("in_scope", "KSymlink"),
+        ("dirlink", "KSymlink"),
+        ("dangling", "KSymlink"),
+        ("out", "KSymlink"),
+        ("dirlink/", "KDirectory"),
+        ("dirlink/.", "KDirectory"),
+        ("in_scope/", "NotDirectory"),
+        ("dirlink/g", "KFile"),
+        ("self/", "KDirectory"),
+        ("out/", "CapabilityDenied"),
+    ]
+    .map(|(path, answer)| (path, answer, None));
+    both_lanes("describe", ASKS, &describe(), &rows);
+
     let rows = [
         ("in_scope", "KFile"),
         ("dirlink", "KDirectory"),
@@ -465,7 +496,78 @@ proc perform (cap : Cap AFull) (path : Bytes)
         ("out", "CapabilityDenied"),
     ]
     .map(|(path, answer)| (path, answer, None));
-    both_lanes("open-describe", ASKS, &target, &rows);
+    both_lanes("open-describe", ASKS, &open_describe(), &rows);
+}
+
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: in both lanes, with `/proc` as the working directory, what an
+/// open for metadata prints for links that the user may not read and for two
+/// that they may, and what `file_metadata` and an open that does not follow
+/// print for the first. CLAIMED: an open that follows describes the target or
+/// fails; it never describes the link in its place. THE GAP: a link put there
+/// between the walk and the open is refused by the same check and has no row.
+///
+/// NEEDS: an ordinary user, and a process 1 that belongs to another user, so
+/// that its links can be seen and not read. An ordinary file system has no
+/// such link. A host without one fails here and does not pass.
+#[test]
+fn an_open_for_metadata_refuses_a_link_that_cannot_be_read() {
+    const UNREADABLE: [&str; 4] = ["1/exe", "1/cwd", "1/root", "1/ns/net"];
+    let proc = Path::new("/proc");
+    for path in UNREADABLE {
+        let link = proc.join(path);
+        let seen = std::fs::symlink_metadata(&link).is_ok_and(|entry| entry.is_symlink());
+        let read = std::fs::read_link(&link).map_err(|error| error.kind());
+        assert!(
+            seen && read == Err(std::io::ErrorKind::PermissionDenied),
+            "this row needs {link:?} to be a link that this user can see and not \
+             read; run it as an ordinary user, with process 1 another user's. \
+             Reading it gave {read:?}"
+        );
+    }
+    let refused = UNREADABLE.map(|path| (path, "PermissionDenied"));
+    let itself = UNREADABLE.map(|path| (path, "KSymlink"));
+    // `mounts` leads through `self` to a file.
+    let readable = [("mounts", "KFile"), ("self", "KDirectory")];
+    let programs = [
+        (
+            "open",
+            ASKS,
+            open_describe(),
+            [&refused[..], &readable].concat(),
+        ),
+        (
+            "open-unasked",
+            DOES_NOT_ASK,
+            open_describe(),
+            itself.to_vec(),
+        ),
+        ("describe", ASKS, describe(), itself.to_vec()),
+    ];
+    let wrong = Mutex::new(Vec::new());
+    std::thread::scope(|threads| {
+        let wrong = &wrong;
+        for (name, header, program, rows) in &programs {
+            threads.spawn(move || {
+                let built = build(name, header, program);
+                for (path, expected) in rows {
+                    for lane in ["interpreted", "native"] {
+                        let (command, limit) = built.command(lane, path);
+                        let found = answer(command, proc, limit);
+                        if found != *expected {
+                            wrong.lock().unwrap().push(format!(
+                                "{name} {lane} {path}: {found}, not {expected}"
+                            ));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let mut wrong = wrong.into_inner().unwrap();
+    wrong.sort();
+    assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");
 }
 
 /// Promise class: durable invariant (ADR 0017 §4 step 4).

@@ -6368,8 +6368,15 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         } else {
             request
         };
-        ken_host::open_resource_at_v1(&parent, &leaf, request)
-            .map_err(|error| host_error_v1(error.into_io_error()))
+        let held = ken_host::open_resource_at_v1(&parent, &leaf, request)
+            .map_err(|error| host_error_v1(error.into_io_error()))?;
+        if request == ken_host::OpenRequest::Metadata
+            && scope.symlink == capabilities::SymlinkPolicy::FollowWithinScope
+        {
+            return ken_host::refuse_held_link_v1(held)
+                .map_err(|error| host_error_v1(error.into_io_error()));
+        }
+        Ok(held)
     }
 
     /// The grant's root, named by a path with no component (empty, `.`,
