@@ -277,11 +277,14 @@ CAT-3 (collection laws) extend mechanically:
   `51 §6`'s `Int` instances could *not* take). `List`/`Bool`/`Option` are real
   inductives with eliminators, so every ∀-law is a real kernel proof; **no
   `Axiom`, nothing enters `trusted_base()`**.
-- **Reused, never re-defined** (subsume-don't-proliferate): `cong`/`sym`/`trans`
-  (`catalog/packages/Core/Logic/Transport.ken.md`, over `J`, zero delta); `list_append`
-  (`catalog/packages/Data/Collections/Derived.ken.md`, the List monoid op); `bool_and` a **transparent**
-  view (not the `and_bool` primitive — a primitive never reduces on a symbolic
-  argument, `51 §6`'s `bool_or` reasoning).
+- **Reused, never re-defined:** `cong`/`sym`/`trans` from
+  `Core.Logic.Transport` (over `J`, zero delta), and `list_append` from
+  `Data.Collections.Derived` (the List monoid operation). Use `bool_and`,
+  `bool_or`, and `bool_not` from `Core.Classes.LawfulClasses` (`18a §5.4`).
+  These are transparent definitions by `Bool` case analysis, not primitives.
+  A constructor scrutinee selects an arm in kernel conversion; a match on
+  an abstract scrutinee can remain stuck. The definitions add no trusted
+  declarations.
 
 ## 9. Acceptance
 
