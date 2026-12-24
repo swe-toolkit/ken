@@ -986,6 +986,24 @@ fn failed_removals_match_gnu() {
             .shut_with_old(&["xx00"])
             .makes(&[b""])
             .fails(&["'1': line number out of range", first]),
+        // But it comes first if the piece was closed with a line still held.
+        row(&["-z", "-k", "in", "%b%", "1"])
+            .reading(b"a\nb\n")
+            .shut_with_old(&["xx00"])
+            .makes(&[b""])
+            .fails(&[first, "'1': line number out of range"]),
+        row(&["-z", "in", "/b/", "1"])
+            .reading(b"a\nb\n")
+            .shut_with_old(&["xx00", "xx01"])
+            .makes(&[b"a\n", b""])
+            .prints("2\n")
+            .fails(&[second, "'1': line number out of range", first]),
+        // Here no line is left.
+        row(&["-z", "in", "%a%+1", "1"])
+            .reading(b"a\n")
+            .shut_with_old(&["xx00"])
+            .makes(&[b""])
+            .fails(&["'1': line number out of range", first]),
         // `xx00` is deleted by somebody else while the tool reads.
         row(&["-", "2", "9"])
             .typed(&LONG)

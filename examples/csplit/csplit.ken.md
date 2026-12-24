@@ -1113,8 +1113,8 @@ afterwards. So on 7 lines `8` is an error, but `--suppress-matched 8` is not.
 
 ```ken
 -- Why a cut could not be made. After `Unwritten`, the piece's size means
--- nothing.
-data Trouble = Refused Bytes | Unwritten Bytes
+-- nothing. `Late` is found only when the piece is already closed.
+data Trouble = Refused Bytes | Late Bytes | Unwritten Bytes
 
 -- `Moved`: the cut is made. `AllWritten`: the input is over, which ends the run
 -- without an error.
@@ -1178,7 +1178,11 @@ proc cut_at_line
     λstart. write_lines source writer start nothing_out (sub_int line (first_unwritten start))
   in
     match suppress {
-      False ↦ and_then (cut text) missing (λreached out. with_line source missing reached out);
+      False ↦
+        and_then
+          (cut text)
+          missing
+          (λreached out. with_line source (if_late reached missing) reached out);
       True ↦
         and_then
           (with_line source missing text nothing_out)
@@ -1186,6 +1190,22 @@ proc cut_at_line
           (λstart _.
             and_then (cut start) missing (λreached out. without_first source reached out))
     }
+
+-- GNU removes an empty piece before it reports that no line follows the cut, but
+-- after it if no line is left at all.
+fn if_late (text : Text) (missing : Trouble) : Trouble =
+  match text {
+    MkText behind _ _ _ ↦
+      match behind {
+        Nil ↦ missing;
+        Cons _ _ ↦
+          match missing {
+            Refused why ↦ Late why;
+            Late _ ↦ missing;
+            Unwritten _ ↦ missing
+          }
+      }
+  }
 
 -- Goes on after a cut that was made. If the input ended before it, there is no
 -- line to cut at, and `missing` says so.
@@ -1817,7 +1837,8 @@ fn piece_name (prefix : Bytes) (digits : Int) (count : Int) : Bytes =
   bytes_concat prefix (padded digits (decimal count))
 
 -- Prints the size, or removes an empty piece, and then goes on. An empty piece at
--- which the run stops is removed after the reason is reported, also under `-k`.
+-- which the run stops is removed after the reason is reported, or before a `Late`
+-- one, also under `-k`.
 proc after_piece
       (cap : Cap AFull) (manner : Manner) (run : Run) (name : Bytes) (opened : Opened)
     : HostIO AFull (Turn Run ExitCode)
@@ -1869,10 +1890,12 @@ fn is_unwritten (move : Move) : Bool =
     Halted trouble ↦
       match trouble {
         Refused _ ↦ False;
+        Late _ ↦ False;
         Unwritten _ ↦ True
       }
   }
 
+-- What to report before an empty piece is removed.
 fn trouble_of (move : Move) : Option Bytes =
   match move {
     Moved ↦ None Bytes;
@@ -1880,6 +1903,7 @@ fn trouble_of (move : Move) : Option Bytes =
     Halted trouble ↦
       match trouble {
         Refused why ↦ Some Bytes why;
+        Late _ ↦ None Bytes;
         Unwritten why ↦ Some Bytes why
       }
   }
@@ -1936,6 +1960,7 @@ proc after_move
         Halted trouble ↦
           match trouble {
             Refused why ↦ stop_run cap manner run (Nil Bytes) why;
+            Late why ↦ stop_run cap manner run (Nil Bytes) why;
             Unwritten why ↦ stop_run cap manner run (Nil Bytes) why
           }
       }
