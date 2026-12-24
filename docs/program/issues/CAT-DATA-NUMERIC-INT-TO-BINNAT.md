@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-NUMERIC-INT-TO-BINNAT
 title: "The calendar package, stat and du each write their own Int to BinNat conversion, one of them through decimal text. Export one from Data.Numeric.Binary, and import it"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

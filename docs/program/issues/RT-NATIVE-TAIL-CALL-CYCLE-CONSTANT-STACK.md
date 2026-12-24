@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-TAIL-CALL-CYCLE-CONSTANT-STACK
 title: "A native loop whose tail calls pass through several units still grows the stack on every iteration, so a small serve_loop program dies with SIGSEGV at 8,498 iterations, and line_service and supervisor loop through the same shape. Run a tail-call cycle in constant native stack"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1

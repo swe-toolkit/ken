@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-RUNTIME-STRING-FROM-CHARS
 title: "A native build refuses any program that turns a run-time number or id into text: list_char_to_string accepts only a list known at compile time, and string_to_list_char has no native lowering. Build both on run-time values"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1
