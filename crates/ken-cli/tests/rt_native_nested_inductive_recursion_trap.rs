@@ -16,8 +16,14 @@ fn fixture(file: &str) -> PathBuf {
         .join(file)
 }
 
-fn interpret(source: &Path, expected: i32) -> Output {
-    let run = cli().arg("run").arg(source).output().unwrap();
+fn interpret(source: &Path, arguments: &[&str], expected: i32) -> Output {
+    let run = cli()
+        .arg("run")
+        .arg(source)
+        .arg("--")
+        .args(arguments)
+        .output()
+        .unwrap();
     assert_eq!(run.status.code(), Some(expected), "{source:?}: {run:?}");
     assert!(run.stdout.is_empty(), "{source:?}: {run:?}");
     assert!(run.stderr.is_empty(), "{source:?}: {run:?}");
@@ -39,18 +45,35 @@ fn build(source: &Path, out: &Path) -> Output {
 // CLAIMED: native lowering preserves the admitted fixtures' behavior.
 // THE GAP: parity is specific to these inputs, not a general lifted-IH result.
 fn assert_native_parity(file: &str, expected: i32) {
+    assert_native_parity_with(file, &[(&[], expected)]);
+}
+
+fn assert_native_parity_with(file: &str, rows: &[(&[&str], i32)]) {
     let source = fixture(file);
-    let interpreted = interpret(&source, expected);
     let out = tempfile::tempdir().unwrap();
     let built = build(&source, out.path());
     assert!(built.status.success(), "{file}: {built:?}");
-    let native = Command::new(out.path().join("ken-starter"))
-        .current_dir(out.path())
-        .output()
-        .unwrap();
-    assert_eq!(native.status.code(), Some(expected), "{file}: {native:?}");
-    assert_eq!(native.stdout, interpreted.stdout, "{file}: stdout");
-    assert_eq!(native.stderr, interpreted.stderr, "{file}: stderr");
+    for (arguments, expected) in rows {
+        let interpreted = interpret(&source, arguments, *expected);
+        let native = Command::new(out.path().join("ken-starter"))
+            .args(*arguments)
+            .current_dir(out.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            native.status.code(),
+            Some(*expected),
+            "{file} {arguments:?}: {native:?}"
+        );
+        assert_eq!(
+            native.stdout, interpreted.stdout,
+            "{file} {arguments:?}: stdout"
+        );
+        assert_eq!(
+            native.stderr, interpreted.stderr,
+            "{file} {arguments:?}: stderr"
+        );
+    }
 }
 
 // Durable invariant (42 §3.3). MEASURED: p5 exits 33 with identical streams
@@ -85,19 +108,50 @@ fn closed_nested_motive_with_unused_ih_still_matches_native() {
 // THE GAP: this is a boundary pin, not native/interpreter selector parity.
 #[test]
 fn r3in_pair_reaches_disabled_lifted_host_seating() {
+    for file in ["r3in.ken", "r3in-swap.ken"] {
+        assert_lifted_host_seating_refused(file);
+    }
+}
+
+// Transition sentinel: retire when native lifted-host seating lands; the
+// program must then exit 99, 33 and 33 with no argument, one and two.
+// MEASURED: r3in with an Empty bag in its last arm is refused by the same
+// name. CLAIMED: arms chosen at run time are joined before a frame that a
+// lifted recursive result returns to. THE GAP: with each arm lowered beneath
+// that frame, this one builds and stops at run time with a malformed ExitCode.
+#[test]
+fn a_run_time_arm_under_a_lifted_host_frame_is_refused() {
+    assert_lifted_host_seating_refused("r3in-empty.ken");
+}
+
+// Durable invariant. MEASURED: r3in-empty builds and agrees with the
+// interpreter when its lifted recursive result is absent (`One x |-> acc`),
+// and when the match using it stands in a branch settled while compiling.
+// CLAIMED: a recursive frame alone is no reason to refuse. THE GAP: both
+// frames lose their lifted-host mark before lowering, so this row does not
+// tell joining the arms from refusing a marked frame outright.
+#[test]
+fn a_run_time_arm_whose_lifted_result_is_not_used_matches_native() {
+    for file in ["r3in-empty-no-lift.ken", "r3in-dead-lift.ken"] {
+        assert_native_parity_with(file, &[(&[], 99), (&["x"], 33), (&["x", "y"], 33)]);
+    }
+}
+
+fn assert_lifted_host_seating_refused(file: &str) {
     const DIAGNOSTIC: &str = "error[N0001]: ken native-build: ObjectEmission/checked_process_object: \
         unsupported runtime-IR lowering: LiftedHostReentry: native lifted-host seating is not enabled";
-    for file in ["r3in.ken", "r3in-swap.ken"] {
-        let out = tempfile::tempdir().unwrap();
-        let built = build(&fixture(file), out.path());
-        assert_eq!(built.status.code(), Some(1), "{file}: {built:?}");
-        assert!(built.stdout.is_empty(), "{file}: {built:?}");
-        // Planner informational records may precede the sole build error.
-        let stderr = std::str::from_utf8(&built.stderr).unwrap();
-        let errors: Vec<_> = stderr.lines().filter(|line| line.starts_with("error[")).collect();
-        assert_eq!(errors, [DIAGNOSTIC], "{file}: stderr={stderr}");
-        assert!(out.path().read_dir().unwrap().next().is_none(), "{file}");
-    }
+    let out = tempfile::tempdir().unwrap();
+    let built = build(&fixture(file), out.path());
+    assert_eq!(built.status.code(), Some(1), "{file}: {built:?}");
+    assert!(built.stdout.is_empty(), "{file}: {built:?}");
+    // Planner informational records may precede the sole build error.
+    let stderr = std::str::from_utf8(&built.stderr).unwrap();
+    let errors: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.starts_with("error["))
+        .collect();
+    assert_eq!(errors, [DIAGNOSTIC], "{file}: stderr={stderr}");
+    assert!(out.path().read_dir().unwrap().next().is_none(), "{file}");
 }
 
 #[test]
