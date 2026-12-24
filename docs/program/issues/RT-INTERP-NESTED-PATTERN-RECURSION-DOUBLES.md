@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-NESTED-PATTERN-RECURSION-DOUBLES
 title: "In ken run, a recursive function whose arm matches Cons (MkEntry key value) rest doubles its time with each list element. The same function with one pattern per match does not. A list of a few dozen entries never finishes"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1
