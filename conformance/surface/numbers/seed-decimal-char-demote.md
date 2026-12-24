@@ -482,8 +482,8 @@ lawful-classes-lane WP — see the deferred section.
   `leq_int` results inside each interval and between intervals. The scalar
   set is **irreducibly two disjoint intervals**
   (`[0,0xD7FF] ∪ [0xE000,0x10FFFF]`); the Bool composition reduces on
-  closed literals without requiring opaque `and_bool`/`or_bool`. Its spelling
-  is not the discriminator. The **FORBIDDEN** form
+  closed literals through the transparent `bool_and`/`bool_or` definitions.
+  Their spelling is not the discriminator. The **FORBIDDEN** form
   is a raw `∨`/`∃`/multi-ctor `Or`/`Sum` **as the *type* (sort Ω) of
   `isScalar`** — the discriminator is the **sort** of the disjunction
   (Bool-value inside `IsTrue` = fine; Ω-prop as the predicate former = the

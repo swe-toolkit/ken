@@ -4,28 +4,42 @@
 -- Run against the prelude + the K2 quotient fragment. Same DecimalModel quotient as
 -- the sound arm; here we try to lift the first projection `coeff`, which does
 -- NOT respect denoteEq.
-
 data DPair = MkDPair Int Int
 
+-- Local conjunction keeps C7 independent of the retired prelude primitive.
+fn c7_and_bool (a : Bool) (b : Bool) : Bool =
+  match a {
+    True ↦ b;
+    False ↦ False
+  }
+
 fn denoteEq (x : DPair) (y : DPair) : Prop =
-  match x { MkDPair cx ex ↦
-    match y { MkDPair cy ey ↦
-      Equal Bool (and_bool (eq_int (add_int ex 1) ey) (eq_int cx (mul_int cy 10))) True } }
+  match x {
+    MkDPair cx ex ↦
+      match y {
+        MkDPair cy ey ↦
+          Equal Bool (c7_and_bool (eq_int (add_int ex 1) ey) (eq_int cx (mul_int cy 10))) True
+      }
+  }
 
 const DecimalModel : Type = DPair / denoteEq
 
 -- coeffPair does NOT respect denoteEq: MkDPair 10 (-1) and MkDPair 1 0 satisfy
 -- denoteEq (both denote 1) but coeffPair gives 10 vs 1.
-fn coeffPair (p : DPair) : Int = match p { MkDPair c e ↦ c }
+fn coeffPair (p : DPair) : Int =
+  match p {
+    MkDPair c e ↦ c
+  }
 
 -- The respect obligation `(x y) -> denoteEq x y -> Equal Int (coeffPair x)
 -- (coeffPair y)` is UNPROVABLE: at x=(10,-1), y=(1,0) it demands Equal Int 10 1
 -- (the same Bottom C1 reaches). There is no proof term to supply.
-fn coeffRespect (x : DPair) (y : DPair) (h : denoteEq x y)
-  : Equal Int (coeffPair x) (coeffPair y) = Axiom   -- FALSE — no honest inhabitant
+fn coeffRespect
+      (x : DPair) (y : DPair) (h : denoteEq x y)
+    : Equal Int (coeffPair x) (coeffPair y) =
+  Axiom  -- FALSE — no honest inhabitant
 
-fn coeffDecimal (d : DecimalModel) : Int =
-  elim_/ (λ _ . Int) coeffPair coeffRespect d
+fn coeffDecimal (d : DecimalModel) : Int = elim_ / (λ_.Int) coeffPair coeffRespect d
 
 -- Current status: no C7 respect verdict. The missing e prevents quotient
 -- formation, so this input cannot observe whether `coeffRespect` is checked.
