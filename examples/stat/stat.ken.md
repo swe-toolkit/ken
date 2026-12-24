@@ -112,7 +112,7 @@ import Data.Text.PrintfFormat
     pad_printf_octets,
     render_printf_field)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_always_bytes)
 
 import Data.Text.Translate (byte_member)
 
@@ -986,10 +986,8 @@ proc finish
 ## Messages
 
 The messages are GNU's, except where the tool refuses what GNU accepts. A
-file's name is always quoted, from the public parts of
-`Data.Text.ShellEscape`: in double quotes when `shell_escape_double` holds,
-and otherwise in single quotes with the body `shell_escape_body` writes. A
-directive is quoted by `Data.Text.OperandQuote`.
+file's name is always quoted, by `shell_escape_always_bytes` from
+`Data.Text.ShellEscape`. A directive is quoted by `Data.Text.OperandQuote`.
 
 ```ken
 fn message (text : Bytes) : Bytes = around b"stat: " text b"\n"
@@ -1001,19 +999,13 @@ fn unsupported_option (name : Bytes) : Bytes =
   message (around b"unsupported option '" name b"'")
 
 fn cannot_statx (operand : Bytes) (cause : IOError) : Bytes =
-  message (bytes_concat (around b"cannot statx " (quoted operand) b": ") (io_error_text cause))
+  message
+    (bytes_concat
+      (around b"cannot statx " (shell_escape_always_bytes operand) b": ")
+      (io_error_text cause))
 
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)
-
-fn quoted (name : Bytes) : Bytes =
-  let octets : List UInt8 =
-    bytes_to_list name
-  in
-    match shell_escape_double octets {
-      True ↦ around b"\"" name b"\"";
-      False ↦ list_to_bytes (Cons UInt8 (39 : UInt8) (shell_escape_body False octets))
-    }
 ```
 
 ## Exit codes

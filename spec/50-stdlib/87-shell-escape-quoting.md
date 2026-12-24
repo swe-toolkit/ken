@@ -300,3 +300,58 @@ pub proof quoted for shell_escape_operand_bytes
 `quoted` lets the client use the existing list rendering contract when a
 trigger is present. Both laws must check without new trust; the eleven
 diagnostic laws in §5 still apply unchanged.
+
+## 7. Diagnostic names that are always quoted
+
+Use `shell_escape_always_bytes` for a message that quotes every name;
+`shell_escape_bytes` quotes a name only when §2's guard requires it.
+For example, `file` renders as `'file'` with the always-quoted operation
+and remains `file` with `shell_escape_bytes`.
+
+```ken
+pub fn shell_escape_always_bytes (b : Bytes) : Bytes
+```
+
+The operation skips the bare case of §2. If `shell_escape_double` holds
+for the input bytes, surround them with ASCII double quotes and copy the
+interior unchanged. Otherwise emit an ASCII apostrophe and run
+`shell_escape_body` in ordinary single-quote state (`False`). The escape
+and run rules of §§3–4 are unchanged, including the extension for NUL.
+
+### Completion laws for always-quoted names
+
+The law types use the private notation from §5.
+
+```ken
+pub proof double_quoted for shell_escape_always_bytes
+      (b : Bytes) (double : IsTrue (shell_escape_double (bytes_to_list b)))
+    : Equal Bytes
+        (shell_escape_always_bytes b)
+        (list_to_bytes
+          (Cons UInt8 double_byte
+            (list_append UInt8 (bytes_to_list b) (singleton double_byte))))
+```
+
+`double_quoted` gives the byte-preserving wrapper when double quoting is
+eligible.
+
+```ken
+pub proof single_quoted for shell_escape_always_bytes
+      (b : Bytes) (no_double : IsTrue (bool_not (shell_escape_double (bytes_to_list b))))
+    : Equal Bytes
+        (shell_escape_always_bytes b)
+        (list_to_bytes (Cons UInt8 tick_byte (shell_escape_body False (bytes_to_list b))))
+```
+
+`single_quoted` gives the shared escaping rules otherwise, even for a
+name that `shell_escape_bytes` would leave bare.
+
+```ken
+pub proof agrees for shell_escape_always_bytes
+      (b : Bytes) (needs : IsTrue (shell_escape_needs_quote (bytes_to_list b)))
+    : Equal Bytes (shell_escape_always_bytes b) (shell_escape_bytes b)
+```
+
+`agrees` lets a client reuse the diagnostic spelling when the name already
+requires quoting. All three laws must check without new trust, in addition
+to the unchanged laws of §§5–6.

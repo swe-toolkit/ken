@@ -376,6 +376,120 @@ fn printf_operand_quoting_matches_c_locale_vectors() {
     }
 }
 
+/// Normative compatibility vectors for `shell_escape_always_bytes`. Measured:
+/// the evaluated Bytes must equal the name GNU 9.7 `ls` and `mv` wrote, with
+/// `LC_ALL=C`, in `cannot access NAME` and `cannot stat NAME`. Claimed: a name
+/// that needs no quotes gets them, and the choice between the two forms is the
+/// diagnostic renderer's. The gap: these are 15 names, not every sequence.
+#[test]
+fn always_quoting_matches_c_locale_vectors() {
+    let rows: &[(&str, &[u8], &[u8])] = &[
+        ("plain word", b"abc", b"'abc'"),
+        ("interior hash", b"a#", b"'a#'"),
+        ("brace pair", b"{}", b"'{}'"),
+        ("colon", b"a:b", b"'a:b'"),
+        ("space", b"a b", b"'a b'"),
+        ("empty name", b"", b"''"),
+        ("leading hash", b"#a", b"'#a'"),
+        ("apostrophe", b"it's", b"\"it's\""),
+        ("apostrophe and colon", b"it's:x", b"\"it's:x\""),
+        ("two apostrophes", b"''", b"\"''\""),
+        ("leading hash and apostrophe", b"#a'", b"\"#a'\""),
+        ("apostrophe and parenthesis", b"a'(b", br"'a'\''(b'"),
+        ("apostrophe and later hash", b"a'#b", br"'a'\''#b'"),
+        ("tab", b"a\tb", br"'a'$'\t''b'"),
+        ("high byte", b"\xff", br"''$'\377'"),
+    ];
+    let mut env = ElabEnv::new().expect("prelude");
+    env.elaborate_module_from_roots(&[root()], MODULE)
+        .expect("ShellEscape roots-loads");
+    let mut source = String::from("import Data.Text.ShellEscape (shell_escape_always_bytes)\n");
+    for (i, (_, input, _)) in rows.iter().enumerate() {
+        writeln!(
+            source,
+            "const always_row_{i} : Bytes = shell_escape_always_bytes {}",
+            literal(input)
+        )
+        .expect("write always row");
+    }
+    env.elaborate_file(&source)
+        .expect("always fixture elaborates");
+    let mut store = make_store(&env);
+    let mut errors = Vec::new();
+    for (i, (label, input, want)) in rows.iter().enumerate() {
+        let got = eval_bytes(&format!("always_row_{i}"), &env, &mut store);
+        if got.as_slice() != *want {
+            errors.push(format!(
+                "{label} {input:02x?}: got {got:02x?}, want {want:02x?}"
+            ));
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// Normative compatibility vectors for §87.7, from the seed's table. Measured:
+/// both guards, the always-quoted value and the selective value of each name.
+/// Claimed: the two functions differ on a name that needs no quotes and agree
+/// on the others. The gap: the values follow from the chapter, not from GNU,
+/// and no operating-system name can hold the NUL.
+#[test]
+fn always_and_selective_quoting_match_the_seed() {
+    let rows: &[(&str, &[u8], bool, bool, &[u8], &[u8])] = &[
+        (
+            "no quotes needed",
+            b"file",
+            false,
+            false,
+            b"'file'",
+            b"file",
+        ),
+        ("double", b"it's", true, true, b"\"it's\"", b"\"it's\""),
+        (
+            "escaped single",
+            b"a'(b",
+            true,
+            false,
+            br"'a'\''(b'",
+            br"'a'\''(b'",
+        ),
+        ("empty", b"", true, false, b"''", b"''"),
+        ("NUL", b"\0", true, false, br"''$'\000'", br"''$'\000'"),
+    ];
+    let mut env = ElabEnv::new().expect("prelude");
+    env.elaborate_module_from_roots(&[root()], MODULE)
+        .expect("ShellEscape roots-loads");
+    let mut source = format!("import Data.Text.ShellEscape (shell_escape_always_bytes)\n{FIXTURE}");
+    for (i, (_, input, ..)) in rows.iter().enumerate() {
+        let input = literal(input);
+        writeln!(source, "const guards_{i} : Bytes = observe {input}").expect("write row");
+        writeln!(
+            source,
+            "const always_{i} : Bytes = shell_escape_always_bytes {input}"
+        )
+        .expect("write row");
+        writeln!(
+            source,
+            "const selective_{i} : Bytes = shell_escape_bytes {input}"
+        )
+        .expect("write row");
+    }
+    env.elaborate_file(&source)
+        .expect("seed fixture elaborates");
+    let mut store = make_store(&env);
+    for (i, (label, _, needs, double, always, selective)) in rows.iter().enumerate() {
+        let guards = eval_bytes(&format!("guards_{i}"), &env, &mut store);
+        assert_eq!(
+            guards[..2],
+            [u8::from(*needs), u8::from(*double)],
+            "{label}: guards"
+        );
+        let got = eval_bytes(&format!("always_{i}"), &env, &mut store);
+        assert_eq!(got.as_slice(), *always, "{label}: always");
+        let got = eval_bytes(&format!("selective_{i}"), &env, &mut store);
+        assert_eq!(got.as_slice(), *selective, "{label}: selective");
+    }
+}
+
 /// Durable invariant: equality of checked trusted declaration identities
 /// after loading the ruled provider set and then the package, not a fixed
 /// count and not a scan of the catalog text.

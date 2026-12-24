@@ -71,7 +71,7 @@ import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_bytes, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps APartial)
@@ -873,7 +873,7 @@ proc wc_settled
                   (misuse
                     (around
                       b"extra operand "
-                      (quoted operand)
+                      (shell_escape_always_bytes operand)
                       b"\nfile operands cannot be combined with --files0-from"));
               Nil ↦
                 host_bind
@@ -1221,7 +1221,9 @@ proc names_from
   }
 
 fn cannot_open (origin : Bytes) (cause : IOError) : Bytes =
-  bytes_concat (around b"cannot open " (quoted origin) b" for reading: ") (io_error_text cause)
+  bytes_concat
+    (around b"cannot open " (shell_escape_always_bytes origin) b" for reading: ")
+    (io_error_text cause)
 
 fn read_error (origin : Bytes) (why : Bytes) : Bytes =
   about origin (bytes_concat b"read error: " why)
@@ -1389,16 +1391,6 @@ proc complain (message : Bytes) : HostIO APartial ExitCode visits [Console] =
     (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
 
 fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
-
--- The name in quotes, whether it needs them or not.
-fn quoted (name : Bytes) : Bytes =
-  let octets : List UInt8 =
-    bytes_to_list name
-  in
-    match shell_escape_double octets {
-      True ↦ around b"\"" name b"\"";
-      False ↦ list_to_bytes (Cons UInt8 39 (shell_escape_body False octets))
-    }
 
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)

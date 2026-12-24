@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-SHELL-QUOTE-ADOPTION
 title: "Nine coreutils examples carry the same function that quotes a name in every case. Put it in ShellEscape with its laws and use it"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

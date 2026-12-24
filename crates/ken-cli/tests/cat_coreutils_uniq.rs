@@ -181,13 +181,15 @@ impl Row {
     }
 }
 
-/// Puts FILES, the folder `d`, the link `link` to `f` and the named pipe `pipe`
-/// in `dir`.
+/// Puts FILES, the folders `d` and `that's`, the link `link` to `f` and the named
+/// pipe `pipe` in `dir`.
 fn fill(dir: &Path) {
     for (name, contents) in FILES {
         std::fs::write(dir.join(name), contents).unwrap();
     }
-    std::fs::create_dir(dir.join("d")).unwrap();
+    for name in ["d", "that's"] {
+        std::fs::create_dir(dir.join(name)).unwrap();
+    }
     std::os::unix::fs::symlink("f", dir.join("link")).unwrap();
     let pipe = std::ffi::CString::new(dir.join("pipe").as_os_str().as_bytes()).unwrap();
     // SAFETY: `pipe` is a NUL-terminated path that outlives the call.
@@ -742,6 +744,7 @@ fn errors_match_gnu() {
         ("no", "no: No such file or directory"),
         ("d", "error reading 'd': Is a directory"),
         ("d/", "error reading 'd/': Is a directory"),
+        ("that's", "error reading \"that's\": Is a directory"),
         ("s/x", "s/x: Not a directory"),
         ("it's", "\"it's\": No such file or directory"),
         ("x'$y", "'x'\\''$y': No such file or directory"),

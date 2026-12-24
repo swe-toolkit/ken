@@ -419,6 +419,25 @@ fn v_lines_quote_the_name_as_a_shell_word() {
     );
 }
 
+/// An apostrophe alone does not put a name in double quotes: GNU allows
+/// them only if every other byte is one of a fixed set. `*` and `(` are not
+/// in it, and a space is.
+///
+/// Promise class: normative compatibility vector, recorded from GNU 9.7.
+#[test]
+fn v_lines_use_double_quotes_only_where_gnu_does() {
+    runs(
+        &[],
+        &[b"-v", b"it's*", b"it's(b", b"it's a"],
+        0,
+        b"mkdir: created directory 'it'\\''s*'\n\
+          mkdir: created directory 'it'\\''s(b'\n\
+          mkdir: created directory \"it's a\"\n",
+        b"",
+        &[b"file", b"it's a/", b"it's(b/", b"it's*/"],
+    );
+}
+
 /// A failed `-v` write is reported once, at the end, after every directory
 /// is made, with the C library's reason, as GNU does.
 #[test]
@@ -433,4 +452,31 @@ fn a_failed_v_write_exits_1_after_making_every_directory() {
         ran.tree,
         vec![b"a/".to_vec(), b"b/".to_vec(), b"file".to_vec()]
     );
+}
+
+/// GNU forgets why a write failed when a message on stderr follows the last
+/// lost line, and then gives no reason.
+///
+/// Promise class: normative compatibility vector, recorded from GNU 9.7.
+#[test]
+fn a_message_after_the_last_lost_line_drops_the_reason() {
+    let exists = "mkdir: cannot create directory 'a': File exists\n";
+    let known = "mkdir: write error: No space left on device\n";
+    let dropped = "mkdir: write error\n";
+    let rows: [(&[&[u8]], &str); 3] = [
+        (&[b"-v", b"b", b"a"], dropped),
+        (&[b"-v", b"b", b"a", b"c"], known),
+        (&[b"-v", b"a", b"b"], known),
+    ];
+    for (args, last) in rows {
+        let ran = run_with(&["a"], args, true);
+        assert_eq!(ran.code, 1, "mkdir {args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stderr),
+            format!("{exists}{last}"),
+            "mkdir {args:?}"
+        );
+        let made = |name: &[u8]| ran.tree.contains(&[name, b"/"].concat());
+        assert!(args[1..].iter().all(|name| made(name)), "mkdir {args:?}");
+    }
 }

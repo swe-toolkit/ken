@@ -69,7 +69,7 @@ import Data.Collections.Derived (list_append, reverse)
 
 import Data.Numeric.Nat.Arithmetic (mul)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_always_bytes)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps APartial)
@@ -298,7 +298,9 @@ fn settled (operand : Bytes) (bracket : ResourceBracketResult Bytes (List Bytes)
     ResourceBracketOk names ↦ Listed operand (merge_sort Bytes bytes_ord_leq names);
     ResourceBracketBodyError message ↦ Unlisted operand message;
     ResourceBracketReleaseError _ ↦
-      Unlisted operand (bytes_concat (t "ls: cannot close directory ") (shown operand));
+      Unlisted
+        operand
+        (bytes_concat (t "ls: cannot close directory ") (shell_escape_always_bytes operand));
     ResourceBracketBodyAndReleaseError message _ ↦ Unlisted operand message
   }
 
@@ -358,7 +360,9 @@ proc read_names
         (ResourceBodyErr
           Bytes
           (List Bytes)
-          (bytes_concat (t "ls: directory exceeds the batch bound: ") (shown operand)));
+          (bytes_concat
+            (t "ls: directory exceeds the batch bound: ")
+            (shell_escape_always_bytes operand)));
     Suc remaining ↦
       host_bind
         APartial
@@ -374,7 +378,9 @@ proc read_names
                 (ResourceBodyErr
                   Bytes
                   (List Bytes)
-                  (bytes_concat (t "ls: reading directory ") (shown operand)));
+                  (bytes_concat
+                    (t "ls: reading directory ")
+                    (shell_escape_always_bytes operand)));
             Ok progress ↦
               match progress {
                 DirectoryProgress.DirectoryEntries entries ↦
@@ -531,17 +537,15 @@ proc say_error (message : Bytes) : HostIO APartial Unit visits [Console] =
 
 ## Messages
 
-The messages are GNU's: `ls: cannot access NAME: REASON` for an operand
-that does not exist, and `ls: cannot open directory NAME: REASON` for a
-directory that cannot be opened. NAME is always quoted, as GNU quotes it in
-messages, from the public parts of `Data.Text.ShellEscape`. It goes in
-double quotes when `shell_escape_double` holds: it has an apostrophe, and
-every octet is an ASCII letter, an ASCII digit, a space, an apostrophe, or
-one of `%+,-./:@]_`, except that the first octet may also be `#` or `~`.
-Otherwise it goes in single quotes, written by
-`shell_escape_body`: each single quote as `'\''`, and each run of control
-octets as `$'...'` with C escapes. Every other message that names an
-operand quotes it the same way.
+The messages are GNU's: `ls: cannot access NAME: REASON` for an operand that
+does not exist, and `ls: cannot open directory NAME: REASON` for a directory
+that cannot be opened. NAME is always quoted, as GNU quotes it in messages,
+by `shell_escape_always_bytes` from `Data.Text.ShellEscape`. It goes in
+double quotes when it has an apostrophe, and every octet is an ASCII letter,
+an ASCII digit, a space, an apostrophe, or one of `%+,-./:@]_`, except that
+the first octet may also be `#` or `~`. Otherwise it goes in single quotes:
+each single quote as `'\''`, and each run of control octets as `$'...'` with
+C escapes. Every other message that names an operand quotes it the same way.
 
 REASON is the C library's text for the error, from
 `Capability.System.ErrorText`. Ken's own refusals have no errno, and print
@@ -551,29 +555,16 @@ REASON is the C library's text for the error, from
 fn cannot_access (operand : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     (t "ls: cannot access ")
-    (bytes_concat (shown operand) (bytes_concat (t ": ") (io_error_text cause)))
+    (bytes_concat
+      (shell_escape_always_bytes operand)
+      (bytes_concat (t ": ") (io_error_text cause)))
 
 fn cannot_open (operand : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     (t "ls: cannot open directory ")
-    (bytes_concat (shown operand) (bytes_concat (t ": ") (io_error_text cause)))
-
--- GNU's spelling for a name in a message, which always quotes: the name in
--- double quotes when `shell_escape_double` holds, otherwise in single quotes
--- with the body `shell_escape_body` writes.
-fn shown (name : Bytes) : Bytes =
-  let octets =
-    bytes_to_list name
-  in
-    list_to_bytes
-      (match shell_escape_double octets {
-        True ↦
-          Cons
-            UInt8
-            (34 : UInt8)
-            (list_append UInt8 octets (Cons UInt8 (34 : UInt8) (Nil UInt8)));
-        False ↦ Cons UInt8 (39 : UInt8) (shell_escape_body False octets)
-      })
+    (bytes_concat
+      (shell_escape_always_bytes operand)
+      (bytes_concat (t ": ") (io_error_text cause)))
 
 fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
 

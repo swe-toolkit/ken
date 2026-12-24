@@ -63,7 +63,7 @@ import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
 
 import Data.Collections.Derived (filter, reverse)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_always_bytes)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
@@ -448,7 +448,10 @@ proc mv_onto_last
   match sources {
     Nil ↦
       finish_early
-        (misuse (bytes_concat b"missing destination file operand after " (quoted last)));
+        (misuse
+          (bytes_concat
+            b"missing destination file operand after "
+            (shell_escape_always_bytes last)));
     Cons first more ↦
       match exact {
         True ↦
@@ -459,7 +462,7 @@ proc mv_onto_last
                 (misuse
                   (bytes_concat
                     b"extra operand "
-                    (quoted
+                    (shell_escape_always_bytes
                       (match others {
                         Nil ↦ last;
                         Cons third _ ↦ third
@@ -516,7 +519,9 @@ proc mv_into
         Some cause ↦
           finish_early
             (Refusal
-              (bytes_concat role (around (quoted directory) b": " (io_error_text cause))))
+              (bytes_concat
+                role
+                (around (shell_escape_always_bytes directory) b": " (io_error_text cause))))
       })
 
 fn directory_problem (found : Result IOError Entry) : Option IOError =
@@ -745,7 +750,10 @@ fn replacement_problem
       Some
         Bytes
         (bytes_concat
-          (around (quoted source) b" and " (quoted destination))
+          (around
+            (shell_escape_always_bytes source)
+            b" and "
+            (shell_escape_always_bytes destination))
           b" are the same file");
     False ↦
       match bool_or (is_link entry) (is_link existing) {
@@ -759,7 +767,10 @@ fn replacement_problem
                     Bytes
                     (bytes_concat
                       b"cannot overwrite non-directory "
-                      (around (quoted destination) b" with directory " (quoted source)));
+                      (around
+                        (shell_escape_always_bytes destination)
+                        b" with directory "
+                        (shell_escape_always_bytes source)));
                 True ↦ busy_problem source destination
               };
             False ↦
@@ -769,7 +780,10 @@ fn replacement_problem
                     Bytes
                     (bytes_concat
                       b"cannot overwrite directory "
-                      (around (quoted destination) b" with non-directory " (quoted source)));
+                      (around
+                        (shell_escape_always_bytes destination)
+                        b" with non-directory "
+                        (shell_escape_always_bytes source)));
                 False ↦
                   match is_member (base_name source) moved {
                     False ↦ None Bytes;
@@ -778,7 +792,10 @@ fn replacement_problem
                         Bytes
                         (bytes_concat
                           b"will not overwrite just-created "
-                          (around (quoted destination) b" with " (quoted source)))
+                          (around
+                            (shell_escape_always_bytes destination)
+                            b" with "
+                            (shell_escape_always_bytes source)))
                   }
               }
           }
@@ -906,13 +923,16 @@ fn rename_problem
     True ↦
       bytes_concat
         b"cannot overwrite "
-        (around (quoted destination) b": " (io_error_text cause));
+        (around (shell_escape_always_bytes destination) b": " (io_error_text cause));
     False ↦
       match bool_and (is_errno 22 cause) (is_directory entry) {
         True ↦
           bytes_concat
             b"cannot move "
-            (around (quoted source) b" to a subdirectory of itself, " (quoted destination));
+            (around
+              (shell_escape_always_bytes source)
+              b" to a subdirectory of itself, "
+              (shell_escape_always_bytes destination));
         False ↦ cannot_move source destination cause
       }
   }
@@ -985,7 +1005,12 @@ proc announce
             (put
               (bytes_concat
                 b"renamed "
-                (bytes_concat (around (quoted source) b" -> " (quoted destination)) b"\n")))
+                (bytes_concat
+                  (around
+                    (shell_escape_always_bytes source)
+                    b" -> "
+                    (shell_escape_always_bytes destination))
+                  b"\n")))
             (λwritten. host_pure AFull Progress (with_write written progress))
       }
   }
@@ -1031,22 +1056,19 @@ proc report (message : Bytes) : HostIO AFull (Result IOError Unit) visits [Conso
     (write ConsoleStream.Stderr (around b"mv: " message b"\n"))
 
 fn cannot_stat (path : Bytes) (cause : IOError) : Bytes =
-  bytes_concat b"cannot stat " (around (quoted path) b": " (io_error_text cause))
+  bytes_concat
+    b"cannot stat "
+    (around (shell_escape_always_bytes path) b": " (io_error_text cause))
 
 fn cannot_move (source : Bytes) (destination : Bytes) (cause : IOError) : Bytes =
   bytes_concat
-    (bytes_concat b"cannot move " (around (quoted source) b" to " (quoted destination)))
+    (bytes_concat
+      b"cannot move "
+      (around
+        (shell_escape_always_bytes source)
+        b" to "
+        (shell_escape_always_bytes destination)))
     (bytes_concat b": " (io_error_text cause))
-
--- The name in quotes, whether it needs them or not.
-fn quoted (name : Bytes) : Bytes =
-  let octets : List UInt8 =
-    bytes_to_list name
-  in
-    match shell_escape_double octets {
-      True ↦ around b"\"" name b"\"";
-      False ↦ list_to_bytes (Cons UInt8 39 (shell_escape_body False octets))
-    }
 
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)

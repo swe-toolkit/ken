@@ -104,7 +104,7 @@ import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_bytes, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 import Data.Text.Translate (byte_member)
 
@@ -1254,7 +1254,12 @@ fn objection
       match same_file origin key {
         False ↦ None Bytes;
         True ↦
-          Some Bytes (message (bytes_concat (quoted name) b" would overwrite input; aborting"))
+          Some
+            Bytes
+            (message
+              (bytes_concat
+                (shell_escape_always_bytes name)
+                b" would overwrite input; aborting"))
       };
     Err cause ↦
       match cause_kind cause {
@@ -1757,9 +1762,9 @@ const nine : Nat = Suc (Suc (Suc six))
 Every message is one line that starts with `split: `. The output file's name, or
 FILE after a failed read, is quoted only when a shell would need it, by
 `shell_escape_bytes`. The names in `cannot open` and `would overwrite input` are
-always quoted. An option's value and an extra operand are quoted by
-`Data.Text.OperandQuote`. A message that cannot be written does not change the
-exit code.
+always quoted, by `shell_escape_always_bytes`. An option's value and an extra
+operand are quoted by `Data.Text.OperandQuote`. A message that cannot be written
+does not change the exit code.
 
 ```ken
 proc complain (text : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [Console] =
@@ -1785,7 +1790,7 @@ fn cannot_open (file : Bytes) (cause : IOError) : Bytes =
   let refusal : Bytes =
     message
       (bytes_concat
-        (around b"cannot open " (quoted file) b" for reading: ")
+        (around b"cannot open " (shell_escape_always_bytes file) b" for reading: ")
         (io_error_text cause))
   in
     match cause_kind cause {
@@ -1814,15 +1819,6 @@ fn cause_kind (cause : IOError) : CauseKind =
     IOError.Revoked ↦ OtherCause;
     IOError.Other _ ↦ OtherCause
   }
-
-fn quoted (name : Bytes) : Bytes =
-  let octets : List UInt8 =
-    bytes_to_list name
-  in
-    match shell_escape_double octets {
-      True ↦ around b"\"" name b"\"";
-      False ↦ list_to_bytes (Cons UInt8 39 (shell_escape_body False octets))
-    }
 
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)

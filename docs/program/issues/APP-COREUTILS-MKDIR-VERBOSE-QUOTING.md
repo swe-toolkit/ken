@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-MKDIR-VERBOSE-QUOTING
 title: "mkdir -v prints a name such as it's* in the wrong quotes and exits 0. Use the catalog's quoting function"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

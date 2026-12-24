@@ -1,7 +1,7 @@
 ---
 id: CI-OPTIMIZED-DEVELOPMENT-BUILDS
 title: "Every test and every debug build checks Ken programs with an unoptimized compiler, two to three times slower than it could be. Build Ken's own libraries with optimization in development and test builds, if that shortens a CI run"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T2

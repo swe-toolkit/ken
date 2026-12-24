@@ -67,8 +67,6 @@ import Core.Classes.LawfulClasses
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.Derived (list_append)
-
 import Data.Filesystem.ApparentUsage
   (Walk,
     WalkEnd,
@@ -90,7 +88,7 @@ import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_r)
 
 import Data.Text.HumanSize (HumanIec, human_size)
 
-import Data.Text.ShellEscape (shell_escape_body, shell_escape_bytes, shell_escape_double)
+import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps APartial)
@@ -1280,11 +1278,9 @@ The messages are GNU's:
   opened, or whose first read fails;
 - `du: NAME: REASON` for a directory whose later read fails.
 
-In the first two NAME is always quoted, from the public parts of
-`Data.Text.ShellEscape`: in double quotes when `shell_escape_double` holds,
-and otherwise in single quotes with the body `shell_escape_body` writes. In
-the third it is quoted only when it needs to be, which is what
-`shell_escape_bytes` does.
+In the first two NAME is always quoted, by `shell_escape_always_bytes` from
+`Data.Text.ShellEscape`. In the third it is quoted only when it needs to be,
+which is what `shell_escape_bytes` does.
 
 REASON is the C library's text for the error, from
 `Capability.System.ErrorText`. Ken's own refusals have no errno, and print
@@ -1293,30 +1289,16 @@ are no host error print `Unrecognized error`.
 
 ```ken
 fn cannot_access (path : Bytes) (why : IOError) : Bytes =
-  about (t "du: cannot access ") (quoted path) (io_error_text why)
+  about (t "du: cannot access ") (shell_escape_always_bytes path) (io_error_text why)
 
 fn cannot_read (path : Bytes) (why : Bytes) : Bytes =
-  about (t "du: cannot read directory ") (quoted path) why
+  about (t "du: cannot read directory ") (shell_escape_always_bytes path) why
 
 fn stopped_reading (path : Bytes) (why : Bytes) : Bytes =
   about (t "du: ") (shell_escape_bytes path) why
 
 fn about (what : Bytes) (name : Bytes) (why : Bytes) : Bytes =
   bytes_concat what (bytes_concat name (bytes_concat (t ": ") why))
-
-fn quoted (name : Bytes) : Bytes =
-  let octets =
-    bytes_to_list name
-  in
-    list_to_bytes
-      (match shell_escape_double octets {
-        True ↦
-          Cons
-            UInt8
-            (34 : UInt8)
-            (list_append UInt8 octets (Cons UInt8 (34 : UInt8) (Nil UInt8)));
-        False ↦ Cons UInt8 (39 : UInt8) (shell_escape_body False octets)
-      })
 
 fn cause (failure : FileError) : IOError =
   match failure {
