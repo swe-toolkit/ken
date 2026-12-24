@@ -5603,9 +5603,33 @@ impl<'a> Lowering<'a> {
                 trace(self.defining_emission_owner, "Constructor");
                 (constructor, synthesized_identity, occurrence, args)
             }
-            _refused @ (MatchScrutinee::RecursiveBackedge
-            | MatchScrutinee::BorrowedNativeValue { .. }
-            | MatchScrutinee::Opaque(_)) => {
+            MatchScrutinee::BorrowedNativeValue { pointer } => {
+                #[cfg(test)]
+                trace(self.defining_emission_owner, "BorrowedNativeValue");
+                let EliminatorFrame::Ordinary(frame) = eliminator else {
+                    return Err(unsupported(LoweringCause::Fragment,
+                        "ComputationalMatch",
+                        "scrutinee is not a constructor value after ordinary expression lowering",
+                    ));
+                };
+                if let Some(index) = frame.retained_scrutinee_index {
+                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                        "BoundaryCarrier",
+                        format!("a borrowed process input reached an ordinary eliminator that retains its scrutinee at binder {index}; this shape is not ported"),
+                    ));
+                }
+                if frame.deferred_constructor_case.is_some() {
+                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                        "BoundaryCarrier",
+                        "a borrowed process input reached an ordinary eliminator carrying a deferred constructor case",
+                    ));
+                }
+                return self.lower_borrowed_match_composed(
+                    builder, pointer, frame.cases, frame.default, frame.parent(), frame.env,
+                    &eliminators[1..],
+                ).map(ProducerTrampolineStep::ordinary);
+            }
+            _refused @ (MatchScrutinee::RecursiveBackedge | MatchScrutinee::Opaque(_)) => {
                 #[cfg(test)]
                 trace(self.defining_emission_owner, _refused.observation_kind());
                 return Err(unsupported(LoweringCause::Fragment,
@@ -7930,8 +7954,13 @@ impl<'a> Lowering<'a> {
                 );
             }
             MatchScrutinee::Constructor { constructor, args, .. } => (constructor, args),
+            MatchScrutinee::BorrowedNativeValue { pointer } => {
+                return self.lower_borrowed_match_composed(
+                    builder, pointer, producer_cases, producer_default, parent, producer_env,
+                    eliminators,
+                );
+            }
             MatchScrutinee::RecursiveBackedge
-            | MatchScrutinee::BorrowedNativeValue { .. }
             | MatchScrutinee::ProcessExitStatus { .. }
             | MatchScrutinee::Opaque(_) => return Err(unsupported(LoweringCause::Fragment,
                 "ComputationalMatch",
@@ -18307,6 +18336,7 @@ impl<'a> Lowering<'a> {
                     parent,
                     env,
                     &join_plan,
+                    &[],
                 );
             }
             MatchScrutinee::BorrowedOption {

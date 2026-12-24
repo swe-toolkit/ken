@@ -12389,6 +12389,23 @@ fn active_recursor_frame<'a>(
         | EliminatorFrame::InvocationReturn(_) => None,
     })
 }
+/// The computational frame a value handed to `suffix` meets first, if that is
+/// what it meets. An `Active` cursor hands the value to its first pending frame
+/// (`resume_active_continuation`), and returns it when none is pending; its
+/// selected scope never consumes a value.
+fn first_computational_consumer<'s, 'f>(
+    mut suffix: &'s [EliminatorFrame<'f>],
+) -> Option<&'s ComputationalEliminatorFrame<'f>> {
+    loop {
+        match suffix.first()? {
+            EliminatorFrame::Computational(frame) => return Some(frame),
+            EliminatorFrame::Active(active) => suffix = active.pending,
+            EliminatorFrame::Ordinary(_)
+            | EliminatorFrame::PendingLet(_)
+            | EliminatorFrame::InvocationReturn(_) => return None,
+        }
+    }
+}
 fn find_continuation_cursor<'a>(
     active: &'a ActiveContinuationFrame<'a>,
     cursor: ContinuationCursorId,
