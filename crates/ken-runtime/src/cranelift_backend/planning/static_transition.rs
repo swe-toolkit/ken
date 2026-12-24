@@ -3695,6 +3695,19 @@ mod tests {
         }
     }
 
+    /// A tail with no source: a constructor that holds a function. `unit()` is
+    /// no example of one, because a kept constructor of data has its own slot.
+    pub(super) fn contspec_open_tail() -> RuntimeExpr {
+        RuntimeExpr::Construct {
+            constructor: "ctor:fixture::Contspec::Holder".to_string(),
+            args: vec![RuntimeExpr::LexicalClosure {
+                captures: Vec::new(),
+                params: vec!["argument".to_string()],
+                body: Box::new(RuntimeExpr::Var(0)),
+            }],
+        }
+    }
+
     pub(super) fn contspec_required_tail_fixture(tail: RuntimeExpr) -> RuntimeExpr {
         RuntimeExpr::Let {
             value: Box::new(tail),

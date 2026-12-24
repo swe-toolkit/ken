@@ -2746,7 +2746,7 @@ mod tests {
     use crate::{RuntimeMatchCase, RuntimeTrap, RuntimeTrapCode, RuntimeValue};
     use super::super::tests::{
         D2G_DECLARATION, b2o_retained_closure, b2o_transparent_declaration, b2o_two_closure_fixture,
-        census, contspec_complete_environment_fixture, contspec_required_tail_fixture,
+        census, contspec_complete_environment_fixture, contspec_open_tail, contspec_required_tail_fixture,
         contsrc_d2_ih_and_argument_case_fixture, d2g_declaration, d2g_entry, d2g_oriented_plan,
         equal_shaped_atom_fixture, equal_shaped_child_fixture, fixture_witness,
         nested_resource_bracket, nodes_of_shape, substrate_case, substrate_constructor, trap, unit,
@@ -7057,8 +7057,9 @@ mod tests {
         // ⛔ The THREE declining shapes, named rather than hoped for. Between
         // them they carry exactly the census's three non-closed positions.
         //
-        // `Open[let-value:Construct]` — a required tail with open provenance.
-        let tail = Box::leak(Box::new(contspec_required_tail_fixture(unit())));
+        // `Open[let-value:Construct]` — a required tail with open provenance:
+        // a constructor that holds a function.
+        let tail = Box::leak(Box::new(contspec_required_tail_fixture(contspec_open_tail())));
         let _ = plan_static_transition_graph_with_symbols(
             &*tail,
             &BTreeMap::new(),

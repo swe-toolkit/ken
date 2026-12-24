@@ -3772,6 +3772,7 @@ fn let_body_environment(
     } else if matches!(plan.planned_occurrence_expr(bound)?,
         RuntimeExpr::Match { .. } | RuntimeExpr::If { .. } | RuntimeExpr::Let { .. }
         | RuntimeExpr::PrimitiveCall { .. }
+        | RuntimeExpr::Construct { .. } | RuntimeExpr::Value(_)
         | RuntimeExpr::CheckedSubcontinuationFrame { .. })
         && match joined_result_paths(plan, bound, env)? {
             Some(true) => true,
@@ -4527,7 +4528,8 @@ pub(super) fn exact_continuation_source_environment(
     // always there: an `Open` value declines, and a position carrying more than
     // one exact source declines as ambiguous. Those two clauses are precisely
     // the census's three non-closed positions — `OPEN[ih-binder]`,
-    // `OPEN[let-value:Construct]`, `AMBIG2[let-value:If]`. So admitting `V` is
+    // `OPEN[let-value:Construct]` (a constructor that holds a function; one of
+    // data has its own slot), `AMBIG2[let-value:If]`. So admitting `V` is
     // *removing* a filter, never adding a selector.
     //
     // ⛔ No corpus, closure identity, planned-member status, first-`Open`
@@ -10308,11 +10310,12 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
 
     /// Durable invariant: a value that a `let` keeps is found at the slot of
     /// that `let`. MEASURED: the source the walk gives the bound value, per
-    /// value. CLAIMED: a call has its own slot whatever it calls, and so has a
-    /// primitive; a function written in the `let` has none. THE GAP: the walk
+    /// value. CLAIMED: a call has its own slot whatever it calls, and so have a
+    /// primitive, a literal and a constructor of data; a function written in the
+    /// `let`, alone or in a constructor's field, has none. THE GAP: the walk
     /// cannot see that a call returns a function. Lowering refuses that.
     #[test]
-    fn bracket_let_sources_a_kept_call_or_primitive_at_its_own_slot() {
+    fn bracket_let_sources_a_kept_value_at_its_own_slot() {
         let one = || RuntimeExpr::Value(RuntimeValue::Int(1.into()));
         let call = |callee: RuntimeExpr| RuntimeExpr::Call {
             callee: Box::new(callee),
@@ -10325,11 +10328,19 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
             },
             args: vec![one(), one()],
         };
+        // The second field decides, so reading only the first misses a closure.
+        let holder = |second: RuntimeExpr| RuntimeExpr::Construct {
+            constructor: "ctor:fixture::Data::Holder".to_owned(),
+            args: vec![one(), second],
+        };
         // `Var(0)` is the outer let-bound closure.
         let rows = [
             ("call of a variable", call(RuntimeExpr::Var(0)), true),
             ("call of a call", call(call(RuntimeExpr::Var(0))), true),
             ("primitive", add, true),
+            ("literal", one(), true),
+            ("constructor of data", holder(one()), true),
+            ("constructor of a closure", holder(field_join_closure()), false),
             ("closure", field_join_closure(), false),
         ];
         for (name, value, closes) in rows {
@@ -11457,7 +11468,9 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
     /// MEASURED: placing an opaque value, or a join of two distinct parameter
     /// sources, at required surrounding-environment ordinal 2 leaves the
     /// enclosing source program valid while producing no dormant continuation
-    /// specialization. Ordinals 0 and 1 remain closed in both fixtures.
+    /// specialization. Ordinals 0 and 1 remain closed in both fixtures. The
+    /// opaque value is a constructor that holds a function; a constructor of
+    /// data at the same ordinal is admitted, with all three inputs.
     ///
     /// CLAIMED: D1 refuses open and ambiguous source provenance at the
     /// candidate boundary; it neither invents a descriptor slot nor rejects
@@ -11467,7 +11480,23 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
     #[test]
     fn contspec_open_and_ambiguous_sources_refuse_only_the_candidate() {
         let symbols = crate::NativeProcessSymbols::legacy_prelude();
-        let open = Box::leak(Box::new(contspec_required_tail_fixture(unit())));
+        let data = Box::leak(Box::new(contspec_required_tail_fixture(unit())));
+        let data_plan = plan_static_transition_graph_with_symbols(
+            &*data,
+            &BTreeMap::new(),
+            &symbols,
+            AbiRootIngress::Process,
+            false,
+        )
+        .expect("a kept constructor of data has a source");
+        assert_eq!(data_plan.continuation_specializations.len(), 1);
+        assert_eq!(
+            data_plan.continuation_specializations[0].key.continuation_inputs.len(),
+            3,
+            "the data tail is an input of the candidate, not discarded",
+        );
+
+        let open = Box::leak(Box::new(contspec_required_tail_fixture(contspec_open_tail())));
         let open_plan = plan_static_transition_graph_with_symbols(
             &*open,
             &BTreeMap::new(),
