@@ -381,6 +381,25 @@ fn v_lines_quote_the_name_as_a_shell_word() {
     );
 }
 
+/// An apostrophe alone does not put a name in double quotes: GNU allows
+/// them only if every other byte is one of a fixed set. `*` and `(` are not
+/// in it, and a space is.
+///
+/// Promise class: normative compatibility vector, recorded from GNU 9.7.
+#[test]
+fn v_lines_use_double_quotes_only_where_gnu_does() {
+    runs(
+        &[],
+        &[b"-v", b"it's*", b"it's(b", b"it's a"],
+        0,
+        b"mkdir: created directory 'it'\\''s*'\n\
+          mkdir: created directory 'it'\\''s(b'\n\
+          mkdir: created directory \"it's a\"\n",
+        b"",
+        &[b"file", b"it's a/", b"it's(b/", b"it's*/"],
+    );
+}
+
 /// A failed `-v` write is reported once, at the end, after every directory
 /// is made, with the C library's reason, as GNU does.
 #[test]

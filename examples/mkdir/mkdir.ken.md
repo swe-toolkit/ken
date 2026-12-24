@@ -56,7 +56,9 @@ import Data.Collections.Derived (list_append)
 
 import Data.Filesystem.Metadata (metadata_kind)
 
-import Data.Numeric.FixedWidth (intToUInt8)
+import Data.Text.OperandQuote (quote_operand_bytes)
+
+import Data.Text.ShellEscape (shell_escape_always_bytes)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
@@ -438,12 +440,15 @@ three octal digits for any other byte below 32 or above 126:
 
     mkdir: cannot create directory 'it\'s/q': No such file or directory
 
+`quote_operand_bytes` from `Data.Text.OperandQuote` writes this style.
+
 A `-v` line, on stdout, quotes it as a shell word, and always quotes it.
-A name with an apostrophe and none of `"$\`!` or a control byte goes in
-double quotes, as `"it's"`. Any other name goes in single quotes, an
-apostrophe written `'\''`. Each run of control bytes leaves the quotes for
-a `$'...'` word holding its escapes, so `n<LF>l` is written
-`'n'$'\n''l'`:
+`shell_escape_always_bytes` from `Data.Text.ShellEscape` writes this style.
+A name with an apostrophe goes in double quotes, as `"it's"`, if every
+other byte is one that GNU allows there. Any other name goes in single
+quotes, an apostrophe written `'\''`, so `it's*` is written `'it'\''s*'`.
+Each run of control bytes leaves the quotes for a `$'...'` word holding its
+escapes, so `n<LF>l` is written `'n'$'\n''l'`:
 
     mkdir: created directory 'n'$'\n''l'
 
@@ -464,7 +469,7 @@ proc fail
         (bytes_concat
           (t "mkdir: cannot create directory ")
           (bytes_concat
-            (locale_quoted name)
+            (quote_operand_bytes name)
             (bytes_concat (t ": ") (bytes_concat (io_error_text reason) (t "\n")))))))
     (λ_.
       match status {
@@ -491,7 +496,7 @@ proc announce
             ConsoleStream.Stdout
             (bytes_concat
               (t "mkdir: created directory ")
-              (bytes_concat (shell_quoted name) (t "\n")))))
+              (bytes_concat (shell_escape_always_bytes name) (t "\n")))))
         (λwritten.
           match written {
             Ok _ ↦ host_pure AFull Status status;
@@ -501,168 +506,6 @@ proc announce
                   host_pure AFull Status (MkStatus failed (Some IOError cause))
               }
           })
-  }
-
-fn locale_quoted (name : Bytes) : Bytes =
-  list_to_bytes (Cons UInt8 (39 : UInt8) (locale_body (bytes_to_list name)))
-
--- The name's bytes after the opening quote, then the closing quote.
-fn locale_body (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Cons UInt8 (39 : UInt8) (Nil UInt8);
-    Cons octet rest ↦ list_append UInt8 (locale_byte octet) (locale_body rest)
-  }
-
-fn locale_byte (octet : UInt8) : List UInt8 =
-  match is_byte octet (92 : Int) {
-    True ↦ two (92 : UInt8) (92 : UInt8);
-    False ↦
-      match is_byte octet (39 : Int) {
-        True ↦ two (92 : UInt8) (39 : UInt8);
-        False ↦
-          match is_control octet {
-            True ↦ escaped octet;
-            False ↦ Cons UInt8 octet (Nil UInt8)
-          }
-      }
-  }
-
-fn shell_quoted (name : Bytes) : Bytes =
-  match double_quotable (bytes_to_list name) {
-    True ↦ bytes_concat (t "\"") (bytes_concat name (t "\""));
-    False ↦ list_to_bytes (Cons UInt8 (39 : UInt8) (in_single (bytes_to_list name)))
-  }
-
--- An apostrophe, and nothing a shell expands or escapes inside double
--- quotes.
-fn double_quotable (octets : List UInt8) : Bool =
-  match any_byte is_apostrophe octets {
-    False ↦ False;
-    True ↦ not (any_byte is_double_quote_special octets)
-  }
-
--- The rest of a shell word whose single quotes are open.
-fn in_single (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Cons UInt8 (39 : UInt8) (Nil UInt8);
-    Cons octet rest ↦
-      match is_apostrophe octet {
-        True ↦ list_append UInt8 apostrophe_word (in_single rest);
-        False ↦
-          match is_control octet {
-            True ↦
-              list_append
-                UInt8
-                dollar_open
-                (list_append UInt8 (escaped octet) (in_dollar rest));
-            False ↦ Cons UInt8 octet (in_single rest)
-          }
-      }
-  }
-
--- The rest of a shell word inside a `$'...'` run.
-fn in_dollar (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Cons UInt8 (39 : UInt8) (Nil UInt8);
-    Cons octet rest ↦
-      match is_apostrophe octet {
-        True ↦ list_append UInt8 apostrophe_word (in_single rest);
-        False ↦
-          match is_control octet {
-            True ↦ list_append UInt8 (escaped octet) (in_dollar rest);
-            False ↦
-              Cons UInt8 (39 : UInt8)
-              (Cons UInt8 (39 : UInt8)
-              (Cons UInt8 octet
-              (in_single rest)))
-          }
-      }
-  }
-
--- '\'' closes the open quotes, writes an escaped apostrophe and reopens.
-const apostrophe_word : List UInt8 =
-  list_append UInt8 (two (39 : UInt8) (92 : UInt8)) (two (39 : UInt8) (39 : UInt8))
-
-const dollar_open : List UInt8 = Cons UInt8 (39 : UInt8) (two (36 : UInt8) (39 : UInt8))
-
--- A backslash and the C escape letter, or three octal digits.
-fn escaped (octet : UInt8) : List UInt8 =
-  match c_letter (uint8_to_int octet) {
-    Some letter ↦ two (92 : UInt8) letter;
-    None ↦
-      Cons UInt8 (92 : UInt8)
-      (Cons UInt8 (digit (div_int (uint8_to_int octet) (64 : Int)))
-      (two
-        (digit (mod_int (div_int (uint8_to_int octet) (8 : Int)) (8 : Int)))
-        (digit (mod_int (uint8_to_int octet) (8 : Int)))))
-  }
-
-fn c_letter (code : Int) : Option UInt8 =
-  match eq_int code (7 : Int) {
-    True ↦ Some UInt8 (97 : UInt8);
-    False ↦
-      match eq_int code (8 : Int) {
-        True ↦ Some UInt8 (98 : UInt8);
-        False ↦
-          match eq_int code (9 : Int) {
-            True ↦ Some UInt8 (116 : UInt8);
-            False ↦
-              match eq_int code (10 : Int) {
-                True ↦ Some UInt8 (110 : UInt8);
-                False ↦
-                  match eq_int code (11 : Int) {
-                    True ↦ Some UInt8 (118 : UInt8);
-                    False ↦
-                      match eq_int code (12 : Int) {
-                        True ↦ Some UInt8 (102 : UInt8);
-                        False ↦
-                          match eq_int code (13 : Int) {
-                            True ↦ Some UInt8 (114 : UInt8);
-                            False ↦ None UInt8
-                          }
-                      }
-                  }
-              }
-          }
-      }
-  }
-
--- The octal digit's byte; the value is always below 8.
-fn digit (value : Int) : UInt8 =
-  match intToUInt8 (add_int (48 : Int) value) {
-    Some octet ↦ octet;
-    None ↦ (63 : UInt8)
-  }
-
--- Below 32 or above 126.
-fn is_control (octet : UInt8) : Bool =
-  match leq_int (32 : Int) (uint8_to_int octet) {
-    False ↦ True;
-    True ↦ leq_int (127 : Int) (uint8_to_int octet)
-  }
-
-fn is_apostrophe (octet : UInt8) : Bool = is_byte octet (39 : Int)
-
-fn is_double_quote_special (octet : UInt8) : Bool =
-  match is_control octet {
-    True ↦ True;
-    False ↦
-      match is_byte octet (34 : Int) {
-        True ↦ True;
-        False ↦
-          match is_byte octet (36 : Int) {
-            True ↦ True;
-            False ↦
-              match is_byte octet (92 : Int) {
-                True ↦ True;
-                False ↦
-                  match is_byte octet (96 : Int) {
-                    True ↦ True;
-                    False ↦ is_byte octet (33 : Int)
-                  }
-              }
-          }
-      }
   }
 ```
 
@@ -709,25 +552,6 @@ proc say (message : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [Con
     ExitCode
     (host_console AFull (Result IOError Unit) (write ConsoleStream.Stderr message))
     (λ_. host_pure AFull ExitCode code)
-
-fn any_byte (p : UInt8 → Bool) (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons octet rest ↦
-      match p octet {
-        True ↦ True;
-        False ↦ any_byte p rest
-      }
-  }
-
-fn not (value : Bool) : Bool =
-  match value {
-    True ↦ False;
-    False ↦ True
-  }
-
-fn two (first : UInt8) (second : UInt8) : List UInt8 =
-  Cons UInt8 first (Cons UInt8 second (Nil UInt8))
 
 fn one_byte (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 
@@ -776,10 +600,5 @@ fn t (text : String) : Bytes = bytes_encode text
   possible because the walk can normalize each prefix after making the one
   before it. A tool that cannot check its prefixes, such as `mkdir` without
   `-p`, has no exact way to resolve `..`, so it reports the host's refusal.
-- **Quoting is written here, twice.** No catalog package quotes a name the
-  way GNU's messages do, so `locale_quoted` and `shell_quoted` are local,
-  as the quoting in `examples/sha256sum` and `examples/env` is. The Spec
-  contract `SPEC-TEXT-DIAGNOSTIC-OPERAND-QUOTING` is in flight; once its
-  package lands, the tool should use it and drop both functions.
 - **No wildcard arm.** `is_exists` spells out all thirteen `IOError` cases,
   because a `_` arm is refused.
