@@ -122,7 +122,7 @@ Format per entry — **`slug` · axis · flavor** — sound arm → / unsound ar
   quotient-elim pair; current fixtures cannot reach Quot-Form: `/` is integer
   division, and the sketches also lack a checked `e`. See the C7 README.
 - **C8 · `funext-definitional` · observational / funext · B** — pointwise-equal
-  functions equal via `Eq`-at-Pi (`\x.x` ≡ `\x. and_bool x True`) PASS /
+  functions equal via `Eq`-at-Pi (`\x.x` ≡ `\x. bool_and x True`) PASS /
   same proof shape over functions that **differ at a point** (`\x.True` vs
   `\x.x`) **REJECT**.
 
