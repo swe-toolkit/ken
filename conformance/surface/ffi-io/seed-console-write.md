@@ -2,19 +2,19 @@
 
 Format: `../../README.md`. Spec: `spec/30-surface/36-effects.md` §2.1.
 
-Run each case in the checked interpreter and a native artifact on Linux. Use
-`Capability.Console.Text.write` and observe its `Result IOError Unit`, not only
-the process status. The pipe cases set standard output to a nonblocking pipe
-and use known filler distinct from the program payload. For rows 2 and 3, the
-program reports the first write result on standard error and waits for one byte
-from standard input; the harness waits for that report, drains and accounts for
-standard output, then sends the byte. This orders the later operations after
-the drain. A timeout or missing report is a harness failure, not an expected
-`Err`.
+Run the `/dev/full`, no-replay, partial-prefix and read-only cases in the
+checked interpreter and a native artifact on Linux. The closed-descriptor
+subcase runs only in a native artifact: `ken run` substitutes `/dev/null` for a
+closed descriptor 1. Use `Capability.Console.Text.write` and observe its
+`Result IOError Unit`, not only process status. The pipe cases set standard
+output to a nonblocking pipe and use known filler distinct from the program
+payload. For rows 2 and 3, the program reports the first write result on
+standard error and waits for one byte from standard input; the harness waits for
+that report, drains and accounts for standard output, then sends the byte. This
+orders the later operations after the drain. A timeout or missing report is a
+harness failure, not an expected `Err`.
 
 ### surface/ffi-io/console-write-full-device-returns-error
-
-**RED-UNTIL-RT-CONSOLE-WRITE-LOST-UNFINISHED-LINE**
 
 - promise class: durable host-behavior invariant.
 - spec: §2.1; `Capability.Console.Text`.
@@ -28,8 +28,6 @@ the drain. A timeout or missing report is a harness failure, not an expected
   closed/non-writable descriptor exception.
 
 ### surface/ffi-io/console-write-error-is-not-replayed
-
-**RED-UNTIL-RT-CONSOLE-WRITE-LOST-UNFINISHED-LINE**
 
 - promise class: durable host-behavior invariant.
 - spec: §2.1; `Capability.Console.Text`.
@@ -49,8 +47,6 @@ the drain. A timeout or missing report is a harness failure, not an expected
   unwritten suffix of the failed write.
 
 ### surface/ffi-io/console-write-partial-prefix-drops-the-suffix
-
-**RED-UNTIL-RT-CONSOLE-WRITE-LOST-UNFINISHED-LINE**
 
 - promise class: durable host-behavior invariant.
 - spec: §2.1; `Capability.Console.Text`.
@@ -75,14 +71,12 @@ the drain. A timeout or missing report is a harness failure, not an expected
 
 ### surface/ffi-io/console-write-nonwritable-stdout-returns-ok
 
-**RED-UNTIL-RT-CONSOLE-WRITE-LOST-UNFINISHED-LINE**
-
 - promise class: durable host-behavior invariant.
 - spec: §2.1; `Capability.Console.Text`.
-- given: in separate runs, set descriptor 1 to a file opened read-only and
-  to a closed descriptor. Close descriptor 1 itself, not a pipe's read end.
-  Issue one `write ConsoleStream.Stdout b"x"` and observe its result.
-- expect: `Ok` in both runs. Neither case claims that a byte is delivered.
+- given: in both lanes, set descriptor 1 to a file opened read-only. In a
+  separate native run, close descriptor 1 itself, not a pipe's read end. Issue
+  one `write ConsoleStream.Stdout b"x"` and observe its result.
+- expect: `Ok` in every run. No run claims that a byte is delivered.
 - controls: the same one-byte request to `/dev/full` returns `Err`; an open
   but full descriptor is not the read-only/closed exception.
 - why: §2.1 preserves `Ok` for closed or non-writable standard output without
