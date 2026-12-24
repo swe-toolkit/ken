@@ -10,6 +10,7 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -21,6 +22,11 @@ const RUN: Duration = Duration::from_secs(240);
 // The native build took 134 to 315 s on a busy shared machine, of which about
 // 120 s was processor time.
 const BUILD: Duration = Duration::from_secs(1800);
+
+/// The native program's stack, set for every run, so that the long STRING does
+/// not depend on the caller's limit. It is Linux's default limit, which a user
+/// starts from (`agent/playbooks/tools/stated-stacks.md`).
+const NATIVE_STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
 
 /// The arguments, and what they write to standard output.
 type Row = (&'static [&'static [u8]], &'static [u8]);
@@ -77,6 +83,40 @@ const MANY_OUTPUT: [u8; 2 * MANY] = {
     output
 };
 
+/// One STRING of 20,000 octets, and one after it that `\c` leaves out. A
+/// native program that keeps stack for each octet dies of SIGSEGV here.
+const LONG_ROWS: [Row; 1] = [(&[b"-e", &LONG_STRING, b"z"], &LONG_OUTPUT)];
+
+const TABS: usize = 4999;
+
+/// `a\tb`, 4,999 times, and then `\cxy`.
+const LONG_STRING: [u8; 4 * TABS + 4] = {
+    let mut string = [b'a'; 4 * TABS + 4];
+    let mut i = 0;
+    while i < TABS {
+        string[4 * i + 1] = b'\\';
+        string[4 * i + 2] = b't';
+        string[4 * i + 3] = b'b';
+        i += 1;
+    }
+    string[4 * TABS] = b'\\';
+    string[4 * TABS + 1] = b'c';
+    string[4 * TABS + 2] = b'x';
+    string[4 * TABS + 3] = b'y';
+    string
+};
+
+const LONG_OUTPUT: [u8; 3 * TABS] = {
+    let mut output = [b'a'; 3 * TABS];
+    let mut i = 0;
+    while i < TABS {
+        output[3 * i + 1] = b'\t';
+        output[3 * i + 2] = b'b';
+        i += 1;
+    }
+    output
+};
+
 /// The arguments, and the message and exit code on a full device.
 const FULL_ROWS: [(&[&[u8]], &str, i32); 2] = [
     (&[b"a"], "echo: write error: No space left on device\n", 1),
@@ -104,6 +144,24 @@ impl Lane {
             Lane::Native(program) => {
                 let mut command = Command::new(program);
                 command.env_remove("KEN_HOST_OBSERVATION_PATH");
+                // SAFETY: the forked process alone gets the stated stack,
+                // through two async-signal-safe calls before exec.
+                unsafe {
+                    command.pre_exec(|| {
+                        let mut limit = libc::rlimit {
+                            rlim_cur: 0,
+                            rlim_max: 0,
+                        };
+                        if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        limit.rlim_cur = NATIVE_STACK_BYTES;
+                        if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
                 command
             }
         }
@@ -193,9 +251,10 @@ fn finish(mut command: Command, limit: Duration) -> Option<i32> {
 
 fn native_program(dir: &Path) -> Lane {
     // The starter limits are too small for the error text's lookup and for
-    // some escapes.
+    // some escapes. The long STRING took 65,024 nodes and 120,064 words, so
+    // about half the nodes and words are to spare.
     let region = serde_json::json!({
-        "nodes": 65536, "words": 262144, "data_bytes": 1048576,
+        "nodes": 131072, "words": 262144, "data_bytes": 1048576,
         "native_int_limbs": 65536,
     });
     let profile = serde_json::json!({
@@ -264,6 +323,13 @@ fn many_strings_are_written() {
     Lane::Interpreter.assert_rows(&MANY_ROWS);
 }
 
+/// Promise class: normative compatibility vector. Red if the octets come out
+/// in the wrong order, or if one before `\c` is lost.
+#[test]
+fn a_long_string_is_decoded() {
+    Lane::Interpreter.assert_rows(&LONG_ROWS);
+}
+
 /// Promise class: normative compatibility vector. With nothing to write, a
 /// full device is no error.
 #[test]
@@ -283,5 +349,6 @@ fn the_native_program_gives_the_same_results() {
     native.assert_rows(&TEXT_ROWS);
     native.assert_rows_with(&POSIXLY_ROWS, true);
     native.assert_rows(&MANY_ROWS);
+    native.assert_rows(&LONG_ROWS);
     native.assert_full_rows();
 }
