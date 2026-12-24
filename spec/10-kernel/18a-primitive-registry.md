@@ -415,11 +415,10 @@ representation and the `eq_int` arm's arbitrary-precision discipline
 **(2) Registration FROZEN; `<` DERIVED, not registered.** `leq_int` is
 **already registered** (`Int → Int → Bool`, §5.4); this tranche adds **only**
 its `prim_reduce` arm — no new symbol, no re-arity, no re-registration. Strict
-ordering is **derived at the definition level** — `lt a b := not (leq_int b a)`
-(pure `leq`, `¬(b ≤ a)`) — introducing **no** new registered primitive and
-**no** new reduce arm (`<` reduces through the built `leq_int` + `not_bool`). A
-direct `lt_int` primitive is a soundness-neutral ergonomics option, **out of
-scope** here (keeps the primitive set flat).
+ordering is **derived at the definition level**:
+`lt a b := bool_not (leq_int b a)`, using `Core.Classes.LawfulClasses.bool_not`
+for `¬(b ≤ a)`. This introduces **no** registered primitive or new reduction
+arm. A direct `lt_int` primitive is **out of scope** here.
 
 **(3) Trust level — interpreter and kernel paths are distinct.** The
 Decimal/Char tranche delivered the `leq_int` interpreter `prim_reduce` arm
@@ -465,8 +464,15 @@ non-circularity discipline that nets `eq_int` (§5.2.1). This arm is what makes
 |---|---|---|---|---|---|---|---|
 | `eq_int` | `Int → Int → Bool` | Registered | bignum `=`, total (AC: bignum, not i128-truncated); kernel on two WHNF `IntLit`s (`16 §2.2`) | indep. bignum-compare, across-2¹²⁷ | opaque `Int` → no case-split → `DecEq` underivable | `DecEq Int` postulate-only; `Nat` zero-delta | **NATIVE** |
 | `leq_int` | `Int → Int → Bool` | Registered (interpreter arm from `Decimal`/`Char`, §5.2.2) | bignum `≤`, total; kernel on two WHNF `IntLit`s, keyed by checked `GlobalId` (`16 §2.2`) | boundary/sign-edge pair flips (indep. oracle, never `num-bigint` `Ord` both-sides) | opaque `Int` → `Ord` underivable | `Ord Int` postulate-only (audited-delta) | **NATIVE** |
-| `not_bool` `and_bool` `or_bool` | `Bool[→Bool]→Bool` | BUILT | the `Bool` **eliminator** (`and a b = match a {True⇒b; False⇒False}`, short-circuit inherent — the non-scrutinee arm isn't forced) | N/A (derived) | **`Bool` inductive → the ops ARE the eliminator**; strict-prim vs `match` observationally identical (`Bool` pure), constant-factor, no cliff; a native op must not shadow the eliminator (subsume-don't-proliferate) | derived → zero-delta `Bool`-algebra laws | **DEMOTE→derived** (R1, ruled) |
+| `not_bool` `and_bool` `or_bool` | `Bool[→Bool]→Bool` | Retired from the prelude and `trusted_base()` | No primitive reduction; use `bool_not`, `bool_and`, `bool_or` from `Core.Classes.LawfulClasses` | N/A (derived) | The `Bool` eliminator suffices | Constructor case analysis, no added trust | **RETIRE** the primitive names |
 | `eq_float` `eq_float32` | `FloatT → FloatT → Bool` | BUILT | IEEE `==`, total | IEEE `==` incl. NaN (`NaN ≠ NaN`), ±0 | opaque `Float` | **not a proof equality** (`35 §2.4`) — carries no `DecEq`/`Eq` law | **NATIVE** (honest IEEE, non-proof) |
+
+The short-circuit inherent in `Bool` elimination applies only to the match
+arms: the selected arm runs, and the other does not. Calls to `bool_and`
+and `bool_or` evaluate their operands left to right before entering the body
+(`42 §2`; `33 §6.1`). If evaluating the right operand faults, the program
+stops in both interpreter and native execution, even when the first operand
+would determine the result.
 
 ### 5.5 `Float`/`Float32` arithmetic
 
