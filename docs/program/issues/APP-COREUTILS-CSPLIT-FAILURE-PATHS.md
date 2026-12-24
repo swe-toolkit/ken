@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CSPLIT-FAILURE-PATHS
 title: "csplit -z stops when it cannot remove an empty piece, where GNU reports it and finishes the cut. Go on as GNU does, and correct two messages"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2
