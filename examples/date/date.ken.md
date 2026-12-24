@@ -804,8 +804,7 @@ fn fill_or (fill : Fill) (own : Fill) : Fill =
     Zeros ↦ Zeros
   }
 
--- `value` is never negative and has at most twelve digits here, inside the
--- range `render_decimal` is specified for.
+-- `value` is never negative here.
 fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
 
 -- `count` copies of `text`, or none if `count` is not positive. Each level
