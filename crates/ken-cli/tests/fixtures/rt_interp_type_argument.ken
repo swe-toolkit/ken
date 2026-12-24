@@ -268,3 +268,17 @@ fn both_held (t : Type) (h : Held) (n : Nat) : Nat = n
 const held_sixth : Held = MkHeld (six_over 0)
 
 const second_use_inside_fault : Nat = both_held (Holds held_sixth) held_sixth one
+
+-- The type is the first to read one half of a pair. A half beside it divides by
+-- zero, and the value then reads a half that does not.
+const second_divides : (a : Int) × Int = (5, six_over 0)
+
+const second_half_fault : Nat = both (Whole second_divides.1) second_divides.1 one
+
+const first_pair_divides : (p : (a : Int) × Int) × Int = ((5, six_over 0), 7)
+
+const outer_half_fault : Nat = both (Whole first_pair_divides.1.1) first_pair_divides.2 one
+
+const second_pair_divides : (a : Int) × ((b : Int) × Int) = (7, (5, six_over 0))
+
+const inner_half_fault : Nat = both (Whole second_pair_divides.2.1) second_pair_divides.1 one

@@ -90,7 +90,8 @@ fn host_steps_share_the_value() {
 /// MEASURED: entries to the term that makes a record, when three constants
 /// read its fields, one of them through another name. CLAIMED: a computed
 /// record is evaluated once for all its fields. In a record that is written
-/// out, only the field read is evaluated, and it once.
+/// out, a field that is passed is evaluated too, for its fault, and once; the
+/// field read first in part is entered again when it is read as a whole.
 #[test]
 fn the_fields_of_a_record_share_its_value() {
     let env = elaborated(&[
@@ -111,7 +112,7 @@ fn the_fields_of_a_record_share_its_value() {
     for (name, work, value, entries) in [
         ("fields", &**made, 5 + 6 + 7 + 6, 1),
         ("twice", body(&env, "right"), 144, 1),
-        ("twice", body(&env, "left"), 144, 0),
+        ("twice", body(&env, "left"), 144, 1),
     ] {
         assert_eq!(
             counted(&env, work, &constant(&env, name)),
@@ -119,6 +120,26 @@ fn the_fields_of_a_record_share_its_value() {
             "{name}, {work:?}"
         );
     }
+}
+
+/// MEASURED: entries to the half that both reads of a nested written pair pass,
+/// when the first read goes deeper than the second. The half is written in
+/// place: a constant there would keep its own value and hide a second entry.
+/// The second read is an argument, because a `match` on it would read its two
+/// halves and never the whole. CLAIMED: the value of a passed half is found
+/// again by a later read that stops higher up.
+#[test]
+fn a_passed_half_is_evaluated_once_for_reads_of_different_depth() {
+    let env = elaborated(&[
+        "const same : Int = mul_int 6 7",
+        "fn sum (p : (a : Int) × Int) : Int = add_int p.1 p.2",
+        "const nested : (p : (a : Int) × Int) × Int = ((3, 5), mul_int 6 7)",
+        "const reads : Int = add_int nested.1.2 (sum nested.1)",
+    ]);
+    assert_eq!(
+        counted(&env, body(&env, "same"), &constant(&env, "reads")),
+        (EvalVal::Int(5 + 3 + 5), 1)
+    );
 }
 
 /// MEASURED: a pair with one unknown half, whole and by halves, in both orders

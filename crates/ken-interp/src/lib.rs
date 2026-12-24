@@ -1088,7 +1088,8 @@ mod tests {
             "whole pair with unknown tail must remain Unknown"
         );
 
-        // But a projection chain may demand only an earlier concrete field.
+        // But a projection chain does not join the halves it passes, so an
+        // unknown one leaves an earlier concrete field as it is.
         let r = eval(
             &[],
             &Term::Proj1(Box::new(Term::Proj2(Box::new(
@@ -1100,7 +1101,7 @@ mod tests {
         assert_eq!(
             nat_val(&r, zero, suc),
             Some(1),
-            "fst(snd(pair zero (pair (suc zero) unknown))) must demand only the selected field"
+            "fst(snd(pair zero (pair (suc zero) unknown))) must not be unknown for its neighbour"
         );
 
         let record_id = declare_def(

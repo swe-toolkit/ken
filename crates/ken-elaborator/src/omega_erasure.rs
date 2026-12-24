@@ -1117,15 +1117,6 @@ impl StrictHead<'_> {
                 },
                 Term::Proj1(ref pair) | Term::Proj2(ref pair) => {
                     let first = matches!(cur, Term::Proj1(_));
-                    let mut literal = pair.as_ref();
-                    while let Term::Ascript(x, _) = literal {
-                        literal = x;
-                    }
-                    // The evaluator runs only the selected side of a literal.
-                    if let Term::Pair(a, b) = literal {
-                        cur = if first { (**a).clone() } else { (**b).clone() };
-                        continue;
-                    }
                     let ty = infer_node(self.checked, ctx, pair).ok();
                     let depth = ctx.len();
                     let p = self.reduce(ctx, &mut kept, pair);

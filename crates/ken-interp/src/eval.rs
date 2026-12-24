@@ -939,6 +939,18 @@ fn keep_value(
     }
 }
 
+/// Drop what is kept of constant `id`. Later uses evaluate it again.
+fn forget_values(id: GlobalId, globals: &GlobalEnv, store: &mut EvalStore) {
+    let env = globals as *const GlobalEnv as usize;
+    if let Some(scope) = store
+        .erasure_scope
+        .as_mut()
+        .filter(|scope| scope.env == env)
+    {
+        scope.values.remove(&id);
+    }
+}
+
 /// A constructor's type with its proofs and refinements erased as its fields'
 /// values are. `None` where erasure refuses it.
 fn erased_constructor_type(

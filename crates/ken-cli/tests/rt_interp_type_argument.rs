@@ -62,12 +62,15 @@ const ANSWERS: [&[(&str, &str)]; 4] = [
         ("beside_a_value", "1"),
     ],
 ];
-const FAULTS: [&str; 5] = [
+const FAULTS: [&str; 8] = [
     "beside_a_fault",
     "value_fault",
     "field_fault",
     "second_use_fault",
     "second_use_inside_fault",
+    "second_half_fault",
+    "outer_half_fault",
+    "inner_half_fault",
 ];
 
 struct Program(tempfile::TempDir);
@@ -168,12 +171,12 @@ fn a_type_does_not_fault_in_a_native_program() {
 ///
 /// MEASURED: a value that divides by zero, as an argument, as an argument
 /// beside a type with the same division, as a constructor's field, and through
-/// a constant that a type mentions first, alone and inside a constructor. Each
-/// program stops in both lanes and prints nothing. CLAIMED: only the type is
-/// outside the fault rule, and its evaluation ends where the type ends. THE GAP:
-/// the native message does not name the divisor yet, so its row reads that the
-/// program trapped; `beside_a_value` above is the same program with another
-/// divisor.
+/// a constant that a type mentions first: alone, inside a constructor, and in a
+/// pair beside the half that is read. Each program stops in both lanes and
+/// prints nothing. CLAIMED: only the type is outside the fault rule, and its
+/// evaluation ends where the type ends. THE GAP: the native message does not
+/// name the divisor yet, so its row reads that the program trapped;
+/// `beside_a_value` above is the same program with another divisor.
 #[test]
 fn a_value_beside_a_type_still_faults() {
     for name in FAULTS {
