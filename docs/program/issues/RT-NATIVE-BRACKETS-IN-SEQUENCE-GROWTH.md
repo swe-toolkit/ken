@@ -60,8 +60,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - **AC-0 (Architect).** Name what is copied, by counting it in the `V` programs,
   and where; the Architect rules the change.
-- **AC-1.** For `V` and `U` at n = 2 to 6, each bracket adds about the same
-  number of bytes as the last. All of them build and agree with `ken run`.
+- **AC-1.** For `V` and `U` at n = 2 to 6, the step from one length to the
+  next grows by about the same amount each time, not by a factor. The candidate
+  states that amount as a limit (about 48 KB per step). All of them build and
+  agree with `ken run`.
 - **AC-2.** A failure in a middle bracket, a failed acquire and a failed release
   each still skip or run the right later steps, and match the interpreter.
 - **AC-3.** Undoing the change makes a size row fail. The row compares the steps

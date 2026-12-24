@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-FUNCTION-PARAMETER-FORWARDED
 title: "A recursive function that passes its own function parameter on to another function, or returns it inside data, cannot build natively. Specialize through the forwarded parameter, and rule how datagram_probe's returned function is built"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

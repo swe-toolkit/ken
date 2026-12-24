@@ -1,0 +1,65 @@
+---
+id: RT-NATIVE-CODE-AFTER-BRANCH-COPIED
+title: "The code after a run-time branch is compiled once for each arm, so branches one after another multiply a native program's size, most of all when they sit in bracket bodies. Compile it once"
+status: ready
+owner: runtime
+size: L
+tier: T1
+gate: architect
+depends_on: [RT-NATIVE-BRACKETS-IN-SEQUENCE-GROWTH]
+blocks: []
+github: null
+origin: "Architect evt_42vm5wv1stdhx section 4: the general form of the defect that RT-NATIVE-BRACKETS-IN-SEQUENCE-GROWTH repairs for a bracket's acquire."
+---
+
+# Code after a run-time branch, compiled once
+
+## Objective
+
+The size of a native program grows in step with the number of run-time branches it
+takes one after another, inside bracket bodies and outside them.
+
+## Fixed inputs (Architect, 2026-12-24)
+
+Each program asks `is_terminal` n times and branches on each answer.
+
+| n | plain branches (`P`) | brackets whose bodies branch (`D`) |
+|---|---|---|
+| 1 | | 758 KB |
+| 2 | 297 KB | 1,671 KB |
+| 3 | 474 KB | 2,878 KB |
+| 4 | 723 KB | 4,579 KB |
+
+- **The package this depends on does not help `D`.** There the settlement is
+  placed in another function, so the join it adds never happens.
+- **Joining needs planner work first.** Each arm's effect is planned to continue in
+  the code that would move behind the join.
+- `RT-NATIVE-CONTINUATION-DUPLICATION-BUDGET` (merged) shares the code after a
+  match on a carried value. It does not reach these programs.
+- `lowering/joins.rs`, `join_once_suffix`, is where lowering decides today.
+- Programs: `P2` to `P5` and `D1` to `D5` in `/workspaces/ken/.scratch/arch-seq/`.
+  Copy them.
+
+If a fixed input is false on the landed base, stop and report the mismatch.
+
+## Acceptance
+
+- **AC-0 (Architect), before code.** Name what the planner must know for the arms
+  to join, with a trace of `P2` and `D2`. Say whether one change serves both. If
+  not, the Architect splits the package and the plain form goes first.
+- **AC-1.** For `P` and `D` at n = 1 to 5, the step from one length to the next
+  grows by about the same amount each time, not by a factor. All agree with
+  `ken run` on both answers of the branch.
+- **AC-2.** Rows for an arm that writes before it joins, one that fails, and one
+  that ends the program early, with the effects of both lanes compared.
+- **AC-3.** Undoing the change makes a size row fail. The row compares steps, not
+  totals. CI is green.
+
+## Stop
+
+- A program that builds today is refused, or an effect moves to another place in
+  the trace.
+
+Checks: 3 fired: `docs/program/issues/` was searched for the mechanism; the budget
+package is the nearest and is merged. 8 fired: totals fall when any copy goes, so
+AC-1 compares steps.
