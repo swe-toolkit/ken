@@ -179,15 +179,24 @@ alone. The results below do not contain a separator, final NUL or LF.
 
 ## stdlib/system/error-text-unlisted
 
-- spec: §95.2.
-- promise: exact fallback at the holes, range boundary and signed samples.
+- spec: §95.2; `59 §10`.
+- frame: `CAT-DATA-NUMERIC-DECIMAL-PRINTER` (recut).
+- promise: exact fallback at the holes, signed host boundaries, and high
+  magnitudes.
+- promise class: normative compatibility vector.
 - given: Each unlisted `Int` below, passed to `errno_text` and as
-  `IOError.Other` to `io_error_text`.
+  `IOError.Other` to `io_error_text`. The high values are pure function
+  inputs, not host errno observations.
 - expect: Both paths return the bytes shown.
-- why: The exact decimal domain includes both limits of the signed host
-  payload; it does not omit the minus or reinterpret a negative code.
+- measured: no execution is claimed for the added high-value rows; their
+  expected bytes follow from the contract and arithmetic.
+- why: The signed host endpoints keep zero and negative handling distinct.
+  The `10^17` and `±2^64` values exercise exact magnitude rendering beyond
+  the former bound and isolate sign prefixing.
 
-| Errno | Result |
+**RED-UNTIL-CAT-DATA-NUMERIC-DECIMAL-PRINTER**
+
+| Int value | Result |
 | ---: | --- |
 | 0 | `b"Unknown error 0"` |
 | -1 | `b"Unknown error -1"` |
@@ -196,6 +205,9 @@ alone. The results below do not contain a separator, final NUL or LF.
 | 134 | `b"Unknown error 134"` |
 | -2147483648 | `b"Unknown error -2147483648"` |
 | 2147483647 | `b"Unknown error 2147483647"` |
+| 100000000000000000 (`10^17`) | `b"Unknown error 100000000000000000"` |
+| 18446744073709551616 (`2^64`) | `b"Unknown error 18446744073709551616"` |
+| -18446744073709551616 (`-2^64`) | `b"Unknown error -18446744073709551616"` |
 
 ## stdlib/system/error-text-resource-cause
 
@@ -234,4 +246,5 @@ The errno rows, except zero, are from direct `strerror` calls to glibc
 `strerror(0)` says `Success`, but the host uses `Other 0` for failures
 without an OS error number. Capability spellings are Ken-specific.
 The observations do not assert that every host operation preserves the
-errno through a named `IOError` variant.
+errno through a named `IOError` variant. The added high-magnitude rows are
+contract-derived, not GNU observations.
