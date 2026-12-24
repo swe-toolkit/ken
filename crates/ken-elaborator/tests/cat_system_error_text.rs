@@ -340,6 +340,63 @@ fn resource_io_error_matches_each_constructor() {
     }
 }
 
+/// Promise class: normative compatibility vector. The rows are the seed's
+/// `lost-output-state-machine` table: the events in order, the final state, and
+/// what to report.
+#[test]
+fn lost_output_follows_the_order_of_events() {
+    const MESSAGE: &str = "after_message";
+    const GOOD: &str = "after_write (Ok IOError Unit MkUnit)";
+    const FULL: &str = "after_write (Err IOError Unit (IOError.Other 28))";
+    const BROKEN: &str = "after_write (Err IOError Unit (IOError.Other 5))";
+    const NONE: (&str, &str) = ("NoneLost", "None Bytes");
+    const FULL_REASON: (&str, &str) = (
+        "LostWithReason (IOError.Other 28)",
+        "Some Bytes b\"write error: No space left on device\"",
+    );
+    const BROKEN_REASON: (&str, &str) = (
+        "LostWithReason (IOError.Other 5)",
+        "Some Bytes b\"write error: Input/output error\"",
+    );
+    const NO_REASON: (&str, &str) = ("LostWithoutReason", "Some Bytes b\"write error\"");
+    let cases: &[(&[&str], (&str, &str))] = &[
+        (&[], NONE),
+        (&[MESSAGE], NONE),
+        (&[GOOD], NONE),
+        (&[FULL], FULL_REASON),
+        (&[FULL, MESSAGE], NO_REASON),
+        (&[FULL, MESSAGE, MESSAGE], NO_REASON),
+        (&[FULL, BROKEN], BROKEN_REASON),
+        (&[FULL, MESSAGE, BROKEN], BROKEN_REASON),
+        (&[FULL, GOOD], FULL_REASON),
+        (&[FULL, MESSAGE, GOOD], NO_REASON),
+    ];
+    let mut source = "import Capability.System.ErrorText (LostOutput, NoneLost, LostWithReason, \
+                      LostWithoutReason, after_write, after_message, write_error_text)\n"
+        .to_owned();
+    for (i, (events, (state, text))) in cases.iter().enumerate() {
+        let reached = events.iter().fold("NoneLost".to_owned(), |state, event| {
+            format!("{event} ({state})")
+        });
+        writeln!(
+            source,
+            "const state_{i} : LostOutput = {reached}\n\
+             const expected_state_{i} : LostOutput = {state}\n\
+             const text_{i} : Option Bytes = write_error_text state_{i}\n\
+             const expected_text_{i} : Option Bytes = {text}"
+        )
+        .expect("write fixture row");
+    }
+    let (env, mut store) = load(&source);
+    for (i, (events, _)) in cases.iter().enumerate() {
+        for what in ["state", "text"] {
+            let got = eval_decl(&format!("{what}_{i}"), &env, &mut store);
+            let want = eval_decl(&format!("expected_{what}_{i}"), &env, &mut store);
+            assert_eq!(got, want, "{what} after {events:?}");
+        }
+    }
+}
+
 #[test]
 fn error_text_adds_no_trusted_identity() {
     let mut env = ElabEnv::new().expect("prelude");
