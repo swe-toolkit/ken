@@ -97,7 +97,7 @@ fn reascribe_motives(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Ter
         Term::Let { ty, val, body } => {
             let ty2 = rebuild(ty, ctx)?;
             let val2 = rebuild(val, ctx)?;
-            ctx.push((**ty).clone());
+            ctx.define(env, ty2.clone(), val2.clone())?;
             let body2 = rebuild(body, ctx);
             ctx.pop();
             Term::Let {
@@ -380,6 +380,31 @@ impl ClassifyMemo {
         let value = is_omega_classified(env, ctx, ty)?;
         table.insert(ty.clone(), value);
         Ok(value)
+    }
+
+    /// Enter a `let` body as the kernel's `Let` rules do, with the value: a
+    /// later type may spell the value where another names the variable.
+    fn under_definition<T>(
+        &mut self,
+        env: &GlobalEnv,
+        ctx: &mut Context,
+        ty: &Term,
+        val: &Term,
+        f: impl FnOnce(&mut Context, &mut Self) -> Result<T, KernelError>,
+    ) -> Result<T, KernelError> {
+        match ctx.define(env, ty.clone(), val.clone()) {
+            // The value's motives lost their ascriptions, as in `infer_node`.
+            Err(KernelError::Msg(reason)) if reason.contains("cannot infer an introduction form") => {
+                let hinted = reascribe_motives(env, &mut ctx.clone(), val)?;
+                ctx.define(env, ty.clone(), hinted)?;
+            }
+            other => other?,
+        }
+        self.scoped.push(HashMap::new());
+        let result = f(ctx, self);
+        self.scoped.pop();
+        ctx.pop();
+        result
     }
 
     fn under_binding<T>(
@@ -2199,7 +2224,7 @@ fn visit(
                 interpreter.as_deref_mut(),
             )?;
             let expected_body = inferred.as_deref().map(|t| weaken(t, 1));
-            memo.under_binding(ctx, (**ty).clone(), |ctx, memo| {
+            memo.under_definition(env, ctx, ty, val, |ctx, memo| {
                 visit(
                     env,
                     ctx,
