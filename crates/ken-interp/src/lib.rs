@@ -12,9 +12,9 @@ pub mod proof_erasure_checker;
 
 pub use eval::{
     apply, check_fs_capability, decimal_value, drive_h, drive_h_instrumented, eval,
-    fs_target_components, run_io, run_io_effect_observation, CapabilityDenied, CaptureHost,
-    ClockIds, ClockTrace, ConsoleIds, ConsoleStream, ConsoleTrace, CoproductIds, Env, EvalStore,
-    EvalVal, FSIds, Fields, FsLeafSuffix, FsOpKind, FsTarget, FsTrace, HostCreatePolicy,
+    fs_target_components, run_io, run_io_effect_observation, with_program_scope, CapabilityDenied,
+    CaptureHost, ClockIds, ClockTrace, ConsoleIds, ConsoleStream, ConsoleTrace, CoproductIds, Env,
+    EvalStore, EvalVal, FSIds, Fields, FsLeafSuffix, FsOpKind, FsTarget, FsTrace, HostCreatePolicy,
     HostFileKind, HostFileMetadata, HostHandler, HostRead, ITreeIds, PairPart, PosixHost,
     Publication, Resolution, ResolveError, RunIoError, SlotId, VfsNodeId, VirtualFsNode,
     INTERPRETER_TARGET_ABI_MANIFEST_HASH,
@@ -29,6 +29,8 @@ pub fn describe() -> &'static str {
     "ken reference interpreter (X1)"
 }
 
+#[cfg(test)]
+mod constant_evaluated_once_tests;
 #[cfg(test)]
 mod unread_recursive_result_tests;
 

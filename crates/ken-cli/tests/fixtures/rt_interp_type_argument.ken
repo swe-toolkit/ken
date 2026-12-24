@@ -236,7 +236,7 @@ const variable_field : Nat =
 
 theorem variable_field_is : Equal Nat variable_field one = Proved
 
--- A value beside such a type is computed. In the last four it divides by zero.
+-- A value beside such a type is computed. In each `_fault` it divides by zero.
 fn both (t : Type) (i : Int) (n : Nat) : Nat = n
 
 const beside_a_value : Nat = both (Whole (six_over (less_two two))) (six_over 2) one
@@ -255,3 +255,16 @@ const field_fault : Nat =
 const sixth : Int = six_over 0
 
 const second_use_fault : Nat = both (Whole sixth) sixth one
+
+-- The type is the first to use the constant. Its value then holds a stuck number.
+data Held = MkHeld Int
+
+data Holds : Held → Type where {
+  MkHolds : (h : Held) → Holds h
+}
+
+fn both_held (t : Type) (h : Held) (n : Nat) : Nat = n
+
+const held_sixth : Held = MkHeld (six_over 0)
+
+const second_use_inside_fault : Nat = both_held (Holds held_sixth) held_sixth one

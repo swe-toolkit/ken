@@ -467,42 +467,45 @@ where
         }
     };
     let mut store = build_eval_store(&elab_env);
-    let tree = apply_entrypoint(
-        &elab_env,
-        main_id,
-        arguments,
-        environment,
-        cwd,
-        declared_fs,
-        cap,
-        &mut store,
-    );
     let coproduct_ids = ken_interp::CoproductIds {
         inl_id: elab_env.prelude_env.inl_id,
         inr_id: elab_env.prelude_env.inr_id,
     };
     let success_id = elab_env.prelude_env.runtime_roles.exit_success;
     let failure_id = elab_env.prelude_env.runtime_roles.exit_failure;
-    if observe_effects {
-        let observation = ken_interp::run_io_effect_observation(
-            tree,
-            host,
-            &console_ids,
-            fs_ids.as_ref(),
-            clock_ids.as_ref(),
-            Some(&coproduct_ids),
-            &elab_env.env,
-            &mut store,
-            success_id,
-            failure_id,
+    // One scope for the whole run, so a constant is evaluated once however many
+    // host operations use it.
+    ken_interp::with_program_scope(&elab_env.env, &mut store, |store| {
+        let tree = apply_entrypoint(
+            &elab_env,
+            main_id,
+            arguments,
+            environment,
+            cwd,
+            declared_fs,
+            cap,
+            store,
         );
-        Ok((
-            ProgramOutcome {
-                exit_status: observation.exit_status,
-            },
-            Some(observation),
-        ))
-    } else {
+        if observe_effects {
+            let observation = ken_interp::run_io_effect_observation(
+                tree,
+                host,
+                &console_ids,
+                fs_ids.as_ref(),
+                clock_ids.as_ref(),
+                Some(&coproduct_ids),
+                &elab_env.env,
+                store,
+                success_id,
+                failure_id,
+            );
+            return Ok((
+                ProgramOutcome {
+                    exit_status: observation.exit_status,
+                },
+                Some(observation),
+            ));
+        }
         let final_value = match ken_interp::run_io(
             tree,
             host,
@@ -511,7 +514,7 @@ where
             clock_ids.as_ref(),
             Some(&coproduct_ids),
             &elab_env.env,
-            &mut store,
+            store,
         ) {
             Ok(value) => value,
             Err(error) => {
@@ -533,7 +536,7 @@ where
             },
             None,
         ))
-    }
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

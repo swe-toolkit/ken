@@ -103,16 +103,25 @@ pub enum Publication {
     CapacityExhausted { limit: u64, current: u64 },
 }
 
-/// Erased transparent bodies classified during one outermost [`eval`].
+/// Erased transparent bodies and finished constants of one program run or one
+/// outermost [`eval`] ([`with_program_scope`]).
 ///
 /// A `GlobalId` names a declaration only for one allocation prefix: rollback
-/// can free it and a later declaration can reuse it. The outermost call holds
-/// `&GlobalEnv` for its whole duration, so no rollback can happen while this
-/// scope is live; the scope is dropped when that call returns or unwinds, and
-/// it is consulted only for the environment it was opened on.
+/// can free it and a later declaration can reuse it. The call that opens the
+/// scope holds `&GlobalEnv` for its whole duration, so no rollback can happen
+/// while this scope is live; the scope is dropped when that call returns or
+/// unwinds, and it is consulted only for the environment it was opened on.
 struct ErasureScope {
     env: usize,
     bodies: HashMap<GlobalId, Rc<Term>>,
+    /// The finished value of each transparent constant used so far, or of the
+    /// component at a projection path into its written-out pairs. The scope
+    /// owns a clone, so no use is ever the last owner that a drop would empty.
+    ///
+    /// A constant has one value whatever its level arguments: evaluation
+    /// ignores them and leaves the body's level variables in place. Were they
+    /// ever substituted, they would belong in this key.
+    values: HashMap<GlobalId, HashMap<Vec<Projection>, EvalVal>>,
     /// Each constructor's erased type, or `None` where erasure refuses it.
     constructors: HashMap<GlobalId, Option<Rc<Term>>>,
 }
@@ -136,7 +145,7 @@ pub struct EvalStore {
     /// code_id; distinct bodies → distinct ids, no collisions.
     code_ids: HashMap<Rc<Term>, u64>,
     next_code_id: u64,
-    /// Checked erased bodies, live only inside one outermost [`eval`].
+    /// Live only inside one [`with_program_scope`].
     erasure_scope: Option<ErasureScope>,
     #[cfg(test)]
     watched_term: Option<(Term, usize)>,
@@ -162,6 +171,9 @@ pub struct EvalStore {
     /// program names or passes on. There a zero divisor is stuck, as in the
     /// kernel (`18a §5.2`), and no program step reads the result.
     in_type: bool,
+    /// How many zero divisors were stuck so far because of `in_type`. It changes no
+    /// other answer.
+    stuck_divisors: u64,
 }
 
 impl EvalStore {
@@ -194,6 +206,7 @@ impl EvalStore {
             checked_nat,
             placeholders: 0,
             in_type: false,
+            stuck_divisors: 0,
         }
     }
 
@@ -207,11 +220,21 @@ impl EvalStore {
         watched: &Term,
         globals: &GlobalEnv,
     ) -> (EvalVal, usize) {
+        self.counting_entries(watched, |store| eval(&[], term, globals, store))
+    }
+
+    /// As [`Self::eval_counting_entries`], for any `work` on this store.
+    #[cfg(test)]
+    pub(super) fn counting_entries<R>(
+        &mut self,
+        watched: &Term,
+        work: impl FnOnce(&mut Self) -> R,
+    ) -> (R, usize) {
         assert!(self.watched_term.is_none());
         self.watched_term = Some((watched.clone(), 0));
-        let value = eval(&[], term, globals, self);
+        let result = work(self);
         let (_, visits) = self.watched_term.take().unwrap();
-        (value, visits)
+        (result, visits)
     }
 
     /// How many terms this evaluation enters.
@@ -820,7 +843,7 @@ fn make_closure(body: &Term, captured: Rc<Env>, store: &mut EvalStore) -> EvalVa
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Projection {
     Fst,
     Snd,
@@ -868,6 +891,54 @@ fn erased_transparent_body(
         scope.bodies.insert(id, erased.clone());
     }
     erased
+}
+
+/// The value of `path` into constant `id`, if a value is kept at `path` or at a
+/// prefix of it.
+fn kept_value(
+    id: GlobalId,
+    path: &[Projection],
+    globals: &GlobalEnv,
+    store: &EvalStore,
+) -> Option<EvalVal> {
+    let env = globals as *const GlobalEnv as usize;
+    let scope = store
+        .erasure_scope
+        .as_ref()
+        .filter(|scope| scope.env == env)?;
+    let kept = scope.values.get(&id)?;
+    (0..=path.len()).find_map(|used| {
+        let value = kept.get(&path[..used])?;
+        Some(project_value(value.clone(), &path[used..]))
+    })
+}
+
+/// Keep a constant's value for later uses, if it is finished. `stuck` is the
+/// store's count of stuck divisors from before the constant was evaluated. If one
+/// was added, the same constant may fault where no type is being evaluated.
+fn keep_value(
+    id: GlobalId,
+    path: Vec<Projection>,
+    value: &EvalVal,
+    stuck: u64,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) {
+    if matches!(value, EvalVal::Unknown | EvalVal::Neutral) || store.stuck_divisors != stuck {
+        return;
+    }
+    let env = globals as *const GlobalEnv as usize;
+    if let Some(scope) = store
+        .erasure_scope
+        .as_mut()
+        .filter(|scope| scope.env == env)
+    {
+        scope
+            .values
+            .entry(id)
+            .or_default()
+            .insert(path, value.clone());
+    }
 }
 
 /// A constructor's type with its proofs and refinements erased as its fields'
@@ -3339,11 +3410,31 @@ fn eval_type(env: &[EvalVal], ty: &Term, globals: &GlobalEnv, store: &mut EvalSt
     value
 }
 
-/// Run the evaluator loop, opening the erasure scope if no outer call has.
+/// Run the evaluator loop, in a scope of its own if none is open.
 fn run_scoped(ctl: machine::Ctl<'_>, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
     if store.erasure_scope.is_some() {
         return machine::run(ctl, globals, store);
     }
+    with_program_scope(globals, store, |store| machine::run(ctl, globals, store))
+}
+
+/// Do `work` in one scope: a constant that it evaluates more than once, in any
+/// number of [`eval`], [`apply`] and [`run_io`] calls, is evaluated at the first
+/// use and its value kept until `work` ends.
+///
+/// # Panics
+///
+/// If a scope is already open on `store`, or if `store`'s checked `Nat` is not
+/// one of `globals`.
+pub fn with_program_scope<R>(
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+    work: impl FnOnce(&mut EvalStore) -> R,
+) -> R {
+    assert!(
+        store.erasure_scope.is_none(),
+        "an evaluation scope is already open"
+    );
     if let Some(ids) = store.checked_nat {
         let parent = |id| globals.constructor(id).map(|(ind, _)| ind.id);
         assert!(
@@ -3355,11 +3446,10 @@ fn run_scoped(ctl: machine::Ctl<'_>, globals: &GlobalEnv, store: &mut EvalStore)
     store.erasure_scope = Some(ErasureScope {
         env: globals as *const GlobalEnv as usize,
         bodies: HashMap::new(),
+        values: HashMap::new(),
         constructors: HashMap::new(),
     });
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        machine::run(ctl, globals, store)
-    }));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(store)));
     store.erasure_scope = None;
     store.in_type = false;
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))

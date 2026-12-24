@@ -5,7 +5,9 @@
 //! depth of the object-level computation. Each pending piece of work that the
 //! recursive evaluator kept in a Rust frame is a [`Kont`] on the heap instead.
 //! A tail position (a β-reduced body, a selected method, the last argument
-//! applied to an eliminator method) pushes nothing.
+//! applied to an eliminator method) pushes nothing. Unfolding a constant
+//! pushes one entry, popped when its body has a value; a function's body has
+//! one at once.
 //!
 //! Evaluation order is unchanged: call-by-value, operator before argument,
 //! left to right, the selected method before its constructor arguments and
@@ -361,6 +363,9 @@ enum Kont<'a> {
     PairSnd(Rc<Env>, TermRef<'a>),
     PairMake(EvalVal),
     Project(Vec<Projection>),
+    /// The value is this constant's, at this projection path: keep it. With it,
+    /// how many divisors were stuck before it was evaluated.
+    Keep(GlobalId, Vec<Projection>, u64),
     LetBody(Rc<Env>, TermRef<'a>),
     /// The value is the scrutinee of this eliminator.
     Elim(ElimCx<'a>),
@@ -575,7 +580,11 @@ fn eval_step<'a>(
             } else {
                 match globals.lookup(*id) {
                     Some(Decl::Transparent { body, ty, .. }) => {
+                        if let Some(value) = kept_value(*id, &[], globals, store) {
+                            return Ctl::Return(value);
+                        }
                         let computational = erased_transparent_body(*id, body, ty, globals, store);
+                        stack.push(Kont::Keep(*id, Vec::new(), store.stuck_divisors));
                         return Ctl::Eval(Rc::new(Env::new()), TermRef::owned(computational));
                     }
                     Some(Decl::Primitive { reduction, .. }) => match reduction {
@@ -716,8 +725,11 @@ fn project_step<'a>(
         }
         Term::Const { id, .. } => {
             if let Some(Decl::Transparent { body, ty, .. }) = globals.lookup(*id) {
+                if let Some(value) = kept_value(*id, &path, globals, store) {
+                    return Ctl::Return(value);
+                }
                 let computational = erased_transparent_body(*id, body, ty, globals, store);
-                Ctl::Project(Rc::new(Env::new()), TermRef::owned(computational), path)
+                project_constant(*id, TermRef::owned(computational), path, stack, store)
             } else {
                 stack.push(Kont::Project(path));
                 Ctl::Eval(env, tref)
@@ -728,6 +740,52 @@ fn project_step<'a>(
             Ctl::Eval(env, tref)
         }
     }
+}
+
+/// Evaluate the component of constant `id` at the non-empty `path`, and keep
+/// the value at the point where the body stops being a written-out pair. A
+/// computed record is then evaluated once for all its fields, while a component
+/// of a written-out pair is evaluated without the others.
+fn project_constant<'a>(
+    id: GlobalId,
+    body: TermRef<'a>,
+    mut path: Vec<Projection>,
+    stack: &mut Vec<Kont<'a>>,
+    store: &EvalStore,
+) -> Ctl<'a> {
+    let mut node = body;
+    let mut used = 0;
+    loop {
+        let step = match (node.get(), path.get(used)) {
+            // At the end of the path an ascription stays: it can mark a type.
+            (Term::Ascript(..), Some(_)) => Step::Ascribed,
+            (Term::Pair(..), Some(side)) => {
+                used += 1;
+                match side {
+                    Projection::Fst => Step::PairFst,
+                    Projection::Snd => Step::PairSnd,
+                }
+            }
+            _ => break,
+        };
+        node = node.sub(step);
+    }
+    let env = Rc::new(Env::new());
+    if used < path.len() {
+        let rest = path[used..].to_vec();
+        if matches!(
+            node.get(),
+            Term::Proj1(_) | Term::Proj2(_) | Term::Const { .. }
+        ) {
+            // These find the component without evaluating the rest.
+            stack.push(Kont::Keep(id, path, store.stuck_divisors));
+            return Ctl::Project(env, node, rest);
+        }
+        path.truncate(used);
+        stack.push(Kont::Project(rest));
+    }
+    stack.push(Kont::Keep(id, path, store.stuck_divisors));
+    Ctl::Eval(env, node)
 }
 
 /// `apply f u` (`42 §3.2`).
@@ -905,6 +963,7 @@ fn saturate(
             && matches!(*symbol, "div_int" | "mod_int")
             && matches!(&args[..], [_, by] if eval_to_bigint(by) == Some(BigInt::from(0u8)))
         {
+            store.stuck_divisors += 1;
             return EvalVal::Neutral;
         }
         return prim_reduce_inner(symbol, &args);
@@ -1325,6 +1384,10 @@ fn resume<'a>(
             Ctl::Return(make_pair(fst, value, store))
         }
         Kont::Project(path) => Ctl::Return(project_value(value, &path)),
+        Kont::Keep(id, path, stuck) => {
+            keep_value(id, path, &value, stuck, globals, store);
+            Ctl::Return(value)
+        }
         Kont::LetBody(env, body) => Ctl::Eval(extend(&env, value), body),
         Kont::Elim(cx) => Ctl::Elim(cx, value),
         Kont::Refl => Ctl::Return(EvalVal::ReflVal {
