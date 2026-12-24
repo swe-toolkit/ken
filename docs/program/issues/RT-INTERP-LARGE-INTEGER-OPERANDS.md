@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-LARGE-INTEGER-OPERANDS
 title: "ken run stops with an internal error when bytes_at, bytes_slice or UInt64 addition gets an integer of 2^63 or more. Accept every integer the type allows"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T2

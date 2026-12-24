@@ -60,8 +60,12 @@ standard input.
 - An invalid expression prints `invalid regular expression: ` and the reader's
   own text.
 
-**Divergences to state:** `-b` is refused by name; a back-reference is refused;
-paths stay inside the working directory.
+**Divergences to state:** `-b` is refused by name; a back-reference, a repeat
+count above 255 and more than 255 digits are refused; paths stay inside the
+working directory. The four that every tool may state (`evt_3bjbtwcp2k4n4`,
+`evt_3jp842vvmg5fn`). Accepted on 2026-12-24: `POSIXLY_CORRECT` is ignored; an
+offset beyond 64 bits gives GNU's error with another size; help and version text
+is the tool's own; a signal leaves the pieces, which needs no row.
 
 If a fixed input is false on the landed base, stop and report the mismatch;
 do not build around it.
