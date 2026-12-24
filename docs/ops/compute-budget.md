@@ -123,6 +123,23 @@ does the **comprehensive** work.
   laptop never runs a full-workspace build. Only one identity drives the push;
   the compute story is unchanged (`../program/04-git-and-integration.md`).
 
+### 4a. Reproduce CI's optimized build
+
+CI's shard build compiles Ken's libraries at level 2, and local builds use
+level 0. `scripts/ci-rustc-timing.py` sets the level and lists the units. For a
+failure that appears only in CI, run the test the way CI builds it:
+
+```sh
+CARGO_TARGET_DIR=$PWD/target/ci-level-2 CI_RUSTC_TIMING_WORKSPACE=$PWD \
+  CI_RUSTC_TIMING_LOG=$PWD/target/ci-level-2.jsonl \
+  RUSTC_WRAPPER=$PWD/scripts/ci-rustc-timing.py \
+  scripts/ken-cargo test -p <crate> --test <name>
+```
+
+Keep the separate target directory. Cargo does not see the level, so in
+`target/` it would reuse the level 0 libraries. The first build takes several
+minutes, because `RUSTC_WRAPPER` replaces `sccache`.
+
 ## 5. Phase the teams (don't run all 8 hot)
 
 The roadmap is dependency-ordered; exploit it. On this box, keep **~2–3 teams
