@@ -59,6 +59,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 ## Stop
 
 The names read before a failure cannot be kept without a new catalog function.
+Reached for a named list of more than 10 MiB whose later read fails, and ruled
+(2026-12-24): state that divergence here, with a row for a later read of a small
+list. `CAT-SYSTEM-IO-FOLD-STDIN` removes it.
 
 Checks: 8 fired: `--total=always` separates the defect from the default, which
 the landed rows cannot. 4 fired: each `mv` cause was injected into GNU `mv` here.

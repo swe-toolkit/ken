@@ -24,6 +24,11 @@ out of stack.
 - `reverse` in `Data.Collections.Derived` appends to the reversed tail at every
   step. The tools `cksum`, `env`, `ls`, `mv` and `sha256sum` use it on their
   operand lists, and `env` and `mv` on octets.
+- **`csplit` uses it on the lines of its input.** With a negative offset it holds
+  the lines since the last cut and reverses them. `csplit in /S/-1` in `ken run`
+  with 1000 lines before the match takes 49 s of processor time, and 28 s with a
+  linear reversal (about 20 s is start-up). With 3000 lines and `/S/-2` it had not
+  ended after 206 s; the linear one takes 42 s (`evt_61jcdmy5kjns6`).
 - The function with an accumulator exists four times:
 
 | Where | Name | Law |
@@ -55,7 +60,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   imports it; no trusted identity is added.
 - **AC-2.** A row reverses 20,000 elements on an 8 MiB stack in both lanes, with
   the function that the tools call. The old `reverse` fails it.
-- **AC-3.** Mutation: drop the last element, then swap two; the law refuses each.
+- **AC-3.** `csplit` calls the linear function on its held lines, whichever form
+  `reverse` keeps. Its cost notes state the time measured for 1000 and 3000 held
+  lines, and the time grows with the lines, not with their square.
+- **AC-4.** Mutation: drop the last element, then swap two; the law refuses each.
   CI is green.
 
 ## Stop
