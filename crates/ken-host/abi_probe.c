@@ -51,7 +51,6 @@ int main(void) {
     printf("SYS_GETDENTS64=%lld\n", (long long)SYS_getdents64);
     printf("SYS_MMAP=%lld\n", (long long)SYS_mmap);
     printf("SYS_MUNMAP=%lld\n", (long long)SYS_munmap);
-    printf("ERRNO_ENOENT=%lld\n", (long long)ENOENT);
     printf("ERRNO_EEXIST=%lld\n", (long long)EEXIST);
     printf("ERRNO_ENOTDIR=%lld\n", (long long)ENOTDIR);
     return 0;

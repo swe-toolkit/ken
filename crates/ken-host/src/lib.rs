@@ -416,6 +416,14 @@ mod linux {
         .map_err(io::Error::from)
     }
 
+    /// Whether `leaf` names a FIFO. The entry is only held, so this needs no
+    /// permission on it and does not wait for a reader.
+    pub(super) fn is_fifo_at(parent: &Handle, leaf: &PathComponent) -> io::Result<bool> {
+        use std::os::unix::fs::FileTypeExt;
+        let held = open_at(parent, leaf, OpenRequest::Metadata)?;
+        Ok(file(&held)?.metadata()?.file_type().is_fifo())
+    }
+
     pub(super) fn open_resource_at(
         parent: &Handle,
         leaf: &PathComponent,
@@ -593,14 +601,9 @@ mod linux {
         Ok(bytes)
     }
 
-    pub(super) fn replace(handle: &Handle, bytes: &[u8]) -> io::Result<()> {
-        let mut file = file(handle)?;
-        file.set_len(0)?;
-        file.seek(SeekFrom::Start(0))?;
-        file.write_all(bytes)?;
-        file.sync_all()
-    }
-
+    /// The handle's `O_APPEND` puts each write at the end of the file, whoever
+    /// wrote there last. The seek only refuses an entry that has no end, such
+    /// as a FIFO.
     pub(super) fn append(handle: &Handle, bytes: &[u8]) -> io::Result<()> {
         let mut file = file(handle)?;
         file.seek(SeekFrom::End(0))?;
@@ -1116,6 +1119,28 @@ pub fn probe_directory_at(parent: &RootedHandle, leaf: &PathComponent) -> HostRe
     }
 }
 
+/// Whether a leaf names a FIFO, asked before a write-only open, which would
+/// wait for a reader. A whole-file write or append has no handle to keep, so
+/// both lanes refuse a FIFO instead of waiting.
+pub fn is_fifo_at(parent: &RootedHandle, leaf: &PathComponent) -> HostResult<bool> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::is_fifo_at(&parent.inner, leaf).map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (parent, leaf);
+        unsupported()
+    }
+}
+
+/// The error for appending to a FIFO: the one that seeking to its end gives.
+#[cfg(target_os = "linux")]
+pub fn append_to_fifo_error_v1() -> io::Error {
+    io::Error::from_raw_os_error(libc::ESPIPE)
+}
+
 pub fn open_resource_at_v1(
     parent: &RootedHandle,
     leaf: &PathComponent,
@@ -1357,19 +1382,6 @@ pub fn read_directory_batch(handle: &ResourceHandleV1) -> io::Result<DirectoryBa
     {
         let _ = handle;
         Err(io::ErrorKind::Unsupported.into())
-    }
-}
-
-pub fn replace(handle: &RootedHandle, bytes: &[u8]) -> HostResult<()> {
-    assert_current_target_abi()?;
-    #[cfg(target_os = "linux")]
-    {
-        linux::replace(&handle.inner, bytes).map_err(Into::into)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (handle, bytes);
-        unsupported()
     }
 }
 
@@ -1758,7 +1770,7 @@ mod tests {
         // trips `parse_probe`'s "duplicate probe fact". Those pre-existing gates
         // are the real first line for duplicates; this anchor is not, and does
         // not claim to be.
-        const EXPECTED_ABI_FACT_NAMES: [&str; 45] = [
+        const EXPECTED_ABI_FACT_NAMES: [&str; 44] = [
             "POINTER_WIDTH",
             "POINTER_ALIGNMENT",
             "C_CHAR_WIDTH",
@@ -1801,7 +1813,6 @@ mod tests {
             "SYS_GETDENTS64",
             "SYS_MMAP",
             "SYS_MUNMAP",
-            "ERRNO_ENOENT",
             "ERRNO_EEXIST",
             "ERRNO_ENOTDIR",
         ];
