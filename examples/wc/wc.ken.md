@@ -645,7 +645,7 @@ read before the first file is counted.
 
 If reading the list fails part way, the names up to there are counted, also one
 that has not ended. Then the failure is reported, and the total is printed if it
-was asked for.
+was asked for. If F is a regular file, nothing is counted.
 
 ```ken
 -- Standard input as no operand named it, a named operand, or only a message: for
@@ -1459,7 +1459,7 @@ These are GNU's codes.
 
 ## Divergences from GNU
 
-Measured against coreutils 9.7 with `LC_ALL=C`. All but the last five have test
+Measured against coreutils 9.7 with `LC_ALL=C`. All but the last six have test
 rows:
 
 - **Standard input that is a regular file** is aligned as a pipe is, because a
@@ -1492,6 +1492,11 @@ rows:
   message is `wc: -: read error: REASON`. GNU counts nothing and prints
   `wc: cannot read file names from '-'`, but a program cannot ask what kind of
   file its standard input is.
+- **A list in a file of more than 10 MiB**, when a read fails, is treated as a
+  smaller one is: nothing is counted, and the message is
+  `wc: cannot read file names from 'F'`. GNU counts the names it had read and
+  prints `wc: F: read error: REASON`. `foldFile` does not return the state that
+  it had reached.
 - **Sizes out of reach.** A file of 2^53 octets or more prints
   `File too large`.
 

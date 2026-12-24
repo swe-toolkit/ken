@@ -908,6 +908,20 @@ fn ken_run_counts_nothing_when_a_list_in_a_file_fails() {
     assert_eq!(ran, (Some(1), String::new(), message.into()));
 }
 
+/// AC-1. Promise class: normative compatibility vector (GNU's answer for this
+/// list). The first read gives both names, and the second one fails. The row
+/// shows that the tool still counts nothing after a later read. It does not show
+/// what GNU does with a list of more than 10 MiB: GNU counts the names it had.
+#[test]
+fn ken_run_counts_nothing_when_a_later_read_of_a_list_fails() {
+    let failing =
+        "if (offset > 0) { errno = EIO; return -1; }\nreturn next(fd, buf, count, offset);";
+    let args = &["--files0-from=f", "--total=always"];
+    let ran = with_reads(failing, args, b"a\0b\0");
+    let message = "wc: cannot read file names from 'f'\n";
+    assert_eq!(ran, (Some(1), String::new(), message.into()));
+}
+
 /// A divergence. Promise class: normative compatibility vector for the tool's
 /// own answer. The second read of a file fails. GNU prints what it had counted
 /// before that, here `   1 4096 f`, and the same message. The tool prints zeros.
