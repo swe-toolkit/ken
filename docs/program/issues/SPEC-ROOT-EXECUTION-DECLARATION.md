@@ -1,7 +1,7 @@
 ---
 id: SPEC-ROOT-EXECUTION-DECLARATION
 title: "The compiler accepts `RootExecution Allow` in a program header and refuses to run as root without it, but no chapter of the spec says so. State the syntax, the check and the terminal outcome"
-status: ready
+status: merged
 owner: spec
 size: S
 tier: T1

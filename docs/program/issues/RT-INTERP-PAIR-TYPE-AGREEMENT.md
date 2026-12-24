@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-PAIR-TYPE-AGREEMENT
 title: "ken run stops with \"program evaluated to an open hole\" when a match on an index returns a non-empty list of pairs of plain data. The same program runs when the pair type has a name, so the answer depends on how a type is written"
-status: active
+status: merged
 owner: foundation
 size: M
 tier: T1

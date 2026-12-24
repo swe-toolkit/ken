@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-NESTED-FIELD-MATCH-RUNS-RECURSION
 title: "In ken run, a match that only opens a nested field runs the whole recursion under it, and can stop a program with a fault it never asked for"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1
