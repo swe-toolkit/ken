@@ -312,6 +312,10 @@ fn new_jit_module() -> Result<JITModule, CraneliftBackendError> {
         "ken_text_v1_nfc",
         ken_runtime_support::text::ken_text_v1_nfc as *const u8,
     );
+    builder.symbol(
+        "ken_activation_v1_loop_head",
+        crate::loop_release::ken_activation_v1_loop_head as *const u8,
+    );
     Ok(JITModule::new(builder))
 }
 

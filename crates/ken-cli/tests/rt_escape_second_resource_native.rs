@@ -652,18 +652,19 @@ fn region_capacity_escape_second_read_reports_typed_invocation_nodes() {
         let profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
         assert_eq!(profile.invocation.nodes, 64);
 
-        // Counts are monotonic, so the normal-return end count is the
+        // Nothing is released, so the live count at the normal return is the
         // activation's invocation-node high-water mark.
         let mut ample = profile;
         ample.invocation.nodes = 4096;
         let measured = measured_differential_with_profile("region-node-ample", &source, ample);
         assert_native_matches_interpreter("region-node-ample", &measured.diff);
         assert_eq!(measured.diff.native.exit_status, 0);
-        let need = measured
+        let end = measured
             .region_end
             .expect("normal return records region end")
-            .invocation
-            .nodes;
+            .invocation;
+        assert_eq!(end.released, ken_host::RegionCountsV1::default());
+        let need = end.live.nodes;
         assert!(need >= 2, "witness must allocate: {need}");
         let need_limit = usize::try_from(need).unwrap();
         eprintln!("region capacity witness: invocation nodes need={need}");

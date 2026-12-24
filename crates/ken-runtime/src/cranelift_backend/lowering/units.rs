@@ -2452,7 +2452,7 @@ impl Lowering<'_> {
         // read here, from its emitted instructions, before it is defined.
         self.worker_demand.observe(id, &ctx.func, true)?;
         // Last, so every validator above read the Function with its calls.
-        self.loop_self_tail_calls(id, ctx, module.isa())?;
+        self.loop_self_tail_calls(module, id, ctx)?;
         let Some(scratch) = self.tail_calls.hold_for_tail_call_cycles(id, ctx, scratch) else {
             return Ok(());
         };

@@ -20,6 +20,7 @@
 //! call with work left after it, such as a bracket's release or a control-stack
 //! check, stays a call and enters the loop anew.
 
+use super::loop_head::LoopHead;
 use super::scratch_slots::{define_with_merged_slots, ScratchSlots};
 use super::self_tail_call::{
     direct_callee, enter_own_frame, match_tail_call, remove_from, StackAddressPin, TailCall,
@@ -232,7 +233,7 @@ impl TailCallFacts {
             UserFuncName::user(0, run.as_u32()),
             loop_signature.clone(),
         );
-        build_loop(module, &mut func, &bodies, &layouts, outcome);
+        build_loop(module, &mut func, &bodies, &layouts, outcome, self.loop_release)?;
         let unshared = ScratchSlots::default();
         self.define(module, run, Context::for_function(func), &unshared)?;
 
@@ -324,7 +325,8 @@ fn build_loop<M: Module>(
     bodies: &[FuncId],
     layouts: &[&UnitFrameLayout],
     outcome: i32,
-) {
+    loop_release: Option<FuncId>,
+) -> Result<(), CraneliftBackendError> {
     let bodies = bodies
         .iter()
         .map(|body| module.declare_func_in_func(*body, func))
@@ -361,9 +363,11 @@ fn build_loop<M: Module>(
         })
         .collect::<Vec<_>>();
     switch.emit(&mut builder, member, unknown);
+    let mut turns = Vec::new();
     for ((block, body), layout) in runs.into_iter().zip(bodies).zip(layouts) {
         builder.switch_to_block(block);
         let call = builder.ins().call(body, &[frame, services]);
+        turns.push((call, *layout));
         let &[status, next] = builder.inst_results(call) else {
             unreachable!("a body returns a status and the next member")
         };
@@ -387,6 +391,11 @@ fn build_loop<M: Module>(
     builder.ins().trap(TrapCode::unwrap_user(1));
     builder.seal_all_blocks();
     builder.finalize();
+    let head = LoopHead::new(module, func, loop_release)?;
+    for (first, layout) in turns {
+        head.run_before(func, first, layout)?;
+    }
+    Ok(())
 }
 
 fn build_entry<M: Module>(
@@ -542,6 +551,7 @@ impl TailCallFacts {
 
 #[cfg(test)]
 mod tests {
+    use super::super::loop_head::stand_in::{self, Does};
     use super::*;
     use crate::cranelift_backend::artifact::new_jit_module_for_lowering_tests;
     use cranelift_codegen::ir::FuncRef;
@@ -784,7 +794,12 @@ mod tests {
 
     /// Both units, held as `define_finished_function` holds them.
     fn units(shape: Shape) -> Units {
+        units_with(shape, Does::Nothing)
+    }
+
+    fn units_with(shape: Shape, release: Does) -> Units {
         let mut module = new_jit_module_for_lowering_tests().expect("JIT module constructs");
+        let release = stand_in::define(&mut module, release);
         let mut declare = |name: &str, parameters: usize| {
             let mut signature = module.make_signature();
             let word = AbiParam::new(types::I64);
@@ -812,6 +827,7 @@ mod tests {
 
         let mut facts = TailCallFacts::default();
         facts.record_store_scalar(store);
+        facts.record_loop_release(release);
         facts.record_frame(first, first_layout());
         facts.record_frame(second, second_layout());
         type Emit = fn(&mut FunctionBuilder<'_>, [FuncRef; 2], Shape);
@@ -871,6 +887,7 @@ mod tests {
             // million frames of 64 bytes or more are at least 64 MB.
             const STACK_BYTES: usize = 256 * 1024;
             let code = self.module.get_finalized_function(unit) as usize;
+            let services = stand_in::services();
             let mut words = [0_i64; FRAME_WORDS];
             for (offset, word) in layout.inputs.iter().zip(inputs) {
                 words[*offset as usize / 8] = *word;
@@ -885,7 +902,7 @@ mod tests {
                     // envelope names a live frame.
                     let status = unsafe {
                         let run: extern "C" fn(*const i64, i64) -> i64 = std::mem::transmute(code);
-                        run(envelope.as_ptr(), 0)
+                        run(envelope.as_ptr(), services)
                     };
                     (status, *std::hint::black_box(&words))
                 })
@@ -938,6 +955,50 @@ mod tests {
                 "second, count {count}"
             );
         }
+    }
+
+    /// Durable invariant (Architect evt_5x9en5df2hn2s). MEASURED: with a helper
+    /// that renames the last input at every turn but a loop's first, either entry
+    /// returns what the definitions give with the same renaming; the last input
+    /// is the third of `first` and the second of `second`. With one that refuses
+    /// at the second turn, a loop that gets there returns -1. CLAIMED: each
+    /// member's turn releases for that member's inputs, before its body runs.
+    /// THE GAP: hand-built units, and a stand-in for the helper.
+    #[test]
+    fn each_turn_releases_for_the_member_it_runs() {
+        let by_definition = |mut first: bool, mut count: i64, mut x: i64, mut y: i64| loop {
+            let sum = if first { x + 2 * y } else { x };
+            if count == 0 {
+                return sum;
+            }
+            (count, x, y) = if first {
+                (count - 1, sum + 1, 0)
+            } else {
+                (count - 1, sum + 1, 5 + 1)
+            };
+            first = !first;
+        };
+        let mut units = units_with(Shape::Cycle, Does::Renames);
+        assert!(units.define(), "the two units are not on a cycle");
+        for count in [0, 1, 2, 3, 1000] {
+            assert_eq!(
+                units.run(units.first, &first_layout(), &[count, 3, 4]),
+                (0, 0, by_definition(true, count, 3, 4)),
+                "first, count {count}"
+            );
+            assert_eq!(
+                units.run(units.second, &second_layout(), &[count, 3]),
+                (0, 0, by_definition(false, count, 3, 0)),
+                "second, count {count}"
+            );
+        }
+        let mut units = units_with(Shape::Cycle, Does::Refuses);
+        assert!(units.define(), "the two units are not on a cycle");
+        assert_eq!(
+            units.run(units.first, &first_layout(), &[0, 3, 4]),
+            (0, 0, 11)
+        );
+        assert_eq!(units.run(units.first, &first_layout(), &[1, 3, 4]).0, -1);
     }
 
     /// Durable invariant (Architect evt_1da8ndyj6k3gw). MEASURED: `second`

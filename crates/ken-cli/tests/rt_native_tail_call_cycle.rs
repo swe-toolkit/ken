@@ -9,9 +9,9 @@
 //! build made into loops, with every call it kept between their members.
 //! **CLAIMED:** a tail call to another unit of the cycle leaves no native frame
 //! behind, whether or not the loop runs a bracket, and passes on its arguments,
-//! its result and a fault. **GAP:** three programs. Each iteration's nodes are
-//! kept, so the profile's 65,536 invocation nodes bound the counts here
-//! (RT-NATIVE-PER-ITERATION-NODE-RELEASE owns their release).
+//! its result and a fault. **GAP:** three programs. `rt_native_loop_node_release`
+//! pins the other thing a long loop needs: that its iterations' nodes are
+//! released.
 //!
 //! **Promise class:** durable invariants. Each exit status and output is a
 //! normative compatibility vector, computed from the program.

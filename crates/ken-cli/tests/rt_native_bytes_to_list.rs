@@ -160,24 +160,30 @@ fn materialized_list_has_exact_persistent_node_threshold() {
     let root = tempfile::tempdir().unwrap();
     let mut profile = starter_smoke_profile();
     let exe = build("cost", root.path(), "baseline", profile);
-    let empty = observed(&exe, root.path(), b"").region_end.unwrap();
+    let empty_end = observed(&exe, root.path(), b"").region_end.unwrap();
     let octets = b"abcde";
     let n = octets.len() as u64;
-    let full = observed(&exe, root.path(), octets).region_end.unwrap();
+    let full_end = observed(&exe, root.path(), octets).region_end.unwrap();
+    for region in [
+        empty_end.invocation,
+        empty_end.persistent,
+        full_end.invocation,
+        full_end.persistent,
+    ] {
+        assert_eq!(region.released, ken_host::RegionCountsV1::default());
+    }
     // Measured with this fixture and the starter profile: empty uses one
     // persistent node (N1 Nil), leaving a zero-node non-list baseline.
     // Five bytes use six nodes; limit 6 passes and limit 5 requests 6.
-    assert_eq!(empty.persistent.nodes, 1, "zero-length argument is one Nil");
+    let (empty, full) = (empty_end.persistent.live, full_end.persistent.live);
+    assert_eq!(empty.nodes, 1, "zero-length argument is one Nil");
     let baseline = 0;
     let limit = baseline + n + 1;
-    assert_eq!(full.invocation, empty.invocation);
-    assert_eq!(full.persistent.nodes, limit);
-    assert_eq!(full.persistent.words, empty.persistent.words + 2 * n);
-    assert_eq!(full.persistent.data_bytes, empty.persistent.data_bytes);
-    assert_eq!(
-        full.persistent.native_int_limbs,
-        empty.persistent.native_int_limbs
-    );
+    assert_eq!(full_end.invocation, empty_end.invocation);
+    assert_eq!(full.nodes, limit);
+    assert_eq!(full.words, empty.words + 2 * n);
+    assert_eq!(full.data_bytes, empty.data_bytes);
+    assert_eq!(full.native_int_limbs, empty.native_int_limbs);
     profile.persistent.nodes = limit as usize;
     let exe = build("cost", root.path(), "at-limit", profile);
     check_exit(

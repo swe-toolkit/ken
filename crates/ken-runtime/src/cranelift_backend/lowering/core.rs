@@ -3112,7 +3112,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     #[cfg(feature = "px8-ds-test-support")]
     super::calls::declare_flow_arm_marker(&mut module)?;
     let pointer = module.target_config().pointer_type();
-    let mut declare_control_stack = |name, params: &[types::Type]| {
+    let mut declare_activation_helper = |name, params: &[types::Type]| {
         let mut signature = module.make_signature();
         signature.params.extend(params.iter().copied().map(AbiParam::new));
         signature.returns.push(AbiParam::new(types::I64));
@@ -3120,10 +3120,14 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
             .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))
     };
     let control_stack = super::ControlStackHelpers {
-        push: declare_control_stack("ken_activation_v1_cstack_push", &[pointer, types::I64, pointer, types::I64])?,
-        top: declare_control_stack("ken_activation_v1_cstack_top", &[pointer, pointer, pointer])?,
-        pop: declare_control_stack("ken_activation_v1_cstack_pop", &[pointer, types::I64, pointer, types::I64])?,
+        push: declare_activation_helper("ken_activation_v1_cstack_push", &[pointer, types::I64, pointer, types::I64])?,
+        top: declare_activation_helper("ken_activation_v1_cstack_top", &[pointer, pointer, pointer])?,
+        pop: declare_activation_helper("ken_activation_v1_cstack_pop", &[pointer, types::I64, pointer, types::I64])?,
     };
+    let loop_release = declare_activation_helper(
+        "ken_activation_v1_loop_head",
+        &[pointer, pointer, pointer, types::I64],
+    )?;
     let mut region_capacity_sig = module.make_signature();
     region_capacity_sig
         .params
@@ -3205,6 +3209,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         selected_call_issue,
         control_stack,
         record_region_capacity,
+        loop_release,
         selected_call_consume,
         text_nfc,
         native_int: &native_int,
@@ -3423,6 +3428,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         compiler
             .tail_calls
             .record_store_scalar(helpers.boundary_value_abi.store_scalar);
+        compiler.tail_calls.record_loop_release(helpers.loop_release);
         super::units::define_static_continuation_fusion_bodies(
             &mut module,
             &mut compiler,

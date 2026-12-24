@@ -1,6 +1,13 @@
 #![cfg(target_os = "linux")]
 
-use ken_host::{ActivationRegionEndV1, RegionCountsV1};
+use ken_host::RegionCountsV1;
+
+/// All that a run allocated in each region, what its loops released included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Allocated {
+    invocation: RegionCountsV1,
+    persistent: RegionCountsV1,
+}
 
 const F1: &str = include_str!("fixtures/rt_arena_write_f1.ken");
 const F2: &str = include_str!("fixtures/rt_arena_write_f2.ken");
@@ -17,7 +24,7 @@ fn run_source(
     writes_expected: usize,
     profile_multiple: usize,
     payload_bytes_expected: u64,
-) -> ActivationRegionEndV1 {
+) -> Allocated {
     let source = source.to_owned();
     let name = name.to_owned();
     // The landed Inc2 W1 worker measured 2736 KiB resident on a 64-MiB
@@ -104,7 +111,10 @@ fn run_source(
             }
             let end = region_end.expect("ordinary post-entry finish records both region ends");
             eprintln!("ARENA_COST {name} {end:?}");
-            end
+            Allocated {
+                invocation: end.invocation.allocated(),
+                persistent: end.persistent.allocated(),
+            }
         })
         .expect("stated arena-cost worker")
         .join()
@@ -132,8 +142,8 @@ fn subtract_region(higher: RegionCountsV1, lower: RegionCountsV1) -> RegionCount
     }
 }
 
-fn delta(higher: ActivationRegionEndV1, lower: ActivationRegionEndV1) -> ActivationRegionEndV1 {
-    ActivationRegionEndV1 {
+fn delta(higher: Allocated, lower: Allocated) -> Allocated {
+    Allocated {
         invocation: subtract_region(higher.invocation, lower.invocation),
         persistent: subtract_region(higher.persistent, lower.persistent),
     }
@@ -142,9 +152,9 @@ fn delta(higher: ActivationRegionEndV1, lower: ActivationRegionEndV1) -> Activat
 /// Promise: transition sentinel for the first chain-level write cost of this
 /// lowering. `spec/40-runtime/44-capacity.md` specifies resource profiles;
 /// `spec/40-runtime/45-native-backend.md` specifies native execution. The
-/// measurement is the optional native-only `region_end` from published arena
-/// headers; it does not change the shared interpreter effect observation.
-/// CLAIMED: D1 is the first chain level's per-write cost on the current lowering. Its invocation words include the capture of dead binders at that depth and R's inline copy of its environment. It is measured from the region_end header counts.
+/// measurement is all that the optional native-only `region_end` says was
+/// allocated; it does not change the shared interpreter effect observation.
+/// CLAIMED: D1 is the first chain level's per-write cost on the current lowering. Its invocation words include the capture of dead binders at that depth and R's inline copy of its environment. It is measured from the region_end counts.
 /// GAP: The per-write invocation word cost grows by 6 words per earlier chain level, because every later capture record retains each earlier write's HostResult and its two pattern-bound reply values (defect node below). D2 and D3 are not pinned. Fixing capture policy or R's layout lowers D1, and that re-rules the literal. Such a change is not a write regression.
 /// The pinned literal is the fixed F1/F2 fixture's measured baseline, not a
 /// general rule for all payloads, write shapes, or future closure layouts.
@@ -158,8 +168,8 @@ fn ac1_first_chain_level_write_d1() {
     assert_eq!(d1, pinned, "first chain-level write cost changed");
 }
 
-fn ac1_pinned() -> ActivationRegionEndV1 {
-    ActivationRegionEndV1 {
+fn ac1_pinned() -> Allocated {
+    Allocated {
         invocation: RegionCountsV1 {
             nodes: 6,
             words: 103,
@@ -188,7 +198,7 @@ fn ac1_payload_variant_d1() {
 }
 
 /// Promise: durable invariant for F1 at two admitted resource profile limits.
-/// Both runs reach normal return with the same region-end counts.
+/// Both runs reach normal return having allocated the same.
 #[test]
 fn ac1_profile_limits_do_not_affect_end_counts() {
     let f1 = run_source(F1, "F1", 1, 4, 7);

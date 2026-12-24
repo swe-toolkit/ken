@@ -3437,6 +3437,7 @@ fn compiled_module_declarations_account_for_every_fixture_emitter() {
             "ken_activation_v1_cstack_pop",
             "ken_activation_v1_cstack_push",
             "ken_activation_v1_cstack_top",
+            "ken_activation_v1_loop_head",
             "ken_activation_v1_record_region_capacity",
             "ken_selected_call_v1_consume",
             "ken_selected_call_v1_issue",
