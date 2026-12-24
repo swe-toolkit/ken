@@ -296,6 +296,24 @@ fn an_unchanged_closure_parameter() {
     assert_lanes_agree(&go(step), 4, "endendend");
 }
 
+/// `m_pass`, control: two functions of one recursive cycle pass `k` on to each
+/// other as it is, and only the last step calls it. Its native build needs
+/// RT-NATIVE-FUNCTION-PARAMETER-FORWARDED; the repair here must not refuse it.
+#[test]
+fn an_unchanged_closure_parameter_between_two_recursive_functions() {
+    let procedures = r#"
+proc ping (fuel : Nat) (k : Int → HostIO AFull ExitCode)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match fuel { Zero ↦ k (2 : Int); Suc m ↦ pong m k }
+
+proc pong (fuel : Nat) (k : Int → HostIO AFull ExitCode)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match fuel { Zero ↦ k (3 : Int); Suc m ↦ ping m k }
+"#;
+    let body = r#"ping (Suc (Suc Zero)) (\a. say (bytes_encode "end") (4 : Int))"#;
+    assert_lanes_agree(&format!("{procedures}{}", main(body)), 4, "end");
+}
+
 /// `t1_nok`, control: the same recursion without a closure.
 #[test]
 fn a_recursive_call_without_a_closure() {
