@@ -415,3 +415,30 @@ fn a_failed_v_write_exits_1_after_making_every_directory() {
         vec![b"a/".to_vec(), b"b/".to_vec(), b"file".to_vec()]
     );
 }
+
+/// GNU forgets why a write failed when a message on stderr follows the last
+/// lost line, and then gives no reason.
+///
+/// Promise class: normative compatibility vector, recorded from GNU 9.7.
+#[test]
+fn a_message_after_the_last_lost_line_drops_the_reason() {
+    let exists = "mkdir: cannot create directory 'a': File exists\n";
+    let known = "mkdir: write error: No space left on device\n";
+    let dropped = "mkdir: write error\n";
+    let rows: [(&[&[u8]], &str); 3] = [
+        (&[b"-v", b"b", b"a"], dropped),
+        (&[b"-v", b"b", b"a", b"c"], known),
+        (&[b"-v", b"a", b"b"], known),
+    ];
+    for (args, last) in rows {
+        let ran = run_with(&["a"], args, true);
+        assert_eq!(ran.code, 1, "mkdir {args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stderr),
+            format!("{exists}{last}"),
+            "mkdir {args:?}"
+        );
+        let made = |name: &[u8]| ran.tree.contains(&[name, b"/"].concat());
+        assert!(args[1..].iter().all(|name| made(name)), "mkdir {args:?}");
+    }
+}

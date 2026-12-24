@@ -78,16 +78,19 @@ proc main
                     AFull
                     Status
                     ExitCode
-                    (make_all cap parents verbose operands (MkStatus False (None IOError)))
+                    (make_all cap parents verbose operands (MkStatus False AllWritten))
                     (λstatus. finish status)
               }
           }
       }
   }
 
--- Whether an operand failed, and the error of the last write to stdout that
--- failed.
-data Status = MkStatus Bool (Option IOError)
+-- Whether an operand failed, and what became of stdout.
+data Status = MkStatus Bool Output
+
+-- `Held` is the error of a lost `-v` line after which nothing went to stderr.
+-- `Dropped` is a lost line that a message on stderr followed.
+data Output = AllWritten | Held IOError | Dropped
 
 proc make_all
       (cap : Cap AFull)
@@ -473,8 +476,16 @@ proc fail
             (bytes_concat (t ": ") (bytes_concat (io_error_text reason) (t "\n")))))))
     (λ_.
       match status {
-        MkStatus _ unwritten ↦ host_pure AFull Status (MkStatus True unwritten)
+        MkStatus _ output ↦ host_pure AFull Status (MkStatus True (after_message output))
       })
+
+-- GNU forgets why a write failed when it writes a message to stderr.
+fn after_message (output : Output) : Output =
+  match output {
+    AllWritten ↦ AllWritten;
+    Held _ ↦ Dropped;
+    Dropped ↦ Dropped
+  }
 
 -- Under -v, one line on stdout. A failed write is remembered for the end
 -- of the run, as GNU does, and the run goes on.
@@ -502,8 +513,7 @@ proc announce
             Ok _ ↦ host_pure AFull Status status;
             Err cause ↦
               match status {
-                MkStatus failed _ ↦
-                  host_pure AFull Status (MkStatus failed (Some IOError cause))
+                MkStatus failed _ ↦ host_pure AFull Status (MkStatus failed (Held cause))
               }
           })
   }
@@ -517,18 +527,23 @@ proc announce
   stderr says so with GNU's `Try` line. Or a `-v` line could not be
   written, and stderr ends with `mkdir: write error: REASON`.
 
+GNU gives the reason for a failed write only if it is still known at the end.
+A message on stderr after the last lost line makes GNU forget it, and the line
+is then `mkdir: write error`.
+
 ```ken
 proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
   match status {
-    MkStatus failed unwritten ↦
-      match unwritten {
-        Some cause ↦
+    MkStatus failed output ↦
+      match output {
+        Dropped ↦ say (t "mkdir: write error\n") (ExitCode.Failure 1);
+        Held cause ↦
           say
             (bytes_concat
               (t "mkdir: write error: ")
               (bytes_concat (io_error_text cause) (t "\n")))
             (ExitCode.Failure 1);
-        None ↦
+        AllWritten ↦
           match failed {
             True ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
             False ↦ host_pure AFull ExitCode ExitCode.Success
