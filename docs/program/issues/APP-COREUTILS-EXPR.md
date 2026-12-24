@@ -63,6 +63,12 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   span only (Architect `evt_41ydqnye3p9kf`). Parse first, so that a bad pattern
   keeps its own reason, then ask `basic_regex_has_group`. A back-reference is
   refused with the package's reason.
+- **Three more stated divergences**, each with its own row (Steward,
+  2026-12-24): a repeat count above 255 is refused with `Regular expression too
+  big`, where GNU's bound is 32767; a pipe whose reader has gone gives `write
+  error: Broken pipe` and exit 3, where SIGPIPE ends GNU; and with standard
+  output closed the tool exits with the value's status, where GNU reports a
+  write error and exits 3.
 - `:` and `match` call `basic_regex_match_span (at_line_start r) line`.
 - The tool holds no matching code and no integer reader of its own.
 
