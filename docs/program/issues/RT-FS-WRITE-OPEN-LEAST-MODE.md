@@ -1,7 +1,7 @@
 ---
 id: RT-FS-WRITE-OPEN-LEAST-MODE
 title: "append_file under ken run can overwrite what another process appended, and write_file asks for read permission it does not need. Open a file for writing with only the mode the operation needs"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2

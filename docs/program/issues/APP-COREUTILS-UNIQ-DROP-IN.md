@@ -58,6 +58,10 @@ as OUTPUT is standard output. OUTPUT is created or emptied.
 are not dropped from the next field: with `-f1`, `a b` and `a  b` differ.
 Fields are skipped before bytes. The first line of a group is printed.
 
+`-u` with `-D` prints every line of a repeated group but the last. With
+`POSIXLY_CORRECT` the first operand ends the options. With `_POSIX2_VERSION`
+from 200112 to 200808, `+N` is a file name.
+
 **Numbers.** SP and `+` may precede the digits. A number of any size is taken:
 `-w 99999999999999999999999` compares whole lines. `-N` is an old form of
 `-f N`: `-12` and `-1 -2` both skip 12 fields, and `-1c` is `-f1 -c`. `+N` is
@@ -89,7 +93,10 @@ delayed, so timing is not compared.
 **Divergences to state**, each with its own row: `--help` and `--version` print
 the tool's own text; paths stay inside the working directory; a pipe whose
 reader has gone gives a write error, not SIGPIPE; a closed standard output is
-not reported.
+not reported; a closed standard input reads as empty, where GNU reports a bad
+file descriptor; a named pipe as INPUT or OUTPUT gives `Illegal seek`; a new
+OUTPUT name that ends in `/` gives `No such file or directory`, where GNU gives
+`Is a directory`.
 
 If a fixed input is false on the landed base, stop and report the mismatch;
 do not build around it.
