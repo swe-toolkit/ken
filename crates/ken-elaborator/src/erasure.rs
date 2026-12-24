@@ -3186,6 +3186,44 @@ impl NativeLoweringPlanCollector {
         })
     }
 
+    /// True iff lowering the host computation `term` in direct style reaches
+    /// a registered Finalizer: the static Effect route refuses one. Follows
+    /// the places that lowering goes on to: a `let`'s body, a `Vis`'s
+    /// continuation and a match's arms. A match's own scrutinee is not such a
+    /// place; it chooses its route itself.
+    fn ends_in_a_release(
+        &self,
+        owner: &StableSymbol,
+        term: &CheckedCoreBodyTerm,
+        spine: &CheckedHostSpineV1,
+    ) -> bool {
+        match term {
+            CheckedCoreBodyTerm::Lambda { body, .. } | CheckedCoreBodyTerm::Let { body, .. } => {
+                self.ends_in_a_release(owner, body, spine)
+            }
+            CheckedCoreBodyTerm::Match(view) => view
+                .branches
+                .iter()
+                .any(|branch| self.ends_in_a_release(owner, &branch.method, spine)),
+            _ => {
+                let Some((constructor, args)) = constructor_application_spine(term) else {
+                    return false;
+                };
+                let (true, [.., operation, continuation]) =
+                    (constructor.symbol == spine.vis, args.as_slice())
+                else {
+                    return false;
+                };
+                checked_subterm_any(operation, &mut |subterm| {
+                    matches!(subterm, CheckedCoreBodyTerm::ConstructorReference(constructor)
+                        if constructor.checked_node_id.is_some_and(|node_id| {
+                            self.bracket_acquire_of.contains_key(&(owner.clone(), node_id))
+                        }))
+                }) || self.ends_in_a_release(owner, continuation, spine)
+            }
+        }
+    }
+
     fn consume_bracket_constructor(
         &mut self,
         owner: &StableSymbol,
@@ -6974,8 +7012,9 @@ fn lower_checked_host_computation(
 /// The Ret branch of an outer bind that must run inside its scrutinee's Ret
 /// arm: `bind (bind m k1) k2` where `m` holds a region's Finalizer but not its
 /// Acquire. Keyed on checked shape and region identity only, so both erasure
-/// passes decide alike. A release inside `k1` or `k2` is excluded: it would
-/// leave its region and take the static Effect route.
+/// passes decide alike. Two kinds of step are excluded, because a release would
+/// take the static Effect route: a `k1` or `k2` that holds a release without
+/// its Acquire, and one that ends in a whole bracket no bind consumes.
 fn split_left_nested_bind_ret(
     view: &checked_core::CheckedCoreMatchView,
     computational: bool,
@@ -7000,9 +7039,12 @@ fn split_left_nested_bind_ret(
     ) else {
         return Ok(None);
     };
+    let runs_in_direct_style = |step: &CheckedCoreBodyTerm| {
+        !plans.splits_region(owner, step) && !plans.ends_in_a_release(owner, step, spine)
+    };
     Ok((plans.splits_region(owner, &inner.scrutinee)
-        && !plans.splits_region(owner, &inner.branches[inner_ret].method)
-        && !plans.splits_region(owner, &view.branches[outer_ret].method))
+        && runs_in_direct_style(&inner.branches[inner_ret].method)
+        && runs_in_direct_style(&view.branches[outer_ret].method))
         .then_some(outer_ret))
 }
 

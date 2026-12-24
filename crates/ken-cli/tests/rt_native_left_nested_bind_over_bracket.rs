@@ -20,7 +20,7 @@
 //! THE GAP: the order against the release is not visible here;
 //! `rt_native_nested_outcome_order` observes it. No program was found in which
 //! `k1` or `k2` holds a release whose acquire is outside it, nor one that
-//! reaches a route that would drop the outer step, so the guard and the three
+//! reaches a route that would drop the outer step, so that guard and the three
 //! refusals for them have no row.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -222,6 +222,43 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 "#,
         10,
         "",
+    );
+}
+
+/// The inner step is a bracket that no bind of its own settles, so its release
+/// is where that step ends. Such binds stay on the data route.
+#[test]
+fn the_inner_step_ends_in_a_bracket() {
+    agrees(
+        r#"
+proc prints (s : String) (n : Int) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Unit Body (say s) (λ_. gives n)
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Out ExitCode
+    (host_bind AFull Out Out (buffer (prints "a" (1 : Int))) (λ_. buffer (prints "b" (2 : Int))))
+    (λo. host_bind AFull Unit ExitCode (say "end") (λ_. exit (num o)))
+"#,
+        2,
+        "abend",
+    );
+}
+
+/// The middle step ends in its own answer and the last one in a bracket.
+#[test]
+fn a_chain_of_three_ends_in_a_bracket() {
+    agrees(
+        r#"
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Out ExitCode
+    (host_bind AFull Int Out
+      (host_bind AFull Out Int (buffer (gives (1 : Int))) (λo. pure (plus (num o) (1 : Int))))
+      (λn. host_bind AFull Unit Out (say "m") (λ_. buffer (gives (plus n (4 : Int))))))
+    (λo. host_bind AFull Unit ExitCode (say "end") (λ_. exit (num o)))
+"#,
+        6,
+        "mend",
     );
 }
 
