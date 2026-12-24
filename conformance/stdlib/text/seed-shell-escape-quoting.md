@@ -1,9 +1,10 @@
 # Data.Text.ShellEscape conformance seed
 
 Spec: `spec/50-stdlib/87-shell-escape-quoting.md`.
-Frames: `SPEC-TEXT-SHELL-ESCAPE-QUOTING`, AC-2, and
-`CAT-TEXT-SHELL-ESCAPE-LEADING-HASH-TILDE`, AC-1, and
-`SPEC-DATA-TEXT-SHELL-ESCAPE-OPERAND`, AC-3.
+Frames: `SPEC-TEXT-SHELL-ESCAPE-QUOTING`, AC-2;
+`CAT-TEXT-SHELL-ESCAPE-LEADING-HASH-TILDE`, AC-1;
+`SPEC-DATA-TEXT-SHELL-ESCAPE-OPERAND`, AC-3; and
+`APP-COREUTILS-SHELL-QUOTE-ADOPTION`, AC-1.
 Original chapter and package checkpoint: `2a7edbc156ecdf4fad03b8a2df2e97b37c967517`.
 
 This structured seed specifies library values, not complete diagnostic
@@ -223,6 +224,40 @@ operand octets     double  output
 - test: `printf_operand_quoting_matches_c_locale_vectors` in
   `cat_data_text_shell_escape`.
 
+## Always-quoted diagnostic names
+
+**RED-UNTIL-APP-COREUTILS-SHELL-QUOTE-ADOPTION**
+
+- spec: §7 and §§2–4.
+- promise class: normative compatibility vector.
+- given: call `shell_escape_always_bytes` and `shell_escape_bytes` on
+  these byte sequences.
+- expect: the exact guards and output bytes are:
+
+| Input bytes | needs quote | double | always-quoted bytes | selective bytes |
+| --- | --- | --- | --- | --- |
+| `[66 69 6c 65]` | false | false | `[27 66 69 6c 65 27]` | `[66 69 6c 65]` |
+| `[69 74 27 73]` | true | true | `[22 69 74 27 73 22]` | `[22 69 74 27 73 22]` |
+| `[61 27 28 62]` | true | false | `[27 61 27 5c 27 27 28 62 27]` | `[27 61 27 5c 27 27 28 62 27]` |
+| `[]` | true | false | `[27 27]` | `[27 27]` |
+| `[00]` | true | false | `[27 27 24 27 5c 30 30 30 27]` | `[27 27 24 27 5c 30 30 30 27]` |
+
+- measured: none; the expected values are derived from §7 and the
+  existing §2–4 contract, not from execution.
+- claimed: the always-quoted operation wraps even an operand the selective
+  operation leaves bare, uses double quotes when eligible, and otherwise
+  reuses the single-quote body. It agrees with `shell_escape_bytes` for
+  each listed operand whose needs-quote guard holds.
+- gap: these finite vectors do not prove the three universal laws or
+  unbounded behavior.
+- why: `file` distinguishes the always-quoted wrapper from the bare case;
+  `it's` and `a'(b` distinguish the double and escaped-single branches;
+  the empty and NUL inputs check the shared body boundaries.
+
+The `double_quoted`, `single_quoted`, and `agrees` proof obligations still
+require checked package proofs without new trust, as §7 states. This seed
+makes no proof-execution claim.
+
 ## Clean-room provenance
 
 The author verified the frame's 20 explicit GNU values and both printable
@@ -238,4 +273,5 @@ not through shell expansion. This was binary I/O only;
 no GNU, Yon, or other reference implementation source was consulted, and
 no material under `local/refs/` was accessed. This is author provenance,
 not a CV contact statement. The seed is a structured corpus artifact; it
-is not itself an executed seed runner.
+is not itself an executed seed runner. The added §7 rows are contract-derived;
+no GNU measurement or test execution is claimed for them.
