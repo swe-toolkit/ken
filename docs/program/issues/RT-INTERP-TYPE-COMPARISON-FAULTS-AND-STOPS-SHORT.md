@@ -49,6 +49,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-0 (Architect), before code.** How the comparison meets a fault in a type
   (it may not answer "equal" because of one), whether the cast by parts comes
   first, and whether `in_the_value_older` is in reach here or is another defect.
+  **Ruled** in `evt_49xr32ghgj5fr`, reference `f9d0720c4`: under a flag set for the
+  types a cast compares, a division by zero is stuck; types written in place are
+  compared part by part. `in_the_value_older` is
+  `RT-INTERP-TYPE-ARGUMENT-FAULTS`.
 - **AC-1.** `behind_a_function` and both inline programs give 1 in both lanes, and
   the two that pass today still do.
 - **AC-2.** A pair type and a function type nested two deep, written in place, give

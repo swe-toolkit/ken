@@ -3,7 +3,7 @@ id: CAT-SYSTEM-IO-FOLD-STDIN
 title: "cat and wc each carry their own loop over standard input, and foldFile forgets what it had counted when a read fails. Give the catalog one fold over standard input, and return the state reached"
 status: ready
 owner: foundation
-size: S
+size: M
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-WC-DROP-IN, APP-COREUTILS-CSPLIT, APP-COREUTILS-WC-MV-FAILURE-PATHS]
@@ -35,8 +35,8 @@ return the state they had reached when a read failed. `cat` and `wc` use them.
   that reads, writes and says when it is done. `csplit` repeats it. `split` and
   `unexpand` each define `stdin_chunk` and `file_chunk`
   (`evt_5bha4weaj5m43`).
-- `wc` and `env` each look a name up in the environment. Take that along only
-  if one existing package is its plain home.
+- Six tools look a name up in the environment. That is
+  `CAT-PROCESS-ENVIRONMENT-LOOKUP`, not this package.
 
 Treat anchors as perishable. If a fixed input is false on the landed base,
 stop and report the mismatch; do not build around it.
@@ -49,15 +49,19 @@ stop and report the mismatch; do not build around it.
 
 ## Acceptance
 
-- **AC-0 (Architect).** Rules the types and the laws, including whether the
-  loop with an effect per chunk is a second operation or the only one, and
-  whether it covers `repeat`. If it does, `split` and `csplit` use it too.
+- **AC-0 (Architect).** Ruled: `evt_6dxactvzn667z`. One public loop, `repeat_turns`,
+  serves both folds, `readDirectoryEntries` and the tools `wc`, `cat`, `head`,
+  `split`, `csplit`, `tac` and `shuf`. `foldl` moves to `Data.Collections.List`, and
+  the bracket helper to `Capability.System.Resource`. The other tools are
+  `APP-COREUTILS-SHARED-INPUT-LOOP`.
 - **AC-1.** Each new arm has a law that states what it carries, as the present
   arms do. No new axiom.
 - **AC-2.** `wc` prints GNU's counts for a file whose second read fails, and
-  follows GNU on both sides of 10 MiB for a list of names. A function of the size
-  with a law serves the second, since a list that long takes minutes to read. Both
-  divergences are removed. Every other row of both tools is unchanged.
+  follows GNU on both sides of 10 MiB for a list of names. A function of the
+  metadata with a law serves the second: only a regular file of at most
+  10,485,760 bytes gives no names. Where GNU then prints a wrong reason, `wc` prints
+  the true one and says so. The two divergences that stand today are removed. Every
+  other row of both tools is unchanged.
 - **AC-3.** Mutations, each red on a named row: return the initial state on a
   failure; stop at a short read. CI is green.
 
