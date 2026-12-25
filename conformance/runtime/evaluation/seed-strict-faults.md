@@ -221,6 +221,60 @@ proc main
 - why: this pins a nonempty prefix independently of the terminal fault. A
   backend that moves the fault before `p` or after `x` fails the same test.
 
+## runtime/evaluation/type-argument-does-not-fault-but-adjacent-value-does
+
+- spec: `42 §2` and `§3.2`; `18a §5.2` (`div_int`).
+- given: a type argument contains a division by zero. The adjacent value
+  argument also uses `div_int`, but its divisor is `2` in the first run.
+  Use writable stdout and capture its bytes in both lanes.
+
+```ken
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+data Indexed : Int → Type where {
+  MkIndexed : (index : Int) → Indexed index
+}
+
+fn pick (_t : Type) (_n : Int) : Int = 1
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  let answer =
+    pick (Indexed (div_int 6 0)) (div_int 6 2)
+  in
+    host_bind
+      APartial
+      (Result IOError Unit)
+      ExitCode
+      (host_console
+        APartial
+        (Result IOError Unit)
+        (write
+          ConsoleStream.Stdout
+          (bytes_encode
+            (match eq_int answer 1 {
+              True ↦ "1";
+              False ↦ "wrong"
+            }))))
+      (λ_. host_pure APartial ExitCode ExitCode.Success)
+```
+
+- expect: both lanes complete normally and write exactly `1` (no newline).
+- control: change only the adjacent value argument to `div_int 6 0`, leaving
+  the type argument unchanged. Both lanes fault on the zero divisor before
+  writing the result. A build refusal or unrelated trap does not count.
+- why: neither argument is read by `pick`, but only the type is outside
+  the strict fault rule. Forcing the type would fail the first run; ignoring
+  the fault in the adjacent value would fail the control.
+- clean-room record: `42 §2`, `§3.2`, and ruling `evt_aqrdt8jcz3tr`;
+  no reference implementations consulted.
+
 ## Coverage boundary
 
 AC-1 compares single faults with an unread and a read result. The two
