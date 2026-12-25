@@ -15,7 +15,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{symlink, FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -83,11 +83,16 @@ fn set_mode(path: &Path, mode: u32) {
 }
 
 /// A file's length, its mode, and its first 4096 octets without the zeros at
-/// their end.
+/// their end. Of anything else its mode and what it is, with the length 0, which
+/// no file with a text has.
 type Contents = (u64, u32, String);
 
-/// Every regular file under `t` and `out`, by its path from `t`.
+/// Every entry of `t`, `t/d`, `t/cl` and `out`, by its path from `t`: files,
+/// folders, links with what they lead to, the pipe and the socket.
 fn files(base: &Path) -> BTreeMap<String, Contents> {
+    let mode_of = |about: &std::fs::Metadata| about.permissions().mode() & 0o7777;
+    // This folder is opened here to be read, so its mode is taken before.
+    let closed = mode_of(&std::fs::symlink_metadata(base.join("t/cl")).unwrap());
     set_mode(&base.join("t/cl"), 0o700);
     let mut found = BTreeMap::new();
     let folders = [
@@ -100,18 +105,33 @@ fn files(base: &Path) -> BTreeMap<String, Contents> {
         for entry in std::fs::read_dir(base.join(folder)).unwrap() {
             let entry = entry.unwrap();
             let about = entry.metadata().unwrap();
-            if !about.is_file() {
+            let name = format!("{before}{}", entry.file_name().into_string().unwrap());
+            let mode = mode_of(&about);
+            let kind = about.file_type();
+            if !kind.is_file() {
+                let what = if kind.is_symlink() {
+                    let target = std::fs::read_link(entry.path()).unwrap();
+                    format!("a link to {}", target.display())
+                } else if kind.is_dir() {
+                    "a folder".into()
+                } else if kind.is_fifo() {
+                    "a pipe".into()
+                } else if kind.is_socket() {
+                    "a socket".into()
+                } else {
+                    format!("{kind:?}")
+                };
+                let mode = if name == "cl" { closed } else { mode };
+                found.insert(name, (0, mode, what));
                 continue;
             }
             // The owner's right to read, for a file that has none.
-            let mode = about.permissions().mode() & 0o7777;
             set_mode(&entry.path(), mode | 0o400);
             let mut start = Vec::new();
             let file = File::open(entry.path()).unwrap();
             file.take(4096).read_to_end(&mut start).unwrap();
             let used = start.iter().rposition(|octet| *octet != 0);
             start.truncate(used.map_or(0, |last| last + 1));
-            let name = format!("{before}{}", entry.file_name().into_string().unwrap());
             found.insert(name, (about.len(), mode, start.escape_ascii().to_string()));
         }
     }
