@@ -262,15 +262,14 @@ fn lines_of(child: &mut Child) -> Receiver<String> {
     lines
 }
 
-/// What the program put into the pipe and what the host answered, for a write
-/// before the pipe is emptied, and for a flush and a write after it.
+/// What the host answered to a write into the full pipe, what the program had
+/// put into the pipe when it was emptied, and what it put there afterwards.
 #[derive(Debug, PartialEq)]
 struct Recovered {
     stream: &'static str,
     lane: &'static str,
     answer: String,
     delivered: String,
-    later_answers: [String; 2],
     later_delivered: String,
 }
 
@@ -320,7 +319,9 @@ fn recover(
     );
     // One octet for each wait: after the first write and after the flush.
     stdin.write_all(b"..").unwrap();
-    let later_answers = [answer(), answer()];
+    // Both later answers have come, so both acts are over. Section 2.1 leaves
+    // open what they say.
+    let _ = [answer(), answer()];
     drop(stdin);
     assert!(child.wait().unwrap().success(), "{stream}, {lane}");
     Recovered {
@@ -328,7 +329,6 @@ fn recover(
         lane,
         answer: first_answer,
         delivered: String::from_utf8(delivered).unwrap(),
-        later_answers,
         later_delivered: String::from_utf8(pipe.drain()).unwrap(),
     }
 }
@@ -343,7 +343,6 @@ fn lost_after(delivered: &str) -> Vec<Recovered> {
                 lane,
                 answer: "error".to_owned(),
                 delivered: delivered.to_owned(),
-                later_answers: ["ok".to_owned(), "ok".to_owned()],
                 later_delivered: "y\n".to_owned(),
             })
         })
