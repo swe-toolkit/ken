@@ -51,7 +51,12 @@ import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
-import Capability.System.IO (readDirectoryBatch)
+import Capability.System.IO
+  (DirectoryExceeded,
+    DirectoryListed,
+    DirectoryListing,
+    DirectoryUnreadable,
+    readDirectoryEntries)
 
 import Capability.System.Resource
   (ResourceBodyResult,
@@ -66,6 +71,8 @@ import Core.Classes.LawfulClasses
   (DecEq, DecEq_instance_Bytes, DecEq_instance_Int, DecEq_instance_Pair)
 
 import Core.Logic.Transport (cong, sym, trans)
+
+import Data.Collections.Derived (map)
 
 import Data.Filesystem.ApparentUsage
   (Walk,
@@ -553,27 +560,26 @@ fn directory
 
 ## Reading a directory
 
-`readDirectoryBatch` returns the entries from one kernel `getdents64` fill
-of at most 32768 bytes of records, without `.` and `..`, until it returns
-`DirectoryEnd` (`spec/30-surface/38-ffi-io.md` section 1.14.2). A record is
-19 bytes, then the name and a NUL, rounded up to a multiple of 8, so 120
-entries with 255-byte names hold 33600 bytes and need a second batch. The
-tests report such a directory. Every name is kept, in the order the batches
-return, which is also the order GNU prints. The directory is closed before
-its children are visited, so the walk holds one directory open at a time.
+`readDirectoryEntries` reads the directory to its end, one kernel read of at
+most 32768 bytes of records at a time, and returns every entry but `.` and
+`..`. A record is 19 bytes, then the name and a NUL, rounded up to a multiple
+of 8, so 120 entries with 255-byte names hold 33600 bytes and need a second
+read. The tests report such a directory. Every name is kept, in the host's
+order, which is also the order GNU prints. The directory is closed before its
+children are visited, so the walk holds one directory open at a time.
 
 A directory that cannot be read has GNU's two messages. If it cannot be
-opened, or its first batch fails, the message is `cannot read directory`.
-If a later batch fails, the names so far are still walked and counted, and
-the message is only the directory's name and the reason.
+opened, or its first read fails, the message is `cannot read directory`. If a
+later read fails, the names so far are still walked and counted, and the
+message is only the directory's name and the reason. A read that succeeds
+returns an entry, so the first read failed exactly when there are none.
 
 A failed close loses nothing, and GNU does not report it. The names
 therefore return through `ResourceBodyErr`: `withDirectory` keeps a body's
 error beside a release error, but drops a body's value.
 
-The loop counts down a `Nat`, as in `ls`. Each batch has at least one
-entry, so only a directory of more than 65536 batches is cut short, and it
-is reported.
+Only a directory that has not ended after 2^16 reads is cut short, and it is
+reported.
 
 ```ken
 -- The names, in order, and the message if they are not all.
@@ -583,14 +589,14 @@ const four : Nat = Suc (Suc (Suc (Suc Zero)))
 
 const sixty_four : Nat = mul four (mul four four)
 
-const batch_bound : Nat = mul (mul four four) (mul sixty_four sixty_four)
+const batch_doublings : Nat = mul four four
 
 proc list_directory (cap : Cap APartial) (path : Bytes) : HostIO APartial Listing visits [FS] =
   host_bind
     APartial
     (Result FileError (ResourceBracketResult Listing Listing))
     Listing
-    (withDirectory APartial Listing Listing cap path (λdir. read_first path dir))
+    (withDirectory APartial Listing Listing cap path (λdir. read_names path dir))
     (λopened.
       host_pure
         APartial
@@ -615,62 +621,35 @@ fn listed (listing : Listing) : HostIO APartial (ResourceBodyResult Listing List
     (ResourceBodyResult Listing Listing)
     (ResourceBodyErr Listing Listing listing)
 
-proc read_first
+proc read_names
       (path : Bytes) (dir : DirectoryHandle)
     : HostIO APartial (ResourceBodyResult Listing Listing)
     visits [FS] =
   host_bind
     APartial
-    (Result ResourceError DirectoryProgress)
+    DirectoryListing
     (ResourceBodyResult Listing Listing)
-    (readDirectoryBatch APartial dir)
+    (readDirectoryEntries APartial dir batch_doublings)
     (λread.
-      match read {
-        Err failure ↦ listed (unlisted path (resource_reason failure));
-        Ok progress ↦
-          match progress {
-            DirectoryProgress.DirectoryEnd ↦ listed (MkListing (Nil Bytes) (None Bytes));
-            DirectoryProgress.DirectoryEntries entries ↦
-              read_more path dir batch_bound (with_names entries (Nil Bytes))
-          }
-      })
+      listed
+        (match read {
+          DirectoryListed entries ↦ MkListing (names_of entries) (None Bytes);
+          DirectoryExceeded entries ↦ stopped path entries file_too_large;
+          DirectoryUnreadable entries failure ↦
+            match entries {
+              Nil ↦ unlisted path (resource_reason failure);
+              Cons _ _ ↦ stopped path entries (resource_reason failure)
+            }
+        }))
 
--- `names` holds the names so far, newest first.
-proc read_more
-      (path : Bytes) (dir : DirectoryHandle) (batches : Nat) (names : List Bytes)
-    : HostIO APartial (ResourceBodyResult Listing Listing)
-    visits [FS] =
-  match batches {
-    Zero ↦ listed (stopped path names file_too_large);
-    Suc fewer ↦
-      host_bind
-        APartial
-        (Result ResourceError DirectoryProgress)
-        (ResourceBodyResult Listing Listing)
-        (readDirectoryBatch APartial dir)
-        (λread.
-          match read {
-            Err failure ↦ listed (stopped path names (resource_reason failure));
-            Ok progress ↦
-              match progress {
-                DirectoryProgress.DirectoryEnd ↦
-                  listed (MkListing (in_order Bytes names (Nil Bytes)) (None Bytes));
-                DirectoryProgress.DirectoryEntries entries ↦
-                  read_more path dir fewer (with_names entries names)
-              }
-          })
-  }
+fn stopped (path : Bytes) (entries : List DirEntry) (why : Bytes) : Listing =
+  MkListing (names_of entries) (Some Bytes (stopped_reading path why))
 
-fn stopped (path : Bytes) (names : List Bytes) (why : Bytes) : Listing =
-  MkListing (in_order Bytes names (Nil Bytes)) (Some Bytes (stopped_reading path why))
+fn names_of (entries : List DirEntry) : List Bytes = map DirEntry Bytes entry_name entries
 
-fn with_names (entries : List DirEntry) (names : List Bytes) : List Bytes =
-  match entries {
-    Nil ↦ names;
-    Cons entry rest ↦
-      match entry {
-        DirEntry.MkDirEntry name _ ↦ with_names rest (Cons Bytes name names)
-      }
+fn entry_name (entry : DirEntry) : Bytes =
+  match entry {
+    DirEntry.MkDirEntry name _ ↦ name
   }
 ```
 
@@ -1382,7 +1361,7 @@ entries (`spec/50-stdlib/91-apparent-usage.md` section 5). `-l` skips it.
   a file of zero bytes without hiding anything or being hidden.
 - **Children are gathered newest first.** `Walk` holds the next sibling in
   each entry, so it is built from the last entry back. The gathered list is
-  already in that order, and `forest` needs no reversal. The names do, and
+  already in that order, and `forest` needs no reversal. The operands do, and
   the catalog's `reverse` appends at every step, so `in_order` reverses with
   an accumulator.
 - **`file_metadata` decides, not `DirEntry`.** The kind in a `DirEntry` would

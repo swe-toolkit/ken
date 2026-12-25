@@ -49,7 +49,12 @@ import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
-import Capability.System.IO (readDirectoryBatch)
+import Capability.System.IO
+  (DirectoryExceeded,
+    DirectoryListed,
+    DirectoryListing,
+    DirectoryUnreadable,
+    readDirectoryEntries)
 
 import Capability.System.Resource
   (ResourceBodyResult,
@@ -61,6 +66,8 @@ import Capability.System.Resource
     ResourceBracketBodyAndReleaseError)
 
 import Core.Classes.LawfulClasses (bool_and, bool_or)
+
+import Data.Collections.Derived (map)
 
 import Data.Filesystem.Metadata (metadata_kind)
 
@@ -324,7 +331,7 @@ proc remove_operand
                       (joined segments)
                       label
                       status;
-                  Dot ↦ keep_dot cap options limit (joined segments) label status;
+                  Dot ↦ keep_dot cap options (joined segments) label status;
                   DotDot ↦ keep_parent cap options (joined (all_but_last segments)) label status
                 }
             }
@@ -407,12 +414,7 @@ directory, or the operand names nothing. A link there would have to be followed.
 
 ```ken
 proc keep_dot
-      (cap : Cap AFull)
-      (options : Options)
-      (limit : Nat)
-      (path : Bytes)
-      (label : Bytes)
-      (status : Status)
+      (cap : Cap AFull) (options : Options) (path : Bytes) (label : Bytes) (status : Status)
     : HostIO AFull Status
     visits [FS, Console] =
   host_bind
@@ -434,7 +436,7 @@ proc keep_dot
                     AFull
                     Listing
                     Status
-                    (list_directory cap limit path)
+                    (list_directory cap path)
                     (λlisting.
                       match listing {
                         Unread reason ↦ report label reason status;
@@ -615,7 +617,7 @@ proc remove_tree
         AFull
         Listing
         Status
-        (list_directory cap limit path)
+        (list_directory cap path)
         (λlisting.
           match listing {
             Unread reason ↦
@@ -775,20 +777,18 @@ fn child_prefix (slash : Bool) (label : Bytes) : Bytes =
 
 ## Reading a directory
 
-`readDirectoryBatch` returns the entries from one kernel `getdents64` fill,
-without `.` and `..`, until it returns `DirectoryEnd`
-(`spec/30-surface/38-ffi-io.md` section 1.14.2). All names are read, and the
-directory is closed, before the first entry is removed: the walk holds one
-directory open at a time, and a removal cannot disturb the reading. The names
-keep the host's order, which is the order in which GNU removes the entries.
+`readDirectoryEntries` reads the directory to its end and returns every entry
+but `.` and `..`. The directory is closed before the first entry is removed: the
+walk holds one directory open at a time, and a removal cannot disturb the
+reading. The names keep the host's order, which is the order in which GNU
+removes the entries.
 
 A failed close loses nothing. The names therefore return through
 `ResourceBodyErr`: `withDirectory` keeps a body's error beside a release error,
 but drops a body's value.
 
-The loop is bounded like the walk, but for the batches of one directory: 4096
-times 4097 of them, or 16,781,312. A larger directory would be reported with
-`File too large`, and the exit code would be 1. Under `ken run` a batch takes
+The bound is 2^24 reads, or 16,777,216. A larger directory would be reported
+with `File too large`, and the exit code would be 1. Under `ken run` a read takes
 about a tenth of a second, whether it holds 117 names of 255 octets or 1,024
 short ones, so the bound is 19 days away. Memory runs out before that: a name
 takes about a kilobyte.
@@ -796,21 +796,14 @@ takes about a kilobyte.
 ```ken
 data Listing = Names (List Bytes) | Unread Bytes
 
-proc list_directory
-      (cap : Cap AFull) (limit : Nat) (path : Bytes)
-    : HostIO AFull Listing
-    visits [FS] =
+const batch_doublings : Nat = mul four (Suc (Suc four))
+
+proc list_directory (cap : Cap AFull) (path : Bytes) : HostIO AFull Listing visits [FS] =
   host_bind
     AFull
     (Result FileError (ResourceBracketResult Listing Listing))
     Listing
-    (withDirectory
-      AFull
-      Listing
-      Listing
-      cap
-      path
-      (λdir. read_names dir limit limit limit (Nil Bytes)))
+    (withDirectory AFull Listing Listing cap path read_names)
     (λopened.
       host_pure
         AFull
@@ -826,51 +819,29 @@ proc list_directory
             }
         }))
 
--- `names` holds the names so far, newest first.
 proc read_names
-      (dir : DirectoryHandle) (limit : Nat) (rounds : Nat) (batches : Nat) (names : List Bytes)
+      (dir : DirectoryHandle)
     : HostIO AFull (ResourceBodyResult Listing Listing)
     visits [FS] =
-  match batches {
-    Zero ↦
-      match rounds {
-        Zero ↦ listed (Unread file_too_large);
-        Suc left ↦ read_names dir limit left limit names
-      };
-    Suc fewer ↦
-      host_bind
-        AFull
-        (Result ResourceError DirectoryProgress)
-        (ResourceBodyResult Listing Listing)
-        (readDirectoryBatch AFull dir)
-        (λread.
-          match read {
-            Err problem ↦ listed (Unread (resource_reason problem));
-            Ok progress ↦
-              match progress {
-                DirectoryProgress.DirectoryEnd ↦ listed (Names (in_order names (Nil Bytes)));
-                DirectoryProgress.DirectoryEntries entries ↦
-                  read_names dir limit rounds fewer (with_names entries names)
-              }
-          })
-  }
+  host_bind
+    AFull
+    DirectoryListing
+    (ResourceBodyResult Listing Listing)
+    (readDirectoryEntries AFull dir batch_doublings)
+    (λread.
+      listed
+        (match read {
+          DirectoryListed entries ↦ Names (map DirEntry Bytes entry_name entries);
+          DirectoryUnreadable _ problem ↦ Unread (resource_reason problem);
+          DirectoryExceeded _ ↦ Unread file_too_large
+        }))
 
 fn listed (listing : Listing) : HostIO AFull (ResourceBodyResult Listing Listing) =
   host_pure AFull (ResourceBodyResult Listing Listing) (ResourceBodyErr Listing Listing listing)
 
-fn with_names (entries : List DirEntry) (names : List Bytes) : List Bytes =
-  match entries {
-    Nil ↦ names;
-    Cons entry rest ↦
-      match entry {
-        DirEntry.MkDirEntry name _ ↦ with_names rest (Cons Bytes name names)
-      }
-  }
-
-fn in_order (newest : List Bytes) (later : List Bytes) : List Bytes =
-  match newest {
-    Nil ↦ later;
-    Cons name older ↦ in_order older (Cons Bytes name later)
+fn entry_name (entry : DirEntry) : Bytes =
+  match entry {
+    DirEntry.MkDirEntry name _ ↦ name
   }
 ```
 
@@ -1103,5 +1074,3 @@ refusal is reported under `-f` too.
 - **A `Nat` constant costs its size at each use.** The interpreter builds a unary
   number of 65536 in 1.7 s of a debug build, and does it again wherever the
   constant is named. In a loop over directories that is most of the time.
-- **Reading a directory is written here again.** `du` and `ls` have the same
-  loop. No catalog function returns the names in a directory.

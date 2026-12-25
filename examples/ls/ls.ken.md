@@ -51,7 +51,12 @@ import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.ErrorText (io_error_text)
 
-import Capability.System.IO (readDirectoryBatch)
+import Capability.System.IO
+  (DirectoryExceeded,
+    DirectoryListed,
+    DirectoryListing,
+    DirectoryUnreadable,
+    readDirectoryEntries)
 
 import Capability.System.Resource
   (ResourceBodyResult,
@@ -247,13 +252,7 @@ proc classify_named (cap : Cap APartial) (operand : Bytes) : HostIO APartial Fou
     APartial
     (Result FileError (ResourceBracketResult Bytes (List Bytes)))
     Found
-    (withDirectory
-      APartial
-      Bytes
-      (List Bytes)
-      cap
-      operand
-      (λdir. read_names operand dir batch_bound (Nil Bytes)))
+    (withDirectory APartial Bytes (List Bytes) cap operand (λdir. read_names operand dir))
     (λopened.
       match opened {
         Ok bracket ↦ host_pure APartial Found (ASection (settled operand bracket));
@@ -324,75 +323,53 @@ fn open_failure (cause : IOError) : OpenFailure =
 
 ## Reading a directory
 
-`readDirectoryBatch` returns the entries from one kernel `getdents64` fill
-of at most 32768 bytes of records, without `.` and `..`, until it returns
-`DirectoryEnd` (`spec/30-surface/38-ffi-io.md` section 1.14.2). A record is
-19 bytes, then the name and a NUL, rounded up to a multiple of 8. An entry
-with an 8-byte name therefore takes 32 bytes, so a directory of 1100 such
-entries holds 35200 bytes of records, and its listing needs at least two
-batches. The tests list such a directory.
+`readDirectoryEntries` reads the directory to its end, one kernel read of at
+most 32768 bytes of records at a time, and returns every entry but `.` and
+`..`. A record is 19 bytes, then the name and a NUL, rounded up to a multiple
+of 8. An entry with an 8-byte name therefore takes 32 bytes, so a directory of
+1100 such entries holds 35200 bytes of records, and its listing needs at least
+two reads. The tests list such a directory.
 
-The names of every batch are kept, except those that begin with `.`. The
-order the batches return is unspecified, so the names are sorted once all
-are read, with `merge_sort` and `bytes_ord_leq`, the ordering
-`examples/sort` uses.
+The names are kept, except those that begin with `.`. The order of the entries
+is the host's, so the names are sorted, with `merge_sort` and `bytes_ord_leq`,
+the ordering `examples/sort` uses.
 
-Each batch has at least one entry, so a directory of N entries ends within
-N + 1 calls. `Int` has no destructor, so the loop counts down a `Nat`
-instead, and a directory that has not ended after 65536 batches is
-reported rather than listed in part.
+A directory that has not ended after 2^16 reads is reported rather than listed
+in part, and so is one that a read fails in. Both drop the entries that were
+read.
 
 ```ken
-const four : Nat = Suc (Suc (Suc (Suc Zero)))
-
-const batch_bound : Nat =
-  mul (mul (mul four four) (mul four four)) (mul (mul four four) (mul four four))
+const batch_doublings : Nat = let four : Nat = Suc (Suc (Suc (Suc Zero))) in mul four four
 
 proc read_names
-      (operand : Bytes) (dir : DirectoryHandle) (calls : Nat) (names : List Bytes)
+      (operand : Bytes) (dir : DirectoryHandle)
     : HostIO APartial (ResourceBodyResult Bytes (List Bytes))
     visits [FS] =
-  match calls {
-    Zero ↦
+  host_bind
+    APartial
+    DirectoryListing
+    (ResourceBodyResult Bytes (List Bytes))
+    (readDirectoryEntries APartial dir batch_doublings)
+    (λlisting.
       host_pure
         APartial
         (ResourceBodyResult Bytes (List Bytes))
-        (ResourceBodyErr
-          Bytes
-          (List Bytes)
-          (bytes_concat
-            (t "ls: directory exceeds the batch bound: ")
-            (shell_escape_always_bytes operand)));
-    Suc remaining ↦
-      host_bind
-        APartial
-        (Result ResourceError DirectoryProgress)
-        (ResourceBodyResult Bytes (List Bytes))
-        (readDirectoryBatch APartial dir)
-        (λread.
-          match read {
-            Err _ ↦
-              host_pure
-                APartial
-                (ResourceBodyResult Bytes (List Bytes))
-                (ResourceBodyErr
-                  Bytes
-                  (List Bytes)
-                  (bytes_concat
-                    (t "ls: reading directory ")
-                    (shell_escape_always_bytes operand)));
-            Ok progress ↦
-              match progress {
-                DirectoryProgress.DirectoryEntries entries ↦
-                  read_names operand dir remaining (visible entries names);
-                DirectoryProgress.DirectoryEnd ↦
-                  host_pure
-                    APartial
-                    (ResourceBodyResult Bytes (List Bytes))
-                    (ResourceBodyOk Bytes (List Bytes) names)
-              }
-          })
-  }
+        (match listing {
+          DirectoryListed entries ↦
+            ResourceBodyOk Bytes (List Bytes) (visible entries (Nil Bytes));
+          DirectoryUnreadable _ _ ↦
+            ResourceBodyErr
+              Bytes
+              (List Bytes)
+              (bytes_concat (t "ls: reading directory ") (shell_escape_always_bytes operand));
+          DirectoryExceeded _ ↦
+            ResourceBodyErr
+              Bytes
+              (List Bytes)
+              (bytes_concat
+                (t "ls: directory exceeds the batch bound: ")
+                (shell_escape_always_bytes operand))
+        }))
 
 -- The names of entries, except those that begin with a dot, added to names.
 fn visible (entries : List DirEntry) (names : List Bytes) : List Bytes =
@@ -650,6 +627,3 @@ proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] 
   `examples/sort`, which uses the same sort, fails native emission earlier,
   on "recursive call template checked endpoints do not compose". The tool
   runs under `ken run` and makes no native parity claim.
-- **Directory batches need a structural bound.** As in `seq`, `Int` has no
-  destructor, so the batch loop counts down a `Nat` bound instead of
-  recursing on an entry count.

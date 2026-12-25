@@ -79,6 +79,7 @@ crates/ken-cli/tests/cat_protocol_encoding_bounded_decode.rs	catalog/packages/	k
 crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	catalog/packages/	ken-cli::cat_rt_native_closure_argument_plan_ownership
 crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	examples/line_service/line_service.ken	ken-cli::cat_rt_native_closure_argument_plan_ownership
 crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	examples/supervisor/supervisor.ken	ken-cli::cat_rt_native_closure_argument_plan_ownership
+crates/ken-cli/tests/cat_system_io_read_directory_entries.rs	catalog/packages/	ken-cli::cat_system_io_read_directory_entries
 crates/ken-cli/tests/cat_system_io_write_bytes_at.rs	catalog/packages/	ken-cli::cat_system_io_write_bytes_at
 crates/ken-cli/tests/checked_export_alias_closure.rs	catalog/packages/	ken-cli::checked_export_alias_closure
 crates/ken-cli/tests/cli_i1_entrypoint_abi.rs	catalog/packages/	ken-cli::cli_i1_entrypoint_abi
@@ -981,6 +982,7 @@ crates/ken-interp/src/proof_erasure_checker.rs	catalog/packages/Tooling/Verifica
 crates/ken-interp/tests/b3_acceptance.rs	catalog/packages/	ken-interp::b3_acceptance
 crates/ken-interp/tests/cat_i3_fs_floor.rs	catalog/packages/Capability/Filesystem/Errors.ken.md	ken-interp::cat_i3_fs_floor
 crates/ken-interp/tests/cat_interp_constant_stack_recursion.rs	catalog/packages/	ken-interp::cat_interp_constant_stack_recursion
+crates/ken-interp/tests/cat_system_io_read_directory_entries.rs	catalog/packages/	ken-interp::cat_system_io_read_directory_entries
 crates/ken-interp/tests/fs_driver_build_acceptance.rs	conformance/	ken-interp::fs_driver_build_acceptance
 crates/ken-interp/tests/fs_driver_build_capability_acceptance.rs	conformance/	ken-interp::fs_driver_build_capability_acceptance
 crates/ken-interp/tests/fs_driver_build_capability_acceptance.rs	conformance/fs/fixtures/	ken-interp::fs_driver_build_capability_acceptance
