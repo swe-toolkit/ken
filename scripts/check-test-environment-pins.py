@@ -56,7 +56,6 @@ ALLOWED: tuple[tuple[str, str, str, str], ...] = (
     # These populations belong to the fixture or local enum, not the prelude.
     ("crates/ken-cli/tests/rt_parity_native.rs", "14", "subject-owned count", "fixture-owned capture entries"),
     ("crates/ken-cli/tests/rt_parity_native.rs", "13", "subject-owned count", "fixture-owned materializations"),
-    ("crates/ken-cli/tests/rt_parity_native.rs", "17", "subject-owned count", "fixture-owned settlement segments"),
     ("crates/ken-elaborator/src/r_layer_tests/cat_tier_e_decoder_import.rs", "28", "subject-owned count", "schema module's own public surface"),
     ("crates/ken-runtime/src/cranelift_backend/planning/static_transition/closure.rs", "25", "subject-owned count", "fixture-built disposition rows"),
     ("crates/ken-runtime/src/cranelift_backend/planning/static_transition/closure.rs", "11", "subject-owned count", "fixture-built inactive disposition rows"),

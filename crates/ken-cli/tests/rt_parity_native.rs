@@ -3015,8 +3015,10 @@ fn checked_ih_fresh_result_live_routes_require_positive_classification() {
                 exact.iter().filter(|row| row.is_returned_binder_field()).count(),
             ),
             // KERNEL-UINT8: closed Int arithmetic is kernel-computed; one route
-            // is decided before native lowering (was 10).
-            (0, 0, 9),
+            // is decided before native lowering (was 10). The two arms of a
+            // bracket's acquire join before what follows the bracket, so a
+            // route is no longer emitted once per arm (was 9).
+            (0, 0, 3),
             "fs-write's governed routes must positively return through the host route"
         );
         let (controlled_result, suppressed) = run(Mutation::ReturnSuppressed);
@@ -3469,6 +3471,9 @@ impl D1ControlSite {
 
 const D1_APPLIED_PREFIX: &str = "RT_ITREE_D1_CONTROL_APPLIED ";
 const D1_SEALED_PREFIX: &str = "RT_ITREE_D1_CONTROL_SEALED ";
+/// How often the outer settlement's tail is lowered. The arms of the inner
+/// bracket's acquire join before it, so there is no copy per arm (was 16).
+const D1_SETTLEMENT_TAILS: usize = 1;
 
 // Promise class: transition sentinel. MEASURED: the complete D1 marker population
 // in the child's complete settlement-delimited log. CLAIMED: only authenticated
@@ -3496,10 +3501,10 @@ fn assert_d1_settlement_footprint(
         authenticated[0]);
     let mut footprint = BTreeMap::<String, usize>::new();
     if let Some(recursor) = recursor {
-        footprint.insert(format!("RT_ITREE_D1_RECURSOR_APPLIED mode={recursor} frame=1"), 16);
+        footprint.insert(format!("RT_ITREE_D1_RECURSOR_APPLIED mode={recursor} frame=1"), D1_SETTLEMENT_TAILS);
     }
     if let Some(marker) = control_marker {
-        footprint.insert(marker.to_owned(), 16);
+        footprint.insert(marker.to_owned(), D1_SETTLEMENT_TAILS);
     }
     let mut segments = vec![BTreeMap::<String, usize>::new()];
     let mut actual_non_consumed = BTreeMap::<String, usize>::new();
@@ -3519,7 +3524,8 @@ fn assert_d1_settlement_footprint(
             .entry(line.to_owned()).or_default() += 1;
     }
     // (a) Consumed count + authenticated construct; (b) every complete segment.
-    assert_eq!(segments.len(), 17, "{mode}: exactly sixteen settlement tails");
+    assert_eq!(segments.len(), D1_SETTLEMENT_TAILS + 1,
+        "{mode}: each settlement tail opens one segment");
     assert!(segments[0].is_empty(), "{mode}: segment zero is ordinary d26");
     let mut expected_segment = BTreeMap::from([(consumed, 1usize)]);
     for line in footprint.keys() {
@@ -4322,58 +4328,34 @@ fn assert_execute_then_resume_rekey_child() {
         assert!(!route_sources.contains_key(&consumed_origin));
         // Promise class: transition sentinel. MEASURED: the complete source-
         // lowering sequence canonicalized by first appearance only for residual
-        // and route node ordinals. Join-once moves one Route/Consumed/Arrival/Route
-        // block earlier; the 39-event multiset is identical to the per-arm route.
+        // and route node ordinals.
         // CLAIMED: the consumed Tail matches an
         // independently checked release; the other sources preserve alias
         // relationships, segment multisets and the ordinary remainder.
         // THE GAP: a consistent source-origin substitution preserving all
         // aliases is not discriminated; runtime behavior is tested separately.
-        // LIFECYCLE: the exact segment map guards event placement during the
-        // join-once rollout in this outer-carried child only. When an intended
-        // lowering change moves events between segments, remeasure against the
-        // ordinary control. If only placement changed, retire the exact map in
-        // that change; keep the Tail authentication, source alias, footprint,
-        // ordinary remainder, and separate runtime assertions.
-        // KERNEL-UINT8: the kernel now computes closed Int arithmetic, so one
-        // fs-write governed route is decided before native lowering and one
-        // plain Route(0) Tail segment (4 events) leaves the sequence.
-        assert_eq!(segments.len(), 8, "seven authenticated capsule Tail consumptions");
-        assert_eq!(segments[0], BTreeMap::from([(Role::Route(0), 1)]),
-            "capsule segment zero must equal its ordinary prefix");
-        for (index, segment) in segments.iter().enumerate().skip(1) {
-            let mut expected = BTreeMap::from([
-                (Role::Consumed, 1), (Role::Arrival(0), 1), (Role::Route(1), 1),
-            ]);
-            match index {
-                1 | 5 => {
-                    expected.insert(Role::Route(2), 1);
-                    expected.insert(Role::Route(0), 1);
-                }
-                2 | 3 | 6 => {
-                    expected.insert(Role::Route(0), 1);
-                }
-                4 => {
-                    expected.insert(Role::Arrival(1), 1);
-                    expected.insert(Role::Route(0), 1);
-                }
-                7 => {
-                    expected.insert(Role::Arrival(2), 2);
-                    expected.insert(Role::Route(3), 2);
-                }
-                _ => unreachable!("exactly seven authenticated segments"),
-            }
-            assert_eq!(*segment, expected,
-                "capsule segment {index} changed from its full measured multiset");
-        }
+        // LIFECYCLE: when an intended lowering change moves or removes events,
+        // remeasure against the ordinary control, and compare the set of
+        // distinct events: a source that is gone is not a copy that is gone.
+        // The arms of an acquire join before what follows the bracket, so the
+        // Tail and the sources around it are lowered once where they were
+        // lowered seven times. The distinct events did not change.
+        assert_eq!(segments.len(), 2, "one authenticated capsule Tail consumption");
+        assert_eq!(segments[0], BTreeMap::from([
+            (Role::Route(0), 2), (Role::Arrival(0), 1), (Role::Route(1), 1),
+        ]), "what is lowered before the capsule Tail changed");
+        assert_eq!(segments[1], BTreeMap::from([
+            (Role::Consumed, 1), (Role::Arrival(1), 1), (Role::Route(2), 1),
+            (Role::Arrival(2), 2), (Role::Route(3), 2),
+        ]), "the capsule Tail's segment changed from its full measured multiset");
         // F is the whole measured counterfactual delta, not only site A.
-        for footprint in [Role::Arrival(0), Role::Route(1)] {
-            assert_eq!(non_consumed.remove(&footprint), Some(7),
+        for footprint in [Role::Arrival(1), Role::Route(2)] {
+            assert_eq!(non_consumed.remove(&footprint), Some(1),
                 "capsule measured footprint member changed: {footprint:?}");
         }
         let ordinary = BTreeMap::from([
-            (Role::Arrival(2), 2), (Role::Arrival(1), 1),
-            (Role::Route(2), 2), (Role::Route(0), 7), (Role::Route(3), 2),
+            (Role::Arrival(2), 2), (Role::Arrival(0), 1),
+            (Role::Route(0), 2), (Role::Route(1), 1), (Role::Route(3), 2),
         ]);
         assert_eq!(non_consumed, ordinary,
             "all non-footprint capsule entries must equal the complete ordinary population");
@@ -4381,7 +4363,7 @@ fn assert_execute_then_resume_rekey_child() {
             if let Role::Arrival(origin) = event { Some((*origin, *count)) }
             else { None }
         }).collect::<BTreeMap<_, _>>();
-        assert_eq!(ordinary_site_a, BTreeMap::from([(1, 1), (2, 2)]),
+        assert_eq!(ordinary_site_a, BTreeMap::from([(0, 1), (2, 2)]),
             "ordinary site-A arrivals must independently reproduce the control");
         eprintln!("RT_RESIDUAL_LOWERING_COUNTERS {residual_counters:?}");
         assert_eq!(arrivals, residual_counters.site_a_none_arrivals,
@@ -5246,19 +5228,22 @@ fn composed_return_forward_ret_proof_consumption_partition_is_exact() {
             &diagnostics,
             "exact read fixture",
         );
-        // (A) ruling evt_h0vgd11g5xfb: formation is unnarrowed, so the read
-        // program's successful-path effect Tail also forms. The suppressed build
-        // lowers that continuation and records exactly one more plan-proof
-        // application. This is a compiler-build observation, not evidence that an
-        // emitted edge is dynamically reached.
-        assert!(
-            exact_applications >= 1,
-            "the exact build must include the formed edge application"
+        // What follows a bracket is lowered once, so each planned proof is
+        // applied once, whether or not the ordinary one forms its edge. This is
+        // a compiler-build observation, not evidence that an emitted edge is
+        // dynamically reached.
+        let planned = exact_planned_rows
+            .iter()
+            .flat_map(|row| row.forward_ret_coordinates.iter())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            exact_applications,
+            planned.len(),
+            "the exact build must apply each planned proof once"
         );
         assert_eq!(
-            suppressed_applications,
-            exact_applications + 1,
-            "suppression must add exactly one plan-proof application for the successful-path effect Tail"
+            suppressed_applications, exact_applications,
+            "suppression must not add or remove a plan-proof application"
         );
         assert!(exact_rows.iter().all(|row| {
             row.coordinate
@@ -5738,8 +5723,10 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
             let error = result.expect_err("one duplicated Tail authority must refuse");
             assert!(format!("{error:?}").contains("validated Tail producer-to-Ret route formed more than one post-selection authority"), "duplication reached the wrong refusal: {error:?}");
             assert_eq!(duplicate_expected, expected);
-            assert!(applications > duplicated.len(),
-                "settled proof reaches remain counted even on duplicate refusal");
+            // The ordinary source is lowered before the settlement, so the
+            // refusal can come before any settled reach is counted.
+            assert!(applications >= duplicated.len(),
+                "every authority formed before the refusal is a counted application");
             let [.., penultimate, last] = duplicated.as_slice() else {
                 panic!("the duplication control formed fewer than two authorities");
             };
