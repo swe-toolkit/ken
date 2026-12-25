@@ -24,8 +24,9 @@ use ken_elaborator::modules::{discover_source_path, SourcePathKind};
 use ken_elaborator::{ElabEnv, ElabResult};
 
 // One row in a forked child, without the checking. After a row that is killed the
-// later ones do not run.
-const ROW: Duration = Duration::from_secs(60);
+// later ones do not run. The longest took 41 s, for `sha256sum` on a loaded
+// machine; most take 2 s.
+const ROW: Duration = Duration::from_secs(240);
 
 // The stack `ken run` gives its elaboration and evaluation thread
 // (`CLI_ELABORATION_STACK_BYTES` in ken-cli's main.rs). Stated so that these
@@ -754,7 +755,7 @@ const WRITING: &[Row] = &[
     ),
     (
         "split",
-        "-l 1 f l",
+        "-b 3 f l",
         1,
         "",
         "split: 'laa' would overwrite input; aborting\n",
@@ -762,7 +763,7 @@ const WRITING: &[Row] = &[
     ),
     (
         "split",
-        "-l 1 l l",
+        "-b 3 l l",
         1,
         "",
         "split: 'laa' would overwrite input; aborting\n",
