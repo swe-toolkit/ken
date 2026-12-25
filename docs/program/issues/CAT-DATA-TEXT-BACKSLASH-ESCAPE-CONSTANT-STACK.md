@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-TEXT-BACKSLASH-ESCAPE-CONSTANT-STACK
 title: "The escape decoder uses stack for every octet, so a native echo -e dies on a STRING longer than about 300 octets. Decode with an accumulator, and prove that the result is the same"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T1

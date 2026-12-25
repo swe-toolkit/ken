@@ -44,9 +44,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect).** Done but for the ruling: whether the walk follows the call
-  that takes the context's own result, and whether lowering also refuses a member
-  that its owner's list does not hold.
+- **AC-0 (Architect).** Ruled (`evt_731jc3mt4h790`): the walk follows the call that
+  takes the context's own result, the member stays in the list, and no guard is
+  added at build time. The reference is `c3fb78ba6`. Some programs grow;
+  `RT-NATIVE-RELAY-COPIES-CARRY-EVERY-ARM` repairs that.
 - **AC-1.** `Y2` gives `end` and exit 0 in both lanes. Rows cover a peer at the
   first accept only, at the second only, and at both, and two connections and two
   listeners in a row.

@@ -6,7 +6,7 @@ owner: verify
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-BORROWED-LANE-CHECKED-TYPE]
+depends_on: [RT-NATIVE-BORROWED-LANE-CHECKED-TYPE, RT-NATIVE-PRINT-THEN-THAW-LIST-OWNER]
 blocks: []
 github: null
 origin: "Adversary evt_5m42ndhmc0sza on c4ab47dc3, older than that landing. Client: every native tool that parses a numeric option. L1b verify, operator 2026-11-27. Steward-framed 2026-12-22."
@@ -52,7 +52,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 ## Acceptance
 
 - **AC-1.** A and B build, and equal the interpreter for an argument that
-  matches and for one that does not.
+  matches and for one that does not. So does `br_dir`, in
+  `/workspaces/ken/tmp/listhead/p/`, which reads the clock and then matches on
+  `bytes_to_list` directly (`evt_77zvvqnm7m5zh`).
 - **AC-2.** A program over `argv` and one over a generic list keep the borrowed
   lane they use today.
 - **AC-3.** Reverting the repair reddens AC-1 with the two texts above. CI is

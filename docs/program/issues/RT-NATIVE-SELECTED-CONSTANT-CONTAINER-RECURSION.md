@@ -68,6 +68,11 @@ also cover the `Bool` case, or in the choice of when arms join. Then the repair.
   and the other three controls keep their results. Reverting the repair reddens
   AC-1 with the refusal above. CI is green.
 
+- **AC-4.** The ruled repair (`evt_15pg7fsnjhkb6`) also closes
+  `RT-NATIVE-LIFTED-RESULT-BUILDS-MALFORMED-EXIT`. Its six programs, `b_wrap`,
+  `d_fn`, `e_oneih`, `k_boolempty`, `v_const` and `v_leaf`, are rows here in
+  both lanes.
+
 ## Stop
 
 - The repair makes any program build that then crashes or answers wrongly.
