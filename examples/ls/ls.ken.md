@@ -634,6 +634,11 @@ proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] 
 - **Links that leave the working directory.** An operand that is such a link is
   refused the same way. GNU lists the directory that it leads to, or the link's
   name if it leads to a file.
+- **`x/.` for a directory `x` that may not be searched.** GNU prints `ls: cannot
+  access 'x/.': Permission denied`. The tool does what it does for `x`, because
+  the host drops the `/.` before it opens anything: it lists `x` if `x` may be
+  read, and otherwise prints `ls: cannot open directory 'x/.': Permission
+  denied`.
 - **No options.** Every option, including `-a`, `-l` and `-1`, and the long
   options, exits 2 with the usage line, where GNU accepts them. There is no
   column output; the tool prints what GNU prints when stdout is not a

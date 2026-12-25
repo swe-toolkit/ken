@@ -5,10 +5,10 @@
 //! (`A`, `b`, `.h` and a directory `d` holding `x`) and an empty directory
 //! `e`. The stdout and stderr constants are recorded from GNU coreutils 9.7
 //! `ls` with `LC_ALL=C`, stdout not a terminal, on the same fixture and
-//! argv, not computed from the tool, with one exception, a divergence that
-//! `ls.ken.md` states: options exit 2 with the usage line, where GNU accepts
-//! them. The multi-batch listing is built in Rust; it is the sorted names, as
-//! GNU prints them.
+//! argv, not computed from the tool, with two exceptions, both divergences
+//! that `ls.ken.md` states: options exit 2 with the usage line, where GNU
+//! accepts them, and `x/.` is treated as `x`. The multi-batch listing is built
+//! in Rust; it is the sorted names, as GNU prints them.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
@@ -84,7 +84,7 @@ fn run_in(args: &[&str], setup: impl Fn(&Path), full_stdout: bool) -> Ran {
         std::thread::sleep(Duration::from_millis(20));
     };
     eprintln!("ls {args:?}: {:?} (watchdog {RUN:?})", started.elapsed());
-    for closed in ["sl", "shut"].map(|name| root.join(name)) {
+    for closed in ["sl", "shut", "blind"].map(|name| root.join(name)) {
         if closed.exists() {
             // So that the fixture can be removed.
             std::fs::set_permissions(&closed, PermissionsExt::from_mode(0o700)).unwrap();
@@ -300,6 +300,39 @@ fn a_closed_directory_differs_from_one_that_cannot_be_reached() {
         b"lsd/b\n\nlsd/d:\nx\n",
         b"ls: cannot access 'shut/x': Permission denied\n\
           ls: cannot open directory 'sl': Permission denied\n",
+    );
+}
+
+/// `shut` may be read and not searched, and `blind` neither. The first run is what
+/// GNU coreutils 9.7 prints. The second is the tool's own: the host drops the
+/// `/.`, so each name is treated as in the first run, where GNU prints `ls: cannot
+/// access 'shut/.': Permission denied`, the same for `blind/.`, and nothing else.
+/// Promise class: normative compatibility vector for the first run, transition
+/// sentinel for the second. It retires when the host keeps a last `/.`.
+#[test]
+fn a_dot_below_a_closed_directory_is_the_directory_itself() {
+    let setup = |root: &Path| {
+        for (name, mode) in [("shut", 0o600), ("blind", 0o200)] {
+            std::fs::create_dir(root.join(name)).unwrap();
+            File::create(root.join(name).join("x")).unwrap();
+            std::fs::set_permissions(root.join(name), PermissionsExt::from_mode(mode)).unwrap();
+        }
+    };
+    let args = ["shut", "blind"];
+    check(
+        &run_in(&args, setup, false),
+        &args,
+        2,
+        b"shut:\nx\n",
+        b"ls: cannot open directory 'blind': Permission denied\n",
+    );
+    let args = ["shut/.", "blind/."];
+    check(
+        &run_in(&args, setup, false),
+        &args,
+        2,
+        b"shut/.:\nx\n",
+        b"ls: cannot open directory 'blind/.': Permission denied\n",
     );
 }
 
