@@ -1,0 +1,13 @@
+program capabilities FS AFull
+import Capability.Console.Text (write, read)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Filesystem.TreeMirror (path_confined)
+import Capability.Filesystem.Path.Posix (Path, MkPath, path_parse)
+fn got (o : Option (List (List UInt8))) : Bool = match o { None ↦ False; Some _ ↦ True }
+fn rel (raw : Bytes) : Option (List (List UInt8)) = match path_parse raw { MkPath True _ ↦ None (List (List UInt8)); MkPath False path ↦ Some (List (List UInt8)) path }
+fn answer (b : Bool) : ExitCode = match b { True ↦ ExitCode.Failure (7 : UInt8); False ↦ ExitCode.Failure (73 : UInt8) }
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result IOError ReadResult) ExitCode (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (16 : Int))) (λf. match f {
+    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
+    Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8));
+    Ok (ReadResult.Chunk g) ↦ host_pure AFull ExitCode (answer (got (rel g))) })

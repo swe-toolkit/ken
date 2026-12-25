@@ -1,0 +1,14 @@
+program capabilities FS APartial
+
+import Capability.Process.Exit (host_pure)
+
+theorem itself (a : Type) (x : a) : Equal a x x = Refl
+data P = MkP Bool Bytes
+fn pick (b : Bool) (y : Bytes) : Bytes = match MkP b y { MkP True _ ↦ b"abcdefg"; MkP False z ↦ z }
+fn both (b : Bool) (y : Bytes) (c : Bool) : (r : Bytes) × Equal Bytes (pick b (bytes_concat y y)) (pick b (bytes_concat y y)) =
+  match c { True ↦ (y, itself Bytes (pick b (bytes_concat y y))); False ↦ (b"abcdefg", itself Bytes (pick b (bytes_concat y y))) }
+fn go (b : Bool) (y : Bytes) : Int = bytes_length ((both b y (eq_int (bytes_length y) 3)).1)
+proc main (input : ProcessInput) (caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [FS] =
+  match input { MkProcessInput arguments _ _ ↦ match arguments { Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 9); Cons first _ ↦
+      let n : Int = bytes_length first in
+      match eq_int (go (eq_int n 1) first) 7 { True ↦ host_pure APartial ExitCode ExitCode.Success; False ↦ host_pure APartial ExitCode (ExitCode.Failure 5) } } }
