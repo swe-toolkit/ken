@@ -3661,8 +3661,9 @@ pub(in crate::cranelift_backend) enum SynthesizedAggregateNode {
     /// set is the singleton `{PersistentStore}` because the response span is
     /// copied before the parent is published.
     ///
-    /// `bytes_decode`'s `Ok` child has the same owner for the same reason: its
-    /// String is a fresh persistent claim, filled before `Ok` is allocated.
+    /// `bytes_decode`'s `Ok` child and `bytes_slice`'s `Some` child have the same
+    /// owner for the same reason: each is a fresh persistent claim, filled before
+    /// its parent is allocated.
     HostResponseReferent { class: BoundaryClass },
     /// A resource token the reply itself mints, as a constructor's child.
     ///
@@ -4333,6 +4334,15 @@ fn primitive_result_recipe(expr: &RuntimeExpr) -> Option<SynthesizedAggregateNod
                 children: &[N::HostResponseReferent { class: BoundaryClass::String }],
             },
         ]));
+    // `bytes_slice`: None, or Some of the octets it copied.
+    const SLICED: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::OptionNone),
+            N::Fixed {
+                role: R::OptionSome,
+                children: &[N::HostResponseReferent { class: BoundaryClass::Bytes }],
+            },
+        ]));
     let RuntimeExpr::PrimitiveCall { primitive, .. } = expr else {
         return None;
     };
@@ -4340,6 +4350,7 @@ fn primitive_result_recipe(expr: &RuntimeExpr) -> Option<SynthesizedAggregateNod
         // A Char is carried as its scalar, so both lists are lists of Int.
         "bytes_to_list" | "string_to_list_char" => Some(SCALAR_LIST),
         "bytes_decode" => Some(DECODED),
+        "bytes_slice" => Some(SLICED),
         _ => None,
     }
 }

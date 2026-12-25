@@ -194,6 +194,45 @@ fn run_time_bytes_decode_refuses_result_constructors_it_did_not_plan() {
     }
 }
 
+/// Promise class: durable invariant. A run-time `bytes_slice` refuses a call
+/// whose checked constructors are not the planned `None` and `Some`.
+#[test]
+fn run_time_bytes_slice_refuses_option_constructors_it_did_not_plan() {
+    let seed =
+        NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
+    let mut lowering = super::super::tests::control::root_authority_test_lowering(&seed);
+    let mut function = Function::new();
+    let mut context = FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut function, &mut context);
+    let entry = builder.create_block();
+    builder.switch_to_block(entry);
+    let word = CarriedBoundaryWord { word: builder.ins().iconst(types::I64, 0) };
+    let symbols = crate::NativeProcessSymbols::legacy_prelude();
+    let planned = [&symbols.option_none, &symbols.option_some];
+    for replaced in 0..planned.len() {
+        let [none, some] = std::array::from_fn(|position| {
+            if position == replaced {
+                "ctor:fixture::Other".to_string()
+            } else {
+                planned[position].clone()
+            }
+        });
+        let refusal = lowering
+            .lower_dynamic_bytes_slice(
+                &mut builder,
+                StaticOriginId::for_test(0),
+                &[(); 3].map(|()| LoweringOperand::Carried(word)),
+                &RuntimePartiality::SafeOption { none, some, obligation: None },
+            )
+            .map(|_| ())
+            .expect_err("a constructor outside the plan is refused");
+        assert!(
+            format!("{refusal:?}").contains("checked result constructors are not the planned ones"),
+            "{replaced}: {refusal:?}"
+        );
+    }
+}
+
 #[test]
 fn ground_string_ingress_normalizes_before_boundary_observation() {
     // A returned String may be NFC-normalized by the boundary serializer,

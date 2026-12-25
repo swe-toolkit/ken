@@ -190,9 +190,13 @@ impl HostHandler for ScriptedHost {
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// Transition sentinel: retire or retarget when tree_mirror's first native
-/// refusal moves. It is now `bytes_slice` with a start known only at run time,
-/// in `digit` or `hex_digit`: the refused operand is a carried word.
-/// RT-NATIVE-BYTES-SLICE-RUNTIME-SPAN lowers it.
+/// refusal moves. It is now `list_to_bytes`, on a list that is neither a
+/// carried word nor fully known to the compiler.
+///
+/// Before RT-NATIVE-BYTES-SLICE-RUNTIME-SPAN the first refusal was
+/// `bytes_slice` with a start known only at run time, in `digit` or
+/// `hex_digit`: "BoundaryCarrier: a primitive-call operand is a
+/// specialized-only surface".
 ///
 /// Before RT-NATIVE-FUNCTION-PARAMETER-FORWARDED the first refusal was the
 /// comparison that the catalog's `sort` passes on to `insert`: "the argument at
@@ -205,7 +209,7 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// not evidence of this boundary. This is a diagnostic transition sentinel, not
 /// a normative behavior vector.
 #[test]
-fn tree_mirror_native_refuses_a_run_time_slice() {
+fn tree_mirror_native_refuses_a_list_to_bytes_shape() {
     use ken_runtime::boundary_resource_profile::{
         BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
         RuntimeResourceLimitsV2,
@@ -250,9 +254,8 @@ fn tree_mirror_native_refuses_a_run_time_slice() {
                     error.to_string(),
                     concat!(
                         "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
-                        "BoundaryCarrier: a primitive-call operand is a specialized-only surface ",
-                        "and a carried boundary word has no compile-time template for it to read; ",
-                        "the carrier's ruled route is an emitted helper call"
+                        "PrimitiveCall: list_to_bytes requires a statically shaped List UInt8 ",
+                        "in native lowering"
                     ),
                     "first native build refusal changed: {error:?}"
                 );

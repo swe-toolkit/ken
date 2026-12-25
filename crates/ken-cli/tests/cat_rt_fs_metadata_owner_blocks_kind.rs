@@ -753,19 +753,20 @@ fn a_scripted_status_reports_absence_through_both_operations() {
 
 /// Promise class: durable invariant (spec 38 §1.12, field 1).
 ///
-/// MEASURED: `ken run` slices ten digits at the size of a file of 5 bytes and
+/// MEASURED: both lanes slice ten digits at the size of a file of 5 bytes and
 /// of one of 10. CLAIMED: a number in a metadata reply is an ordinary `Int`,
-/// which `bytes_slice` accepts. THE GAP: the native build refuses a slice at
-/// an offset it does not know at build time, so this row has one lane; the
-/// rows above compute with the same numbers in both.
+/// which `bytes_slice` accepts. THE GAP: one literal source; the other sources
+/// and bounds have their rows in `rt_native_bytes_slice`.
 #[test]
 fn a_size_serves_as_an_offset() {
-    let (_build, source) = write_program("slice", SLICE);
+    let program = Program::build("slice", SLICE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     for (length, expected) in [(5, "5"), (10, "outside")] {
         let path = root.join(length.to_string());
         std::fs::write(&path, vec![0; length]).unwrap();
-        assert_eq!(answer(interpreted(&source), &path), expected);
+        for (lane, found) in program.answers(&path) {
+            assert_eq!(found, expected, "{lane}, {length} bytes");
+        }
     }
 }

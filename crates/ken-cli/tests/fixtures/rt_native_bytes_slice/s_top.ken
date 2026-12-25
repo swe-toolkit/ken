@@ -1,0 +1,14 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+
+fn size (o : Option Bytes) : Int = match o { None ↦ 1; Some b ↦ add_int 2 (bytes_length b) }
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  match input {
+    MkProcessInput arguments _environment _cwd ↦ match arguments {
+      Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+      Cons a _rest ↦ host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (size (bytes_slice a 0 1))))
+    }
+  }
