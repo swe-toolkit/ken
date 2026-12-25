@@ -3,20 +3,22 @@
 //! builds natively and equals the interpreter.
 //!
 //! This is the shape of a loop that reads a file and hands each piece to its
-//! caller's step. Before the repair every program here was refused, because the
-//! bind did not recognise the call as one that performs its I/O.
+//! caller's step. Before the repair the bind did not recognise the call as one
+//! that performs its I/O, and read the step's answer as a tree of operations.
+//! With a step of one argument the build was refused. With two or more it
+//! succeeded, and the program trapped once the step had run.
 //!
 //! **Promise classes.** That both lanes agree is a durable invariant
 //! (`spec/40-runtime/42-evaluation.md` §6.4). Each output and status is a
-//! normative compatibility vector, read off the program. The refusal at the end
-//! is a transition sentinel: `LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON`
-//! retires it.
+//! normative compatibility vector, read off the program. The refusal at the
+//! end is a transition sentinel, and names what retires it.
 //!
 //! **MEASURED:** the status, standard output and standard error of both lanes,
 //! with a one-byte and with a two-byte argument. **CLAIMED:** a bind reads the
 //! answer of such a call wherever the call stands in its first half: alone, in
 //! an arm or a `let` at any depth of binders, or before another bind. **GAP:** a
-//! parameter of one argument only; a curried one belongs to
+//! parameter of two or three arguments only where the call stands alone; one
+//! that changes from turn to turn belongs to
 //! `RT-NATIVE-CLOSURE-ARGUMENT-FLOW-CURRIED-APPLICATION`.
 
 #![cfg(target_os = "linux")]
@@ -408,6 +410,74 @@ proc file_body (n : Int) (file : Resource ResourceKind.FsHandle)
     assert_lanes_agree(&program, [(5, "n"), (6, "n")]);
 }
 
+/// As `looping`, with a step of type `ty` that takes more than `n`.
+fn looping_curried(ty: &str, last: &str, turn: &str, step: &str) -> String {
+    let main = main(&format!(
+        "loop {step} (Suc (Suc Zero)) (bytes_length argument)"
+    ));
+    format!(
+        r#"
+proc loop (step : {ty}) (turns : Nat) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  match turns {{ Zero ↦ {last}; Suc less ↦ {turn} }}
+{main}"#
+    )
+}
+
+const TWO: &str = "Int → Bytes → HostIO AFull Int";
+const TWO_STEP: &str = "(λq. λt. tell t q)";
+const NEXT_TURN: &str = "loop step less n";
+
+#[test]
+fn a_step_of_two_arguments() {
+    let last = exit_with(r#"step n (bytes_encode "end")"#);
+    let program = looping_curried(TWO, &last, NEXT_TURN, TWO_STEP);
+    assert_lanes_agree(&program, [(2, "end"), (3, "end")]);
+}
+
+#[test]
+fn a_step_of_two_arguments_that_writes_nothing() {
+    let step = "(λq. λr. host_pure AFull Int (add_int q r))";
+    let program = looping_curried(
+        "Int → Int → HostIO AFull Int",
+        &exit_with("step n (add_int n (1 : Int))"),
+        NEXT_TURN,
+        step,
+    );
+    assert_lanes_agree(&program, [(3, ""), (5, "")]);
+}
+
+#[test]
+fn a_step_of_two_arguments_whose_answer_is_not_read() {
+    let last = r#"host_bind AFull Int ExitCode (step n (bytes_encode "end"))
+      (λv. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n)))"#;
+    let program = looping_curried(TWO, last, NEXT_TURN, TWO_STEP);
+    assert_lanes_agree(&program, [(1, "end"), (2, "end")]);
+}
+
+#[test]
+fn a_step_of_two_arguments_on_every_turn() {
+    let turn = r#"host_bind AFull Int ExitCode (step n (bytes_encode "t")) (λv. loop step less v)"#;
+    let last = exit_with(r#"step n (bytes_encode "end")"#);
+    let program = looping_curried(TWO, &last, turn, TWO_STEP);
+    assert_lanes_agree(&program, [(4, "ttend"), (5, "ttend")]);
+}
+
+#[test]
+fn a_step_of_two_arguments_given_by_name() {
+    let last = exit_with(r#"step (bytes_encode "end") n"#);
+    let ty = "Bytes → Int → HostIO AFull Int";
+    let program = looping_curried(ty, &last, NEXT_TURN, "tell");
+    assert_lanes_agree(&program, [(2, "end"), (3, "end")]);
+}
+
+#[test]
+fn a_step_of_three_arguments() {
+    let last = exit_with(r#"step n (bytes_encode "end") (add_int n (3 : Int))"#);
+    let ty = "Int → Bytes → Int → HostIO AFull Int";
+    let program = looping_curried(ty, &last, NEXT_TURN, "(λq. λt. λr. tell t (add_int q r))");
+    assert_lanes_agree(&program, [(6, "end"), (8, "end")]);
+}
+
 /// `go`'s step is a new closure whose own bind calls the outer step first.
 fn wrapping(turn: &str) -> String {
     let wrapped = r#"(λa. host_bind AFull ExitCode ExitCode (k a) (λq. say (bytes_encode "x") a))"#;
@@ -438,7 +508,8 @@ fn a_closure_that_binds_the_outer_step_before_more_work() {
 }
 
 /// A recursive function that passes its parameter on to a second one, which
-/// binds its call, is still refused by name.
+/// binds its call, is still refused by name. Retired by
+/// `LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON`.
 #[test]
 fn a_step_passed_on_to_a_second_loop_is_refused_by_name() {
     let main = main(&format!(
