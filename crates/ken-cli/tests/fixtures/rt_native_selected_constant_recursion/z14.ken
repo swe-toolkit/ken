@@ -1,0 +1,6 @@
+program capabilities FS APartial
+import Capability.Process.Exit (host_pure)
+data T = L Int | N Int (List T)
+fn cnt (g : Bool) (t : T) : Int = match t { L n ↦ n; N d l ↦ match l { Nil ↦ d; Cons _ rest ↦ match g { True ↦ d; False ↦ recursive result for rest } } }
+fn main (input : ProcessInput) (_c : ProgramCaps APartial) : HostIO APartial ExitCode =
+  host_pure APartial ExitCode (match eq_int (cnt (match input { MkProcessInput args _ _ ↦ match args { Nil ↦ True; Cons _ m ↦ match m { Nil ↦ True; Cons _ _ ↦ False } } }) (N 40000000000000000000000 (Cons T (L 5) (Nil T)))) 40000000000000000000000 { True ↦ ExitCode.Failure (31 : UInt8); False ↦ ExitCode.Failure (32 : UInt8) })

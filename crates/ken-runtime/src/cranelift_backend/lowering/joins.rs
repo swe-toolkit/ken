@@ -572,6 +572,13 @@ impl<'a> Lowering<'a> {
             merge_kind: Option<ScalarMergeKind>,
             join: &'static str,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            // The branch is over, and so is every one inside it that ended
+            // without a join.
+            let mut branches = self.arms_with_suffix.borrow_mut();
+            if let Some(at) = branches.iter().rposition(|open| *open == join_plan.origin) {
+                branches.truncate(at);
+            }
+            drop(branches);
             builder.switch_to_block(merge);
             match join_plan.representation {
                 JoinResultRepresentation::NativeScalarPair
@@ -2764,6 +2771,11 @@ impl<'a> Lowering<'a> {
     /// hand over a finished result. Other heads keep the per-arm form, because
     /// their continuation is specialized per producer alternative.
     ///
+    /// A forced join is lowered once before any head. An earlier attempt had
+    /// its arms go on into a recursion over the branch's value, and one of them
+    /// gave the recursion a constructor where it needs a closure
+    /// (`refuse_constructor_in_recursive_field`).
+    ///
     /// The lane is read from the same token the branch's own join consumes.
     /// A lookup error answers per-arm here and is raised by that consumption.
     pub(super) fn join_once_suffix<'s, 'f>(
@@ -2771,26 +2783,62 @@ impl<'a> Lowering<'a> {
         origin: StaticOriginId,
         suffix: &'s [EliminatorFrame<'f>],
     ) -> (&'s [EliminatorFrame<'f>], Option<&'s [EliminatorFrame<'f>]>) {
-        let joins = match suffix.first() {
-            Some(EliminatorFrame::Ordinary(_)) => true,
-            Some(EliminatorFrame::Computational(_)) => self
-                .checked_placement_owner(self.emitting_function_owner)
-                .is_ok_and(|placement| {
-                    self.bracket_view.settles_acquire_dispatched_at(origin, placement)
-                }),
-            _ => false,
+        let Some(head) = suffix.first() else {
+            return (suffix, None);
         };
-        let carried = joins
+        let joins_before = self.forced_carrier_joins.contains(&origin)
+            || match head {
+                EliminatorFrame::Ordinary(_) => true,
+                EliminatorFrame::Computational(_) => self
+                    .checked_placement_owner(self.emitting_function_owner)
+                    .is_ok_and(|placement| {
+                        self.bracket_view.settles_acquire_dispatched_at(origin, placement)
+                    }),
+                _ => false,
+            };
+        if joins_before
             && self
                 .consumed_composed_join_plan_token(origin, &[])
                 .is_ok_and(|local| {
                     local.representation == JoinResultRepresentation::CarrierWord
-                });
-        if carried {
-            (&[], Some(suffix))
-        } else {
-            (suffix, None)
+                })
+        {
+            return (&[], Some(suffix));
         }
+        let mut branches = self.arms_with_suffix.borrow_mut();
+        if branches.last() != Some(&origin) {
+            branches.push(origin);
+        }
+        drop(branches);
+        (suffix, None)
+    }
+
+    /// The refusal of a recursion whose recursive field holds a constructor.
+    /// It arises where a run-time branch chose the value and its arms went on
+    /// into the recursion, each with its own constructor. The innermost such
+    /// branch is recorded, so that the next attempt joins it first and the
+    /// recursion runs over a carried word. With no branch left to join, the
+    /// refusal stands.
+    pub(super) fn refuse_constructor_in_recursive_field(&self) -> CraneliftBackendError {
+        let refusal = unsupported(LoweringCause::Fragment,
+            "ComputationalMatch",
+            "recursive constructor field is not a closure",
+        );
+        let branches = self.arms_with_suffix.borrow();
+        let innermost = branches
+            .iter()
+            .rev()
+            .find(|origin| !self.forced_carrier_joins.contains(origin));
+        if let (Some(refusals), Some(origin)) = (self.refused_scalar_join, innermost) {
+            refusals.borrow_mut().record(*origin, refusal.clone());
+        }
+        refusal
+    }
+
+    fn is_exit_code(&self, value: &Lowered) -> bool {
+        matches!(value, Lowered::Constructor { constructor, .. }
+            if *constructor == self.process_symbols.exit_success
+                || *constructor == self.process_symbols.exit_failure)
     }
 }
 
@@ -3285,17 +3333,26 @@ impl<'a> Lowering<'a> {
                         },
                         ScalarMergeKind::ExitCode,
                     )),
-                    lowered if self.process_object => Ok((
+                    _ if !self.process_object => Err(unsupported(LoweringCause::Fragment,
+                        construct,
+                        "checked ExitCode join is unavailable outside process-object lowering",
+                    )),
+                    lowered @ Lowered::Constructor { .. } if self.is_exit_code(&lowered) => Ok((
                         NativeScalarPairV1 {
                             tag: zero_tag,
                             payload: self.emit_process_exit_status(builder, lowered)?,
                         },
                         ScalarMergeKind::ExitCode,
                     )),
-                    _ => Err(unsupported(LoweringCause::Fragment,
-                        construct,
-                        "checked ExitCode join is unavailable outside process-object lowering",
-                    )),
+                    // The encoder would answer a malformed status for anything
+                    // else, and the program would build and always fail here.
+                    _ => {
+                        self.scalar_operand_refused = true;
+                        Err(unsupported(LoweringCause::Fragment,
+                            construct,
+                            "a value that is no exit code reached a join planned for the exit status",
+                        ))
+                    }
                 };
             }
             // A Ret arm is unwrapped only at a result-position join, and only

@@ -1,0 +1,26 @@
+program capabilities FS AFull, RootExecution Allow
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_pure, host_console)
+
+data Json = JNull | JNum Int | JArr (List Json)
+
+fn items (j : Json) : Nat =
+  match j {
+    JNull ↦ Zero;
+    JNum _ ↦ Suc Zero;
+    JArr l ↦ match l { Nil ↦ Zero; Cons _ rest ↦ Suc (recursive result for rest) }
+  }
+
+fn status (n : Nat) : ExitCode =
+  match n {
+    Zero ↦ ExitCode.Success;
+    Suc m ↦ match m { Zero ↦ ExitCode.Failure (1 : UInt8); Suc _ ↦ ExitCode.Failure (2 : UInt8) }
+  }
+
+fn fromInput (input : ProcessInput) : Json =
+  match input { MkProcessInput args _ _ ↦ match args { Nil ↦ JNull; Cons a _ ↦ JArr (Cons Json JNull (Nil Json)) } }
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result IOError Unit) ExitCode
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout b"x"))
+    (λ_. host_pure AFull ExitCode (status (items (fromInput input))))

@@ -3384,6 +3384,8 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
         scalar_operand_refused: false,
+        arms_with_suffix: Default::default(),
+        forced_carrier_joins: forced_carrier_joins.clone(),
         refused_scalar_join: Some(refused_scalar_join),
         native_join_plan,
         consumed_join_sites: BTreeSet::new(),
@@ -3936,10 +3938,7 @@ impl<'a> Lowering<'a> {
             worker,
         } = residual
         else {
-            return Err(unsupported(LoweringCause::Fragment,
-                "ComputationalMatch",
-                "recursive constructor field is not a closure",
-            ));
+            return Err(self.refuse_constructor_in_recursive_field());
         };
         Self::refuse_unrouted_boundary_environment(boundary_environment.is_some())?;
         Self::refuse_unrouted_closure_worker(*worker)?;
@@ -7602,10 +7601,7 @@ impl<'a> Lowering<'a> {
                     worker,
                 } = base
                 else {
-                    return Err(unsupported(LoweringCause::Fragment,
-                        "ComputationalMatch",
-                        "recursive constructor field is not a closure",
-                    ));
+                    return Err(self.refuse_constructor_in_recursive_field());
                 };
                 if params.len() != args.len() {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -20096,10 +20092,7 @@ impl<'a> Lowering<'a> {
                     worker,
                 } = base
                 else {
-                    return Err(unsupported(LoweringCause::Fragment,
-                        "ComputationalMatch",
-                        "recursive constructor field is not a closure",
-                    ));
+                    return Err(self.refuse_constructor_in_recursive_field());
                 };
                 Self::refuse_unrouted_boundary_environment(
                     boundary_environment.is_some(),
