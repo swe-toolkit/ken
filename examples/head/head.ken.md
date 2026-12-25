@@ -539,7 +539,8 @@ fn joined (parts : List Bytes) : Bytes =
 N is decimal digits, after a `-` for all but the last N. As in GNU, blanks and
 one `+` may come before the digits. N may end in a unit, and a unit with nothing
 before it means one of it: `b` is 512, a letter is a power of 1024, also written
-with `iB`, and a letter with `B` is a power of 1000. `K` and `M` may be small.
+with `iB`, and a letter with `B` or `D` is a power of 1000. `K` and `M` may be
+small.
 
 Numbers are `Int`, which has no largest value.
 
@@ -628,6 +629,7 @@ fn in_units (number : Int) (letter : UInt8) (ending : Bytes) : Option Int =
         b"" ↦ scaled number 1024 letter unit_letters;
         b"iB" ↦ scaled number 1024 letter unit_letters;
         b"B" ↦ scaled number 1000 letter unit_letters;
+        b"D" ↦ scaled number 1000 letter unit_letters;
         _ ↦ None Int
       }
   }
@@ -685,6 +687,12 @@ them.
   of N whole items before it is not among the last N, so that one is written. The
   others are held. At the end of the input the held items are the last ones, and
   they are dropped.
+
+GNU does not read at all for all but the last N from N = 2^64 - 1 on, whatever N
+counts. No input has more items than that, so nothing is owed, and
+`all_but_items` says so. It shows only where a read would fail: `head -n -16E d`
+of a directory `d` prints nothing and exits 0, and `head -n -15E d` reports `Is a
+directory`. The first N are read however large N is.
 
 So the tool holds at most N whole items and one that has not ended, and never the
 whole input unless N asks for that. The number itself is only compared and
@@ -762,8 +770,15 @@ fn first_items (count : Int) : Owed =
 fn all_but_items (count : Int) : Owed =
   match leq_int count 0 {
     True ↦ Everything;
-    False ↦ AllBut count (MkQueue 0 (Nil (List UInt8)) (Nil (List UInt8))) (Nil UInt8)
+    False ↦
+      match leq_int unreachable count {
+        True ↦ Nothing;
+        False ↦ AllBut count (MkQueue 0 (Nil (List UInt8)) (Nil (List UInt8))) (Nil UInt8)
+      }
   }
+
+-- 2^64 - 1. No input has more items.
+const unreachable : Int = 18446744073709551615
 
 -- The octet joins the current item, and the item the queue if it ends here.
 fn hold
@@ -1022,7 +1037,8 @@ A file that cannot be opened is reported and has no header. One that opens and
 cannot be read, such as a directory, has a header and a message. The run goes on
 after both. The first header has no empty line before it.
 
-If nothing is owed from the start, as with `-n 0`, a file is opened and not read.
+If nothing is owed from the start, as with `-n 0` or `-n -16E`, a file is opened
+and not read.
 
 ```ken
 -- The item, what is owed at the start of each operand, and whether to write

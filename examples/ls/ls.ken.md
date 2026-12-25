@@ -49,7 +49,7 @@ import Capability.Filesystem.Authority (file_metadata, withDirectory)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-import Capability.System.ErrorText (io_error_text)
+import Capability.System.ErrorText (io_error_errno, io_error_text)
 
 import Capability.System.IO
   (DirectoryExceeded,
@@ -66,7 +66,8 @@ import Capability.System.Resource
     ResourceBracketOk,
     ResourceBracketBodyError,
     ResourceBracketReleaseError,
-    ResourceBracketBodyAndReleaseError)
+    ResourceBracketBodyAndReleaseError,
+    withResource)
 
 import Core.Classes.LawfulClasses (bytes_ord_leq)
 
@@ -167,15 +168,21 @@ missing.
 
 Each operand is first opened as a directory with `withDirectory`. If that works,
 the operand is a directory or a link to one, and its names are read at once. If
-the open fails with `IOError.NotDirectory`, the operand is a file or a path
-through a file, such as `lsd/b/x` where `lsd/b` is a file. If it fails because
-nothing is there, or with `Too many levels of symbolic links` (40), the operand
-may still be a link: one that leads nowhere, or back to itself. `file_metadata`
-tells these apart, since it describes a link and does not follow it. It succeeds
-on the file and on the link, whose names are listed, and fails on the path
-through a file and on a name that is not there. Any other failure to open is
-reported later, in the directory's place in the output, as GNU reports a
-directory it cannot open. A missing operand is reported at once, in argument
+it fails, the tool looks at what the operand leads to, by opening it for its
+metadata, which follows links and needs no permission on the file itself:
+
+- **Something is there.** It is a file if the first open failed with
+  `IOError.NotDirectory`, and its name is listed. Otherwise it is a directory
+  that cannot be opened. That is reported later, in the directory's place in the
+  output.
+- **Nothing is there.** The operand may still be a link: one that leads nowhere,
+  or one that leads back to itself (error 40). `file_metadata` describes a link
+  and does not follow it, so it succeeds on both, and their names are listed.
+- **It cannot be reached.** That is an error, for a link too. So a link that
+  leads *through* a file, such as `lk -> f/` or `lx -> f/x` where `f` is a file,
+  is not listed: it is `Not a directory`, like the operand `f/x`.
+
+An operand that is missing or cannot be reached is reported at once, in argument
 order.
 
 ```ken
@@ -188,9 +195,6 @@ data Found = Missing Bytes | AFile Bytes | ASection Section
 
 -- The file operands, the directory sections, and whether anything failed.
 data Survey = MkSurvey (List Bytes) (List Section) Bool
-
--- NoDirectory: a file, a link that leads to no directory, or nothing.
-data OpenFailure = NoDirectory | Unopenable
 
 proc ls
       (cap : Cap APartial) (operands : List Bytes)
@@ -263,19 +267,69 @@ proc classify_named (cap : Cap APartial) (operand : Bytes) : HostIO APartial Fou
         Ok bracket ↦ host_pure APartial Found (ASection (settled operand bracket));
         Err failure ↦
           match failure {
-            MkFileError _ _ cause ↦
-              match open_failure cause {
-                NoDirectory ↦ file_or_missing cap operand;
-                Unopenable ↦
-                  host_pure
-                    APartial
-                    Found
-                    (ASection (Unlisted operand (cannot_open operand cause)))
+            MkFileError _ _ cause ↦ not_opened cap operand cause
+          }
+      })
+
+-- What an operand is that could not be opened as a directory.
+proc not_opened
+      (cap : Cap APartial) (operand : Bytes) (cause : IOError)
+    : HostIO APartial Found
+    visits [FS] =
+  host_bind
+    APartial
+    (Option IOError)
+    Found
+    (look_through cap operand)
+    (λreached.
+      match reached {
+        None ↦
+          host_pure
+            APartial
+            Found
+            (match is_error cause not_a_directory {
+              True ↦ AFile operand;
+              False ↦ ASection (Unlisted operand (cannot_open operand cause))
+            });
+        Some why ↦
+          match is_error why no_such_file {
+            True ↦ link_or_missing cap operand;
+            False ↦
+              match is_error why too_many_links {
+                True ↦ link_or_missing cap operand;
+                False ↦ host_pure APartial Found (Missing (cannot_access operand why))
               }
           }
       })
 
-proc file_or_missing
+-- Follows the operand to its end. The answer is the error that stopped it.
+proc look_through
+      (cap : Cap APartial) (operand : Bytes)
+    : HostIO APartial (Option IOError)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Unit))
+    (Option IOError)
+    (withResource
+      APartial
+      Unit
+      Unit
+      cap
+      operand
+      ResourceOpenMode.ResourceMetadata
+      (λ_. host_pure APartial (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))
+    (λopened.
+      host_pure
+        APartial
+        (Option IOError)
+        (match opened {
+          Ok _ ↦ None IOError;
+          Err (MkFileError _ _ cause) ↦ Some IOError cause
+        }))
+
+-- Whether the operand itself is there, as a link that leads nowhere is.
+proc link_or_missing
       (cap : Cap APartial) (operand : Bytes)
     : HostIO APartial Found
     visits [FS] =
@@ -290,11 +344,20 @@ proc file_or_missing
         Found
         (match observed {
           Ok _ ↦ AFile operand;
-          Err failure ↦
-            match failure {
-              MkFileError _ _ cause ↦ Missing (cannot_access operand cause)
-            }
+          Err (MkFileError _ _ cause) ↦ Missing (cannot_access operand cause)
         }))
+
+const no_such_file : Int = 2
+
+const not_a_directory : Int = 20
+
+const too_many_links : Int = 40
+
+fn is_error (cause : IOError) (errno : Int) : Bool =
+  match io_error_errno cause {
+    None ↦ False;
+    Some found ↦ eq_int found errno
+  }
 
 fn settled (operand : Bytes) (bracket : ResourceBracketResult Bytes (List Bytes)) : Section =
   match bracket {
@@ -305,27 +368,6 @@ fn settled (operand : Bytes) (bracket : ResourceBracketResult Bytes (List Bytes)
         operand
         (bytes_concat (t "ls: cannot close directory ") (shell_escape_always_bytes operand));
     ResourceBracketBodyAndReleaseError message _ ↦ Unlisted operand message
-  }
-
-fn open_failure (cause : IOError) : OpenFailure =
-  match cause {
-    IOError.NotFound ↦ NoDirectory;
-    IOError.NotDirectory ↦ NoDirectory;
-    IOError.PermissionDenied ↦ Unopenable;
-    IOError.CapabilityDenied ↦ Unopenable;
-    IOError.BrokenPipe ↦ Unopenable;
-    IOError.Interrupted ↦ Unopenable;
-    IOError.AlreadyExists ↦ Unopenable;
-    IOError.InvalidInput ↦ Unopenable;
-    IOError.IsDirectory ↦ Unopenable;
-    IOError.NotEmpty ↦ Unopenable;
-    IOError.Unsupported ↦ Unopenable;
-    IOError.Revoked ↦ Unopenable;
-    IOError.Other errno ↦
-      match errno {
-        40 ↦ NoDirectory;
-        _ ↦ Unopenable
-      }
   }
 ```
 
@@ -523,9 +565,9 @@ proc say_error (message : Bytes) : HostIO APartial Unit visits [Console] =
 ## Messages
 
 The messages are GNU's: `ls: cannot access NAME: REASON` for an operand that
-does not exist, and `ls: cannot open directory NAME: REASON` for a directory
-that cannot be opened. NAME is always quoted, as GNU quotes it in messages,
-by `shell_escape_always_bytes` from `Data.Text.ShellEscape`. It goes in
+does not exist or cannot be reached, and `ls: cannot open directory NAME:
+REASON` for a directory that cannot be opened. NAME is always quoted, as GNU
+quotes it in messages, by `shell_escape_always_bytes` from `Data.Text.ShellEscape`. It goes in
 double quotes when it has an apostrophe, and every octet is an ASCII letter,
 an ASCII digit, a space, an apostrophe, or one of `%+,-./:@]_`, except that
 the first octet may also be `#` or `~`. Otherwise it goes in single quotes:
@@ -587,8 +629,8 @@ proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] 
 
 - **Only paths under the working directory.** The capability is scoped to
   the working directory, so an absolute path or a path through `..` is
-  refused, and the tool prints `ls: cannot open directory NAME: Capability
-  denied` and exits 2, where GNU lists it.
+  refused, and the tool prints `ls: cannot access NAME: Capability denied` and
+  exits 2, where GNU lists it.
 - **Links that leave the working directory.** An operand that is such a link is
   refused the same way. GNU lists the directory that it leads to, or the link's
   name if it leads to a file.
@@ -596,11 +638,8 @@ proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] 
   options, exits 2 with the usage line, where GNU accepts them. There is no
   column output; the tool prints what GNU prints when stdout is not a
   terminal.
-- **Messages.** An operand that cannot be examined for a reason other than a
-  missing file prints `ls: cannot open directory NAME`, where GNU prints
-  `ls: cannot access NAME`; a name that is too long is one. A directory that
-  fails part way through reading prints `ls: reading directory NAME` and
-  nothing of its listing.
+- **A directory that fails part way through reading** prints `ls: reading
+  directory NAME` and nothing of its listing.
 
 ## Authoring findings
 
@@ -615,14 +654,10 @@ proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] 
 - **`IOError.NotDirectory` alone does not identify a file operand.**
   `withDirectory` fails with `NotDirectory` both on a regular file and on a
   path through one, such as `lsd/b/x` where `lsd/b` is a file, which GNU
-  reports as `cannot access 'lsd/b/x': Not a directory`. The tool asks
-  `file_metadata`, which returns `KFile` for the file and fails with
-  `NotDirectory` for the path through it.
-- **A wildcard arm is refused at the top of a match.** A `match` whose last
-  arm is `_ ↦` fails to elaborate with "non-constructor pattern in match
-  (wildcard/var not yet supported at top level; use constructor patterns)",
-  so `open_failure` lists all thirteen `IOError` cases. A
-  wildcard inside a constructor pattern, as in `Cons _ _`, is accepted.
+  reports as `cannot access 'lsd/b/x': Not a directory`. `file_metadata` tells
+  these two apart, but it does not follow a link, so it succeeds on a link that
+  leads through a file. Opening the operand with
+  `ResourceOpenMode.ResourceMetadata` follows the link and fails on both.
 - **The native build accepts the entry but cannot emit it.**
   `ken native-build` reads `main` from the plain `ken` fence and checks the
   program, then fails in object emission: "unsupported runtime-IR lowering:

@@ -520,7 +520,7 @@ fn possibilities (names : List LongName) : Bytes =
 A number is decimal digits. As in GNU, blanks and one `+` may come before them.
 A SIZE may end in a unit, and a unit with nothing before it means one of it: `b`
 is 512, a letter is a power of 1024, also written with `iB`, and a letter with
-`B` is a power of 1000. `K` and `M` may be small.
+`B` or `D` is a power of 1000. `K` and `M` may be small.
 
 Numbers are `Int`, which has no largest value, so a large count or size needs no
 limit. Only the suffix length becomes a list. It is compared with
@@ -606,6 +606,7 @@ fn in_units (number : Int) (letter : UInt8) (ending : Bytes) : Option Int =
         b"" ↦ scaled number 1024 letter unit_letters;
         b"iB" ↦ scaled number 1024 letter unit_letters;
         b"B" ↦ scaled number 1000 letter unit_letters;
+        b"D" ↦ scaled number 1000 letter unit_letters;
         _ ↦ None Int
       }
   }

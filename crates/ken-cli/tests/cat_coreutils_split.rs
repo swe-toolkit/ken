@@ -427,12 +427,14 @@ fn pieces_and_names_match_gnu() {
         ("1KiB", 1024),
         ("1KB", 1000),
         ("2kB", 2000),
+        ("1KD", 1000),
+        ("2kD", 2000),
     ] {
         let pieces = long.chunks(length).zip(["xaa", "xab", "xac", "xad"]);
         let begun = row(&["-b", size]).reads(&long);
         rows.push(pieces.fold(begun, |row, (piece, name)| row.makes(name, piece)));
     }
-    for size in ["1M", "1m", "1G", "1TB", "1PiB", "1E"] {
+    for size in ["1M", "1m", "1G", "1MD", "1TB", "1PiB", "1E"] {
         rows.push(whole(&["-b", size]));
     }
     check_rows("pieces and names", rows);
@@ -496,6 +498,9 @@ fn refusals_and_errors_match_gnu() {
         row(&["-b", ""]).fails("invalid number of bytes: ''"),
         row(&["-b", "1Ki"]).fails("invalid number of bytes: '1Ki'"),
         row(&["-b", "1bB"]).fails("invalid number of bytes: '1bB'"),
+        row(&["-b", "1D"]).fails("invalid number of bytes: '1D'"),
+        row(&["-b", "1bD"]).fails("invalid number of bytes: '1bD'"),
+        row(&["-b", "1KiD"]).fails("invalid number of bytes: '1KiD'"),
         row(&["-b", "1g"]).fails("invalid number of bytes: '1g'"),
         row(&["-a", "x"]).fails("invalid suffix length: 'x'"),
         row(&["-l", "2", "-l", "3"]).is_misused("cannot split in more than one way"),
