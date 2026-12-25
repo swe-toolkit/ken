@@ -256,6 +256,11 @@ claim with no conformance case is a claim no one can rely on
 - `surface/ffi-io/seed-filesystem-unreadable-link.md` —
   RT-FS-LINK-READ-REFUSAL-LOST `38 §1.12`: `PermissionDenied` for unreadable
   symlink text under either policy, with final-link metadata behavior retained.
+- `surface/ffi-io/seed-filesystem-link-inspection-errors.md` — `38 §1.12`:
+  injected `EIO` during component inspection and `ENOENT` from an identified
+  link-text read preserve their exact `FileError` causes under both policies;
+  the latter is distinguished from ordinary missing-entry lookup by the
+  fixture's failure-site witness.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.
