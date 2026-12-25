@@ -7,7 +7,10 @@
 //! does. CLAIMED: native code never performs such a call at the point where the
 //! computation is only built. THE GAP: two inputs a row; the refused programs
 //! are lawful Ken, so a package that can keep the computation turns their rows
-//! into answers.
+//! into answers. One case is known to break the claim and has no row: a
+//! performing function that a caller received as a parameter and hands on to a
+//! recursive callee that keeps its answer
+//! (`LANG-NATIVE-HANDED-ON-STEP-PERFORMED-EARLY`).
 //!
 //! Unguarded, most of these programs built and then trapped, wrote the call's
 //! output early, or answered with another value.
