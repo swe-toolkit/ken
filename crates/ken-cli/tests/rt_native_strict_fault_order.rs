@@ -722,7 +722,8 @@ fn a_chosen_host_computation_that_can_fault_is_refused_not_reordered() {
         .err()
         .expect("the program is refused, or its row needs promoting");
     assert!(
-        refusal.contains("error[E0079]") && refusal.contains("[host_computation_as_data]"),
+        refusal.contains("error[E0079]")
+            && refusal.contains("normalized HostIO body is neither identity-checked Ret nor Vis"),
         "{refusal}"
     );
 }
