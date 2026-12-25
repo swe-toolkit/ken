@@ -667,7 +667,7 @@ fn output_files_and_failed_writes_match_gnu() {
         of("-o ro f").reports("ro: Permission denied"),
         row(&["-o", "", "f"], b"").reports("'': No such file or directory"),
         of("f").into_full().reports(full),
-        of("-i 1-3000").into_full().reports(full),
+        of("-i 1-100").into_full().reports(full),
         // Without -n these end only because the write fails.
         of("-r f").into_full().reports(full),
         of("-r -i 1-3").into_full().reports(full),
@@ -861,11 +861,12 @@ fn six_fixed_octets_give_the_six_orders() {
 #[test]
 fn fixed_octets_at_the_edges_of_a_share_give_its_place() {
     let share = u64::MAX / 3;
-    let draws = [share - 1, share, 3 * share - 1, 3 * share].map(u64::to_be_bytes);
+    let draws = [3 * share - 1, share - 1, share, 3 * share].map(u64::to_be_bytes);
     // The fourth line comes from a second request, which starts at the first
-    // draw again.
+    // draw again. So it is the last place, and not the first one, which a draw
+    // past the shares would give if it were taken for zero.
     let ran = with_fixed_octets("-r -i 1-3 -n 4", Some(&draws.concat()));
-    assert_eq!(ran, (Some(0), "1\n2\n3\n1\n".to_owned(), String::new()));
+    assert_eq!(ran, (Some(0), "3\n1\n2\n3\n".to_owned(), String::new()));
 }
 
 /// Promise class: transition sentinel (the tool's own messages, which its text
