@@ -1730,7 +1730,7 @@ impl StaticTransitionPlan<'_> {
     /// The scope context of `owner`'s emission root: the declaration
     /// specialization whose static formals everything emitted under it sees.
     /// `None` where the root is not a closure-argument specialization.
-    fn emission_scope_context(
+    pub(in crate::cranelift_backend) fn emission_scope_context(
         &self,
         owner: ContinuationEmissionOwner,
     ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {

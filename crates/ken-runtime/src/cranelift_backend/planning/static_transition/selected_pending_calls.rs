@@ -739,16 +739,19 @@ impl StaticTransitionPlan<'_> {
         Ok(found)
     }
 
-    pub(in crate::cranelift_backend) fn selected_pending_response_at_vis(
+    pub(in crate::cranelift_backend) fn selected_pending_deferred_response(
         &self,
-        vis: StaticOriginId,
+        row: &super::responses::DeferredResponseRow,
     ) -> Result<Option<&SelectedPendingLeafResponse>, CraneliftBackendError> {
         let mut found = None;
         for admission in self.selected_pending_calls.values() {
             let PendingCallAdmission::ValidatedResponseOwner(witness) = admission else {
                 continue;
             };
-            for response in witness.responses().iter().filter(|row| row.vis == vis) {
+            if !self.deferred_row_reaches(row, witness.emission_owner())? {
+                continue;
+            }
+            for response in witness.responses().iter().filter(|other| other.vis == row.vis_origin()) {
                 if found.is_some_and(|previous| previous != response) {
                     return Err(planner_error(
                         "two admitted pending leaves disagree on a response emission",
@@ -903,7 +906,7 @@ fn selected_leaf_response_witness(
             if specialized.next().is_some() {
                 return Err(planner_error("a selected pending Vis has two specialized responses"));
             }
-            let deferred = plan.deferred_response_at_vis(vis)?;
+            let deferred = plan.deferred_response_at_vis(vis, owner)?;
             if specialized_row.is_some() && deferred.is_some() {
                 return Err(planner_error("a selected pending Vis is both specialized and Deferred"));
             }
