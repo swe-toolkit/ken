@@ -67,9 +67,10 @@ reads is one record. `FILE1` is read before `FILE2`.
   or `-v`, a lone `-` or `-a` or `-v` with no number after it.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial`, so it can read
-with the supplied capability but cannot write files. It uses the interpreter
-and makes no native parity claim.
+The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
+it can read with the supplied capability but cannot write files, and it follows
+a symbolic link that stays under the working directory. A link that leaves it is
+refused. It uses the interpreter and makes no native parity claim.
 
 These behave differently from GNU `join`:
 

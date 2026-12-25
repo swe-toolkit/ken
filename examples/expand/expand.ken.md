@@ -26,12 +26,13 @@ and writes the result.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`: it opens FILE for
-reading under the working directory and cannot write files. `main` reads
-the options, then expands the file.
+The program declares `program capabilities FS APartial FollowWithinScope`: it
+opens FILE for reading under the working directory and cannot write files. It
+follows a symbolic link that stays there. `main` reads the options, then expands
+the file.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial FollowWithinScope
 
 import Capability.Console.Text (write)
 

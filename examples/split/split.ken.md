@@ -43,14 +43,15 @@ unless it is given.
 ## The entry point
 
 The program writes files under the working directory and runs commands, so it
-declares `program capabilities FS AFull, Process`. A command that it runs is
+declares `program capabilities FS AFull FollowWithinScope, Process`. It reads
+and writes through a symbolic link that stays there. A command that it runs is
 outside Ken's capability confinement; the declaration acknowledges that.
 
 `main` reads all the options, then opens the input, and only then makes the
 first piece.
 
 ```ken
-program capabilities FS AFull, Process
+program capabilities FS AFull FollowWithinScope, Process
 
 import Capability.Console.Text (read, write)
 
@@ -91,12 +92,16 @@ import Capability.System.Resource
     ResourceBracketOk,
     ResourceBracketReleaseError,
     ResourceBracketResult,
+    resourceMetadata,
     withBuffer,
     withResource)
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Data.Collections.Derived (filter, map, reverse)
+
+import Data.Filesystem.Metadata
+  (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind)
 
 import Data.Numeric.FixedWidth (intToUInt8)
 
@@ -913,11 +918,11 @@ proc split_file
     visits [FS, Process, Console] =
   host_bind
     AFull
-    (Result FileError FileMetadata)
+    (Result IOError FileKey)
     ExitCode
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap name))
-    (λobserved.
-      match file_key observed {
+    (key_of cap name)
+    (λidentified.
+      match identified {
         Err cause ↦ complain (about name (io_error_text cause)) (ExitCode.Failure 1);
         Ok key ↦ split_source cap env job buffer (file_chunk file buffer) (Some FileKey key)
       })
@@ -1205,7 +1210,8 @@ not exist yet is taken to be free without a comparison. A program cannot ask for
 the inode of its standard input, so there the check is left out.
 
 Both files are looked up by name: the input once, after it is opened, and the
-piece just before it is opened. The host has no operation that compares the open
+piece just before it is opened. A name that is a symbolic link stands for the
+file that it leads to: if `xaa` leads to `f`, then `split f` stops. The host has no operation that compares the open
 input with the file that is about to be emptied. So the check holds only while
 no other process changes these names. If one renames or links a file between the
 opening of the input and its lookup, or between the lookup of the piece and its
@@ -1216,18 +1222,102 @@ the input is emptied.
 -- The inode, then the device major and minor.
 data FileKey = MkFileKey Int Int Int
 
-fn file_key (observed : Result FileError FileMetadata) : Result IOError FileKey =
-  match observed {
-    Err (MkFileError _ _ cause) ↦ Err IOError FileKey cause;
-    Ok metadata ↦
-      match metadata {
-        FileMetadata.MkFileMetadata _ _ _ _ major minor inode _ _ _ _ _ _ _ _ _ _ ↦
-          match inode {
-            None ↦ Err IOError FileKey IOError.Unsupported;
-            Some number ↦ Ok IOError FileKey (MkFileKey number major minor)
-          }
-      }
+fn file_key (metadata : FileMetadata) : Result IOError FileKey =
+  match metadata_inode metadata {
+    None ↦ Err IOError FileKey IOError.Unsupported;
+    Some number ↦
+      Ok
+        IOError
+        FileKey
+        (MkFileKey number (metadata_device_major metadata) (metadata_device_minor metadata))
   }
+
+proc key_of
+      (cap : Cap AFull) (path : Bytes)
+    : HostIO AFull (Result IOError FileKey)
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError FileMetadata)
+    (Result IOError FileKey)
+    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+    (λobserved.
+      match observed {
+        Err (MkFileError _ _ cause) ↦
+          host_pure AFull (Result IOError FileKey) (Err IOError FileKey cause);
+        Ok metadata ↦
+          match is_link (metadata_kind metadata) {
+            False ↦ host_pure AFull (Result IOError FileKey) (file_key metadata);
+            True ↦ key_of_target cap path
+          }
+      })
+
+fn is_link (kind : FileKind) : Bool =
+  match kind {
+    FileKind.KFile ↦ False;
+    FileKind.KDirectory ↦ False;
+    FileKind.KSymlink ↦ True;
+    FileKind.KOther ↦ False;
+    FileKind.KFifo ↦ False;
+    FileKind.KSocket ↦ False;
+    FileKind.KBlockDevice ↦ False;
+    FileKind.KCharDevice ↦ False
+  }
+
+-- `file_metadata` describes a link itself. An open for metadata follows it.
+proc key_of_target
+      (cap : Cap AFull) (path : Bytes)
+    : HostIO AFull (Result IOError FileKey)
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError (ResourceBracketResult (Option FileMetadata) (Option FileMetadata)))
+    (Result IOError FileKey)
+    (withResource
+      AFull
+      (Option FileMetadata)
+      (Option FileMetadata)
+      cap
+      path
+      ResourceOpenMode.ResourceMetadata
+      described)
+    (λdone_with.
+      host_pure
+        AFull
+        (Result IOError FileKey)
+        (match done_with {
+          Err (MkFileError _ _ cause) ↦ Err IOError FileKey cause;
+          Ok bracket ↦
+            match bracket_end (Option FileMetadata) bracket {
+              MkEnd found _ ↦
+                match found {
+                  Some (Some metadata) ↦ file_key metadata;
+                  Some None ↦ Err IOError FileKey (IOError.Other 5);
+                  None ↦ Err IOError FileKey (IOError.Other 5)
+                }
+            }
+        }))
+
+proc described
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO AFull (ResourceBodyResult (Option FileMetadata) (Option FileMetadata))
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError FileMetadata)
+    (ResourceBodyResult (Option FileMetadata) (Option FileMetadata))
+    (resourceMetadata AFull file)
+    (λobserved.
+      host_pure
+        AFull
+        (ResourceBodyResult (Option FileMetadata) (Option FileMetadata))
+        (ResourceBodyErr
+          (Option FileMetadata)
+          (Option FileMetadata)
+          (match observed {
+            Err _ ↦ None FileMetadata;
+            Ok metadata ↦ Some FileMetadata metadata
+          })))
 
 fn same_file (left : FileKey) (right : FileKey) : Bool =
   match left {
@@ -1246,10 +1336,8 @@ fn same_file (left : FileKey) (right : FileKey) : Bool =
   }
 
 -- Why a piece may not be written, or None.
-fn objection
-      (origin : FileKey) (name : Bytes) (observed : Result FileError FileMetadata)
-    : Option Bytes =
-  match file_key observed {
+fn objection (origin : FileKey) (name : Bytes) (found : Result IOError FileKey) : Option Bytes =
+  match found {
     Ok key ↦
       match same_file origin key {
         False ↦ None Bytes;
@@ -1286,11 +1374,11 @@ proc piece_to_file
     Some key ↦
       host_bind
         AFull
-        (Result FileError FileMetadata)
+        (Result IOError FileKey)
         Piece
-        (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap name))
-        (λobserved.
-          match objection key name observed {
+        (key_of cap name)
+        (λfound.
+          match objection key name found {
             Some refusal ↦ host_pure AFull Piece (failed refusal);
             None ↦ write_piece cap buffer input source measure name supply
           })
@@ -1868,8 +1956,8 @@ suffix length, have test rows:
 - **A suffix length above 255** is refused with the limit in the message. GNU
   fails later, when it makes the first name.
 - **Only paths under the working directory.** An absolute path, a path through
-  `..` and a path through a symbolic link fail with `Capability denied`. GNU
-  follows them. That includes a piece's name that is a symbolic link.
+  `..` and a symbolic link that leaves that directory fail with `Capability
+  denied`, for FILE and for a piece. GNU follows them.
 - **Standard input that is also a piece.** `split < xaa` empties `xaa` before it
   has read it, because a program cannot ask which file its standard input is.
   GNU prints `'xaa' would overwrite input; aborting`.

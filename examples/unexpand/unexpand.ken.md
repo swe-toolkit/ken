@@ -48,15 +48,16 @@ writes them after the last input.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`: it opens files for
-reading under the working directory and cannot write files. It uses the
-interpreter and makes no native parity claim.
+The program declares `program capabilities FS APartial FollowWithinScope`: it
+opens files for reading under the working directory and cannot write files. It
+follows a symbolic link that stays there. It uses the interpreter and makes no
+native parity claim.
 
 `main` reads all the options before it opens a file. It builds the tab size
 once, and every chunk of every input is converted with it.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial FollowWithinScope
 
 import Capability.Console.Text (read, write)
 
@@ -793,11 +794,11 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   does not finish. GNU stops with `memory exhausted`.
 - **A failed write** exits 3 without a message for stdout. GNU exits 1 and
   prints `unexpand: write error` with the reason.
-- **Paths outside the grant.** The host refuses an absolute path, one that
-  goes through `..` and one that is or goes through a symbolic link, and the
-  tool prints `unexpand: /tmp: Capability denied`. GNU opens such a path, or
-  gives the error it meets on the way. The refusal has no errno, so the text
-  is Ken's own.
+- **Paths outside the grant.** The host refuses an absolute path, one that goes
+  through `..` and one with a symbolic link that leaves the working directory,
+  and the tool prints `unexpand: /tmp: Capability denied`. GNU opens such a
+  path, or gives the error it meets on the way. The refusal has no errno, so the
+  text is Ken's own.
 - **An empty name** names the grant root to the host, so the tool prints
   `unexpand: '': Is a directory`. GNU prints `No such file or directory`.
 - **Closed standard input** reads as empty, and the exit is 0. GNU prints

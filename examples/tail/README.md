@@ -27,14 +27,15 @@ size is bounded by `N` lines rather than by the file.
 - **2:** Invalid invocation, an invalid `N`, or an `N` above 100000.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial`, so it can read with
-the supplied capability but cannot write files. It uses the interpreter and
-makes no native parity claim. Standard input, `-c`, `+N`, the `-nN` spelling,
-following a growing file and several files are not supported.
+The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
+it can read with the supplied capability but cannot write files, and it follows
+a symbolic link that stays under the working directory. A link that leaves it is
+refused. It uses the interpreter and makes no native parity claim. Standard
+input, `-c`, `+N`, the `-nN` spelling, following a growing file and several
+files are not supported.
 
-**Ceiling on N (GAP).** `N` is a unary `Nat`, as in `head`, so it is capped at
-100000. A file of 2^53 octets or more is refused as exceeding the requested
-range.
+**Ceiling on N (GAP).** `N` is a unary `Nat`, so it is capped at 100000. A file
+of 2^53 octets or more is refused as exceeding the requested range.
 
 **Time grows with the file, and faster with long or kept lines (GAP).** These
 were measured locally with the debug build of `ken` on a shared machine. On a 64

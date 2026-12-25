@@ -50,9 +50,10 @@ one. Options may be grouped, as in `-vtx1`, and may come before or after
   `usage: od -t x1 [-A o|x|n] [-v] FILE`.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial`, so it can read
-with the supplied capability but cannot write files. It uses the interpreter
-and makes no native parity claim.
+The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
+it can read with the supplied capability but cannot write files, and it follows
+a symbolic link that stays under the working directory. A link that leaves it is
+refused. It uses the interpreter and makes no native parity claim.
 
 **Divergences from GNU `od`.**
 

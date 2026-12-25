@@ -33,12 +33,13 @@ and writes the result.
 
 ## The program header
 
-The program declares `program capabilities FS APartial`: it opens files for
-reading under the working directory and cannot write files. It uses the
-interpreter and makes no native parity claim.
+The program declares `program capabilities FS APartial FollowWithinScope`: it
+opens files for reading under the working directory and cannot write files. It
+follows a symbolic link that stays there. It uses the interpreter and makes no
+native parity claim.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial FollowWithinScope
 
 import Algorithm.Sorting.Dedup (dedup)
 
@@ -1102,10 +1103,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   the usage line, among them `-k`, `-t`, `-o` and the long names such as
   `--reverse`. GNU prints `sort: invalid option -- 'x'` for one it does not
   know, and also exits 2.
-- **Paths outside the grant.** The host refuses an absolute path, one that
-  goes through `..` and one that is or goes through a symbolic link, and the
-  tool prints `sort: cannot read: /tmp: Capability denied`. GNU opens such a
-  path, or gives the error it meets on the way. The refusal has no errno,
+- **Paths outside the grant.** The host refuses an absolute path, one that goes
+  through `..` and one with a symbolic link that leaves the working directory,
+  and the tool prints `sort: cannot read: /tmp: Capability denied`. GNU opens
+  such a path, or gives the error it meets on the way. The refusal has no errno,
   so the text is Ken's own.
 - **An empty name** names the working directory to the host, so the tool
   prints `sort: read failed: '': Is a directory`. GNU prints

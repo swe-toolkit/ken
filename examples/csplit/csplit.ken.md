@@ -48,7 +48,8 @@ ken run examples/csplit/csplit.ken.md -- [OPTION]... FILE PATTERN...
 ## The entry point
 
 The program writes and removes files under the working directory, so it declares
-`program capabilities FS AFull`. It reads the options, opens FILE, reads the
+`program capabilities FS AFull FollowWithinScope`. It reads and writes through a
+symbolic link that stays there. It reads the options, opens FILE, reads the
 patterns, and only then makes the first piece. So a missing file is reported
 before a bad pattern, as in GNU.
 
@@ -57,7 +58,7 @@ proved to find a match exactly when there is one. This file has no matching code
 of its own.
 
 ```ken
-program capabilities FS AFull
+program capabilities FS AFull FollowWithinScope
 
 import Capability.Console.Text (read, write)
 
@@ -2531,8 +2532,8 @@ last:
 - **More than 255 digits** are refused with the limit in the message. GNU fails
   later, when it makes the first name.
 - **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link fail with `Capability denied`, for FILE and for a
-  piece. GNU follows them.
+  `..` and a symbolic link that leaves that directory fail with `Capability
+  denied`, for FILE and for a piece. GNU follows them.
 - **FILE that is a pipe** fails with `read error: Illegal seek`. GNU reads it.
   Standard input may be a pipe.
 - **A closed standard input** reads as empty. GNU fails with `read error: Bad

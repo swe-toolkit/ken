@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS APartial FollowWithinScope
 
 import Capability.Console.Text (write)
 

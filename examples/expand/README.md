@@ -55,9 +55,10 @@ The options may come in any order, before or after FILE. `-i` may repeat.
 value of at least 1 and below 2^63, and leading zeros are allowed. Exactly
 one `FILE` is required.
 
-The entrypoint declares `program capabilities FS APartial`, so it can read
-with the supplied capability but cannot write files. It uses the interpreter
-and makes no native parity claim.
+The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
+it can read with the supplied capability but cannot write files, and it follows
+a symbolic link that stays under the working directory. A link that leaves it is
+refused. It uses the interpreter and makes no native parity claim.
 
 **Divergences from GNU expand.** Measured against coreutils 9.7 under
 `LC_ALL=C`, except three paths this tool's tests do not provoke: a failed
@@ -84,10 +85,10 @@ more. Those bullets say so.
   exits 3 and prints nothing.
 - An empty FILE names the working directory to the host, so the tool prints
   `expand: '': Is a directory`, where GNU prints `No such file or directory`.
-- `Capability denied` and `Capability revoked` are Ken's refusals, such as
-  for an absolute path, `..` or a symbolic link, which GNU follows. They have
-  no errno. A resource failure with no errno prints `Unrecognized error`, and
-  was not measured against GNU.
+- `Capability denied` and `Capability revoked` are Ken's refusals, such as for
+  an absolute path, `..` or a symbolic link that leaves the working directory.
+  GNU opens such a path. They have no errno. A resource failure with no errno
+  prints `Unrecognized error`, and was not measured against GNU.
 - **A failed release.** If closing `FILE` or releasing the read buffer
   fails, the tool prints `expand: NAME: REASON` with the reason for the
   host's error and exits 1. Any output already written stays written. This

@@ -269,8 +269,8 @@ fn missing_name_with_a_newline_writes_a_dollar_run() {
     missing("a\nb", b"'a'$'\\n''b'");
 }
 
-/// The tool's own row, since GNU follows the link (`ls.ken.md`,
-/// divergences). It shows that the `cannot open directory` message quotes
+/// The tool's own row, since GNU follows a link that leaves the working
+/// directory (`ls.ken.md`, divergences). It shows that the `cannot open directory` message quotes
 /// with the same rule as `cannot access`: `sl` is a name `sha256sum` would
 /// print bare. Promise class: durable invariant; the reason text is the
 /// tool's, the quoting GNU's.
@@ -279,7 +279,7 @@ fn an_unopenable_directory_name_is_quoted_the_same_way() {
     let args = ["sl"];
     let ran = run_in(
         &args,
-        |root| std::os::unix::fs::symlink("lsd/d", root.join("sl")).unwrap(),
+        |root| std::os::unix::fs::symlink("/", root.join("sl")).unwrap(),
         false,
     );
     check(

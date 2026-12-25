@@ -40,12 +40,14 @@ reads is one field. Every file is read before anything is written.
 - **2:** Invalid invocation: no file, or an option.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial`, so it can read
-with the supplied capability but cannot write files. It uses the interpreter
-and makes no native parity claim. Standard input is not supported: with no
-file GNU `paste` reads it, and this tool exits 2. The `-d`, `-s` and `-z`
-options are not supported. An argument that starts with a dash and has more
-after it is an option; a lone dash is a file name.
+The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
+it can read with the supplied capability but cannot write files, and it follows
+a symbolic link that stays under the working directory. A link that leaves it is
+refused. It uses the interpreter and makes no native parity claim. Standard
+input is not supported: with no file GNU `paste` reads it, and this tool
+exits 2. The `-d`, `-s` and `-z` options are not supported. An argument that
+starts with a dash and has more after it is an option; a lone dash is a file
+name.
 
 **Memory and time grow with the files (GAP).** On a 64 KiB file of 1930
 records (65537 octets) beside a file of 1173 records (40000 octets, the last

@@ -40,7 +40,7 @@ const STACK: usize = 256 * 1024 * 1024;
 const TRY: &str = "Try 'shuf --help' for more information.\n";
 
 /// The files in the folder of every row, besides `w`, which nobody may read, the
-/// link `link` to `f` and the folder `d`. `no` is never there.
+/// link `link` to `/dev/null` and the folder `d`. `no` is never there.
 const FILES: [(&str, &[u8]); 9] = [
     ("f", b"a\nb\nc\n"),
     ("g", b"a\nb"),
@@ -205,7 +205,7 @@ fn fill(dir: &Path) {
         std::fs::set_permissions(dir.join(name), PermissionsExt::from_mode(mode)).unwrap();
     }
     std::fs::create_dir(dir.join("d")).unwrap();
-    std::os::unix::fs::symlink("f", dir.join("link")).unwrap();
+    std::os::unix::fs::symlink("/dev/null", dir.join("link")).unwrap();
     let pipe = std::ffi::CString::new(dir.join("pipe").as_os_str().as_bytes()).unwrap();
     // SAFETY: `pipe` is a NUL-terminated path that outlives the call.
     assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);

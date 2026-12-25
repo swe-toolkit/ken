@@ -32,14 +32,14 @@ lists the working directory.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`. The filesystem
-capability is scoped to the working directory, and opening a directory for
-reading needs `Enumerate`, which `APartial` holds. `main` splits the
-arguments into operands, and an option ends the run with the usage line and
-exit 2.
+The program declares `program capabilities FS APartial FollowWithinScope`. The
+filesystem capability is scoped to the working directory, a link that stays
+there is followed, and opening a directory for reading needs `Enumerate`, which
+`APartial` holds. `main` splits the arguments into operands, and an option ends
+the run with the usage line and exit 2.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial FollowWithinScope
 
 import Algorithm.Sorting.MergeSort (merge_sort)
 
@@ -165,14 +165,18 @@ operand as missing before it opens anything. Headers are printed when more
 than one operand was given, counting the operands that turn out to be
 missing.
 
-Each operand is first opened as a directory with `withDirectory`. If that
-works, the operand is a directory, and its names are read at once. If the
-open fails with `IOError.NotDirectory`, the operand is a file or a path
-through a file, such as `lsd/b/x` where `lsd/b` is a file. `file_metadata`
-tells the two apart: it succeeds on the file and fails with `NotDirectory`
-on the path through it. Any other failure to open is reported later, in the
-directory's place in the output, as GNU reports a directory it cannot open.
-A missing operand is reported at once, in argument order.
+Each operand is first opened as a directory with `withDirectory`. If that works,
+the operand is a directory or a link to one, and its names are read at once. If
+the open fails with `IOError.NotDirectory`, the operand is a file or a path
+through a file, such as `lsd/b/x` where `lsd/b` is a file. If it fails because
+nothing is there, or with `Too many levels of symbolic links` (40), the operand
+may still be a link: one that leads nowhere, or back to itself. `file_metadata`
+tells these apart, since it describes a link and does not follow it. It succeeds
+on the file and on the link, whose names are listed, and fails on the path
+through a file and on a name that is not there. Any other failure to open is
+reported later, in the directory's place in the output, as GNU reports a
+directory it cannot open. A missing operand is reported at once, in argument
+order.
 
 ```ken
 -- A directory operand: its sorted names, or the stderr line saying why it
@@ -185,7 +189,8 @@ data Found = Missing Bytes | AFile Bytes | ASection Section
 -- The file operands, the directory sections, and whether anything failed.
 data Survey = MkSurvey (List Bytes) (List Section) Bool
 
-data OpenFailure = Absent | NotADirectory | Unopenable
+-- NoDirectory: a file, a link that leads to no directory, or nothing.
+data OpenFailure = NoDirectory | Unopenable
 
 proc ls
       (cap : Cap APartial) (operands : List Bytes)
@@ -260,8 +265,7 @@ proc classify_named (cap : Cap APartial) (operand : Bytes) : HostIO APartial Fou
           match failure {
             MkFileError _ _ cause ↦
               match open_failure cause {
-                Absent ↦ host_pure APartial Found (Missing (cannot_access operand cause));
-                NotADirectory ↦ file_or_missing cap operand;
+                NoDirectory ↦ file_or_missing cap operand;
                 Unopenable ↦
                   host_pure
                     APartial
@@ -305,8 +309,8 @@ fn settled (operand : Bytes) (bracket : ResourceBracketResult Bytes (List Bytes)
 
 fn open_failure (cause : IOError) : OpenFailure =
   match cause {
-    IOError.NotFound ↦ Absent;
-    IOError.NotDirectory ↦ NotADirectory;
+    IOError.NotFound ↦ NoDirectory;
+    IOError.NotDirectory ↦ NoDirectory;
     IOError.PermissionDenied ↦ Unopenable;
     IOError.CapabilityDenied ↦ Unopenable;
     IOError.BrokenPipe ↦ Unopenable;
@@ -317,7 +321,11 @@ fn open_failure (cause : IOError) : OpenFailure =
     IOError.NotEmpty ↦ Unopenable;
     IOError.Unsupported ↦ Unopenable;
     IOError.Revoked ↦ Unopenable;
-    IOError.Other _ ↦ Unopenable
+    IOError.Other errno ↦
+      match errno {
+        40 ↦ NoDirectory;
+        _ ↦ Unopenable
+      }
   }
 ```
 
@@ -581,10 +589,9 @@ proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] 
   the working directory, so an absolute path or a path through `..` is
   refused, and the tool prints `ls: cannot open directory NAME: Capability
   denied` and exits 2, where GNU lists it.
-- **Symbolic links are not followed.** An operand that is a symbolic link,
-  to a directory or dangling, is refused the same way. GNU lists the
-  directory a link points to, and lists a dangling link's name. Links
-  inside a listed directory are listed by name, as GNU lists them.
+- **Links that leave the working directory.** An operand that is such a link is
+  refused the same way. GNU lists the directory that it leads to, or the link's
+  name if it leads to a file.
 - **No options.** Every option, including `-a`, `-l` and `-1`, and the long
   options, exits 2 with the usage line, where GNU accepts them. There is no
   column output; the tool prints what GNU prints when stdout is not a

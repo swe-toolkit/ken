@@ -46,14 +46,14 @@ ken run examples/uniq/uniq.ken.md -- [OPTION]... [INPUT [OUTPUT]]
 
 ## The entry point
 
-The program declares `program capabilities FS AFull`: it reads INPUT and creates
-or empties OUTPUT, both under the working directory. Two names in the
-environment matter. If `POSIXLY_CORRECT` is there, even empty, the first operand
-ends the options. If `_POSIX2_VERSION` is a number from 200112 to 200808, `+N`
-is a file name.
+The program declares `program capabilities FS AFull FollowWithinScope`: it reads
+INPUT and creates or empties OUTPUT, both under the working directory, also
+through a symbolic link that stays there. Two names in the environment matter.
+If `POSIXLY_CORRECT` is there, even empty, the first operand ends the options.
+If `_POSIX2_VERSION` is a number from 200112 to 200808, `+N` is a file name.
 
 ```ken
-program capabilities FS AFull
+program capabilities FS AFull FollowWithinScope
 
 import Capability.Console.Text (read, write)
 
@@ -1677,7 +1677,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 - **`--help` and `--version`** print this tool's own text.
 - **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link fail with `Capability denied`. GNU follows them.
+  `..` and a symbolic link that leaves that directory fail with `Capability
+  denied`. GNU follows them.
 - **A named pipe** as INPUT or OUTPUT fails with `Illegal seek` once its other
   end is open, because files are read and written at an offset. GNU reads it and
   writes to it. Standard input and output may be pipes.

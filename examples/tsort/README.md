@@ -41,9 +41,10 @@ with exit status 1.
 - **2:** Invalid invocation.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial`, so it can read
-with the supplied capability but cannot write files. It uses the interpreter
-and makes no native parity claim.
+The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
+it can read with the supplied capability but cannot write files, and it follows
+a symbolic link that stays under the working directory. A link that leaves it is
+refused. It uses the interpreter and makes no native parity claim.
 
 **Time grows with the cube of the token count (GAP).** The checks behind the
 `TopoOrder` compare tokens through `DecEq (Fin n)`, which walks the unary
@@ -63,7 +64,8 @@ The fix belongs to the package's checks or the runtime, not to this tool.
   GNU exits 1; the tool keeps head's exit-code scheme.
 - A NUL octet is part of a token. GNU ends a token's text at the NUL.
 - A file that cannot be opened or read is reported with GNU's wording and the
-  system's reason. Ken's own refusals, such as for an absolute path, `..` or
-  a symbolic link, print `Capability denied` or `Capability revoked`; GNU
-  opens such a path. A failure that carries no host error says `read error`.
+  system's reason. Ken's own refusals, such as for an absolute path, `..` or a
+  symbolic link that leaves the working directory, print `Capability denied` or
+  `Capability revoked`; GNU opens such a path. A failure that carries no host
+  error says `read error`.
 - A file of 2^53 octets or more is refused as exceeding the requested range.
