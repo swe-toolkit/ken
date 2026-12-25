@@ -13,16 +13,19 @@
 //!   RT-NATIVE-RUNTIME-STRING-FROM-CHARS lowers the fixture's own `decimal`,
 //!   that refusal was `spent`'s curried application. Since
 //!   RT-NATIVE-CLOSURE-ARGUMENT-FLOW-CURRIED-APPLICATION applies `spent` to
-//!   all its arguments at once, it is a call of a carried recursive
-//!   hypothesis with an argument.
+//!   all its arguments at once, it was a call of a carried recursive
+//!   hypothesis with an argument. Now erasure refuses first: `readRange`'s bind
+//!   on `step` is lowered as data, where the call would run as it is built.
 //! - `call_local_result_at_a_framed_callee_refuses` and
 //!   `disagreeing_results_at_one_framed_callee_refuse`: durable invariants.
 //!   Each pins one fail-closed refusal on a program authored to reach it.
 //!
 //! MEASURED: the first native-build refusal of three programs.
 //! CLAIMED: `read_range_doubling`'s two self-calls, two binders apart, now
-//! agree on one shared endpoint; a framed callee's call-local result, and two
-//! unequal results for one framed callee, each refuse with their own reason.
+//! agree on one shared endpoint (not observed while erasure refuses the
+//! `readRange` program before it closes the plan); a framed callee's
+//! call-local result, and two unequal results for one framed callee, each
+//! refuse with their own reason.
 //! THE GAP: the readRange row observes that neither endpoint refusal fires,
 //! not that the endpoint bytes are equal; equality is what lets the build
 //! pass `finish`, whose disagreement refusal is pinned separately below.
@@ -175,12 +178,13 @@ fn plain_read_range_builds_past_the_recursive_endpoint_refusals() {
     );
     // LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL is the package that moves this
     // refusal next.
-    assert_eq!(
-        error.to_string(),
-        concat!(
-            "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
-            "BoundaryCarrier: a carried recursive hypothesis is an eliminated value, ",
-            "not a callable, so it takes no arguments, but the call provides 1"
+    assert!(
+        matches!(
+            &error,
+            NativeProgramBuildError::Erasure(ErasureError::ExpressionLowering {
+                lane: "host_computation_as_data",
+                ..
+            })
         ),
         "first native build refusal changed: {error:?}"
     );

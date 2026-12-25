@@ -182,10 +182,10 @@ fn performing_call_in_a_nested_arm_under_a_bind_is_refused_by_name() {
          Cons _ Nil ↦ host_pure AFull Int (30 : Int)",
     ) {
         Err(NativeProgramBuildError::Erasure(ErasureError::ExpressionLowering {
-            lane: "performed_call_scrutinee_not_direct",
+            lane: "host_computation_as_data",
             ..
         })) => {}
-        Err(other) => panic!("expected the direct-style refusal, got {other:?}"),
+        Err(other) => panic!("expected the refusal by name, got {other:?}"),
         Ok(_) => panic!("a performing call under a nested arm has no direct lowering"),
     }
 }

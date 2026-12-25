@@ -93,7 +93,7 @@ fn assert_result_position_variant_refuses(name: &'static str, raw: &'static str)
                     &error,
                     ken_elaborator::compiler_driver::NativeProgramBuildError::Erasure(
                         ken_elaborator::erasure::ErasureError::ExpressionLowering {
-                            lane: "performed_call_scrutinee_not_direct",
+                            lane: "host_computation_as_data",
                             ..
                         }
                     )

@@ -1,0 +1,35 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Buffer (BufferHandle)
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk,
+    withBuffer, withResource)
+
+proc tell (text : Bytes) (n : Int) : HostIO AFull Int visits [FS, Console] =
+  host_bind AFull (Result IOError Unit) Int
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. host_pure AFull Int n)
+
+fn leave (n : Int) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+
+proc body (n : Int) (buffer : BufferHandle)
+  : HostIO AFull (ResourceBodyResult Unit Int) visits [FS] =
+  host_pure AFull (ResourceBodyResult Unit Int) (ResourceBodyOk Unit Int (add_int n (10 : Int)))
+
+fn label (acts : List (HostIO AFull Int)) : Bytes =
+  match acts { Nil ↦ b"e\n"; Cons _ rest ↦ bytes_concat b"1" (label rest) }
+fn number (acts : List (HostIO AFull Int)) : Int =
+  match acts { Nil ↦ (0 : Int); Cons _ rest ↦ add_int (1 : Int) (number rest) }
+proc put (text : Bytes) : HostIO AFull (Result IOError Unit) visits [FS, Console] =
+  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)
+proc loop (step : Int → HostIO AFull Int) (turns : List UInt8) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  match turns { Nil ↦ leave n; Cons _ rest ↦ host_bind AFull (Result IOError Unit) ExitCode (put (label (Cons (HostIO AFull Int) (step n) (Nil (HostIO AFull Int))))) (λ_. loop step rest n) }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match input { MkProcessInput arguments _ _ ↦ match arguments {
+      Nil ↦ leave (99 : Int);
+      Cons argument _ ↦ loop (λi. tell b"s\n" (add_int i (4 : Int))) (bytes_to_list argument) (bytes_length argument) } }

@@ -312,18 +312,27 @@ fn r22_flow_past_the_member_bound_refuses() {
     );
 }
 
-// Durable refusal. A flow application in a `host_bind` producer position
-// lowers through the computational producer route, which has no labelled
-// select; it fails closed by name rather than calling the flow word.
+// Durable refusal. A flow application in a `host_bind` producer position is a
+// call that performs, lowered as data; erasure refuses it. The computational
+// producer route it took before has no labelled select and refused it too.
 #[test]
 fn r23_flow_application_as_a_producer_refuses() {
-    check_row(
-        "r23_flow_producer_call.ken",
-        5,
-        Some(
-            "ClosureArgument: a closure-argument flow application on the producer-call route is not rewritten to the labelled select",
-        ),
-    );
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile.json");
+    fs::write(&profile, PROFILE).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("native-build")
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/native_static_closure/r23_flow_producer_call.ken"),
+        )
+        .arg(root.path().join("build"))
+        .arg(&profile)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(built.stderr).unwrap();
+    assert_eq!(built.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("[host_computation_as_data]"), "{stderr}");
 }
 
 // Durable parity row. A flow of HostIO continuations in a proc dispatches

@@ -511,5 +511,5 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
     (λo. exit (num o))
 "#
     ))
-    .refuses(12, "performed_call_scrutinee_not_direct");
+    .refuses(12, "host_computation_as_data");
 }
