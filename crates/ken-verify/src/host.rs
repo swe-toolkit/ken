@@ -256,17 +256,20 @@ impl HostHandler for ScriptedPosixHost {
         &self,
         authority: capabilities::Authority,
         root: &capabilities::FsRootSpec,
+        symlink: capabilities::SymlinkPolicy,
         effective_uid: ken_host::EffectiveUidSnapshotV1,
     ) -> io::Result<Cap> {
         match &self.scoped_cap {
             Some((expected, cap))
-                if *expected == authority && root == &capabilities::FsRootSpec::default() =>
+                if *expected == authority
+                    && root == &capabilities::FsRootSpec::default()
+                    && cap.scope().symlink == symlink =>
             {
                 Ok(cap.clone())
             }
             _ => self
                 .inner
-                .mint_fs_cap_for_root(authority, root, effective_uid),
+                .mint_fs_cap_for_root(authority, root, symlink, effective_uid),
         }
     }
 
@@ -372,6 +375,7 @@ impl HostHandler for ScriptedPosixHost {
         root: &capabilities::FsHandle,
         target: &FsTarget,
         op: FsOpKind,
+        last: ken_host::LastLinkV1,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
         let components = &target.components;
@@ -406,7 +410,7 @@ impl HostHandler for ScriptedPosixHost {
                 "interpreter performed unplanned FS resolution: op={op:?}, components={components:?}"
             ));
         }
-        let result = self.inner.fs_resolve(root, target, op, symlink);
+        let result = self.inner.fs_resolve(root, target, op, last, symlink);
         match &result {
             Ok(_) if completes_expected => {
                 self.pending_fs = self.expected_fs.pop_front();
@@ -672,7 +676,13 @@ mod tests {
                 .scope()
                 .root
                 .clone();
-            let _ = host.fs_resolve(&root, &actual, op, capabilities::SymlinkPolicy::NoFollow);
+            let last = if op == FsOpKind::RenameSource {
+                ken_host::LastLinkV1::Entry
+            } else {
+                ken_host::LastLinkV1::Open
+            };
+            let no_follow = capabilities::SymlinkPolicy::NoFollow;
+            let _ = host.fs_resolve(&root, &actual, op, last, no_follow);
             host.assertion_error.clone()
         };
         let target = |path: &[u8]| ken_interp::fs_target_components(path).expect("in scope");
@@ -726,15 +736,16 @@ mod tests {
             .root
             .clone();
         let no_follow = capabilities::SymlinkPolicy::NoFollow;
+        let entry = ken_host::LastLinkV1::Entry;
         let source = target(b"d/");
         let destination = target(b"moved/");
         let Ok(Resolution::Parent(from_parent, from_leaf)) =
-            host.fs_resolve(&root, &source, FsOpKind::RenameSource, no_follow)
+            host.fs_resolve(&root, &source, FsOpKind::RenameSource, entry, no_follow)
         else {
             panic!("rename source resolves to its parent")
         };
         let Ok(Resolution::Parent(to_parent, to_leaf)) =
-            host.fs_resolve(&root, &destination, FsOpKind::RenameDestination, no_follow)
+            host.fs_resolve(&root, &destination, FsOpKind::RenameDestination, entry, no_follow)
         else {
             panic!("rename destination resolves to its parent")
         };

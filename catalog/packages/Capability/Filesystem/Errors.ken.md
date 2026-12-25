@@ -12,7 +12,9 @@ rooted in a `ResourceKind.FsHandle` resource and records its `FsIdentity`
 lineage; the `FsRootSpec`
 spelling is resolved once during executor initialization and is not retained by
 operations. `SymlinkPolicy` is a carried, expressible per-scope two-state
-choice, `NoFollow` or `FollowWithinScope`, rather than a global policy. The
+choice, `NoFollow` or `FollowWithinScope`, rather than a global policy. A
+program's scope is `NoFollow` unless its `FS` declaration ends in
+`FollowWithinScope`. The
 runtime `check_fs_capability` gate checks required rights and authority;
 downstream filesystem resolution enforces confinement.
 

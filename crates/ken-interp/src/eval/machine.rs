@@ -1257,19 +1257,19 @@ fn resume<'a>(
             let Term::Cast(a, b, ..) = node.get() else {
                 unreachable!()
             };
-            if a == b
-                && ![&av, &bv, &ev, &tv]
-                    .iter()
-                    .any(|v| matches!(v, EvalVal::Unknown))
+            if [&av, &bv, &ev, &tv]
+                .iter()
+                .any(|v| matches!(v, EvalVal::Unknown))
             {
+                return Ctl::Return(EvalVal::Unknown);
+            }
+            if a == b || types_equal(&av, &bv, globals, store) {
                 return Ctl::Return(tv);
             }
-            if !eq_type_eq(&av, &bv) {
-                if let Some((env, term)) = cast_push_sigma(&av, &bv, &ev, &tv, store) {
-                    return Ctl::Eval(Rc::new(env), TermRef::owned(Rc::new(term)));
-                }
+            if let Some((env, term)) = cast_push_sigma(&av, &bv, &ev, &tv, store) {
+                return Ctl::Eval(Rc::new(env), TermRef::owned(Rc::new(term)));
             }
-            Ctl::Return(cast_reduce_in(av, bv, ev, tv, globals, store))
+            Ctl::Return(cast_between_unequal(av, bv, ev, tv, globals, store))
         }
         Kont::Eq(env, node, mut done) => {
             done.push(value);

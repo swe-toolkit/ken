@@ -1136,6 +1136,71 @@ class PolicyTests(unittest.TestCase):
         policy.prefixes['probe'].discard('examples/real.ken')
         self.assertEqual(found(good), refused)
 
+    # Flags as strace prints them for the hold that ken-host's link walk takes
+    # on each component, before it knows whether the component is a link.
+    HOLD_ENTRY = 'O_RDONLY|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC|O_PATH'
+    NOT_A_LINK = '-1 ENOENT (No such file or directory)'
+
+    def link_walk(self, declared, *components):
+        """Findings of a walk that holds each component and asks if it is a link."""
+        policy = self.policy()
+        policy.trees |= {'conformance', 'conformance/fs', 'conformance/fs/fixtures', 'conformance/other'}
+        policy.tracked = sorted([*policy.tracked, 'conformance/fs/fixtures/three-lines.txt', 'conformance/other/a'])
+        policy.prefixes['probe'].add(declared)
+        lines, at = [f'1 openat(AT_FDCWD</checkout>, "/checkout", {self.HOLD_ROOT}) = 3</checkout>'], '/checkout'
+        for fd, name in enumerate(components, 3):
+            parent, at = at, f'{at}/{name}'
+            lines += [f'1 openat({fd}<{parent}>, "{name}", {self.HOLD_ENTRY}) = {fd + 1}<{at}>',
+                      f'1 readlinkat({fd + 1}<{at}>, "", 0x7ffe375452f0, 4096) = {self.NOT_A_LINK}']
+        return policy, lines
+
+    WALKED = {('openat', 'ok'), ('readlinkat', 'ENOENT')}
+
+    def test_link_walk_to_a_declared_input_is_structural(self):
+        # Run 51683853846, shard 4: fs_read_file_lines_flip_e2e and rosetta
+        # read this fixture, which both declare. The records are the walk's own
+        # two calls under the audit's strace; flags and results are the log's.
+        fixture = 'conformance/fs/fixtures/three-lines.txt'
+        policy, lines = self.link_walk(fixture, *fixture.split('/'))
+        self.assertEqual(self.structural_fixture('\n'.join(lines), policy=policy)[0], {})
+
+    def test_link_walk_elsewhere_stays_a_finding(self):
+        declared = 'conformance/fs/fixtures/three-lines.txt'
+        for label, components, path in (
+            ('tracked directory with no declared input below it', ('conformance', 'other'), 'conformance/other'),
+            ('tracked file', ('examples', 'real.ken'), 'examples/real.ken'),
+            ('untracked path', ('conformance', 'scratch'), 'conformance/scratch'),
+        ):
+            with self.subTest(label):
+                policy, lines = self.link_walk(declared, *components)
+                self.assertEqual(self.structural_fixture('\n'.join(lines), policy=policy)[0]
+                                 .get(('uncovered read', 'probe', path)), self.WALKED)
+
+    def test_link_walk_admits_no_listing_and_no_other_readlink(self):
+        policy, lines = self.link_walk('conformance/fs/fixtures/three-lines.txt', 'conformance')
+        held = '4</checkout/conformance>'
+        found = lambda *more: self.structural_fixture('\n'.join([*lines, *more]), policy=policy)[0]
+        self.assertEqual(found(), {})
+        self.assertEqual(found(f'1 getdents64({held}, [], 32768) = 0'),
+                         {('uncovered listing', 'probe', 'conformance'): {('getdents64', 'ok')}})
+        # A named entry that is absent, even one whose name is a tracked
+        # directory above a declared input.
+        for name in ('absent', 'fs'):
+            with self.subTest(name=name):
+                self.assertEqual(found(f'1 readlinkat({held}, "{name}", 0x1, 4096) = {self.NOT_A_LINK}'),
+                                 {('uncovered read', 'probe', f'conformance/{name}'): {('readlinkat', 'ENOENT')}})
+        for label, record, result in (
+            ('no held descriptor', 'AT_FDCWD</checkout/conformance>, ""', 'ENOENT'),
+            ('another error', f'{held}, ""', 'EACCES'),
+        ):
+            with self.subTest(label):
+                self.assertEqual(found(f'1 readlinkat({record}, 0x1, 4096) = -1 {result} (x)'),
+                                 {('uncovered read', 'probe', 'conformance'): {('readlinkat', result)}})
+        for flags in (self.HOLD_ENTRY + '|O_CREAT', self.HOLD_ENTRY + '|O_TRUNC'):
+            with self.subTest(flags=flags):
+                self.assertEqual(found(f'1 openat(3</checkout>, "conformance", {flags}) = 5</checkout/conformance>'),
+                                 {('uncovered read', 'probe', 'conformance'): {('openat', 'ok')}})
+
     def test_membership_directory_handles_require_rows_flags_and_live_fd(self):
         policy = self.policy()
         policy.membership['probe'] = {'.', 'crates', 'target'}

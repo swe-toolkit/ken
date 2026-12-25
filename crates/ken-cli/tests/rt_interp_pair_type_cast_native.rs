@@ -14,7 +14,8 @@ program capabilities FS APartial
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_program_then, host_pure)
 ";
-const FIXTURE: &str = include_str!("fixtures/rt_interp_pair_type_cast.ken");
+const CASTS: &str = include_str!("fixtures/rt_interp_pair_type_cast.ken");
+const LISTS: &str = include_str!("fixtures/rt_interp_pair_type_agreement.ken");
 const PRINTER: &str = r#"
 proc ticks (n : Nat) : HostIO APartial Unit visits [Console] =
   match n {
@@ -76,7 +77,7 @@ fn run(root: &Path, program: &str, args: &[&str]) -> Output {
         .unwrap_or_else(|error| panic!("run {program} {args:?}: {error}"))
 }
 
-fn prints_the_kernels_values(answers: &[(&str, usize)]) {
+fn prints_the_kernels_values(fixture: &str, answers: &[(&str, usize)]) {
     let scratch = tempfile::tempdir().expect("scratch directory");
     let root = scratch.path();
     // `ken` finds the catalog only by walking up from the source file.
@@ -94,7 +95,7 @@ fn prints_the_kernels_values(answers: &[(&str, usize)]) {
     main += "  host_program_then APartial (print_line \"end\") ExitCode.Success";
     main += &")".repeat(answers.len());
     expected += "end\n";
-    let program = format!("{HEADER}\n{FIXTURE}{PRINTER}{main}\n");
+    let program = format!("{HEADER}\n{fixture}{PRINTER}{main}\n");
     fs::write(root.join("main.ken"), program).expect("write the program");
     fs::write(root.join("profile.json"), PROFILE).expect("write the resource profile");
     fs::create_dir(root.join("native")).expect("create the native output directory");
@@ -121,20 +122,42 @@ fn prints_the_kernels_values(answers: &[(&str, usize)]) {
 /// shown per row in `ken-interp`, not here.
 #[test]
 fn pairs_of_data_and_functions() {
-    prints_the_kernels_values(&PROGRAMS[0]);
+    prints_the_kernels_values(CASTS, &PROGRAMS[0]);
 }
 
 #[test]
 fn pairs_that_pack_a_number_with_a_proof() {
-    prints_the_kernels_values(&PROGRAMS[1]);
+    prints_the_kernels_values(CASTS, &PROGRAMS[1]);
 }
 
 #[test]
 fn refined_pairs() {
-    prints_the_kernels_values(&PROGRAMS[2]);
+    prints_the_kernels_values(CASTS, &PROGRAMS[2]);
 }
 
 #[test]
 fn proofs_and_refinements_in_fields() {
-    prints_the_kernels_values(&PROGRAMS[3]);
+    prints_the_kernels_values(CASTS, &PROGRAMS[3]);
+}
+
+/// RT-INTERP-PAIR-TYPE-AGREEMENT AC-1. Promise: durable invariant. MEASURED:
+/// seven answers, each read from a list of pairs that an indexed match
+/// returns, print the value the fixture proves, under `ken run` and in the
+/// native build. CLAIMED: how the pair type is written does not change the
+/// answer. THE GAP: `rt_interp_pair_type_agreement` in `ken-interp` has the
+/// spellings that no match produces, and the types that must not agree.
+#[test]
+fn lists_of_pairs() {
+    let answers = [
+        ("inline_pairs", 1),
+        ("named_pairs", 2),
+        ("unused_function", 1),
+        ("indexed_second_part", 2),
+        ("function_to_pairs", 1),
+        ("beside_the_list", 2),
+        ("inside_the_pair", 1),
+    ];
+    let (first, second) = answers.split_at(4);
+    prints_the_kernels_values(LISTS, first);
+    prints_the_kernels_values(LISTS, second);
 }

@@ -1177,6 +1177,24 @@ caught actions. The glibc-internal caught signal 33 likewise resets on
 `exec` and is not a Ken setting. PX10 explicitly resets SIGPIPE rather
 than relying on a particular Rust runtime's spawn choice.
 
+#### 1.10.1 Effective-root startup admission
+
+For a checked program, interpreter and native startup use the effective
+user ID observed once at startup. This check does not use the real user ID
+or any other privilege predicate. If the effective user ID is nonzero, this
+check passes regardless of the header marker. If it is zero, the check
+passes only if the checked header contains `RootExecution Allow`
+(`33 §3.2.1`). Passing this check does not waive any other startup or
+authority check.
+
+This check precedes construction of `ProcessContext`, minting or
+installing any capability grant, or performing any program effect. If
+admission fails, `main` does not run. The canonical terminal outcome is
+`TerminalErrorV1::RootExecutionDenied`, with exit status `1` through the
+shared process-exit mapping. It is not a host effect: the effect trace,
+filesystem delta, and program stdout and stderr are empty. A tool diagnostic
+from the invoking runner is outside that program observation.
+
 ### 1.11 Bracketed child spawn plans and wait (PX10-SPAWN-PLAN-WAIT)
 
 > **Section 1.11 status: Process and stream operations native.**
@@ -1693,10 +1711,46 @@ returns a `FileError` with `FileOperation.OpMetadata`, `Some path`, and
 `ResourceHostIO IOError.Unsupported`.
 
 A metadata open requires no read access to the final entry and does not
-wait for a FIFO writer; under `NoFollow` it reports a final symlink as
-itself but returns `CapabilityDenied` for a symlink with trailing `/` or
-`/.`, or for any earlier-component symlink, and the same behavior applies
-to `ResourceOpenMode.ResourceMetadata`.
+wait for a FIFO writer. On an operand without a trailing `/` or `/.`,
+`file_metadata` describes a final symlink itself under either policy.
+An unsuffixed `ResourceOpenMode.ResourceMetadata` open holds the final
+symlink itself under `NoFollow` and opens its target under
+`FollowWithinScope`. With either suffix, both forms act as directory-requiring
+opens: `NoFollow` denies the link, and `FollowWithinScope` follows it
+subject to the policy below. A non-directory target gives `NotDirectory`.
+
+The grant's symlink policy (`33 §3.2.1`) applies to every earlier component,
+including for `CreatePolicy.CreateNew`. It also applies to a final symlink
+when the operation opens what the path names: reads, directory opens,
+`change_mode`, `append_file`, writes other than `CreatePolicy.CreateNew`,
+and the metadata cases just listed. Where such an open has a trailing `/`
+or `/.`, the result must be a directory.
+
+- Under `NoFollow` the operation returns `CapabilityDenied`.
+- Under `FollowWithinScope` the symlink's text is resolved from the
+  directory that holds the symlink. An absolute text, or a `..` that would
+  leave the FS root, is `CapabilityDenied`, and nothing outside the root is
+  opened. More than 40 symlinks in one path is the host's own `ELOOP`. A
+  symlink in a sticky, world-writable directory is followed only if the
+  effective user or that directory's owner owns it; otherwise the answer is
+  `PermissionDenied`.
+
+The operand `.` and a followed link that resolves to the FS root name the
+same directory. Once the usual authority and access checks pass, opening it
+for read or listing succeeds, and metadata describes the root directory.
+Reading file bytes from it returns `IsDirectory`. For either spelling,
+`change_mode` and writes to the root directory return `InvalidInput`.
+The root restriction does not apply to a followed link that resolves to an
+already held directory below the root: `change_mode` acts on that directory
+subject to the ordinary checks, and a write returns `IsDirectory`.
+
+`create_directory`, `remove_file`, `remove_directory`, `rename_file` (on
+both operands), and a `CreatePolicy.CreateNew` write act on the final entry
+itself (`Entry`) under either policy. This never follows the final symlink,
+even with a trailing `/` or `/.`; the operation's existing suffix rules
+still apply. Without a suffix, creating over a symlink is `AlreadyExists`,
+even if it dangles; removing or renaming one leaves the entry it leads to
+alone; and `remove_directory` on one is `NotDirectory`, recursive or not.
 
 Seven checked FS wrappers (`append_file`, `change_mode`, `create_directory`,
 `remove_directory`, `remove_file`, `rename_file` and `file_metadata`) are homed in

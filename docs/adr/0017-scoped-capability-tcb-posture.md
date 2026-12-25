@@ -195,16 +195,23 @@ checking in order, all fail-closed:
 1. decode `EvalVal::Cap` (non-`Cap` → deny, as today);
 2. **rights:** `op.required_right() ∈ scope.rights` else `RightNotHeld`;
 3. **coarse authority** (defense-in-depth: write still requires `AFull`);
-4. **scope via `openat`:** resolve `target` component-by-component *relative to
-   `scope.root`* — never by string concatenation/normalization. `..` that would
-   ascend above the root → `ScopeEscape`. A symlink component: under `NoFollow`
-   → `SymlinkDenied`; under `FollowWithinScope` → resolve and re-verify still
-   beneath the root, else `ScopeEscape`. On Linux this is
-   `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` where available, with an
-   `openat(O_NOFOLLOW)` per-component fallback otherwise. Under `NoFollow`, an
-   operation that only describes an entry (`file_metadata`, or an open for
-   metadata) reports a final symlink component as itself instead, unless a
-   trailing `/` or `/.` asks for the directory it names;
+4. **Scope:** resolve `target` one component at a time, relative to
+   `scope.root`, never by string concatenation or normalization. An absolute
+   operand, a `..` in the operand, an absolute link text, and a `..` in a
+   link's text that would leave the root give `ScopeEscape`. The symlink policy
+   decides every link before the last component. It decides the last one too
+   when the operation opens what the path names, or when the path ends in `/`
+   or `/.`. Under `NoFollow` such a link gives `SymlinkDenied`, except that an
+   open for metadata without that suffix holds the link itself. Under
+   `FollowWithinScope` its text is resolved from the directory that holds it,
+   each `..` in its place, against directories already held. More than 40 links
+   is the host's own `ELOOP`. A link in a sticky, world-writable directory is
+   followed only if the effective user or the directory's owner owns it;
+   otherwise the answer is `PermissionDenied`. An operation on the entry itself
+   (create-new, create-directory, remove, rename, and `file_metadata` without
+   that suffix) never follows the last component, so the policy does not apply
+   to it. The walk is one function in `ken-host`, using `openat(O_NOFOLLOW)`
+   for each component;
 5. success returns the directory-relative fd the driver performs the op on.
 
 **The check-and-use-share-the-fd property — the thing that actually makes it
@@ -259,7 +266,7 @@ NEVER a path string — and the operate methods take *only* the handle, no path
 parameter.** That is what structurally forbids a re-resolution: there is no
 byte-path an operate method could re-open. Preferred form is an **associated
 type** `type Handle;` on the trait (each impl picks its own — Posix an owned
-`OwnedFd` from `openat2`, the capture host a `VfsNodeId`), so the handle is
+`OwnedFd` from `openat`, the capture host a `VfsNodeId`), so the handle is
 opaque to `fs_dispatch` by construction; if `fs_dispatch` must remain
 `dyn`-dispatched, the fallback is a concrete `enum ResolvedHandle { Posix(OwnedFd),
 Virtual(VfsNodeId) }` — acceptable **only** because neither variant stores a path,
@@ -276,8 +283,7 @@ operate methods with:
   symlink: SymlinkPolicy) -> Result<Resolution<Handle>, ResolveDenied>` — walks
   the target **relative to the root handle**, component by component, enforcing
   beneath-root and the symlink policy, and (real handler) using
-  `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` where available, per-component
-  `openat(O_NOFOLLOW)` fallback otherwise. It returns
+  `openat(O_NOFOLLOW)` for each component. It returns
   **`Resolution::Existing(Handle)`** (read / write-existing / delete / metadata /
   enumerate) or
   **`Resolution::Parent(Handle, leaf: Vec<u8>)`** — a pinned *parent-dir* handle

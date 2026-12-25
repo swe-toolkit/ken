@@ -520,6 +520,11 @@ fn moves_match_gnu() {
         row(&["-n", "a", "z"]).moves(&[("a", "z")]),
         row(&["a", "hard", "d"]).moves(&[("a", "d/a"), ("hard", "d/hard")]),
         row(&["sub/a", "b"]).moves(&[("sub/a", "b")]),
+        // A symbolic link moves itself, not the file that it leads to.
+        row(&["sym", "z"]).moves(&[("sym", "z")]),
+        row(&["-v", "b", "sym", "d"])
+            .moves(&[("b", "d/b"), ("sym", "d/sym")])
+            .prints("renamed 'b' -> 'd/b'\nrenamed 'sym' -> 'd/sym'\n"),
         row(&["-T", "d", "x"])
             .given(&[Dir("x")])
             .moves(&[("d", "x")]),
@@ -843,8 +848,7 @@ Rename each SOURCE to DEST, or into DIRECTORY, on one filesystem.
 
 /// Promise class: normative compatibility vector for the tool's own answers
 /// where it differs from GNU, as the literate file states them. In no refused
-/// row does anything move, and none for a link asks the host for a rename,
-/// except where only the source is a link.
+/// row does anything move, and none for a link asks the host for a rename.
 #[test]
 fn each_divergence_is_as_stated() {
     let refused = |source: &str, destination: &str| {
@@ -853,12 +857,6 @@ fn each_divergence_is_as_stated() {
     let no_stat = |name: &str| format!("cannot stat '{name}': {DENIED}");
     let linked = [Link("d", "ld")];
     let mut rows = vec![
-        // GNU renames the link.
-        row(&["sym", "z"]).fails(&[&refused("sym", "z")]),
-        row(&["-v", "b", "sym", "d"])
-            .moves(&[("b", "d/b")])
-            .prints("renamed 'b' -> 'd/b'\n")
-            .fails(&[&refused("sym", "d/sym")]),
         // GNU says that these are the same file.
         row(&["sym", "a"])
             .fails(&[&refused("sym", "a")])

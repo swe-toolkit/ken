@@ -34,6 +34,47 @@ const EXPECTED: [(&str, u64); 16] = [
     ("proof_then_refined_field", 2),
 ];
 
+/// Pair types that the interpreter cannot find equal, because `Held` has a
+/// function for its parameter, so that each cast goes through the parts.
+const PUSHED: &str = "\
+fn pick (n : Nat) (k : Nat) : Nat = k
+data Held (f : Nat → Nat) : Type where { MkHeld : Held f }
+";
+
+/// Name, result type at the index `n`, a value at `Suc m`, how `@` is read,
+/// and the number the kernel gives.
+const PUSHED_ANSWERS: [(&str, &str, &str, &str, u64); 4] = [
+    (
+        "pushed_pair",
+        "((f : Fin n) × ((g : Held (pick n)) × Nat))",
+        "(FZero m, (MkHeld (pick (Suc m)), two))",
+        "@.2.2",
+        2,
+    ),
+    (
+        "pushed_refined_pair",
+        "((p : ((w : Two Zero) × Held (pick n))) × Equal Nat Zero Zero)",
+        "(((one, two), MkHeld (pick (Suc m))), Proved)",
+        "@.1.1.2",
+        2,
+    ),
+    (
+        "pushed_option_of_refined_pair",
+        "Opt ((p : ((w : Two Zero) × Held (pick n))) × Equal Nat Zero Zero)",
+        "Som ((p : ((w : Two Zero) × Held (pick (Suc m)))) × Equal Nat Zero Zero) \
+         (((one, two), MkHeld (pick (Suc m))), Proved)",
+        "match @ { Non ↦ Zero; Som h ↦ h.1.1.2 }",
+        2,
+    ),
+    (
+        "pushed_refined_field",
+        "Refined (Held (pick n))",
+        "MkRefined (Held (pick (Suc m))) (((one, two), MkHeld (pick (Suc m))), Proved)",
+        "match @ { MkRefined h ↦ h.1.1.2 }",
+        2,
+    ),
+];
+
 fn on_stack<T: Send>(bytes: usize, row: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -91,10 +132,9 @@ fn kernel(env: &ElabEnv, name: &str) -> Option<u64> {
 
 /// Promise: durable invariant. AC-1. MEASURED: sixteen answers, each read
 /// through a cast at a pair type or at a type holding one, give the kernel's
-/// number. CLAIMED: a cast reads types that describe the stored values. A
-/// refinement still typed as a pair changes `refined_pair` and
-/// `option_of_refined_pair`; a constructor field whose type is read unerased
-/// changes `refined_pair_field`. THE GAP: under a false axiom the interpreter
+/// number. CLAIMED: a cast reads types that describe the stored values. THE GAP:
+/// most of these types are found equal, so nothing is pushed; the next test
+/// pushes. Under a false axiom the interpreter
 /// can give a value where the kernel is stuck; no row pins that.
 #[test]
 fn casts_between_pair_types_give_the_kernels_value() {
@@ -106,8 +146,40 @@ fn casts_between_pair_types_give_the_kernels_value() {
     });
 }
 
+/// Promise: durable invariant. MEASURED: four answers read through a cast that
+/// the interpreter has to push through a pair give the kernel's number.
+/// CLAIMED: the push lines up a pair's parts with its type's parts, also where
+/// a refinement was erased to one part. A refinement still typed as a pair, or
+/// a field type read unerased, changes an answer here. THE GAP: one reason for
+/// not finding two types equal.
+#[test]
+fn casts_pushed_through_a_pair_give_the_kernels_value() {
+    on_stack(ELABORATION_STACK, || {
+        let mut source = format!("{ANSWERS}{PUSHED}");
+        for (name, ty, arm, read, _) in PUSHED_ANSWERS {
+            source += &format!(
+                "\
+fn {name}_at (n : Nat) (x : Fin n) (y : Fin n) : {ty} =
+  match x {{
+    FZero m ↦ match y {{ FZero _ ↦ {arm}; FSuc _ j ↦ {arm} }};
+    FSuc m i ↦ match y {{ FZero _ ↦ {arm}; FSuc _ j ↦ {arm} }}
+  }}
+const {name} : Nat = {}
+",
+                read.replace('@', &format!("({name}_at three at0 at1)"))
+            );
+        }
+        let env = elaborate(&source);
+        let found =
+            PUSHED_ANSWERS.map(|(name, ..)| (name, kernel(&env, name), interpreted(&env, name)));
+        let expected = PUSHED_ANSWERS.map(|(name, .., n)| (name, Some(n), Ok(n.to_string())));
+        assert_eq!(found, expected);
+    });
+}
+
 /// A pair nested 1024 deep, at a type a recursive function builds, cast by an
-/// indexed match. `cell` is one level's type and `made` its value.
+/// indexed match. `cell` is one level's type and `made` its value. The innermost
+/// type keeps the two types from being found equal, so every level is pushed.
 fn nested(cell: &str, made: &str, read: &str) -> String {
     let arm = "tower (Suc m) depth";
     format!(
@@ -116,16 +188,14 @@ data Fin : Nat → Type where {{
   FZero : (n : Nat) → Fin (Suc n);
   FSuc : (n : Nat) → Fin n → Fin (Suc n)
 }}
-fn value (n : Nat) (x : Fin n) : Nat =
-  match x {{ FZero m ↦ Zero; FSuc m i ↦ Suc (value m i) }}
-fn double (n : Nat) : Nat = match n {{ Zero ↦ Zero; Suc k ↦ Suc (Suc (double k)) }}
+{PUSHED}fn double (n : Nat) : Nat = match n {{ Zero ↦ Zero; Suc k ↦ Suc (Suc (double k)) }}
 fn power (n : Nat) : Nat = match n {{ Zero ↦ Suc Zero; Suc k ↦ double (power k) }}
 const five : Nat = Suc (Suc (Suc (Suc (Suc Zero))))
 const depth : Nat = Suc (power (double five))
 fn WithNat (u : Nat) (a : Type) : Type = (x : a) × Nat
-fn Tower (n : Nat) (d : Nat) : Type = match d {{ Zero ↦ Fin n → Nat; Suc k ↦ {cell} }}
+fn Tower (n : Nat) (d : Nat) : Type = match d {{ Zero ↦ Held (pick n); Suc k ↦ {cell} }}
 fn tower (n : Nat) (d : Nat) : Tower n d =
-  match d {{ Zero ↦ λz. value n z; Suc k ↦ {made} }}
+  match d {{ Zero ↦ MkHeld (pick n); Suc k ↦ {made} }}
 fn cast (n : Nat) (x : Fin n) (y : Fin n) : Tower n depth =
   match x {{
     FZero m ↦ match y {{ FZero _ ↦ {arm}; FSuc _ j ↦ {arm} }};

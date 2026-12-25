@@ -6,13 +6,14 @@ use std::process::{Command, Output};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-fn fixture(name: &str) -> PathBuf {
+/// A fixture by name. An absolute path stands for itself.
+fn fixture(name: impl AsRef<Path>) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name)
 }
 
-fn run(name: &str, cwd: &Path, arguments: &[&str]) -> Output {
+fn run(name: impl AsRef<Path>, cwd: &Path, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ken"))
         .current_dir(cwd)
         .arg("run")
@@ -23,13 +24,14 @@ fn run(name: &str, cwd: &Path, arguments: &[&str]) -> Output {
         .expect("run checked Ken source")
 }
 
-fn build(name: &str, work: &Path) -> PathBuf {
+fn build(name: impl AsRef<Path>, work: &Path) -> PathBuf {
+    let source = fixture(name);
     let build_dir = tempfile::tempdir_in(work).expect("private native output directory");
     let profile = work.join("px11-profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_ken"))
         .arg("native-build")
-        .arg(fixture(name))
+        .arg(&source)
         .arg(build_dir.path())
         .arg(profile)
         .output()
@@ -37,7 +39,7 @@ fn build(name: &str, work: &Path) -> PathBuf {
     assert_eq!(
         output.status.code(),
         Some(0),
-        "{name}: {}",
+        "{source:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     let artifact = String::from_utf8(output.stdout).expect("artifact path is UTF-8");
@@ -229,7 +231,7 @@ enum UnixRootCase {
 /// the presented FS root or follow a symlink, even to an in-root target.
 /// THE GAP: this samples one canonical Linux temp root; descriptor pinning and
 /// the other roots/error classes have separate host-level tests and review.
-fn run_unix_root_case(case: UnixRootCase, artifact: Option<&Path>) -> Output {
+fn run_unix_root_case(case: UnixRootCase, source: &Path, artifact: Option<&Path>) -> Output {
     use std::os::unix::fs::{FileTypeExt, MetadataExt, symlink};
     use std::os::unix::net::{UnixListener, UnixStream};
 
@@ -292,7 +294,7 @@ fn run_unix_root_case(case: UnixRootCase, artifact: Option<&Path>) -> Output {
     };
     let args = [operation, address.to_str().expect("UTF-8 temp pathname")];
     let output = match artifact {
-        None => run("rt_net_unix_root_scope.ken", &root, &args),
+        None => run(source, &root, &args),
         Some(artifact) => Command::new(artifact)
             .current_dir(&root)
             .args(args)
@@ -333,10 +335,14 @@ fn run_unix_root_case(case: UnixRootCase, artifact: Option<&Path>) -> Output {
 /// Use fresh listener/path state on each lane. THE GAP: this row measures no
 /// capacity; a change in a Net operation's arena cost is not detected here.
 fn assert_unix_root_case(case: UnixRootCase) {
+    assert_unix_root_case_of(case, &fixture("rt_net_unix_root_scope.ken"));
+}
+
+fn assert_unix_root_case_of(case: UnixRootCase, source: &Path) {
     let work = tempfile::tempdir().unwrap();
-    let artifact = build("rt_net_unix_root_scope.ken", work.path());
-    let interp = run_unix_root_case(case, None);
-    let native = run_unix_root_case(case, Some(&artifact));
+    let artifact = build(source, work.path());
+    let interp = run_unix_root_case(case, source, None);
+    let native = run_unix_root_case(case, source, Some(&artifact));
     assert_eq!(
         native.status.code(),
         interp.status.code(),
@@ -392,6 +398,30 @@ fn unix_connect_inside_declared_fs_root_reaches_live_peer() {
 #[test]
 fn unix_connect_in_root_target_symlink_refuses_without_path_change() {
     assert_unix_root_case(UnixRootCase::ConnectInRootSymlink);
+}
+
+/// Promise class: durable invariant (spec 33 §3.2.1). MEASURED: the same
+/// program with `FollowWithinScope` in its FS declaration still answers
+/// CapabilityDenied for an in-root symlink to a live in-root socket, on
+/// listen, on connect and below a symlinked parent, and still reaches the
+/// socket itself. CLAIMED: the word covers FS operations only. THE GAP: the
+/// `Resolve` table's path and the root's own path are not driven here.
+#[test]
+fn a_following_grant_does_not_follow_unix_socket_paths() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let source = directory.path().join("follows.ken");
+    let text = std::fs::read_to_string(fixture("rt_net_unix_root_scope.ken")).unwrap();
+    let asks = text.replacen("\"./jail\",", "\"./jail\" FollowWithinScope,", 1);
+    assert_ne!(asks, text, "the fixture declares its root");
+    std::fs::write(&source, asks).unwrap();
+    for case in [
+        UnixRootCase::ConnectInside,
+        UnixRootCase::ConnectInRootSymlink,
+        UnixRootCase::ListenInRootSymlink,
+        UnixRootCase::ParentSymlink,
+    ] {
+        assert_unix_root_case_of(case, &source);
+    }
 }
 
 /// Promise class: durable invariant; out-of-root live peer is denied by root.

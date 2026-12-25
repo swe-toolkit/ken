@@ -69,7 +69,49 @@ fn fs(authority: &str) -> Vec<CapabilityDecl> {
         authority: authority.to_string(),
         classes: Vec::new(),
         root: None,
+        follow_within_scope: false,
     }]
+}
+
+/// Promise class: durable invariant (spec 33 §3.2.1).
+///
+/// MEASURED: the parsed policy of FS declarations with and without the word,
+/// and the error for any other word there. CLAIMED: only `FollowWithinScope`,
+/// only after an FS declaration's authority and root, asks to follow links;
+/// the default has no spelling. THE GAP: what the policy does is measured by
+/// the runtime rows.
+#[test]
+fn only_an_fs_declaration_asks_to_follow_links() {
+    let follows = |source: &str| {
+        let declarations = parsed_header(source).capabilities.unwrap();
+        declarations
+            .iter()
+            .map(|declaration| (declaration.family.clone(), declaration.follow_within_scope))
+            .collect::<Vec<_>>()
+    };
+    let fs = |asks| ("FS".to_string(), asks);
+    let process = ("Process".to_string(), false);
+    assert_eq!(follows("program capabilities FS AFull"), [fs(false)]);
+    assert_eq!(follows("program capabilities FS AFull FollowWithinScope"), [fs(true)]);
+    assert_eq!(
+        follows(r#"program capabilities FS AFull "./data" FollowWithinScope, Process"#),
+        [fs(true), process]
+    );
+    for (source, word) in [
+        ("program capabilities FS AFull NoFollow", "'NoFollow'"),
+        ("program capabilities FS AFull Follow", "'Follow'"),
+        (
+            "program capabilities FS AFull, Net Loopback FollowWithinScope",
+            "FollowWithinScope",
+        ),
+    ] {
+        let error = parser::parse_decls(source).expect_err(source);
+        assert!(format!("{error:?}").contains(word), "{source}: {error:?}");
+    }
+    let misplaced = r#"program capabilities FS AFull FollowWithinScope "./data""#;
+    assert!(parser::parse_decls(misplaced).is_err());
+    let process = "program capabilities FS AFull, Process FollowWithinScope";
+    assert!(parser::parse_decls(process).is_err());
 }
 
 #[test]

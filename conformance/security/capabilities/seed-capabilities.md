@@ -389,11 +389,10 @@ effect. On the paired acceptance it asserts both the returned value/state and
 the exact handle-based host operation. Resolver observations may be recorded
 separately, but never count as the denied operation having run.
 
-For the real host, the positive mechanism is an `openat2` walk with
-`RESOLVE_BENEATH` and the selected symlink policy, or a component-wise `openat`
-fallback with `O_NOFOLLOW`; the operation consumes the resulting fd. A
-normalized-string check wrapped in a handle-shaped type does not satisfy these
-oracles.
+For the real host, the positive mechanism is a component-wise `openat` walk with
+`O_NOFOLLOW` that applies the selected symlink policy; the operation consumes
+the resulting fd. A normalized-string check wrapped in a handle-shaped type does
+not satisfy these oracles.
 
 This is a trusted-runtime-driver property, conformance-netted and **not
 kernel-proved**. The pairs below are the security net. A case that cannot fail
@@ -451,6 +450,192 @@ against a naive path-string implementation is not an acceptable substitute.
   rejects every symlink fails `inside`; one that follows strings without
   re-verifying beneath-root fails `link/x`; a VFS without a real `Symlink`
   node cannot reach either distinction.
+
+### security/capabilities/i5-follow-within-scope-header-policy
+
+- spec: `32 §1`, `33 §3.2.1`, and `38 §1.12`.
+- given: use one source body that reads a file through an in-scope symlink
+  `inside -> x` under root `dir1`. Run it first with header
+  `program capabilities FS APartial "dir1"`, then with only
+  `FollowWithinScope` appended to that FS declaration. Run the direct `x`
+  read under both headers as the same-root control.
+- expect: omitting the word selects `NoFollow`, so `inside` is denied as
+  exactly `SymlinkDenied`. With `FollowWithinScope`, `inside` reads the same
+  bytes as direct `x`. The direct read succeeds in both runs.
+- why: the policy is selected by this program's FS declaration. The paired
+  source programs differ only in the word and do not use a runtime grant
+  override.
+
+### security/capabilities/i5-followed-link-text
+
+- spec: ADR-0017 §4 step 4; `38 §1.12`
+- given: a real tree and the inode-keyed VFS with the same entries under root
+  `dir1`: files `f`, `d/g` and `sub/g`, directory `d/sub`, and symlinks
+  `d/up -> sub/../g`, `d/back -> sub/../../f`, `slash -> f/`,
+  `gone -> nothing/../f`, `out -> ../secret`, `loop -> loop`, and a chain of
+  41 symlinks to `f`; the program declares
+  `program capabilities FS AFull "dir1" FollowWithinScope`
+- expect: reading `d/up` returns the bytes of `d/g`, not of `sub/g`; `d/back`
+  returns the bytes of `f`; `slash` is `NotDirectory`; `gone` is `NotFound`;
+  the 40th symlink of the chain reads `f`, and the 41st and `loop` are the
+  host's `ELOOP`; `out` is `CapabilityDenied` for exactly `ScopeEscape`, and
+  `secret` is never opened
+- why: the in-scope answers are the kernel's own. A resolver that applies `..`
+  when it reads the text, rather than where it stands, reads the wrong file for
+  `d/up` and refuses `d/back`; one that opens `..` by name can leave the root.
+
+### security/capabilities/i5-entry-operation-on-a-link
+
+- spec: ADR-0017 §4 step 4; `38 §1.12`
+- given: run the same source with headers
+  `program capabilities FS AFull "dir1"` and
+  `program capabilities FS AFull "dir1" FollowWithinScope`. Make the root and
+  outside directory writable by the effective user. Create `link` to an
+  outside directory that holds `x`, and `dangling` to a missing name inside
+  the root.
+- expect: under either policy, `file_metadata link` reports a symlink,
+  `create_directory link` is `AlreadyExists`, `remove_directory link` is
+  `NotDirectory` whether or not it is recursive, `rename_file link moved` moves
+  the symlink, and `remove_file link` removes it. A `CreateNew` write to
+  `dangling` is `AlreadyExists` and creates nothing. The outside directory and
+  `x` are unchanged throughout. Under `NoFollow`, each operation on `link/x` is
+  `CapabilityDenied` for exactly `SymlinkDenied`
+- why: these operations name an entry, so nothing is followed and no policy is
+  consulted. A recursive remove built on a call that unlinks symlinks reports
+  success here; a create that follows makes the dangling link's target.
+
+### security/capabilities/i5-follow-within-scope-open-operations
+
+- spec: `38 §1.12` and `33 §3.2.1`.
+- given: for each operation use a fresh tree under root `dir1` with directory
+  `sub` and file `sub/file` owned by the effective user and permissioned for
+  read, write and mode change; the file contains `before`. Add symlink
+  `dirlink -> sub`, symlink `filelink -> sub/file`,
+  and dangling symlink `dangling -> sub/new`.
+  Run identical source with headers `program capabilities FS AFull "dir1"`
+  and `program capabilities FS AFull "dir1" FollowWithinScope`.
+- expect: reading `filelink`, listing `dirlink`, and appending through
+  `filelink` are denied as exactly `SymlinkDenied` under `NoFollow`. Under
+  `FollowWithinScope`, the read returns `before`, the listing of `dirlink`
+  contains only `file`, and appending `after` leaves `beforeafter` in
+  `sub/file`. `change_mode` on `filelink` is denied as `SymlinkDenied` under
+  `NoFollow` and changes `sub/file` under `FollowWithinScope`.
+  `CreateNew dirlink/new` is denied as `SymlinkDenied` under `NoFollow` and
+  creates `sub/new` under `FollowWithinScope`: only the final `CreateNew`
+  component is an entry operation. In a separate fresh tree, writing
+  `dangling` with `CreateOrTruncate` is denied as `SymlinkDenied` under
+  `NoFollow`; under `FollowWithinScope` it creates `sub/new` with the requested
+  bytes. In another fresh tree, `CreateNew dangling` is `AlreadyExists` and
+  creates nothing under either policy.
+- why: the policy applies to earlier components even for `CreateNew`, and to
+  final symlinks opened for ordinary writes. The final `CreateNew` exception
+  must not be confused with writes that follow a dangling target.
+
+### security/capabilities/i5-metadata-link-policy
+
+- spec: `38 §1.12`.
+- given: use the same source under headers
+  `program capabilities FS AFull "dir1"` and
+  `program capabilities FS AFull "dir1" FollowWithinScope`. Create directory
+  `sub`, symlink `dirlink -> sub`, and dangling symlink
+  `dangling -> sub/missing`. Run `file_metadata` and
+  `ResourceOpenMode.ResourceMetadata` under both `NoFollow` and
+  `FollowWithinScope`. Repeat each operation on `dirlink/` and `dirlink/.`.
+- expect: unsuffixed `file_metadata dirlink` and `file_metadata dangling`
+  describe the link itself (`KSymlink`) under both policies. Unsuffixed
+  `ResourceMetadata dirlink` describes the link under `NoFollow` and the
+  directory under `FollowWithinScope`; `ResourceMetadata dangling` describes
+  the link under `NoFollow` and returns `NotFound` under `FollowWithinScope`.
+  With either suffix, both metadata operations deny the link as
+  `SymlinkDenied` under `NoFollow`; under `FollowWithinScope` they follow
+  `dirlink` and describe the directory target.
+- why: `file_metadata`'s final-link exception is unsuffixed. A suffix makes
+  either metadata form a directory-requiring open, while unsuffixed resource
+  metadata follows according to the grant policy.
+
+### security/capabilities/i5-sticky-world-writable-link-owner
+
+- spec: `38 §1.12`.
+- given: declare `program capabilities FS AFull "dir1" FollowWithinScope` and
+  read an in-scope file through a symlink in
+  a directory with mode `01777`, whose owner differs from the effective
+  user. Keep the target, link text, operation, and effective user fixed. Repeat
+  with the link owned by the effective user, by the directory owner, and by a
+  third user who is neither. Repeat the third
+  owner's case in a directory with mode `0777`.
+- expect: in mode `01777`, the first two reads return the target bytes. The
+  third returns `IOError.PermissionDenied` and does not open the target. In
+  mode `0777`, the third owner's link is followed and returns the target bytes.
+  A direct read of the same target succeeds in all fixtures.
+- why: the ownership exception is the exact gate for a sticky, world-writable
+  link directory; a direct-path control prevents a missing or unreadable target
+  from explaining the denial.
+
+### security/capabilities/i5-follow-policy-does-not-follow-fs-root
+
+- spec: `33 §3.2.1` and `38 §1.12`.
+- given: the runner's execution-start directory contains a real directory
+  `real-root` and a symlink `root-alias -> real-root`. Start otherwise
+  identical programs with FS authority `AFull` whose root is `./root-alias`,
+  one with no policy word
+  and one with `FollowWithinScope`.
+- expect: both refuse to acquire the FS root and do not enter `main` or read
+  `real-root/x`. With the same headers and root `./real-root`, both programs
+  enter `main` and read `x`.
+- why: the selected policy affects paths opened by the resulting FS grant,
+  not the walk that establishes its root. The direct-root control prevents a
+  general startup failure from satisfying the symlink refusal.
+
+### security/capabilities/i5-followed-root-alias-and-held-descendant
+
+- spec: `38 §1.12`.
+- given: declare `program capabilities FS AFull "dir1" FollowWithinScope`.
+  Create `self -> .`, directory `sub` owned by the effective user, and
+  `sub/here -> .`. Run `readFile`, `read_directory`, `file_metadata`,
+  `ResourceMetadata`, `change_mode`, and `CreateOrTruncate` write through
+  `self` and `sub/here`; use direct `.` as the root control.
+- expect: `readFile` through `self` and `.` returns `IsDirectory`.
+  `read_directory self` returns the same root entries as `read_directory .`,
+  distinct from `sub`. `file_metadata self` reports `KSymlink`, while
+  `ResourceMetadata self` describes the root directory. `change_mode` and
+  write through either spelling of root return `InvalidInput`. Through
+  `sub/here`, `change_mode` succeeds; `readFile` and write return
+  `IsDirectory`.
+- why: `Held` at the FS root has a different mutation result from a held
+  directory below it. A resolver that treats both as an ordinary directory
+  would allow root mutation or reject the below-root mode change.
+
+### security/capabilities/i5-follow-policy-does-not-follow-resolve-table
+
+- spec: `33 §3.2.1` and `38 §1.13.3`.
+- given: a valid resolver table at `real.hosts` and a symlink
+  `hosts-link -> real.hosts`. Declare `FS AFull "./data" FollowWithinScope`
+  and `Resolve Table "./hosts-link"`, then call `resolve_name` for a name
+  present in the table.
+- expect: grant-time resolution refuses the symlink and the query does not
+  return the table's address. The exact host error identity is not asserted;
+  the contract pins refusal, not a particular error for this path.
+- why: `FollowWithinScope` changes only this program's FS grant. The separate
+  resolver path does not gain symlink-follow authority from it.
+
+### security/capabilities/i5-entry-suffix-does-not-follow-link
+
+- spec: `38 §1.12`.
+- given: under a root with an empty directory `sub/empty`, create
+  `link -> sub/empty`. Use identical source under headers
+  `program capabilities FS AFull "dir1"` and
+  `program capabilities FS AFull "dir1" FollowWithinScope`. For both FS
+  policies, run `remove_directory` separately
+  on `link/` and `link/.` in fresh trees. In a paired fresh tree, remove the
+  direct path `sub/empty` without a suffix.
+- expect: each suffixed `link` operation has the same suffix-rule result under
+  both policies and leaves both the symlink and `sub/empty` intact. The direct
+  no-suffix control succeeds and removes `sub/empty`. The error value for the
+  symlinked suffix is not asserted here.
+- why: the final entry operation must not follow a link even with either
+  suffix, and its answer must not vary with the FS policy. The direct control
+  proves the operation is available on the same target; the contract does not
+  pin the exact suffix-error payload for a symlink.
 
 ### security/capabilities/i5-absolute-target-pair
 **RED-UNTIL-I-5**
@@ -559,8 +744,15 @@ against a naive path-string implementation is not an acceptable substitute.
 - **I-5 AC0** handle-only seam / no byte-path bypass → G0
   (`i5-handle-only-seam-replaces-byte-path-bypass`).
 - **I-5 AC1–AC3** named pre-operation denials + non-degenerate accept arms →
-  G1 (`i5-dotdot-beneath-root-pair`), G2 (`i5-symlink-policy-pairs`), G3
-  (`i5-absolute-target-pair`), G4 (`i5-right-not-held-pair`).
+  G1 (`i5-dotdot-beneath-root-pair`), G2 (`i5-symlink-policy-pairs`,
+  `i5-follow-within-scope-header-policy`, `i5-followed-link-text`,
+  `i5-entry-operation-on-a-link`, `i5-follow-within-scope-open-operations`,
+  `i5-metadata-link-policy`, `i5-sticky-world-writable-link-owner`,
+  `i5-follow-policy-does-not-follow-fs-root`,
+  `i5-followed-root-alias-and-held-descendant`,
+  `i5-follow-policy-does-not-follow-resolve-table`,
+  `i5-entry-suffix-does-not-follow-link`),
+  G3 (`i5-absolute-target-pair`), G4 (`i5-right-not-held-pair`).
 - **I-5 AC3 product meet** → G5
   (`i5-product-attenuation-orientation-pair`).
 - **I-5 AC3-TOCTOU** → G6

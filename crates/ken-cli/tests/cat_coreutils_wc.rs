@@ -68,13 +68,15 @@ enum Input {
     Folder,
 }
 
-/// One run in a folder of its own: its arguments, standard input, environment
-/// and any further file, and what it must print and return.
+/// One run in a folder of its own: its arguments, standard input, environment,
+/// any further file and any further symbolic links, each a name and its text,
+/// and what it must print and return.
 struct Row {
     args: Vec<Vec<u8>>,
     input: Input,
     env: Vec<(&'static str, &'static str)>,
     file: Option<(&'static str, Vec<u8>)>,
+    links: &'static [(&'static str, &'static str)],
     /// Standard output is `/dev/full`, which refuses every write.
     full: bool,
     code: i32,
@@ -90,6 +92,7 @@ fn row(args: &[&str], stdout: &str) -> Row {
         input: Input::Octets(Vec::new()),
         env: vec![("LC_ALL", "C"), ("PATH", "/usr/bin:/bin")],
         file: None,
+        links: &[],
         full: false,
         code: 0,
         stdout: stdout.into(),
@@ -121,6 +124,11 @@ impl Row {
 
     fn given(mut self, name: &'static str, contents: &[u8]) -> Row {
         self.file = Some((name, contents.to_vec()));
+        self
+    }
+
+    fn linked(mut self, links: &'static [(&'static str, &'static str)]) -> Row {
+        self.links = links;
         self
     }
 
@@ -245,6 +253,9 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         fill(dir.path());
         if let Some((name, contents)) = &row.file {
             std::fs::write(dir.path().join(name), contents).unwrap();
+        }
+        for (link, text) in row.links {
+            std::os::unix::fs::symlink(text, dir.path().join(link)).unwrap();
         }
         if let Input::Octets(octets) = &row.input {
             std::fs::write(out.path().join("stdin"), octets).unwrap();
@@ -627,6 +638,41 @@ fn errors_match_gnu() {
     );
 }
 
+/// Promise class: normative compatibility vector. Links that stay in the
+/// folder. A link that is itself an operand is counted alone here, because it
+/// takes part in the width in the tool's own way.
+#[test]
+fn links_in_the_folder_match_gnu() {
+    check_rows(
+        "links_in_the_folder_match_gnu",
+        vec![
+            row(&["-l", "link"], "2 link\n"),
+            row(
+                &["ld/g", "b"],
+                " 1  2  8 ld/g\n 1  3  7 b\n 2  5 15 total\n",
+            )
+            .given("d/g", b"inner g\n")
+            .linked(&[("ld", "d")]),
+            row(&["-l", "ld/up"], "2 ld/up\n").linked(&[("ld", "d"), ("d/up", "../a")]),
+            row(
+                &["--files0-from=ll"],
+                " 2  3 14 a\n 1  3  7 b\n 3  6 21 total\n",
+            )
+            .linked(&[("ll", "list")]),
+            row(&["-l", "ld"], "0 ld\n")
+                .linked(&[("ld", "d")])
+                .reports(&["ld: Is a directory"]),
+            row(&["-l", "loop"], "")
+                .linked(&[("loop", "loop")])
+                .reports(&["loop: Too many levels of symbolic links"]),
+            row(&["-l", "gone"], "")
+                .linked(&[("gone", "nothing")])
+                .reports(&["gone: No such file or directory"]),
+            row(&["-l", "link/"], "").reports(&["link/: Not a directory"]),
+        ],
+    );
+}
+
 /// Promise class: normative compatibility vector for the tool's own answers.
 #[test]
 fn each_divergence_is_as_stated() {
@@ -663,15 +709,18 @@ Count each FILE, or standard input for - or no FILE. The default is -lwc.
             // GNU adds `wc: using avx2 hardware support`, or what else the
             // processor has.
             row(&["--debug", "-l", "a"], "2 a\n"),
-            // GNU follows these. A link that is named takes part in the width
-            // as something that is not a regular file.
+            // GNU follows these.
             row(&["-l", "../x", "/dev/null", "a"], " 2 a\n 2 total\n")
                 .reports(&["../x: Capability denied", "/dev/null: Capability denied"]),
+            row(&["-l", "out"], "")
+                .linked(&[("out", "/dev/null")])
+                .reports(&["out: Capability denied"]),
+            // GNU uses the size of `a` for the width: ` 2  3 14 link`, and the
+            // lines under it.
             row(
                 &["link", "b"],
-                "      1       3       7 b\n      1       3       7 total\n",
-            )
-            .reports(&["link: Capability denied"]),
+                "      2       3      14 link\n      1       3       7 b\n      3       6      21 total\n",
+            ),
             row(&["--files0-from=/dev/null"], "")
                 .reports(&["cannot open '/dev/null' for reading: Capability denied"]),
         ],

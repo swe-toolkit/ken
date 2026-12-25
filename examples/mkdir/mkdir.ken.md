@@ -285,8 +285,8 @@ an existing entry there that is not a directory is `File exists`.
 The host refuses a path with a `..` component, so each prefix is made
 through its `path_normalize` form: `a/./b/..` is made as `a`. That is
 exact here, though `path_normalize` is lexical. Every prefix before a
-`..` has already been made or found to be a directory, and the host
-refuses a symbolic link on the way, so `b/..` is the directory holding
+`..` has already been made or found to be a directory, and the walk
+stops at a symbolic link, so `b/..` is the directory holding
 `b`. A prefix that normalizes to nothing, such as `.`, is the working
 directory and is passed over. `mkdir -p a/./b/../c` thus makes `a`,
 `a/b` and `a/c`, and with `-v` names them `'a'`, `'a/./b'` and
@@ -593,6 +593,12 @@ fn t (text : String) : Bytes = bytes_encode text
   `mkdir /tmp/d` and `mkdir -p ../d` report `Capability denied`, and so
   does `mkdir a/../b` without `-p`; with `-p`, `..` works within the
   working directory, as described in the `-p` walk.
+- **A symbolic link under `-p`.** `file_metadata` describes a link itself,
+  so the walk takes a link for an entry that is not a directory. Where
+  `link` leads to a directory, `mkdir -p link` reports `File exists` and
+  `mkdir -p link/x` reports `'link': Not a directory`; GNU accepts the
+  first and makes `link/x`. Without `-p`, `mkdir link` reports
+  `File exists`, as GNU does.
 - **A last component of `.`.** `mkdir a/.` reports `Invalid argument`,
   the host's refusal, where GNU reports `File exists` if `a` exists and
   `No such file or directory` if not. Without `-p` the tool sends the

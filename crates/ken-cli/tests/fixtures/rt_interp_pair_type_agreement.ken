@@ -1,0 +1,190 @@
+-- Each answer is read from a list of pairs that an indexed match returns, so it
+-- passes through a cast of the list. The pair type is written differently each
+-- time. The theorem states the value the kernel computes.
+data Fin : Nat → Type where {
+  FZero : (n : Nat) → Fin (Suc n);
+  FSuc : (n : Nat) → Fin n → Fin (Suc n)
+}
+
+fn same_number (n : Nat) : Nat = n
+
+fn Named (n : Nat) : Type = (a : Fin n) × Nat
+
+fn Unused (h : Nat → Nat) (n : Nat) : Type = (a : Fin n) × Nat
+
+const one : Nat = Suc Zero
+
+const two : Nat = Suc one
+
+const at0 : Fin two = FZero one
+
+const at1 : Fin two = FSuc one (FZero Zero)
+
+theorem same (n : Nat) : Equal Nat n n = Refl
+
+fn inline_pairs_at (n : Nat) (x : Fin n) (y : Fin n) : List ((a : Fin n) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat));
+        FSuc _ j ↦ Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat))
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat));
+        FSuc _ j ↦ Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat))
+      }
+  }
+
+const inline_pairs : Nat =
+  match inline_pairs_at two at0 at1 {
+    Nil ↦ Zero;
+    Cons h t ↦ h.2
+  }
+
+theorem inline_pairs_is : Equal Nat inline_pairs (Suc Zero) = same (Suc Zero)
+
+fn named_pairs_at (n : Nat) (x : Fin n) (y : Fin n) : List (Named n) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ Cons (Named (Suc m)) (FZero m, two) (Nil (Named (Suc m)));
+        FSuc _ j ↦ Cons (Named (Suc m)) (FZero m, two) (Nil (Named (Suc m)))
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ Cons (Named (Suc m)) (FZero m, two) (Nil (Named (Suc m)));
+        FSuc _ j ↦ Cons (Named (Suc m)) (FZero m, two) (Nil (Named (Suc m)))
+      }
+  }
+
+const named_pairs : Nat =
+  match named_pairs_at two at0 at1 {
+    Nil ↦ Zero;
+    Cons h t ↦ h.2
+  }
+
+theorem named_pairs_is : Equal Nat named_pairs (Suc (Suc Zero)) = same (Suc (Suc Zero))
+
+fn unused_function_at (n : Nat) (x : Fin n) (y : Fin n) : List (Unused same_number n) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦
+          Cons (Unused same_number (Suc m)) (FZero m, one) (Nil (Unused same_number (Suc m)));
+        FSuc _ j ↦
+          Cons (Unused same_number (Suc m)) (FZero m, one) (Nil (Unused same_number (Suc m)))
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦
+          Cons (Unused same_number (Suc m)) (FZero m, one) (Nil (Unused same_number (Suc m)));
+        FSuc _ j ↦
+          Cons (Unused same_number (Suc m)) (FZero m, one) (Nil (Unused same_number (Suc m)))
+      }
+  }
+
+const unused_function : Nat =
+  match unused_function_at two at0 at1 {
+    Nil ↦ Zero;
+    Cons h t ↦ h.2
+  }
+
+theorem unused_function_is : Equal Nat unused_function (Suc Zero) = same (Suc Zero)
+
+fn indexed_second_part_at (n : Nat) (x : Fin n) (y : Fin n) : List ((a : Nat) × Fin n) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ Cons ((a : Nat) × Fin (Suc m)) (two, FZero m) (Nil ((a : Nat) × Fin (Suc m)));
+        FSuc _ j ↦ Cons ((a : Nat) × Fin (Suc m)) (two, FZero m) (Nil ((a : Nat) × Fin (Suc m)))
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ Cons ((a : Nat) × Fin (Suc m)) (two, FZero m) (Nil ((a : Nat) × Fin (Suc m)));
+        FSuc _ j ↦ Cons ((a : Nat) × Fin (Suc m)) (two, FZero m) (Nil ((a : Nat) × Fin (Suc m)))
+      }
+  }
+
+const indexed_second_part : Nat =
+  match indexed_second_part_at two at0 at1 {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem indexed_second_part_is : Equal Nat indexed_second_part (Suc (Suc Zero)) =
+  same (Suc (Suc Zero))
+
+fn function_to_pairs_at (n : Nat) (x : Fin n) (y : Fin n) : Fin n → List ((a : Nat) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ λz. Cons ((a : Nat) × Nat) (one, Zero) (Nil ((a : Nat) × Nat));
+        FSuc _ j ↦ λz. Cons ((a : Nat) × Nat) (one, Zero) (Nil ((a : Nat) × Nat))
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ λz. Cons ((a : Nat) × Nat) (one, Zero) (Nil ((a : Nat) × Nat));
+        FSuc _ j ↦ λz. Cons ((a : Nat) × Nat) (one, Zero) (Nil ((a : Nat) × Nat))
+      }
+  }
+
+const function_to_pairs : Nat =
+  match function_to_pairs_at two at0 at1 at1 {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem function_to_pairs_is : Equal Nat function_to_pairs (Suc Zero) = same (Suc Zero)
+
+fn beside_the_list_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : ((l : List ((a : Fin n) × Nat)) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦
+          (Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat)), two);
+        FSuc _ j ↦
+          (Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat)), two)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦
+          (Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat)), two);
+        FSuc _ j ↦
+          (Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat)), two)
+      }
+  }
+
+const beside_the_list : Nat = (beside_the_list_at two at0 at1).2
+
+theorem beside_the_list_is : Equal Nat beside_the_list (Suc (Suc Zero)) = same (Suc (Suc Zero))
+
+fn inside_the_pair_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : ((l : List ((a : Fin n) × Nat)) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦
+          (Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat)), two);
+        FSuc _ j ↦
+          (Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat)), two)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦
+          (Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat)), two);
+        FSuc _ j ↦
+          (Cons ((a : Fin (Suc m)) × Nat) (FZero m, one) (Nil ((a : Fin (Suc m)) × Nat)), two)
+      }
+  }
+
+const inside_the_pair : Nat =
+  match (inside_the_pair_at two at0 at1).1 {
+    Nil ↦ Zero;
+    Cons h t ↦ h.2
+  }
+
+theorem inside_the_pair_is : Equal Nat inside_the_pair (Suc Zero) = same (Suc Zero)

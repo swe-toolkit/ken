@@ -188,10 +188,10 @@ fn symlink_policy_pairs_reach_the_real_dispatch_and_resolver() {
     assert_err(&env, &denied);
     assert_eq!(host.fs_denials().last(), Some(&CapabilityDenied::ScopeEscape));
     assert_ok(&env, &drive(&env, &mut host, &follow, b"inside", DriverOp::Read));
-    let before = host.fs_trace().len();
-    let denied = drive(&env, &mut host, &follow, b"loop", DriverOp::Read);
-    assert_err(&env, &denied);
-    assert_eq!(host.fs_denials().last(), Some(&CapabilityDenied::SymlinkDenied));
+    // The program may follow, so a loop is the host's `ELOOP`, not a denial.
+    let (before, denials) = (host.fs_trace().len(), host.fs_denials().len());
+    assert_eq!(read_answer(&env, &mut host, &follow, b"loop"), "Other 40");
+    assert_eq!(host.fs_denials().len(), denials);
     assert_eq!(host.fs_trace().len(), before);
 }
 
@@ -238,14 +238,13 @@ fn describe(env: &FsEnv, host: &mut impl HostHandler, cap: &Cap, path: &[u8]) ->
 /// Promise class: durable invariant (ADR 0017 §3b step 4).
 ///
 /// MEASURED: through the real dispatch, `file_metadata` of the same tree on
-/// `CaptureHost` and on `PosixHost`. Under `NoFollow` a final link is
-/// reported as itself, with its own target text's length; under
-/// `FollowWithinScope` the same link describes the file it names. CLAIMED:
-/// the metadata open, which succeeds on a link, does not turn
-/// `FollowWithinScope` into `NoFollow`, and the model agrees with the real
-/// host. THE GAP: the native lane has no `FollowWithinScope` grant.
+/// `CaptureHost` and on `PosixHost`. CLAIMED: under either policy a final
+/// link is reported as itself, with its own target text's length; the policy
+/// decides an earlier link and one the path ends in `/` or `/.` after; and the
+/// model agrees with the real host. THE GAP: `rt_fs_follow_within_scope`
+/// covers the native lane.
 #[test]
-fn metadata_reports_a_final_link_itself_or_follows_it_by_policy_on_both_hosts() {
+fn metadata_reports_a_final_link_itself_under_either_policy_on_both_hosts() {
     let env = fs_env();
     let mut capture = CaptureHost::new(Vec::new());
     capture.insert_directory(b"dir1/real".to_vec());
@@ -292,11 +291,11 @@ fn metadata_reports_a_final_link_itself_or_follows_it_by_policy_on_both_hosts() 
             SymlinkPolicy::FollowWithinScope,
             [
                 ("x", "KFile 7"),
-                ("inside", "KFile 7"),
-                ("outside", "CapabilityDenied"),
-                ("dangling", "NotFound"),
-                ("loop", "CapabilityDenied"),
-                ("alias", "KDirectory"),
+                ("inside", "KSymlink 6"),
+                ("outside", "KSymlink 5"),
+                ("dangling", "KSymlink 4"),
+                ("loop", "KSymlink 4"),
+                ("alias", "KSymlink 4"),
                 ("alias/", "KDirectory"),
                 ("alias/.", "KDirectory"),
                 ("alias/x", "KFile 7"),
@@ -326,13 +325,16 @@ fn metadata_reports_a_final_link_itself_or_follows_it_by_policy_on_both_hosts() 
 
 /// Promise class: durable invariant (ADR 0017 §3b step 4).
 ///
-/// MEASURED: on `PosixHost` under `FollowWithinScope`, a link that ends at a
-/// directory the resolver already holds: reading, replacing or appending to
-/// it is `IsDirectory`, and changing its mode changes that directory. The
-/// directory is unreadable for the write and the append, so opening it for
-/// reading would give `PermissionDenied`. CLAIMED: the resolver refuses a
-/// write there without opening the directory again. THE GAP: the other two
-/// write policies resolve as this one does, but are not driven.
+/// MEASURED: on `PosixHost` under `FollowWithinScope`, a read, a write, an
+/// append and a mode change through links that end at a directory the resolver
+/// already holds. That directory is unreadable for the write and the append,
+/// so opening it for reading would give `PermissionDenied`. CLAIMED: reading
+/// one is `IsDirectory`; the resolver refuses a write or an append without
+/// opening it again, as `IsDirectory` below the root; a mode change reaches it
+/// there; and a link back to the root answers as `.` does, so it cannot change
+/// the granted directory. THE GAP: the other two write policies resolve as
+/// this one does, but are not driven; `rt_fs_follow_within_scope` covers the
+/// native lane.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
@@ -343,9 +345,10 @@ fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(directory.join("dir1/real")).unwrap();
-    std::os::unix::fs::symlink(".", directory.join("dir1/self")).unwrap();
-    std::os::unix::fs::symlink("..", directory.join("dir1/real/up")).unwrap();
+    std::fs::create_dir_all(directory.join("dir1/real/deep")).unwrap();
+    for (text, link) in [(".", "self"), ("..", "real/up"), ("..", "real/deep/up")] {
+        std::os::unix::fs::symlink(text, directory.join("dir1").join(link)).unwrap();
+    }
     let mut posix = ken_interp::PosixHost::new_at(&directory);
     let cap = posix
         .mint_scoped_fs_cap(
@@ -355,43 +358,174 @@ fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
             SymlinkPolicy::FollowWithinScope,
         )
         .unwrap();
-    let allow = |mode| {
-        let mode = std::fs::Permissions::from_mode(mode);
-        std::fs::set_permissions(directory.join("dir1"), mode).unwrap();
-    };
-    for path in [b"self".as_slice(), b"real/up"] {
-        for (mode, operation) in [
-            (0o755, DriverOp::Read),
-            (0o311, DriverOp::Write(b"new")),
-            (0o311, DriverOp::Append(b"new")),
+    for (path, held, changes) in [
+        ("self", "dir1", false),
+        ("real/up", "dir1", false),
+        ("real/deep/up", "dir1/real", true),
+    ] {
+        let held = directory.join(held);
+        let allow = |mode| {
+            std::fs::set_permissions(&held, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let refusal = if changes { "IsDirectory" } else { "InvalidInput" };
+        for (mode, operation, expected) in [
+            (0o755, DriverOp::Read, "IsDirectory"),
+            (0o311, DriverOp::Write(b"new"), refusal),
+            (0o311, DriverOp::Append(b"new"), refusal),
         ] {
             allow(mode);
-            let answer = drive(&env, &mut posix, &cap, path, operation);
-            assert_err(&env, &answer);
-            let EvalVal::Ctor { args, .. } = &answer else {
-                unreachable!("assert_err saw a constructor");
-            };
-            let Some(EvalVal::Ctor { args: fields, .. }) = args.last() else {
-                panic!("an Err carries a FileError");
-            };
-            assert!(
-                matches!(fields.last(), Some(EvalVal::Ctor { id, .. })
-                    if env.elab.globals.get("IOError.IsDirectory") == Some(id)),
-                "{fields:?}"
-            );
+            let answer = drive(&env, &mut posix, &cap, path.as_bytes(), operation);
+            assert_eq!(error_name(&env, &answer), expected, "{path} at {mode:o}");
         }
-        let mode = || {
-            let found = std::fs::metadata(directory.join("dir1")).unwrap();
-            found.permissions().mode() & 0o7777
-        };
         allow(0o755);
-        assert_ok(
-            &env,
-            &drive(&env, &mut posix, &cap, path, DriverOp::ChangeMode(0o700)),
-        );
-        assert_eq!(mode(), 0o700);
+        let change = DriverOp::ChangeMode(0o700);
+        let answer = drive(&env, &mut posix, &cap, path.as_bytes(), change);
+        if changes {
+            assert_ok(&env, &answer);
+        } else {
+            assert_eq!(error_name(&env, &answer), "InvalidInput", "{path}");
+        }
+        let mode = std::fs::metadata(&held).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, if changes { 0o700 } else { 0o755 }, "{path}");
     }
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// The `IOError` of an `Err (MkFileError _ _ cause)`, by name.
+fn error_name(env: &FsEnv, value: &EvalVal) -> String {
+    assert_err(env, value);
+    let EvalVal::Ctor { args, .. } = value else {
+        unreachable!("assert_err saw a constructor");
+    };
+    let Some(EvalVal::Ctor { args: fields, .. }) = args.last() else {
+        panic!("an Err carries a FileError");
+    };
+    let Some(EvalVal::Ctor { id, args, .. }) = fields.last() else {
+        panic!("a FileError carries an IOError: {fields:?}");
+    };
+    let name = [
+        "CapabilityDenied",
+        "InvalidInput",
+        "NotFound",
+        "NotDirectory",
+        "IsDirectory",
+        "Other",
+    ]
+    .into_iter()
+    .find(|name| env.elab.globals.get(&format!("IOError.{name}")) == Some(id))
+    .unwrap_or_else(|| panic!("an expected IOError: {fields:?}"));
+    match args.last() {
+        Some(EvalVal::Int(code)) => format!("{name} {code}"),
+        Some(EvalVal::BigInt(code)) => format!("{name} {code}"),
+        _ => name.to_string(),
+    }
+}
+
+/// A read's bytes, or its `IOError` by name.
+fn read_answer(env: &FsEnv, host: &mut impl HostHandler, cap: &Cap, path: &[u8]) -> String {
+    let value = drive(env, host, cap, path, DriverOp::Read);
+    match &value {
+        EvalVal::Ctor { id, args, .. } if *id == env.ok => match args.last() {
+            Some(EvalVal::Bytes(bytes)) => format!("read {}", String::from_utf8_lossy(bytes)),
+            other => panic!("read_bytes answers with bytes: {other:?}"),
+        },
+        _ => error_name(env, &value),
+    }
+}
+
+/// What the kernel answers when it reads `path` itself, in the same words.
+#[cfg(target_os = "linux")]
+fn kernel_answer(path: &std::path::Path) -> String {
+    match std::fs::read(path) {
+        Ok(bytes) => format!("read {}", String::from_utf8_lossy(&bytes)),
+        Err(error) => match error.kind() {
+            std::io::ErrorKind::NotFound => "NotFound".to_string(),
+            std::io::ErrorKind::NotADirectory => "NotDirectory".to_string(),
+            std::io::ErrorKind::IsADirectory => "IsDirectory".to_string(),
+            _ => format!("Other {}", error.raw_os_error().unwrap()),
+        },
+    }
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4).
+///
+/// MEASURED: a read through each link under `FollowWithinScope`, on
+/// `CaptureHost` and on `PosixHost`, beside the kernel's own read of the same
+/// path. CLAIMED: a link's text means what it means to the kernel: `..`
+/// applies where it stands, a trailing `/` asks for a directory, and 40 links
+/// resolve while 41 do not. The kernel is the oracle because the two hosts
+/// share one walk. THE GAP: links that leave the scope, which the kernel
+/// would follow, are refused and have their own rows.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_in_scope_answers_as_the_kernel_does() {
+    let env = fs_env();
+    let directory =
+        std::env::temp_dir().join(format!("ken-i5-kernel-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let root = directory.join("dir1");
+    let mut capture = CaptureHost::new(Vec::new());
+    for name in ["d/sub", "sub"] {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+        capture.insert_directory(format!("dir1/{name}").into_bytes());
+    }
+    // `sub/g` is the wrong file that an early `..` would reach.
+    for (name, text) in [("f", "f"), ("d/g", "inner"), ("sub/g", "wrong")] {
+        std::fs::write(root.join(name), text).unwrap();
+        capture.insert_file(format!("dir1/{name}").into_bytes(), text);
+    }
+    let mut links: Vec<(String, String)> = [
+        ("d/up", "sub/../g"),
+        ("d/back", "sub/../../f"),
+        ("d/top", "../f"),
+        ("lslash", "f/"),
+        ("ldot", "f/."),
+        ("through-file", "f/../f"),
+        ("through-gone", "gone/../f"),
+        ("dangling", "gone"),
+        ("loop", "loop"),
+        ("dirlink", "d"),
+        ("dirslash", "d/"),
+        ("here", "."),
+        ("d/parent", ".."),
+        ("chain1", "f"),
+    ]
+    .map(|(link, text)| (link.to_string(), text.to_string()))
+    .to_vec();
+    links.extend((2..=41).map(|n| (format!("chain{n}"), format!("chain{}", n - 1))));
+    for (link, text) in &links {
+        std::os::unix::fs::symlink(text, root.join(link)).unwrap();
+        capture.insert_symlink(format!("dir1/{link}"), text.as_str());
+    }
+    let mut posix = ken_interp::PosixHost::new_at(&directory);
+    let policy = SymlinkPolicy::FollowWithinScope;
+    let model = capture
+        .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::READ, policy)
+        .unwrap();
+    let real = posix
+        .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::READ, policy)
+        .unwrap();
+    let mut wrong = Vec::new();
+    for path in [
+        "d/up", "d/back", "d/top", "lslash", "ldot", "through-file", "through-gone", "dangling",
+        "loop", "dirlink", "dirlink/", "dirlink/g", "dirlink/up", "dirlink/back", "dirslash/g",
+        "here", "here/f", "d/parent", "d/parent/f", "chain1/", "chain40", "chain41",
+    ] {
+        let expected = kernel_answer(&root.join(path));
+        for (host, found) in [
+            ("CaptureHost", read_answer(&env, &mut capture, &model, path.as_bytes())),
+            ("PosixHost", read_answer(&env, &mut posix, &real, path.as_bytes())),
+        ] {
+            if found != expected {
+                wrong.push(format!("{host} {path}: {found}, not {expected}"));
+            }
+        }
+    }
+    assert_eq!(kernel_answer(&root.join("d/up")), "read inner");
+    assert_eq!(kernel_answer(&root.join("chain40")), "read f");
+    assert!(kernel_answer(&root.join("chain41")).starts_with("Other"));
+    std::fs::remove_dir_all(directory).unwrap();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Promise class: durable invariant (ADR 0017 §3b step 4).
@@ -399,8 +533,8 @@ fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
 /// MEASURED: on `PosixHost` under `FollowWithinScope`, a write through a link
 /// to a file replaces that file, one through a dangling link creates the
 /// target, and both links remain. CLAIMED: the write acts on the entry the
-/// walk ends at, never on the link. THE GAP: the native lane has no
-/// `FollowWithinScope` grant.
+/// walk ends at, never on the link. THE GAP: `rt_fs_follow_within_scope`
+/// covers the native lane.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_write_through_a_followed_link_acts_on_its_target() {
@@ -706,6 +840,7 @@ fn posix_resolution_is_descriptor_relative_and_nofollow() {
         &cap.scope().root,
         &fs_target_components(b"escape/passwd").unwrap(),
         FsOpKind::Read,
+        ken_host::LastLinkV1::Open,
         SymlinkPolicy::NoFollow,
     );
     assert!(matches!(
@@ -717,6 +852,7 @@ fn posix_resolution_is_descriptor_relative_and_nofollow() {
             &cap.scope().root,
             &fs_target_components(b"x").unwrap(),
             FsOpKind::Read,
+            ken_host::LastLinkV1::Open,
             SymlinkPolicy::NoFollow,
         )
         .unwrap();

@@ -412,21 +412,24 @@ fn a_fifo_is_answered_without_waiting_for_a_reader() {
 /// MEASURED: in both lanes, the answers for a link as the last component,
 /// through a link, through a directory leaf and for the root, and that no
 /// target changed or appeared. CLAIMED: the narrower opens keep the
-/// confinement of the old ones. THE GAP: a link that replaces the entry
+/// confinement of the old ones, and a create-new, which acts on the entry
+/// itself, finds a link already there. THE GAP: a link that replaces the entry
 /// between the check and the open is left to `O_NOFOLLOW` and not raced.
 #[test]
 fn links_and_directory_leaves_are_refused_without_writing() {
-    const LINK: [&str; 4] = ["CapabilityDenied"; 4];
+    const REFUSED: &str = "CapabilityDenied";
+    const LINK: [&str; 4] = [REFUSED, "AlreadyExists", REFUSED, REFUSED];
+    const THROUGH: [&str; 4] = [REFUSED; 4];
     let after = check(&[
         ("link", LINK),
         ("dangling", LINK),
         ("link-directory", LINK),
-        ("link-directory/", LINK),
-        ("link-directory/file", LINK),
+        ("link-directory/", [REFUSED, "NotDirectory", REFUSED, REFUSED]),
+        ("link-directory/file", THROUGH),
         ("644/", ["NotDirectory"; 4]),
         ("directory/", ["IsDirectory"; 4]),
         ("absent/", ["NotFound"; 4]),
-        ("../644", LINK),
+        ("../644", THROUGH),
     ]);
     for (lane, scratch) in after {
         for operation in OPERATIONS {

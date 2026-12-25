@@ -244,9 +244,11 @@ const answer : Nat = (refined three at0 at1).1.1.2
 }
 
 /// Promise: durable invariant. MEASURED: a chain of 4096 cells that recurses
-/// through `Opt`, each holding a function, is cast on an 8 MiB stack without
-/// overflowing it, to the hole or to the right number. CLAIMED: a cast does not recurse on the native stack once
-/// per cell of the value, however the data type recurses. THE GAP: one type.
+/// through `Opt` is cast on an 8 MiB stack without overflowing it, to the hole
+/// or to the right number. The interpreter cannot find its two types equal,
+/// because `Held` has a function for its parameter. CLAIMED: a cast does not
+/// recurse on the native stack once per cell of the value, however the data
+/// type recurses. THE GAP: one type.
 #[test]
 fn a_cast_of_a_long_chain_does_not_recurse_per_cell() {
     on_stated_stack(|| {
@@ -255,17 +257,20 @@ fn a_cast_of_a_long_chain_does_not_recurse_per_cell() {
 data Chain (a : Type) : Type where { Link : a → Opt (Chain a) → Chain a }
 fn double (n : Nat) : Nat = match n { Zero ↦ Zero; Suc k ↦ Suc (Suc (double k)) }
 fn power (n : Nat) : Nat = match n { Zero ↦ Suc Zero; Suc k ↦ double (power k) }
-fn build (d : Nat) : Chain (Nat → Nat) =
+data Held (f : Nat → Nat) : Type where { MkHeld : Held f }
+fn respelled (n : Nat) : Nat = same_number n
+fn build (d : Nat) : Chain (Held same_number) =
   match d {
-    Zero ↦ Link (Nat → Nat) (λk. Suc k) (Non (Chain (Nat → Nat)));
-    Suc e ↦ Link (Nat → Nat) (λk. Suc k) (Som (Chain (Nat → Nat)) (build e))
+    Zero ↦ Link (Held same_number) (MkHeld same_number) (Non (Chain (Held same_number)));
+    Suc e ↦
+      Link (Held same_number) (MkHeld same_number) (Som (Chain (Held same_number)) (build e))
   }
-fn first (c : Chain (Nat → Number Zero)) : Nat = match c { Link f rest ↦ f Zero }
-theorem same_chain : Eq Type (Chain (Nat → Nat)) (Chain (Nat → Number Zero)) =
-  same_type (Chain (Nat → Nat))
+fn first (c : Chain (Held respelled)) : Nat = match c { Link h rest ↦ Suc Zero }
+theorem same_chain : Eq Type (Chain (Held same_number)) (Chain (Held respelled)) =
+  same_type (Chain (Held same_number))
 const twelve : Nat = double (double three)
 const answer : Nat =
-  first (transport (Chain (Nat → Nat)) (Chain (Nat → Number Zero)) same_chain
+  first (transport (Chain (Held same_number)) (Chain (Held respelled)) same_chain
     (build (power twelve)))
 ",
         );

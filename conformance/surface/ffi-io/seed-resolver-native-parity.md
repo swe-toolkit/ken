@@ -100,6 +100,30 @@ measurements. The resolver cases use a fixed table, not DNS.
 - why: omitting both `Net` and program `FS` authority isolates the resolver's
   own capability from adjacent host facilities.
 
+### surface/ffi-io/resolve-table-does-not-follow-fs-policy
+
+- promise class: durable invariant.
+- spec: `33 §3.2.1` and `38 §1.13.3`.
+- given: create a real directory `./data`, place a valid one-entry table
+  `127.0.0.3 svc` at `./real.hosts`, and make `./hosts-link` a symlink to it.
+  Run a program that declares `FS AFull "./data" FollowWithinScope` and
+  `Resolve Table
+  "./hosts-link"`, then queries `svc`. Run the same program with
+  `Resolve Table "./real.hosts"` as the control.
+- measured: whether grant-time table loading makes a successful resolver
+  result available to the source program in each run.
+- expect: the direct-path control resolves one address. The symlinked path is
+  refused; the query does not return the table entry. The exact host error
+  identity is not pinned by this symlink-refusal rule.
+- claimed: following authority on the program's FS capability does not extend
+  to the separate `Resolve Table` path.
+- gap: this pins the stated refusal and result absence, not an unspecified
+  error payload for resolving the table symlink.
+- controls: the table contents, name, query and other capabilities are the
+  same; only the resolver path changes from the regular file to its symlink.
+- why: the Resolve table is a distinct grant-time input, not an FS operation
+  on the program's capability.
+
 ## Result and error checks
 
 ### surface/ffi-io/resolve-name-checks-three-through-five

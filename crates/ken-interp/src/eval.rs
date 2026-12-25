@@ -154,6 +154,8 @@ pub struct EvalStore {
     /// `Cons` are polymorphic, so the same ids construct both element types.
     pub list_char_ids: Option<ListCharIds>,
     checked_nat: Option<CheckedNatIds>,
+    /// Placeholders held by the type comparisons now running (`types_equal`).
+    placeholders: u32,
 }
 
 impl EvalStore {
@@ -184,6 +186,7 @@ impl EvalStore {
             capacity_error: None,
             list_char_ids: None,
             checked_nat,
+            placeholders: 0,
         }
     }
 
@@ -463,6 +466,10 @@ const PAIR_TYPE_ID: u32 = u32::MAX;
 /// Chosen one below `PAIR_TYPE_ID` so a future 2-field synthetic can't collide
 /// with `Pair` (both use `Record` in the K3 store, distinguished by `type_id`).
 const QUOT_CLASS_TYPE_ID: u32 = u32::MAX - 1;
+
+/// The first placeholder of a type comparison (`types_equal`); further ones
+/// count down from here. No declaration has such an id.
+const FIRST_PLACEHOLDER_ID: u32 = u32::MAX - 2;
 
 /// Convert an `EvalVal` to a K3 `Value` for interning.
 /// Returns `None` if the value cannot be represented as a K3 compound
@@ -1237,28 +1244,18 @@ fn method_reads(method: &Term, skip: usize, globals: &GlobalEnv) -> bool {
 
 // ── observational reductions ─────────────────────────────────────────────────
 
-/// `castReduce A B e a` — C5 regularity: when `A` and `B` are the same
-/// canonical type value, `cast A B e a → a` for ANY proof `e`. `Eq` proofs are
-/// proof-irrelevant at the value layer (`42 §3.3`, `16 §1.2`), and the kernel's
-/// regularity likewise never inspects `e` (`obs.rs` `cast_reduce`).
-///
-/// The structural C6 push between distinct same-head types and the
-/// `cast Type Type` edge cases remain out of this release's scope and yield
-/// `Unknown` (`16 §9.1` oracle; not locked, not an error).
+/// `cast_reduce_in` for value-layer tests, with no declarations in scope.
+#[cfg(test)]
 fn cast_reduce(a_ty: EvalVal, b_ty: EvalVal, eq: EvalVal, val: EvalVal) -> EvalVal {
-    // cast on unknown = unknown (`42 §4`), for every operand.
-    if [&a_ty, &b_ty, &eq, &val]
-        .iter()
-        .any(|v| matches!(v, EvalVal::Unknown))
-    {
-        return EvalVal::Unknown;
-    }
-    if eq_type_eq(&a_ty, &b_ty) {
-        return val;
-    }
-    EvalVal::Unknown
+    let mut store = EvalStore::without_checked_nat();
+    cast_reduce_in(a_ty, b_ty, eq, val, &GlobalEnv::new(), &mut store)
 }
 
+/// `castReduce A B e a`. An unknown operand gives unknown (`42 §4`). C5
+/// regularity: between equal types the value is returned for ANY proof `e`.
+/// `Eq` proofs are proof-irrelevant at the value layer (`42 §3.3`, `16 §1.2`),
+/// and the kernel's regularity likewise never inspects `e`.
+///
 /// `cast A B e a` with C6's parameters-only push (`16 §3.2`, inductive
 /// case): when `A` and `B` are the same family at agreeing indices and `a` is
 /// constructor-headed, the reduct is the constructor re-applied at `B`'s
@@ -1282,10 +1279,25 @@ fn cast_reduce_in(
     if [&a_ty, &b_ty, &eq, &val]
         .iter()
         .any(|v| matches!(v, EvalVal::Unknown))
-        || eq_type_eq(&a_ty, &b_ty)
     {
-        return cast_reduce(a_ty, b_ty, eq, val);
+        return EvalVal::Unknown;
     }
+    if types_equal(&a_ty, &b_ty, globals, store) {
+        return val;
+    }
+    cast_between_unequal(a_ty, b_ty, eq, val, globals, store)
+}
+
+/// `cast_reduce_in` after its operands are known and its types were found
+/// unequal, so that a caller that has compared them does not compare again.
+fn cast_between_unequal(
+    a_ty: EvalVal,
+    b_ty: EvalVal,
+    eq: EvalVal,
+    val: EvalVal,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> EvalVal {
     match (&a_ty, &b_ty) {
         (EvalVal::PiTy { .. }, EvalVal::PiTy { .. }) => {
             cast_push_pi(&a_ty, &b_ty, eq, val, store).unwrap_or(EvalVal::Unknown)
@@ -1426,7 +1438,7 @@ fn cast_push_params(
     if !source[m..]
         .iter()
         .zip(target[m..].iter())
-        .all(|(i, j)| eq_type_eq(i, j))
+        .all(|(i, j)| types_equal(i, j, globals, store))
     {
         return None;
     }
@@ -1460,7 +1472,7 @@ fn cast_push_params(
         telescope = rest;
         let from = eval(&source_env, field_ty, globals, store);
         let to = eval(&target_env, field_ty, globals, store);
-        let moved = if eq_type_eq(&from, &to) {
+        let moved = if types_equal(&from, &to, globals, store) {
             field.clone()
         } else if !values_agree(&from, &to, true)
             // A plain difference stays stuck, as in the kernel. A field that
@@ -1471,7 +1483,7 @@ fn cast_push_params(
         {
             return None;
         } else {
-            cast_reduce_in(from, to, eq.clone(), field.clone(), globals, store)
+            cast_between_unequal(from, to, eq.clone(), field.clone(), globals, store)
         };
         if matches!(moved, EvalVal::Unknown) {
             return None;
@@ -1487,7 +1499,8 @@ fn cast_push_params(
     }
     indices.reverse();
     for (index, expected) in indices.iter().skip(m).zip(target[m..].iter()) {
-        if !eq_type_eq(&eval(&target_env, index, globals, store), expected) {
+        let made = eval(&target_env, index, globals, store);
+        if !types_equal(&made, expected, globals, store) {
             return None;
         }
     }
@@ -1575,6 +1588,12 @@ fn eq_reduce(
     EvalVal::Unknown
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Pairs of values or terms that `types_equal` compared, in either reading.
+    static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Structural value equality (not alpha-eq of closed terms). Used both for
 /// C5 type endpoints and for J-beta's checked, erased equation endpoints
 /// (`15 §4`). Pair components compare structurally; closures fail closed.
@@ -1591,6 +1610,8 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
     // long constructor spine is walked on the heap, not the native stack.
     let mut work = vec![(a, b)];
     while let Some((a, b)) = work.pop() {
+        #[cfg(test)]
+        COMPARED.with(|count| count.set(count.get() + 1));
         let agree = match (a, b) {
             (EvalVal::TypeUniverse(la), EvalVal::TypeUniverse(lb)) => la.equiv(lb),
             (EvalVal::OmegaUniverse(la), EvalVal::OmegaUniverse(lb)) => la.equiv(lb),
@@ -1657,18 +1678,21 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
                     cod: bc,
                     env: be,
                 },
+            )
+            | (
+                EvalVal::PiTy {
+                    dom: ad,
+                    cod: ac,
+                    env: ae,
+                },
+                EvalVal::PiTy {
+                    dom: bd,
+                    cod: bc,
+                    env: be,
+                },
             ) => {
                 work.push((&**ad, &**bd));
-                if !up_to_closures {
-                    work.extend(ae.iter().zip(be.iter()));
-                }
-                up_to_closures || (ac == bc && ae.len() == be.len())
-            }
-            // The value layer cannot settle whether two codomains agree, so
-            // like two functions these are at most not refuted.
-            (EvalVal::PiTy { dom: ad, .. }, EvalVal::PiTy { dom: bd, .. }) => {
-                work.push((&**ad, &**bd));
-                up_to_closures
+                up_to_closures || push_mentioned_captures(ac, ae, bc, be, &mut work)
             }
             (
                 EvalVal::Ctor {
@@ -1693,6 +1717,210 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
         }
     }
     true
+}
+
+/// Two codomains under one binder are the same term, and every captured value
+/// that the term mentions is queued to be compared. The others cannot matter.
+fn push_mentioned_captures<'a>(
+    a: &Term,
+    a_env: &'a [EvalVal],
+    b: &Term,
+    b_env: &'a [EvalVal],
+    work: &mut Vec<(&'a EvalVal, &'a EvalVal)>,
+) -> bool {
+    if a != b {
+        return false;
+    }
+    // Index 0 is the binder; index i + 1 is the i-th capture from the end.
+    let longest = a_env.len().max(b_env.len());
+    for i in (0..longest).filter(|i| term_var_free(a, i + 1)) {
+        match (a_env.iter().rev().nth(i), b_env.iter().rev().nth(i)) {
+            (Some(x), Some(y)) => work.push((x, y)),
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Whether two types, or two indices, are equal, so that a cast between them
+/// returns its value unchanged (C5, `16 §3.2`).
+///
+/// Two readings, either of which suffices. They are tried once each, here and
+/// not at every level, so the work is their sum and not a product per level.
+/// The first compares the types as written and evaluates nothing. The second
+/// compares what they evaluate to.
+fn types_equal(a: &EvalVal, b: &EvalVal, globals: &GlobalEnv, store: &mut EvalStore) -> bool {
+    if eq_type_eq(a, b) {
+        return true;
+    }
+    let held = store.placeholders;
+    let equal = types_equal_by_value(a, b, globals, store);
+    store.placeholders = held;
+    equal
+}
+
+/// Compare two function types, or two pair types, by evaluating both codomains
+/// at one shared argument that nothing is known about. What holds there holds
+/// at every argument. No function value is ever compared (`42 §1`).
+///
+/// The argument is a placeholder: a type former that no declaration has. No
+/// evaluation step can inspect one, so a match on it is stuck, and applying it
+/// records the arguments. Each binder has its own, or `(a : A) × (b : A) × F a`
+/// would equal the same type ending in `F b`.
+///
+/// Where an evaluation is stuck, both sides must apply the same named function,
+/// type or constructor, and their arguments are compared one by one in the same
+/// way. Anything else is unequal.
+fn types_equal_by_value(
+    a: &EvalVal,
+    b: &EvalVal,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> bool {
+    let mut work = vec![(a.clone(), b.clone())];
+    while let Some((a, b)) = work.pop() {
+        #[cfg(test)]
+        COMPARED.with(|count| count.set(count.get() + 1));
+        let args = match (&a, &b) {
+            (
+                EvalVal::SigmaTy {
+                    dom: ad,
+                    cod: ac,
+                    env: ae,
+                },
+                EvalVal::SigmaTy {
+                    dom: bd,
+                    cod: bc,
+                    env: be,
+                },
+            )
+            | (
+                EvalVal::PiTy {
+                    dom: ad,
+                    cod: ac,
+                    env: ae,
+                },
+                EvalVal::PiTy {
+                    dom: bd,
+                    cod: bc,
+                    env: be,
+                },
+            ) => {
+                work.push(((**ad).clone(), (**bd).clone()));
+                let placeholder = EvalVal::IndFormerVal {
+                    id: GlobalId(FIRST_PLACEHOLDER_ID - store.placeholders),
+                };
+                store.placeholders += 1;
+                let ae = env_extend(ae, placeholder.clone());
+                let be = env_extend(be, placeholder);
+                if !push_codomain_values((ac, &ae), (bc, &be), &mut work, globals, store) {
+                    return false;
+                }
+                continue;
+            }
+            (
+                EvalVal::IndTypeApp { id: ia, args: aa },
+                EvalVal::IndTypeApp { id: ib, args: ba },
+            )
+            | (
+                EvalVal::OpaquePrimType { id: ia, args: aa },
+                EvalVal::OpaquePrimType { id: ib, args: ba },
+            ) if ia == ib && aa.len() == ba.len() => aa.iter().zip(ba.iter()),
+            (EvalVal::Ctor { id: ia, args: aa }, EvalVal::Ctor { id: ib, args: ba })
+                if ia == ib && aa.len() == ba.len() =>
+            {
+                aa.iter().zip(ba.iter())
+            }
+            (EvalVal::Pair { fst: af, snd: asnd }, EvalVal::Pair { fst: bf, snd: bsnd }) => {
+                work.push(((**af).clone(), (**bf).clone()));
+                work.push(((**asnd).clone(), (**bsnd).clone()));
+                continue;
+            }
+            (a, b) => {
+                if !eq_type_eq(a, b) {
+                    return false;
+                }
+                continue;
+            }
+        };
+        work.extend(args.map(|(x, y)| (x.clone(), y.clone())));
+    }
+    true
+}
+
+/// Queue the values of two codomains, or of the arguments they give to one
+/// named head where a value is stuck. False where they cannot be compared.
+fn push_codomain_values(
+    (a, a_env): (&Term, &Env),
+    (b, b_env): (&Term, &Env),
+    work: &mut Vec<(EvalVal, EvalVal)>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> bool {
+    let mut terms = vec![(a, b)];
+    while let Some((a, b)) = terms.pop() {
+        #[cfg(test)]
+        COMPARED.with(|count| count.set(count.get() + 1));
+        let x = eval(a_env, a, globals, store);
+        let y = eval(b_env, b, globals, store);
+        if !is_stuck(&x) && !is_stuck(&y) {
+            work.push((x, y));
+            continue;
+        }
+        let ((f, xs), (g, ys)) = (named_spine(a), named_spine(b));
+        if f.is_none() || f != g || xs.is_empty() || xs.len() != ys.len() {
+            return false;
+        }
+        terms.extend(xs.into_iter().zip(ys));
+    }
+    true
+}
+
+/// Some part that a comparison would read is stuck: a component, or a captured
+/// value that a codomain mentions.
+fn is_stuck(value: &EvalVal) -> bool {
+    let mut work = vec![value];
+    while let Some(value) = work.pop() {
+        match value {
+            EvalVal::Neutral | EvalVal::Unknown => return true,
+            EvalVal::IndTypeApp { args, .. } | EvalVal::OpaquePrimType { args, .. } => {
+                work.extend(args.iter())
+            }
+            EvalVal::Ctor { args, .. } => work.extend(args.iter()),
+            EvalVal::Pair { fst, snd } => work.extend([&**fst, &**snd]),
+            EvalVal::SigmaTy { dom, cod, env } | EvalVal::PiTy { dom, cod, env } => {
+                work.push(dom);
+                work.extend(
+                    env.iter()
+                        .rev()
+                        .enumerate()
+                        .filter(|(i, _)| term_var_free(cod, i + 1))
+                        .map(|(_, captured)| captured),
+                );
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A term as a named head and its arguments; no head where it is anything else.
+fn named_spine(mut term: &Term) -> (Option<GlobalId>, Vec<&Term>) {
+    let mut args = Vec::new();
+    loop {
+        match term {
+            Term::App(f, arg) => {
+                args.push(&**arg);
+                term = f;
+            }
+            Term::Ascript(inner, _) => term = inner,
+            Term::Const { id, .. } | Term::IndFormer { id, .. } | Term::Constructor { id, .. } => {
+                args.reverse();
+                return (Some(*id), args);
+            }
+            _ => return (None, args),
+        }
+    }
 }
 
 /// A value that only application can observe: a closure, an unsaturated
@@ -1871,55 +2099,111 @@ mod ds5b_cast_regular_tests {
         );
     }
 
-    // Promise class: durable invariant. MEASURED: the value-layer C5 comparator
-    // accepts identical Σ coordinates and refuses independent changes to the
-    // domain, codomain, environment length, and each of two captured entries.
-    // CLAIMED: this sufficient-only arm cannot ignore a later captured entry.
-    // THE GAP: this unit test does not infer or kernel-check these synthetic
-    // type values; the CLI C5 test supplies the checked source-level route.
+    // Promise class: durable invariant. MEASURED: a cast between two pair or
+    // function types whose codomain is `Vec A x`-shaped, `A` and `x` captured,
+    // returns its value when the types agree, and refuses when the domain, the
+    // codomain, or either mentioned capture changes. Changing a capture that
+    // the codomain does not mention, or adding one, does not block it.
+    // CLAIMED: the comparison reads exactly what the types say. THE GAP: these
+    // are synthetic types; `rt_interp_pair_type_agreement` has checked ones.
     #[test]
-    fn sigma_type_cast_requires_matching_domain_codomain_and_environment() {
-        let sigma = |dom_id, cod, env| EvalVal::SigmaTy {
-            dom: Rc::new(EvalVal::OpaquePrimType {
-                id: GlobalId(dom_id),
-                args: Rc::new(vec![]),
-            }),
+    fn binder_type_cast_requires_matching_domain_codomain_and_mentioned_captures() {
+        let opaque = |id| EvalVal::OpaquePrimType {
+            id: GlobalId(id),
+            args: Rc::new(vec![]),
+        };
+        // Under the binder 0: the last capture is 1, the first of three is 3.
+        let applied = |first, second| {
+            let head = Term::app(Term::indformer(GlobalId(503), vec![]), Term::var(first));
+            Term::app(head, Term::var(second))
+        };
+        let captured = |a, unmentioned, b| [a, unmentioned, b].map(EvalVal::Int).to_vec();
+        let pair = |dom_id, cod, env| EvalVal::SigmaTy {
+            dom: Rc::new(opaque(dom_id)),
             cod: Rc::new(cod),
             env: Rc::new(env),
         };
-        let captured = || vec![EvalVal::Int(1), EvalVal::Int(3)];
-        let source = sigma(17, Term::Var(0), captured());
+        let function = |dom_id, cod, env| EvalVal::PiTy {
+            dom: Rc::new(opaque(dom_id)),
+            cod: Rc::new(cod),
+            env: Rc::new(env),
+        };
         let payload = EvalVal::Int(47);
-        assert_eq!(
-            cast_reduce(
-                source.clone(),
-                sigma(17, Term::Var(0), captured()),
-                EvalVal::Neutral,
-                payload.clone()
-            ),
-            payload
-        );
-        for (coordinate, target) in [
-            ("domain", sigma(18, Term::Var(0), captured())),
-            ("codomain", sigma(17, Term::Var(1), captured())),
-            (
-                "environment length",
-                sigma(17, Term::Var(0), vec![EvalVal::Int(1)]),
-            ),
-            (
-                "first environment entry",
-                sigma(17, Term::Var(0), vec![EvalVal::Int(2), EvalVal::Int(3)]),
-            ),
-            (
-                "later environment entry",
-                sigma(17, Term::Var(0), vec![EvalVal::Int(1), EvalVal::Int(2)]),
-            ),
+        let formers: [&dyn Fn(u32, Term, Env) -> EvalVal; 2] = [&pair, &function];
+        for (former, name) in formers.into_iter().zip(["pair", "function"]) {
+            let source = former(17, applied(3, 1), captured(1, 2, 3));
+            let cast = |target| {
+                let value = payload.clone();
+                cast_reduce(source.clone(), target, EvalVal::Neutral, value)
+            };
+            let longer = [vec![EvalVal::Int(9)], captured(1, 2, 3)].concat();
+            for (case, target) in [
+                ("same", former(17, applied(3, 1), captured(1, 2, 3))),
+                ("unmentioned", former(17, applied(3, 1), captured(1, 9, 3))),
+                ("longer environment", former(17, applied(3, 1), longer)),
+            ] {
+                assert_eq!(cast(target), payload, "{name}: {case}");
+            }
+            for (case, target) in [
+                ("domain", former(18, applied(3, 1), captured(1, 2, 3))),
+                ("codomain", former(17, applied(3, 2), captured(1, 2, 3))),
+                ("binder", former(17, applied(3, 0), captured(1, 2, 3))),
+                ("first", former(17, applied(3, 1), captured(9, 2, 3))),
+                ("last", former(17, applied(3, 1), captured(1, 2, 9))),
+            ] {
+                let refused = match cast(target) {
+                    EvalVal::Unknown => true,
+                    // A function's cast waits for its call.
+                    EvalVal::Closure { .. } => name == "function",
+                    _ => false,
+                };
+                assert!(refused, "{name}: {case} mismatch must not agree");
+            }
+        }
+    }
+
+    // Promise class: durable invariant (AC-3). MEASURED: how many pairs of
+    // values or terms one comparison of two left-nested pair types looks at,
+    // at depths 4, 8 and 16, for types equal as written, equal only by value,
+    // and different, in each case at the innermost level. Doubling the added
+    // depth doubles the added count. CLAIMED: the work is linear in the depth,
+    // in both readings together; comparing the inner type once more as a
+    // capture would double it per level. THE GAP: a type that mentions its
+    // parameter twice is itself twice as large per level.
+    #[test]
+    fn comparing_nested_pair_types_is_linear_in_the_depth() {
+        let former = || Term::indformer(GlobalId(503), vec![]);
+        let opaque = EvalVal::IndFormerVal { id: GlobalId(17) };
+        let pair = |dom, cod, inner| EvalVal::SigmaTy {
+            dom: Rc::new(dom),
+            cod: Rc::new(cod),
+            env: Rc::new(vec![EvalVal::Int(0), inner]),
+        };
+        // `fn P (u : Nat) (a : Type) : Type = (h : a) × V`, applied `depth`
+        // times to `(h : W) × V k`, whose second part is `innermost`.
+        let nested = |depth: usize, innermost: Term, k| {
+            let applied = Term::app(former(), innermost);
+            let base = pair(opaque.clone(), applied, EvalVal::Int(k));
+            (0..depth).fold(base, |ty, _| pair(ty.clone(), former(), ty))
+        };
+        let literal = |n: i64| Term::IntLit(BigInt::from(n));
+        let count = |depth, right: &(Term, i64), equal| {
+            let left = nested(depth, Term::var(1), 1);
+            let right = nested(depth, right.0.clone(), right.1);
+            let mut store = EvalStore::without_checked_nat();
+            COMPARED.with(|count| count.set(0));
+            let found = types_equal(&left, &right, &GlobalEnv::new(), &mut store);
+            assert_eq!(found, equal, "depth {depth}");
+            COMPARED.with(|count| count.get())
+        };
+        for (case, right, equal) in [
+            ("as written", (Term::var(1), 1), true),
+            ("by value", (literal(1), 1), true),
+            ("different", (Term::var(1), 2), false),
         ] {
-            assert_eq!(
-                cast_reduce(source.clone(), target, EvalVal::Neutral, payload.clone()),
-                EvalVal::Unknown,
-                "{coordinate} mismatch must not cast"
-            );
+            let [low, middle, high] = [4, 8, 16].map(|depth| count(depth, &right, equal));
+            assert!(low < middle, "{case}: {low}, {middle}");
+            assert_eq!(high - middle, 2 * (middle - low), "{case}");
         }
     }
 }
@@ -3762,10 +4046,15 @@ pub trait HostHandler {
         &self,
         authority: capabilities::Authority,
         root: &capabilities::FsRootSpec,
+        symlink: capabilities::SymlinkPolicy,
         effective_uid: ken_host::EffectiveUidSnapshotV1,
     ) -> io::Result<capabilities::Cap> {
         let _ = effective_uid;
-        if root == &capabilities::FsRootSpec::default() {
+        // `mint_fs_cap` never grants following, so a host without its own
+        // answer here refuses a program that asks for it.
+        if root == &capabilities::FsRootSpec::default()
+            && symlink == capabilities::SymlinkPolicy::NoFollow
+        {
             Ok(self.mint_fs_cap(authority))
         } else {
             Err(io::Error::from(io::ErrorKind::Unsupported))
@@ -3810,12 +4099,15 @@ pub trait HostHandler {
     /// Resolve `target` beneath `root`. When `target.directory_leaf()` holds,
     /// an operation that opens its leaf opens it as a directory: a regular
     /// file there is `NotADirectory`, and a write or append never opens or
-    /// creates a regular file.
+    /// creates a regular file. `last` is what the operation does with a final
+    /// link; the operation alone does not say, since only a create-new write
+    /// acts on the entry itself.
     fn fs_resolve(
         &mut self,
         root: &capabilities::FsHandle,
         target: &FsTarget,
         op: FsOpKind,
+        last: ken_host::LastLinkV1,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError>;
     fn fs_read_at(&mut self, handle: &Self::Handle) -> io::Result<Vec<u8>>;
@@ -3895,9 +4187,55 @@ fn names_fifo(parent: &RootedHandle, leaf: &[u8]) -> io::Result<bool> {
     Ok(ken_host::is_fifo_at(parent, &PathComponent::new(leaf)?)?)
 }
 
+/// A walk's refusal in this module's terms. The walk names only identities
+/// that have an `io::Error` of their own.
+fn resolve_error(cause: ken_host::FileErrorCauseV1) -> ResolveError {
+    use ken_host::IoErrorIdentityV1 as Identity;
+    let identity = match cause {
+        ken_host::FileErrorCauseV1::Capability(denial) => {
+            return ResolveError::Denied(from_denial_v1(&denial));
+        }
+        ken_host::FileErrorCauseV1::Io(identity) => identity,
+    };
+    ResolveError::Io(match identity {
+        Identity::Other(code) => io::Error::from_raw_os_error(code),
+        Identity::NotFound => io::ErrorKind::NotFound.into(),
+        Identity::PermissionDenied | Identity::CapabilityDenied | Identity::Revoked => {
+            io::ErrorKind::PermissionDenied.into()
+        }
+        Identity::BrokenPipe => io::ErrorKind::BrokenPipe.into(),
+        Identity::Interrupted => io::ErrorKind::Interrupted.into(),
+        Identity::AlreadyExists => io::ErrorKind::AlreadyExists.into(),
+        Identity::InvalidInput => io::ErrorKind::InvalidInput.into(),
+        Identity::IsDirectory => io::ErrorKind::IsADirectory.into(),
+        Identity::NotDirectory => io::ErrorKind::NotADirectory.into(),
+        Identity::NotEmpty => io::ErrorKind::DirectoryNotEmpty.into(),
+        Identity::Unsupported => io::ErrorKind::Unsupported.into(),
+    })
+}
+
+/// What an operation gets from the grant's root, or from a followed link that
+/// led back to it. Metadata describes the held root itself. A read or a
+/// listing reopens it read-only with `O_DIRECTORY`, as the native lane does,
+/// so it shares no offset with the held handle. The root is no entry that any
+/// other operation can act on.
 #[cfg(target_os = "linux")]
-fn readlinkat_bytes(parent: &RootedHandle, leaf: &[u8]) -> io::Result<Vec<u8>> {
-    Ok(ken_host::readlink_at(parent, &PathComponent::new(leaf)?)?)
+fn root_resolution(
+    root: &RootedHandle,
+    op: FsOpKind,
+) -> Result<Resolution<RootedHandle>, ResolveError> {
+    match op {
+        FsOpKind::Metadata => Ok(Resolution::Existing(root.clone())),
+        FsOpKind::Read | FsOpKind::Enumerate => reopened(root),
+        _ => Err(ResolveError::Io(io::ErrorKind::InvalidInput.into())),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reopened(held: &RootedHandle) -> Result<Resolution<RootedHandle>, ResolveError> {
+    ken_host::reopen_directory_v1(held)
+        .map(Resolution::Existing)
+        .map_err(|error| ResolveError::Io(error.into_io_error()))
 }
 
 /// Real process stdio handler. Ken's supported standard-Rust binary entrypoint
@@ -4071,6 +4409,7 @@ impl HostHandler for PosixHost {
         &self,
         authority: capabilities::Authority,
         root: &capabilities::FsRootSpec,
+        symlink: capabilities::SymlinkPolicy,
         effective_uid: ken_host::EffectiveUidSnapshotV1,
     ) -> io::Result<capabilities::Cap> {
         #[cfg(target_os = "linux")]
@@ -4080,7 +4419,7 @@ impl HostHandler for PosixHost {
                 || self.root().map_err(Into::into),
                 effective_uid,
                 capabilities::rights_for_authority(authority),
-                capabilities::SymlinkPolicy::NoFollow,
+                symlink,
             )
             .map_err(|error| match error {
                 ken_host::FsRootResolveError::ScopeEscape => {
@@ -4098,7 +4437,7 @@ impl HostHandler for PosixHost {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (authority, root);
+            let _ = (authority, root, symlink);
             Err(host_abi_unsupported())
         }
     }
@@ -4190,191 +4529,112 @@ impl HostHandler for PosixHost {
         root: &capabilities::FsHandle,
         target: &FsTarget,
         op: FsOpKind,
+        last: ken_host::LastLinkV1,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
         #[cfg(target_os = "linux")]
         {
-            let components = &target.components;
-            let directory_leaf = target.directory_leaf();
             let writes_leaf = matches!(op, FsOpKind::Write | FsOpKind::Append);
             let capabilities::FsHandle::Posix(root) = root else {
                 return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
             };
-            if components.is_empty() {
-                // The target names the grant's root. Metadata describes the
-                // held root itself. A read or a listing reopens it read-only
-                // with `O_DIRECTORY`, as the native lane does, so it resolves
-                // no path component and shares no offset with the held
-                // handle. Every other operation on the root (write, append,
-                // change-mode, create, remove, rename and the rest) is
-                // InvalidInput, as in the native lane: the root is no entry
-                // it can act on.
-                if op == FsOpKind::Metadata {
-                    return Ok(Resolution::Existing(root.clone()));
-                }
-                if matches!(op, FsOpKind::Read | FsOpKind::Enumerate) {
-                    return ken_host::reopen_directory_v1(root)
-                        .map(Resolution::Existing)
-                        .map_err(|error| ResolveError::Io(error.into_io_error()));
-                }
-                return Err(ResolveError::Io(io::Error::from(io::ErrorKind::InvalidInput)));
+            if target.components.is_empty() {
+                return root_resolution(root, op);
             }
-            let mut stack = vec![root.clone()];
-            let mut pending = components.to_vec();
-            let mut index = 0;
-            let mut symlink_hops = 0usize;
-            while index < pending.len() {
-                let component = pending[index].clone();
-                if component.is_empty() || component == b"." {
-                    index += 1;
-                    continue;
+            let (parent, name, directory_leaf) = match ken_host::walk_scoped_v1(
+                &ken_host::HeldTreeV1,
+                root.clone(),
+                &target.components,
+                target.directory_leaf(),
+                last,
+                symlink,
+            )
+            .map_err(resolve_error)?
+            {
+                ken_host::ResolvedV1::Named {
+                    parent,
+                    name,
+                    directory,
+                } => (parent, name, directory),
+                ken_host::ResolvedV1::Held {
+                    directory,
+                    is_root: true,
+                } => return root_resolution(&directory, op),
+                // Only metadata and a mode change use the hold as it is, and
+                // a write has no file there to act on.
+                ken_host::ResolvedV1::Held {
+                    directory,
+                    is_root: false,
+                } => {
+                    return match op {
+                        FsOpKind::Metadata | FsOpKind::ChangeMode => {
+                            Ok(Resolution::Existing(directory))
+                        }
+                        _ if writes_leaf => {
+                            Err(ResolveError::Io(io::ErrorKind::IsADirectory.into()))
+                        }
+                        _ => reopened(&directory),
+                    };
                 }
-                if component == b".." {
-                    return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
+            };
+            if op.resolves_parent() {
+                // A remove through a directory leaf first probes that leaf,
+                // before it touches the entry, and refuses only on ENOTDIR (a
+                // regular file, symlink or other non-directory). A directory,
+                // readable or not, or a missing leaf takes the base path. A
+                // created directory already satisfies the rule, and a rename
+                // probes its source only after both sides resolve.
+                if directory_leaf && matches!(op, FsOpKind::RemoveFile | FsOpKind::RemoveDirectory)
+                {
+                    if let Err(error) = probe_directory_handle(&parent, &name) {
+                        if error.kind() == io::ErrorKind::NotADirectory {
+                            return Err(ResolveError::Io(error));
+                        }
+                    }
                 }
-                let last = index + 1 == pending.len();
-                let current = stack.last().expect("root handle").clone();
-                if last && op.resolves_parent() {
-                    if readlinkat_bytes(&current, &component).is_ok() {
-                        if symlink == capabilities::SymlinkPolicy::NoFollow {
-                            return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
-                        }
-                    }
-                    // A remove through a directory leaf first probes that
-                    // leaf, before it touches the entry, and refuses only on
-                    // ENOTDIR (a regular file, symlink or other
-                    // non-directory). A directory, readable or not, or a
-                    // missing leaf takes the base path. A created directory
-                    // already satisfies the rule, and a rename probes its
-                    // source only after both sides resolve.
-                    if directory_leaf
-                        && matches!(op, FsOpKind::RemoveFile | FsOpKind::RemoveDirectory)
-                    {
-                        if let Err(error) = probe_directory_handle(&current, &component) {
-                            if error.kind() == io::ErrorKind::NotADirectory {
-                                return Err(ResolveError::Io(error));
-                            }
-                        }
-                    }
-                    return Ok(Resolution::Parent(current, component));
-                }
-                // A parent, and the leaf of a metadata or change-mode
-                // operation, is only held, never opened for reading.
-                let holds_leaf = matches!(op, FsOpKind::Metadata | FsOpKind::ChangeMode);
-                let request = if !last || (holds_leaf && directory_leaf) {
-                    HostOpenRequest::MetadataDirectory
-                } else if holds_leaf {
-                    HostOpenRequest::Metadata
-                } else if op == FsOpKind::Enumerate || directory_leaf {
-                    HostOpenRequest::ReadDirectory
-                } else {
-                    HostOpenRequest::Read
-                };
-                // A write opens nothing here: it resolves to its parent and
-                // leaf, and the operation then makes the one open it needs.
-                // Only a link takes the error path below. A write through a
-                // directory leaf only classifies the leaf, with a probe that
-                // needs no permission on it: a directory, readable or not, is
-                // EISDIR, as opening `d/` for writing is on Linux. Any other
-                // answer takes the error path below.
-                let opened = if last && writes_leaf && !directory_leaf {
-                    if readlinkat_bytes(&current, &component).is_err() {
-                        return Ok(Resolution::Parent(current, component));
-                    }
-                    Err(io::Error::other("the final component is a symlink"))
-                } else if last && directory_leaf && writes_leaf {
-                    match probe_directory_handle(&current, &component) {
-                        Ok(()) => {
-                            return Err(ResolveError::Io(io::Error::from(
-                                io::ErrorKind::IsADirectory,
-                            )));
-                        }
-                        Err(error) => Err(error),
-                    }
-                } else {
-                    openat_handle(&current, &component, request)
-                };
-                // Holding the leaf succeeds on a symlink. Metadata under
-                // `NoFollow` reports that link itself. Everything else hands
-                // it to the error arm below, which reads the link and
-                // refuses or follows it: a mode change never acts on a link.
-                let reports_link = op == FsOpKind::Metadata
-                    && symlink == capabilities::SymlinkPolicy::NoFollow;
-                let opened = match opened {
-                    Ok(handle) if last && holds_leaf && !reports_link => {
-                        match ken_host::metadata(&handle) {
-                            Ok(found) if found.kind == ken_host::FileKind::Symlink => {
-                                Err(io::Error::other("the final component is a symlink"))
-                            }
-                            Ok(_) => Ok(handle),
-                            Err(error) => Err(error.into_io_error()),
-                        }
-                    }
-                    other => other,
-                };
-                match opened {
-                    Ok(handle) => {
-                        if last {
-                            return Ok(Resolution::Existing(handle));
-                        }
-                        stack.push(handle);
-                        index += 1;
-                    }
-                    Err(error) => match readlinkat_bytes(&current, &component) {
-                        Ok(target) => {
-                            if symlink == capabilities::SymlinkPolicy::NoFollow {
-                                return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
-                            }
-                            symlink_hops += 1;
-                            if symlink_hops > 40 {
-                                return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
-                            }
-                            if target.starts_with(b"/") {
-                                return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
-                            }
-                            let mut replacement = Vec::new();
-                            for part in target.split(|byte| *byte == b'/') {
-                                if part.is_empty() || part == b"." {
-                                    continue;
-                                }
-                                if part == b".." {
-                                    if stack.len() == 1 {
-                                        return Err(ResolveError::Denied(
-                                            CapabilityDenied::ScopeEscape,
-                                        ));
-                                    }
-                                    stack.pop();
-                                } else {
-                                    replacement.push(part.to_vec());
-                                }
-                            }
-                            replacement.extend_from_slice(&pending[index + 1..]);
-                            pending = replacement;
-                            index = 0;
-                        }
-                        Err(_) => return Err(ResolveError::Io(error)),
-                    },
-                }
+                return Ok(Resolution::Parent(parent, name));
             }
-            // A followed link ended at a directory already held (`.` or
-            // `..`). Only metadata and a mode change use that hold as it is,
-            // and a write has no file there to act on.
+            // A write opens nothing here: it resolves to its parent and leaf,
+            // and the operation then makes the one open it needs. Through a
+            // directory leaf it only learns the refusal, with a probe that
+            // needs no permission on the leaf: a directory, readable or not,
+            // is EISDIR, as opening `d/` for writing is on Linux.
             if writes_leaf {
-                return Err(ResolveError::Io(io::Error::from(
-                    io::ErrorKind::IsADirectory,
-                )));
+                if !directory_leaf {
+                    return Ok(Resolution::Parent(parent, name));
+                }
+                return Err(ResolveError::Io(
+                    match probe_directory_handle(&parent, &name) {
+                        Ok(()) => io::ErrorKind::IsADirectory.into(),
+                        Err(error) => error,
+                    },
+                ));
             }
-            let held = stack.last().expect("root handle").clone();
-            if matches!(op, FsOpKind::Metadata | FsOpKind::ChangeMode) {
-                return Ok(Resolution::Existing(held));
+            // The leaf of a metadata or mode-change operation is only held,
+            // never opened for reading.
+            let holds_leaf = matches!(op, FsOpKind::Metadata | FsOpKind::ChangeMode);
+            let request = match (holds_leaf, directory_leaf || op == FsOpKind::Enumerate) {
+                (true, true) => HostOpenRequest::MetadataDirectory,
+                (true, false) => HostOpenRequest::Metadata,
+                (false, true) => HostOpenRequest::ReadDirectory,
+                (false, false) => HostOpenRequest::Read,
+            };
+            let handle = openat_handle(&parent, &name, request)?;
+            // The hold succeeds on a link that appeared after the walk. A
+            // mode change never acts on one.
+            if op == FsOpKind::ChangeMode
+                && ken_host::metadata(&handle)
+                    .map_err(|error| ResolveError::Io(error.into_io_error()))?
+                    .kind
+                    == ken_host::FileKind::Symlink
+            {
+                return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
             }
-            ken_host::reopen_directory_v1(&held)
-                .map(Resolution::Existing)
-                .map_err(|error| ResolveError::Io(error.into_io_error()))
+            Ok(Resolution::Existing(handle))
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (root, target, op, symlink);
+            let _ = (root, target, op, last, symlink);
             Err(ResolveError::Io(host_abi_unsupported()))
         }
     }
@@ -4921,6 +5181,38 @@ impl CaptureHost {
     }
 }
 
+impl ken_host::LinkTreeV1 for CaptureHost {
+    type Dir = VfsNodeId;
+
+    fn link(&self, directory: &VfsNodeId, name: &[u8]) -> Option<ken_host::LinkV1> {
+        let id = self.fs_entries.get(&(*directory, name.to_vec()))?;
+        match self.fs_nodes.get(id)? {
+            // This model has no owners, so no link is another user's.
+            VirtualFsNode::Symlink(text) => Some(ken_host::LinkV1 {
+                text: text.clone(),
+                may_follow: true,
+            }),
+            VirtualFsNode::File(_) | VirtualFsNode::Directory => None,
+        }
+    }
+
+    fn enter(
+        &self,
+        directory: &VfsNodeId,
+        name: &[u8],
+    ) -> Result<VfsNodeId, ken_host::FileErrorCauseV1> {
+        let refused = |identity| Err(ken_host::FileErrorCauseV1::Io(identity));
+        let Some(id) = self.fs_entries.get(&(*directory, name.to_vec())) else {
+            return refused(ken_host::IoErrorIdentityV1::NotFound);
+        };
+        match self.fs_nodes.get(id) {
+            Some(VirtualFsNode::Directory) => Ok(*id),
+            Some(_) => refused(ken_host::IoErrorIdentityV1::NotDirectory),
+            None => refused(ken_host::IoErrorIdentityV1::NotFound),
+        }
+    }
+}
+
 impl HostHandler for CaptureHost {
     type Handle = VfsNodeId;
 
@@ -4932,6 +5224,7 @@ impl HostHandler for CaptureHost {
         &self,
         authority: capabilities::Authority,
         root: &capabilities::FsRootSpec,
+        symlink: capabilities::SymlinkPolicy,
         effective_uid: ken_host::EffectiveUidSnapshotV1,
     ) -> io::Result<capabilities::Cap> {
         let _ = effective_uid;
@@ -4940,7 +5233,7 @@ impl HostHandler for CaptureHost {
                 authority,
                 suffix,
                 capabilities::rights_for_authority(authority),
-                capabilities::SymlinkPolicy::NoFollow,
+                symlink,
             ),
             capabilities::FsRootSpec::Absolute(_) => {
                 Err(io::Error::from(io::ErrorKind::Unsupported))
@@ -5068,113 +5361,71 @@ impl HostHandler for CaptureHost {
         root: &capabilities::FsHandle,
         target: &FsTarget,
         op: FsOpKind,
+        last: ken_host::LastLinkV1,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
         self.fs_resolve_count += 1;
-        let directory_leaf = target.directory_leaf();
         let writes_leaf = matches!(op, FsOpKind::Write | FsOpKind::Append);
         let capabilities::FsHandle::Virtual(root) = root else {
             return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
         };
-        let mut stack = vec![*root];
-        let mut pending = target.components.clone();
-        let mut index = 0;
-        let mut symlink_hops = 0usize;
-        while index < pending.len() {
-            let part = pending[index].clone();
-            if part.is_empty() || part == b"." {
-                index += 1;
-                continue;
+        let (parent, name, directory_leaf) = match ken_host::walk_scoped_v1(
+            &*self,
+            *root,
+            &target.components,
+            target.directory_leaf(),
+            last,
+            symlink,
+        )
+        .map_err(resolve_error)?
+        {
+            ken_host::ResolvedV1::Named {
+                parent,
+                name,
+                directory,
+            } => (parent, name, directory),
+            ken_host::ResolvedV1::Held { is_root: true, .. }
+                if !matches!(
+                    op,
+                    FsOpKind::Metadata | FsOpKind::Read | FsOpKind::Enumerate
+                ) =>
+            {
+                return Err(ResolveError::Io(io::ErrorKind::InvalidInput.into()));
             }
-            if part == b".." {
-                return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
+            ken_host::ResolvedV1::Held { directory, .. } => {
+                return Ok(Resolution::Existing(directory));
             }
-            let current = *stack.last().expect("root node");
-            let last = index + 1 == pending.len();
-            if last && op.resolves_parent() {
-                if let Some(id) = self.fs_entries.get(&(current, part.clone())) {
-                    if matches!(self.fs_nodes.get(id), Some(VirtualFsNode::Symlink(_)))
-                        && symlink == capabilities::SymlinkPolicy::NoFollow
-                    {
-                        return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
-                    }
-                    if directory_leaf
-                        && matches!(op, FsOpKind::RemoveFile | FsOpKind::RemoveDirectory)
-                        && !matches!(self.fs_nodes.get(id), Some(VirtualFsNode::Directory))
-                    {
-                        return Err(ResolveError::Io(io::Error::from(
-                            io::ErrorKind::NotADirectory,
-                        )));
-                    }
-                }
-                return Ok(Resolution::Parent(current, part));
+        };
+        let child = self.fs_entries.get(&(parent, name.clone())).copied();
+        let node = child.and_then(|id| self.fs_nodes.get(&id));
+        let is_directory = matches!(node, Some(VirtualFsNode::Directory));
+        let refused = |kind: io::ErrorKind| Err(ResolveError::Io(kind.into()));
+        if op.resolves_parent() {
+            if directory_leaf
+                && matches!(op, FsOpKind::RemoveFile | FsOpKind::RemoveDirectory)
+                && node.is_some()
+                && !is_directory
+            {
+                return refused(io::ErrorKind::NotADirectory);
             }
-            let Some(child) = self.fs_entries.get(&(current, part.clone())).copied() else {
-                if last && writes_leaf && !directory_leaf {
-                    return Ok(Resolution::Parent(current, part));
-                }
-                return Err(ResolveError::Io(io::Error::from(io::ErrorKind::NotFound)));
-            };
-            match self.fs_nodes.get(&child) {
-                Some(VirtualFsNode::Symlink(target)) => {
-                    if symlink == capabilities::SymlinkPolicy::NoFollow {
-                        // Metadata describes a final link itself. `link/`
-                        // asks for the directory it names, so it is refused.
-                        if last && op == FsOpKind::Metadata && !directory_leaf {
-                            return Ok(Resolution::Existing(child));
-                        }
-                        return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
-                    }
-                    symlink_hops += 1;
-                    if symlink_hops > 40 {
-                        return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
-                    }
-                    if target.starts_with(b"/") {
-                        return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
-                    }
-                    let mut replacement = Vec::new();
-                    for target_part in target.split(|byte| *byte == b'/') {
-                        if target_part.is_empty() || target_part == b"." {
-                            continue;
-                        }
-                        if target_part == b".." {
-                            if stack.len() == 1 {
-                                return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
-                            }
-                            stack.pop();
-                        } else {
-                            replacement.push(target_part.to_vec());
-                        }
-                    }
-                    replacement.extend_from_slice(&pending[index + 1..]);
-                    pending = replacement;
-                    index = 0;
-                }
-                Some(VirtualFsNode::Directory) if !last => {
-                    stack.push(child);
-                    index += 1;
-                }
-                Some(VirtualFsNode::Directory) if directory_leaf && writes_leaf => {
-                    return Err(ResolveError::Io(io::Error::from(
-                        io::ErrorKind::IsADirectory,
-                    )));
-                }
-                Some(VirtualFsNode::Directory) => return Ok(Resolution::Existing(child)),
-                Some(_) if last && directory_leaf => {
-                    return Err(ResolveError::Io(io::Error::from(
-                        io::ErrorKind::NotADirectory,
-                    )));
-                }
-                Some(_) if last => return Ok(Resolution::Existing(child)),
-                Some(_) => {
-                    return Err(ResolveError::Io(io::Error::from(
-                        io::ErrorKind::NotADirectory,
-                    )));
-                }
-                None => return Err(ResolveError::Io(io::Error::from(io::ErrorKind::NotFound))),
-            }
+            return Ok(Resolution::Parent(parent, name));
         }
-        Ok(Resolution::Existing(*stack.last().expect("root node")))
+        match (child, node) {
+            (Some(_), Some(_)) if directory_leaf && !is_directory => {
+                refused(io::ErrorKind::NotADirectory)
+            }
+            (Some(_), Some(_)) if directory_leaf && writes_leaf => {
+                refused(io::ErrorKind::IsADirectory)
+            }
+            // Only a create-new write arrives here with a link, which it must
+            // find in its place.
+            (Some(_), Some(VirtualFsNode::Symlink(_))) if writes_leaf => {
+                Ok(Resolution::Parent(parent, name))
+            }
+            (Some(child), Some(_)) => Ok(Resolution::Existing(child)),
+            _ if writes_leaf && !directory_leaf => Ok(Resolution::Parent(parent, name)),
+            _ => refused(io::ErrorKind::NotFound),
+        }
     }
 
     fn fs_read_at(&mut self, handle: &Self::Handle) -> io::Result<Vec<u8>> {
@@ -6052,41 +6303,45 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
     ) -> Result<ken_host::ResourceHandleV1, ken_host::FileErrorCauseV1> {
         let target = fs_target_components(path)
             .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))?;
-        let Some((leaf, parents)) = target.components.split_last() else {
-            return Self::open_root_resource(grant, request);
-        };
-        let capabilities::FsHandle::Posix(mut parent) = grant.capability.scope().root.clone()
-        else {
+        let scope = grant.capability.scope();
+        let capabilities::FsHandle::Posix(root) = &scope.root else {
             return Err(ken_host::FileErrorCauseV1::Capability(
                 ken_host::CapabilityDeniedV1::ScopeEscape,
             ));
         };
-        for component in parents {
-            let component = ken_host::PathComponent::new(component)
-                .map_err(|error| host_error_v1(error.into_io_error()))?;
-            if ken_host::readlink_at(&parent, &component).is_ok() {
-                return Err(ken_host::FileErrorCauseV1::Capability(
-                    ken_host::CapabilityDeniedV1::SymlinkDenied,
-                ));
-            }
-            parent = ken_host::open_at(&parent, &component, ken_host::OpenRequest::MetadataDirectory)
-                .map_err(|error| host_error_v1(error.into_io_error()))?;
+        if target.components.is_empty() {
+            return Self::open_root_resource(root, request);
         }
-        let leaf = ken_host::PathComponent::new(leaf)
+        let last = match request {
+            ken_host::OpenRequest::CreateNew => ken_host::LastLinkV1::Entry,
+            ken_host::OpenRequest::Metadata => ken_host::LastLinkV1::OpenDescribe,
+            _ => ken_host::LastLinkV1::Open,
+        };
+        let (parent, leaf, directory_leaf) = match ken_host::walk_scoped_v1(
+            &ken_host::HeldTreeV1,
+            root.clone(),
+            &target.components,
+            target.directory_leaf(),
+            last,
+            scope.symlink,
+        )? {
+            ken_host::ResolvedV1::Named {
+                parent,
+                name,
+                directory,
+            } => (parent, name, directory),
+            ken_host::ResolvedV1::Held {
+                directory,
+                is_root: true,
+            } => return Self::open_root_resource(&directory, request),
+            ken_host::ResolvedV1::Held {
+                directory,
+                is_root: false,
+            } => return Self::open_held_resource(&directory, request),
+        };
+        let leaf = ken_host::PathComponent::new(&leaf)
             .map_err(|error| host_error_v1(error.into_io_error()))?;
-        // Under `NoFollow` an open for metadata reports a final link as
-        // itself. `link/` asks for the directory it names, so it is refused.
-        // A resource open never follows a link, so `FollowWithinScope`, which
-        // asks for the link's target, is refused as well.
-        let describes_link = request == ken_host::OpenRequest::Metadata
-            && !target.directory_leaf()
-            && grant.capability.scope().symlink == capabilities::SymlinkPolicy::NoFollow;
-        if !describes_link && ken_host::readlink_at(&parent, &leaf).is_ok() {
-            return Err(ken_host::FileErrorCauseV1::Capability(
-                ken_host::CapabilityDeniedV1::SymlinkDenied,
-            ));
-        }
-        let request = if target.directory_leaf() {
+        let request = if directory_leaf {
             match request {
                 ken_host::OpenRequest::Metadata | ken_host::OpenRequest::MetadataDirectory => {
                     ken_host::OpenRequest::MetadataDirectory
@@ -6117,37 +6372,47 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
             .map_err(|error| host_error_v1(error.into_io_error()))
     }
 
-    /// A target with no named component (empty, `.`, `./`) names the
-    /// grant's root. A read-only or directory open reopens the held root
-    /// handle read-only with `O_DIRECTORY`, resolving no path component; an
-    /// open for metadata holds that root without opening it for reading; a
-    /// write or create has no entry to act on and is `InvalidInput`, as in
-    /// the native lane.
+    /// The grant's root, named by a path with no component (empty, `.`,
+    /// `./`) or by a followed link that led back to it. A write or create has
+    /// no entry to act on and is `InvalidInput`, as in the native lane.
     fn open_root_resource(
-        grant: &ken_host::CapabilityGrantV1,
+        root: &RootedHandle,
         request: ken_host::OpenRequest,
     ) -> Result<ken_host::ResourceHandleV1, ken_host::FileErrorCauseV1> {
-        if !matches!(
-            request,
-            ken_host::OpenRequest::Read
-                | ken_host::OpenRequest::ReadDirectory
-                | ken_host::OpenRequest::Metadata
-        ) {
-            return Err(ken_host::FileErrorCauseV1::Io(
-                ken_host::IoErrorIdentityV1::InvalidInput,
-            ));
+        match Self::open_held_resource(root, request) {
+            Err(ken_host::FileErrorCauseV1::Io(ken_host::IoErrorIdentityV1::IsDirectory)) => Err(
+                ken_host::FileErrorCauseV1::Io(ken_host::IoErrorIdentityV1::InvalidInput),
+            ),
+            opened => opened,
         }
-        let capabilities::FsHandle::Posix(root) = &grant.capability.scope().root else {
-            return Err(ken_host::FileErrorCauseV1::Capability(
-                ken_host::CapabilityDeniedV1::ScopeEscape,
-            ));
-        };
-        let opened = if request == ken_host::OpenRequest::Metadata {
-            ken_host::hold_directory_resource_v1(root)
-        } else {
-            ken_host::reopen_directory_resource_v1(root)
-        };
-        opened.map_err(|error| host_error_v1(error.into_io_error()))
+    }
+
+    /// A directory the walk holds. A read-only or directory open reopens it
+    /// read-only with `O_DIRECTORY`, resolving no path component; an open for
+    /// metadata holds it without opening it for reading; a write finds no
+    /// file there.
+    fn open_held_resource(
+        held: &RootedHandle,
+        request: ken_host::OpenRequest,
+    ) -> Result<ken_host::ResourceHandleV1, ken_host::FileErrorCauseV1> {
+        match request {
+            ken_host::OpenRequest::Metadata | ken_host::OpenRequest::MetadataDirectory => {
+                ken_host::hold_directory_resource_v1(held)
+            }
+            ken_host::OpenRequest::Read | ken_host::OpenRequest::ReadDirectory => {
+                ken_host::reopen_directory_resource_v1(held)
+            }
+            ken_host::OpenRequest::ReadWrite
+            | ken_host::OpenRequest::CreateNew
+            | ken_host::OpenRequest::CreateOrTruncate
+            | ken_host::OpenRequest::CreateOrKeep
+            | ken_host::OpenRequest::AppendOrCreate => {
+                return Err(ken_host::FileErrorCauseV1::Io(
+                    ken_host::IoErrorIdentityV1::IsDirectory,
+                ));
+            }
+        }
+        .map_err(|error| host_error_v1(error.into_io_error()))
     }
 
     fn resolve(
@@ -6155,10 +6420,11 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         grant: &ken_host::CapabilityGrantV1,
         path: &[u8],
         op: FsOpKind,
+        last: ken_host::LastLinkV1,
     ) -> Result<Resolution<H::Handle>, ken_host::FileErrorCauseV1> {
         let target = fs_target_components(path)
             .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))?;
-        self.resolve_target(grant, &target, op)
+        self.resolve_target(grant, &target, op, last)
     }
 
     fn resolve_target(
@@ -6166,6 +6432,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         grant: &ken_host::CapabilityGrantV1,
         target: &FsTarget,
         op: FsOpKind,
+        last: ken_host::LastLinkV1,
     ) -> Result<Resolution<H::Handle>, ken_host::FileErrorCauseV1> {
         // A final `.` names the leaf's self entry, which no operation that
         // creates, removes or moves an entry can act on: `InvalidInput`,
@@ -6186,7 +6453,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         let scope = grant.capability.scope();
         let resolved = self
             .handler
-            .fs_resolve(&scope.root, target, op, scope.symlink)
+            .fs_resolve(&scope.root, target, op, last, scope.symlink)
             .map_err(|error| match error {
                 ResolveError::Denied(error) => {
                     ken_host::FileErrorCauseV1::Capability(map_denial_v1(error))
@@ -6334,7 +6601,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         grant: &ken_host::CapabilityGrantV1,
         path: &[u8],
     ) -> Result<Vec<u8>, ken_host::FileErrorCauseV1> {
-        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::Read)? else {
+        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::Read, ken_host::LastLinkV1::Open)? else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
             ));
@@ -6354,7 +6621,15 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
             ken_host::CreatePolicyV1::CreateOrTruncate => HostCreatePolicy::CreateOrTruncate,
             ken_host::CreatePolicyV1::CreateOrKeep => HostCreatePolicy::CreateOrKeep,
         };
-        match self.resolve(grant, path, FsOpKind::Write)? {
+        // A create-new write acts on the entry, so it finds a link, even a
+        // dangling one, already there.
+        let last = match policy {
+            HostCreatePolicy::CreateNew => ken_host::LastLinkV1::Entry,
+            HostCreatePolicy::CreateOrTruncate | HostCreatePolicy::CreateOrKeep => {
+                ken_host::LastLinkV1::Open
+            }
+        };
+        match self.resolve(grant, path, FsOpKind::Write, last)? {
             Resolution::Existing(handle) => self.handler.fs_write_at(&handle, policy, bytes),
             Resolution::Parent(parent, leaf) => self
                 .handler
@@ -6369,7 +6644,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         path: &[u8],
         bytes: &[u8],
     ) -> Result<(), ken_host::FileErrorCauseV1> {
-        match self.resolve(grant, path, FsOpKind::Append)? {
+        match self.resolve(grant, path, FsOpKind::Append, ken_host::LastLinkV1::Open)? {
             Resolution::Existing(handle) => self.handler.fs_append_at(&handle, bytes),
             Resolution::Parent(parent, leaf) => {
                 self.handler.fs_create_append_at(&parent, &leaf, bytes)
@@ -6383,7 +6658,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         grant: &ken_host::CapabilityGrantV1,
         path: &[u8],
     ) -> Result<ken_host::FileMetadataV1, ken_host::FileErrorCauseV1> {
-        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::Metadata)? else {
+        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::Metadata, ken_host::LastLinkV1::Describe)? else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
             ));
@@ -6397,7 +6672,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         path: &[u8],
     ) -> Result<(), ken_host::FileErrorCauseV1> {
         let Resolution::Parent(parent, leaf) =
-            self.resolve(grant, path, FsOpKind::CreateDirectory)?
+            self.resolve(grant, path, FsOpKind::CreateDirectory, ken_host::LastLinkV1::Entry)?
         else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
@@ -6413,7 +6688,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         grant: &ken_host::CapabilityGrantV1,
         path: &[u8],
     ) -> Result<(), ken_host::FileErrorCauseV1> {
-        let Resolution::Parent(parent, leaf) = self.resolve(grant, path, FsOpKind::RemoveFile)?
+        let Resolution::Parent(parent, leaf) = self.resolve(grant, path, FsOpKind::RemoveFile, ken_host::LastLinkV1::Entry)?
         else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
@@ -6431,7 +6706,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         recursive: bool,
     ) -> Result<(), ken_host::FileErrorCauseV1> {
         let Resolution::Parent(parent, leaf) =
-            self.resolve(grant, path, FsOpKind::RemoveDirectory)?
+            self.resolve(grant, path, FsOpKind::RemoveDirectory, ken_host::LastLinkV1::Entry)?
         else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
@@ -6462,7 +6737,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         // native lane uses the same order.
         let source = split(source)?;
         let Resolution::Parent(from_parent, from_leaf) =
-            self.resolve_target(grant, &source, FsOpKind::RenameSource)?
+            self.resolve_target(grant, &source, FsOpKind::RenameSource, ken_host::LastLinkV1::Entry)?
         else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
@@ -6470,7 +6745,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         };
         let destination = split(destination)?;
         let Resolution::Parent(to_parent, to_leaf) =
-            self.resolve_target(grant, &destination, FsOpKind::RenameDestination)?
+            self.resolve_target(grant, &destination, FsOpKind::RenameDestination, ken_host::LastLinkV1::Entry)?
         else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
@@ -6494,7 +6769,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         path: &[u8],
         mode: u16,
     ) -> Result<(), ken_host::FileErrorCauseV1> {
-        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::ChangeMode)? else {
+        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::ChangeMode, ken_host::LastLinkV1::Open)? else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
             ));
@@ -9068,6 +9343,7 @@ mod px0_target_classification_tests {
             &capabilities::FsHandle::Virtual(0),
             &FsTarget::default(),
             FsOpKind::Read,
+            ken_host::LastLinkV1::Open,
             capabilities::SymlinkPolicy::NoFollow,
         ) {
             Err(ResolveError::Io(error)) => {
@@ -12626,25 +12902,24 @@ mod trailing_slash_directory_leaf_tests {
 
     /// Promise class: durable invariant (ADR 0017 §3b step 4).
     ///
-    /// MEASURED: through the shared typed dispatcher into the interpreter's
-    /// production backend, an open for metadata of a link to a file in scope
-    /// succeeds under `NoFollow` and is refused as a symlink under
-    /// `FollowWithinScope`; the file itself opens under both. CLAIMED: a
-    /// resource open never answers `FollowWithinScope` with the link instead
-    /// of its target. THE GAP: following the link there is not implemented,
-    /// and the native lane has no `FollowWithinScope` grant.
+    /// MEASURED: in the interpreter's production resource open, the kind of
+    /// entry that an open for metadata of a link holds, under each policy.
+    /// CLAIMED: under `NoFollow` it holds the link itself, and under
+    /// `FollowWithinScope` the file the link leads to. THE GAP:
+    /// `rt_fs_follow_within_scope` covers the native lane.
     #[test]
-    fn a_metadata_open_reports_a_final_link_only_under_no_follow() {
-        for (policy, link) in [
-            (capabilities::SymlinkPolicy::NoFollow, None),
+    fn a_metadata_open_holds_a_final_link_only_under_no_follow() {
+        for (policy, kind) in [
+            (
+                capabilities::SymlinkPolicy::NoFollow,
+                ken_host::FsNodeKindV1::Symlink,
+            ),
             (
                 capabilities::SymlinkPolicy::FollowWithinScope,
-                Some(ken_host::FileErrorCauseV1::Capability(
-                    ken_host::CapabilityDeniedV1::SymlinkDenied,
-                )),
+                ken_host::FsNodeKindV1::File,
             ),
         ] {
-            let mut lane = Lane::new("metadata-policy");
+            let lane = Lane::new("metadata-policy");
             std::os::unix::fs::symlink("one", lane.directory.join("link")).unwrap();
             let capability = lane
                 .host
@@ -12658,23 +12933,21 @@ mod trailing_slash_directory_leaf_tests {
             let grant = ken_host::CapabilityGrantV1::mint_root(
                 ken_host::program_caps_fs_trace_identity_v1(),
                 capability,
-                &mut lane.revocation,
+                &mut ken_host::RevocationDomain::default(),
             );
-            lane.token = lane.capabilities.insert(grant);
-            for (path, refused) in [(b"one".as_slice(), None), (b"link", link)] {
-                let outcome = lane.run(
-                    ken_host::HostOpV1::FsOpen,
-                    ken_host::CanonicalRequestV1::FsOpen {
-                        path: path.to_vec(),
-                        mode: ken_host::FsOpenModeV1::Metadata,
-                    },
-                );
-                assert_eq!(
-                    matches!(outcome, ken_host::CanonicalOutcomeV1::Success(_)),
-                    refused.is_none(),
-                    "{policy:?} {path:?}: {outcome:?}"
-                );
-                assert_eq!(file_error_cause(&outcome), refused, "{policy:?} {path:?}");
+            let mut handler = PosixHost::new_at(&lane.directory);
+            let backend = InterpreterHostBackend {
+                handler: &mut handler,
+            };
+            for (path, expected) in [
+                (b"one".as_slice(), ken_host::FsNodeKindV1::File),
+                (b"link", kind),
+            ] {
+                let held = backend
+                    .open_resource_at(&grant, path, ken_host::OpenRequest::Metadata)
+                    .unwrap();
+                let found = ken_host::resource_metadata_v1(&held).unwrap().kind;
+                assert_eq!(found, expected, "{policy:?} {path:?}");
             }
         }
     }

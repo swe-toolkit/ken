@@ -261,6 +261,7 @@ pub struct NativeEntrypointPlanV1 {
     pub(crate) prod_constructor: StableSymbol,
     pub(crate) authority_name: String,
     pub(crate) fs_root_spec: ken_host::FsRootSpec,
+    pub(crate) symlink: ken_host::SymlinkPolicy,
     pub(crate) resolve_table: Option<ken_host::FsRootSpec>,
     pub(crate) process_declared: bool,
     pub(crate) net_scope: u8,
@@ -3705,6 +3706,7 @@ fn emit_native_program_preparation(
                 _ => unreachable!("checked main authority is a known Auth constructor"),
             },
             fs_root_spec: plan.fs_root_spec.clone(),
+            symlink: plan.symlink,
             resolve_table: plan.resolve_table.clone(),
             resolve_table_binding: ken_runtime::resolve_table_plan_binding_v1(
                 *plan_transport_hash,
@@ -3715,6 +3717,7 @@ fn emit_native_program_preparation(
             fs_root_binding: ken_runtime::fs_root_plan_binding_v1(
                 *plan_transport_hash,
                 &plan.fs_root_spec,
+                plan.symlink,
             ),
             plan_hash: *plan_transport_hash,
             allow_root_execution: plan.allow_root_execution,
@@ -4753,6 +4756,7 @@ fn native_entrypoint_plan(
         prod_constructor: resolve(checked.prod_constructor)?,
         authority_name: checked.authority_name.clone(),
         fs_root_spec: checked.fs_root_spec.clone(),
+        symlink: checked.symlink,
         resolve_table: checked.resolve_table.clone(),
         process_declared: checked.process_declared,
         net_scope: ken_host::NetScopeV1::from_classes(&checked.net_classes).bits(),
@@ -5389,6 +5393,10 @@ fn canonical_native_entrypoint_plan_bytes(plan: &NativeEntrypointPlanV1) -> Vec<
     out.extend_from_slice(&plan.fs_root_spec.tag_v1().to_le_bytes());
     out.extend_from_slice(&(plan.fs_root_spec.bytes().len() as u64).to_le_bytes());
     out.extend_from_slice(plan.fs_root_spec.bytes());
+    out.push(match plan.symlink {
+        ken_host::SymlinkPolicy::NoFollow => 0,
+        ken_host::SymlinkPolicy::FollowWithinScope => 1,
+    });
     out.push(u8::from(plan.resolve_table.is_some()));
     if let Some(spec) = &plan.resolve_table {
         out.extend_from_slice(&spec.tag_v1().to_le_bytes());
@@ -10676,6 +10684,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             prod_constructor: symbol,
             authority_name: "AFull".to_string(),
             fs_root_spec: ken_host::FsRootSpec::default(),
+            symlink: ken_host::SymlinkPolicy::NoFollow,
             resolve_table: None,
             process_declared: false,
             net_scope: 0,
@@ -10691,6 +10700,11 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
         assert!(!plan.matches_transport_hash(stale_hash));
 
         plan.fs_root_spec = ken_host::FsRootSpec::default();
+        assert!(plan.matches_transport_hash(stale_hash));
+        plan.symlink = ken_host::SymlinkPolicy::FollowWithinScope;
+        assert!(!plan.matches_transport_hash(stale_hash));
+
+        plan.symlink = ken_host::SymlinkPolicy::NoFollow;
         assert!(plan.matches_transport_hash(stale_hash));
         plan.resolve_table = Some(ken_host::FsRootSpec::ExecutionStartCwd(b"hosts".to_vec()));
         assert!(!plan.matches_transport_hash(stale_hash));

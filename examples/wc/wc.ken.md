@@ -41,13 +41,14 @@ No option for a column means `-lwc`.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`: it can read files under
-the working directory and cannot write them. The environment matters for one
+The program declares `program capabilities FS APartial FollowWithinScope`: it
+can read files under the working directory and cannot write them, and it follows
+a symbolic link that stays under that directory. The environment matters for one
 name only, `POSIXLY_CORRECT`. If it is there, even empty, the first operand ends
 the options and the byte 0xA0 does not separate words.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial FollowWithinScope
 
 import Capability.Console.Text (read, write)
 
@@ -731,8 +732,8 @@ Every number in a run is right-aligned to one width, which is fixed before
 anything is counted. It is 1 if there can be only one number, for
 `--total=only`, and if the names came from standard input. Otherwise it is the
 number of digits in the sum of the sizes of the regular files, and at least 7 if
-an operand is something else that exists, such as a directory or standard input.
-Only the files' metadata is read for this, so a file that cannot be opened
+an operand is something else that exists, such as a directory, a symbolic link or
+standard input. Only the files' metadata is read for this, so a file that cannot be opened
 counts too.
 
 ```ken
@@ -1426,8 +1427,11 @@ rows:
 - **`--debug`** prints nothing. With `-l` GNU says on stderr which processor
   instructions it uses.
 - **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link fail with `Capability denied`. GNU follows them. A
-  link also makes the columns at least seven wide.
+  `..` and a symbolic link that leads out of that directory fail with
+  `Capability denied`. GNU follows them.
+- **A symbolic link** makes the columns at least seven wide, because
+  `file_metadata` describes the link itself. GNU uses the size of the file that
+  the link leads to.
 - **A file that fails part way** has a line of zeros and adds nothing to the
   total. GNU prints what it had counted. `foldFile` does not return the state
   that it had reached.

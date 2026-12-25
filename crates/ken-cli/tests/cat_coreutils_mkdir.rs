@@ -196,6 +196,44 @@ fn p_makes_the_missing_parents_and_accepts_existing_ones() {
     );
 }
 
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: the exit code and stderr for an operand that is, or passes
+/// through, a link to a directory. CLAIMED: making a directory over a link
+/// finds the entry there, as GNU does, and the tool goes through no link. THE
+/// GAP: under `-p` GNU accepts the link; the tool's text says so.
+#[test]
+fn a_link_is_an_entry_that_is_already_there() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path().join("root");
+    std::fs::create_dir_all(root.join("d")).unwrap();
+    std::os::unix::fs::symlink("d", root.join("link")).unwrap();
+    for (args, message) in [
+        (&["link"][..], "'link': File exists"),
+        (&["-p", "link"], "'link': File exists"),
+        (&["-p", "link/x"], "'link': Not a directory"),
+        (&["link/x"], "'link/x': Capability denied"),
+    ] {
+        let ran = Command::new(env!("CARGO_BIN_EXE_ken"))
+            .arg("run")
+            .arg(source())
+            .arg("--")
+            .args(args)
+            .current_dir(&root)
+            .env("LC_ALL", "C")
+            .env_remove("RUST_MIN_STACK")
+            .stdin(Stdio::null())
+            .output()
+            .expect("run mkdir");
+        assert_eq!(ran.status.code(), Some(1), "mkdir {args:?}");
+        assert_eq!(
+            String::from_utf8(ran.stderr).unwrap(),
+            format!("mkdir: cannot create directory {message}\n")
+        );
+        assert_eq!(std::fs::read_dir(root.join("d")).unwrap().count(), 0);
+    }
+}
+
 /// AC-2: the walk names the prefix that failed. A tool that reports the
 /// whole operand prints `'file/z'`.
 #[test]

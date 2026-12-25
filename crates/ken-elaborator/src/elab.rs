@@ -8611,7 +8611,7 @@ fn check_match_with_lift_with_predicates(
                 "generated All method failed kernel re-check: {error}"
             )),
         })?;
-        methods.push(method);
+        methods.push((total, method));
     }
     for (i, used) in arm_used.iter().enumerate() {
         if !used {
@@ -8629,12 +8629,25 @@ fn check_match_with_lift_with_predicates(
         }
     }
 
+    if let Some(elim) = host_elim_for_unread_evidence(
+        cx,
+        host,
+        host_level_args,
+        host_params,
+        scrut_core,
+        expected,
+        &methods,
+        span,
+    )? {
+        return Ok(elim);
+    }
+
     let elim = Term::Elim {
         fam: support_id,
         level_args,
         params: support_params,
         motive: Box::new(motive),
-        methods,
+        methods: methods.into_iter().map(|(_, method)| method).collect(),
         indices: support_indices,
         scrut: Box::new(evidence),
     };
@@ -8655,6 +8668,117 @@ fn check_match_with_lift_with_predicates(
         })?;
     }
     Ok(elim)
+}
+
+/// The ordinary eliminator on the source field, when no arm of a lifted match
+/// reads the generated evidence.
+///
+/// The arms are checked against the `All` evidence, because only their checked
+/// bodies show whether one uses a recursive result. When none does, eliminating
+/// the evidence would still name the recursive result of the whole field, and
+/// so ask for it (`42 §3.3`). `methods` are the arms' methods over the support
+/// constructors: the source fields first, then only generated binders.
+#[allow(clippy::too_many_arguments)]
+fn host_elim_for_unread_evidence(
+    cx: &mut ElabCtx,
+    host: &InductiveDecl,
+    host_level_args: &[Level],
+    host_params: &[Term],
+    scrut_core: &Term,
+    expected: &Term,
+    methods: &[(usize, Term)],
+    span: &Span,
+) -> Result<Option<Term>, ElabError> {
+    if !host.indices.is_empty() {
+        return Ok(None);
+    }
+    let mut bodies = Vec::with_capacity(methods.len());
+    for (ordinal, (binders, method)) in methods.iter().enumerate() {
+        let generated = binders - host.constructors[ordinal].args.len();
+        let mut body = method;
+        for _ in 0..*binders {
+            let Term::Lam(_, inner) = body else {
+                return Ok(None);
+            };
+            body = inner;
+        }
+        if (0..generated).any(|index| scrut_occurs(body, &Term::var(index))) {
+            return Ok(None);
+        }
+        bodies.push(shift(body, -(generated as i64), 0));
+    }
+
+    let kernel_error = |error| match error {
+        CurrentKernelQueryError::View(error) => error,
+        CurrentKernelQueryError::Kernel(error) => ElabError::KernelRejected {
+            error,
+            span: span.clone(),
+        },
+    };
+    let motive_body = subst_term_generalize(
+        &weaken(expected, 1),
+        &weaken(scrut_core, 1),
+        &Term::var(0),
+    );
+    let motive_ctx = motive_context_at(&cx.ctx, host, host_params, host_level_args);
+    let motive_sort =
+        kernel_infer_in_context_open(cx, &motive_ctx, &motive_body).map_err(&kernel_error)?;
+    let motive = Term::Ascript(
+        Box::new(wrap_motive_lambdas_at(
+            host,
+            host.id,
+            host_params,
+            motive_body,
+            host_level_args,
+        )),
+        Box::new(motive_type_at(
+            host,
+            host.id,
+            host_params,
+            &motive_sort,
+            host_level_args,
+        )),
+    );
+
+    let mut host_methods = Vec::with_capacity(bodies.len());
+    for (ordinal, body) in bodies.into_iter().enumerate() {
+        let method_ty = method_type_in(
+            cx.env,
+            &cx.ctx,
+            host,
+            ordinal,
+            &motive,
+            host_params,
+            host_level_args,
+        )
+        .map_err(|error| ElabError::KernelRejected {
+            error,
+            span: span.clone(),
+        })?;
+        let (domains, _) = peel_pi(&method_ty);
+        let results = domains.len() - host.constructors[ordinal].args.len();
+        let mut method = weaken(&body, results as i64);
+        for domain in domains.iter().rev() {
+            method = Term::lam(domain.clone(), method);
+        }
+        host_methods.push(method);
+    }
+    let elim = Term::Elim {
+        fam: host.id,
+        level_args: host_level_args.to_vec(),
+        params: host_params.to_vec(),
+        motive: Box::new(motive),
+        methods: host_methods,
+        indices: Vec::new(),
+        scrut: Box::new(scrut_core.clone()),
+    };
+    if cx.active_index_premise_frames.is_empty() {
+        let zonked = cx.metas.zonk_term(&elim);
+        kernel_infer_current(cx, &zonked).map_err(&kernel_error)?;
+    } else {
+        kernel_check_current(cx, &elim, expected).map_err(&kernel_error)?;
+    }
+    Ok(Some(elim))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -11709,10 +11833,12 @@ fn check_match_dependent_mode<const MAY_REFINE_GROUP_RESULT: bool>(
         &frame,
     )?;
 
-    // A source field paired with residual generated `All` evidence is
-    // eliminated through that evidence. Its recorded source index keeps the
-    // host constructor and support constructor aligned without exposing the
-    // generated family at the surface.
+    // The arms of a match on a source field paired with residual generated
+    // `All` evidence are checked against that evidence, and the field is
+    // eliminated through it when an arm uses it. Otherwise the field itself is
+    // eliminated. The recorded source index keeps the host constructor and
+    // support constructor aligned without exposing the generated family at the
+    // surface.
     if equation.is_none() {
         if let Some(position) = frame.scrutinee_level {
             if let Some(binding) = cx.lift_bindings.get(&position).copied() {

@@ -16,7 +16,12 @@ program_hdr ::= "program" admits_clause? capabilities_clause?
 package_hdr ::= "package" admits_clause?
 admits_clause ::= "admits" ModPath ("," ModPath)*
 capabilities_clause ::= "capabilities" capability_decl ("," capability_decl)*
-capability_decl ::= ConId ConId
+                        ("," "RootExecution" "Allow")?
+capability_decl ::= "FS" ConId string? "FollowWithinScope"?
+                  | "Net" net_class+
+                  | "Resolve" "Table" string
+                  | "Process"
+net_class ::= "Loopback" | "Inet" | "Unix"
 import ::= "import" ModPath import_suffix?
 import_suffix ::= "as" ConId
                 | "(" import_item ("," import_item)* ")"
@@ -137,11 +142,28 @@ this grammar (`33 §3.2.1`, §5.5.1).
 
 Each optional clause may occur at most once. Their absence is independent: a
 program may carry `admits` without `capabilities`, `capabilities` without
-`admits`, both, or neither. A `capability_decl` resolves its first `ConId` as an
-effect family and its second as an authority for that family; an unknown family,
-an invalid authority, or a second declaration for one family is a surface
-error. The v1 declaration is `FS AFull` (or another member of `Auth`). The
-keyword is `capabilities`: unlike `grants`, it does not imply that a program
+`admits`, both, or neither. The first word of a `capability_decl` names its
+effect family. An unknown family, an invalid authority or class, or a second
+declaration for one family is a surface error.
+
+The `ConId` in an `FS` declaration must be a member of `Auth`. Only `FS`
+takes an optional root string and the optional policy word `FollowWithinScope`
+(`33 §3.2.1`). The required string in `Resolve Table` is a table path, not a
+root (`38 §1.13.3`). An extra root string or `FollowWithinScope` on any other
+family is a surface error at the offending token. Omit the policy word to
+select `NoFollow`; writing `NoFollow` or any other unsupported word in the
+`FS` policy position is a syntax error whose diagnostic names that word.
+
+Only a `program` header may end its `capabilities` clause with
+`, RootExecution Allow`, after at least one capability declaration. The
+marker is not a capability family. In the first position of the list,
+`RootExecution` is an unknown capability family (`E0007`). A constructor
+identifier other than `Allow` after the final `RootExecution` is a syntax
+error whose diagnostic expects `Allow` after `RootExecution`. No further
+list item may follow the marker, including a second occurrence. See
+`33 §3.2.1` for its meaning.
+
+The keyword is `capabilities`: unlike `grants`, it does not imply that a program
 grants authority to itself; unlike `requires`, it cannot be confused with a
 logical precondition; and unlike `caps`, it is not abbreviated.
 
