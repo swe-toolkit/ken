@@ -151,7 +151,7 @@ impl ScratchSlots {
     }
 
     /// Give the uses of each group one slot, as large as its largest.
-    fn merge(&self, func: &mut Function) -> Result<(), CraneliftBackendError> {
+    pub(super) fn merge(&self, func: &mut Function) -> Result<(), CraneliftBackendError> {
         let Some(function) = &self.function else {
             return Ok(());
         };
@@ -566,7 +566,8 @@ fn common_dominator(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FrameSlotObservation {
     pub function: u32,
-    /// Bytes of named slots as emitted, and as defined.
+    /// Bytes of named slots as emitted, and as defined. A transfer helper's
+    /// slots are merged before it gets here, so its two numbers are equal.
     pub emitted_bytes: u64,
     pub defined_bytes: u64,
     /// The Functions it calls directly.

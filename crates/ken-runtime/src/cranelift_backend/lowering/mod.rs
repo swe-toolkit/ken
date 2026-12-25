@@ -29,6 +29,7 @@ mod loop_head;
 mod self_tail_call;
 mod tail_call_cycle;
 mod scratch_slots;
+mod defined_helpers;
 #[cfg(feature = "px8-ds-test-support")]
 pub use self_tail_call::{with_self_tail_call_observations, SelfTailCallObservation};
 #[cfg(feature = "px8-ds-test-support")]
@@ -365,39 +366,55 @@ pub fn with_plain_native_unit_ir_observations<T>(body: impl FnOnce() -> T) -> (T
     (result, ir)
 }
 
-/// RT-NATIVE-AGGREGATE-DATA-NOT-CODE: one row per defined transfer helper.
+/// RT-NATIVE-AGGREGATE-DATA-NOT-CODE: one row per requested transfer helper.
 #[cfg(feature = "px8-ds-test-support")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransferHelperObservation {
     /// The transfer seat, rendered.
     pub seat: String,
-    /// The helper body's SSA value count.
-    pub values: usize,
+    /// True for a transfer template, false for a residual decode.
+    pub template: bool,
+    /// True if an equal helper was already defined, which then serves this
+    /// request too. False if this request defined its helper.
+    pub shared: bool,
+    /// The finished body with the Functions it calls, without its own name.
+    pub body: String,
 }
 
 #[cfg(feature = "px8-ds-test-support")]
 std::thread_local! {
-    static TRANSFER_HELPER_OBSERVATIONS: std::cell::RefCell<Vec<TransferHelperObservation>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    static TRANSFER_HELPER_OBSERVATIONS:
+        std::cell::RefCell<Option<Vec<TransferHelperObservation>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Run `body` and return every transfer helper it defined, in order.
+/// Run `body` and return a row for each transfer helper it requested, in order.
 #[cfg(feature = "px8-ds-test-support")]
 pub fn with_transfer_helper_observations<T>(
     body: impl FnOnce() -> T,
 ) -> (T, Vec<TransferHelperObservation>) {
-    TRANSFER_HELPER_OBSERVATIONS.with(|cell| cell.borrow_mut().clear());
+    TRANSFER_HELPER_OBSERVATIONS.with(|cell| *cell.borrow_mut() = Some(Vec::new()));
     let result = body();
-    let rows = TRANSFER_HELPER_OBSERVATIONS.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
-    (result, rows)
+    let rows = TRANSFER_HELPER_OBSERVATIONS.with(|cell| cell.borrow_mut().take());
+    (result, rows.unwrap_or_default())
 }
 
 #[cfg(feature = "px8-ds-test-support")]
-fn record_transfer_helper_definition(seat: StaticOriginId, func: &Function) {
-    TRANSFER_HELPER_OBSERVATIONS.with(|cell| cell.borrow_mut().push(TransferHelperObservation {
-        seat: format!("{seat:?}"),
-        values: func.dfg.num_values(),
-    }));
+fn record_transfer_helper(
+    helper: &aggregates::PendingTransferHelper,
+    func: &Function,
+    shared: bool,
+) {
+    TRANSFER_HELPER_OBSERVATIONS.with(|cell| {
+        if let Some(rows) = cell.borrow_mut().as_mut() {
+            rows.push(TransferHelperObservation {
+                seat: format!("{:?}", helper.seat),
+                template: helper.is_transfer_template(),
+                shared,
+                body: func.to_string().replacen(&func.name.to_string(), "", 1),
+            });
+        }
+    });
 }
 
 #[cfg(feature = "px8-ds-test-support")]

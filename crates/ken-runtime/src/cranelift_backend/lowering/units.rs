@@ -7500,7 +7500,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         #[cfg(not(feature = "px8-ds-test-support"))]
         verify_finished_body()?;
         compiler.commit_aggregate_events()?;
-        define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
+        define_transfer_helper_bodies(module, compiler, helpers, &mut func, &transfer_helpers, &transfer_helper_ids)?;
         #[cfg(feature = "px8-ds-test-support")]
         if body_mutation == Some(StaticResponseOwnerBodyMutation::OmitOwnerDefinition) {
             continue;
@@ -8252,7 +8252,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
             compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
-        define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
+        define_transfer_helper_bodies(module, compiler, helpers, &mut func, &transfer_helpers, &transfer_helper_ids)?;
         staged.push(stage_result_body(
             compiler,
             ExistingResultUnitIdentity::Continuation(unit.id),
@@ -9121,7 +9121,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
-        define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
+        define_transfer_helper_bodies(module, compiler, helpers, &mut func, &transfer_helpers, &transfer_helper_ids)?;
         staged.push(stage_result_body(
             compiler,
             ExistingResultUnitIdentity::Context(context.id),
@@ -9843,7 +9843,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
             compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
-        define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
+        define_transfer_helper_bodies(module, compiler, helpers, &mut func, &transfer_helpers, &transfer_helper_ids)?;
         if let Some(ledger) = compiler.fusion_claims.as_mut() {
             ledger.record_defined(fusion.id)?;
         }
@@ -10233,7 +10233,7 @@ pub(super) fn define_root_adapter<M: Module>(
         compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
     verify_cranelift_function(&func, module.isa())?;
     compiler.commit_aggregate_events()?;
-    define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
+    define_transfer_helper_bodies(module, compiler, helpers, &mut func, &transfer_helpers, &transfer_helper_ids)?;
     #[cfg(test)]
     scale_b_record_functionized_root_adapter(&func);
     let mut ctx = module.make_context();
@@ -12655,14 +12655,24 @@ pub(in crate::cranelift_backend) fn source_body_binding_order(
     })
 }
 
-/// RT-NATIVE-AGGREGATE-DATA-NOT-CODE: define each transfer helper a unit
-/// body requested, after that body is defined. Each helper is its own
-/// Function with its own FuncId, carrier refs and aggregate-event scope, and
-/// runs under the requesting body's owner and unit.
+/// RT-NATIVE-AGGREGATE-DATA-NOT-CODE: emit each transfer helper that `caller`
+/// requested, after that body commits and before it is defined. Each helper is
+/// its own Function with its own FuncId, carrier refs and aggregate-event
+/// scope, and runs under the requesting body's owner and unit.
+///
+/// RT-NATIVE-IDENTICAL-TRANSFER-HELPERS: every request runs every check. If a
+/// helper with the same finished body is already defined, `caller` calls that
+/// one and nothing is defined. That skips `define_finished_function`, whose
+/// observers have nothing left to learn from the second body:
+/// - The capturing workers it demands and its tail calls are read from the
+///   Functions it calls, which are the same.
+/// - A recursive-call marker is filed under the body whose source holds the
+///   call. A helper lowers no source, so none ever waits for it.
 fn define_transfer_helper_bodies<M: Module>(
     module: &mut M,
     compiler: &mut Lowering<'_>,
     helpers: ArtifactHelpers<'_>,
+    caller: &mut Function,
     pending: &[aggregates::PendingTransferHelper],
     ids: &[FuncId],
 ) -> Result<(), CraneliftBackendError> {
@@ -12694,17 +12704,23 @@ fn define_transfer_helper_bodies<M: Module>(
         helper_local.require_static_closeout()?;
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
-        #[cfg(feature = "px8-ds-test-support")]
-        if helper.is_transfer_template() {
-            record_transfer_helper_definition(helper.seat, &func);
-        }
         let mut ctx = module.make_context();
         std::mem::swap(&mut ctx.func, &mut func);
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
-        let scratch = std::mem::take(&mut helper_local.scratch);
-        compiler.define_finished_function(module, id, &mut ctx, scratch)?;
+        std::mem::take(&mut helper_local.scratch).merge(&mut ctx.func)?;
+        let shared = compiler.transfer_helpers.defined.find_or_record(&ctx.func, id);
+        #[cfg(feature = "px8-ds-test-support")]
+        record_transfer_helper(helper, &ctx.func, shared.is_some());
+        if let Some(defined) = shared {
+            helper.bind(caller, defined);
+            continue;
+        }
+        // The check for stack addresses reads these ids while a Function that
+        // calls the helper is defined.
+        compiler.tail_calls.record_transfer_helper(id);
+        compiler.define_finished_function(module, id, &mut ctx, ScratchSlots::default())?;
     }
     Ok(())
 }
@@ -13616,6 +13632,7 @@ fn define_unit_body<M: Module>(
         compiler.worker_demand.self_realized.insert(id, verdict);
     }
     compiler.commit_aggregate_events()?;
+    define_transfer_helper_bodies(module, compiler, helpers, &mut func, &transfer_helpers, &transfer_helper_ids)?;
     #[cfg(test)]
     scale_b_record_unit_body(&func);
     #[cfg(feature = "px8-ds-test-support")]
@@ -13632,7 +13649,6 @@ fn define_unit_body<M: Module>(
     check_function_entity_capacity(&ctx.func, "define")?;
     let scratch = std::mem::take(&mut compiler.function_local.scratch);
     compiler.define_finished_function(module, id, &mut ctx, scratch)?;
-    define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
     // ⛔ Counted HERE, adjacent to `define_function`, and NOT at the call site
     // in the loop above -- where it was first written and where it was
     // worthless.

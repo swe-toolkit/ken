@@ -7195,10 +7195,11 @@ pub(in crate::cranelift_backend::lowering) mod tests {
 //
 // A transfer whose static template contains a run-time selection (a
 // DynamicConstructor or a HostResult) is emitted once per (owner, transfer
-// seat, template signature) as a module function, and every site calls it
+// seat, template signature) as a function of its own, and every site calls it
 // (Architect `evt_18xe7x3rjaqj5`, Rulings 1 and 2). The helper's body is the
 // unchanged per-node emitter, run in the helper's own Function under its own
-// FuncId. Every other template stays inline.
+// FuncId. Every other template stays inline. The module defines one helper for
+// all requests with the same finished body (`defined_helpers`).
 
 /// The user-name namespace a caller's helper import carries until the
 /// helper's FuncId is declared. Never namespace 0, so an unpatched import
@@ -7214,6 +7215,7 @@ pub(in crate::cranelift_backend) struct TransferHelperState {
     /// Set while a helper body is emitted, so its own selections stay inline.
     emitting_helper: bool,
     next_placeholder: u32,
+    pub(super) defined: super::defined_helpers::DefinedTransferHelpers,
 }
 
 struct TransferHelperCaller {
@@ -7245,8 +7247,8 @@ enum TransferHelperBody {
     },
 }
 
-/// One helper requested by the caller being lowered. Its body is emitted
-/// after the caller is defined.
+/// One helper requested by the caller being lowered. Its body is emitted after
+/// the caller's body is finished, and before the caller is defined.
 pub(in crate::cranelift_backend) struct PendingTransferHelper {
     pub(in crate::cranelift_backend) seat: StaticOriginId,
     pub(in crate::cranelift_backend) owner: ContinuationEmissionOwner,
@@ -7259,6 +7261,17 @@ pub(in crate::cranelift_backend) struct PendingTransferHelper {
 }
 
 impl PendingTransferHelper {
+    /// Point the caller's import at the helper `id`.
+    pub(in crate::cranelift_backend) fn bind(&self, caller: &mut Function, id: FuncId) {
+        caller.params.reset_user_func_name(
+            self.name,
+            cranelift_codegen::ir::UserExternalName {
+                namespace: 0,
+                index: id.as_u32(),
+            },
+        );
+    }
+
     /// True for a transfer-template helper, false for a residual decode.
     pub(in crate::cranelift_backend) fn is_transfer_template(&self) -> bool {
         matches!(self.body, TransferHelperBody::Template(_))
@@ -7555,7 +7568,8 @@ fn rebuild_transfer_template(
 
 impl<'a> Lowering<'a> {
         /// Open outlining for one body. Its helpers are taken, declared and
-        /// patched before the body is verified, and defined after it commits.
+        /// bound before the body is verified, and defined or shared after it
+        /// commits.
         pub(in crate::cranelift_backend) fn begin_transfer_helpers(&mut self, function: UserFuncName) {
             self.transfer_helpers.caller = Some(TransferHelperCaller {
                 function,
@@ -7694,15 +7708,17 @@ impl<'a> Lowering<'a> {
             }))
         }
 
-        /// Give each requested helper its FuncId and point the caller's import
-        /// at it. Runs before the caller is verified and defined.
+        /// Give each requested helper a FuncId of its own and point the caller's
+        /// import at it. Runs before the caller is verified. The ledgers know the
+        /// body being emitted by its FuncId, so a request needs one even if an
+        /// equal helper then serves it.
         pub(in crate::cranelift_backend) fn declare_transfer_helpers<M: Module>(
             &mut self,
             module: &mut M,
             caller: &mut Function,
             pending: &[PendingTransferHelper],
         ) -> Result<Vec<FuncId>, CraneliftBackendError> {
-            let ids = pending
+            pending
                 .iter()
                 .map(|helper| {
                     let id = module
@@ -7712,18 +7728,10 @@ impl<'a> Lowering<'a> {
                             &helper.signature,
                         )
                         .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
-                    caller.params.reset_user_func_name(
-                        helper.name,
-                        cranelift_codegen::ir::UserExternalName {
-                            namespace: 0,
-                            index: id.as_u32(),
-                        },
-                    );
+                    helper.bind(caller, id);
                     Ok(id)
                 })
-                .collect::<Result<Vec<_>, _>>()?;
-            self.tail_calls.record_transfer_helpers(&ids);
-            Ok(ids)
+                .collect()
         }
 
         /// Emit one helper body: the unchanged per-node emitter over the
