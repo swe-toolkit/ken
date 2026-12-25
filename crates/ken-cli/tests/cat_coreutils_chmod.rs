@@ -325,9 +325,9 @@ fn sorted_lines(text: &str) -> String {
     lines.concat()
 }
 
-/// The name that a line of `-v` or `-c` is about.
+/// The name that a line of `-v` or `-c` is about, without a slash at its end.
 fn named(line: &str) -> Option<&str> {
-    line.split('\'').nth(1)
+    Some(line.split('\'').nth(1)?.trim_end_matches('/'))
 }
 
 /// A line on something inside a directory that comes before the directory's own.
@@ -335,7 +335,7 @@ fn too_early(stdout: &str) -> Option<&str> {
     let names: Vec<&str> = stdout.lines().filter_map(named).collect();
     stdout.lines().enumerate().find_map(|(at, line)| {
         let parent = named(line)?.rsplit_once('/')?.0;
-        let own = |name: &&str| name.trim_end_matches('/') == parent;
+        let own = |name: &&str| *name == parent;
         let later = names[at..].iter().any(own) && !names[..at].iter().any(own);
         later.then_some(line)
     })
