@@ -58,16 +58,24 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - **AC-0 (Architect), before code.** List every place in lowering that emits a
   synthesized aggregate, and say for each whether the planner's list of owners
-  has it. The Architect rules whether one source should feed both.
-- **AC-1.** The three refused programs, and `br_dir`, `br_num` and `br_num2`, build
-  and agree. The four others still do.
-- **AC-2.** Rows also cover a print between two `thaw` steps, and any other place
+  has it. The Architect rules whether one source should feed both. Ruled:
+  `evt_3yt5dgghsmqkz`, one planner function for the owners and the callees.
+- **AC-1.** The three refused programs, and `br_num` and `br_num2`, build and
+  agree. The four others still do. `br_dir` meets a second refusal, `N0004`, once
+  this one is gone, so it is a row of
+  `RT-NATIVE-PRIMITIVE-ELEMENT-LIST-BORROWED-LANE` (`evt_77zvvqnm7m5zh`).
+- The same two places also lack the function's callees: a recursive call there is
+  refused with `DeclarationRef has no planner-derived declaration call target`.
+  `br_num` and `br_num2` need that repaired too, so it is in scope.
+- **AC-2.** Rows also cover a print between two `thaw` steps, two prints before a
+  `thaw` (only this one fails without the repair), and any other place
   that AC-0 finds missing and that a source program reaches.
 - **AC-3.** Undoing the repair makes the first row fail with `N0003`. CI is green.
 
 ## Stop
 
-- The repair would record owners that lowering never emits for.
+- A program that builds today is refused, answers differently or changes its
+  object size.
 
 Checks: 4 fired: the refused program and one control were built and run here with a
 compiler of an older main; both answers match the report. 7 fired: the merged repair
