@@ -294,6 +294,39 @@ fn a_primitive_that_can_fault_used_after() {
     calls_at_the_end(after(QUOTIENT, answer)).agrees(&[1, 4], "aafa");
 }
 
+/// The next level may fault, so preparation settles what runs before it. The
+/// next level is itself a host computation: it is performed where it stands, and
+/// must not become the value of a `let`. No `let` is written here.
+#[test]
+fn a_primitive_that_can_fault_in_the_argument_of_the_next_level() {
+    let next = "run rest (match eq_int (div_int (8 : Int) (bytes_length a)) (8 : Int) {
+          True ↦ cat a a; False ↦ a }) f";
+    calls_at_the_end(inside(next)).agrees(&[1, 4], "aaf");
+}
+
+#[test]
+fn a_primitive_that_can_fault_and_is_never_read() {
+    let body = format!("{QUOTIENT} in run rest (cat a a) f");
+    calls_at_the_end(inside(&body)).agrees(&[1, 4], "aaf");
+}
+
+/// The `let` stands around the bind, not in its first half.
+#[test]
+fn a_primitive_that_can_fault_around_the_whole_body() {
+    let program = inside("run rest (match eq_int n (8 : Int) { True ↦ cat a a; False ↦ a }) f");
+    let step = program.step.replacen("(λh. ", &format!("(λh. {QUOTIENT} in "), 1);
+    assert_ne!(step, program.step);
+    calls_at_the_end(Program { step, ..program }).agrees(&[1, 4], "aaf");
+}
+
+/// Control: this quotient cannot fault, so nothing is kept.
+#[test]
+fn a_primitive_with_a_known_divisor() {
+    let next = "run rest (match eq_int (div_int (bytes_length a) (2 : Int)) (0 : Int) {
+          True ↦ cat a a; False ↦ a }) f";
+    calls_at_the_end(inside(next)).agrees(&[1, 4], "aaf");
+}
+
 /// Two kept values in one body: swapped slots would swap the output.
 #[test]
 fn a_second_kept_value() {

@@ -1384,7 +1384,8 @@ impl StrictHead<'_> {
     /// Bind what a stuck match is decided by, and then the arguments it is
     /// applied to. What is left cannot fault, so the choice can be repeated
     /// where its answer is used. A match with an arm that can itself fault is
-    /// returned as it is: that arm runs between the two.
+    /// returned as it is: that arm runs between the two. A bind is a match on a
+    /// host computation, which is performed and never bound.
     fn settle_choice(&self, ctx: &mut Context, kept: &mut Vec<Kept>, v: Term) -> Term {
         let (head, args) = peel_app(&v);
         let Term::Elim {
@@ -1410,7 +1411,11 @@ impl StrictHead<'_> {
         }
         let faults = &self.work.faults;
         let depth = ctx.len();
-        let scrut = self.field(ctx, kept, &scrut, None, faults);
+        let scrut = if Some(fam) == self.work.host_tree {
+            self.settle_performed(ctx, kept, &scrut)
+        } else {
+            self.field(ctx, kept, &scrut, None, faults)
+        };
         let by = (ctx.len() - depth) as i64;
         let w = |ts: &[Term]| ts.iter().map(|t| weaken(t, by)).collect::<Vec<_>>();
         let choice = Term::Elim {
@@ -1425,6 +1430,18 @@ impl StrictHead<'_> {
         let count = args.len();
         let call = w(&args).into_iter().fold(choice, Term::app);
         self.settle_arguments(ctx, kept, &call, count, faults)
+    }
+
+    /// The first half of a bind. It is performed where it stands, so it is not
+    /// bound itself; what chooses it still is.
+    fn settle_performed(&self, ctx: &mut Context, kept: &mut Vec<Kept>, first: &Term) -> Term {
+        let Ok(ty) = infer_node(self.checked, ctx, first) else {
+            return first.clone();
+        };
+        let depth = ctx.len();
+        let v = self.reduce(ctx, kept, first);
+        let ty = weaken(&ty, (ctx.len() - depth) as i64);
+        self.settle(ctx, kept, v, Some(ty), &self.work.faults)
     }
 
     fn field(
