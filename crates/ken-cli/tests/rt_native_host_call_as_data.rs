@@ -7,10 +7,7 @@
 //! does. CLAIMED: native code never performs such a call at the point where the
 //! computation is only built. THE GAP: two inputs a row; the refused programs
 //! are lawful Ken, so a package that can keep the computation turns their rows
-//! into answers. One case is known to break the claim and has no row: a
-//! performing function that a caller received as a parameter and hands on to a
-//! recursive callee that keeps its answer
-//! (`LANG-NATIVE-HANDED-ON-STEP-PERFORMED-EARLY`).
+//! into answers.
 //!
 //! Unguarded, most of these programs built and then trapped, wrote the call's
 //! output early, or answered with another value.
@@ -21,6 +18,12 @@
 //! `write` answers a tree over the console effect alone (`tree_*`). In the
 //! `step_*` rows the callee's type does not say that its step performs, so the
 //! function passed is judged by what it does.
+//!
+//! In the `handed_on_*` rows the function passed is a parameter of the caller,
+//! so nothing at the call shows that it performs. The caller's body is judged
+//! before it is lowered (LANG-NATIVE-HANDED-ON-STEP-PERFORMED-EARLY). These rows
+//! check the refusal's text as well, which names the function that keeps its
+//! parameter: another refusal in the same lane is not evidence of this check.
 
 #![cfg(target_os = "linux")]
 
@@ -68,11 +71,32 @@ fn build(name: &str, out: &Path, expected: Answers) -> Output {
 }
 
 fn refused(name: &str, expected: Answers) {
+    refused_with(name, expected, "[host_computation_as_data]");
+}
+
+/// Refused because `loop` keeps its own performing parameter.
+fn loop_keeps(name: &str, expected: Answers) {
+    refused_with(name, expected, &kept_parameter_of("loop"));
+}
+
+/// Refused because the pure `tally` keeps its own performing parameter.
+fn tally_keeps(name: &str, expected: Answers) {
+    refused_with(name, expected, &kept_parameter_of("tally"));
+}
+
+fn kept_parameter_of(owner: &str) -> String {
+    format!(
+        "[host_computation_as_data]: a function parameter of decl:native-program::{owner} performs \
+         a HostIO computation, but it is kept as data"
+    )
+}
+
+fn refused_with(name: &str, expected: Answers, text: &str) {
     let out = tempfile::tempdir().unwrap();
     let built = build(name, out.path(), expected);
     assert_eq!(built.status.code(), Some(1), "{name}: {built:?}");
     let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(stderr.contains("[host_computation_as_data]"), "{name}: {stderr}");
+    assert!(stderr.contains(text), "{name}: {stderr}");
     assert!(!out.path().join("ken-starter").exists(), "{name}");
 }
 
@@ -124,4 +148,19 @@ rows! {
     agrees a_console_tree_performed: "tree_performed.ken", [("s\n", 2), ("s\n", 1)];
     agrees a_pure_step_whose_answer_type_is_a_parameter: "step_of_any_type_pure.ken", [("p\n", 2), ("p\n", 1)];
     agrees a_pure_step_whose_answer_type_is_undecided: "step_of_chosen_type_pure.ken", [("p\n", 2), ("p\n", 1)];
+    loop_keeps a_step_handed_on_in_a_lambda: "handed_on_wrapped.ken", [("p\n", 2), ("p\n", 1)];
+    loop_keeps a_step_handed_on_in_a_bind: "handed_on_bound.ken", [("p\n", 2), ("p\n", 1)];
+    loop_keeps a_step_handed_on_under_a_chosen_type: "handed_on_chosen_type.ken", [("p\n", 2), ("p\n", 1)];
+    loop_keeps a_step_handed_on_beside_a_performed_one: "handed_on_bare.ken", [("p\n", 3), ("s\n", 13)];
+    loop_keeps a_step_handed_on_in_a_lambda_beside_a_performed_one: "handed_on_wrapped_beside_performed.ken", [("p\n", 3), ("s\n", 13)];
+    loop_keeps a_step_handed_on_under_an_alias_type: "handed_on_alias_type.ken", [("", 40), ("", 41)];
+    loop_keeps a_step_handed_on_under_a_computed_type: "handed_on_computed_type.ken", [("", 40), ("", 41)];
+    loop_keeps a_step_handed_on_in_an_operand: "handed_on_in_operand.ken", [("s\n", 8), ("p\n", 4)];
+    loop_keeps a_step_handed_on_in_an_answer: "handed_on_in_answer.ken", [("s\n", 8), ("p\n", 3)];
+    loop_keeps a_step_handed_on_in_a_write: "handed_on_in_write.ken", [("s\n", 8), ("p\n", 1)];
+    tally_keeps a_step_handed_on_by_a_pure_function: "handed_on_by_pure.ken", [("s\n", 8), ("p\n", 3)];
+    agrees a_step_handed_on_and_performed: "handed_on_performed.ken", [("s\n", 7), ("s\n", 13)];
+    agrees a_pure_function_kept_beside_a_performed_step: "handed_on_pure_beside_performed.ken", [("p\n", 3), ("s\n", 13)];
+    agrees a_step_performed_before_a_write_and_at_the_end: "handed_on_performed_twice.ken", [("s\n", 8), ("s\np\n", 6)];
+    agrees a_step_performed_under_a_nested_pattern: "handed_on_nested_pattern.ken", [("s\n", 7), ("", 6)];
 }
