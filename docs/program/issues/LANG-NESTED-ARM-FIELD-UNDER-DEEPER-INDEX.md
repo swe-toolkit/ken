@@ -1,7 +1,7 @@
 ---
 id: LANG-NESTED-ARM-FIELD-UNDER-DEEPER-INDEX
 title: "A regression on main: when the outer index is Suc (Suc n), an inner match that refines n leaves the outer arm's own fields behind, and valid programs are refused with K0004. Refine a field solved to a term as well as one solved to a variable"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1

@@ -27,23 +27,27 @@ source use it.
   emitted again.
 - Computed from the objects, not built: for `V` at n = 1 to 5 the code would be
   263, 388, 515, 643 and 773 KB, steps of 125 to 130 KB.
-- **The difficulty (Architect):** a helper's body is emitted after its caller has
-  been defined, so its code is not known when the caller needs its name.
+- **A helper's finished body is known before its caller is defined** at five of the
+  six places that request one; at the sixth, `define_unit_body`, two lines change
+  places (measured on `c15208dc6`).
 - Programs and object listings: `/workspaces/ken/tmp/brackets-seq/`.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** Which facts decide that two helpers are
-  equal, and when that is known. Compare a key made of those facts with a
-  comparison of finished bodies. State what each costs in build time.
-- **AC-1.** No two transfer helpers in `V5`, `supervisor` or `line_service` have
-  identical code. State the object size of each before and after.
+- **AC-0: ruled** in `evt_4mftnbgfqhwzd`. Finished bodies are compared, with the
+  names they call; there is no key. Every request still runs every check.
+- **AC-1.** A CI row on `V5`: no two defined helpers are equal, and there are more
+  requests than definitions. `line_service` and `supervisor` are measured by hand
+  at the final tip, before and after, as object size and as code, and each runs once
+  against `ken run`.
 - **AC-2.** The Linux ABI exit rows that run today, and `rt_parity_native`
   in CI, pass unchanged.
-- **AC-3.** Two mutations, each red on a named row: leave one deciding fact out of
-  the key; put the source seat back. CI is green.
+- **AC-3.** Mutations: compare the signature only, and a named row's output changes;
+  add the source seat to the comparison, and the AC-1 row turns red. A unit test of
+  the comparison covers bodies that differ only in the function they call. CI is
+  green.
 
 ## Stop
 

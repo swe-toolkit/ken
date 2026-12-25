@@ -43,10 +43,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** Whether `ENOENT` from the read itself can mean
-  anything but a removed directory, and what an entry that has gone before its
-  status is asked for should give: left out, or an error as today. The spec
-  sentence goes to the spec enclave.
+- **AC-0: ruled** in `evt_6h8j2ypyr44xg`. `ENOENT` from the read itself is the end,
+  always. `ENOENT` from the status of one entry leaves that entry out, and the check
+  after it still runs.
 - **AC-1.** A row in each lane opens a directory, removes it, and reads: it gets
   `DirectoryEnd`, and again on the next read. The row makes the change itself,
   without timing.
