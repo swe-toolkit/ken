@@ -190,8 +190,14 @@ impl HostHandler for ScriptedHost {
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// Transition sentinel: retire or retarget when tree_mirror's first native
-/// refusal moves. It is now `list_to_bytes`, on a list that is neither a
-/// carried word nor fully known to the compiler.
+/// refusal moves. It is now the catalog's `readRange`, whose loop calls the
+/// caller's step in the first half of a bind: native code would perform the
+/// call where it is built (LANG-NATIVE-HOST-CALL-AS-DATA).
+/// LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL makes `readRange` build again.
+///
+/// Before that guard the first refusal was `list_to_bytes`, on a list that is
+/// neither a carried word nor fully known to the compiler: "list_to_bytes
+/// requires a statically shaped List UInt8 in native lowering".
 ///
 /// Before RT-NATIVE-BYTES-SLICE-RUNTIME-SPAN the first refusal was
 /// `bytes_slice` with a start known only at run time, in `digit` or
@@ -204,12 +210,12 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 ///
 /// Before RT-NATIVE-BRACKET-RESULT-MATCH-WRITING-ARMS the first refusal was
 /// "one checked-IH invocation resolves more than one authorized environment
-/// transport", at the two arms of `stage_bytes`. Reverting that package's
-/// planner change reddens this row with that text. A different first refusal is
-/// not evidence of this boundary. This is a diagnostic transition sentinel, not
-/// a normative behavior vector.
+/// transport", at the two arms of `stage_bytes`. Erasure now refuses before the
+/// planner runs, so this row does not watch that repair at present. A different
+/// first refusal is not evidence of this boundary. This is a diagnostic
+/// transition sentinel, not a normative behavior vector.
 #[test]
-fn tree_mirror_native_refuses_a_list_to_bytes_shape() {
+fn tree_mirror_native_refuses_the_step_call_in_read_range() {
     use ken_runtime::boundary_resource_profile::{
         BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
         RuntimeResourceLimitsV2,
@@ -250,13 +256,10 @@ fn tree_mirror_native_refuses_a_list_to_bytes_shape() {
                     profile,
                 )
                 .expect_err("native build now succeeds; replace this sentinel with parity rows");
-                assert_eq!(
-                    error.to_string(),
-                    concat!(
-                        "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
-                        "PrimitiveCall: list_to_bytes requires a statically shaped List UInt8 ",
-                        "in native lowering"
-                    ),
+                let text = error.to_string();
+                assert!(
+                    text.contains("Capability::System::IO::read_range_doubling")
+                        && text.contains("[host_computation_as_data]"),
                     "first native build refusal changed: {error:?}"
                 );
             })
