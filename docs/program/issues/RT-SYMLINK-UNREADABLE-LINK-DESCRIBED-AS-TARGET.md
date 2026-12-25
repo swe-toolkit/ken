@@ -1,7 +1,7 @@
 ---
 id: RT-SYMLINK-UNREADABLE-LINK-DESCRIBED-AS-TARGET
 title: "A metadata open that should follow a link describes the link itself when the user may not read it, so test -e says yes where GNU says no. Refuse it with PermissionDenied"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1

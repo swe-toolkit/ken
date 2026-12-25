@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-WC-MV-FAILURE-PATHS
 title: "wc prints no counts and no total when reading its list of names fails, and mv names the source where GNU names the destination for six causes of a failed rename"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

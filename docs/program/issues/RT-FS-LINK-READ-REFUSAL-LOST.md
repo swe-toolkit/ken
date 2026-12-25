@@ -1,7 +1,7 @@
 ---
 id: RT-FS-LINK-READ-REFUSAL-LOST
 title: "When the system will not let the user read a link, the path walk takes the entry for no link and gives the wrong reason. rm -f then says nothing and exits 0. Keep the refusal"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1
