@@ -24,11 +24,10 @@ and writes the result; it does no column arithmetic.
 4. [The tab size](#the-tab-size)
 5. [Converting the operands](#converting-the-operands)
 6. [Reading a file](#reading-a-file)
-7. [Reading standard input](#reading-standard-input)
-8. [Output and messages](#output-and-messages)
-9. [Exit codes](#exit-codes)
-10. [Divergences from GNU](#divergences-from-gnu)
-11. [Authoring findings](#authoring-findings)
+7. [Output and messages](#output-and-messages)
+8. [Exit codes](#exit-codes)
+9. [Divergences from GNU](#divergences-from-gnu)
+10. [Authoring findings](#authoring-findings)
 
 ## What the output satisfies
 
@@ -59,24 +58,33 @@ once, and every chunk of every input is converted with it.
 ```ken
 program capabilities FS APartial FollowWithinScope
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze)
-
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
-import Capability.System.IO (readAt)
+import Capability.System.IO
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readFileChunk,
+    readStdinChunk,
+    repeat_turns)
 
 import Capability.System.Resource
-  (ResourceBodyErr,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
+  (ResourceBodyResult,
     ResourceBracketResult,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
+    resource_as_error,
+    resource_bracket_end,
     withBuffer,
     withResource)
 
@@ -474,86 +482,109 @@ proc convert_operand
     : HostIO APartial Outcome
     visits [FS, Console] =
   match equals (t "-") (bytes_to_list operand) {
-    True ↦ convert_source step stdin_chunk source_doublings (0 : Int) state too_long;
+    True ↦ convert_source step (λ_. readStdinChunk APartial) state;
     False ↦ convert_file cap step state operand
   }
 ```
 
-`convert_source` reads a file or standard input chunk by chunk. It writes
-what a chunk gives before it reads the next, so memory does not grow with
-the input. The loop is structural recursion on a closed depth, as in
-`Capability.System.IO.readRange`: each level runs the level below it twice,
-so 54 levels make at most `2^54` reads. Each read returns at least one octet
-before the end, so an input shorter than `2^54` octets is always read whole.
+`convert_source` reads a file or standard input chunk by chunk, with `repeat_turns`
+from `Capability.System.IO`. `convert_chunk` writes what a chunk gives before the
+next is read, so memory does not grow with the input. Standard input has no offset,
+so its source ignores the one it is given. A second `-` finds standard input at its
+end and adds nothing.
+
+The loop makes at most 2^54 reads. Past that the input would be reported with
+`File too large`, and the exit code would be 1. No real run gets there. Under
+`ken run` a read of a single octet took 0.09 seconds of processor time, so the
+bound is over 50 million years away.
 
 ```ken
-data Chunk = Octets Bytes | EndOfInput | ReadFailed Bytes
+-- The offset of the next chunk, and the state before it.
+data Place = MkPlace Int UnexpandState
 
 -- `source` reads the chunk at an offset.
 proc convert_source
       (step : UnexpandState → List UInt8 → UnexpandStep)
-      (source : Int → HostIO APartial Chunk)
-      (depth : Nat)
-      (offset : Int)
+      (source : Int → HostIO APartial InputChunk)
       (state : UnexpandState)
-      (next : Int → UnexpandState → HostIO APartial Outcome)
     : HostIO APartial Outcome
     visits [FS, Console] =
-  match depth {
-    Suc half ↦
-      convert_source
-        step
-        source
-        half
-        offset
-        state
-        (λreached carried. convert_source step source half reached carried next);
-    Zero ↦
+  host_bind
+    APartial
+    (Turn Place Outcome)
+    Outcome
+    (repeat_turns
+      APartial
+      Place
+      Outcome
+      (convert_chunk step source)
+      loop_doublings
+      (MkPlace (0 : Int) state))
+    (λturn.
+      host_pure
+        APartial
+        Outcome
+        (match turn {
+          Done outcome ↦ outcome;
+          Again (MkPlace _ reached) ↦ Unreadable reached file_too_large
+        }))
+
+proc convert_chunk
+      (step : UnexpandState → List UInt8 → UnexpandStep)
+      (source : Int → HostIO APartial InputChunk)
+      (place : Place)
+    : HostIO APartial (Turn Place Outcome)
+    visits [FS, Console] =
+  match place {
+    MkPlace offset state ↦
       host_bind
         APartial
-        Chunk
-        Outcome
+        InputChunk
+        (Turn Place Outcome)
         (source offset)
         (λchunk.
           match chunk {
-            EndOfInput ↦ host_pure APartial Outcome (Converted state);
-            ReadFailed why ↦ host_pure APartial Outcome (Unreadable state why);
-            Octets octets ↦
+            InputEnd ↦ stop (Converted state);
+            InputFailed e ↦ stop (Unreadable state (resource_reason e));
+            InputOctets octets ↦
               match step state (bytes_to_list octets) {
                 MkUnexpandStep emitted carried ↦
                   host_bind
                     APartial
                     Bool
-                    Outcome
+                    (Turn Place Outcome)
                     (put emitted)
                     (λwritten.
                       match written {
-                        False ↦ host_pure APartial Outcome WriteFailed;
-                        True ↦ next (add_int offset (bytes_length octets)) carried
+                        False ↦ stop WriteFailed;
+                        True ↦
+                          host_pure
+                            APartial
+                            (Turn Place Outcome)
+                            (Again
+                              Place
+                              Outcome
+                              (MkPlace (add_int offset (bytes_length octets)) carried))
                       })
               }
           })
   }
 
--- Reached only after 2^54 reads.
-fn too_long (_offset : Int) (state : UnexpandState) : HostIO APartial Outcome =
-  host_pure APartial Outcome (Unreadable state file_too_large)
+fn stop (outcome : Outcome) : HostIO APartial (Turn Place Outcome) =
+  host_pure APartial (Turn Place Outcome) (Done Place Outcome outcome)
 
-const source_doublings : Nat = mul six (Suc (Suc (Suc six)))
-
-const six : Nat = Suc (Suc four)
-
--- The octets asked for in one read.
+-- The size of the buffer for a file.
 const chunk_capacity : Int = 4096
 ```
 
 ## Reading a file
 
-A file is opened for reading and read with `readAt` through a 4096-octet
+A file is opened for reading and read with `readFileChunk` through a 4096-octet
 buffer. `withResource` and `withBuffer` release the file and the buffer.
 When a release fails, they return the error of the body that ran, but not
 its value. The state must survive a failed release, so each body here
-returns its `Outcome` as its error, whether it succeeded or not.
+returns its `Outcome` as its error, with `resource_as_error` from
+`Capability.System.Resource`.
 
 ```ken
 proc convert_file
@@ -590,69 +621,31 @@ proc convert_open
       (file : Resource ResourceKind.FsHandle)
     : HostIO APartial (ResourceBodyResult Outcome Outcome)
     visits [FS, Console] =
-  host_bind
+  resource_as_error
     APartial
-    (Result ResourceError (ResourceBracketResult Outcome Outcome))
-    (ResourceBodyResult Outcome Outcome)
-    (withBuffer APartial Outcome Outcome chunk_capacity (convert_buffered step state file))
-    (λbuffered.
-      host_pure
+    Outcome
+    (host_bind
+      APartial
+      (Result ResourceError (ResourceBracketResult Outcome Outcome))
+      Outcome
+      (withBuffer
         APartial
-        (ResourceBodyResult Outcome Outcome)
-        (ResourceBodyErr
-          Outcome
+        Outcome
+        Outcome
+        chunk_capacity
+        (λbuffer.
+          resource_as_error
+            APartial
+            Outcome
+            (convert_source step (readFileChunk APartial file buffer) state)))
+      (λbuffered.
+        host_pure
+          APartial
           Outcome
           (match buffered {
             Err e ↦ Unreadable state (resource_reason e);
             Ok bracket ↦ bracket_outcome state bracket
           })))
-
-proc convert_buffered
-      (step : UnexpandState → List UInt8 → UnexpandStep)
-      (state : UnexpandState)
-      (file : Resource ResourceKind.FsHandle)
-      (buffer : BufferHandle)
-    : HostIO APartial (ResourceBodyResult Outcome Outcome)
-    visits [FS, Console] =
-  host_bind
-    APartial
-    Outcome
-    (ResourceBodyResult Outcome Outcome)
-    (convert_source step (file_chunk file buffer) source_doublings (0 : Int) state too_long)
-    (λoutcome.
-      host_pure
-        APartial
-        (ResourceBodyResult Outcome Outcome)
-        (ResourceBodyErr Outcome Outcome outcome))
-
-proc file_chunk
-      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (offset : Int)
-    : HostIO APartial Chunk
-    visits [FS] =
-  host_bind
-    APartial
-    (Result ResourceError ReadProgress)
-    Chunk
-    (readAt APartial file offset buffer (MkBufferWindow (0 : Int) chunk_capacity))
-    (λobserved.
-      match observed {
-        Err e ↦ host_pure APartial Chunk (ReadFailed (resource_reason e));
-        Ok ReadProgress.ReadEof ↦ host_pure APartial Chunk EndOfInput;
-        Ok (ReadProgress.ReadSome span _) ↦
-          host_bind
-            APartial
-            (Result ResourceError Bytes)
-            Chunk
-            (freeze APartial buffer span)
-            (λfrozen.
-              host_pure
-                APartial
-                Chunk
-                (match frozen {
-                  Err e ↦ ReadFailed (resource_reason e);
-                  Ok octets ↦ Octets octets
-                }))
-      })
 
 -- `before` is the state the file was given. It is used only for a release
 -- error without the body's outcome, which cannot happen here: every body
@@ -660,11 +653,10 @@ proc file_chunk
 fn bracket_outcome
       (before : UnexpandState) (bracket : ResourceBracketResult Outcome Outcome)
     : Outcome =
-  match bracket {
-    ResourceBracketOk outcome ↦ outcome;
-    ResourceBracketBodyError outcome ↦ outcome;
-    ResourceBracketReleaseError e ↦ Unreadable before (resource_reason e);
-    ResourceBracketBodyAndReleaseError outcome e ↦ unreleased outcome (resource_reason e)
+  match resource_bracket_end Outcome bracket {
+    ResourceReleased outcome ↦ outcome;
+    ResourceNoValue e ↦ Unreadable before (resource_reason e);
+    ResourceUnreleased outcome e ↦ unreleased outcome (resource_reason e)
   }
 
 -- As in GNU, a failed release is reported in place of a failed read.
@@ -674,32 +666,6 @@ fn unreleased (outcome : Outcome) (why : Bytes) : Outcome =
     Unreadable state _ ↦ Unreadable state why;
     WriteFailed ↦ WriteFailed
   }
-```
-
-## Reading standard input
-
-Standard input has no offset, so its source ignores the one it is given. A
-second `-` finds standard input at its end and adds nothing.
-
-```ken
-proc stdin_chunk (_offset : Int) : HostIO APartial Chunk visits [Console] =
-  host_bind
-    APartial
-    (Result IOError ReadResult)
-    Chunk
-    (host_console
-      APartial
-      (Result IOError ReadResult)
-      (read ConsoleStream.Stdin chunk_capacity))
-    (λobserved.
-      host_pure
-        APartial
-        Chunk
-        (match observed {
-          Err cause ↦ ReadFailed (io_error_text cause);
-          Ok ReadResult.Eof ↦ EndOfInput;
-          Ok (ReadResult.Chunk octets) ↦ Octets octets
-        }))
 ```
 
 ## Output and messages
@@ -806,12 +772,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 ## Authoring findings
 
-- **`readRange` does not cover standard input.** Its `ReadRangeFailed`
-  returns the state it reached, so for files alone this tool could go on from
-  the octets it had converted. Standard input needs a loop of the tool's own,
-  and `convert_source` runs that loop over `readAt` for files too, so that
-  both share one path. A `readRange` over any source of chunks would replace
-  it.
 - **A failed release drops the body's value.** `withResource` returns the
   body's error beside the release error, but not the body's value. A client
   that needs the value has to return it as an error, as `convert_file` does.
@@ -825,8 +785,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   of 1000 was stopped after 75 s, on a busy machine where a short line took
   34 s. The test of the read boundary keeps its columns small with BS. The
   repair belongs to the package.
-- **Copied code.** The options loop is copied from `examples/sort`, `after`
-  and `equals` from `examples/numfmt`, and the standard input loop from both.
-  No catalog function matches a literal against an argument, or reads standard
-  input to its end. The digits are read by `Data.Numeric.Binary` instead of
+- **Copied code.** The options loop is copied from `examples/sort`, and `after`
+  and `equals` from `examples/numfmt`. No catalog function matches a literal
+  against an argument. The digits are read by `Data.Numeric.Binary` instead of
   the arithmetic in `examples/expand`.

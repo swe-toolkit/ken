@@ -45,7 +45,7 @@ import Algorithm.Sorting.Dedup (dedup)
 
 import Algorithm.Sorting.MergeSort (merge_sort, merge_sort_agrees)
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
@@ -55,13 +55,19 @@ import Capability.System.ErrorText
   (errno_text, io_error_errno, io_error_text, resource_io_error)
 
 import Capability.System.IO
-  (ReadRangeComplete,
+  (FileExceeded,
+    FileFold,
+    FileFolded,
+    FileUnopenable,
+    FileUnreadable,
+    ReadRangeComplete,
     ReadRangeEnd,
     ReadRangeEof,
     ReadRangeError,
     ReadRangeFailed,
     ReadRangeShort,
     ReadRangeStepFailed,
+    foldStdin,
     readRange)
 
 import Capability.System.Resource
@@ -81,8 +87,6 @@ import Core.Classes.LawfulClasses
 import Core.Logic.Transport (cong)
 
 import Data.Collections.Derived (eq_from_ord, list_append, map, sort)
-
-import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Text.Lines (is_newline, lines)
 
@@ -796,7 +800,7 @@ proc read_operand
     : HostIO APartial Reading
     visits [FS, Console] =
   match is_dash (bytes_to_list operand) {
-    True ↦ read_stdin read_doublings (t "") too_long;
+    True ↦ read_stdin;
     False ↦ read_file cap operand
   }
 
@@ -829,44 +833,33 @@ fn without_newline (entry : List UInt8) : List UInt8 =
   }
 ```
 
-Standard input is read up to 4096 octets at a time until it ends. The loop
-is structural recursion on a closed depth, as in
-`Capability.System.IO.readRange`: each level runs the level below it twice,
-so 54 levels make at most `2^54` reads. Each read returns at least one octet
-before the end, so input shorter than `2^54` octets is always read whole. A
-second `-` finds standard input at its end and adds no lines.
+Standard input is read to its end by `foldStdin` from `Capability.System.IO`, up to
+4096 octets at a time. A second `-` finds standard input at its end and adds no
+lines.
+
+`foldStdin` makes at most 2^54 reads. Past that the run would end with
+`sort: read failed: -: File too large` and exit 2. No real run gets there. Under
+`ken run` a read of a single octet took 0.05 seconds of processor time, so the
+bound is over 20 million years away. The input is held, so memory runs out long
+before.
 
 ```ken
-proc read_stdin
-      (depth : Nat) (seen : Bytes) (next : Bytes → HostIO APartial Reading)
-    : HostIO APartial Reading
-    visits [Console] =
-  match depth {
-    Zero ↦
-      host_bind
+proc read_stdin : HostIO APartial Reading visits [Console] =
+  host_bind
+    APartial
+    (FileFold Bytes)
+    Reading
+    (foldStdin APartial Bytes (t "") bytes_concat)
+    (λended.
+      host_pure
         APartial
-        (Result IOError ReadResult)
         Reading
-        (host_console
-          APartial
-          (Result IOError ReadResult)
-          (read ConsoleStream.Stdin (4096 : Int)))
-        (λobserved.
-          match observed {
-            Err cause ↦ host_pure APartial Reading (read_failed (t "-") (io_error_text cause));
-            Ok ReadResult.Eof ↦ host_pure APartial Reading (Records (records seen));
-            Ok (ReadResult.Chunk chunk) ↦ next (bytes_concat seen chunk)
-          });
-    Suc half ↦ read_stdin half seen (λmore. read_stdin half more next)
-  }
-
--- Reached only after 2^54 reads.
-proc too_long (_seen : Bytes) : HostIO APartial Reading visits [Console] =
-  host_pure APartial Reading (read_failed (t "-") file_too_large)
-
-const read_doublings : Nat = mul six (Suc (Suc (Suc six)))
-
-const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
+        (match ended {
+          FileFolded contents ↦ Records (records contents);
+          FileUnopenable cause ↦ read_failed (t "-") (io_error_text cause);
+          FileUnreadable _ e ↦ read_failed (t "-") (resource_reason e);
+          FileExceeded _ ↦ read_failed (t "-") file_too_large
+        }))
 ```
 
 A file is read with `readRange` from offset 0 through a 4096-octet buffer,

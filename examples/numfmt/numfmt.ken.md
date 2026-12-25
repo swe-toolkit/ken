@@ -36,11 +36,23 @@ there are none.
 ```ken
 program capabilities FS APartial
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.ErrorText (errno_text, io_error_text)
+import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
+
+import Capability.System.IO
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readStdinChunk,
+    repeat_turns)
 
 import Core.Classes.LawfulClasses (leq_nat)
 
@@ -63,11 +75,21 @@ proc main
         BadScale name ↦ complain (bad_scale name) (ExitCode.Failure 1);
         Run scale operands ↦
           match operands {
-            Nil ↦ read_lines scale read_doublings (Nil UInt8) too_long;
+            Nil ↦ read_lines scale;
             Cons _ _ ↦
-              report
-                (scale_operands scale (t "") operands)
-                (λ_. host_pure APartial ExitCode ExitCode.Success)
+              host_bind
+                APartial
+                (Turn (List UInt8) ExitCode)
+                ExitCode
+                (report (scale_operands scale (t "") operands))
+                (λturn.
+                  host_pure
+                    APartial
+                    ExitCode
+                    (match turn {
+                      Again _ ↦ ExitCode.Success;
+                      Done code ↦ code
+                    }))
           }
       }
   }
@@ -312,40 +334,53 @@ longest line and not with the input. A last line without LF is a number too,
 and its result has no LF either, as GNU prints it. An empty line is an
 invalid number; empty input prints nothing.
 
-The loop is structural recursion on a closed depth, as in
-`Capability.System.IO.readRange`: each level runs the level below it twice,
-so 54 levels make at most `2^54` reads. Each read returns at least one octet
-before the end, so input shorter than `2^54` octets is always read whole.
+`read_chunk` is one turn of the loop `repeat_turns` from `Capability.System.IO`. It
+goes on with the unfinished line, or is done with the exit code.
+
+The loop makes at most 2^54 reads. Past that the run would end with
+`numfmt: error reading input: File too large` and exit 1. No real run gets there.
+Under `ken run` a read of a single octet took 0.17 seconds of processor time, so
+the bound is over 90 million years away.
 
 ```ken
-proc read_lines
-      (scale : HumanScale)
-      (depth : Nat)
-      (line : List UInt8)
-      (next : List UInt8 → HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
-    visits [Console] =
-  match depth {
-    Zero ↦ read_chunk scale line next;
-    Suc half ↦ read_lines scale half line (λunfinished. read_lines scale half unfinished next)
-  }
+proc read_lines (scale : HumanScale) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Turn (List UInt8) ExitCode)
+    ExitCode
+    (repeat_turns APartial (List UInt8) ExitCode (read_chunk scale) loop_doublings (Nil UInt8))
+    (λturn.
+      match turn {
+        Done code ↦ host_pure APartial ExitCode code;
+        Again _ ↦ read_failed file_too_large
+      })
 
 proc read_chunk
-      (scale : HumanScale) (line : List UInt8) (next : List UInt8 → HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (scale : HumanScale) (line : List UInt8)
+    : HostIO APartial (Turn (List UInt8) ExitCode)
     visits [Console] =
   host_bind
     APartial
-    (Result IOError ReadResult)
-    ExitCode
-    (host_console APartial (Result IOError ReadResult) (read ConsoleStream.Stdin (4096 : Int)))
-    (λobserved.
-      match observed {
-        Err cause ↦ read_failed (io_error_text cause);
-        Ok ReadResult.Eof ↦ last_line scale (in_order line (Nil UInt8));
-        Ok (ReadResult.Chunk chunk) ↦
-          report (scale_chunk scale (t "") line (bytes_to_list chunk)) next
+    InputChunk
+    (Turn (List UInt8) ExitCode)
+    (readStdinChunk APartial)
+    (λchunk.
+      match chunk {
+        InputFailed e ↦ stop (read_failed (resource_reason e));
+        InputEnd ↦ stop (last_line scale (in_order line (Nil UInt8)));
+        InputOctets octets ↦ report (scale_chunk scale (t "") line (bytes_to_list octets))
       })
+
+proc stop
+      (ending : HostIO APartial ExitCode)
+    : HostIO APartial (Turn (List UInt8) ExitCode)
+    visits [Console] =
+  host_bind
+    APartial
+    ExitCode
+    (Turn (List UInt8) ExitCode)
+    ending
+    (λcode. host_pure APartial (Turn (List UInt8) ExitCode) (Done (List UInt8) ExitCode code))
 
 proc last_line
       (scale : HumanScale) (line : List UInt8)
@@ -357,17 +392,21 @@ proc last_line
       match number line {
         None ↦ refuse line;
         Some value ↦
-          emit (human_size scale value) (λ_. host_pure APartial ExitCode ExitCode.Success)
+          host_bind
+            APartial
+            Bool
+            ExitCode
+            (emit (human_size scale value))
+            (λwritten.
+              host_pure
+                APartial
+                ExitCode
+                (match written {
+                  False ↦ write_failed;
+                  True ↦ ExitCode.Success
+                }))
       }
   }
-
--- Reached only after 2^54 reads.
-proc too_long (_line : List UInt8) : HostIO APartial ExitCode visits [Console] =
-  read_failed file_too_large
-
-const read_doublings : Nat = mul six (Suc (Suc (Suc six)))
-
-const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
 ```
 
 ## Output and messages
@@ -383,38 +422,66 @@ An unknown SCALE is quoted the same way:
     numfmt: invalid number: 'a\'b'
 
 ```ken
--- Writes the results, then names the refused number or goes on to `next`
--- with the unfinished line.
+-- Writes the results, and then names the refused number or goes on with the
+-- unfinished line.
 proc report
-      (progress : Progress) (next : List UInt8 → HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (progress : Progress)
+    : HostIO APartial (Turn (List UInt8) ExitCode)
     visits [Console] =
   match progress {
-    Stopped output refused ↦ emit output (λ_. refuse refused);
-    Going output line ↦ emit output (λ_. next line)
+    Stopped output refused ↦
+      stop
+        (host_bind
+          APartial
+          Bool
+          ExitCode
+          (emit output)
+          (λwritten.
+            match written {
+              False ↦ host_pure APartial ExitCode write_failed;
+              True ↦ refuse refused
+            }));
+    Going output line ↦
+      host_bind
+        APartial
+        Bool
+        (Turn (List UInt8) ExitCode)
+        (emit output)
+        (λwritten.
+          host_pure
+            APartial
+            (Turn (List UInt8) ExitCode)
+            (match written {
+              False ↦ Done (List UInt8) ExitCode write_failed;
+              True ↦ Again (List UInt8) ExitCode line
+            }))
   }
 
--- Writes `output` to stdout, then runs `next`. Empty output is not written.
--- A failed write prints `numfmt: write error` and exits 3. `next` is a
--- function so that what follows is built only after the write.
-proc emit
-      (output : Bytes) (next : Unit → HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
-    visits [Console] =
+-- Whether `output` was written to stdout. Empty output is not written. A failed
+-- write prints `numfmt: write error`.
+proc emit (output : Bytes) : HostIO APartial Bool visits [Console] =
   match eq_int (bytes_length output) (0 : Int) {
-    True ↦ next MkUnit;
+    True ↦ host_pure APartial Bool True;
     False ↦
       host_bind
         APartial
         (Result IOError Unit)
-        ExitCode
+        Bool
         (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
         (λwritten.
           match written {
-            Err _ ↦ complain (t "numfmt: write error") (ExitCode.Failure 3);
-            Ok _ ↦ next MkUnit
+            Ok _ ↦ host_pure APartial Bool True;
+            Err _ ↦
+              host_bind
+                APartial
+                ExitCode
+                Bool
+                (complain (t "numfmt: write error") write_failed)
+                (λ_. host_pure APartial Bool False)
           })
   }
+
+const write_failed : ExitCode = ExitCode.Failure 3
 
 proc refuse (text : List UInt8) : HostIO APartial ExitCode visits [Console] =
   complain (bytes_concat (t "numfmt: invalid number: ") (quoted text)) (ExitCode.Failure 2)
@@ -449,9 +516,17 @@ proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode vis
         APartial
         ExitCode
         (match written {
-          Err _ ↦ ExitCode.Failure 3;
+          Err _ ↦ write_failed;
           Ok _ ↦ code
         }))
+
+-- A host error has the C library's text. Every other resource failure is the
+-- tool's own and has no errno.
+fn resource_reason (failure : ResourceError) : Bytes =
+  match resource_io_error failure {
+    Some cause ↦ io_error_text cause;
+    None ↦ t "Unrecognized error"
+  }
 
 const file_too_large : Bytes = errno_text 27
 
