@@ -525,6 +525,9 @@ promising delivery.
 After `Err`, the host may already have accepted a prefix of the bytes. No
 later operation, including `ConsoleOp.Flush`, delivers the unwritten suffix
 of that write.
+`ConsoleOp.Write` with any payload, including empty bytes, and
+`ConsoleOp.Flush` both return `Err IOError.Unsupported` on
+`ConsoleStream.Stdin`.
 
 The **interaction tree** over a signature `E` with result `R`:
 
