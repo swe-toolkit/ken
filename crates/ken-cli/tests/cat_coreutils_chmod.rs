@@ -197,9 +197,10 @@ impl Row {
         self
     }
 
-    /// As `prints`, for a walk through a directory. Its entries come in the
-    /// host's order, so the lines of each stream are compared as a set, and
-    /// each directory has to come before what is in it.
+    /// As `prints`, for a walk through a directory. GNU goes through the entries
+    /// of each directory in the order in which the host lists them, and an entry
+    /// comes before what is in it. Another host lists them in another order, so
+    /// GNU's lines are put into the order of this one before they are compared.
     fn walks(mut self, lines: &[&str]) -> Row {
         self.walks = true;
         self.prints(lines)
@@ -319,26 +320,41 @@ fn expected_tree(setup: &[Setup], sets: &[(&str, u32)]) -> Tree {
     tree
 }
 
-fn sorted_lines(text: &str) -> String {
-    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
-    lines.sort_unstable();
-    lines.concat()
-}
-
 /// The name that a line of `-v` or `-c` is about, without a slash at its end.
 fn named(line: &str) -> Option<&str> {
     Some(line.split('\'').nth(1)?.trim_end_matches('/'))
 }
 
-/// A line on something inside a directory that comes before the directory's own.
-fn too_early(stdout: &str) -> Option<&str> {
-    let names: Vec<&str> = stdout.lines().filter_map(named).collect();
-    stdout.lines().enumerate().find_map(|(at, line)| {
-        let parent = named(line)?.rsplit_once('/')?.0;
-        let own = |name: &&str| *name == parent;
-        let later = names[at..].iter().any(own) && !names[..at].iter().any(own);
-        later.then_some(line)
-    })
+/// Where a walk through `operands` comes to `name`: the operand, and then in each
+/// directory on the way the place that the host gives the next one. The place of
+/// a directory is less than that of anything in it.
+fn place(name: &str, operands: &[String], root: &Path) -> Vec<usize> {
+    let covers = |operand: &str| {
+        let rest = name.strip_prefix(operand);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let starts = operands.iter().map(|operand| operand.trim_end_matches('/'));
+    let owners = starts.enumerate().filter(|(_, operand)| covers(operand));
+    let owner = owners.max_by_key(|(_, operand)| operand.len());
+    let (at, operand) = owner.unwrap_or((0, name));
+    let mut place = vec![at];
+    let mut directory = root.join(operand);
+    for part in name[operand.len()..]
+        .split('/')
+        .filter(|part| !part.is_empty())
+    {
+        let mut entries = std::fs::read_dir(&directory).unwrap();
+        let at = entries.position(|entry| entry.unwrap().file_name() == part);
+        place.push(at.unwrap_or_else(|| panic!("{directory:?} has no {part}")));
+        directory.push(part);
+    }
+    place
+}
+
+fn in_host_order(text: &str, operands: &[String], root: &Path) -> String {
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    lines.sort_by_cached_key(|line| named(line).map(|name| place(name, operands, root)));
+    lines.concat()
 }
 
 /// The names that differ, with what each tree has there.
@@ -498,21 +514,14 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
             continue;
         }
         let expected = (row.code.to_string(), row.stdout.clone(), row.stderr.clone());
-        let (mut stdout, mut stderr) = (read("stdout"), read("stderr"));
         let expected = if row.walks {
-            if let Some(line) = too_early(&stdout) {
-                failures.push(format!("{args:?}\n  {line:?} comes before its directory"));
-            }
-            (stdout, stderr) = (sorted_lines(&stdout), sorted_lines(&stderr));
-            (
-                expected.0,
-                sorted_lines(&expected.1),
-                sorted_lines(&expected.2),
-            )
+            // `tree` has opened every directory.
+            let ordered = |text: &str| in_host_order(text, args, &root);
+            (expected.0, ordered(&expected.1), ordered(&expected.2))
         } else {
             expected
         };
-        let seen = (read("code"), stdout, stderr);
+        let seen = (read("code"), read("stdout"), read("stderr"));
         if seen != expected {
             failures.push(format!(
                 "{args:?}\n  gave     {seen:?}\n  expected {expected:?}"
@@ -1566,8 +1575,14 @@ fn ken_run(dir: &Path, redirection: &str, args: &[&str]) -> (Option<i32>, String
 }
 
 /// AC-1 and AC-3, through `ken run`. Promise class: normative compatibility
-/// vector. The entries of a directory come in the host's order, as GNU has them
-/// in a directory of at most 10,000.
+/// vector.
+///
+/// MEASURED: the order of the lines for a directory with 13 entries against the
+/// order in which the host lists them. The row tests compare the lines of every
+/// walk in the same way. CLAIMED: the order is GNU's. GNU `chmod -Rv` gave exactly
+/// the host's order for eight trees on tmpfs and seven on ext4, of 2 to 10,001
+/// entries in a directory and up to four levels. THE GAP: the eighth on ext4, a
+/// directory of 10,001 entries, a stated divergence.
 #[test]
 fn ken_run_changes_a_tree_in_the_order_of_the_host() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();

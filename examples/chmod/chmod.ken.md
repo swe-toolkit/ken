@@ -1650,14 +1650,15 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
 - **A closed standard output** takes every line, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
 - **The order of a large directory.** The entries of a directory are changed in the
-  host's order. GNU does the same up to 10,000 entries, and goes by inode numbers
-  from 10,001. The modes and the exit code are the same, and only the order of the
-  messages differs. There is no row: an entry takes the tool 0.13 seconds, so one
-  would take 22 minutes.
+  host's order. GNU does the same up to 10,000 entries. From 10,001 it goes by inode
+  numbers on ext4, and keeps the host's order on tmpfs. The modes and the exit code
+  are the same, and only the order of the messages differs. There is no row: an
+  entry takes the tool 0.13 seconds, so one would take 22 minutes.
 
 **A dropped set-group-ID bit** was not compared with GNU. When the file's group is
-not one of the user's, the kernel may drop that bit without an error. `-v` and `-c`
-then name the mode that was asked for, and the exit code is 0.
+not one of the user's, the kernel may drop that bit without an error. `-v` then names
+the mode that was asked for, and the exit code is 0. `-c` does the same if that mode
+differs from the one before, and otherwise says nothing.
 
 ## Authoring findings
 
