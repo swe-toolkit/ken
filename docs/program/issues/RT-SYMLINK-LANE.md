@@ -1,7 +1,7 @@
 ---
 id: RT-SYMLINK-LANE
 title: "cat LINK, wc LINK and ls LINKDIR fail with Capability denied even when the link stays inside the granted directory. ADR 0017's FollowWithinScope policy has no native code, and nothing ever grants it. Let a program follow a link that stays in scope"
-status: active
+status: merged
 owner: foundation
 size: M
 tier: T1
