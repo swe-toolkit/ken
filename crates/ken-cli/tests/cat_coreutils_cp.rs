@@ -1796,12 +1796,12 @@ fn holes_in_a_file_are_copied_as_zeros() {
         (Some(0), "", "")
     );
     let space = |name: &str| std::fs::metadata(dir.path().join(name)).unwrap().blocks() * 512;
+    for name in ["s", "t", "e/s", "e/t"] {
+        let seen = std::fs::read(dir.path().join(name)).unwrap();
+        assert!(seen == contents, "{name} has other contents");
+    }
     for (source, copy) in [("s", "e/s"), ("t", "e/t")] {
         assert!(space(source) < contents.len() as u64, "{source} has holes");
-        for name in [source, copy] {
-            let seen = std::fs::read(dir.path().join(name)).unwrap();
-            assert!(seen == contents, "{name} has other contents");
-        }
         assert!(space(copy) >= contents.len() as u64, "{copy} has holes");
     }
 }
