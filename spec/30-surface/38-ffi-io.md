@@ -1734,8 +1734,9 @@ or `/.`, the result must be a directory.
   symlink in a sticky, world-writable directory is followed only if the
   effective user or that directory's owner owns it; otherwise the answer is
   `PermissionDenied`.
-- Under either policy, a symlink whose text the effective user may not read
-  gives `PermissionDenied`.
+- Under either policy, if the host cannot tell whether an entry on the way is
+  a symlink, or cannot read a symlink's text or owner, the operation answers
+  with that error.
 
 The operand `.` and a followed link that resolves to the FS root name the
 same directory. Once the usual authority and access checks pass, opening it

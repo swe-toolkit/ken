@@ -208,9 +208,10 @@ checking in order, all fail-closed:
    last few stay open, and an earlier one is entered again from the root by its
    names. More than 40 links is the host's own `ELOOP`. A link in a sticky,
    world-writable directory is followed only if the effective user or the
-   directory's owner owns it; otherwise the answer is `PermissionDenied`. Under
-   either policy, a link whose text the effective user may not read gives
-   `PermissionDenied`. An operation on the entry itself
+   directory's owner owns it; otherwise the answer is `PermissionDenied`.
+   Under either policy, if the host cannot tell whether an entry on the way is
+   a symlink, or cannot read a symlink's text or owner, the operation answers
+   with that error. An operation on the entry itself
    (create-new, create-directory, remove, rename, and `file_metadata` without
    that suffix) never follows the last component, so the policy does not apply
    to it. The walk is one function in `ken-host`, using `openat(O_NOFOLLOW)`
