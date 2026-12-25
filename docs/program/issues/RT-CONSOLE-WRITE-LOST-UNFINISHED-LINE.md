@@ -1,7 +1,7 @@
 ---
 id: RT-CONSOLE-WRITE-LOST-UNFINISHED-LINE
 title: "A write to standard output says Ok while an unfinished line is still in the host's buffer, and the error at exit is dropped. cat, tail, tac and others lose output and exit 0. Report the failure from the write"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

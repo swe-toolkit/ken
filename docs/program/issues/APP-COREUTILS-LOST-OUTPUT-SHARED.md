@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LOST-OUTPUT-SHARED
 title: "mv -v gives a reason for a lost line where GNU gives none. mkdir and rm each carry the same record of lost output that gets it right: share one, and use it in mv"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2
