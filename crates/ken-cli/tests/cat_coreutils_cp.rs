@@ -1831,27 +1831,34 @@ fn a_failure_half_way_is_reported() {
 }
 
 /// AC-1. Promise class: normative compatibility vector. GNU copies the entries of
-/// a folder in the order of their inode numbers; the names are made in another
-/// order here. A closed standard output takes every line, with exit 0; GNU prints
+/// a folder in the order of their inode numbers. Some file systems list a folder
+/// in the order in which its names were made, or in reverse, so some names are
+/// given anew here, and the test first makes sure that its order is neither.
+///
+/// A closed standard output takes every line, with exit 0; GNU prints
 /// `write error: Bad file descriptor` and exits 1, which is a stated divergence.
 #[test]
 fn entries_are_copied_in_inode_order() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
-    std::fs::create_dir(dir.path().join("d")).unwrap();
+    let folder = dir.path().join("d");
+    std::fs::create_dir(&folder).unwrap();
     for name in ["f5", "f2", "f9", "f7", "f1", "f8", "f3", "f6", "f4"] {
-        std::fs::write(dir.path().join("d").join(name), name).unwrap();
+        std::fs::write(folder.join(name), name).unwrap();
     }
-    let mut names: Vec<(u64, String)> = std::fs::read_dir(dir.path().join("d"))
+    for (old, new) in [("f2", "g2"), ("f8", "g8"), ("f1", "g1")] {
+        std::fs::rename(folder.join(old), folder.join(new)).unwrap();
+    }
+    let listed: Vec<(u64, String)> = std::fs::read_dir(&folder)
         .unwrap()
         .map(|entry| entry.unwrap())
         .map(|entry| {
-            (
-                entry.metadata().unwrap().ino(),
-                entry.file_name().into_string().unwrap(),
-            )
+            let name = entry.file_name().into_string().unwrap();
+            (entry.metadata().unwrap().ino(), name)
         })
         .collect();
+    let mut names = listed.clone();
     names.sort();
+    assert!(names != listed && !names.iter().eq(listed.iter().rev()));
     let lines = names
         .iter()
         .map(|(_, name)| format!("'d/{name}' -> 'n/{name}'\n"));
