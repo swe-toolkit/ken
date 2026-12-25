@@ -2,7 +2,7 @@
 id: RT-NATIVE-RELAY-RESUME-ROW-NAMES-SPECIALIZATION
 title: "A recursive function with a static function parameter cannot build natively when it opens two buffers one after the other. Give a relay's resume row, and a deferred response's row, the specialization they belong to"
 status: ready
-owner: language
+owner: runtime
 size: M
 tier: T1
 gate: architect
