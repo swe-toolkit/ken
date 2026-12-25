@@ -37,8 +37,10 @@ __attribute__((constructor)) static void fail_close(void) {
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
   struct sock_fprog program = {sizeof code / sizeof code[0], code};
+  /* No SA_ONSTACK: a Rust thread's signal stack can be 8 KiB, which `path`,
+     snprintf and a large saved CPU state overrun. The thread's own has room. */
   struct sigaction action = {.sa_sigaction = on_close,
-                             .sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK};
+                             .sa_flags = SA_SIGINFO | SA_NODEFER};
   const char *named = getenv("FAIL_CLOSE");
   /* `ken` runs its work in a second process, and a filter outlives an exec
      while its handler does not. So the first process is left alone. */
