@@ -6492,6 +6492,9 @@ pub(crate) fn checked_type_whnf_head(
                 });
                 term = function;
             }
+            // An ascription is its term. Inference leaves one around the motive
+            // of a match, so the type of a match is an applied ascription.
+            "ascript" => term = capture_canonical_term(&mut cursor)?,
             "lam" => {
                 let Some(argument) = stack.pop() else {
                     return finish(&frames, CheckedTypeWhnfHead::NonScalar);

@@ -1,0 +1,59 @@
+-- The quotient chooses the computation, so the field is bound by a `let` whose
+-- type is inferred from the match.
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+fn leave (n : Int) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+
+proc say
+      (text : Bytes) (m : HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    ExitCode
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. m)
+
+proc act (k : Nat) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  match k {
+    Zero ↦ say b"s\n" (leave (add_int n (div_int 12 n)));
+    Suc j ↦ act j n
+  }
+
+proc loop (turns : List UInt8) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  match turns {
+    Nil ↦
+      let o : Option (HostIO AFull ExitCode) =
+        Some
+          (HostIO AFull ExitCode)
+          (match eq_int (div_int 12 n) 6 {
+            True ↦ act (Suc Zero) n;
+            False ↦ leave n
+          })
+      in
+        say
+          b"p\n"
+          (match o {
+            Some _ ↦ leave n;
+            None ↦ leave 98
+          });
+    Cons _ rest ↦ loop rest n
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ leave 99;
+        Cons argument _ ↦ loop (bytes_to_list argument) (bytes_length argument)
+      }
+  }

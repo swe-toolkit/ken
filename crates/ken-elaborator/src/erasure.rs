@@ -644,7 +644,9 @@ fn refuse_host_call_as_data(
                 Some((symbol, arity))
                     if !ends_continuation && authority.members.contains(symbol) =>
                 {
-                    answers_host_io(symbol, arity, declarations, semantic, root, host_io)?
+                    answers_host_io(
+                        symbol, arity, declarations, semantic, root, host_io, Some(&authority.ret),
+                    )?
                 }
                 _ => false,
             };
@@ -705,7 +707,7 @@ fn declaration_application(term: &CheckedCoreBodyTerm) -> Option<(&StableSymbol,
 /// Whether `symbol` applied to `arity` arguments has a `HostIO` type. The
 /// codomain's head is resolved through transparent aliases by checked
 /// identity, keeping HostIO itself, so a member typed through a `const` alias
-/// is found too. An alias cycle or an undecided or variable head declines.
+/// is found too. The head is judged by [`is_host_io_type`].
 fn answers_host_io(
     symbol: &StableSymbol,
     arity: usize,
@@ -713,6 +715,7 @@ fn answers_host_io(
     semantic: &checked_core::CheckedCoreSemanticInputs,
     root: &StableSymbol,
     host_io: &StableSymbol,
+    ret: Option<&StableSymbol>,
 ) -> Result<bool, ErasureError> {
     let Some(declaration) = declarations.get(symbol) else { return Ok(false) };
     let type_error = |reason| expression_lowering_error(root, "host_answer_member_type", reason);
@@ -723,20 +726,28 @@ fn answers_host_io(
     else {
         return Ok(false);
     };
-    is_host_io_type(&answer, semantic, root, host_io)
+    is_host_io_type(&answer, semantic, root, host_io, ret)
 }
 
 /// Whether a checked type's head is `HostIO`, by checked identity and through
-/// transparent aliases. An undecided or variable head declines.
+/// transparent aliases. With `ret`, a constructor of the tree family `HostIO`
+/// unfolds to, that family counts too: a tree over one host effect is performed
+/// as well. An undecided or variable head declines: a computation reaches such a
+/// type only through a function, and [`refuse_performing_function`] checks the
+/// function where it is passed.
 fn is_host_io_type(
     checked_type: &[u8],
     semantic: &checked_core::CheckedCoreSemanticInputs,
     root: &StableSymbol,
     host_io: &StableSymbol,
+    ret: Option<&StableSymbol>,
 ) -> Result<bool, ErasureError> {
     let head = checked_core::checked_type_whnf_head(semantic, checked_type, host_io)
         .map_err(|reason| expression_lowering_error(root, "host_answer_member_type", reason))?;
-    Ok(matches!(head, Some(checked_core::CheckedTypeWhnfHead::Symbol(head)) if head == *host_io))
+    Ok(matches!(head, Some(checked_core::CheckedTypeWhnfHead::Symbol(head))
+        if head == *host_io
+            || ret.and_then(|ret| ret.components.split_last())
+                .is_some_and(|(_, tree)| tree == head.components)))
 }
 
 /// The formal a bare checked Variable names, `depth` binders inside its owner.
@@ -1802,6 +1813,11 @@ fn lower_emitted_member_call(
         refuse_performing_argument(
             root, &argument, &child_path, native_plans.performed_members.as_ref(),
         )?;
+        if arity.is_none() {
+            refuse_performing_function(
+                root, &argument, &child_path, native_plans.performed_members.as_ref(),
+            )?;
+        }
         args.push(argument);
     }
     Ok(Some(RuntimeExpr::Call {
@@ -1890,7 +1906,7 @@ impl PerformedScrutinee<'_> {
         // The answer type classifies in this trial exactly as the real pass's
         // authority does.
         answers_host_io(
-            symbol, arity, self.declarations, self.semantic, self.root, &self.spine.host_io,
+            symbol, arity, self.declarations, self.semantic, self.root, &self.spine.host_io, None,
         )
     }
 
@@ -2383,6 +2399,43 @@ fn refuse_performing_argument(
             format!(
                 "the call argument at checked path {path:?} performs a HostIO computation \
                  when the call is made; native code cannot defer it to where the callee uses it"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// A function that performs when it is applied may be passed only to a formal
+/// whose answer the callee reads as performed. Any other callee keeps the
+/// answer as data: natively the effect would run where the function is applied,
+/// and its payload would be read as the computation. The formal's type may not
+/// show this (`Int → a`, with `HostIO` for `a`), so the function is judged by
+/// what it does.
+fn refuse_performing_function(
+    root: &StableSymbol,
+    argument: &RuntimeExpr,
+    path: &[u64],
+    authority: Option<&PerformedMemberAuthority>,
+) -> Result<(), ErasureError> {
+    /// More applications than any function takes, so that every closure the
+    /// argument can answer with is looked into.
+    const EVERY_APPLICATION: usize = usize::MAX / 2;
+    let Some(authority) = authority else {
+        return Ok(());
+    };
+    let performing = authority
+        .members
+        .iter()
+        .map(ToString::to_string)
+        .collect::<BTreeSet<_>>();
+    if runtime_expression_performs_applied(argument, EVERY_APPLICATION, &performing) {
+        return Err(expression_lowering_error(
+            root,
+            "host_computation_as_data",
+            format!(
+                "the function passed at checked path {path:?} performs a HostIO computation, but \
+                 the callee keeps its answer as data; native code cannot keep the computation as \
+                 data"
             ),
         ));
     }
@@ -6464,7 +6517,7 @@ fn lower_checked_host_computation(
     } = term
     {
         if native_plans.as_deref().is_some_and(|plans| plans.performed_members.is_some())
-            && is_host_io_type(value_type, semantic, root, &spine.host_io)?
+            && is_host_io_type(value_type, semantic, root, &spine.host_io, Some(&spine.ret))?
         {
             return Err(expression_lowering_error(
                 root,
@@ -6585,6 +6638,7 @@ fn lower_checked_host_computation(
                 parent_oriented_frame,
             )?;
             refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+            refuse_performing_function(root, &argument, &argument_path, authority.as_ref())?;
             args.push(argument);
         }
         let callee = RuntimeExpr::Var(u32::try_from(runtime_index).map_err(|_| {
@@ -6681,6 +6735,9 @@ fn lower_checked_host_computation(
                         return Err(refuse_uncertified_host_argument(root, symbol, argument_index));
                     }
                     refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+                    if arity.is_none() {
+                        refuse_performing_function(root, &argument, &argument_path, authority.as_ref())?;
+                    }
                     values.push(argument);
                 }
                 let mut inner_remap = branch_remap.cloned().unwrap_or_default();
@@ -7134,6 +7191,9 @@ fn lower_checked_host_computation(
                     return Err(refuse_uncertified_host_argument(root, &view.symbol, argument_index));
                 }
                 refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+                if arity.is_none() {
+                    refuse_performing_function(root, &argument, &argument_path, authority.as_ref())?;
+                }
                 Ok(argument)
             })
             .collect::<Result<Vec<_>, ErasureError>>()?;
@@ -7174,6 +7234,7 @@ fn lower_checked_host_computation(
                         branch_remap, &argument_path, native_plans.as_deref_mut(), parent_oriented_frame,
                     )?;
                     refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+                    refuse_performing_function(root, &argument, &argument_path, authority.as_ref())?;
                     callee = apply_runtime_callee(callee, vec![argument]);
                 }
                 return Ok(callee);
