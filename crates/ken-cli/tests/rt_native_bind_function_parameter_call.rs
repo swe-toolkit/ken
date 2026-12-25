@@ -334,6 +334,30 @@ fn a_step_inside_a_bracket() {
     assert_lanes_agree(&program, [(12, "x"), (13, "x")]);
 }
 
+/// The buffer's outcome is settled in an inner bind, and the outer bind calls
+/// the step. Erasure runs the outer bind inside the inner one's arm
+/// (RT-NATIVE-LEFT-NESTED-BIND-OVER-BRACKET), away from where it was written.
+#[test]
+fn a_step_after_a_bracket_settled_in_an_inner_bind() {
+    let settled = |answer: &str| {
+        format!(
+            r"host_bind AFull Int ExitCode
+      (host_bind AFull (Result ResourceError (ResourceBracketResult Unit Int)) Int
+        (withBuffer AFull Unit Int (16 : Int) (plus_ten n))
+        (λo. match o {{
+          Ok (ResourceBracketOk r) ↦ {answer};
+          Ok _ ↦ host_pure AFull Int (60 : Int);
+          Err _ ↦ host_pure AFull Int (61 : Int) }}))
+      (λz. {})",
+            exit_with("step (add_int z n)")
+        )
+    };
+    let program = looping(&settled("host_pure AFull Int r"), ON_TO_THE_END, PLAIN_STEP);
+    assert_lanes_agree(&program, [(13, "x"), (15, "x")]);
+    let program = looping(&settled("step r"), ON_TO_THE_END, PLAIN_STEP);
+    assert_lanes_agree(&program, [(14, "xx"), (16, "xx")]);
+}
+
 /// The loop of a program that reads a file: it runs inside the file's and the
 /// buffer's brackets, and a helper matches the step's `Result`.
 #[test]
