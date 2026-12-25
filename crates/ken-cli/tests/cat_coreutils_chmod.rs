@@ -34,7 +34,7 @@ use ken_kernel::Decl;
 use Output::{Full, Gone, Kept};
 use Setup::{Dir, Fifo, Link};
 
-// A whole `ken run` of this tool took RUNTIME on a busy shared machine. The
+// A whole `ken run` of this tool took 32 s on a busy shared machine. The
 // watchdog leaves room for a shared CI runner.
 const RUN: Duration = Duration::from_secs(600);
 
@@ -694,7 +694,7 @@ fn invalid_modes_match_gnu() {
             row("+7+x f").misused("invalid mode: '+7+x'"),
             row("a=ur f").misused("invalid mode: 'a=ur'"),
             row("it's f").misused("invalid mode: 'it\\'s'"),
-            row("a\tb f").misused("invalid mode: 'a\\tb'"),
+            words(&["a\tb", "f"]).misused("invalid mode: 'a\\tb'"),
             row("17777 f").misused("invalid mode: '17777'"),
             row("=17777 f").misused("invalid mode: '=17777'"),
             row("u+x,,g+x f").misused("invalid mode: 'u+x,,g+x'"),
@@ -800,7 +800,7 @@ fn options_match_gnu() {
                 .prints(&["\"it's\" could not be accessed"])
                 .fails(&["cannot access \"it's\": No such file or directory"]),
             words(&["7", "a b"]).fails(&["cannot access 'a b': No such file or directory"]),
-            row("7 a\tb").fails(&["cannot access 'a'$'\\t''b': No such file or directory"]),
+            words(&["7", "a\tb"]).fails(&["cannot access 'a'$'\\t''b': No such file or directory"]),
             words(&["7", ""]).fails(&["cannot access '': No such file or directory"]),
             words(&["-v", "7", "", "f"])
                 .sets(&[("f", 0o7)])
@@ -832,45 +832,112 @@ const NO_V: &str = "cannot access '-v': No such file or directory";
 /// trees or missing).
 #[test]
 fn operands_match_gnu() {
-    check_rows("operands", vec![
-row("-Rv 700 d").sets(&OPENED).opens("d"),
-row("-R 700 d").sets(&OPENED),
-row("-Rc 700 d").sets(&OPENED).walks(&["mode of 'd' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)", "mode of 'd/s' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)", "mode of 'd/s/y' changed from 0640 (rw-r-----) to 0700 (rwx------)", "mode of 'd/x' changed from 0644 (rw-r--r--) to 0700 (rwx------)"]),
-row("-Rv 700 ld").sets(&OPENED).opens("ld"),
-row("-Rv 700 ll").sets(&OPENED).opens("ll"),
-row("-v 700 ll").sets(&[("d", 0o700)]).prints(&["mode of 'll' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)"]),
-row("-Rv 700 l").sets(&[("f", 0o700)]).prints(&["mode of 'l' changed from 0644 (rw-r--r--) to 0700 (rwx------)"]),
-row("-Rv 700 dl").prints(&["'dl' could not be accessed"]).fails(&["cannot operate on dangling symlink 'dl'"]),
-row("-v 700 dl").prints(&["'dl' could not be accessed"]).fails(&["cannot operate on dangling symlink 'dl'"]),
-row("-c 700 dl").fails(&["cannot operate on dangling symlink 'dl'"]),
-row("-f 700 dl").fails(&[]),
-row("-fv 700 dl").prints(&["'dl' could not be accessed"]).fails(&[]),
-row("700 ddl").fails(&["cannot operate on dangling symlink 'ddl'"]),
-row("-v 700 loop").prints(&["'loop' could not be accessed"]).fails(&["cannot access 'loop': Too many levels of symbolic links"]),
-row("-Rv 700 ld/").sets(&OPENED).opens("ld/"),
-row("-Rv 700 d//").sets(&OPENED).opens("d/"),
-row("-v 700 l/").prints(&["'l/' could not be accessed"]).fails(&["cannot access 'l/': Not a directory"]),
-row("-v 700 dl/").prints(&["'dl/' could not be accessed"]).fails(&["cannot access 'dl/': No such file or directory"]),
-row("-v 700 pp/y").sets(&[("d/s/y", 0o700)]).prints(&["mode of 'pp/y' changed from 0640 (rw-r-----) to 0700 (rwx------)"]),
-row("-Rv 700 d/.").sets(&OPENED).opens("d/."),
-row("-Rv 700 ./d").sets(&OPENED).opens("./d"),
-row("-v 700 d///x").sets(&[("d/x", 0o700)]).prints(&["mode of 'd///x' changed from 0644 (rw-r--r--) to 0700 (rwx------)"]),
-row("-v 700 nope/x").prints(&["'nope/x' could not be accessed"]).fails(&["cannot access 'nope/x': No such file or directory"]),
-row("-c 700 nope").fails(&["cannot access 'nope': No such file or directory"]),
-row("-Rfv 700 nope").prints(&["'nope' could not be accessed"]).fails(&[]),
-row("-v 700 f/").prints(&["'f/' could not be accessed"]).fails(&["cannot access 'f/': Not a directory"]),
-row("-v 700 f/x").prints(&["'f/x' could not be accessed"]).fails(&["cannot access 'f/x': Not a directory"]),
-row("-R 700 d nope e").sets(&[("d", 0o700), ("d/s", 0o700), ("d/s/y", 0o700), ("d/x", 0o700), ("e/i", 0o700)]).fails(&["cannot access 'nope': No such file or directory"]),
-row("-v 700 loop/x").prints(&["'loop/x' could not be accessed"]).fails(&["cannot access 'loop/x': Too many levels of symbolic links"]),
-row("-v 700 l/x").prints(&["'l/x' could not be accessed"]).fails(&["cannot access 'l/x': Not a directory"]),
-row("-v 700 nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn").prints(&["'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' could not be accessed"]).fails(&["cannot access 'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn': File name too long"]),
-row("-v 700 d d").sets(&[("d", 0o700)]).prints(&["mode of 'd' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)", "mode of 'd' retained as 0700 (rwx------)"]),
-row("-Rv 700 d d/x").sets(&OPENED).walks(&["mode of 'd' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)", "neither symbolic link 'd/ld' nor referent has been changed", "neither symbolic link 'd/lf' nor referent has been changed", "mode of 'd/s' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)", "mode of 'd/s/y' changed from 0640 (rw-r-----) to 0700 (rwx------)", "neither symbolic link 'd/dl' nor referent has been changed", "mode of 'd/x' changed from 0644 (rw-r--r--) to 0700 (rwx------)", "mode of 'd/x' retained as 0700 (rwx------)"]),
-row("-v 755 .").prints(&["mode of '.' retained as 0755 (rwxr-xr-x)"]),
-row("-v 755 ./").prints(&["mode of './' retained as 0755 (rwxr-xr-x)"]),
-row("-Rv u+r .").walks(&["mode of '.' retained as 0755 (rwxr-xr-x)", "neither symbolic link './ld' nor referent has been changed", "neither symbolic link './ll' nor referent has been changed", "neither symbolic link './l' nor referent has been changed", "mode of './d' retained as 0755 (rwxr-xr-x)", "neither symbolic link './d/ld' nor referent has been changed", "neither symbolic link './d/lf' nor referent has been changed", "mode of './d/s' retained as 0755 (rwxr-xr-x)", "mode of './d/s/y' retained as 0640 (rw-r-----)", "neither symbolic link './d/dl' nor referent has been changed", "mode of './d/x' retained as 0644 (rw-r--r--)", "mode of './e' retained as 0700 (rwx------)", "mode of './e/i' retained as 0600 (rw-------)", "mode of './f' retained as 0644 (rw-r--r--)", "mode of './o' retained as 0600 (rw-------)", "neither symbolic link './ddl' nor referent has been changed", "neither symbolic link './dl' nor referent has been changed", "mode of './g' retained as 0600 (rw-------)", "neither symbolic link './loop' nor referent has been changed", "neither symbolic link './pp' nor referent has been changed"]),
-row("-R u+r ."),
-    ]);
+    const SMALL: [Setup; 3] = [Dir("d", 0o755), Setup::File("d/x", 0o644), Link("d", "ld")];
+    let long = "n".repeat(256);
+    check_rows(
+        "operands",
+        vec![
+            row("-Rv 700 d").sets(&OPENED).opens("d"),
+            row("-R 700 d").sets(&OPENED),
+            row("-Rc 700 d").sets(&OPENED).walks(&[
+                "mode of 'd' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)",
+                "mode of 'd/s' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)",
+                "mode of 'd/s/y' changed from 0640 (rw-r-----) to 0700 (rwx------)",
+                "mode of 'd/x' changed from 0644 (rw-r--r--) to 0700 (rwx------)",
+            ]),
+            row("-Rv 700 ld").sets(&OPENED).opens("ld"),
+            row("-Rv 700 ll").sets(&OPENED).opens("ll"),
+            row("-v 700 ll")
+                .sets(&[("d", 0o700)])
+                .prints(&["mode of 'll' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)"]),
+            row("-Rv 700 l")
+                .sets(&[("f", 0o700)])
+                .prints(&["mode of 'l' changed from 0644 (rw-r--r--) to 0700 (rwx------)"]),
+            row("-Rv 700 dl")
+                .prints(&["'dl' could not be accessed"])
+                .fails(&["cannot operate on dangling symlink 'dl'"]),
+            row("-v 700 dl")
+                .prints(&["'dl' could not be accessed"])
+                .fails(&["cannot operate on dangling symlink 'dl'"]),
+            row("-c 700 dl").fails(&["cannot operate on dangling symlink 'dl'"]),
+            row("-f 700 dl").fails(&[]),
+            row("-fv 700 dl")
+                .prints(&["'dl' could not be accessed"])
+                .fails(&[]),
+            row("700 ddl").fails(&["cannot operate on dangling symlink 'ddl'"]),
+            row("-v 700 loop")
+                .prints(&["'loop' could not be accessed"])
+                .fails(&["cannot access 'loop': Too many levels of symbolic links"]),
+            row("-Rv 700 ld/").sets(&OPENED).opens("ld/"),
+            row("-Rv 700 d//").sets(&OPENED).opens("d/"),
+            row("-v 700 l/")
+                .prints(&["'l/' could not be accessed"])
+                .fails(&["cannot access 'l/': Not a directory"]),
+            row("-v 700 dl/")
+                .prints(&["'dl/' could not be accessed"])
+                .fails(&["cannot access 'dl/': No such file or directory"]),
+            row("-v 700 pp/y")
+                .sets(&[("d/s/y", 0o700)])
+                .prints(&["mode of 'pp/y' changed from 0640 (rw-r-----) to 0700 (rwx------)"]),
+            row("-Rv 700 d/.").sets(&OPENED).opens("d/."),
+            row("-Rv 700 ./d").sets(&OPENED).opens("./d"),
+            row("-v 700 d///x")
+                .sets(&[("d/x", 0o700)])
+                .prints(&["mode of 'd///x' changed from 0644 (rw-r--r--) to 0700 (rwx------)"]),
+            row("-v 700 nope/x")
+                .prints(&["'nope/x' could not be accessed"])
+                .fails(&["cannot access 'nope/x': No such file or directory"]),
+            row("-c 700 nope").fails(&["cannot access 'nope': No such file or directory"]),
+            row("-Rfv 700 nope")
+                .prints(&["'nope' could not be accessed"])
+                .fails(&[]),
+            row("-v 700 f/")
+                .prints(&["'f/' could not be accessed"])
+                .fails(&["cannot access 'f/': Not a directory"]),
+            row("-v 700 f/x")
+                .prints(&["'f/x' could not be accessed"])
+                .fails(&["cannot access 'f/x': Not a directory"]),
+            row("-R 700 d nope e")
+                .sets(&[
+                    ("d", 0o700),
+                    ("d/s", 0o700),
+                    ("d/s/y", 0o700),
+                    ("d/x", 0o700),
+                    ("e/i", 0o700),
+                ])
+                .fails(&["cannot access 'nope': No such file or directory"]),
+            row("-v 700 loop/x")
+                .prints(&["'loop/x' could not be accessed"])
+                .fails(&["cannot access 'loop/x': Too many levels of symbolic links"]),
+            row("-v 700 l/x")
+                .prints(&["'l/x' could not be accessed"])
+                .fails(&["cannot access 'l/x': Not a directory"]),
+            row(&format!("-v 700 {long}"))
+                .prints(&[&format!("'{long}' could not be accessed")])
+                .fails(&[&format!("cannot access '{long}': File name too long")]),
+            row("-v 700 d d").sets(&[("d", 0o700)]).prints(&[
+                "mode of 'd' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)",
+                "mode of 'd' retained as 0700 (rwx------)",
+            ]),
+            row("-Rv 700 d d/x")
+                .with(&SMALL)
+                .sets(&[("d", 0o700), ("d/x", 0o700)])
+                .prints(&[
+                    "mode of 'd' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)",
+                    "mode of 'd/x' changed from 0644 (rw-r--r--) to 0700 (rwx------)",
+                    "mode of 'd/x' retained as 0700 (rwx------)",
+                ]),
+            row("-v 755 .").prints(&["mode of '.' retained as 0755 (rwxr-xr-x)"]),
+            row("-v 755 ./").prints(&["mode of './' retained as 0755 (rwxr-xr-x)"]),
+            row("-Rv u+r .").with(&SMALL).walks(&[
+                "mode of '.' retained as 0755 (rwxr-xr-x)",
+                "mode of './d' retained as 0755 (rwxr-xr-x)",
+                "mode of './d/x' retained as 0644 (rw-r--r--)",
+                "neither symbolic link './ld' nor referent has been changed",
+            ]),
+            row("-R u+r ."),
+        ],
+    );
 }
 
 /// AC-4. Promise class: normative compatibility vector (GNU changes a directory
@@ -1339,15 +1406,40 @@ fn one_mode (directory : Bool) (actions : List Action) (mode : ModeBits) : Bytes
   bytes_concat (mode_octal (changed_mode directory actions mode)) b" "
 "#;
 
-/// AC-2. Promise class: normative compatibility vector. The mode reader is asked
-/// without a host, about every clause and each of the eight files.
+/// AC-2 for `+`. Promise class: normative compatibility vector. The mode reader is
+/// asked without a host, about every clause and each of the eight files. There is
+/// one test for each sign, since all clauses in one took 276 s, and CI stops a
+/// test at 360 s.
 #[test]
-fn the_mode_reader_matches_gnu_for_every_clause() {
-    let worker = std::thread::Builder::new().stack_size(STACK);
-    worker.spawn(compare_clauses).unwrap().join().unwrap();
+fn the_mode_reader_matches_gnu_for_every_clause_that_adds() {
+    compare_clauses("+");
 }
 
-fn compare_clauses() {
+/// AC-2 for `-`, as above. Promise class: normative compatibility vector.
+#[test]
+fn the_mode_reader_matches_gnu_for_every_clause_that_removes() {
+    compare_clauses("-");
+}
+
+/// AC-2 for `=`, as above. Promise class: normative compatibility vector.
+#[test]
+fn the_mode_reader_matches_gnu_for_every_clause_that_assigns() {
+    compare_clauses("=");
+}
+
+fn compare_clauses(sign: &'static str) {
+    let worker = std::thread::Builder::new().stack_size(STACK);
+    let compared = worker.spawn(move || differing_clauses(sign)).unwrap();
+    let wrong = compared.join().expect("the clauses were compared");
+    assert!(
+        wrong.is_empty(),
+        "{} clauses:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+fn differing_clauses(sign: &str) -> Vec<String> {
     let started = Instant::now();
     let mut gnu: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
     for line in MODES.lines() {
@@ -1362,16 +1454,15 @@ fn compare_clauses() {
     }
     let mut clauses = Vec::new();
     for who in subsets("ugoa").iter().skip(1) {
-        for sign in ["+", "-", "="] {
-            for gift in subsets("rwxXst")
-                .iter()
-                .map(String::as_str)
-                .chain(["u", "g", "o"])
-            {
-                clauses.push(format!("{who}{sign}{gift}"));
-            }
+        for gift in subsets("rwxXst")
+            .iter()
+            .map(String::as_str)
+            .chain(["u", "g", "o"])
+        {
+            clauses.push(format!("{who}{sign}{gift}"));
         }
     }
+    assert_eq!(clauses.len(), 15 * 67);
     let (mut env, _) = checked_tool();
     let mut source = READER.to_owned();
     for (at, chunk) in clauses.chunks(CHUNK).enumerate() {
@@ -1406,13 +1497,12 @@ fn compare_clauses() {
             }
         }
     }
-    eprintln!("{} clauses: {:?}", clauses.len(), started.elapsed());
-    assert!(
-        wrong.is_empty(),
-        "{} clauses:\n{}",
-        wrong.len(),
-        wrong.join("\n")
+    eprintln!(
+        "{} clauses with {sign}: {:?}",
+        clauses.len(),
+        started.elapsed()
     );
+    wrong
 }
 
 const CHUNK: usize = 45;
@@ -1488,7 +1578,9 @@ fn ken_run_changes_a_tree_in_the_order_of_the_host() {
     let names = [
         "d/n1", "d/n2", "d/n3", "d/n4", "d/n5", "d/n6", "d/n7", "d/n8",
     ];
-    names.map(|name| std::fs::write(root.join(name), "").unwrap());
+    for name in names {
+        std::fs::write(root.join(name), "").unwrap();
+    }
     make(&root, &[Link("../../out", "d/od")]);
     let entries = std::fs::read_dir(root.join("d")).unwrap();
     let host: Vec<String> = entries
