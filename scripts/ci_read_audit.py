@@ -327,7 +327,9 @@ def trace_records(lines, *, require_closed=True):
     # before the parent's clone result names its TID. Emit fd invalidators at
     # entry too; ordinary unfinished reads still resolve at completion or EOF.
     pending = {}
-    queued = {}
+    # Taking the first entry out of a plain dict walks over every entry taken
+    # out before it, so a long queue would drain in quadratic time.
+    queued = collections.OrderedDict()
     creations = set()
     opaque = {}
     paired, terminal = set(), set()

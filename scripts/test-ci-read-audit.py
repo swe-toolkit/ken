@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Barrier
+from time import process_time
 import unittest
 from unittest.mock import patch
 
@@ -23,7 +24,7 @@ from ci_group_selection import projection
 from ci_read_audit import (CONTEXT_AFTER, CONTEXT_BEFORE, CONTEXT_LAST, ERROR_TRACE_BYTES, AuditError,
                            OpaqueRecordError, Policy, Read, RuntimeFindings, audit_build, audit_runtime,
                            audit_trace, dep_inputs, emit_findings, main, opaque_context, root_fd_probe,
-                           tracked_inputs, trace_events, trace_paths)
+                           tracked_inputs, trace_events, trace_paths, trace_records)
 
 
 class SetupTests(unittest.TestCase):
@@ -112,6 +113,32 @@ class ParserTests(unittest.TestCase):
 2 openat(AT_FDCWD</checkout>, "examples/b", O_RDONLY) = 4
 1 <... openat resumed>) = 3
 '''), ["/checkout/examples/b", "/checkout/examples/a"])
+
+    # Promise class: durable invariant. MEASURED: the processor time between the
+    # end of one vfork and the last record held behind it, for two queue
+    # lengths. CLAIMED: the records drain in linear time. A ratio of 4 is
+    # linear, 16 quadratic. THE GAP: only the queue is timed, not the audit.
+    def test_records_held_behind_an_unfinished_creation_drain_in_linear_time(self):
+        def drain(held):
+            ended = None
+
+            def lines():
+                nonlocal ended
+                yield '1 vfork( <unfinished ...>'
+                for number in range(held):
+                    yield f'2 access("/checkout/{number}", R_OK) = 0'
+                ended = process_time()
+                yield '1 <... vfork resumed>) = 2'
+
+            records = list(trace_records(lines(), require_closed=False))
+            took = process_time() - ended
+            self.assertEqual([syscall for _, syscall, *_ in records], ['vfork'] + ['access'] * held)
+            self.assertEqual([args for _, _, args, *_ in records[1:]],
+                             [f'"/checkout/{number}", R_OK' for number in range(held)])
+            return took
+
+        short, long = (min(drain(held) for _ in range(5)) for held in (20_000, 80_000))
+        self.assertLess(long / short, 8, f'{short:.4f}s for 20,000 records, {long:.4f}s for 80,000')
 
     def test_unfinished_exec_keeps_path_and_unknown_syntax_fails_closed(self):
         pending = '1 execve("/snap/bin/sleep"  <unfinished ...>'
