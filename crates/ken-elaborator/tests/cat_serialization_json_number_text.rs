@@ -328,9 +328,8 @@ fn make_store(env: &ElabEnv) -> EvalStore {
     store
 }
 
-/// The checked `True` and `False` constructor identities. A primitive such as
-/// `eq_int` returns an immediate `Bool`, a source constructor a `Ctor`; both
-/// denote the same Boolean.
+/// The checked `True` and `False` constructor identities, which computed and
+/// written Booleans share.
 #[derive(Clone, Copy)]
 struct Booleans {
     true_id: GlobalId,

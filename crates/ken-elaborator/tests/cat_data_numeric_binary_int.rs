@@ -76,12 +76,9 @@ fn constructor<'v>(env: &ElabEnv, value: &'v EvalVal) -> (&'static str, &'v [Eva
     (name, &args[..])
 }
 
-/// A `Bool` is a constructor where the program writes one, and a scalar where
-/// a primitive such as `eq_int` returns it.
+/// A `Bool` is a constructor, whether the program writes it or a primitive
+/// such as `eq_int` returns it.
 fn truth(env: &ElabEnv, value: &EvalVal) -> bool {
-    if let EvalVal::Bool(answer) = value {
-        return *answer;
-    }
     match constructor(env, value) {
         ("True", []) => true,
         ("False", []) => false,
