@@ -519,6 +519,10 @@ fn a_refused_command_changes_nothing() {
         of("-s 1b f").reports(&["Invalid number: '1b'"]),
         of("-s 1w f").reports(&["Invalid number: '1w'"]),
         of("-s 1B f").reports(&["Invalid number: '1B'"]),
+        of("-s 1D f").reports(&["Invalid number: '1D'"]),
+        of("-s 1bD f").reports(&["Invalid number: '1bD'"]),
+        of("-s 1KiD f").reports(&["Invalid number: '1KiD'"]),
+        of("-s 1KBD f").reports(&["Invalid number: '1KBD'"]),
         of("-s 1x f").reports(&["Invalid number: '1x'"]),
         row(&["-s", "", "f"]).reports(&["Invalid number: ''"]),
         of("-s abc f").reports(&["Invalid number: 'abc'"]),
@@ -766,17 +770,17 @@ fn new_lengths_match_gnu() {
 fn units_match_gnu() {
     let units: [(u64, &str); 12] = [
         (1_024, "k kiB K KiB"),
-        (1_000, "kB KB"),
+        (1_000, "kB KB kD KD"),
         (1_048_576, "m miB M MiB"),
-        (1_000_000, "mB MB"),
+        (1_000_000, "mB MB mD MD"),
         (1_073_741_824, "g giB G GiB"),
-        (1_000_000_000, "gB GB"),
+        (1_000_000_000, "gB GB gD GD"),
         (1_099_511_627_776, "t tiB T TiB"),
-        (1_000_000_000_000, "tB TB"),
+        (1_000_000_000_000, "tB TB tD TD"),
         (1_125_899_906_842_624, "P PiB"),
-        (1_000_000_000_000_000, "PB"),
+        (1_000_000_000_000_000, "PB PD"),
         (1_152_921_504_606_846_976, "E EiB"),
-        (1_000_000_000_000_000_000, "EB"),
+        (1_000_000_000_000_000_000, "EB ED"),
     ];
     let mut rows = Vec::new();
     for (size, names) in units {
@@ -788,7 +792,7 @@ fn units_match_gnu() {
         }
     }
     // Only 0 of these fits.
-    for unit in "Z ZB ZiB Y YB YiB R RB RiB Q QB QiB".split(' ') {
+    for unit in "Z ZB ZD ZiB Y YB YD YiB R RB RD RiB Q QB QD QiB".split(' ') {
         rows.push(lengths(&format!("0{unit}"), "0 0 0"));
     }
     check_rows("units_match_gnu", rows);

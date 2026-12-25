@@ -380,8 +380,9 @@ A SIZE has up to four parts:
 4. a unit.
 
 The unit is one of the letters `KMGTPEZYRQ` for a power of 1024, with or without
-`iB` after it, or a letter and `B` for a power of 1000. `K`, `M`, `G` and `T` may be
-small. A unit without digits, as in `-s K`, counts as one, but not after a sign.
+`iB` after it, or a letter and `B` or `D` for a power of 1000. `K`, `M`, `G` and `T`
+may be small. A unit without digits, as in `-s K`, counts as one, but not after a
+sign.
 
 The number is at most 2^63 - 1, or 2^63 after a minus sign.
 
@@ -543,6 +544,7 @@ fn unit_size (unit : List UInt8) : Option Int =
         b"" ↦ power_for letter 1024;
         b"iB" ↦ power_for letter 1024;
         b"B" ↦ power_for letter 1000;
+        b"D" ↦ power_for letter 1000;
         _ ↦ None Int
       }
   }
