@@ -476,13 +476,25 @@ The sources are copied in order. One that cannot be copied is reported, and the
 later ones still are.
 
 Two sources with the same last component would end up under one name in the
-directory. If they are the same file, the second is skipped with a warning. If
-not, the second is refused, since it would replace what this run has just put
-there. The tool remembers the name and the identity of each source for that.
+directory. If the second is the same entry as an earlier one, it is skipped with a
+warning. Else it is refused, since it would replace what this run has just put
+there.
+
+Two hard links in two directories are one file but two entries, so the second is
+refused. `lx/a` and `x/a` are two entries as well, if `lx` is a link to `x`. So the
+tool also compares the directories that hold the two, and does not follow a link
+there. It looks at them only when the name and the file are the same.
+
+A directory is known by its identity alone, and is remembered only once its copy
+has begun. If that was refused, the same operand is refused again. With `-n` a
+directory that is its own copy is left alone the first time, and after that it is
+refused as a copy into itself. For that the tool looks at the directory of the
+source, again without following a link, and at the one that the copy goes into.
 
 ```ken
--- Where a source went, which file it is, and whether it is a directory.
-data Taken = MkTaken Bytes Identity Bool
+-- Where a source went, which file it is, how it was named, and whether it is a
+-- directory.
+data Taken = MkTaken Bytes Identity Bytes Bool
 
 -- Whether something failed, what became of the -v lines, the sources so far, and
 -- the files that they were copied to.
@@ -527,19 +539,17 @@ proc cp_source
                   let name : Bytes =
                     inside directory (base_name source)
                   in
-                    match was_taken name entry progress {
-                      True ↦
-                        warn
-                          (around
-                            (match is_directory (entry_kind entry) {
-                              True ↦ b"warning: source directory ";
-                              False ↦ b"warning: source file "
-                            })
-                            (shell_escape_always_bytes source)
-                            b" specified more than once")
-                          progress;
-                      False ↦ cp_operand tools source entry name progress
-                    }
+                    host_bind
+                      AFull
+                      Repeat
+                      Progress
+                      (repeat_of tools source entry name progress)
+                      (λrepeat.
+                        match repeat {
+                          Fresh ↦ cp_operand tools source entry name progress;
+                          Again ↦ warn (named_again source entry) progress;
+                          Itself ↦ fail (into_itself source name) progress
+                        })
               }
           }
       })
@@ -599,23 +609,117 @@ fn uncopied (entry : Entry) (source : Bytes) : Bytes =
     })
     (shell_escape_always_bytes source)
 
-fn was_taken (name : Bytes) (entry : Entry) (progress : Progress) : Bool =
-  match progress {
-    MkProgress _ _ taken _ ↦ has_taken name (entry_identity entry) taken
+fn named_again (source : Bytes) (entry : Entry) : Bytes =
+  around
+    (match is_directory (entry_kind entry) {
+      True ↦ b"warning: source directory ";
+      False ↦ b"warning: source file "
+    })
+    (shell_escape_always_bytes source)
+    b" specified more than once"
+
+-- Whether an operand is an earlier one again, or the copy that it would make.
+data Repeat = Fresh | Again | Itself
+
+proc repeat_of
+      (tools : Tools) (source : Bytes) (entry : Entry) (name : Bytes) (progress : Progress)
+    : HostIO AFull Repeat
+    visits [FS] =
+  match tools {
+    MkTools cap _ _ _ ↦
+      match progress {
+        MkProgress _ _ taken _ ↦ repeat_among cap source (entry_identity entry) name taken
+      }
   }
 
-fn has_taken (name : Bytes) (identity : Identity) (taken : List Taken) : Bool =
+proc repeat_among
+      (cap : Cap AFull)
+      (source : Bytes)
+      (identity : Identity)
+      (name : Bytes)
+      (taken : List Taken)
+    : HostIO AFull Repeat
+    visits [FS] =
   match taken {
-    Nil ↦ False;
+    Nil ↦ host_pure AFull Repeat Fresh;
     Cons first rest ↦
       match first {
-        MkTaken to from _ ↦
+        MkTaken to from earlier directory ↦
           match bool_and (same_file from identity) (bytes_deceq_eq to name) {
-            True ↦ True;
-            False ↦ has_taken name identity rest
+            False ↦ repeat_among cap source identity name rest;
+            True ↦
+              match directory {
+                True ↦
+                  host_bind
+                    AFull
+                    Bool
+                    Repeat
+                    (share_directory cap source (resolve cap (directory_of name)))
+                    (λitself.
+                      host_pure
+                        AFull
+                        Repeat
+                        (match itself {
+                          True ↦ Itself;
+                          False ↦ Again
+                        }));
+                False ↦
+                  host_bind
+                    AFull
+                    Bool
+                    Repeat
+                    (share_directory cap source (holder cap earlier))
+                    (λshared.
+                      match shared {
+                        True ↦ host_pure AFull Repeat Again;
+                        False ↦ repeat_among cap source identity name rest
+                      })
+              }
           }
       }
   }
+
+-- Whether the last component of a path is in that other directory.
+proc share_directory
+      (cap : Cap AFull) (path : Bytes) (look_at_other : HostIO AFull (Result IOError Entry))
+    : HostIO AFull Bool
+    visits [FS] =
+  host_bind
+    AFull
+    (Result IOError Entry)
+    Bool
+    (holder cap path)
+    (λfound.
+      match found {
+        Err _ ↦ host_pure AFull Bool False;
+        Ok entry ↦
+          host_bind
+            AFull
+            (Result IOError Entry)
+            Bool
+            look_at_other
+            (λother.
+              host_pure
+                AFull
+                Bool
+                (match is_still (entry_identity entry) other {
+                  None ↦ False;
+                  Some _ ↦ True
+                }))
+      })
+
+-- The directory of the last component, or the link that stands for it. `lx/.` is
+-- where the link `lx` leads to.
+proc holder (cap : Cap AFull) (path : Bytes) : HostIO AFull (Result IOError Entry) visits [FS] =
+  let directory : Bytes =
+    directory_of path
+  in
+    match base_name directory {
+      b"." ↦ resolve cap directory;
+      _ ↦ look cap directory
+    }
+
+fn directory_of (path : Bytes) : Bytes = without_final_slashes (parent_of path)
 
 proc cp_operand
       (tools : Tools) (source : Bytes) (entry : Entry) (name : Bytes) (progress : Progress)
@@ -631,17 +735,29 @@ proc cp_operand
         source
         entry
         name
-        (match progress {
-          MkProgress failed output taken written ↦
-            MkProgress
-              failed
-              output
-              (Cons
-                Taken
-                (MkTaken name (entry_identity entry) (is_directory (entry_kind entry)))
-                taken)
-              written
+        (match is_directory (entry_kind entry) {
+          True ↦ progress;
+          False ↦ with_taken AsOperand source entry name progress
         })
+  }
+
+fn with_taken
+      (tree : Tree) (source : Bytes) (entry : Entry) (name : Bytes) (progress : Progress)
+    : Progress =
+  match tree {
+    Below _ _ _ ↦ progress;
+    AsOperand ↦
+      match progress {
+        MkProgress failed output taken written ↦
+          MkProgress
+            failed
+            output
+            (Cons
+              Taken
+              (MkTaken name (entry_identity entry) source (is_directory (entry_kind entry)))
+              taken)
+            written
+      }
   }
 
 -- Copies an operand or an entry of a tree. `rounds` and `levels` bound the depth.
@@ -923,12 +1039,14 @@ order. They only look, so nothing has changed yet when one of them refuses.
 4. This run has just put a file there.
 
 A link that leads nowhere is refused: the copy would appear wherever the link
-points. Under `-f` a link that leads back to itself is replaced, as GNU does.
+points. An empty name is refused too. GNU finds both out only when it opens the
+copy, after the source, so here the refusal waits until then as well. Under `-f` a
+link that leads back to itself is replaced, as GNU does.
 
 ```ken
--- What to do with a file: refuse, do nothing, make a new file, or write into
--- the one that is there, or replace it at once.
-data Plan = Refuse Bytes | Skip | Create | Overwrite Identity | Replace
+-- What to do with a file: refuse at once or when the source is open, do nothing,
+-- make a new file, write into the one that is there, or replace it at once.
+data Plan = Refuse Bytes | RefuseOpened Bytes | Skip | Create | Overwrite Identity | Replace
 
 proc cp_file
       (tools : Tools)
@@ -942,6 +1060,8 @@ proc cp_file
     visits [FS, Console] =
   match file_plan tools tree source entry name place progress {
     Refuse problem ↦ fail problem progress;
+    RefuseOpened problem ↦
+      transfer tools tree source entry name (RefuseOpened problem) progress;
     Skip ↦ host_pure AFull Progress progress;
     Create ↦ transfer tools tree source entry name Create progress;
     Overwrite identity ↦ transfer tools tree source entry name (Overwrite identity) progress;
@@ -960,14 +1080,18 @@ fn file_plan
   match place {
     Free ↦ Create;
     Unknown cause ↦ Refuse (bytes_concat b"cannot stat " (because name cause));
-    Occupied existing ↦ existing_plan tools tree source entry name existing progress;
+    Occupied existing ↦
+      match bool_and (is_empty name) (takes_directories tools) {
+        True ↦ RefuseOpened (cannot_create name IOError.NotFound);
+        False ↦ existing_plan tools tree source entry name existing progress
+      };
     Linked led ↦
       match led {
         Ok existing ↦ existing_plan tools tree source entry name existing progress;
         Err cause ↦
           match is_errno 2 cause {
             True ↦
-              Refuse
+              RefuseOpened
                 (bytes_concat
                   b"not writing through dangling symlink "
                   (shell_escape_always_bytes name));
@@ -997,17 +1121,13 @@ fn existing_plan
         False ↦
           match entry_kind existing {
             Directory ↦
-              match bool_and (is_empty name) (takes_directories tools) {
-                True ↦ Refuse (cannot_create name IOError.NotFound);
-                False ↦
-                  Refuse
-                    (bytes_concat
-                      b"cannot overwrite directory "
-                      (around
-                        (shell_escape_always_bytes name)
-                        b" with non-directory "
-                        (shell_escape_always_bytes source)))
-              };
+              Refuse
+                (bytes_concat
+                  b"cannot overwrite directory "
+                  (around
+                    (shell_escape_always_bytes name)
+                    b" with non-directory "
+                    (shell_escape_always_bytes source)));
             Regular ↦
               match just_written tree name progress {
                 False ↦ Overwrite (entry_identity existing);
@@ -1085,8 +1205,9 @@ fn is_member (name : Bytes) (names : List Bytes) : Bool =
 ```
 
 The `-v` line comes before the files are opened, as with GNU, so it is there even
-if the copy then fails. The source is opened first. If that fails, the other file
-is not touched, not even under `-f`.
+if the copy then fails. The four checks above come before the line, and what they
+refuse has none. The source is opened first. If that fails, the other file is not
+touched, not even under `-f`.
 
 What happens between opening and closing is told by an `Outcome`, and reported
 when the files are closed.
@@ -1206,6 +1327,7 @@ proc to_name
     visits [FS] =
   match plan {
     Refuse problem ↦ host_pure AFull Outcome (trouble problem);
+    RefuseOpened problem ↦ host_pure AFull Outcome (trouble problem);
     Skip ↦ host_pure AFull Outcome copied;
     Create ↦ to_new_file tools source entry input name;
     Overwrite identity ↦ to_existing_file tools source entry input name identity;
@@ -1732,7 +1854,8 @@ proc cp_directory
     visits [FS, Console] =
   match directory_problem tools tree source entry name place progress {
     Refuse problem ↦ fail problem progress;
-    Skip ↦ host_pure AFull Progress progress;
+    RefuseOpened problem ↦ fail problem progress;
+    Skip ↦ host_pure AFull Progress (with_taken tree source entry name progress);
     Replace ↦ host_pure AFull Progress progress;
     Create ↦
       unless_inside
@@ -1750,7 +1873,14 @@ proc cp_directory
         source
         entry
         name
-        (fill tools rounds levels (below tree source name identity) source name progress)
+        (fill
+          tools
+          rounds
+          levels
+          (below tree source name identity)
+          source
+          name
+          (with_taken tree source entry name progress))
         progress
   }
 
@@ -1772,24 +1902,26 @@ fn directory_problem
         Ok existing ↦
           match same_file (entry_identity entry) (entry_identity existing) {
             False ↦ Refuse (cannot_replace source name);
-            True ↦ same_directory tools source name
+            True ↦
+              match keeps tools {
+                True ↦ Refuse (cannot_replace source name);
+                False ↦ Refuse (are_same source name)
+              }
           }
       };
     Occupied existing ↦
       match same_file (entry_identity entry) (entry_identity existing) {
-        True ↦ same_directory tools source name;
+        True ↦
+          match keeps tools {
+            True ↦ Skip;
+            False ↦ Refuse (are_same source name)
+          };
         False ↦
           match is_directory (entry_kind existing) {
             False ↦ Refuse (cannot_replace source name);
             True ↦ walk_problem tree entry name progress (Overwrite (entry_identity existing))
           }
       }
-  }
-
-fn same_directory (tools : Tools) (source : Bytes) (name : Bytes) : Plan =
-  match keeps tools {
-    True ↦ Skip;
-    False ↦ Refuse (are_same source name)
   }
 
 fn cannot_replace (source : Bytes) (name : Bytes) : Bytes =
@@ -1830,7 +1962,10 @@ proc make_directory
                   AFull
                   Progress
                   Progress
-                  (announce tools (arrow source name) progress)
+                  (announce
+                    tools
+                    (arrow source name)
+                    (with_taken tree source entry name progress))
                   (λannounced.
                     host_bind
                       AFull
@@ -2035,7 +2170,8 @@ proc unless_inside
             (λinside_it.
               match inside_it {
                 False ↦ otherwise;
-                True ↦ fail (into_itself source name) progress
+                True ↦
+                  fail (into_itself source name) (with_taken tree source entry name progress)
               })
       }
   }
@@ -2109,7 +2245,7 @@ fn other_name (name : Bytes) (identity : Identity) (taken : List Taken) : Option
     Nil ↦ None Bytes;
     Cons first rest ↦
       match first {
-        MkTaken to from directory ↦
+        MkTaken to from _ directory ↦
           match bool_and directory (same_file from identity) {
             False ↦ other_name name identity rest;
             True ↦
@@ -2127,7 +2263,8 @@ fn other_name (name : Bytes) (identity : Identity) (taken : List Taken) : Option
 `readDirectoryEntries` reads a directory to its end. It is closed before the first
 entry is copied, so the copies cannot disturb the reading, and one directory is
 open at a time. The entries are copied in the order of their inode numbers, as
-GNU does. That order shows in the `-v` lines and in the messages.
+GNU does. Hard links to one file have the same number, and keep the order in which
+the host lists them. That order shows in the `-v` lines and in the messages.
 
 The bound is 2^24 reads of a directory, or 16,777,216. A larger one would be
 reported with `File too large`, and the exit code would be 1. Under `ken run` a
@@ -2196,7 +2333,11 @@ proc described_children
     : HostIO AFull Listing
     visits [FS] =
   match entries {
-    Nil ↦ host_pure AFull Listing (Children (merge_sort Child earlier_inode seen));
+    Nil ↦
+      host_pure
+        AFull
+        Listing
+        (Children (merge_sort Child earlier_inode (turned Child seen (Nil Child))));
     Cons first rest ↦
       match first {
         DirEntry.MkDirEntry name _ ↦
@@ -2512,6 +2653,10 @@ its identity, so the tool can only look at the name again. What remains:
 - **Someone who opened the new file while it was empty** can read what is written
   later. GNU creates the file with its final mode, so nobody can.
 - **`-f`** removes whatever has the name at that moment.
+- **A repeated source** is recognized by the directories that hold the two. If one
+  of them is replaced before the tool looks, a warning with exit 0 can become a
+  refusal with exit 1, or the reverse. Once the first copy is there, no file
+  changes in either case.
 - **`-n`** can be overtaken only by a file that appears after the check. It is not
   replaced: the tool creates a new file only if the name is free, and says `File
   exists`.
@@ -2540,6 +2685,10 @@ it says otherwise:
 - **An existing file is not emptied first.** It is written over and then cut, so
   another process that reads it meanwhile sees new and old octets, and not a short
   file. The result is the same.
+- **A directory that may be listed but not searched.** No entry in it can be
+  examined, and each is reported. GNU has the inode numbers from the listing and
+  goes by them. Ken's directory entry has none, so the messages come in the order
+  of the listing. The messages themselves, the exit code and the files are GNU's.
 - **A pipe whose reader has gone.** Both make every copy. GNU is then ended by
   SIGPIPE, without a word. `ken` ignores that signal, so the tool reports
   `write error: Broken pipe` and exits 1.

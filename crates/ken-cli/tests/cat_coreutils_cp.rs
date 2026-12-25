@@ -49,7 +49,7 @@ fn tool() -> PathBuf {
 
 /// The files of every row: a name, the mode, and the text. A name that ends in a
 /// slash is a folder. `n` and `no` are never there.
-const FILES: [(&str, u32, &str); 29] = [
+const FILES: [(&str, u32, &str); 30] = [
     ("a", 0o644, "A\n"),
     ("b", 0o644, "B\n"),
     ("x", 0o755, "X\n"),
@@ -79,10 +79,11 @@ const FILES: [(&str, u32, &str); 29] = [
     ("y/", 0o755, ""),
     ("y/i/", 0o755, ""),
     ("t", 0o600, "T\n"),
+    ("g/", 0o755, ""),
 ];
 
 /// What each link leads to, and its name.
-const LINKS: [(&str, &str); 9] = [
+const LINKS: [(&str, &str); 12] = [
     ("a", "l"),
     ("none", "dl"),
     ("d", "ld"),
@@ -92,9 +93,13 @@ const LINKS: [(&str, &str); 9] = [
     ("r", "lr"),
     ("../a", "k/l"),
     ("/dev/null", "away"),
+    ("../d", "g/d"),
+    ("o", "lo"),
+    ("y/i", "li"),
 ];
 
-/// Fills the folder of a row. `h` is a second name of `a`, and `ff` is a pipe.
+/// Fills the folder of a row. `h` and `g/a` are other names of `a`, and `ff` is a
+/// pipe.
 fn fill(dir: &Path) {
     let set = |name: &str, mode| {
         std::fs::set_permissions(dir.join(name), PermissionsExt::from_mode(mode)).unwrap();
@@ -110,6 +115,7 @@ fn fill(dir: &Path) {
         symlink(to, dir.join(link)).unwrap();
     }
     std::fs::hard_link(dir.join("a"), dir.join("h")).unwrap();
+    std::fs::hard_link(dir.join("a"), dir.join("g/a")).unwrap();
     let pipe = std::ffi::CString::new(dir.join("ff").as_os_str().as_bytes()).unwrap();
     // SAFETY: `pipe` is a NUL-terminated path that outlives the call.
     assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o644) }, 0);
@@ -817,6 +823,278 @@ fn several_sources_match_gnu() {
     check_rows("several_sources_match_gnu", rows);
 }
 
+/// AC-1. Promise class: normative compatibility vector (which source GNU takes
+/// for an earlier one again, and which it refuses).
+#[test]
+fn repeated_sources_match_gnu() {
+    let table: &[Case] = &[
+        // One file under one name in two folders is two sources. A link to a
+        // folder is another folder, unless the path goes through it.
+        (
+            "a g/a e",
+            "",
+            &["will not overwrite just-created 'e/a' with 'g/a'"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "g/a a e",
+            "",
+            &["will not overwrite just-created 'e/a' with 'a'"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "-v a g/a a e",
+            "'a' -> 'e/a'\n",
+            &[
+                "will not overwrite just-created 'e/a' with 'g/a'",
+                "warning: source file 'a' specified more than once",
+            ],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "-v g/a a g/a e",
+            "'g/a' -> 'e/a'\n",
+            &[
+                "will not overwrite just-created 'e/a' with 'a'",
+                "warning: source file 'g/a' specified more than once",
+            ],
+            &["e/a 644 A\n"],
+        ),
+        ("-n a g/a e", "", &[], &["e/a 644 A\n"]),
+        (
+            "-f a g/a e",
+            "",
+            &["will not overwrite just-created 'e/a' with 'g/a'"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "-r a g/a e",
+            "",
+            &["will not overwrite just-created 'e/a' with 'g/a'"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "-t e a g/a",
+            "",
+            &["will not overwrite just-created 'e/a' with 'g/a'"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "o/a lo/a e",
+            "",
+            &["will not overwrite just-created 'e/a' with 'lo/a'"],
+            &["e/a 644 O\n"],
+        ),
+        (
+            "o/a lo//a e",
+            "",
+            &["will not overwrite just-created 'e/a' with 'lo//a'"],
+            &["e/a 644 O\n"],
+        ),
+        (
+            "o/a lo/./a e",
+            "",
+            &["warning: source file 'lo/./a' specified more than once"],
+            &["e/a 644 O\n"],
+        ),
+        (
+            "o/a o//a e",
+            "",
+            &["warning: source file 'o//a' specified more than once"],
+            &["e/a 644 O\n"],
+        ),
+        (
+            "lo/a lo/a e",
+            "",
+            &["warning: source file 'lo/a' specified more than once"],
+            &["e/a 644 O\n"],
+        ),
+        (
+            "-v o/a lo/a lo/./a e",
+            "'o/a' -> 'e/a'\n",
+            &[
+                "will not overwrite just-created 'e/a' with 'lo/a'",
+                "warning: source file 'lo/./a' specified more than once",
+            ],
+            &["e/a 644 O\n"],
+        ),
+        (
+            "a a .",
+            "",
+            &[
+                "'a' and './a' are the same file",
+                "warning: source file 'a' specified more than once",
+            ],
+            &[],
+        ),
+        (
+            "a g/a g",
+            "",
+            &[
+                "'a' and 'g/a' are the same file",
+                "'g/a' and 'g/a' are the same file",
+            ],
+            &[],
+        ),
+        (
+            "a g/a p",
+            "",
+            &[
+                "cannot create regular file 'p/a': Permission denied",
+                "cannot create regular file 'p/a': Permission denied",
+            ],
+            &[],
+        ),
+        (
+            "a a p",
+            "",
+            &[
+                "cannot create regular file 'p/a': Permission denied",
+                "warning: source file 'a' specified more than once",
+            ],
+            &[],
+        ),
+        // A folder is known again only if its copy had begun.
+        (
+            "-r d g/d/ e",
+            "",
+            &["warning: source directory 'g/d/' specified more than once"],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "-r d d .",
+            "",
+            &[
+                "'d' and './d' are the same file",
+                "'d' and './d' are the same file",
+            ],
+            &[],
+        ),
+        (
+            "-r d d d .",
+            "",
+            &[
+                "'d' and './d' are the same file",
+                "'d' and './d' are the same file",
+                "'d' and './d' are the same file",
+            ],
+            &[],
+        ),
+        (
+            "-rv d d .",
+            "",
+            &[
+                "'d' and './d' are the same file",
+                "'d' and './d' are the same file",
+            ],
+            &[],
+        ),
+        (
+            "-r d ld/ .",
+            "",
+            &[
+                "'d' and './d' are the same file",
+                "'ld/' and './ld' are the same file",
+            ],
+            &[],
+        ),
+        (
+            "-r d d p",
+            "",
+            &[
+                "cannot create directory 'p/d': Permission denied",
+                "cannot create directory 'p/d': Permission denied",
+            ],
+            &[],
+        ),
+        (
+            "-r d ld/ p",
+            "",
+            &[
+                "cannot create directory 'p/d': Permission denied",
+                "cannot create directory 'p/ld': Permission denied",
+            ],
+            &[],
+        ),
+        (
+            "-r y/i y/i d",
+            "",
+            &[
+                "cannot overwrite non-directory 'd/i' with directory 'y/i'",
+                "cannot overwrite non-directory 'd/i' with directory 'y/i'",
+            ],
+            &[],
+        ),
+        (
+            "-r y/i li/ d",
+            "",
+            &["cannot overwrite non-directory 'd/i' with directory 'y/i'"],
+            &["d/li 755/"],
+        ),
+        (
+            "-r d ld/ d e",
+            "",
+            &[
+                "will not create hard link 'e/ld' to directory 'e/d'",
+                "warning: source directory 'd' specified more than once",
+            ],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "-rn d d d .",
+            "",
+            &[
+                "cannot copy a directory, 'd', into itself, './d'",
+                "cannot copy a directory, 'd', into itself, './d'",
+            ],
+            &[],
+        ),
+        (
+            "-rn d/s d/s ld",
+            "",
+            &["cannot copy a directory, 'd/s', into itself, 'ld/s'"],
+            &[],
+        ),
+        (
+            "-rn ld/s ld/s d",
+            "",
+            &["warning: source directory 'ld/s' specified more than once"],
+            &[],
+        ),
+        (
+            "-rn d g/d/ .",
+            "",
+            &["warning: source directory 'g/d/' specified more than once"],
+            &[],
+        ),
+        (
+            "-rn d ld/ .",
+            "",
+            &["cannot overwrite non-directory './ld' with directory 'ld/'"],
+            &[],
+        ),
+        (
+            "-rn d d/. .",
+            "",
+            &["will not create hard link './.' to directory './d'"],
+            &[],
+        ),
+        (
+            "-rnv d d/s .",
+            "'d/s' -> './s'\n'd/s/j' -> './s/j'\n",
+            &[],
+            &["s 700/", "s/j 644 J\n"],
+        ),
+        (
+            "-rn d d e",
+            "",
+            &["warning: source directory 'd' specified more than once"],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+    ];
+    check_rows("repeated_sources_match_gnu", rows_of(table, 0o022));
+}
+
 /// AC-1. Promise class: normative compatibility vector (GNU's messages, and that
 /// nothing changes).
 #[test]
@@ -1099,6 +1377,68 @@ fn refusals_match_gnu() {
             &["cannot stat \"it's\": No such file or directory"],
             &[],
         ),
+        // The `-v` line comes before the files are opened, and after the checks.
+        (
+            "-v a dl",
+            "'a' -> 'dl'\n",
+            &["not writing through dangling symlink 'dl'"],
+            &[],
+        ),
+        (
+            "-vf a dl",
+            "'a' -> 'dl'\n",
+            &["not writing through dangling symlink 'dl'"],
+            &[],
+        ),
+        (
+            "-vn a dl",
+            "'a' -> 'dl'\n",
+            &["not writing through dangling symlink 'dl'"],
+            &[],
+        ),
+        (
+            "-rv a dl",
+            "'a' -> 'dl'\n",
+            &["not writing through dangling symlink 'dl'"],
+            &[],
+        ),
+        (
+            "-v w dl",
+            "'w' -> 'dl'\n",
+            &["cannot open 'w' for reading: Permission denied"],
+            &[],
+        ),
+        (
+            "-n w dl",
+            "",
+            &["cannot open 'w' for reading: Permission denied"],
+            &[],
+        ),
+        (
+            "-v a no/n",
+            "'a' -> 'no/n'\n",
+            &["cannot create regular file 'no/n': No such file or directory"],
+            &[],
+        ),
+        (
+            "-v a d/i/x",
+            "",
+            &["cannot stat 'd/i/x': Not a directory"],
+            &[],
+        ),
+        (
+            "-v a loop",
+            "",
+            &["cannot stat 'loop': Too many levels of symbolic links"],
+            &[],
+        ),
+        (
+            "-vT a d",
+            "",
+            &["cannot overwrite directory 'd' with non-directory 'a'"],
+            &[],
+        ),
+        ("-v a h", "", &["'a' and 'h' are the same file"], &[]),
     ];
     let usage = [
         ("", "missing file operand"),
@@ -1120,8 +1460,16 @@ fn refusals_match_gnu() {
     rows.push(row(&["", "n"], "", &[missing], &[]));
     let unmade = "cannot create regular file '': No such file or directory";
     rows.push(row(&["a", ""], "", &[unmade], &[]));
+    rows.push(row(&["-n", "a", ""], "", &[unmade], &[]));
+    for option in ["-v", "-vf", "-vn", "-rv"] {
+        rows.push(row(&[option, "a", ""], "'a' -> ''\n", &[unmade], &[]));
+    }
+    let unread = "cannot open 'w' for reading: Permission denied";
+    rows.push(row(&["-v", "w", ""], "'w' -> ''\n", &[unread], &[]));
     let folder = "cannot overwrite directory '' with non-directory 'a'";
     rows.push(row(&["-T", "a", ""], "", &[folder], &[]));
+    rows.push(row(&["-vT", "a", ""], "", &[folder], &[]));
+    rows.push(row(&["-nT", "a", ""], "", &[], &[]));
     check_rows("refusals_match_gnu", rows);
 }
 
@@ -1434,6 +1782,20 @@ fn trees_are_copied_as_by_gnu() {
             &["cannot stat 'd/i/x': Not a directory"],
             &[],
         ),
+        (
+            "-rnT d ld",
+            "",
+            &["cannot overwrite non-directory 'ld' with directory 'd'"],
+            &[],
+        ),
+        ("-rnT ld/ d", "", &[], &[]),
+        (
+            "-rn d g",
+            "",
+            &["cannot overwrite non-directory 'g/d' with directory 'd'"],
+            &[],
+        ),
+        ("-r d g", "", &["'d' and 'g/d' are the same file"], &[]),
     ];
     check_rows("trees_are_copied_as_by_gnu", rows_of(table, 0o022));
 }
@@ -1647,6 +2009,14 @@ fn each_divergence_is_as_stated() {
         of("-r d d", &[&inside("d", "d/d")], &[]),
         of("-r d d/n", &[&inside("d", "d/n")], &[]),
         of("-r d d/s", &[&inside("d", "d/s/d")], &[]),
+        of(
+            "-r d d d/s",
+            &[
+                &inside("d", "d/s/d"),
+                "warning: source directory 'd' specified more than once",
+            ],
+            &[],
+        ),
         of("-r d ./d/s/n", &[&inside("d", "./d/s/n")], &[]),
         of("-r d ld", &[&inside("d", "ld/d")], &[]),
         of("-rT d d/s", &[&inside("d", "d/s")], &[]),
@@ -1904,10 +2274,37 @@ fn a_failure_half_way_is_reported() {
     }
 }
 
-/// AC-1. Promise class: normative compatibility vector. GNU copies the entries of
-/// a folder in the order of their inode numbers. Some file systems list a folder
-/// in the order in which its names were made, or in reverse, so some names are
-/// given anew here, and the test first makes sure that its order is neither.
+/// The names in `folder` with their inode numbers, in the order in which this host
+/// lists them.
+fn listed(folder: &Path) -> Vec<(u64, String)> {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .map(|entry| {
+            let name = entry.file_name().into_string().unwrap();
+            (entry.metadata().unwrap().ino(), name)
+        })
+        .collect()
+}
+
+/// Makes `folder` with nine files, some of them under new names. Some file systems
+/// list a folder in the order in which its names were made, or in reverse, so the
+/// new names make sure that the listing has another order than the inode numbers.
+fn make_shuffled(folder: &Path) {
+    std::fs::create_dir(folder).unwrap();
+    for name in ["f5", "f2", "f9", "f7", "f1", "f8", "f3", "f6", "f4"] {
+        std::fs::write(folder.join(name), name).unwrap();
+    }
+    for (old, new) in [("f2", "g2"), ("f8", "g8"), ("f1", "g1")] {
+        std::fs::rename(folder.join(old), folder.join(new)).unwrap();
+    }
+}
+
+/// AC-1 and AC-2. Promise class: normative compatibility vector. GNU copies the
+/// entries of a folder in the order of their inode numbers, and names of one file
+/// in the order in which the host lists them. The test first makes sure that this
+/// is neither the listing nor its reverse, and that the names of one file do not
+/// come in the reverse of their order.
 ///
 /// A closed standard output takes every line, with exit 0; GNU prints
 /// `write error: Bad file descriptor` and exits 1, which is a stated divergence.
@@ -1915,24 +2312,18 @@ fn a_failure_half_way_is_reported() {
 fn entries_are_copied_in_inode_order() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let folder = dir.path().join("d");
-    std::fs::create_dir(&folder).unwrap();
-    for name in ["f5", "f2", "f9", "f7", "f1", "f8", "f3", "f6", "f4"] {
-        std::fs::write(folder.join(name), name).unwrap();
+    make_shuffled(&folder);
+    for (old, new) in [("f5", "a1"), ("g8", "z1"), ("f5", "z2"), ("g8", "a2")] {
+        std::fs::hard_link(folder.join(old), folder.join(new)).unwrap();
     }
-    for (old, new) in [("f2", "g2"), ("f8", "g8"), ("f1", "g1")] {
-        std::fs::rename(folder.join(old), folder.join(new)).unwrap();
-    }
-    let listed: Vec<(u64, String)> = std::fs::read_dir(&folder)
-        .unwrap()
-        .map(|entry| entry.unwrap())
-        .map(|entry| {
-            let name = entry.file_name().into_string().unwrap();
-            (entry.metadata().unwrap().ino(), name)
-        })
-        .collect();
-    let mut names = listed.clone();
-    names.sort();
-    assert!(names != listed && !names.iter().eq(listed.iter().rev()));
+    let listed = listed(&folder);
+    let by_inode = |mut names: Vec<(u64, String)>| {
+        names.sort_by_key(|&(inode, _)| inode);
+        names
+    };
+    let names = by_inode(listed.clone());
+    let reversed: Vec<_> = listed.iter().rev().cloned().collect();
+    assert!(names != listed && names != reversed && names != by_inode(reversed));
     let lines = names
         .iter()
         .map(|(_, name)| format!("'d/{name}' -> 'n/{name}'\n"));
@@ -1948,4 +2339,40 @@ fn entries_are_copied_in_inode_order() {
     assert_eq!((closed.code, closed.stderr), (Some(0), String::new()));
     let copied = std::fs::read_dir(dir.path().join("m")).unwrap().count();
     assert_eq!(copied, names.len());
+}
+
+/// Promise class: transition sentinel for a stated divergence. In a folder that
+/// may be listed but not searched, no entry can be examined. GNU takes the inode
+/// numbers from the listing and reports the entries in their order. Ken's listing
+/// has none, so the tool keeps the order of the listing. The messages themselves,
+/// the exit code and the files are GNU's. This row retires when a directory entry
+/// has its inode number.
+#[test]
+fn unsearchable_entries_are_reported_as_listed() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let folder = dir.path().join("d");
+    make_shuffled(&folder);
+    let listed = listed(&folder);
+    let mut names = listed.clone();
+    names.sort();
+    assert!(names != listed);
+    let set = |path: &Path, mode| {
+        std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+    };
+    set(&folder, 0o444);
+    let ran = ken_run(dir.path(), &["-r", "d", "n"], None, "");
+    set(&folder, 0o755);
+    let expected: String = listed
+        .iter()
+        .map(|(_, name)| format!("cp: cannot stat 'd/{name}': Permission denied\n"))
+        .collect();
+    assert_eq!(
+        (ran.code, ran.stdout, ran.stderr),
+        (Some(1), String::new(), expected)
+    );
+    let copy = dir.path().join("n");
+    let mode = std::fs::metadata(&copy).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o444);
+    set(&copy, 0o755);
+    assert_eq!(std::fs::read_dir(&copy).unwrap().count(), 0);
 }
