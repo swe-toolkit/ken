@@ -2545,8 +2545,8 @@ it says otherwise:
   `write error: Broken pipe` and exits 1.
 - **A closed standard output** takes every `-v` line, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
-- **Holes in a sparse file** are written as zeros. GNU leaves them out. This has no
-  row, since only the space on the disk differs.
+- **Holes in a sparse file** are written as zeros. GNU leaves them out. The contents
+  are equal, and only the space on the disk differs.
 
 ## Time
 

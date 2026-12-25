@@ -17,7 +17,7 @@ use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{symlink, FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{symlink, FileExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -1768,6 +1768,42 @@ fn ken_run(dir: &Path, args: &[&str], library: Option<&str>, redirection: &str) 
 /// Octets that differ from one place to the next.
 fn octets(length: usize) -> Vec<u8> {
     (0..length).map(|at| (at * 7 + at / 251) as u8).collect()
+}
+
+/// The copies are a normative compatibility vector: GNU gave the same contents.
+/// Their space on the disk is a divergence, and pins the tool's own answer. Two
+/// files have a hole at the start, in the middle and at the end, and the second
+/// chunk is all hole. One copy is new. The other goes over a longer
+/// file without zeros, so a hole that is passed over would show its old octets.
+/// GNU's copies had holes too, and took no more space than the sources.
+#[test]
+fn holes_in_a_file_are_copied_as_zeros() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let mut contents = vec![0; 2 * CHUNK + 40_000];
+    contents[20_000..20_003].copy_from_slice(b"one");
+    contents[2 * CHUNK + 4_000..2 * CHUNK + 4_003].copy_from_slice(b"two");
+    for name in ["s", "t"] {
+        let file = File::create(dir.path().join(name)).unwrap();
+        file.set_len(contents.len() as u64).unwrap();
+        file.write_all_at(b"one", 20_000).unwrap();
+        file.write_all_at(b"two", 2 * CHUNK as u64 + 4_000).unwrap();
+    }
+    std::fs::create_dir(dir.path().join("e")).unwrap();
+    std::fs::write(dir.path().join("e/t"), vec![b'X'; contents.len() + 20_000]).unwrap();
+    let ran = ken_run(dir.path(), &["s", "t", "e"], None, "");
+    assert_eq!(
+        (ran.code, ran.stdout.as_str(), ran.stderr.as_str()),
+        (Some(0), "", "")
+    );
+    let space = |name: &str| std::fs::metadata(dir.path().join(name)).unwrap().blocks() * 512;
+    for (source, copy) in [("s", "e/s"), ("t", "e/t")] {
+        assert!(space(source) < contents.len() as u64, "{source} has holes");
+        for name in [source, copy] {
+            let seen = std::fs::read(dir.path().join(name)).unwrap();
+            assert!(seen == contents, "{name} has other contents");
+        }
+        assert!(space(copy) >= contents.len() as u64, "{copy} has holes");
+    }
 }
 
 /// Writes a line to `LOG` before each write to a file: the file's mode, its
