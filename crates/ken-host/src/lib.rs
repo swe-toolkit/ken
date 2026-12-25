@@ -34,6 +34,8 @@ mod effect_v1;
 mod effect_wire;
 #[cfg(target_os = "linux")]
 mod facility_v1;
+#[cfg(target_os = "linux")]
+mod look_v1;
 mod mapping_v1;
 #[cfg(target_os = "linux")]
 mod net_v1;
@@ -315,6 +317,7 @@ pub fn file_metadata_from_statx(status: &rustix::fs::Statx) -> io::Result<FileMe
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
+    use crate::look_v1::{looked, Look};
     use rustix::fd::OwnedFd;
     use rustix::fs::{self, AtFlags, Mode, OFlags};
 
@@ -511,37 +514,54 @@ mod linux {
 
     /// The link at `leaf`: its text, its owner, and the mode and owner of the
     /// directory that holds it. Text and owner come from one held descriptor,
-    /// so both describe the same link. `None` if there is no link, or if it
-    /// cannot be examined.
+    /// so both describe the same link.
     ///
-    /// The one error is `EACCES` for the text of a link that is held, because
-    /// no later step would report it. A refusal to hold the entry is `None`:
-    /// the operation's own open meets it again and answers with it.
+    /// `None` means that there is no entry, or that it is no link. Every
+    /// failure to find out is an error. The held entry itself says whether it
+    /// is a link, because the error of a text read does not: `ENOENT` is the
+    /// answer for an entry that is no link, and also for the `cwd` of an ended
+    /// process in `/proc`, which is one.
     pub(super) fn held_link_at(
         parent: &Handle,
         leaf: &PathComponent,
     ) -> io::Result<Option<HeldLink>> {
-        let Ok(held) = open_at(parent, leaf, OpenRequest::Metadata) else {
+        let held = match looked(Look::Hold, open_at(parent, leaf, OpenRequest::Metadata)) {
+            Ok(held) => held,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !looked(Look::Kind, held.0.metadata())?.is_symlink() {
             return Ok(None);
-        };
-        let text = match fs::readlinkat(&*held.0, "", Vec::new()) {
-            Ok(text) => text.into_bytes(),
-            Err(error) if error == rustix::io::Errno::ACCESS => return Err(error.into()),
-            Err(_) => return Ok(None),
-        };
-        let status = |handle: &Handle, mask| {
-            statx_checked(&*handle.0, "", AtFlags::EMPTY_PATH, mask)
-                .ok()
-                .filter(|status| fs::StatxFlags::from_bits_retain(status.stx_mask).contains(mask))
-        };
-        let link = status(&held, fs::StatxFlags::UID);
-        let directory = status(parent, fs::StatxFlags::UID | fs::StatxFlags::MODE);
-        Ok(link.zip(directory).map(|(link, directory)| HeldLink {
+        }
+        let text = fs::readlinkat(&*held.0, "", Vec::new()).map_err(io::Error::from);
+        let text = looked(Look::Text, text)?.into_bytes();
+        let link = looked(Look::Owner, statx_supplied(&held, fs::StatxFlags::UID))?;
+        let directory = statx_supplied(parent, fs::StatxFlags::UID | fs::StatxFlags::MODE);
+        let directory = looked(Look::Directory, directory)?;
+        Ok(Some(HeldLink {
             text,
             link_owner: link.stx_uid,
             directory_mode: u32::from(directory.stx_mode),
             directory_owner: directory.stx_uid,
         }))
+    }
+
+    /// The status of a held object, with every field of `mask` in it.
+    fn statx_supplied(handle: &Handle, mask: fs::StatxFlags) -> io::Result<fs::Statx> {
+        let status = statx_checked(&*handle.0, "", AtFlags::EMPTY_PATH, mask)?;
+        require_supplied(&status, mask)?;
+        Ok(status)
+    }
+
+    pub(super) fn require_supplied(status: &fs::Statx, mask: fs::StatxFlags) -> io::Result<()> {
+        if fs::StatxFlags::from_bits_retain(status.stx_mask).contains(mask) {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "statx did not supply an owner or a mode",
+            ))
+        }
     }
 
     pub(super) fn metadata(handle: &Handle) -> io::Result<Metadata> {
@@ -1232,8 +1252,7 @@ pub fn open_resource_at_v1(
 
 /// `held`, or `PermissionDenied` if it is itself a symbolic link. For an open
 /// that is to describe what a path leads to: the walk follows every link that
-/// it can examine, so a link held here is one that it could not, or one that
-/// was put there after the walk.
+/// it finds, so a link held here was put there after the walk.
 pub fn refuse_held_link_v1(held: ResourceHandleV1) -> HostResult<ResourceHandleV1> {
     #[cfg(target_os = "linux")]
     {
@@ -1441,8 +1460,8 @@ pub(crate) struct HeldLink {
     pub(crate) directory_owner: u32,
 }
 
-/// Read the link at `leaf` for the path walk. `None` if there is no link, or if
-/// it cannot be examined. A refusal to read the text of one is an error.
+/// Read the link at `leaf` for the path walk. `None` if there is no entry, or if
+/// it is no link. Every failure to find out is an error.
 pub(crate) fn held_link_at(
     parent: &RootedHandle,
     leaf: &PathComponent,
