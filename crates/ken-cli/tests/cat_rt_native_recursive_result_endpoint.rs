@@ -11,8 +11,10 @@
 //!   RT-NATIVE-CLOSURE-ARGUMENT-STATIC-RUN-ASSEMBLY runs a flow member that
 //!   captures another static closure argument, and
 //!   RT-NATIVE-RUNTIME-STRING-FROM-CHARS lowers the fixture's own `decimal`,
-//!   that refusal is `spent`'s curried application: its first call returns a
-//!   closure, which would have to cross a boundary.
+//!   that refusal was `spent`'s curried application. Since
+//!   RT-NATIVE-CLOSURE-ARGUMENT-FLOW-CURRIED-APPLICATION applies `spent` to
+//!   all its arguments at once, it is a call of a carried recursive
+//!   hypothesis with an argument.
 //! - `call_local_result_at_a_framed_callee_refuses` and
 //!   `disagreeing_results_at_one_framed_callee_refuse`: durable invariants.
 //!   Each pins one fail-closed refusal on a program authored to reach it.
@@ -171,12 +173,14 @@ fn plain_read_range_builds_past_the_recursive_endpoint_refusals() {
         None,
         "no oriented-plan refusal may remain: {error:?}"
     );
+    // LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL is the package that moves this
+    // refusal next.
     assert_eq!(
         error.to_string(),
         concat!(
             "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
-            "Closure: a closure cannot cross the boundary: it is runtime-local and ",
-            "live-domain only, and it has no durable lane"
+            "BoundaryCarrier: a carried recursive hypothesis is an eliminated value, ",
+            "not a callable, so it takes no arguments, but the call provides 1"
         ),
         "first native build refusal changed: {error:?}"
     );
