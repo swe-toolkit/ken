@@ -4739,6 +4739,47 @@ struct PendingVisFinishedBody {
     record_discriminant_offset: i32,
 }
 
+/// The operation inside the injections of a carried one. A relay returns the
+/// operation as its bind received it, so it can stand under the injections that
+/// the handler takes off one by one. Each step takes one off only if some arm's
+/// clause is under it there; anything else goes on to the arms as it is, and
+/// they refuse a tag that none of them has.
+fn without_injections(
+    compiler: &mut Lowering<'_>,
+    builder: &mut FunctionBuilder<'_>,
+    operation: CarriedBoundaryWord,
+    arms: &[RelayArmEffect],
+) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+    let depth = arms.iter().map(|arm| arm.arm.injections.len()).max().unwrap_or(0);
+    let bare = builder.create_block();
+    let bare_word = builder.append_block_param(bare, types::I64);
+    let mut operation = operation;
+    for level in 0..depth {
+        let tag = compiler.emit_carrier_tag(builder, operation)?;
+        let inside = builder.create_block();
+        let injections = arms.iter()
+            .filter_map(|arm| arm.arm.injections.get(level).copied())
+            .collect::<BTreeSet<_>>();
+        for injection in injections {
+            let expected = i64::try_from(injection).map_err(|_| backend_module(
+                LoweringCause::Capacity, "relay injection tag exceeds the word range".to_string()))?;
+            let matches = builder.ins().icmp_imm(
+                cranelift_codegen::ir::condcodes::IntCC::Equal, tag, expected);
+            let next = builder.create_block();
+            builder.ins().brif(matches, inside, &[], next, &[]);
+            builder.switch_to_block(next);
+        }
+        builder.ins().jump(bare, &[operation.word.into()]);
+        builder.switch_to_block(inside);
+        let fields = compiler.emit_carrier_field_count(builder, operation)?;
+        Lowering::require_i64(builder, fields, 1);
+        operation = compiler.emit_carrier_field(builder, operation, 0)?;
+    }
+    builder.ins().jump(bare, &[operation.word.into()]);
+    builder.switch_to_block(bare);
+    Ok(CarriedBoundaryWord { word: bare_word })
+}
+
 /// On the ordinary path the initial validated host effect and K call already
 /// happened. A malformed test control may omit or duplicate that K call; the
 /// finished-body verifier checks the recorded run against the emitted flow.
@@ -5238,6 +5279,7 @@ fn emit_pending_vis_owner_loop(
                     LoweringCause::Capacity, "relay environment arity exceeds the word range".to_string()))?;
                 let environment_fields = compiler.emit_carrier_field_count(builder, environment)?;
                 Lowering::require_i64(builder, environment_fields, entry_count_i64);
+                let operation = without_injections(compiler, builder, operation, &relay.arms)?;
                 let operation_tag = compiler.emit_carrier_tag(builder, operation)?;
                 let mut arm_blocks = Vec::new();
                 for (arm_index, arm) in relay.arms.iter().enumerate() {
@@ -6405,9 +6447,11 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
                 )))
                 .collect::<Result<Vec<_>, _>>()?;
             let mut relays = Vec::new();
+            // Two contexts can return one relay; its copies are staged once.
+            let mut staged = BTreeSet::new();
             for member in owner_protocol.contexts.iter()
                 .flat_map(|context| &context.members)
-                .filter(|member| member.relay)
+                .filter(|member| member.relay && staged.insert(member.origin))
             {
                 let copies = protocol.relays.iter()
                     .filter(|(key, _)| key.origin == member.origin)

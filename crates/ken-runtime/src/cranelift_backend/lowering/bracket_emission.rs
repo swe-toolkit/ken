@@ -53,16 +53,16 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// A root Deferred region that no response owner returns, with no K
-    /// transfer, settles at its source like a nested one: nothing outside
-    /// the region waits on its settlement, so a surrounding pending-Vis frame
-    /// cannot be bypassed. The predicate keys on the empty owner set, not on
-    /// where K is placed; a pending-Vis owner that returns the region keeps
-    /// the refusal above.
+    /// A root Deferred region that no response owner returns settles at its
+    /// source like a nested one: nothing outside the region waits on its
+    /// settlement, so a surrounding pending-Vis frame cannot be bypassed. The
+    /// frame may be there for another reason: a function has one when it holds
+    /// a copy of a relay that some owner returns elsewhere. The predicate keys
+    /// on the empty owner set, not on where K is placed or how it is entered; a
+    /// pending-Vis owner that returns the region keeps the refusal above.
     fn unowned_root_deferred_settles_locally(region: &BracketSettlement) -> bool {
         region.mode() == BracketSettlementMode::Deferred
             && !region.is_nested()
-            && region.k_transfer_claims().is_none()
             && region.response_owners().is_empty()
     }
 

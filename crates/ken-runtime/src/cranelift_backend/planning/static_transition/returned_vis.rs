@@ -1058,6 +1058,7 @@ impl StaticTransitionPlan<'_> {
         let units = self.emittable_units()?;
         let edges = self.emittable_call_edges()?;
         let binders = build_checked_binder_provenance(self)?;
+        let calls = self.continuation_calls()?;
         // Each pending context carries the Vis whose response continuation
         // it is: that Vis, not the protocol's root owner, returns a member.
         let mut pending = vec![(owner.k_context(), owner.vis_origin())];
@@ -1074,14 +1075,25 @@ impl StaticTransitionPlan<'_> {
                 .ok_or_else(|| {
                     planner_error("returned-Vis successor has no generated K context")
                 })?;
-            let (origins, returning_units) = self.returned_vis_in_context(
+            let (origins, mut returning_units) = self.returned_vis_in_context(
                 context.worker_body_origin(),
                 &units,
                 &edges,
                 &binders,
             )?;
-            let mut members = Vec::new();
-            for origin in origins {
+            let mut members = Vec::<ReturnedVisMember>::new();
+            // Each origin with who emits it and the result it is part of.
+            let mut unread = origins
+                .into_iter()
+                .map(|origin| {
+                    (origin, context.enclosing_specialization(), context.worker_body_origin())
+                })
+                .collect::<Vec<_>>();
+            let mut read = BTreeSet::new();
+            while let Some((origin, emitter, result)) = unread.pop() {
+                if !read.insert((origin, emitter, result)) {
+                    continue;
+                }
                 let RuntimeExpr::Construct { args, .. } = self.source_occurrence(origin)? else {
                     return Err(planner_error("returned-Vis origin is not a constructor").into());
                 };
@@ -1161,6 +1173,33 @@ impl StaticTransitionPlan<'_> {
                         )).into());
                     }
                     pending.push((row.k_context(), row.vis_origin()));
+                }
+                // A continuation call by the emitter can take this result at
+                // once. The owner then gets what that call's case returns. The
+                // member itself stays: its effect names a handler leaf.
+                if bracket.is_none() {
+                    for call in &calls {
+                        if call.emission_owner()
+                            != super::ContinuationEmissionOwner::Specialization(emitter)
+                            || call.producer_construct_origin() != origin
+                            || call.producer_result_origin() != result
+                        {
+                            continue;
+                        }
+                        let case = self.child_static_origin(
+                            call.continuation_origin(),
+                            1 + call.producer_alternative() as usize,
+                        )?;
+                        let (returned, units_of_case) =
+                            self.returned_vis_in_context(case, &units, &edges, &binders)?;
+                        returning_units.extend(units_of_case);
+                        unread.extend(
+                            returned.into_iter().map(|returned| (returned, call.target(), case)),
+                        );
+                    }
+                }
+                if members.iter().any(|member| member.origin == origin) {
+                    continue;
                 }
                 members.push(ReturnedVisMember {
                     origin,

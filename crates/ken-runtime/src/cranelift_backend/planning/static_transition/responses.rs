@@ -1490,6 +1490,9 @@ pub(in crate::cranelift_backend) struct HostResponseRoute {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::cranelift_backend) struct RelayHostResponseArm {
     pub(in crate::cranelift_backend) constructor: RuntimeSymbol,
+    /// The injections the handler takes off before it reaches this clause,
+    /// outermost first. A carried op may still have all, some or none of them.
+    pub(in crate::cranelift_backend) injections: Vec<u64>,
     pub(in crate::cranelift_backend) constructor_tag: u64,
     pub(in crate::cranelift_backend) pattern_fields: usize,
     pub(in crate::cranelift_backend) case_body: StaticOriginId,
@@ -2052,6 +2055,20 @@ impl StaticTransitionPlan<'_> {
             let RuntimeExpr::Match { cases, .. } = self.planned_occurrence_expr(*leaf)? else {
                 return Err(planner_error("a relay handler leaf is not a Match"));
             };
+            let mut injections = Vec::new();
+            let mut cursor = *leaf;
+            while let Some((parent, position)) = parents.get(&cursor).copied() {
+                if dispatch.is_some_and(|(vis, _)| vis == parent) {
+                    break;
+                }
+                if let (RuntimeExpr::Match { .. }, Some(case)) =
+                    (self.planned_occurrence_expr(parent)?, position.checked_sub(1))
+                {
+                    injections.push(self.case_constructor_identity(parent, case)?.tag_abi_word()?);
+                }
+                cursor = parent;
+            }
+            injections.reverse();
             let leaf_arms = arms.iter().map(|(constructor, route)| {
                 let (case_index, case) = cases.iter().enumerate()
                     .find(|(_, case)| case.constructor == *constructor)
@@ -2093,6 +2110,7 @@ impl StaticTransitionPlan<'_> {
                 }
                 Ok(RelayHostResponseArm {
                     constructor: constructor.clone(), constructor_tag,
+                    injections: injections.clone(),
                     pattern_fields: case.binders, case_body,
                     source_owner: DefiningUnit::stamp(source_owner),
                     route: *route, field_binders,
