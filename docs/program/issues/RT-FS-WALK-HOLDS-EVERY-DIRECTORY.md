@@ -1,7 +1,7 @@
 ---
 id: RT-FS-WALK-HOLDS-EVERY-DIRECTORY
 title: "A file 1,100 directories down can no longer be opened under the usual limit of 1,024 descriptors. The new path walk keeps every directory on the way open until it ends. Regression"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1

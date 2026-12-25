@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PER-ITERATION-NODE-RELEASE
 title: "A native loop never releases the invocation nodes its finished iterations used, so a long-running loop stops with exit 1 when the node budget runs out. Release what the next iteration cannot reach"
-status: ready
+status: merged
 owner: runtime
 size: L
 tier: T1
