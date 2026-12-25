@@ -63,7 +63,7 @@ numbers of its own.
 ```ken
 program capabilities FS APartial
 
-import Capability.Console.Text (flush, write)
+import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (numeric_argument_origin, parse_int, render_decimal)
 
@@ -135,8 +135,7 @@ proc finish (outcome : Outcome) : HostIO APartial ExitCode visits [Console] =
           })
   }
 
--- Why the text could not be written, if it could not. The flush finds an error
--- that the host's buffer would otherwise keep to itself.
+-- Why the text could not be written, if it could not.
 proc print (text : Bytes) : HostIO APartial (Option IOError) visits [Console] =
   host_bind
     APartial
@@ -144,23 +143,13 @@ proc print (text : Bytes) : HostIO APartial (Option IOError) visits [Console] =
     (Option IOError)
     (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
-      match written {
-        Err cause ↦ host_pure APartial (Option IOError) (Some IOError cause);
-        Ok _ ↦
-          host_bind
-            APartial
-            (Result IOError Unit)
-            (Option IOError)
-            (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-            (λflushed.
-              host_pure
-                APartial
-                (Option IOError)
-                (match flushed {
-                  Err cause ↦ Some IOError cause;
-                  Ok _ ↦ None IOError
-                }))
-      })
+      host_pure
+        APartial
+        (Option IOError)
+        (match written {
+          Err cause ↦ Some IOError cause;
+          Ok _ ↦ None IOError
+        }))
 
 proc report (problem : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
   host_console

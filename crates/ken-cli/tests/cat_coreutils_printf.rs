@@ -233,7 +233,7 @@ struct Stated {
     code: i32,
 }
 
-const STATED_ROWS: [Stated; 6] = [
+const STATED_ROWS: [Stated; 5] = [
     Stated {
         name: "a `*` in a refused directive reads no argument",
         gnu: "complains about 'x' first",
@@ -263,18 +263,6 @@ const STATED_ROWS: [Stated; 6] = [
         stdout: b"",
         stderr: "a0printf: 'x': expected a numeric value\n\
                  printf: %y: invalid conversion specification\n",
-        code: 1,
-    },
-    Stated {
-        name: "a write error after a message has its reason",
-        gnu: "ends with `printf: write error` alone",
-        args: &[b"a%d%y\\n", b"x"],
-        output: Output::Full,
-        posixly_correct: false,
-        stdout: b"",
-        stderr: "printf: 'x': expected a numeric value\n\
-                 printf: %y: invalid conversion specification\n\
-                 printf: write error: No space left on device\n",
         code: 1,
     },
     Stated {
@@ -311,12 +299,33 @@ const WIDEST_OUTPUT: [u8; WIDEST] = {
 };
 
 /// The arguments, and the messages and exit code on a full device.
-const FULL_ROWS: [(&[&[u8]], &str, i32); 3] = [
+const FULL_ROWS: [(&[&[u8]], &str, i32); 6] = [
     (&[b"a"], "printf: write error: No space left on device\n", 1),
     (
         &[b"%d", b"x"],
         "printf: 'x': expected a numeric value\n\
          printf: write error: No space left on device\n",
+        1,
+    ),
+    // The reason goes if a message comes after the last output.
+    (
+        &[b"a%d%y\\n", b"x"],
+        "printf: 'x': expected a numeric value\n\
+         printf: %y: invalid conversion specification\n\
+         printf: write error\n",
+        1,
+    ),
+    // This zero has no digits, so nothing is written after the message.
+    (
+        &[b"a%.0d", b"0x"],
+        "printf: '0x': value not completely converted\n\
+         printf: write error\n",
+        1,
+    ),
+    (
+        &[b"a", b"b"],
+        "printf: warning: ignoring excess arguments, starting with 'b'\n\
+         printf: write error\n",
         1,
     ),
     (&[b""], "", 0),

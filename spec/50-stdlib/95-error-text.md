@@ -1,9 +1,10 @@
 # Host error text
 
 `Capability.System.ErrorText` supplies the reason bytes for diagnostics
-that report a host error. It performs no I/O and does not lay out the
-rest of a diagnostic. It is distinct from `Capability.Filesystem.Errors`,
-which names constructors rather than giving reasons for people to read.
+that report a host error. It performs no I/O. Apart from the lost-output
+text in §6, it leaves diagnostic layout to the caller. It is distinct from
+`Capability.Filesystem.Errors`, which names constructors rather than giving
+reasons for people to read.
 
 ## 1. Interface
 
@@ -123,6 +124,60 @@ explicitly: adding a constructor requires a new arm.
 This operation neither performs I/O nor renders text. A caller can use
 `io_error_text` on a present cause and choose its own wording when the
 result is `None`.
+
+## 6. Reporting lost standard output
+
+```ken
+pub data LostOutput = NoneLost | LostWithReason IOError | LostWithoutReason
+pub fn after_write (written : Result IOError Unit) (output : LostOutput)
+  : LostOutput
+pub fn after_message (output : LostOutput) : LostOutput
+pub fn write_error_text (output : LostOutput) : Option Bytes
+```
+
+Start with `NoneLost`. In event order, apply `after_write` to the result of
+each line write to standard output and `after_message` for each diagnostic
+message on standard error. A failed write records
+`LostWithReason cause` with that write's `IOError`, whatever the previous
+state. A successful write leaves the state unchanged. A message changes
+`LostWithReason cause` to `LostWithoutReason` and leaves the other two
+states unchanged.
+
+Use `write_error_text` once, at the end of the run. It returns `None Bytes`
+if no line was lost. With a retained cause it returns `Some Bytes` of
+`write error: ` followed by `io_error_text cause`. If a message on standard
+error followed the last lost line, it returns `Some Bytes` of `write error`
+with no reason. A later lost line supplies a new cause. This order follows
+observations of GNU coreutils 9.7. The caller adds any tool name and final
+LF, performs the writes, and chooses the exit status.
+
+### Completion laws
+
+```ken
+pub theorem message_drops_reason (cause : IOError) (output : LostOutput)
+  : Equal LostOutput
+      (after_message (after_write (Err IOError Unit cause) output))
+      LostWithoutReason
+
+pub theorem later_loss_restores_reason (cause : IOError) (output : LostOutput)
+  : Equal LostOutput
+      (after_write (Err IOError Unit cause) (after_message output))
+      (LostWithReason cause)
+
+pub theorem message_loses_nothing
+  : Equal LostOutput (after_message NoneLost) NoneLost
+
+pub theorem good_write_changes_nothing (done : Unit) (output : LostOutput)
+  : Equal LostOutput (after_write (Ok IOError Unit done) output) output
+```
+
+- `message_drops_reason` lets a tool omit the reason after a later message.
+- `later_loss_restores_reason` lets a tool report the new cause when another
+  line is lost after a message.
+- `message_loses_nothing` lets a tool issue a message without recording a
+  loss when no output was lost.
+- `good_write_changes_nothing` lets a tool continue writing after a failure
+  without letting a successful write hide or change the recorded loss.
 
 [package]: ../../catalog/packages/Capability/System/ErrorText.ken.md
 [seed]: ../../conformance/stdlib/system/seed-error-text.md

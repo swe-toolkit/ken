@@ -259,6 +259,10 @@ claim with no conformance case is a claim no one can rely on
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.
+- `surface/ffi-io/seed-console-write.md` — RT-CONSOLE-WRITE-LOST-UNFINISHED-LINE
+  `36 §2.1`: stdout and stderr accept every byte before `Ok`; after `Err`, no
+  later operation delivers an unwritten suffix; closed or non-writable output
+  streams retain the `Ok` exception.
 - `surface/classes/seed-classes.md` — Lc typeclasses/constraints (classes-as-
   subobjects, `33 §5` + `39 §6`, ADR 0008): a `class` → a Σ+η **record**, an
   `instance` → a **record value** with real law proofs, and `where C A` → an

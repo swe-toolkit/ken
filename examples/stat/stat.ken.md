@@ -45,13 +45,14 @@ wait for a FIFO's writer.
 ```ken
 program capabilities FS APartial
 
-import Capability.Console.Text (flush, write)
+import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (file_metadata)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-import Capability.System.ErrorText (io_error_text)
+import Capability.System.ErrorText
+  (LostOutput, NoneLost, after_message, after_write, io_error_text, write_error_text)
 
 import Core.Classes.LawfulClasses (bool_and, bool_not)
 
@@ -128,7 +129,7 @@ proc main
         MkProcessInput argv _ _ ↦
           match invocation argv {
             Refused message ↦ refuse message;
-            Run template operands ↦ stat_files cap template operands False (None IOError)
+            Run template operands ↦ stat_files cap template operands False NoneLost
           }
       }
   }
@@ -380,26 +381,26 @@ fn spelling (segment : PercentSegment) : Bytes = list_to_bytes (percent_segment_
 
 A file that cannot be examined is reported, and the others still print. An
 invalid directive ends the run, after the text before it. A failed write is
-kept until the end: the remaining files are still examined for their own
-messages, and only the first write error is reported.
+kept until the end, and the remaining files are still examined and written. The
+write error has a reason only if no message came after the last lost text.
 
 The capability takes an empty path as the working directory itself. GNU says
 that no such file exists, so the tool answers for an empty operand without
 asking the host.
 
 ```ken
--- `failed` says whether a file was reported, and `unwritten` is the first
--- write error.
+-- `failed` says whether a file was reported, and `output` what became of the
+-- texts.
 proc stat_files
       (cap : Cap APartial)
       (template : List PercentSegment)
       (operands : List Bytes)
       (failed : Bool)
-      (unwritten : Option IOError)
+      (output : LostOutput)
     : HostIO APartial ExitCode
     visits [FS, Console] =
   match operands {
-    Nil ↦ finish failed unwritten;
+    Nil ↦ finish failed output;
     Cons operand rest ↦
       host_bind
         APartial
@@ -414,22 +415,22 @@ proc stat_files
                 Unit
                 ExitCode
                 (say (cannot_statx operand cause))
-                (λ_. stat_files cap template rest True unwritten);
+                (λ_. stat_files cap template rest True (after_message output));
             Ok metadata ↦
               match expanded template operand metadata {
                 Whole text ↦
                   host_bind
                     APartial
-                    (Option IOError)
+                    LostOutput
                     ExitCode
-                    (put unwritten text)
+                    (put output text)
                     (λnow. stat_files cap template rest failed now);
                 Broken text directive ↦
                   host_bind
                     APartial
-                    (Option IOError)
+                    LostOutput
                     ExitCode
-                    (put unwritten text)
+                    (put output text)
                     (λnow.
                       host_bind
                         APartial
@@ -440,7 +441,7 @@ proc stat_files
                             (bytes_concat
                               (quote_operand_bytes directive)
                               b": invalid directive")))
-                        (λ_. finish True now))
+                        (λ_. finish True (after_message now)))
               }
           })
   }
@@ -911,43 +912,18 @@ fn all_zeros (digits : List UInt8) : Bool =
 
 ## Output
 
-Each file's text is written and flushed before the next file, so a message
-stands after the text before it when both streams go to the same place. The
-flush finds an error that the host's buffer would otherwise keep to itself.
-After a write error nothing more is written to standard output.
+Each file's text is written before the next file is read, so a message stands
+after the text before it when both streams go to the same place. After a write
+error the next text is still tried, as in GNU.
 
 ```ken
-proc put
-      (unwritten : Option IOError) (text : Bytes)
-    : HostIO APartial (Option IOError)
-    visits [Console] =
-  match unwritten {
-    Some cause ↦ host_pure APartial (Option IOError) (Some IOError cause);
-    None ↦
-      host_bind
-        APartial
-        (Result IOError Unit)
-        (Option IOError)
-        (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
-        (λwritten.
-          match written {
-            Err cause ↦ host_pure APartial (Option IOError) (Some IOError cause);
-            Ok _ ↦
-              host_bind
-                APartial
-                (Result IOError Unit)
-                (Option IOError)
-                (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-                (λflushed.
-                  host_pure
-                    APartial
-                    (Option IOError)
-                    (match flushed {
-                      Err cause ↦ Some IOError cause;
-                      Ok _ ↦ None IOError
-                    }))
-          })
-  }
+proc put (output : LostOutput) (text : Bytes) : HostIO APartial LostOutput visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    LostOutput
+    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λwritten. host_pure APartial LostOutput (after_write written output))
 
 -- Writes to stderr. A failure to write there is not reported.
 proc say (text : Bytes) : HostIO APartial Unit visits [Console] =
@@ -966,12 +942,9 @@ proc refuse (text : Bytes) : HostIO APartial ExitCode visits [Console] =
     (say text)
     (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
 
-proc finish
-      (failed : Bool) (unwritten : Option IOError)
-    : HostIO APartial ExitCode
-    visits [Console] =
-  match unwritten {
-    Some cause ↦ refuse (message (bytes_concat b"write error: " (io_error_text cause)));
+proc finish (failed : Bool) (output : LostOutput) : HostIO APartial ExitCode visits [Console] =
+  match write_error_text output {
+    Some problem ↦ refuse (message problem);
     None ↦
       host_pure
         APartial
@@ -1040,9 +1013,6 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 - **Only paths under the working directory.** An absolute path, a path through
   `..`, and a path through a symbolic link, `link/` included, fail with
   `Capability denied`. GNU follows them.
-- **A write error after a message.** GNU writes `stat: write error` without a
-  reason if there was output before the message. The tool always gives the
-  reason.
 - **A field the host did not supply** prints `?`, except the birth time. No
   file tried here lacked another field, so GNU's text for one was not
   measured, and no row pins this.

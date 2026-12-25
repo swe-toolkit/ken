@@ -1409,6 +1409,38 @@ fn files_match_gnu() {
             "'9': line number out of range",
             "write error: No space left on device",
         ]),
+        // The reason goes if one of these messages comes after the last lost
+        // size. A pattern that finds no place is not one of them: GNU prints
+        // the sizes after that message.
+        row(&["in", "3", "%zz%"]).into_full().fails(&[
+            "'%zz%': match not found",
+            "write error: No space left on device",
+        ]),
+        row(&["in", "3"])
+            .into_full()
+            .given(&[Dir("xx01")])
+            .fails(&["xx01: Is a directory", "write error"]),
+        row(&["in", "9"])
+            .into_full()
+            .shut_with_old(&["xx00"])
+            .makes(&[b"a\nb\nSEC 1\nc\nd\nSEC 2\ne\n"])
+            .fails(&[
+                "'9': line number out of range",
+                "xx00: Permission denied",
+                "write error",
+            ]),
+        row(&["-z", "in", "/a/+1"])
+            .reading(b"a\n")
+            .into_full()
+            .shut_with_old(&["xx00", "xx01"])
+            .makes(&[b"a\n", b""])
+            .fails(&["xx01: Permission denied", "write error"]),
+        row(&["-k", "in", "1"])
+            .reading(lines_of(&[4200]))
+            .into_full()
+            .limited_to(1024)
+            .makes(&[b"", &lines_of(&[4200])[..1024]])
+            .fails(&["write error for 'xx01': File too large", "write error"]),
         row(&["-s", "in", "3"])
             .into_full()
             .makes(&[b"a\nb\n", b"SEC 1\nc\nd\nSEC 2\ne\n"]),

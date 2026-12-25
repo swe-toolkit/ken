@@ -214,9 +214,9 @@ fn a_failed_output_does_not_stop_the_others() {
 }
 
 /// Promise class: durable invariant. With the input still open, each piece
-/// reaches the reader of stdout and the file. That is red without a flush
-/// after each chunk. No piece holds a newline, because the host's buffer
-/// writes out whole lines by itself and would hide a missing flush.
+/// reaches the reader of stdout and the file. That is red if the host keeps
+/// what it was given. No piece holds a newline, because a line buffer writes out
+/// whole lines by itself and would hide the fault.
 #[test]
 fn input_reaches_every_output_before_it_ends() {
     let dir = directory(&[]);

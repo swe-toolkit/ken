@@ -517,6 +517,15 @@ reductions, not new declaration IDs or a rule that every Console
 response is `Unit`. A direct Console tree has the checked type
 `ITree ConsoleOp console_resp R`; the optional `IO R` package alias
 names that same type but does not replace either exact floor identity.
+
+For a host `ConsoleOp.Write`, `Ok` means the host has accepted every byte
+before returning. The exception is standard output or standard error that
+is closed or not open for writing: a write to it returns `Ok` without
+promising delivery.
+After `Err`, the host may already have accepted a prefix of the bytes. No
+later operation, including `ConsoleOp.Flush`, delivers the unwritten suffix
+of that write.
+
 The **interaction tree** over a signature `E` with result `R`:
 
 ```

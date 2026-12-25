@@ -285,15 +285,14 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 }
 
 #[test]
-fn unterminated_console_bytes_reach_native_stdout_at_finish() {
-    // Promise class: durable invariant. Std stdout is line-buffered and the
-    // starter's C main returns without Rust runtime cleanup, so the host's
-    // finish must deliver bytes written with no trailing newline and no
-    // explicit ConsoleFlush, matching the interpreter.
+fn unterminated_console_bytes_reach_native_stdout() {
+    // Promise class: durable invariant. The starter's C main returns without
+    // Rust runtime cleanup, so no byte may wait for the program's finish: each
+    // write delivers its own, also without a trailing newline or an explicit
+    // ConsoleFlush, as in the interpreter.
     // MEASURED: the linked native artifact emits the fixture's exact bytes.
-    // CLAIMED: finish delivers buffered console bytes without an explicit
-    // flush operation. THE GAP: this covers stdout on normal termination;
-    // stderr and exceptional finishers rely on the shared finalize_resources.
+    // CLAIMED: a console write needs no flush operation and no finish step to
+    // deliver its bytes. THE GAP: this covers stdout on normal termination.
     let dir = output_dir("unterminated-console");
     let source = r#"program capabilities FS APartial
 import Capability.Console.Text (write)

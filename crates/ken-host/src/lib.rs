@@ -1346,6 +1346,26 @@ pub fn resource_write_at_v1(
     }
 }
 
+/// Write all of `bytes` to standard output, past Rust's own line buffer, so
+/// that `Ok` means that the system has taken them. After an error a first part
+/// may have been taken; the rest is dropped and never delivered later. A
+/// descriptor that is closed or not open for writing answers `Ok`, as it does
+/// through the standard library.
+pub fn write_stdout_v1(bytes: &[u8]) -> io::Result<()> {
+    let stdout = io::stdout().lock();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        match rustix::io::write(&stdout, rest) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(count) => rest = &rest[count..],
+            Err(rustix::io::Errno::INTR) => {}
+            Err(rustix::io::Errno::BADF) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub fn process_spawn_v1(plan: SpawnPlanV1) -> std::io::Result<ChildProcessV1> {
     plan.spawn()

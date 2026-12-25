@@ -31,7 +31,7 @@ interpreter and as a native program.
 ```ken
 program capabilities FS APartial
 
-import Capability.Console.Text (flush, write)
+import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
@@ -213,10 +213,9 @@ fn paired (parts : List Bytes) : List Bytes =
 
 ## Writing
 
-The whole output goes to one write. The flush after it finds an error that
-the host's buffer would otherwise keep to itself. The reason in the message
-is `io_error_text` from `Capability.System.ErrorText`. A message that cannot
-be written is dropped.
+The whole output goes to one write. The reason in the message is
+`io_error_text` from `Capability.System.ErrorText`. A message that cannot be
+written is dropped.
 
 ```ken
 proc emit (text : Bytes) : HostIO APartial ExitCode visits [Console] =
@@ -228,17 +227,7 @@ proc emit (text : Bytes) : HostIO APartial ExitCode visits [Console] =
     (λwritten.
       match written {
         Err cause ↦ write_failed cause;
-        Ok _ ↦
-          host_bind
-            APartial
-            (Result IOError Unit)
-            ExitCode
-            (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-            (λflushed.
-              match flushed {
-                Err cause ↦ write_failed cause;
-                Ok _ ↦ host_pure APartial ExitCode ExitCode.Success
-              })
+        Ok _ ↦ host_pure APartial ExitCode ExitCode.Success
       })
 
 proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] =
