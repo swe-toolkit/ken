@@ -1,0 +1,17 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+
+fn go (os : List UInt8) : Bytes = match os { Nil ↦ b""; Cons o r ↦ list_to_bytes (Cons UInt8 o r) }
+fn answer (t : Bytes) : Bytes = go (bytes_to_list t)
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match input { MkProcessInput arguments _ _ ↦
+    host_bind AFull (Result IOError Unit) ExitCode
+      (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout
+        (match arguments { Nil ↦ b"no text"; Cons t _ ↦ answer t })))
+      (λ_. host_pure AFull ExitCode ExitCode.Success) }
