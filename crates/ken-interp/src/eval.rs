@@ -2272,8 +2272,12 @@ mod primitive_type_cast_tests {
     }
 
     fn indexed_type(index: EvalVal) -> EvalVal {
+        indexed_type_of(GlobalId(503), index)
+    }
+
+    fn indexed_type_of(id: GlobalId, index: EvalVal) -> EvalVal {
         EvalVal::IndTypeApp {
-            id: GlobalId(503),
+            id,
             args: Rc::new(vec![index]),
         }
     }
@@ -2504,6 +2508,51 @@ mod primitive_type_cast_tests {
             eval(&[], &unequal_cast, &elab.env, &mut store),
             EvalVal::Unknown
         );
+    }
+
+    // Promise class: durable invariant (`16 §3.2`, C5).
+    //
+    // MEASURED: `W (div_int 6 0)` against itself, ascribed so that the terms
+    // differ, and against `W (div_int 7 0)`: the values of the two types, which
+    // are the same because a stuck number has lost its term, and a cast between
+    // them. CLAIMED: such values settle nothing, so only the comparison as
+    // written can say that the types are equal, and it does not say so of
+    // different numbers. THE GAP: one stuck number, and a payload that is no
+    // `W`; `rt_interp_pair_type_agreement` has checked programs.
+    #[test]
+    fn types_with_a_stuck_number_agree_as_written_and_never_by_value() {
+        let mut elab = ken_elaborator::ElabEnv::new().expect("checked prelude");
+        elab.elaborate_decl("data W : Int → Type where { MkW : (k : Int) → W k }")
+            .expect("an indexed family is expressible");
+        let mut store = EvalStore::for_prelude(&elab.prelude_env);
+        let whole = elab.globals["W"];
+        let number = |n: i64| Term::IntLit(BigInt::from(n));
+        let divided = |n: i64| {
+            let divide = Term::const_(elab.globals["div_int"], vec![]);
+            let stuck = Term::app(Term::app(divide, number(n)), number(0));
+            Term::app(Term::indformer(whole, vec![]), stuck)
+        };
+        let six = divided(6);
+        let ascribed = Term::Ascript(
+            Box::new(six.clone()),
+            Box::new(Term::Type(ken_kernel::Level::zero())),
+        );
+        for (case, other, moved) in [
+            ("itself", ascribed, EvalVal::Int(41)),
+            ("another number", divided(7), EvalVal::Unknown),
+        ] {
+            let [a, b] = [&six, &other].map(|ty| eval_type(&[], ty, &elab.env, &mut store));
+            assert_eq!(a, indexed_type_of(whole, EvalVal::Neutral), "{case}");
+            assert_eq!(a, b, "{case}: the values are the same");
+            assert!(!types_equal(&a, &b, &elab.env, &mut store), "{case}");
+            let cast = Term::Cast(
+                Box::new(six.clone()),
+                Box::new(other),
+                Box::new(Term::const_(elab.env.tt_id(), vec![])),
+                Box::new(number(41)),
+            );
+            assert_eq!(eval(&[], &cast, &elab.env, &mut store), moved, "{case}");
+        }
     }
 
     #[test]
