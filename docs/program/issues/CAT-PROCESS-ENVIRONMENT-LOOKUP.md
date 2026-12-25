@@ -2,7 +2,7 @@
 id: CAT-PROCESS-ENVIRONMENT-LOOKUP
 title: "Six tools each look a name up in the environment with their own function, and the catalog's one sits in the configuration decoder. Move it to Capability.Process.Environment with its laws, and use it everywhere"
 status: ready
-owner: foundation
+owner: ergo
 size: S
 tier: T2
 gate: architect
