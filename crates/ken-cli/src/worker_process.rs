@@ -21,6 +21,9 @@ use std::sync::OnceLock;
 /// The child's inherited channels: `<fault fd>:<parent pid>:<fault dev>:
 /// <fault ino>:<lifeline fd>:<lifeline dev>:<lifeline ino>:<fence fd>:
 /// <fence dev>:<fence ino>:<ack fd>:<ack dev>:<ack ino>`.
+///
+/// The name is reserved. `role` removes every entry that has it, so an entry
+/// of that name that the caller of `ken` set does not reach the program.
 const WORKER_CHILD_VAR: &str = "KEN_CLI_WORKER_CHILD_FAULT_FD";
 
 pub(crate) enum Role {
