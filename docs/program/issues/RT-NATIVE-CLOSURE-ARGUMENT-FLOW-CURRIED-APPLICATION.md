@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-FLOW-CURRIED-APPLICATION
 title: "A native build refuses a function parameter that takes two arguments and changes on each recursive call. Apply all the arguments inside the select's arm, so that readRange can build"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

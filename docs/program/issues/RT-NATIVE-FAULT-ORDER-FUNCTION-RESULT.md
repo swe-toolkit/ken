@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-FAULT-ORDER-FUNCTION-RESULT
 title: "A native call that divides and then returns a function loses its fault, and two program shapes that built before the strict fault order are refused. Decide from the callee's body and from what runs now, and restore both shapes"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1
