@@ -304,8 +304,14 @@ impl HostHandler for ScriptedPosixHost {
         Ok(())
     }
 
-    fn console_flush(&mut self, _stream: ConsoleStream) -> io::Result<()> {
-        Ok(())
+    fn console_flush(&mut self, stream: ConsoleStream) -> io::Result<()> {
+        match stream {
+            ConsoleStream::Stdout | ConsoleStream::Stderr => Ok(()),
+            ConsoleStream::Stdin => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "stream is not writable",
+            )),
+        }
     }
 
     fn console_is_terminal(&mut self, stream: ConsoleStream) -> bool {
@@ -633,6 +639,30 @@ mod tests {
             .expect("stdout");
         assert_eq!(host.stdout(), &[0, 0xfe]);
         host.finish_assertions().expect("empty assertion script");
+    }
+
+    /// Promise class: durable invariant (spec 36 section 2.1).
+    ///
+    /// MEASURED: a write of one octet, a write of none and a flush, on each
+    /// stream. CLAIMED: the scripted host answers standard input as the hosts
+    /// of the two lanes do. THE GAP: the lanes themselves have their own row.
+    #[test]
+    fn standard_input_takes_no_write_and_no_flush() {
+        let roots = TwinRealRoots::create(&[]).expect("roots");
+        let mut host = ScriptedPosixHost::new_at(roots.interpreter(), AmbientScript::default());
+        for (stream, answer) in [
+            (ConsoleStream::Stdin, Err(io::ErrorKind::Unsupported)),
+            (ConsoleStream::Stdout, Ok(())),
+            (ConsoleStream::Stderr, Ok(())),
+        ] {
+            let answers = [
+                host.console_write(stream, b"x"),
+                host.console_write(stream, b""),
+                host.console_flush(stream),
+            ];
+            let answers = answers.map(|found| found.map_err(|error| error.kind()));
+            assert_eq!(answers, [answer; 3], "{stream:?}");
+        }
     }
 
     #[test]
