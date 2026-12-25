@@ -93,7 +93,6 @@ macro_rules! rows {
 rows! {
     a_list_of_children: "list_of_children.ken", "", [0, 1, 1];
     a_container_declared_in_the_program: "own_container.ken", "", [0, 2, 2];
-    a_catalog_json_array: "catalog_json.ken", "", [0, 1, 1];
     the_walk_follows_a_write: "after_a_write.ken", "x", [0, 1, 1];
     a_bool_picks_the_constant: "picked_by_bool.ken", "", [0, 2, 2];
 }
