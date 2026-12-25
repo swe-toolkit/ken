@@ -7173,13 +7173,10 @@ impl<'a> Lowering<'a> {
         }
         self.function_local.driven_deferred_response_effect = prior_driven_effect;
         let response = response?;
-        if !matches!(
-            response,
-            LoweringOperand::Specialized(Lowered::HostResult { .. })
-        ) {
+        if !super::units::static_response_shape_matches(self, *operation, &response)? {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "StaticResponseDeferred",
-                "a handler-owned response effect did not produce a HostResult",
+                "a handler-owned response effect did not produce its operation's response shape",
             ));
         }
         let mut k_env = Vec::with_capacity(captures.len() + 1);

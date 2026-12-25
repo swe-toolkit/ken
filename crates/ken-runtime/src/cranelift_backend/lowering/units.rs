@@ -4489,44 +4489,111 @@ pub(super) fn lower_continuation_selected_case_body(
     Ok(lowered)
 }
 
-/// The response shape `lower_process_host_effect` materializes for one
-/// operation. ConsoleIsTerminal is infallible and answers a bare Bool.
-/// ClockSleepUntil is infallible and answers the bare nullary Unit the planner
-/// recipe names, `(Absent, UNIT)`. ClockWallNow answers an Instant constructor
-/// and stays refused here until a fixture measures its owner path. Every other
-/// operation answers a specialized HostResult.
+/// Whether `response` has the form in which `lower_process_host_effect` answers
+/// `operation`. The match names every operation, so a new one does not compile
+/// until its form is stated here.
+///
+/// An infallible operation answers a bare value: a Bool, or the constructor of
+/// one fixed role, checked by identity and never by name. Three operations
+/// decode a list or a batch at run time and answer a carried word, which the
+/// emitter allocates as a `HostResult`. Every other operation answers a
+/// specialized `HostResult`. A dead arm's trap and a deferred placeholder are
+/// no answer of any operation.
 pub(super) fn static_response_shape_matches(
     compiler: &Lowering<'_>,
     operation: ken_host::HostOpV1,
     response: &LoweringOperand,
 ) -> Result<bool, CraneliftBackendError> {
+    use ken_host::HostOpV1 as Op;
+    use SynthesizedFixedConstructorRole as Role;
+    let fixed = |role: Role, fields: usize| match response {
+        LoweringOperand::Specialized(Lowered::Constructor {
+            synthesized_identity: Some(identity),
+            args,
+            ..
+        }) if args.len() == fields => {
+            Ok::<_, CraneliftBackendError>(*identity == compiler.synthesized_fixed_identity(role)?)
+        }
+        _ => Ok(false),
+    };
     Ok(match operation {
-        ken_host::HostOpV1::ConsoleIsTerminal => {
+        Op::ConsoleIsTerminal => {
             matches!(response, LoweringOperand::Specialized(Lowered::Bool { .. }))
         }
-        ken_host::HostOpV1::ClockWallNow => false,
-        // ARCH-D0: the count-prefixed list replies materialize a carried HostResult.
-        ken_host::HostOpV1::ReadinessWait => matches!(response, LoweringOperand::Carried(_)),
-        // ARCH-D0: MonotonicNow is infallible and answers its instant constructor.
-        ken_host::HostOpV1::ClockMonotonicNow => {
-            matches!(response, LoweringOperand::Specialized(Lowered::Constructor { .. }))
+        Op::ClockSleepUntil => fixed(Role::Unit, 0)?,
+        Op::ClockWallNow => fixed(Role::MkInstant, 1)?,
+        Op::ClockMonotonicNow => fixed(Role::MkMonotonicInstant, 1)?,
+        Op::ReadinessWait | Op::ResolveName | Op::FsReadDirectoryBatch => {
+            matches!(response, LoweringOperand::Carried(_))
         }
-        // The exact planner-identified nullary Unit, keyed on the checked
-        // constructor identity of the fixed Unit role -- never its name, and
-        // never an arbitrary constructor.
-        ken_host::HostOpV1::ClockSleepUntil => match response {
-            LoweringOperand::Specialized(Lowered::Constructor {
-                synthesized_identity: Some(identity),
-                args,
-                ..
-            }) if args.is_empty() => {
-                *identity
-                    == compiler
-                        .synthesized_fixed_identity(SynthesizedFixedConstructorRole::Unit)?
-            }
-            _ => false,
-        },
-        _ => matches!(
+        Op::ConsoleRead
+        | Op::ConsoleWrite
+        | Op::ConsoleFlush
+        | Op::FsReadFile
+        | Op::FsWriteFile
+        | Op::FsAppendFile
+        | Op::FsMetadata
+        | Op::FsCreateDirectory
+        | Op::FsRemoveFile
+        | Op::FsRemoveDirectory
+        | Op::FsRename
+        | Op::FsChangeMode
+        | Op::FsOpen
+        | Op::FsHandleMetadata
+        | Op::FsReadAt
+        | Op::FsWriteAt
+        | Op::FsSetLength
+        | Op::FsSync
+        | Op::FsOpenDirectory
+        | Op::ResourceRelease
+        | Op::BufferAllocate
+        | Op::BufferFreeze
+        | Op::MappingAllocate
+        | Op::MappingReadView
+        | Op::MappingWriteView
+        | Op::MappingAcquireFile
+        | Op::ResourceStreamRead
+        | Op::ResourceStreamWrite
+        | Op::EntropyRandomBytes
+        | Op::ProcessPlanOpen
+        | Op::ProcessPlanPush
+        | Op::ProcessSpawn
+        | Op::ProcessTakePipe
+        | Op::ProcessWait
+        | Op::ProcessSignal
+        | Op::NetListen
+        | Op::NetAccept
+        | Op::NetConnect
+        | Op::NetReceive
+        | Op::NetSend
+        | Op::NetShutdown
+        | Op::NetLocalAddress
+        | Op::NetDatagramBind
+        | Op::NetDatagramSendTo
+        | Op::NetDatagramReceiveFrom
+        | Op::NetDatagramLocalAddress
+        | Op::NetListenReusable
+        | Op::NetStreamOptionSet
+        | Op::NetStreamOptionGet
+        | Op::ReadinessOpen
+        | Op::ReadinessRegister
+        | Op::ReadinessDeregister
+        | Op::NetAcceptNonblocking
+        | Op::NetReceiveNonblocking
+        | Op::NetSendNonblocking
+        | Op::NetDatagramSendToNonblocking
+        | Op::NetDatagramReceiveFromNonblocking
+        | Op::ReadinessRearm
+        | Op::EventCounterOpen
+        | Op::EventCounterAdd
+        | Op::EventCounterTake
+        | Op::MonotonicTimerOpen
+        | Op::MonotonicTimerArm
+        | Op::MonotonicTimerDisarm
+        | Op::MonotonicTimerTake
+        | Op::SignalClaimOpen
+        | Op::SignalClaimTake
+        | Op::BufferThaw => matches!(
             response,
             LoweringOperand::Specialized(Lowered::HostResult { .. })
         ),
