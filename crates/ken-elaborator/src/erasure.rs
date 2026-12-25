@@ -412,7 +412,7 @@ fn checked_host_declaration_closure(
     Ok(declarations)
 }
 
-fn collect_checked_body_declaration_refs(
+pub(crate) fn collect_checked_body_declaration_refs(
     term: &CheckedCoreBodyTerm,
     output: &mut BTreeSet<StableSymbol>,
 ) {

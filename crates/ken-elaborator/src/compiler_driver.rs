@@ -3342,6 +3342,19 @@ fn prepare_native_program_from_elaborated(
         emit_checked_core_package(normalized.header.clone(), normalized.artifact.clone())
             .map_err(CompilerDriverError::from)
             .map_err(NativeProgramBuildError::Driver)?;
+    // One closure owns everything below: templates, bracket regions and
+    // lowering. It must be the closure of the normalized bodies, or a body
+    // that is never lowered leaves its templates and regions unbound.
+    let called = called_after_normalization(
+        &normalized_host_package,
+        &body_view_selection_for_closure(&normalized_host_package, &closure),
+        &plan.main,
+    )
+    .map_err(NativeProgramBuildError::Driver)?;
+    normalized_bodies.retain(|symbol, _| called.contains(symbol));
+    bracket_regions.retain(|region| called.contains(&region.owner));
+    closure.report.reachable_declarations = called.clone();
+    closure.reachable_declarations = called;
     let recursive_invocation_templates = checked_recursive_invocation_templates(
         &normalization_env,
         &env.env,
@@ -4151,6 +4164,41 @@ fn require_entrypoint_u64_match(
             found: format!("{found:016x}"),
         })
     }
+}
+
+/// The declarations that `root` still calls once every selected body is
+/// normalized, itself included. Normalization settles a match on a known
+/// value, so a call that stood only in a dropped arm is gone here although the
+/// source closure still has it.
+fn called_after_normalization(
+    package: &CheckedCorePackage,
+    selection: &CheckedCoreBodyViewSelection,
+    root: &StableSymbol,
+) -> Result<BTreeSet<StableSymbol>, CompilerDriverError> {
+    let package = validated_checked_core_package(package)?;
+    let mut called = BTreeSet::new();
+    let mut queue = vec![root.clone()];
+    while let Some(symbol) = queue.pop() {
+        if !called.insert(symbol.clone()) {
+            continue;
+        }
+        let declaration =
+            validated_declaration_body_view(package, selection, &symbol).map_err(|error| {
+                CompilerDriverError::CheckedCoreBodyView {
+                    section: "normalized native closure",
+                    symbol: symbol.clone(),
+                    error,
+                }
+            })?;
+        let mut references = BTreeSet::new();
+        crate::erasure::collect_checked_body_declaration_refs(&declaration.body, &mut references);
+        queue.extend(
+            references
+                .into_iter()
+                .filter(|reference| selection.reachable_declarations.contains(reference)),
+        );
+    }
+    Ok(called)
 }
 
 fn body_view_selection_for_closure(
