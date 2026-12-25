@@ -195,9 +195,13 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// call where it is built (LANG-NATIVE-HOST-CALL-AS-DATA).
 /// LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL makes `readRange` build again.
 ///
-/// Before that guard the first refusal was `list_to_bytes`, on a list that is
-/// neither a carried word nor fully known to the compiler: "list_to_bytes
-/// requires a statically shaped List UInt8 in native lowering".
+/// Without that guard the first refusal is a closure that reaches a unit
+/// boundary: "Closure: a closure cannot cross the boundary: it is runtime-local
+/// and live-domain only, and it has no durable lane".
+///
+/// Before RT-NATIVE-LIST-HEAD-FROM-CARRIED-LIST it was `list_to_bytes` on a byte
+/// of a matched list, in `display_path_bytes`: "list_to_bytes requires a
+/// statically shaped List UInt8 in native lowering".
 ///
 /// Before RT-NATIVE-BYTES-SLICE-RUNTIME-SPAN the first refusal was
 /// `bytes_slice` with a start known only at run time, in `digit` or
