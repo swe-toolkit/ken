@@ -1,7 +1,7 @@
 ---
 id: CAT-SYSTEM-IO-READ-DIRECTORY-ENTRIES
 title: "ls, du and rm each carry the same loop that reads every entry of a directory. Put one in Capability.System.IO, and use it in all three"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T2
