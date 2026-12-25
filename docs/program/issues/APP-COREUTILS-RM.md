@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-RM
 title: "The rm client: remove files, and with -r whole directory trees, as GNU rm 9.7 does, without ever following a symbolic link"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

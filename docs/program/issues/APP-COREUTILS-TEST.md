@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TEST
 title: "The test client: file checks, text and number comparison, joined by !, -a, -o and parentheses, as GNU test 9.7 evaluates them. What it cannot ask the host is an error, never a false"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
