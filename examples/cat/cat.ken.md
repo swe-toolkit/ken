@@ -50,25 +50,28 @@ of its own, refuses the arguments, or writes the operands.
 ```ken
 program capabilities FS APartial FollowWithinScope
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.Buffer (BufferHandle, freeze)
+import Capability.System.Buffer (BufferHandle)
 
 import Capability.System.ErrorText (io_error_errno, io_error_text, resource_io_error)
 
 import Capability.System.IO
-  (ReadRangeComplete,
-    ReadRangeEnd,
-    ReadRangeEof,
-    ReadRangeError,
-    ReadRangeFailed,
-    ReadRangeShort,
-    ReadRangeStepFailed,
-    readRange)
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readFileChunk,
+    readStdinChunk,
+    repeat_turns)
 
 import Capability.System.Resource
   (ResourceBodyOk,
@@ -78,13 +81,16 @@ import Capability.System.Resource
     ResourceBracketOk,
     ResourceBracketReleaseError,
     ResourceBracketResult,
-    release,
+    ResourceEnd,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
+    resource_as_error,
+    resource_bracket_end,
     withBuffer,
     withResource)
 
 import Data.Collections.Derived (filter, list_append)
-
-import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
 
@@ -695,7 +701,7 @@ proc cat_operand
     : HostIO APartial Outcome
     visits [FS, Console] =
   match is_dash name {
-    True ↦ read_stdin options read_doublings cursor stdin_too_long;
+    True ↦ copy options (λ_. readStdinChunk APartial) cursor;
     False ↦ cat_file cap buffer options name cursor
   }
 
@@ -747,21 +753,94 @@ proc emit
   }
 ```
 
-## Reading a file
+## Reading
 
-A file is read with `readRange` from offset 0, one 4096-octet buffer at a
-time, and each chunk is written before the next is read. A read that fails
-part way returns the cursor after the last chunk, so the next operand's
-first line gets the right number. The body closes the file while it still
-has the cursor, so a failed close loses nothing either.
+A file and standard input are read alike, a chunk of at most 4096 octets at a time,
+and each chunk is written before the next is read. A read that fails part way
+returns the cursor after the last chunk, so the next operand's first line gets the
+right number. A second `-` finds standard input at its end and adds nothing.
+
+`copy` is `repeat_turns` from `Capability.System.IO`. Its bound of 2^54 reads is
+not reached by any real input, and an input that long would be refused.
 
 ```ken
--- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
-const range_length : Int = 9007199254740992
+-- The offset of the next chunk, and the cursor. Standard input has no offset and
+-- its source ignores it.
+data Copying = MkCopying Int Cursor
 
--- Why a step stopped the read.
-data Stop = UnreadableChunk Cursor ResourceError | UnwritableChunk IOError
+proc copy
+      (options : Options) (source : Int → HostIO APartial InputChunk) (cursor : Cursor)
+    : HostIO APartial Outcome
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Turn Copying Outcome)
+    Outcome
+    (repeat_turns
+      APartial
+      Copying
+      Outcome
+      (copy_chunk options source)
+      loop_doublings
+      (MkCopying (0 : Int) cursor))
+    (λturn.
+      host_pure
+        APartial
+        Outcome
+        (match turn {
+          Done outcome ↦ outcome;
+          Again (MkCopying _ reached) ↦ Failed reached too_large
+        }))
 
+proc copy_chunk
+      (options : Options) (source : Int → HostIO APartial InputChunk) (copying : Copying)
+    : HostIO APartial (Turn Copying Outcome)
+    visits [FS, Console] =
+  match copying {
+    MkCopying offset cursor ↦
+      host_bind
+        APartial
+        InputChunk
+        (Turn Copying Outcome)
+        (source offset)
+        (λchunk.
+          match chunk {
+            InputEnd ↦
+              host_pure APartial (Turn Copying Outcome) (Done Copying Outcome (Written cursor));
+            InputFailed e ↦
+              host_pure
+                APartial
+                (Turn Copying Outcome)
+                (Done Copying Outcome (Failed cursor (resource_reason e)));
+            InputOctets octets ↦
+              host_bind
+                APartial
+                (Result IOError Cursor)
+                (Turn Copying Outcome)
+                (emit options cursor octets)
+                (λwritten.
+                  host_pure
+                    APartial
+                    (Turn Copying Outcome)
+                    (match written {
+                      Err cause ↦ Done Copying Outcome (WriteFailed cause);
+                      Ok next ↦
+                        Again
+                          Copying
+                          Outcome
+                          (MkCopying (add_int offset (bytes_length octets)) next)
+                    }))
+          })
+  }
+```
+
+## Opening a file
+
+The bracket that closes the file keeps the cursor even when the close fails,
+because the body hands over its outcome with `resource_as_error`. A failed close is
+reported only if nothing failed before it.
+
+```ken
 proc cat_file
       (cap : Cap APartial)
       (buffer : BufferHandle)
@@ -772,109 +851,34 @@ proc cat_file
     visits [FS, Console] =
   host_bind
     APartial
-    (Result FileError (ResourceBracketResult Unit Outcome))
+    (Result FileError (ResourceBracketResult Outcome Outcome))
     Outcome
     (withResource
       APartial
-      Unit
+      Outcome
       Outcome
       cap
       path
       ResourceOpenMode.ResourceRead
-      (cat_open options cursor buffer))
+      (λfile.
+        resource_as_error
+          APartial
+          Outcome
+          (copy options (readFileChunk APartial file buffer) cursor)))
     (λopened.
       host_pure
         APartial
         Outcome
         (match opened {
           Err (MkFileError _ _ cause) ↦ Failed cursor (io_error_text cause);
-          Ok bracket ↦ bracket_outcome bracket
+          Ok bracket ↦ closed_outcome (resource_bracket_end Outcome bracket)
         }))
 
-proc cat_open
-      (options : Options)
-      (cursor : Cursor)
-      (buffer : BufferHandle)
-      (file : Resource ResourceKind.FsHandle)
-    : HostIO APartial (ResourceBodyResult Unit Outcome)
-    visits [FS, Console] =
-  host_bind
-    APartial
-    (Result (ReadRangeError Cursor Stop) (ReadRangeEnd Cursor))
-    (ResourceBodyResult Unit Outcome)
-    (readRange
-      APartial
-      Stop
-      Cursor
-      file
-      buffer
-      (0 : Int)
-      range_length
-      cursor
-      (cat_chunk options buffer))
-    (λended.
-      host_bind
-        APartial
-        (Result ResourceError Unit)
-        (ResourceBodyResult Unit Outcome)
-        (release APartial file)
-        (λreleased.
-          host_pure
-            APartial
-            (ResourceBodyResult Unit Outcome)
-            (ResourceBodyOk Unit Outcome (closed_outcome (ended_outcome ended) released))))
-
-proc cat_chunk
-      (options : Options)
-      (buffer : BufferHandle)
-      (offset : Int)
-      (cursor : Cursor)
-      (span : BufferSpan)
-    : HostIO APartial (Result Stop Cursor)
-    visits [FS, Console] =
-  host_bind
-    APartial
-    (Result ResourceError Bytes)
-    (Result Stop Cursor)
-    (freeze APartial buffer span)
-    (λfrozen.
-      match frozen {
-        Err e ↦
-          host_pure APartial (Result Stop Cursor) (Err Stop Cursor (UnreadableChunk cursor e));
-        Ok octets ↦
-          host_bind
-            APartial
-            (Result IOError Cursor)
-            (Result Stop Cursor)
-            (emit options cursor octets)
-            (λwritten.
-              host_pure
-                APartial
-                (Result Stop Cursor)
-                (match written {
-                  Err cause ↦ Err Stop Cursor (UnwritableChunk cause);
-                  Ok next ↦ Ok Stop Cursor next
-                }))
-      })
-
--- End of file is the only success. Complete or Short would mean the file has
--- 2^53 octets or more; neither is reachable below that size, and both fail
--- closed.
-fn ended_outcome (ended : Result (ReadRangeError Cursor Stop) (ReadRangeEnd Cursor)) : Outcome =
+fn closed_outcome (ended : ResourceEnd Outcome) : Outcome =
   match ended {
-    Ok (ReadRangeEof _ next) ↦ Written next;
-    Ok (ReadRangeComplete next) ↦ Failed next too_large;
-    Ok (ReadRangeShort _ next) ↦ Failed next too_large;
-    Err (ReadRangeFailed _ next e) ↦ Failed next (resource_reason e);
-    Err (ReadRangeStepFailed (UnreadableChunk next e)) ↦ Failed next (resource_reason e);
-    Err (ReadRangeStepFailed (UnwritableChunk cause)) ↦ WriteFailed cause
-  }
-
--- A failed close is reported only if nothing failed before it.
-fn closed_outcome (outcome : Outcome) (released : Result ResourceError Unit) : Outcome =
-  match released {
-    Ok _ ↦ outcome;
-    Err e ↦
+    ResourceReleased outcome ↦ outcome;
+    ResourceNoValue e ↦ Lost (resource_reason e);
+    ResourceUnreleased outcome e ↦
       match outcome {
         Written next ↦ Failed next (resource_reason e);
         Failed next why ↦ Failed next why;
@@ -882,68 +886,6 @@ fn closed_outcome (outcome : Outcome) (released : Result ResourceError Unit) : O
         Lost why ↦ Lost why
       }
   }
-
-fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
-  match bracket {
-    ResourceBracketOk outcome ↦ outcome;
-    ResourceBracketBodyError _ ↦ Lost (t "Unrecognized error");
-    ResourceBracketReleaseError e ↦ Lost (resource_reason e);
-    ResourceBracketBodyAndReleaseError _ e ↦ Lost (resource_reason e)
-  }
-```
-
-## Reading standard input
-
-Standard input is read up to 4096 octets at a time, and each chunk is
-written before the next read. The loop is structural recursion on a closed
-depth, as in `readRange`: each level runs the level below it twice, so 54
-levels make at most 2^54 reads. A second `-` finds standard input at its end
-and adds nothing.
-
-```ken
-proc read_stdin
-      (options : Options)
-      (depth : Nat)
-      (cursor : Cursor)
-      (next : Cursor → HostIO APartial Outcome)
-    : HostIO APartial Outcome
-    visits [Console] =
-  match depth {
-    Zero ↦
-      host_bind
-        APartial
-        (Result IOError ReadResult)
-        Outcome
-        (host_console
-          APartial
-          (Result IOError ReadResult)
-          (read ConsoleStream.Stdin chunk_capacity))
-        (λobserved.
-          match observed {
-            Err cause ↦ host_pure APartial Outcome (Failed cursor (io_error_text cause));
-            Ok ReadResult.Eof ↦ host_pure APartial Outcome (Written cursor);
-            Ok (ReadResult.Chunk chunk) ↦
-              host_bind
-                APartial
-                (Result IOError Cursor)
-                Outcome
-                (emit options cursor chunk)
-                (λwritten.
-                  match written {
-                    Err cause ↦ host_pure APartial Outcome (WriteFailed cause);
-                    Ok reached ↦ next reached
-                  })
-          });
-    Suc half ↦ read_stdin options half cursor (λreached. read_stdin options half reached next)
-  }
-
--- Reached only after 2^54 reads.
-proc stdin_too_long (cursor : Cursor) : HostIO APartial Outcome visits [Console] =
-  host_pure APartial Outcome (Failed cursor too_large)
-
-const read_doublings : Nat = mul six (Suc (Suc (Suc six)))
-
-const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
 ```
 
 ## Output and messages
@@ -1063,7 +1005,7 @@ otherwise.
   directory the tool was started in. An absolute path, a path with `..` and a
   symbolic link that leaves that directory print `Capability denied`. GNU reads
   them.
-- **Named pipes.** `readRange` reads at an offset, which a pipe refuses:
+- **Named pipes.** A file is read at an offset, which a pipe refuses:
   `cat: p: Illegal seek`. GNU reads the pipe. Standard input may be a pipe.
 - **An empty name** names the working directory here, so it prints
   `cat: '': Is a directory`. GNU prints `No such file or directory`.
@@ -1075,7 +1017,7 @@ otherwise.
   empty input, or a write that succeeds.
 - **`POSIXLY_CORRECT`** is ignored. With it set, GNU takes every argument
   after the first operand as an operand, so `cat f -n` looks for a file `-n`.
-- **Sizes out of reach.** A file of 2^53 octets or more prints
+- **Sizes out of reach.** An input that has not ended after 2^54 reads prints
   `File too large`. This cannot be tested.
 
 ## Time
@@ -1104,16 +1046,10 @@ few calls; it belongs to the runtime, not to this tool.
   code. A catalog package over a table of names would serve all of them.
 - **No multi-line string literal.** A string may not contain a line break,
   so the help text is a list of lines joined at run time.
-- **Two read loops.** `readRange` works on files only. The Console read has
-  no matching loop in the catalog, so `read_stdin` repeats its doubling
-  recursion, as `sort` does.
-- **`readRange` now returns its state on failure.** An earlier version of
-  this tool had to restart from the state the file began with. `-n` would
-  have shown that at once as a wrong line number.
 - **One octet at a time is slow, and the law that allows more is there.**
   Sending every octet through its own `visible_step` doubled the time of
   `-A`. `visible_chunked` is the reason the whole chunk may be sent at once.
-- **The native build refuses it.** `ken native-build` stops with E0079 in
-  `cat_each`: `read_stdin requires a host-lowered closure at formal
-  parameter 4`. That parameter is the continuation of the doubling
-  recursion. The tool runs in the interpreter and makes no native claim.
+- **The native build gave no answer.** `ken native-build` was stopped after 30
+  minutes, with no program and no diagnostic, as with `examples/wc` and
+  `examples/head`. The cause is not known. The tool runs in the interpreter and
+  makes no native claim.

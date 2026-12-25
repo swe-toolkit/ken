@@ -29,6 +29,8 @@ copy, while the bracket's private finalizer treats the resulting
 twice.
 
 ```ken
+import Capability.Process.Exit (host_bind, host_pure)
+
 export resourceMetadata,
   ResourceBodyResult,
   ResourceBodyOk,
@@ -41,7 +43,10 @@ export resourceMetadata,
   withResource,
   withBuffer,
   withMapping,
-  release
+  release,
+  ResourceReleased,
+  ResourceUnreleased,
+  ResourceNoValue
 
 fn resource_body_success (e : Type) (a : Type) (value : a) : ResourceBodyResult e a =
   ResourceBodyOk e a value
@@ -66,3 +71,85 @@ Use `withResource` to acquire and settle a filesystem resource. A copy kept
 past the bracket's settlement cannot revive the handle: a later use reports
 `ResourceError.Closed`. That qualified constructor spelling distinguishes the
 error from an unqualified name, which is not available in a Strict client.
+
+## Keeping a body's value when the release fails
+
+A bracket whose body succeeded and whose release failed keeps only the release
+error. The body's value is gone. A bracket keeps a body's error beside a release
+error, so a body whose value must survive hands it over as an error.
+
+`resource_as_error` runs an action and does that. `resource_bracket_end` reads
+the bracket's result back, and there are three cases:
+
+- `ResourceReleased value`: the body gave `value`, and the resource was released.
+- `ResourceUnreleased value error`: the body gave `value`, and the release failed.
+- `ResourceNoValue error`: the release failed, and the body's value is lost. A
+  body made by `resource_as_error` never leads here, because it never succeeds in
+  the bracket's sense.
+
+There is one law for each arm.
+
+```ken
+pub fn resource_as_error
+      (a : Auth) (r : Type) (action : HostIO a r)
+    : HostIO a (ResourceBodyResult r r) =
+  host_bind
+    a
+    r
+    (ResourceBodyResult r r)
+    action
+    (λvalue. host_pure a (ResourceBodyResult r r) (ResourceBodyErr r r value))
+
+pub data ResourceEnd r =
+  ResourceReleased r
+  | ResourceUnreleased r ResourceError
+  | ResourceNoValue ResourceError
+
+pub fn resource_bracket_end (r : Type) (bracket : ResourceBracketResult r r) : ResourceEnd r =
+  match bracket {
+    ResourceBracketOk value ↦ ResourceReleased r value;
+    ResourceBracketBodyError value ↦ ResourceReleased r value;
+    ResourceBracketReleaseError error ↦ ResourceNoValue r error;
+    ResourceBracketBodyAndReleaseError value error ↦ ResourceUnreleased r value error
+  }
+
+pub theorem resource_as_error_keeps_value
+      (a : Auth) (r : Type) (value : r)
+    : Equal
+        (HostIO a (ResourceBodyResult r r))
+        (resource_as_error a r (host_pure a r value))
+        (host_pure a (ResourceBodyResult r r) (ResourceBodyErr r r value)) =
+  Refl
+
+pub theorem resource_bracket_end_ok
+      (r : Type) (value : r)
+    : Equal
+        (ResourceEnd r)
+        (resource_bracket_end r (ResourceBracketOk r r value))
+        (ResourceReleased r value) =
+  Refl
+
+pub theorem resource_bracket_end_body_error
+      (r : Type) (value : r)
+    : Equal
+        (ResourceEnd r)
+        (resource_bracket_end r (ResourceBracketBodyError r r value))
+        (ResourceReleased r value) =
+  Refl
+
+pub theorem resource_bracket_end_release_error
+      (r : Type) (error : ResourceError)
+    : Equal
+        (ResourceEnd r)
+        (resource_bracket_end r (ResourceBracketReleaseError r r error))
+        (ResourceNoValue r error) =
+  Refl
+
+pub theorem resource_bracket_end_both_errors
+      (r : Type) (value : r) (error : ResourceError)
+    : Equal
+        (ResourceEnd r)
+        (resource_bracket_end r (ResourceBracketBodyAndReleaseError r r value error))
+        (ResourceUnreleased r value error) =
+  Refl
+```
