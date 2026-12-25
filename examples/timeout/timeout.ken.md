@@ -70,7 +70,7 @@ import Capability.Process.Child
     with_stdin,
     with_stdout)
 
-import Capability.Process.Environment (process_environment)
+import Capability.Process.Environment (environment_value, process_environment)
 
 import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
 
@@ -99,8 +99,6 @@ import Capability.System.Resource
     ResourceBracketBodyAndReleaseError)
 
 import Capability.Time.Monotonic (monotonic_now)
-
-import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Data.Collections.Derived (list_append, reverse)
 
@@ -449,7 +447,7 @@ fn candidates (name : Bytes) (env : Env) : List Bytes =
             name
             (path_elements
               (bytes_to_list
-                (match lookup (t "PATH") env {
+                (match environment_value (t "PATH") env {
                   None ↦ t "/bin:/usr/bin";
                   Some path ↦ path
                 }))
@@ -482,19 +480,6 @@ fn in_directories (name : Bytes) (directories : List (List UInt8)) : List Bytes 
               (list_append UInt8 directory (Cons UInt8 (47 : UInt8) (bytes_to_list name)))
         })
         (in_directories name rest)
-  }
-
-fn lookup (name : Bytes) (env : Env) : Option Bytes =
-  match env {
-    Nil ↦ None Bytes;
-    Cons entry rest ↦
-      match entry {
-        MkProd key value ↦
-          match bytes_deceq_eq key name {
-            True ↦ Some Bytes value;
-            False ↦ lookup name rest
-          }
-      }
   }
 
 proc try_candidates

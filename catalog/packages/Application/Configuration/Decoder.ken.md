@@ -36,9 +36,7 @@ import Capability.Diagnostics.Core
 
 import Capability.Formatting.Doc (Doc)
 
-import Capability.Process.Environment (process_environment)
-
-import Core.Classes.LawfulClasses (bytes_deceq_eq)
+import Capability.Process.Environment (environment_value, process_environment)
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -62,19 +60,13 @@ fn decode_config_entries
     (schema_validate EnvConfigOrigin (Option Bytes) (config_field_check entries) schema)
 
 fn env_config_help (schema : Schema) : Doc = schema_help schema
-
-pub fn env_config_lookup (key : Bytes) (entries : List (Prod Bytes Bytes)) : Option Bytes =
-  match entries {
-    Nil ↦ None Bytes;
-    Cons entry rest ↦ env_config_lookup_choice key entry (env_config_lookup key rest)
-  }
 ```
 
-## 2. Raw lookup and origins
+## 2. Origins and field checks
 
-The landed lawful byte dictionary supplies the key decision. No cached length,
-string decoding, or client-local equality is involved. Both sources retain
-their own issue origins.
+`environment_value` from `Capability.Process.Environment` looks a field's name up,
+for both sources. No cached length, string decoding, or client-local equality is
+involved. Both sources retain their own issue origins.
 
 ```ken
 fn env_config_origin_to_origin (origin : EnvConfigOrigin) : Origin =
@@ -87,24 +79,6 @@ fn env_config_issue_diagnostic (issue : SchemaIssue EnvConfigOrigin) : Diagnosti
   MkDiagnostic
     (env_config_origin_to_origin (schema_issue_origin EnvConfigOrigin issue))
     (MkDiagnosticCode (schema_issue_code EnvConfigOrigin issue))
-
-fn env_config_entry_key (entry : Prod Bytes Bytes) : Bytes =
-  match entry {
-    MkProd key value ↦ key
-  }
-
-fn env_config_entry_value (entry : Prod Bytes Bytes) : Bytes =
-  match entry {
-    MkProd key value ↦ value
-  }
-
-fn env_config_lookup_choice
-      (key : Bytes) (entry : Prod Bytes Bytes) (fallback : Option Bytes)
-    : Option Bytes =
-  match bytes_deceq_eq (env_config_entry_key entry) key {
-    True ↦ Some Bytes (env_config_entry_value entry);
-    False ↦ fallback
-  }
 
 fn env_config_missing_field
       (origin : EnvConfigOrigin) (field : SchemaField)
@@ -119,7 +93,7 @@ fn env_config_missing_field
 fn env_config_field_check
       (origin : EnvConfigOrigin) (entries : List (Prod Bytes Bytes)) (field : SchemaField)
     : SchemaFieldCheck EnvConfigOrigin (Option Bytes) =
-  match env_config_lookup (bytes_encode (schema_field_name field)) entries {
+  match environment_value (bytes_encode (schema_field_name field)) entries {
     Some value ↦ schema_field_accept EnvConfigOrigin (Option Bytes) (Some Bytes value);
     None ↦ env_config_missing_field origin field
   }
@@ -176,7 +150,7 @@ export decode_process_environment, decode_config_entries, env_config_help
 ## 4. Laws and proofs
 
 The required-field laws instantiate the schema traversal's checked coverage.
-They connect each accepted required field to `env_config_lookup` and to the
+They connect each accepted required field to `environment_value` and to the
 aligned value in the very same validation payload. The lookup's `Some` value
 is the raw entry value, with no text conversion or re-encoding. The optional
 absence endpoint is no longer an empty-byte placeholder: an absent optional
@@ -207,7 +181,7 @@ pub proof required_lookup for decode_process_environment
       (recover : (value : Bytes)
         → Equal
         (Option Bytes)
-        (env_config_lookup (bytes_encode (schema_field_name field)) (process_environment input))
+        (environment_value (bytes_encode (schema_field_name field)) (process_environment input))
         (Some Bytes value)
         → Equal
         (Option (Option Bytes))
@@ -267,7 +241,7 @@ pub proof required_lookup for decode_config_entries
       → ((value : Bytes)
           → Equal
           (Option Bytes)
-          (env_config_lookup (bytes_encode (schema_field_name field)) entries)
+          (environment_value (bytes_encode (schema_field_name field)) entries)
           (Some Bytes value)
           → Equal
           (Option (Option Bytes))
@@ -350,15 +324,15 @@ theorem env_config_accepted_injective
 theorem env_config_lookup_cases
       (key : Bytes) (entries : List (Prod Bytes Bytes))
     : (goal : Prop)
-      → (Equal (Option Bytes) (env_config_lookup key entries) (None Bytes) → goal)
+      → (Equal (Option Bytes) (environment_value key entries) (None Bytes) → goal)
       → ((value : Bytes)
           → Equal
           (Option Bytes)
-          (env_config_lookup key entries)
+          (environment_value key entries)
           (Some Bytes value)
           → goal)
       → goal =
-  match env_config_lookup key entries {
+  match environment_value key entries {
     None ↦ λgoal. λrecover_none. λrecover_some. recover_none Proved;
     Some value ↦ λgoal. λrecover_none. λrecover_some. recover_some value Refl
   }
@@ -386,7 +360,7 @@ theorem env_config_required_check_lookup
       (recover : (value : Bytes)
         → Equal
         (Option Bytes)
-        (env_config_lookup (bytes_encode name) entries)
+        (environment_value (bytes_encode name) entries)
         (Some Bytes value)
         → Equal
         (Option Bytes)
@@ -492,7 +466,7 @@ theorem environment_required_check_lookup
       → ((value : Bytes)
           → Equal
           (Option Bytes)
-          (env_config_lookup (bytes_encode (schema_field_name field)) entries)
+          (environment_value (bytes_encode (schema_field_name field)) entries)
           (Some Bytes value)
           → Equal
           (Option Bytes)
@@ -535,7 +509,7 @@ theorem config_required_check_lookup
       → ((value : Bytes)
           → Equal
           (Option Bytes)
-          (env_config_lookup (bytes_encode (schema_field_name field)) entries)
+          (environment_value (bytes_encode (schema_field_name field)) entries)
           (Some Bytes value)
           → Equal
           (Option Bytes)
@@ -593,7 +567,7 @@ theorem env_config_required_values
         → ((value : Bytes)
           → Equal
           (Option Bytes)
-          (env_config_lookup (bytes_encode (schema_field_name field)) entries)
+          (environment_value (bytes_encode (schema_field_name field)) entries)
           (Some Bytes value)
           → Equal
           (Option Bytes)
@@ -614,7 +588,7 @@ theorem env_config_required_values
       → ((value : Bytes)
           → Equal
           (Option Bytes)
-          (env_config_lookup (bytes_encode (schema_field_name field)) entries)
+          (environment_value (bytes_encode (schema_field_name field)) entries)
           (Some Bytes value)
           → Equal
           (Option (Option Bytes))
@@ -765,13 +739,12 @@ theorem env_config_decode_valid_values
 ## 5. Trust and boundaries
 
 The public surface consists of `decode_process_environment`,
-`decode_config_entries`, `env_config_help`, and `env_config_lookup`, together
-with one attached required-field law on each decoder. The lookup's existing
-first-match behavior is the single authority used by validation, and its three
-implementation helpers remain private.
+`decode_config_entries`, and `env_config_help`, together with one attached
+required-field law on each decoder. The first-match behavior of
+`environment_value` is the single authority used by validation.
 
-The decoder consumes `process_environment`, shared `Schema`, `Validation`,
-`Diagnostic`, the landed lawful `DecEq Bytes`, and Transport's checked `sym`
-`cong`, and `trans`. It adds no parser, renderer,
-location carrier, cached length, primitive, postulate, `Axiom`, or trusted-base
-entry. Raw values—including invalid UTF-8—are returned without a `String` hop.
+The decoder consumes `process_environment`, `environment_value`, shared
+`Schema`, `Validation`, `Diagnostic`, and Transport's checked `sym`, `cong`, and
+`trans`. It adds no parser, renderer, location carrier, cached length,
+primitive, postulate, `Axiom`, or trusted-base entry. Raw values—including
+invalid UTF-8—are returned without a `String` hop.

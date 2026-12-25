@@ -55,7 +55,6 @@ fn direct_public_surface() -> BTreeSet<String> {
         "decode_config_entries",
         "decode_process_environment",
         "env_config_help",
-        "env_config_lookup",
     ])
 }
 
@@ -66,11 +65,10 @@ fn public_surface() -> BTreeSet<String> {
         "decode_process_environment",
         "decode_process_environment::required_lookup",
         "env_config_help",
-        "env_config_lookup",
     ])
 }
 
-fn private_surface() -> [&'static str; 16] {
+fn private_surface() -> [&'static str; 13] {
     [
         "EnvConfigOrigin",
         "EnvVariableOrigin",
@@ -78,11 +76,8 @@ fn private_surface() -> [&'static str; 16] {
         "config_field_check",
         "config_field_origin",
         "decode_environment_entries",
-        "env_config_entry_key",
-        "env_config_entry_value",
         "env_config_field_check",
         "env_config_issue_diagnostic",
-        "env_config_lookup_choice",
         "env_config_missing_field",
         "env_config_origin_to_origin",
         "env_config_validation",
@@ -196,7 +191,7 @@ fn collect_decl_globals(declaration: &Decl, out: &mut BTreeSet<GlobalId>) {
 
 /// Promise class: normative compatibility vector.
 ///
-/// MEASURED: the real parser returns exactly eight selective module/name
+/// MEASURED: the real parser returns exactly seven selective module/name
 /// sets, and each non-base checked provider identity has a qualified owner in
 /// Decoder's declared imports. CLAIMED: checked provider modules have explicit
 /// Decoder import edges. THE GAP: the exact ledger separately pins source
@@ -245,11 +240,7 @@ fn decoder_selective_import_ledger_is_exact() {
         ("Capability.Formatting.Doc".to_owned(), names(&["Doc"])),
         (
             "Capability.Process.Environment".to_owned(),
-            names(&["process_environment"]),
-        ),
-        (
-            "Core.Classes.LawfulClasses".to_owned(),
-            names(&["bytes_deceq_eq"]),
+            names(&["environment_value", "process_environment"]),
         ),
         (TRANSPORT.to_owned(), names(&["cong", "sym", "trans"])),
         (
@@ -332,12 +323,13 @@ fn decoder_selective_import_ledger_is_exact() {
 
 /// Promise class: normative compatibility vector.
 ///
-/// MEASURED: loader queries resolve exactly four direct names and two attached
-/// required-field laws, while checked external wrappers retain all four
-/// canonical direct Decoder identities. CLAIMED: callers can decode process environments, decode
-/// config entries, render matching schema help, and name the exact lookup
-/// authority used by the attached laws without access to private traversals. THE
-/// GAP: provider provenance is measured independently by checked identity closure.
+/// MEASURED: loader queries resolve exactly three direct names and two attached
+/// required-field laws, while checked external wrappers retain all three
+/// canonical direct Decoder identities. CLAIMED: callers can decode process
+/// environments, decode config entries and render matching schema help without
+/// access to private traversals; the look-up that the attached laws name is
+/// published by Capability.Process.Environment. THE GAP: provider provenance is
+/// measured independently by checked identity closure.
 #[test]
 fn decoder_loader_visible_inventory_is_exact_and_usable() {
     let expected = public_surface();
@@ -360,8 +352,7 @@ fn decoder_loader_visible_inventory_is_exact_and_usable() {
         import Application.Configuration.Decoder
           (decode_config_entries as decoder_client_config,
             decode_process_environment as decoder_client_process,
-            env_config_help as decoder_client_help,
-            env_config_lookup as decoder_client_lookup)
+            env_config_help as decoder_client_help)
         import Application.Input.Schema (Schema)
         import Capability.Diagnostics.Core (Diagnostic)
         import Capability.Formatting.Doc (Doc)
@@ -374,9 +365,6 @@ fn decoder_loader_visible_inventory_is_exact_and_usable() {
             : Validation (NonEmpty Diagnostic) (List (Option Bytes)) =
           decoder_client_config schema entries
         fn decoder_help_client (schema : Schema) : Doc = decoder_client_help schema
-        fn decoder_lookup_client
-            (key : Bytes) (entries : List (Prod Bytes Bytes)) : Option Bytes =
-          decoder_client_lookup key entries
         "#,
     )
     .expect("the complete Decoder driver surface must import and type-check together");
@@ -385,7 +373,6 @@ fn decoder_loader_visible_inventory_is_exact_and_usable() {
         "decoder_process_client",
         "decoder_config_client",
         "decoder_help_client",
-        "decoder_lookup_client",
     ] {
         let identity = env.globals[client];
         collect_decl_globals(
@@ -444,8 +431,8 @@ fn decoder_checked_provider_and_schema_closure_is_exact() {
         "Capability.Diagnostics.Core.MkDiagnosticCode",
         "Capability.Diagnostics.Core.Origin",
         "Capability.Formatting.Doc.Doc",
+        "Capability.Process.Environment.environment_value",
         "Capability.Process.Environment.process_environment",
-        "Core.Classes.LawfulClasses.bytes_deceq_eq",
         "Core.Logic.Transport.cong",
         "Core.Logic.Transport.sym",
         "Core.Logic.Transport.trans",

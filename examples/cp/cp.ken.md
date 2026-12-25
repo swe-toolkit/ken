@@ -63,6 +63,8 @@ import Capability.Console.Text (write)
 import Capability.Filesystem.Authority
   (change_mode, create_directory, file_metadata, remove_file, withDirectory)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.Buffer (BufferHandle)
@@ -113,6 +115,8 @@ import Data.Filesystem.Metadata
 
 import Data.Numeric.Nat.Arithmetic (mul)
 
+import Data.Sums.Combinators (is_some)
+
 import Data.Text.ShellEscape (shell_escape_always_bytes)
 
 proc main
@@ -123,22 +127,11 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match read_options (is_set b"POSIXLY_CORRECT" env) no_settings argv {
+          match read_options
+            (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
+            no_settings argv {
             Err problem ↦ complain problem;
             Ok settings ↦ cp_settled cap settings
-          }
-      }
-  }
-
-fn is_set (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦
-          match bytes_deceq_eq key name {
-            True ↦ True;
-            False ↦ is_set name rest
           }
       }
   }

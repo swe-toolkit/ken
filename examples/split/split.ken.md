@@ -74,6 +74,8 @@ import Capability.Process.Child
     with_stdout,
     write_pipe)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.Process.Signal (signal_name_table)
@@ -1423,7 +1425,7 @@ proc piece_to_command
     : HostIO AFull Piece
     visits [FS, Process, Console] =
   let shell : Bytes =
-    match lookup b"SHELL" env {
+    match environment_value b"SHELL" env {
       None ↦ b"/bin/sh";
       Some path ↦ path
     }
@@ -1503,19 +1505,6 @@ fn is_not_file (entry : Prod Bytes Bytes) : Bool =
       match key {
         b"FILE" ↦ False;
         _ ↦ True
-      }
-  }
-
-fn lookup (name : Bytes) (env : Env) : Option Bytes =
-  match env {
-    Nil ↦ None Bytes;
-    Cons entry rest ↦
-      match entry {
-        MkProd key value ↦
-          match bytes_deceq_eq key name {
-            True ↦ Some Bytes value;
-            False ↦ lookup name rest
-          }
       }
   }
 
@@ -1907,11 +1896,12 @@ suffix length, have test rows:
 
 ## Authoring findings
 
-- **A nested pattern can make a lookup exponential.** `lookup` was first written
-  with the arm `Cons (MkProd key value) rest`. In `ken run` each further entry
-  before the one it looks for doubled its time: 13 entries took about 9 s, and a
-  normal environment did not finish. The same function with one pattern in each
-  `match` takes no time that could be measured. The two mean the same.
+- **A nested pattern can make a look-up exponential.** The look-up of a name in
+  the environment was first written with the arm `Cons (MkProd key value) rest`.
+  In `ken run` each further entry before the one it looks for doubled its time: 13
+  entries took about 9 s, and a normal environment did not finish. The same
+  function with one pattern in each `match` takes no time that could be measured.
+  The two mean the same.
 - **A handle opened for reading does not say which file it is.**
   `resourceMetadata` needs the metadata right, and `ResourceRead` does not give
   it: the answer is `RightNotHeld`. So the input's inode is looked up by its
@@ -1937,5 +1927,5 @@ suffix length, have test rows:
 - **`signal_name_table` starts at the wrong end for one name.** It lists `IO`
   before `POLL` for 29, so a program that wants GNU's name has to know that.
   It has no real-time signals.
-- **Copied code.** The option loop follows `examples/cat`, and `lookup` is the one
-  in `examples/env`. No catalog package holds an option parser.
+- **Copied code.** The option loop follows `examples/cat`. No catalog package holds
+  an option parser.

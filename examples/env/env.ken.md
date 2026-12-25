@@ -55,7 +55,7 @@ import Capability.Process.Child
     with_stdin,
     with_stdout)
 
-import Capability.Process.Environment (process_environment)
+import Capability.Process.Environment (environment_value, process_environment)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
@@ -328,19 +328,6 @@ fn assign (name : Bytes) (value : Bytes) (env : Env) : Env =
           }
       }
   }
-
-fn lookup (name : Bytes) (env : Env) : Option Bytes =
-  match env {
-    Nil ↦ None Bytes;
-    Cons entry rest ↦
-      match entry {
-        MkProd key value ↦
-          match bytes_deceq_eq key name {
-            True ↦ Some Bytes value;
-            False ↦ lookup name rest
-          }
-      }
-  }
 ```
 
 ## Printing
@@ -424,7 +411,7 @@ fn candidates (name : Bytes) (env : Env) : List Bytes =
             name
             (path_elements
               (bytes_to_list
-                (match lookup (t "PATH") env {
+                (match environment_value (t "PATH") env {
                   None ↦ t "/bin:/usr/bin";
                   Some path ↦ path
                 }))
