@@ -241,6 +241,12 @@ claim with no conformance case is a claim no one can rely on
   empty and multi-batch results, sticky `DirectoryEnd`, exactly-once names for
   an unmodified directory without an order promise, and `NotDirectory` under
   `FileOperation.OpReadDirectory` when a regular file is opened as a directory.
+- `surface/ffi-io/seed-directory-stream-enoent.md` —
+  SPEC-REMOVED-DIRECTORY-END `38 §1.14.2`: ENOENT from a removed held
+  directory yields sticky End in both lanes; per-entry status ENOENT omits
+  only that record, including the middle, fill-end, and sole-entry positions.
+  Other read and status errors remain errors; batches stay nonempty and within
+  one 32768-byte fill.
 - `surface/ffi-io/seed-clock-entropy.md` — RT-CLOCK `38 §1.15`: Strict
   package-home import pairs, the two scoped clock floor families, process-local
   monotonic readings, deadline domain and same-clock behavior, exact entropy
