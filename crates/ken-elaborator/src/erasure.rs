@@ -723,10 +723,20 @@ fn answers_host_io(
     else {
         return Ok(false);
     };
-    Ok(matches!(
-        checked_core::checked_type_whnf_head(semantic, &answer, host_io).map_err(type_error)?,
-        Some(checked_core::CheckedTypeWhnfHead::Symbol(head)) if head == *host_io
-    ))
+    is_host_io_type(&answer, semantic, root, host_io)
+}
+
+/// Whether a checked type's head is `HostIO`, by checked identity and through
+/// transparent aliases. An undecided or variable head declines.
+fn is_host_io_type(
+    checked_type: &[u8],
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    root: &StableSymbol,
+    host_io: &StableSymbol,
+) -> Result<bool, ErasureError> {
+    let head = checked_core::checked_type_whnf_head(semantic, checked_type, host_io)
+        .map_err(|reason| expression_lowering_error(root, "host_answer_member_type", reason))?;
+    Ok(matches!(head, Some(checked_core::CheckedTypeWhnfHead::Symbol(head)) if head == *host_io))
 }
 
 /// The formal a bare checked Variable names, `depth` binders inside its owner.
@@ -6444,14 +6454,27 @@ fn lower_checked_host_computation(
         return Ok(lower_unreachable(&owner));
     }
     // Normalization keeps a `let` only for a computation that can fault
-    // (`42 §2`): run it here, before the host computation it scopes.
+    // (`42 §2`): run it here, before the host computation it scopes. Binding a
+    // HostIO value does not perform it, but lowering one here would.
     if let CheckedCoreBodyTerm::Let {
+        value_type,
         value,
         body,
         erased_value: false,
-        ..
     } = term
     {
+        if native_plans.as_deref().is_some_and(|plans| plans.performed_members.is_some())
+            && is_host_io_type(value_type, semantic, root, &spine.host_io)?
+        {
+            return Err(expression_lowering_error(
+                root,
+                "host_computation_as_data",
+                format!(
+                    "the `let` at checked path {path:?} binds a HostIO computation; native code \
+                     would perform it there and cannot keep it as data"
+                ),
+            ));
+        }
         let mut value_path = path.to_vec();
         value_path.push(17);
         let mut body_path = path.to_vec();

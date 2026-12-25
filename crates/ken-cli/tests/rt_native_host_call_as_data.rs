@@ -11,6 +11,9 @@
 //!
 //! Unguarded, most of these programs built and then trapped, wrote the call's
 //! output early, or answered with another value.
+//!
+//! In the `let_*` rows the computation can fault, so normalization keeps the
+//! `let` that binds it (`spec/40-runtime/42-evaluation.md` §2).
 
 #![cfg(target_os = "linux")]
 
@@ -94,7 +97,14 @@ rows! {
     refused a_step_inside_an_effect_argument: "formal_in_effect_argument.ken", [("1e\n1e\n", 2), ("1e\n", 1)];
     refused a_member_inside_an_effect_argument: "named_in_effect_argument.ken", [("1e\n1e\n", 2), ("1e\n", 1)];
     refused a_member_inside_a_condition: "named_as_condition.ken", [("", 7), ("", 7)];
+    refused a_member_kept_in_a_let_and_never_performed: "let_never_performed.ken", [("p\n", 2), ("p\n", 1)];
+    refused a_loop_step_kept_in_a_let_and_never_performed: "let_own_result_never_performed.ken", [("p\n", 2), ("p\n", 1)];
+    refused a_step_kept_in_a_let_and_never_performed: "let_step_never_performed.ken", [("p\n", 2), ("p\n", 1)];
+    refused a_bind_kept_in_a_let_and_performed_later: "let_performed_later.ken", [("oabfk!\n", 7), ("oaafk!\n", 7)];
     agrees a_member_that_ends_a_continuation: "named_ends_continuation.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     agrees a_member_that_ends_an_arm_of_a_continuation: "named_ends_continuation_arm.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     agrees a_member_that_ends_a_continuation_in_a_bracket: "named_ends_bracket_body.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
+    agrees a_member_performed_where_it_is_bound: "let_performed_at_once.ken", [("s\n", 6), ("s\n", 12)];
+    agrees a_pure_answer_bound_and_performed_later: "let_pure.ken", [("p\n", 6), ("p\n", 12)];
+    agrees a_write_bound_and_performed_later: "let_writes.ken", [("p\ns\n", 6), ("p\ns\n", 12)];
 }
