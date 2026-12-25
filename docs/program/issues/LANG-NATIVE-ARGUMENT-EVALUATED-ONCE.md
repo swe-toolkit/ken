@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-NODES-DOUBLE-PER-CONNECTION, LANG-NATIVE-KEPT-LET-BESIDE-BRACKET, RT-NATIVE-FUNCTION-PARAMETER-FORWARDED, LANG-ERASURE-PLAN-LET-DEFINITION]
-blocks: []
+blocks: [RT-NATIVE-RECURSIVE-FUNCTION-FRAME]
 github: null
 origin: "Architect evt_3ay8jd9rjv2m0, measured while reviewing SPEC-DATA-TEXT-PRINTF-FORMAT: a program that reads and prints one number took 650 s to build natively and was 17.1 MB. Steward-framed 2026-12-22."
 ---
@@ -51,6 +51,11 @@ many times `f` uses its parameter.
   of `scan` has 38,943 + 416 x 4^bits terms: 1,742,879 at 6 bits, and about 27
   million at the real 8. With the argument written once per branch, the same
   nest does not grow this way.
+- **`base64` and `base32` crash for this reason** (`evt_173n5cdjtpm2a`).
+  Natively built, both die of SIGSEGV on a 20-byte file. `octet_of_code` takes
+  eight bits off one after another, and each remainder is written three times
+  in the next step. `from_host`, which calls it for each octet, then has a
+  stack frame of 489,952 bytes. With the prototype its frame is 3,296 bytes.
 - The rule to prototype and what to measure are in `evt_28vdgsynhk1yd`. Programs:
   `/workspaces/ken/tmp/language-wc-build/` (`gen4.py`, `gen5.py`).
 - **Probable site, read and not tested.** The native driver
@@ -103,7 +108,18 @@ Then the repair. The kernel does not change.
 - **AC-4.** `scan` normalizes: its term count at 4, 6 and 8 bits no longer
   quadruples per bit. `kv_service` and `file_service` get past normalization,
   and a later refusal is recorded by name.
-- **AC-5.** No program that builds today is refused. CI is green.
+- **AC-5.** The Architect's small copy of that arithmetic, at 3, 4 and 5 bits
+  (`k3.ken` to `k5.ken` in `/workspaces/ken/.scratch/arch-octet/`): the step in
+  instructions from one length to the next stays about the same. The prototype
+  gives 2,333, 2,852 and 3,370; without the rule it is 10,619, 31,207 and
+  92,955.
+- **AC-6.** `from_host` alone (`f1.ken`, same folder) with 1,000 octets, on a
+  stated 8 MiB stack, equals `ken run`. Without the rule it dies.
+- **AC-7.** The handoff gives the longest argument that `enc.ken`
+  (`/workspaces/ken/tmp/language-bind-parameter/h1/enc/`) encodes on 8 MiB, and
+  whether `d6c4.ken` (`/workspaces/ken/tmp/stw-frame.d19P/`) is right at 2,000
+  octets. A measurement, not a target.
+- **AC-8.** No program that builds today is refused. CI is green.
 
 ## Stop
 
