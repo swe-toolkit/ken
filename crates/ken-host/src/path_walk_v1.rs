@@ -62,8 +62,13 @@ pub trait LinkTreeV1 {
     type Dir: Clone;
 
     /// The link at `name`, or `None` if it is no link or cannot be examined.
-    /// `None` is safe: the open that follows never follows a link.
-    fn link(&self, directory: &Self::Dir, name: &[u8]) -> Option<LinkV1>;
+    /// An error ends the walk with that answer. It is for a link that the user
+    /// may not read, which no later step would report as such.
+    ///
+    /// The open that follows never follows a link, so `None` opens nothing
+    /// outside the root. But an open for metadata can hold a link, and it must
+    /// refuse one where the policy asks for the target: `refuse_held_link_v1`.
+    fn link(&self, directory: &Self::Dir, name: &[u8]) -> Result<Option<LinkV1>, FileErrorCauseV1>;
 
     /// Hold the directory at `name`, which is not a link.
     fn enter(&self, directory: &Self::Dir, name: &[u8]) -> Result<Self::Dir, FileErrorCauseV1>;
@@ -123,7 +128,7 @@ pub fn walk_scoped_v1<T: LinkTreeV1>(
         let link = if is_last && !last.asks_policy(directory, policy) {
             None
         } else {
-            tree.link(&parent, &name)
+            tree.link(&parent, &name)?
         };
         let Some(link) = link else {
             if is_last {
@@ -192,11 +197,17 @@ pub struct HeldTreeV1;
 impl LinkTreeV1 for HeldTreeV1 {
     type Dir = RootedHandle;
 
-    fn link(&self, directory: &RootedHandle, name: &[u8]) -> Option<LinkV1> {
-        let name = PathComponent::new(name).ok()?;
-        let found = crate::held_link_at(directory, &name).ok()?;
-        let user = crate::observe_effective_uid_v1().ok()?;
-        Some(LinkV1 {
+    fn link(
+        &self,
+        directory: &RootedHandle,
+        name: &[u8],
+    ) -> Result<Option<LinkV1>, FileErrorCauseV1> {
+        let (Ok(name), Ok(user)) = (PathComponent::new(name), crate::observe_effective_uid_v1())
+        else {
+            return Ok(None);
+        };
+        let found = crate::held_link_at(directory, &name).map_err(host_cause)?;
+        Ok(found.map(|found| LinkV1 {
             may_follow: may_follow_link_v1(
                 found.directory_mode,
                 found.directory_owner,
@@ -204,16 +215,18 @@ impl LinkTreeV1 for HeldTreeV1 {
                 user.raw(),
             ),
             text: found.text,
-        })
+        }))
     }
 
     fn enter(&self, directory: &RootedHandle, name: &[u8]) -> Result<RootedHandle, FileErrorCauseV1> {
         PathComponent::new(name)
             .and_then(|name| crate::open_at(directory, &name, OpenRequest::MetadataDirectory))
-            .map_err(|error| {
-                FileErrorCauseV1::Io(crate::io_error_identity_v1(&error.into_io_error()))
-            })
+            .map_err(host_cause)
     }
+}
+
+fn host_cause(error: crate::HostError) -> FileErrorCauseV1 {
+    FileErrorCauseV1::Io(crate::io_error_identity_v1(&error.into_io_error()))
 }
 
 #[cfg(test)]
@@ -222,9 +235,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     /// Directories are their own paths; only links are listed. Every name
-    /// that is not in `links` or `files` is a directory.
+    /// that is not in `links`, `sealed` or `files` is a directory.
     struct Tree {
         links: BTreeMap<&'static str, LinkV1>,
+        /// A link that may not be read.
+        sealed: &'static str,
         files: &'static [&'static str],
     }
 
@@ -235,8 +250,16 @@ mod tests {
     impl LinkTreeV1 for Tree {
         type Dir = String;
 
-        fn link(&self, directory: &String, name: &[u8]) -> Option<LinkV1> {
-            self.links.get(child(directory, name).as_str()).cloned()
+        fn link(
+            &self,
+            directory: &String,
+            name: &[u8],
+        ) -> Result<Option<LinkV1>, FileErrorCauseV1> {
+            let path = child(directory, name);
+            if path == self.sealed {
+                return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::PermissionDenied));
+            }
+            Ok(self.links.get(path.as_str()).cloned())
         }
 
         fn enter(&self, directory: &String, name: &[u8]) -> Result<String, FileErrorCauseV1> {
@@ -271,6 +294,7 @@ mod tests {
                 ("/loop", link("loop", true)),
                 ("/planted", link("d", false)),
             ]),
+            sealed: "/sealed",
             files: &["/d/f"],
         };
         let components: Vec<_> = path.split('/').collect();
@@ -368,6 +392,34 @@ mod tests {
         }
     }
 
+    /// Promise class: durable invariant (ADR 0017 §4 step 4).
+    ///
+    /// MEASURED: each rule under each policy, for a link whose text may not be
+    /// read, in the last place and before it. CLAIMED: the refusal is the
+    /// walk's answer wherever the walk asks for the text, and an operation on
+    /// the link itself does not ask. THE GAP: the refusal is scripted;
+    /// `rt_fs_follow_within_scope` has real ones.
+    #[test]
+    fn a_refused_link_read_is_the_walks_answer() {
+        use LastLinkV1::{Describe, Entry, Open, OpenDescribe};
+        use SymlinkPolicy::{FollowWithinScope, NoFollow};
+        let refused = || Err(FileErrorCauseV1::Io(IoErrorIdentityV1::PermissionDenied));
+        let itself = || Ok(named("", "sealed", false));
+        for (last, policy, in_last_place) in [
+            (Entry, NoFollow, itself()),
+            (Entry, FollowWithinScope, itself()),
+            (Describe, NoFollow, itself()),
+            (Describe, FollowWithinScope, itself()),
+            (OpenDescribe, NoFollow, itself()),
+            (OpenDescribe, FollowWithinScope, refused()),
+            (Open, NoFollow, refused()),
+            (Open, FollowWithinScope, refused()),
+        ] {
+            let found = ["sealed", "sealed/f"].map(|path| walk(path, false, last, policy));
+            assert_eq!(found, [in_last_place, refused()], "{last:?} {policy:?}");
+        }
+    }
+
     /// Promise class: durable invariant (the kernel's documented
     /// `fs.protected_symlinks` rule).
     ///
@@ -434,7 +486,7 @@ mod tests {
                 text: b"gone".to_vec(),
                 may_follow,
             };
-            assert_eq!(found, Some(expected), "effective user {user}");
+            assert_eq!(found, Ok(Some(expected)), "effective user {user}");
         }
     }
 }

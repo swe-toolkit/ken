@@ -469,6 +469,14 @@ mod linux {
         .map_err(io::Error::from)
     }
 
+    pub(super) fn refuse_held_link(held: ResourceHandle) -> io::Result<ResourceHandle> {
+        let held = File::from(held.0);
+        if held.metadata()?.is_symlink() {
+            return Err(io::Error::from_raw_os_error(libc::EACCES));
+        }
+        Ok(ResourceHandle(held.into()))
+    }
+
     /// `openat(handle, ".", O_RDONLY | O_DIRECTORY)`: the handle's own
     /// directory, freshly opened. `.` is the handle's self entry, so no path
     /// component is resolved and no symlink can be followed.
@@ -503,27 +511,37 @@ mod linux {
 
     /// The link at `leaf`: its text, its owner, and the mode and owner of the
     /// directory that holds it. Text and owner come from one held descriptor,
-    /// so both describe the same link. Anything but a link is an error.
-    pub(super) fn held_link_at(parent: &Handle, leaf: &PathComponent) -> io::Result<HeldLink> {
-        let held = open_at(parent, leaf, OpenRequest::Metadata)?;
-        let text = fs::readlinkat(&*held.0, "", Vec::new())
-            .map(|text| text.into_bytes())
-            .map_err(io::Error::from)?;
-        let link = statx_checked(&*held.0, "", AtFlags::EMPTY_PATH, fs::StatxFlags::UID)?;
-        let mask = fs::StatxFlags::UID | fs::StatxFlags::MODE;
-        let directory = statx_checked(&*parent.0, "", AtFlags::EMPTY_PATH, mask)?;
-        let reported = |status: &fs::Statx, wanted| {
-            fs::StatxFlags::from_bits_retain(status.stx_mask).contains(wanted)
+    /// so both describe the same link. `None` if there is no link, or if it
+    /// cannot be examined.
+    ///
+    /// The one error is `EACCES` for the text of a link that is held, because
+    /// no later step would report it. A refusal to hold the entry is `None`:
+    /// the operation's own open meets it again and answers with it.
+    pub(super) fn held_link_at(
+        parent: &Handle,
+        leaf: &PathComponent,
+    ) -> io::Result<Option<HeldLink>> {
+        let Ok(held) = open_at(parent, leaf, OpenRequest::Metadata) else {
+            return Ok(None);
         };
-        if !reported(&link, fs::StatxFlags::UID) || !reported(&directory, mask) {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-        Ok(HeldLink {
+        let text = match fs::readlinkat(&*held.0, "", Vec::new()) {
+            Ok(text) => text.into_bytes(),
+            Err(error) if error == rustix::io::Errno::ACCESS => return Err(error.into()),
+            Err(_) => return Ok(None),
+        };
+        let status = |handle: &Handle, mask| {
+            statx_checked(&*handle.0, "", AtFlags::EMPTY_PATH, mask)
+                .ok()
+                .filter(|status| fs::StatxFlags::from_bits_retain(status.stx_mask).contains(mask))
+        };
+        let link = status(&held, fs::StatxFlags::UID);
+        let directory = status(parent, fs::StatxFlags::UID | fs::StatxFlags::MODE);
+        Ok(link.zip(directory).map(|(link, directory)| HeldLink {
             text,
             link_owner: link.stx_uid,
             directory_mode: u32::from(directory.stx_mode),
             directory_owner: directory.stx_uid,
-        })
+        }))
     }
 
     pub(super) fn metadata(handle: &Handle) -> io::Result<Metadata> {
@@ -1212,6 +1230,24 @@ pub fn open_resource_at_v1(
     }
 }
 
+/// `held`, or `PermissionDenied` if it is itself a symbolic link. For an open
+/// that is to describe what a path leads to: the walk follows every link that
+/// it can examine, so a link held here is one that it could not, or one that
+/// was put there after the walk.
+pub fn refuse_held_link_v1(held: ResourceHandleV1) -> HostResult<ResourceHandleV1> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::refuse_held_link(held.inner)
+            .map(|inner| ResourceHandleV1 { inner })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = held;
+        unsupported()
+    }
+}
+
 /// Reopen a held directory handle read-only with `O_DIRECTORY`, as a scoped
 /// target that names its grant's root does. No path component is resolved.
 pub fn reopen_directory_v1(handle: &RootedHandle) -> HostResult<RootedHandle> {
@@ -1385,8 +1421,12 @@ pub(crate) struct HeldLink {
     pub(crate) directory_owner: u32,
 }
 
-/// Read the link at `leaf` for the path walk. Anything but a link is an error.
-pub(crate) fn held_link_at(parent: &RootedHandle, leaf: &PathComponent) -> HostResult<HeldLink> {
+/// Read the link at `leaf` for the path walk. `None` if there is no link, or if
+/// it cannot be examined. A refusal to read the text of one is an error.
+pub(crate) fn held_link_at(
+    parent: &RootedHandle,
+    leaf: &PathComponent,
+) -> HostResult<Option<HeldLink>> {
     assert_current_target_abi()?;
     #[cfg(target_os = "linux")]
     {

@@ -65,7 +65,7 @@ import Capability.System.IO
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
-import Data.Collections.Derived (filter)
+import Data.Collections.Derived (filter, list_append)
 
 import Data.Numeric.Nat.Arithmetic (mul)
 
@@ -643,10 +643,14 @@ lack. An empty name is reported with its place in F and the run goes on. If the
 names come from standard input, `-` cannot be one of them. All the names are
 read before the first file is counted.
 
+If reading the list fails part way, the names up to there are counted, also one
+that has not ended. Then the failure is reported, and the total is printed if it
+was asked for. If F is a regular file, nothing is counted.
+
 ```ken
--- Standard input as no operand named it, a named operand, or the message for a
--- name that cannot be one.
-data Source = UnnamedInput | Named Bytes | BadName Bytes
+-- Standard input as no operand named it, a named operand, or only a message: for
+-- a name that cannot be one, or for a list that could not be read to its end.
+data Source = UnnamedInput | Named Bytes | Reported Bytes
 
 -- The names that have ended and the bytes of the current one, newest first.
 data Names = MkNames (List Bytes) (List UInt8)
@@ -692,7 +696,7 @@ fn listed_sources (origin : Bytes) (place : Int) (names : List Bytes) : List Sou
 fn listed_source (origin : Bytes) (place : Int) (name : Bytes) : Source =
   match name {
     b"" ↦
-      BadName
+      Reported
         (joined
           (Cons Bytes (shell_escape_bytes origin)
           (Cons Bytes b":"
@@ -701,10 +705,18 @@ fn listed_source (origin : Bytes) (place : Int) (name : Bytes) : Source =
           (Nil Bytes))))));
     b"-" ↦
       match origin {
-        b"-" ↦ BadName b"when reading file names from stdin, no file name of '-' allowed";
+        b"-" ↦ Reported b"when reading file names from stdin, no file name of '-' allowed";
         _ ↦ Named name
       };
     _ ↦ Named name
+  }
+
+-- The failure comes after the last name. It is not a source, so it plays no part
+-- in the width or in whether there is a total.
+fn with_failure (problem : Option Bytes) (sources : List Source) : List Source =
+  match problem {
+    None ↦ sources;
+    Some message ↦ list_append Source sources (Cons Source (Reported message) (Nil Source))
   }
 
 fn operand_sources (operands : List Bytes) (later : List Source) : List Source =
@@ -715,7 +727,7 @@ fn operand_sources (operands : List Bytes) (later : List Source) : List Source =
 
 fn operand_source (name : Bytes) : Source =
   match name {
-    b"" ↦ BadName b"invalid zero-length file name";
+    b"" ↦ Reported b"invalid zero-length file name";
     _ ↦ Named name
   }
 
@@ -750,7 +762,7 @@ proc planned_width
     Cons source rest ↦
       match source {
         UnnamedInput ↦ planned_width cap 7 sizes rest;
-        BadName _ ↦ planned_width cap least sizes rest;
+        Reported _ ↦ planned_width cap least sizes rest;
         Named name ↦
           match name {
             b"-" ↦ planned_width cap 7 sizes rest;
@@ -865,7 +877,8 @@ proc wc_settled
               (match operands {
                 Nil ↦ Cons Source UnnamedInput (Nil Source);
                 Cons _ _ ↦ operand_sources operands (Nil Source)
-              });
+              })
+              (None Bytes);
           Some origin ↦
             match turned Bytes operands (Nil Bytes) {
               Cons operand _ ↦
@@ -878,20 +891,21 @@ proc wc_settled
               Nil ↦
                 host_bind
                   APartial
-                  (Result Bytes (List Bytes))
+                  Listing
                   ExitCode
                   (names_from cap origin)
-                  (λfound.
-                    match found {
-                      Err problem ↦ complain problem;
-                      Ok listed ↦
+                  (λlisting.
+                    match listing {
+                      Unlisted problem ↦ complain problem;
+                      Listed names problem ↦
                         wc_sources
                           cap
                           columns
                           posix
                           when
                           (bytes_deceq_eq origin b"-")
-                          (listed_sources origin 1 listed)
+                          (listed_sources origin 1 names)
+                          problem
                     })
             }
         }
@@ -913,6 +927,7 @@ proc wc_sources
       (when : When)
       (piped : Bool)
       (sources : List Source)
+      (problem : Option Bytes)
     : HostIO APartial ExitCode
     visits [FS, Console] =
   host_bind
@@ -931,7 +946,7 @@ proc wc_sources
         (MkPlan columns posix when width)
         (MkProgress no_sums True Open)
         (totals_wanted when sources)
-        sources)
+        (with_failure problem sources))
 
 fn totals_wanted (when : When) (sources : List Source) : Bool =
   match when {
@@ -1076,7 +1091,7 @@ proc count_source
   match plan {
     MkPlan columns posix _ _ ↦
       match source {
-        BadName message ↦
+        Reported message ↦
           host_pure APartial Counted (MkCounted (None Sums) (Some Bytes message));
         UnnamedInput ↦ count_stdin columns posix b"standard input";
         Named name ↦
@@ -1174,50 +1189,78 @@ const read_doublings : Nat = mul six (Suc (Suc (Suc six)))
 
 const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
 
+-- The names in a list, with the message if it could not be read to its end, or
+-- the message for a list that ends the run.
+data Listing = Listed (List Bytes) (Option Bytes) | Unlisted Bytes
+
 proc names_from
       (cap : Cap APartial) (origin : Bytes)
-    : HostIO APartial (Result Bytes (List Bytes))
+    : HostIO APartial Listing
     visits [FS, Console] =
   match origin {
-    b"" ↦
-      host_pure
-        APartial
-        (Result Bytes (List Bytes))
-        (Err Bytes (List Bytes) (cannot_open origin IOError.NotFound));
+    b"" ↦ host_pure APartial Listing (Unlisted (cannot_open origin IOError.NotFound));
     b"-" ↦
       host_bind
         APartial
         (Heard Names)
-        (Result Bytes (List Bytes))
+        Listing
         (hear_stdin Names read_names no_names)
         (λheard.
           host_pure
             APartial
-            (Result Bytes (List Bytes))
+            Listing
             (match heard {
               MkHeard names problem ↦
-                match problem {
-                  None ↦ Ok Bytes (List Bytes) (all_names names);
-                  Some why ↦ Err Bytes (List Bytes) (read_error origin why)
-                }
+                Listed
+                  (all_names names)
+                  (match problem {
+                    None ↦ None Bytes;
+                    Some why ↦ Some Bytes (read_error origin why)
+                  })
             }));
     _ ↦
       host_bind
         APartial
         (FileFold Names)
-        (Result Bytes (List Bytes))
+        Listing
         (foldFile APartial Names cap origin no_names read_names)
         (λfolded.
           host_pure
             APartial
-            (Result Bytes (List Bytes))
+            Listing
             (match folded {
-              FileFolded names ↦ Ok Bytes (List Bytes) (all_names names);
-              FileUnopenable cause ↦ Err Bytes (List Bytes) (cannot_open origin cause);
-              FileUnreadable failure ↦
-                Err Bytes (List Bytes) (read_error origin (resource_reason failure));
-              FileExceeded ↦ Err Bytes (List Bytes) (read_error origin too_large)
+              FileFolded names ↦ Listed (all_names names) (None Bytes);
+              FileUnopenable cause ↦ Unlisted (cannot_open origin cause);
+              FileUnreadable failure ↦ unreadable_list origin failure;
+              FileExceeded ↦ Unlisted (read_error origin too_large)
             }))
+  }
+
+-- GNU reads a regular file whole before it counts, if the list has an ordinary
+-- size, so a failure there ends the run. Another list has given no name yet: a
+-- directory gives none, and a named pipe refuses the first read.
+fn unreadable_list (origin : Bytes) (failure : ResourceError) : Listing =
+  match resource_io_error failure {
+    None ↦ Unlisted (read_error origin (resource_reason failure));
+    Some cause ↦
+      match is_unfit cause {
+        True ↦ Listed (Nil Bytes) (Some Bytes (read_error origin (io_error_text cause)));
+        False ↦
+          Unlisted
+            (bytes_concat b"cannot read file names from " (shell_escape_always_bytes origin))
+      }
+  }
+
+-- The reasons for which no regular file refuses a read: EISDIR and ESPIPE.
+fn is_unfit (cause : IOError) : Bool =
+  match io_error_errno cause {
+    None ↦ False;
+    Some errno ↦
+      match errno {
+        21 ↦ True;
+        29 ↦ True;
+        _ ↦ False
+      }
   }
 
 fn cannot_open (origin : Bytes) (cause : IOError) : Bytes =
@@ -1251,7 +1294,7 @@ proc print_source
               (count_line columns width sums)
               (match source {
                 UnnamedInput ↦ b"";
-                BadName _ ↦ b"";
+                Reported _ ↦ b"";
                 Named name ↦ bytes_concat b" " (line_name name)
               }))
             output
@@ -1416,7 +1459,7 @@ These are GNU's codes.
 
 ## Divergences from GNU
 
-Measured against coreutils 9.7 with `LC_ALL=C`. All but the last four have test
+Measured against coreutils 9.7 with `LC_ALL=C`. All but the last six have test
 rows:
 
 - **Standard input that is a regular file** is aligned as a pipe is, because a
@@ -1444,6 +1487,16 @@ rows:
   `Bad file descriptor` and exits 1.
 - **Names from standard input** are all read before the first file is counted.
   GNU counts each file as its name arrives.
+- **A list on standard input that is a regular file**, when a read fails, is
+  treated as a pipe is: the names before the failure are counted, and the
+  message is `wc: -: read error: REASON`. GNU counts nothing and prints
+  `wc: cannot read file names from '-'`, but a program cannot ask what kind of
+  file its standard input is.
+- **A list in a file of more than 10 MiB**, when a read fails, is treated as a
+  smaller one is: nothing is counted, and the message is
+  `wc: cannot read file names from 'F'`. GNU counts the names it had read and
+  prints `wc: F: read error: REASON`. `foldFile` does not return the state that
+  it had reached.
 - **Sizes out of reach.** A file of 2^53 octets or more prints
   `File too large`.
 

@@ -919,11 +919,8 @@ fn with_moved (name : Bytes) (progress : Progress) : Progress =
 fn rename_problem
       (source : Bytes) (entry : Entry) (destination : Bytes) (cause : IOError)
     : Bytes =
-  match is_errno 39 cause {
-    True ↦
-      bytes_concat
-        b"cannot overwrite "
-        (around (shell_escape_always_bytes destination) b": " (io_error_text cause));
+  match blames_destination cause {
+    True ↦ cannot_overwrite destination cause;
     False ↦
       match bool_and (is_errno 22 cause) (is_directory entry) {
         True ↦
@@ -942,6 +939,133 @@ fn is_errno (number : Int) (cause : IOError) : Bool =
     None ↦ False;
     Some errno ↦ eq_int errno number
   }
+```
+
+The message for a failure depends on the reason alone, except for a directory
+that would end up inside itself. For seven reasons GNU takes the fault to be the
+destination's and names only that, also where nothing is there yet:
+
+| Errno | Reason |
+|---|---|
+| 17 | `File exists` |
+| 21 | `Is a directory` |
+| 26 | `Text file busy` |
+| 28 | `No space left on device` |
+| 31 | `Too many links` |
+| 39 | `Directory not empty` |
+| 122 | `Disk quota exceeded` |
+
+```ken
+fn blames_destination (cause : IOError) : Bool =
+  match io_error_errno cause {
+    None ↦ False;
+    Some errno ↦
+      match errno {
+        17 ↦ True;
+        21 ↦ True;
+        26 ↦ True;
+        28 ↦ True;
+        31 ↦ True;
+        39 ↦ True;
+        122 ↦ True;
+        _ ↦ False
+      }
+  }
+```
+
+A test can bring about only one of the seven with a real rename, so a law states
+the message for each of them, whatever the names and the kind of source. The
+other four laws are for reasons that name both.
+
+```ken
+const text_busy : IOError = IOError.Other 26
+
+const no_space : IOError = IOError.Other 28
+
+const many_links : IOError = IOError.Other 31
+
+const over_quota : IOError = IOError.Other 122
+
+const input_output : IOError = IOError.Other 5
+
+const read_only : IOError = IOError.Other 30
+
+theorem rename_exists
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination IOError.AlreadyExists)
+        (cannot_overwrite destination IOError.AlreadyExists) =
+  Refl
+
+theorem rename_is_directory
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination IOError.IsDirectory)
+        (cannot_overwrite destination IOError.IsDirectory) =
+  Refl
+
+theorem rename_not_empty
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination IOError.NotEmpty)
+        (cannot_overwrite destination IOError.NotEmpty) =
+  Refl
+
+theorem rename_text_busy
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination text_busy)
+        (cannot_overwrite destination text_busy) =
+  Refl
+
+theorem rename_no_space
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination no_space)
+        (cannot_overwrite destination no_space) =
+  Refl
+
+theorem rename_many_links
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination many_links)
+        (cannot_overwrite destination many_links) =
+  Refl
+
+theorem rename_over_quota
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination over_quota)
+        (cannot_overwrite destination over_quota) =
+  Refl
+
+theorem rename_input_output
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination input_output)
+        (cannot_move source destination input_output) =
+  Refl
+
+theorem rename_no_permission
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination IOError.PermissionDenied)
+        (cannot_move source destination IOError.PermissionDenied) =
+  Refl
+
+theorem rename_busy
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination device_busy)
+        (cannot_move source destination device_busy) =
+  Refl
+
+theorem rename_read_only
+      (source : Bytes) (entry : Entry) (destination : Bytes)
+    : Equal Bytes
+        (rename_problem source entry destination read_only)
+        (cannot_move source destination read_only) =
+  Refl
 ```
 
 ## Names
@@ -1059,6 +1183,11 @@ fn cannot_stat (path : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     b"cannot stat "
     (around (shell_escape_always_bytes path) b": " (io_error_text cause))
+
+fn cannot_overwrite (destination : Bytes) (cause : IOError) : Bytes =
+  bytes_concat
+    b"cannot overwrite "
+    (around (shell_escape_always_bytes destination) b": " (io_error_text cause))
 
 fn cannot_move (source : Bytes) (destination : Bytes) (cause : IOError) : Bytes =
   bytes_concat

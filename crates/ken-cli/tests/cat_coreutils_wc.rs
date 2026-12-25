@@ -14,8 +14,9 @@
 
 use std::fs::File;
 use std::io::Write;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -66,6 +67,8 @@ enum Input {
     Octets(Vec<u8>),
     /// Standard input is the folder `d`.
     Folder,
+    /// Standard input gives these octets, and then a read fails.
+    Broken(Vec<u8>),
 }
 
 /// One run in a folder of its own: its arguments, standard input, environment,
@@ -114,6 +117,11 @@ impl Row {
 
     fn reads_the_folder(mut self) -> Row {
         self.input = Input::Folder;
+        self
+    }
+
+    fn reads_until_a_failure(mut self, input: &[u8]) -> Row {
+        self.input = Input::Broken(input.to_vec());
         self
     }
 
@@ -182,15 +190,26 @@ fn checked_tool() -> Program {
     (env, results)
 }
 
+/// A stream that gives `octets`. The next read fails with `Connection reset by
+/// peer`, because the other end closed without reading what it was sent.
+fn broken(octets: &[u8]) -> std::io::Result<File> {
+    let (mut here, mut there) = UnixStream::pair()?;
+    there.write_all(octets)?;
+    here.write_all(b"!")?;
+    drop(there);
+    Ok(File::from(OwnedFd::from(here)))
+}
+
 /// Runs `main` of the checked program for `row` in this forked child, whose
 /// standard streams and working directory it replaces.
 fn run_row(program: Program, row: &Row, dir: &Path, out: &Path) -> Result<i32, String> {
     let (env, results) = program;
     let text = |error: std::io::Error| error.to_string();
-    let stdin = File::open(match row.input {
-        Input::Octets(_) => out.join("stdin"),
-        Input::Folder => dir.join("d"),
-    })
+    let stdin = match &row.input {
+        Input::Octets(_) => File::open(out.join("stdin")),
+        Input::Folder => File::open(dir.join("d")),
+        Input::Broken(octets) => broken(octets),
+    }
     .map_err(text)?;
     let stdout = if row.full {
         File::options().write(true).open("/dev/full")
@@ -554,10 +573,59 @@ fn names_from_a_file_match_gnu() {
                 .reports(&["cannot open \"it's\" for reading: No such file or directory"]),
             row(&["--files0-from="], "")
                 .reports(&["cannot open '' for reading: No such file or directory"]),
-            row(&["--files0-from=d"], "").reports(&["d: read error: Is a directory"]),
-            row(piped, "")
+        ],
+    );
+}
+
+/// Promise class: normative compatibility vector (what GNU counts, and which
+/// total it prints, when its list of names cannot be read to its end).
+#[test]
+fn a_list_that_fails_matches_gnu() {
+    let piped = "--files0-from=-";
+    let both = "2 3 14 a\n1 3 7 b\n";
+    let folder = "d: read error: Is a directory";
+    let input = "-: read error: Is a directory";
+    let reset = "-: read error: Connection reset by peer";
+    let after = |names: &[u8], total: &str, stdout: &str| {
+        row(&[piped, total], stdout)
+            .reads_until_a_failure(names)
+            .reports(&[reset])
+    };
+    check_rows(
+        "a_list_that_fails_matches_gnu",
+        vec![
+            // A directory gives no name. The default total is none.
+            row(&["--files0-from=d"], "").reports(&[folder]),
+            row(&["--files0-from=d", "--total=always"], "0 0 0 total\n").reports(&[folder]),
+            row(&["--files0-from=d", "--total=only"], "0 0 0\n").reports(&[folder]),
+            row(&["--files0-from=ld", "--total=always"], "0 0 0 total\n")
+                .linked(&[("ld", "d")])
+                .reports(&["ld: read error: Is a directory"]),
+            row(&[piped], "").reads_the_folder().reports(&[input]),
+            row(&[piped, "--total=always"], "0 0 0 total\n")
                 .reads_the_folder()
-                .reports(&["-: read error: Is a directory"]),
+                .reports(&[input]),
+            row(&[piped, "--total=only"], "0 0 0\n")
+                .reads_the_folder()
+                .reports(&[input]),
+            // The names before the failure are counted, ended or not.
+            after(b"a\0b\0", "--total=auto", &format!("{both}3 6 21 total\n")),
+            after(
+                b"a\0b\0",
+                "--total=always",
+                &format!("{both}3 6 21 total\n"),
+            ),
+            after(b"a\0b\0", "--total=only", "3 6 21\n"),
+            after(b"a\0b\0", "--total=never", both),
+            after(b"a\0b", "--total=auto", &format!("{both}3 6 21 total\n")),
+            // The failure is not a second source, so there is no total.
+            after(b"a\0", "--total=auto", "2 3 14 a\n"),
+            after(b"", "--total=auto", ""),
+            // Their own messages come before the list's.
+            after(b"a\0no\0", "--total=auto", "2 3 14 a\n2 3 14 total\n")
+                .reports(&["no: No such file or directory", reset]),
+            after(b"\0", "--total=auto", "")
+                .reports(&["-:1: invalid zero-length file name", reset]),
         ],
     );
 }
@@ -826,6 +894,32 @@ fn ken_run_counts_the_same_in_short_reads() {
     let expected = " 411 2405 8234 1764 f\n";
     let ran = with_reads(short, &["-lwcL", "f"], &input);
     assert_eq!(ran, (Some(0), expected.into(), String::new()));
+}
+
+/// Through `ken run`. Promise class: normative compatibility vector. Reading a
+/// list that is a regular file fails. GNU then counts nothing and prints no
+/// total, whatever was asked for.
+#[test]
+fn ken_run_counts_nothing_when_a_list_in_a_file_fails() {
+    let failing = "(void)next; errno = EIO; return -1;";
+    let args = &["--files0-from=f", "--total=always"];
+    let ran = with_reads(failing, args, b"a\0b\0");
+    let message = "wc: cannot read file names from 'f'\n";
+    assert_eq!(ran, (Some(1), String::new(), message.into()));
+}
+
+/// AC-1. Promise class: normative compatibility vector (GNU's answer for this
+/// list). The first read gives both names, and the second one fails. The row
+/// shows that the tool still counts nothing after a later read. It does not show
+/// what GNU does with a list of more than 10 MiB: GNU counts the names it had.
+#[test]
+fn ken_run_counts_nothing_when_a_later_read_of_a_list_fails() {
+    let failing =
+        "if (offset > 0) { errno = EIO; return -1; }\nreturn next(fd, buf, count, offset);";
+    let args = &["--files0-from=f", "--total=always"];
+    let ran = with_reads(failing, args, b"a\0b\0");
+    let message = "wc: cannot read file names from 'f'\n";
+    assert_eq!(ran, (Some(1), String::new(), message.into()));
 }
 
 /// A divergence. Promise class: normative compatibility vector for the tool's

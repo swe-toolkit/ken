@@ -253,6 +253,9 @@ claim with no conformance case is a claim no one can rely on
   `38 §1.12`: both metadata APIs report `FileKind.KFifo` for a FIFO with no
   reader or writer, under a finite observation bound; the owner, block and
   device-number fields of each kind; and the kinds in a directory batch.
+- `surface/ffi-io/seed-filesystem-unreadable-link.md` —
+  RT-FS-LINK-READ-REFUSAL-LOST `38 §1.12`: `PermissionDenied` for unreadable
+  symlink text under either policy, with final-link metadata behavior retained.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.

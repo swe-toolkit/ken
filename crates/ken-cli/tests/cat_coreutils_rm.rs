@@ -1,0 +1,1039 @@
+//! APP-COREUTILS-RM: `examples/rm/rm.ken.md`, checked and run.
+//!
+//! The expected streams, exit codes and removals are what GNU coreutils 9.7
+//! `rm` gave with `LC_ALL=C` for the same arguments and files, recorded as
+//! constants. No test runs an `rm` program. `each_divergence_is_as_stated` pins
+//! the tool's own answers and says what GNU does.
+//!
+//! Every row runs in `root`, beside a folder `out` that no operand names. It
+//! compares both folders before and after: each name's inode, kind and
+//! contents. So every row also says that nothing outside the tree was lost. The
+//! rows on links that may not be read run in `/proc` instead.
+//!
+//! A row test checks the tool once, forks, and runs the checked program in one
+//! child for each row, on the real host, with the library function behind
+//! `ken run`, as `cat_coreutils_mv.rs` does. The last tests go through `ken run`
+//! itself.
+#![cfg(target_os = "linux")]
+
+use std::collections::BTreeMap;
+use std::fs::{File, Permissions};
+use std::io::Write;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use ken_elaborator::modules::{discover_source_path, SourcePathKind};
+use ken_elaborator::{ElabEnv, ElabResult};
+
+use Output::{Full, Gone, Kept};
+use Setup::{Dir, Fifo, Link, Mode};
+
+// A whole `ken run` of this tool took 48 s on a busy shared machine, 13 s of it
+// its own. The watchdog leaves room for a shared CI runner.
+const RUN: Duration = Duration::from_secs(600);
+
+// One row in a forked child, without the checking. An entry costs about 0.1 s,
+// and a directory 0.25 s.
+const ROW: Duration = Duration::from_secs(120);
+
+// The stack `ken run` gives its elaboration and evaluation thread
+// (`CLI_ELABORATION_STACK_BYTES` in ken-cli's main.rs). Stated so that these
+// rows run on what the command runs on, not on the harness's default.
+const STACK: usize = 256 * 1024 * 1024;
+
+const HELP: &str = "Try 'rm --help' for more information.\n";
+
+/// One thing that a row's folder has besides `FIXTURE`, made in order. A `Mode`
+/// comes last, after the folder has been read.
+#[derive(Clone, Copy)]
+enum Setup {
+    Dir(&'static str),
+    /// A name and its contents.
+    File(&'static str, &'static str),
+    Mode(&'static str, u32),
+    /// Where the link leads, and its name.
+    Link(&'static str, &'static str),
+    Fifo(&'static str),
+}
+
+/// What every row has, by names relative to `root`.
+const FIXTURE: [Setup; 11] = [
+    Dir("e"),
+    Dir("d/sub"),
+    Setup::File("f", "F"),
+    Setup::File("g", "G"),
+    Setup::File("d/a", "DA"),
+    Setup::File("d/sub/b", "DSB"),
+    Link("f", "l"),
+    Link("d", "ld"),
+    Link("none", "dl"),
+    Dir("../out/sub"),
+    Setup::File("../out/keep", "KEEP"),
+];
+
+/// Standard output: a file, `/dev/full`, which refuses every write, or a pipe
+/// that nobody reads.
+#[derive(Clone, Copy, PartialEq)]
+enum Output {
+    Kept,
+    Full,
+    Gone,
+}
+
+fn tool() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/rm/rm.ken.md")
+}
+
+/// One run, and what it must print, return and remove.
+struct Row {
+    args: Vec<String>,
+    setup: Vec<Setup>,
+    output: Output,
+    terminal: bool,
+    /// Where the row runs, if not in its own folder.
+    at: Option<&'static str>,
+    walks: bool,
+    code: i32,
+    stdout: String,
+    stderr: String,
+    removes: Vec<&'static str>,
+}
+
+/// A row that ends with exit code 0, prints nothing and removes nothing until
+/// it is told otherwise.
+fn row(args: &[&str]) -> Row {
+    Row {
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        setup: FIXTURE.to_vec(),
+        output: Kept,
+        terminal: false,
+        at: None,
+        walks: false,
+        code: 0,
+        stdout: String::new(),
+        stderr: String::new(),
+        removes: Vec::new(),
+    }
+}
+
+impl Row {
+    fn given(mut self, more: &[Setup]) -> Row {
+        self.setup.extend(more);
+        self
+    }
+
+    fn into(mut self, output: Output) -> Row {
+        self.output = output;
+        self
+    }
+
+    /// Standard input is a terminal.
+    fn at_a_terminal(mut self) -> Row {
+        self.terminal = true;
+        self
+    }
+
+    /// Runs in `/proc`, and removes nothing.
+    fn in_proc(mut self) -> Row {
+        self.at = Some("/proc");
+        self
+    }
+
+    /// These names go, each with everything below it.
+    fn removes(mut self, names: &[&'static str]) -> Row {
+        self.removes = names.to_vec();
+        self
+    }
+
+    fn prints(mut self, lines: &[&str]) -> Row {
+        self.stdout = lines.iter().map(|line| format!("{line}\n")).collect();
+        self
+    }
+
+    /// As `prints`, for a walk through a directory. Its entries come in the
+    /// host's order, so the lines of each stream are compared as a set, and
+    /// each directory has to come after what was in it.
+    fn walks(mut self, lines: &[&str]) -> Row {
+        self.walks = true;
+        self.prints(lines)
+    }
+
+    /// Exit 1, with `rm: ` and each of these messages.
+    fn fails(mut self, messages: &[&str]) -> Row {
+        self.code = 1;
+        self.stderr = messages
+            .iter()
+            .map(|text| format!("rm: {text}\n"))
+            .collect();
+        self
+    }
+
+    /// Exit 1, with `rm: `, this message and GNU's `Try` line.
+    fn misused(mut self, message: &str) -> Row {
+        self.code = 1;
+        self.stderr = format!("rm: {message}\n{HELP}");
+        self
+    }
+}
+
+fn make(root: &Path, setup: &Setup) {
+    match *setup {
+        Dir(name) => std::fs::create_dir_all(root.join(name)),
+        Setup::File(name, contents) => std::fs::write(root.join(name), contents),
+        Mode(name, mode) => std::fs::set_permissions(root.join(name), Permissions::from_mode(mode)),
+        Link(target, name) => symlink(target, root.join(name)),
+        Fifo(name) => {
+            let made = Command::new("mkfifo").arg(root.join(name)).status();
+            assert!(made.unwrap().success(), "mkfifo");
+            Ok(())
+        }
+    }
+    .unwrap();
+}
+
+/// Every name below the folder, with its inode number and what it holds.
+type Tree = BTreeMap<String, (u64, String)>;
+
+/// Reads the folder, after giving itself the right to read each entry.
+fn tree(root: &Path) -> Tree {
+    let mut found = Tree::new();
+    let mut pending = vec![root.to_owned()];
+    while let Some(path) = pending.pop() {
+        let metadata = std::fs::symlink_metadata(&path).unwrap();
+        let grant = |bits: u32| {
+            let mode = Permissions::from_mode(metadata.mode() | bits);
+            std::fs::set_permissions(&path, mode).unwrap();
+        };
+        let kind = metadata.file_type();
+        let held = if kind.is_dir() {
+            grant(0o700);
+            let entries = std::fs::read_dir(&path).unwrap();
+            pending.extend(entries.map(|entry| entry.unwrap().path()));
+            "a directory".to_owned()
+        } else if kind.is_symlink() {
+            format!("a link to {}", std::fs::read_link(&path).unwrap().display())
+        } else if kind.is_file() {
+            grant(0o600);
+            format!("a file with {:?}", std::fs::read_to_string(&path).unwrap())
+        } else {
+            "a FIFO".to_owned()
+        };
+        let name = path.strip_prefix(root).unwrap().to_str().unwrap();
+        if !name.is_empty() {
+            found.insert(name.to_owned(), (metadata.ino(), held));
+        }
+    }
+    found
+}
+
+/// The tree without these names of `root` and everything below them.
+fn after_removal(mut tree: Tree, removed: &[&str]) -> Tree {
+    for name in removed {
+        let top = format!("root/{name}");
+        let below = |entry: &str| {
+            entry
+                .strip_prefix(&top)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        assert!(tree.contains_key(&top), "no {name} to remove");
+        tree.retain(|entry, _| !below(entry));
+    }
+    tree
+}
+
+fn sorted_lines(text: &str) -> String {
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    lines.sort_unstable();
+    lines.concat()
+}
+
+/// A line on something inside a directory that a line before it says is gone.
+fn too_late(stdout: &str) -> Option<&str> {
+    let mut gone: Vec<String> = Vec::new();
+    for line in stdout.lines() {
+        if gone.iter().any(|inside| line.contains(inside.as_str())) {
+            return Some(line);
+        }
+        if let Some(name) = line.strip_prefix("removed directory '") {
+            let name = name.trim_end_matches('\'').trim_end_matches('/');
+            gone.push(format!("'{name}/"));
+        }
+    }
+    None
+}
+
+/// The names that differ, with what each tree has there.
+fn differences(seen: &Tree, expected: &Tree) -> String {
+    let mut names: Vec<&String> = seen.keys().chain(expected.keys()).collect();
+    names.sort();
+    names.dedup();
+    names.retain(|name| seen.get(*name) != expected.get(*name));
+    let shown = |name: &&String| {
+        let (seen, expected) = (seen.get(*name), expected.get(*name));
+        format!("{name}: {seen:?}, expected {expected:?}")
+    };
+    names.iter().map(shown).collect::<Vec<_>>().join("\n  ")
+}
+
+type Program = (ElabEnv, Vec<ElabResult>);
+
+/// Checks the tool the way `ken run` does.
+fn checked_tool() -> Program {
+    let found = discover_source_path(&tool()).expect("the tool exists");
+    let source = std::fs::read_to_string(&found.canonical).expect("read the tool");
+    let SourcePathKind::Isolated(root) = found.kind else {
+        panic!("the tool is not a catalog package");
+    };
+    let roots: Vec<PathBuf> = root.into_iter().collect();
+    let mut env = ElabEnv::new().expect("elaborator starts");
+    let results = env
+        .elaborate_isolated_ken_md_file_strict_v1(&roots, &source)
+        .unwrap_or_else(|error| panic!("the tool does not check: {error:?}"));
+    (env, results)
+}
+
+/// Both ends of a new terminal, or of a new pipe.
+fn pair(terminal: bool) -> std::io::Result<(OwnedFd, OwnedFd)> {
+    let mut ends = [0; 2];
+    // SAFETY: both calls write two descriptors to `ends`, and `openpty` takes
+    // null for the name, the attributes and the size.
+    let made = unsafe {
+        if terminal {
+            let (first, second) = (&mut ends[0] as *mut _, &mut ends[1] as *mut _);
+            let none = std::ptr::null_mut();
+            libc::openpty(first, second, none, none.cast(), none.cast())
+        } else {
+            libc::pipe(ends.as_mut_ptr())
+        }
+    };
+    if made != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: both descriptors are new and owned by nothing else.
+    Ok(unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) })
+}
+
+/// Runs `main` of the checked program for `row` in this forked child, whose
+/// standard streams and working directory it replaces.
+fn run_row(program: Program, row: &Row, root: &Path, out: &Path) -> Result<i32, String> {
+    let (env, results) = program;
+    let text = |error: std::io::Error| error.to_string();
+    let (_keyboard, screen) = pair(true).map_err(text)?;
+    let stdin = if row.terminal {
+        screen
+    } else {
+        File::open("/dev/null").map_err(text)?.into()
+    };
+    let stdout: OwnedFd = match row.output {
+        Kept => File::create(out.join("stdout")).map_err(text)?.into(),
+        Full => {
+            let full = File::options().write(true).open("/dev/full");
+            full.map_err(text)?.into()
+        }
+        // The reading end closes here.
+        Gone => pair(false).map_err(text)?.1,
+    };
+    let stderr: OwnedFd = File::create(out.join("stderr")).map_err(text)?.into();
+    for (file, stream) in [(&stdin, 0), (&stdout, 1), (&stderr, 2)] {
+        // SAFETY: both descriptors are open, and this process is a forked
+        // child whose standard streams nothing else uses.
+        if unsafe { libc::dup2(file.as_raw_fd(), stream) } != stream {
+            return Err(text(std::io::Error::last_os_error()));
+        }
+    }
+    let root = row.at.map_or(root, Path::new);
+    std::env::set_current_dir(root).map_err(text)?;
+    let environment = vec![(b"LC_ALL".to_vec(), b"C".to_vec())];
+    let arguments: Vec<Vec<u8>> = row.args.iter().map(|arg| arg.clone().into()).collect();
+    let seen = ken_cli::run_elaborated_program_effect_observation(
+        env,
+        results,
+        &arguments,
+        &environment,
+        root.as_os_str().as_bytes(),
+        &mut ken_interp::PosixHost::new(),
+    )
+    .map_err(|error| format!("run error: {error:?}"))?;
+    if let Some(error) = seen.terminal_error {
+        return Err(format!("terminal error: {error:?}"));
+    }
+    // As the exit of `ken run` does.
+    let _ = std::io::stdout().flush();
+    Ok(seen.exit_status)
+}
+
+/// Checks the tool once, runs every row in its own child process, and fails
+/// with all the rows that differ.
+fn check_rows(name: &'static str, rows: Vec<Row>) {
+    let worker = std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || differing_rows(name, &rows))
+        .unwrap();
+    let failures = worker.join().expect("the row runner finished");
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
+    let started = Instant::now();
+    let program = checked_tool();
+    eprintln!("{name}: checked: {:?}", started.elapsed());
+    let mut failures = Vec::new();
+    let mut longest = Duration::ZERO;
+    for row in rows {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let out = tempfile::tempdir_in("/tmp").unwrap();
+        let (modes, others): (Vec<Setup>, Vec<Setup>) = row
+            .setup
+            .iter()
+            .partition(|setup| matches!(setup, Mode(..)));
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        others.iter().for_each(|setup| make(&root, setup));
+        let expected_tree = after_removal(tree(dir.path()), &row.removes);
+        modes.iter().for_each(|setup| make(&root, setup));
+        let begun = Instant::now();
+        // The child writes through its copy of this process's standard
+        // streams. Holding both locks across the fork, with nothing buffered,
+        // means that no other thread holds one in the child, which has only
+        // this thread and may take them again.
+        let mut stdout = std::io::stdout().lock();
+        let stderr = std::io::stderr().lock();
+        stdout.flush().unwrap();
+        // SAFETY: the child runs only the interpreter, which starts no thread
+        // and takes no lock of the harness's but the two held here. It leaves
+        // through `_exit`, so it never returns into the harness. glibc keeps
+        // the allocator usable in a forked child.
+        let child = unsafe { libc::fork() };
+        assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
+        if child == 0 {
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_row(program, row, &root, out.path())
+            }));
+            let (name, text) = match ran {
+                Ok(Ok(code)) => ("code", code.to_string()),
+                Ok(Err(error)) => ("error", error),
+                Err(_) => ("error", "panic".to_owned()),
+            };
+            let _ = std::fs::write(out.path().join(name), text);
+            // SAFETY: `_exit` ends the child at once, without unwinding.
+            unsafe { libc::_exit(0) };
+        }
+        drop((stdout, stderr));
+        let ended = wait_for(child);
+        longest = longest.max(begun.elapsed());
+        // Read first, so that the folder can be removed whatever the row left.
+        let seen_tree = tree(dir.path());
+        let read = |name: &str| {
+            std::fs::read(out.path().join(name))
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default()
+        };
+        let args = &row.args;
+        if ended != Some(0) || !read("error").is_empty() {
+            failures.push(format!("{args:?}: {ended:?}: {}", read("error")));
+            continue;
+        }
+        let expected = (row.code.to_string(), row.stdout.clone(), row.stderr.clone());
+        let (mut stdout, mut stderr) = (read("stdout"), read("stderr"));
+        let expected = if row.walks {
+            if let Some(line) = too_late(&stdout) {
+                failures.push(format!("{args:?}\n  {line:?} comes after its directory"));
+            }
+            (stdout, stderr) = (sorted_lines(&stdout), sorted_lines(&stderr));
+            (
+                expected.0,
+                sorted_lines(&expected.1),
+                sorted_lines(&expected.2),
+            )
+        } else {
+            expected
+        };
+        let seen = (read("code"), stdout, stderr);
+        if seen != expected {
+            failures.push(format!(
+                "{args:?}\n  gave     {seen:?}\n  expected {expected:?}"
+            ));
+        }
+        if seen_tree != expected_tree {
+            let differences = differences(&seen_tree, &expected_tree);
+            failures.push(format!("{args:?}\n  {differences}"));
+        }
+    }
+    eprintln!(
+        "{name}: {} rows: {:?}, the longest {longest:?} (watchdog {ROW:?})",
+        rows.len(),
+        started.elapsed()
+    );
+    failures
+}
+
+/// The child's exit code, or None if it was killed, by this watchdog or
+/// otherwise.
+fn wait_for(child: libc::pid_t) -> Option<i32> {
+    let started = Instant::now();
+    let mut status: libc::c_int = 0;
+    loop {
+        // SAFETY: `child` is this process's own child and is waited for only
+        // here; `status` is a valid out-pointer.
+        let waited = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
+        if waited == child {
+            return libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status));
+        }
+        let error = std::io::Error::last_os_error();
+        assert!(
+            waited == 0 || error.kind() == std::io::ErrorKind::Interrupted,
+            "waitpid: {error}"
+        );
+        if started.elapsed() > ROW {
+            // SAFETY: the child has not been reaped, so the id is still its own.
+            unsafe { libc::kill(child, libc::SIGKILL) };
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// AC-1. Promise class: normative compatibility vector (GNU's messages, exit
+/// codes and what is left for operands that are files, links or missing).
+#[test]
+fn files_and_links_match_gnu() {
+    let no_file = "cannot remove 'no': No such file or directory";
+    let no_f = "cannot remove 'f': No such file or directory";
+    check_rows(
+        "files",
+        vec![
+            row(&["f"]).removes(&["f"]),
+            row(&["f", "no", "g"])
+                .removes(&["f", "g"])
+                .fails(&[no_file]),
+            row(&["f", "f"]).removes(&["f"]).fails(&[no_f]),
+            row(&["-v", "f", "l", "dl"])
+                .removes(&["f", "l", "dl"])
+                .prints(&["removed 'f'", "removed 'l'", "removed 'dl'"]),
+            row(&["-v", "p"])
+                .given(&[Fifo("p")])
+                .removes(&["p"])
+                .prints(&["removed 'p'"]),
+            row(&["f"]).given(&[Mode("f", 0o444)]).removes(&["f"]),
+            row(&["f/"]).fails(&["cannot remove 'f/': Not a directory"]),
+            row(&["f//"]).fails(&["cannot remove 'f/': Not a directory"]),
+            row(&["f/x"]).fails(&["cannot remove 'f/x': Not a directory"]),
+            row(&["-r", "f/x"]).fails(&["cannot remove 'f/x': Not a directory"]),
+            row(&["l/"]).fails(&["cannot remove 'l/': Not a directory"]),
+            row(&["-r", "dl/"]).fails(&["cannot remove 'dl/': Not a directory"]),
+            row(&["no//"]).fails(&["cannot remove 'no/': No such file or directory"]),
+            row(&["no/x"]).fails(&["cannot remove 'no/x': No such file or directory"]),
+            row(&[""]).fails(&["cannot remove '': No such file or directory"]),
+            row(&["-r", ""]).fails(&["cannot remove '': No such file or directory"]),
+            row(&["-d", ""]).fails(&["cannot remove '': No such file or directory"]),
+            row(&["-rf", ""]),
+            row(&["-f", ""]),
+            row(&["-f", "no", "f/x"]),
+            row(&["-f", "no/x", "f/"]),
+            row(&["-vf", "f", "no"])
+                .removes(&["f"])
+                .prints(&["removed 'f'"]),
+            row(&["-f", "d/a"])
+                .given(&[Mode("d", 0o000)])
+                .fails(&["cannot remove 'd/a': Permission denied"]),
+            row(&["d/a"])
+                .given(&[Mode("d", 0o555)])
+                .fails(&["cannot remove 'd/a': Permission denied"]),
+            row(&["f", "e"]).given(&[Mode(".", 0o555)]).fails(&[
+                "cannot remove 'f': Permission denied",
+                "cannot remove 'e': Is a directory",
+            ]),
+        ],
+    );
+}
+
+/// RT-FS-LINK-READ-REFUSAL-LOST. Promise class: normative compatibility vector.
+///
+/// MEASURED: what the tool says and returns for a name behind a link that the
+/// user may not read, for a missing one, and for one below a file. CLAIMED:
+/// `-f` keeps quiet only about what is not there, and never about a refusal.
+/// THE GAP: the native lane is in `rt_fs_follow_within_scope`.
+///
+/// NEEDS: an ordinary user, and a process 1 that belongs to another user. A
+/// host without that fails here and does not pass.
+#[test]
+fn a_link_that_may_not_be_read_matches_gnu() {
+    for link in ["/proc/1/cwd", "/proc/1/exe"] {
+        let read = std::fs::read_link(link).map_err(|error| error.kind());
+        assert_eq!(
+            read,
+            Err(std::io::ErrorKind::PermissionDenied),
+            "this row needs an ordinary user who may not read {link}"
+        );
+    }
+    // No system has these names, so no fault here can remove anything.
+    let refused = "cannot remove '1/cwd/ken-row-names-nothing': Permission denied";
+    check_rows(
+        "refused links",
+        vec![
+            row(&["-f", "1/cwd/ken-row-names-nothing"])
+                .in_proc()
+                .fails(&[refused]),
+            row(&["1/cwd/ken-row-names-nothing"])
+                .in_proc()
+                .fails(&[refused]),
+            row(&["-f", "1/exe/ken-row-names-nothing"])
+                .in_proc()
+                .fails(&["cannot remove '1/exe/ken-row-names-nothing': Permission denied"]),
+            row(&[
+                "-f",
+                "ken-row-names-nothing",
+                "version/ken-row-names-nothing",
+            ])
+            .in_proc(),
+        ],
+    );
+}
+
+/// AC-1. Promise class: normative compatibility vector (which directories GNU
+/// removes under which option, and how it names them).
+#[test]
+fn directories_match_gnu() {
+    let not_empty = "cannot remove 'd': Directory not empty";
+    let walked = [
+        "removed 'd/a'",
+        "removed 'd/sub/b'",
+        "removed directory 'd/sub'",
+    ];
+    let with = |last: &'static str| [&walked[..], &[last]].concat();
+    check_rows(
+        "directories",
+        vec![
+            row(&["e"]).fails(&["cannot remove 'e': Is a directory"]),
+            row(&["e//"]).fails(&["cannot remove 'e/': Is a directory"]),
+            row(&["d"])
+                .given(&[Mode("d", 0o000)])
+                .fails(&["cannot remove 'd': Is a directory"]),
+            row(&["-d", "e", "d"]).removes(&["e"]).fails(&[not_empty]),
+            row(&["-dv", "e"])
+                .removes(&["e"])
+                .prints(&["removed directory 'e'"]),
+            row(&["-dv", "e//"])
+                .removes(&["e"])
+                .prints(&["removed directory 'e/'"]),
+            row(&["-dv", "f", "l"])
+                .removes(&["f", "l"])
+                .prints(&["removed 'f'", "removed 'l'"]),
+            row(&["-r", "d"]).removes(&["d"]),
+            row(&["-R", "d"]).removes(&["d"]),
+            row(&["-rv", "d", "f"])
+                .removes(&["d", "f"])
+                .walks(&[&with("removed directory 'd'")[..], &["removed 'f'"]].concat()),
+            row(&["-rv", "d//"])
+                .removes(&["d"])
+                .walks(&with("removed directory 'd/'")),
+            row(&["-rdv", "d", "d"])
+                .removes(&["d"])
+                .walks(&with("removed directory 'd'"))
+                .fails(&["cannot remove 'd': No such file or directory"]),
+            row(&["-rv", "./d//sub"])
+                .removes(&["d/sub"])
+                .walks(&["removed './d//sub/b'", "removed directory './d//sub'"]),
+            row(&["-r", "d/a", "d", "e", "f", "l"]).removes(&["d", "e", "f", "l"]),
+            row(&["f", "-r", "d"]).removes(&["f", "d"]),
+            row(&["-rf", "d", "no", "f"]).removes(&["d", "f"]),
+            row(&["-rv", "..."])
+                .given(&[Dir(".../.h"), Setup::File(".../.h/-f", "x")])
+                .removes(&["..."])
+                .walks(&[
+                    "removed '.../.h/-f'",
+                    "removed directory '.../.h'",
+                    "removed directory '...'",
+                ]),
+        ],
+    );
+}
+
+/// AC-1. Promise class: normative compatibility vector (GNU never removes a
+/// directory by a name that ends in `.` or `..`).
+#[test]
+fn dot_operands_match_gnu() {
+    let mut rows = vec![
+        row(&["."]).fails(&["cannot remove '.': Is a directory"]),
+        row(&["-r", "."]).fails(&["refusing to remove '.' or '..' directory: skipping '.'"]),
+        row(&["-f", "./"]).fails(&["cannot remove './': Is a directory"]),
+        row(&[".."]).fails(&["cannot remove '..': Is a directory"]),
+        row(&["d/.."]).fails(&["cannot remove 'd/..': Is a directory"]),
+        row(&["-d", "."]).fails(&["cannot remove '.': Directory not empty"]),
+        row(&["-d", ".."]).fails(&["cannot remove '..': Directory not empty"]),
+        row(&["-d", "d/."]).fails(&["cannot remove 'd/.': Directory not empty"]),
+        row(&["-d", "e/."]).fails(&["refusing to remove '.' or '..' directory: skipping 'e/.'"]),
+        row(&["-r", "no/."]).fails(&["cannot remove 'no/.': No such file or directory"]),
+        row(&["-r", "no/.."]).fails(&["cannot remove 'no/..': No such file or directory"]),
+        row(&["-r", "f/."]).fails(&["cannot remove 'f/.': Not a directory"]),
+        row(&["-r", "f/.."]).fails(&["cannot remove 'f/..': Not a directory"]),
+        row(&["-r", "d/..", "e"])
+            .removes(&["e"])
+            .fails(&["refusing to remove '.' or '..' directory: skipping 'd/..'"]),
+    ];
+    for name in [".", "./", "..", "../", "d/.", "d/./", "d/sub/..", "e/."] {
+        let message = format!("refusing to remove '.' or '..' directory: skipping '{name}'");
+        rows.push(row(&["-rf", name]).fails(&[&message]));
+    }
+    check_rows("dots", rows);
+}
+
+/// AC-1. Promise class: normative compatibility vector (GNU's option errors, and
+/// its advice about a file whose name looks like one).
+#[test]
+fn options_match_gnu() {
+    let advice = |option: &str, shown: &str, quoted: &str| {
+        format!("{option}\nTry 'rm ./{shown}' to remove the file {quoted}.")
+    };
+    let invalid = |letter: char| format!("invalid option -- '{letter}'");
+    let x = advice(&invalid('x'), "-x", "'-x'");
+    check_rows(
+        "options",
+        vec![
+            row(&[]).misused("missing operand"),
+            row(&["-v", "--"]).misused("missing operand"),
+            row(&["-f"]),
+            row(&["-f", "--"]),
+            row(&["-x", "f"]).misused(&invalid('x')),
+            row(&["f", "-rfz"]).misused(&invalid('z')),
+            row(&["f", "--x=1"]).misused("unrecognized option '--x=1'"),
+            row(&["--", "-f"]).fails(&["cannot remove '-f': No such file or directory"]),
+            row(&["-"]).fails(&["cannot remove '-': No such file or directory"]),
+            row(&["-v", "--", "f", "-v"])
+                .removes(&["f"])
+                .prints(&["removed 'f'"])
+                .fails(&["cannot remove '-v': No such file or directory"]),
+            row(&["--", "-v"])
+                .given(&[Setup::File("-v", ""), Setup::File("--", "")])
+                .removes(&["-v"]),
+            row(&["f", "-x"])
+                .given(&[Setup::File("-x", "")])
+                .misused(&x),
+            row(&["-x"]).given(&[Link("none", "-x")]).misused(&x),
+            row(&["-rx", "-x"]).given(&[Dir("-x")]).misused(&x),
+            row(&["-f", "-x"])
+                .given(&[Setup::File("-f", ""), Setup::File("-x", "")])
+                .misused(&advice(&invalid('x'), "-f", "'-f'")),
+            row(&["-x", "--", "-y"])
+                .given(&[Setup::File("-y", "")])
+                .misused(&advice(&invalid('x'), "-y", "'-y'")),
+            row(&["-x", "--"])
+                .given(&[Setup::File("--", "")])
+                .misused(&advice(&invalid('x'), "--", "'--'")),
+            row(&["-x", "-"])
+                .given(&[Setup::File("-", "")])
+                .misused(&invalid('x')),
+            row(&["--bad"])
+                .given(&[Setup::File("--bad", "")])
+                .misused(&advice("unrecognized option '--bad'", "--bad", "'--bad'")),
+            row(&["-z", "-a b"])
+                .given(&[Setup::File("-a b", "")])
+                .misused(&advice(&invalid('z'), "'-a b'", "'-a b'")),
+        ],
+    );
+}
+
+/// Promise class: normative compatibility vector (how GNU quotes a name).
+#[test]
+fn quoted_names_match_gnu() {
+    check_rows(
+        "names",
+        vec![
+            row(&["it's"]).fails(&["cannot remove \"it's\": No such file or directory"]),
+            row(&["-v", "it's", "a b"])
+                .given(&[Setup::File("it's", ""), Setup::File("a b", "")])
+                .removes(&["it's", "a b"])
+                .prints(&["removed \"it's\"", "removed 'a b'"]),
+            row(&["-rv", "e"])
+                .given(&[
+                    Setup::File("e/n\nl", ""),
+                    Setup::File("e/it's*", ""),
+                    Setup::File("e/ s", ""),
+                ])
+                .removes(&["e"])
+                .walks(&[
+                    "removed 'e/n'$'\\n''l'",
+                    "removed 'e/it'\\''s*'",
+                    "removed 'e/ s'",
+                    "removed directory 'e'",
+                ]),
+        ],
+    );
+}
+
+/// AC-2. Promise class: durable invariant. No link is followed, as an operand
+/// or inside a tree, so what it leads to stays whole; every row compares `out`.
+#[test]
+fn nothing_behind_a_link_is_removed() {
+    let links = [
+        Link("../../out", "d/lo"),
+        Link("../../out/keep", "d/lk"),
+        Link("../e", "d/up"),
+        Link("../../../out/sub", "d/sub/deep"),
+        Link("../out", "lo"),
+        Link("../out/keep", "lk"),
+    ];
+    check_rows(
+        "links",
+        vec![
+            row(&["-rv", "d"]).given(&links).removes(&["d"]).walks(&[
+                "removed 'd/a'",
+                "removed 'd/lo'",
+                "removed 'd/lk'",
+                "removed 'd/up'",
+                "removed 'd/sub/b'",
+                "removed 'd/sub/deep'",
+                "removed directory 'd/sub'",
+                "removed directory 'd'",
+            ]),
+            row(&["-rv", "lo", "lk", "ld", "dl"])
+                .given(&links)
+                .removes(&["lo", "lk", "ld", "dl"])
+                .prints(&[
+                    "removed 'lo'",
+                    "removed 'lk'",
+                    "removed 'ld'",
+                    "removed 'dl'",
+                ]),
+            row(&["ld"]).removes(&["ld"]),
+            row(&["-r", "ld"]).removes(&["ld"]),
+        ],
+    );
+}
+
+/// AC-3. Promise class: normative compatibility vector (what GNU reports and
+/// leaves when an entry of a tree cannot be removed).
+#[test]
+fn a_tree_that_cannot_all_go_matches_gnu() {
+    let read_only = [Mode("d", 0o555)];
+    let kept = [
+        "cannot remove 'd/a': Permission denied",
+        "cannot remove 'd/sub': Permission denied",
+    ];
+    let unread = "cannot remove 'd': Permission denied";
+    check_rows(
+        "failures",
+        vec![
+            row(&["-r", "d"])
+                .given(&read_only)
+                .removes(&["d/sub/b"])
+                .walks(&[])
+                .fails(&kept),
+            row(&["-r", "d", "f"])
+                .given(&read_only)
+                .removes(&["d/sub/b", "f"])
+                .walks(&[])
+                .fails(&kept),
+            row(&["-rf", "d"])
+                .given(&read_only)
+                .removes(&["d/sub/b"])
+                .walks(&[])
+                .fails(&kept),
+            row(&["-rv", "d"])
+                .given(&[
+                    Dir("d/z/y"),
+                    Setup::File("d/z/y/w", ""),
+                    Setup::File("d/z/k", ""),
+                    Mode("d/z/y", 0o555),
+                ])
+                .removes(&["d/a", "d/sub", "d/z/k"])
+                .walks(&[
+                    "removed 'd/a'",
+                    "removed 'd/sub/b'",
+                    "removed directory 'd/sub'",
+                    "removed 'd/z/k'",
+                ])
+                .fails(&["cannot remove 'd/z/y/w': Permission denied"]),
+            row(&["-rv", "d"])
+                .given(&[Mode("d/sub", 0o000)])
+                .removes(&["d/a"])
+                .walks(&["removed 'd/a'"])
+                .fails(&["cannot remove 'd/sub': Permission denied"]),
+            row(&["-r", "d"])
+                .given(&[Mode("d", 0o000)])
+                .fails(&[unread]),
+            row(&["-d", "d"])
+                .given(&[Mode("d", 0o000)])
+                .fails(&[unread]),
+            row(&["-r", "d"])
+                .given(&[Mode("d", 0o444)])
+                .walks(&[])
+                .fails(&kept),
+            row(&["-rv", "e"])
+                .given(&[Mode("e", 0o000)])
+                .removes(&["e"])
+                .prints(&["removed directory 'e'"]),
+            row(&["-rd", "e"])
+                .given(&[Mode("e", 0o000), Mode(".", 0o555)])
+                .fails(&["cannot remove 'e': Permission denied"]),
+            row(&["-d", "e", "d"]).given(&[Mode(".", 0o555)]).fails(&[
+                "cannot remove 'e': Permission denied",
+                "cannot remove 'd': Directory not empty",
+            ]),
+            row(&["-r", "e", "d"])
+                .given(&[Mode(".", 0o555)])
+                .removes(&["d/a", "d/sub"])
+                .fails(&["cannot remove 'e': Permission denied", unread]),
+        ],
+    );
+}
+
+/// Promise class: normative compatibility vector (GNU removes everything, and
+/// knows why a write failed only if no message followed the last lost line).
+#[test]
+fn a_lost_line_is_reported_as_gnu_does() {
+    let no_file = "cannot remove 'no': No such file or directory";
+    let why = "write error: No space left on device";
+    check_rows(
+        "lost lines",
+        vec![
+            row(&["-v", "f"]).into(Full).removes(&["f"]).fails(&[why]),
+            row(&["-rv", "d", "f"])
+                .into(Full)
+                .removes(&["d", "f"])
+                .fails(&[why]),
+            row(&["-v", "no", "f"])
+                .into(Full)
+                .removes(&["f"])
+                .fails(&[no_file, why]),
+            row(&["-v", "f", "no"])
+                .into(Full)
+                .removes(&["f"])
+                .fails(&[no_file, "write error"]),
+            row(&["-v", "f", "no", "g"])
+                .into(Full)
+                .removes(&["f", "g"])
+                .fails(&[no_file, why]),
+            row(&["-vf", "f", "no"])
+                .into(Full)
+                .removes(&["f"])
+                .fails(&[why]),
+            row(&["-v"]).into(Full).misused("missing operand"),
+        ],
+    );
+}
+
+/// The accepted divergences. Promise class: normative compatibility vector for
+/// the tool's own answers. The comments say what GNU does.
+#[test]
+fn each_divergence_is_as_stated() {
+    let denied = |name: &str| format!("cannot remove '{name}': Capability denied");
+    let mut rows = vec![
+        // GNU empties `d` before it reports this. Under -f it reports nothing.
+        row(&["-r", "ld/"]).fails(&["cannot remove 'ld/': Not a directory"]),
+        row(&["-rf", "ld//"]).fails(&["cannot remove 'ld/': Not a directory"]),
+        // GNU removes nothing here, and says `Is a directory` for the first,
+        // `Directory not empty` for the second, and nothing for the third.
+        row(&["-f", "ld/"]).fails(&["cannot remove 'ld/': Not a directory"]),
+        row(&["-d", "ld/"]).fails(&["cannot remove 'ld/': Not a directory"]),
+        row(&["-f", "l/"]).fails(&["cannot remove 'l/': Not a directory"]),
+        // GNU asks first: `rm: remove write-protected regular file 'f'?`.
+        row(&["-v", "f"])
+            .given(&[Mode("f", 0o444)])
+            .at_a_terminal()
+            .removes(&["f"])
+            .prints(&["removed 'f'"]),
+        // GNU is ended by SIGPIPE, or says this where the signal is ignored.
+        row(&["-v", "f", "g"])
+            .into(Gone)
+            .removes(&["f", "g"])
+            .fails(&["write error: Broken pipe"]),
+    ];
+    // Paths that the host refuses. GNU finds nothing at the first and was not
+    // asked about the second. It removes the next two, and refuses the last two
+    // in its own words.
+    for name in ["/no/such/path", "//", "d/../f", "ld/a", "ld/.", "ld/.."] {
+        let shown = if name == "//" { "/" } else { name };
+        rows.push(row(&[name]).fails(&[&denied(shown)]));
+        rows.push(row(&["-rf", name]).fails(&[&denied(shown)]));
+    }
+    // GNU obeys all of these.
+    for letter in ['i', 'I'] {
+        let message = format!("invalid option -- '{letter}'");
+        rows.push(row(&["f", &format!("-{letter}")]).misused(&message));
+    }
+    for option in [
+        "--recursive",
+        "--force",
+        "--dir",
+        "--verbose",
+        "--help",
+        "--version",
+    ] {
+        rows.push(row(&["f", option]).misused(&format!("unrecognized option '{option}'")));
+    }
+    check_rows("divergences", rows);
+}
+
+/// Runs the tool through `ken run` in `dir`, through a shell that adds this
+/// redirection, and returns its exit code and streams.
+fn ken_run(dir: &Path, redirection: &str, args: &[&str]) -> (Option<i32>, String, String) {
+    let out = tempfile::tempdir_in("/tmp").unwrap();
+    let create = |name: &str| File::create(out.path().join(name)).unwrap();
+    let started = Instant::now();
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", &format!("exec \"$@\" {redirection}"), "sh"])
+        .arg(env!("CARGO_BIN_EXE_ken"))
+        .arg("run")
+        .arg(tool())
+        .arg("--")
+        .args(args)
+        .current_dir(dir)
+        .env_remove("RUST_MIN_STACK")
+        .stdin(Stdio::null())
+        .stdout(create("stdout"))
+        .stderr(create("stderr"))
+        .spawn()
+        .expect("spawn ken run");
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > RUN {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("ken run: exceeded {RUN:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    eprintln!("ken run: {:?} (watchdog {RUN:?})", started.elapsed());
+    let read = |name: &str| std::fs::read_to_string(out.path().join(name)).unwrap();
+    (status.code(), read("stdout"), read("stderr"))
+}
+
+/// `root` with `FIXTURE` beside `out`.
+fn planted() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    FIXTURE.iter().for_each(|setup| make(&root, setup));
+    (dir, root)
+}
+
+/// AC-1 and AC-2, through `ken run`. Promise class: normative compatibility
+/// vector.
+#[test]
+fn ken_run_removes_a_tree_and_not_what_its_link_leads_to() {
+    let (dir, root) = planted();
+    make(&root, &Link("../../out", "d/sub/lo"));
+    let expected = after_removal(tree(dir.path()), &["d"]);
+    let ran = ken_run(&root, "", &["-r", "no", "d"]);
+    let missing = "rm: cannot remove 'no': No such file or directory\n";
+    assert_eq!(ran, (Some(1), String::new(), missing.into()));
+    assert_eq!(tree(dir.path()), expected);
+}
+
+/// A divergence. Promise class: normative compatibility vector for the tool's
+/// own answer. Standard output is closed. GNU removes the file too, but prints
+/// `rm: write error: Bad file descriptor` and exits 1.
+#[test]
+fn ken_run_does_not_see_a_closed_standard_output() {
+    let (dir, root) = planted();
+    let expected = after_removal(tree(dir.path()), &["f"]);
+    let ran = ken_run(&root, ">&-", &["-v", "f"]);
+    assert_eq!(ran, (Some(0), String::new(), String::new()));
+    assert_eq!(tree(dir.path()), expected);
+}

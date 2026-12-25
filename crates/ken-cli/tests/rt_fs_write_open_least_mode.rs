@@ -675,7 +675,9 @@ fn a_fifo_is_answered_at_the_descriptor_limit() {
 }
 
 /// Makes this process's opens that only hold an entry which is no directory
-/// fail with `EACCES`. The check for a FIFO is the only such open in a write.
+/// fail with `EACCES`. A write makes two: the walk's, to see whether the last
+/// component is a link, and the check for a FIFO. The walk does not answer with
+/// such a refusal, so the check meets it too.
 fn refuse_to_hold_an_entry() -> std::io::Result<()> {
     const HOLD: i32 = libc::O_PATH | libc::O_NOFOLLOW;
     let code = |code: u32, k: u32, jf: u8| libc::sock_filter {

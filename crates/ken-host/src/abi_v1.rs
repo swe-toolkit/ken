@@ -1177,7 +1177,14 @@ impl HostEffectBackendV1 for ProcessHost {
                 OpenRequest::CreateOrKeep
             }
         };
-        crate::open_resource_at_v1(&target.parent, &target.leaf, request).map_err(host_error)
+        let held = crate::open_resource_at_v1(&target.parent, &target.leaf, request)
+            .map_err(host_error)?;
+        if mode == crate::FsOpenModeV1::Metadata
+            && grant.capability.scope().symlink == SymlinkPolicy::FollowWithinScope
+        {
+            return crate::refuse_held_link_v1(held).map_err(host_error);
+        }
+        Ok(held)
     }
 
     fn resource_map_anonymous(
