@@ -508,6 +508,14 @@ Violating this OOMs the machine and stalls everyone. Configuration:
 - **A long run stalls every other seat.** Each `scripts/ken-cargo` call holds
   `/tmp/ken-build-locks/build.lock` for its whole duration; one 72-binary
   `ken-cli` test sweep held it for over an hour (2026-10-26).
+- **Outside the build queue, a seat runs at most two compiler or test
+  processes at once, at low priority** (operator, 2026-12-25). This covers
+  everything started without `scripts/ken-cargo`: a built `ken`, a test binary
+  run directly, a mutant, a sweep over many programs. Start each with `nice`,
+  a sweep with `xargs -P 2` at most, and a test binary with
+  `--test-threads=2` at most. The limit is for the seat, so two scripts side
+  by side share it. All seats share eight cores, and each extra process
+  slows the queued builds that every seat waits for.
 - **`source scripts/ken-env.sh`** at session start for the shared `sccache` +
   `CARGO_HOME`.
 - **Idle = paused.** A ring that is blocked or waiting (including on CI, ADR

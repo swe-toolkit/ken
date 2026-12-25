@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-SHUF
 title: "The shuf client: write the lines of a file, the arguments or a range of numbers in random order, as GNU shuf 9.7 does, with a proof that nothing is lost or added"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
