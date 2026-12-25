@@ -957,7 +957,7 @@ impl HostEffectBackendV1 for ProcessHost {
         let result = match stream {
             ConsoleStreamV1::Stdout => crate::write_stdout_v1(bytes),
             ConsoleStreamV1::Stderr => io::stderr().lock().write_all(bytes),
-            ConsoleStreamV1::Stdin => Err(io::ErrorKind::InvalidInput.into()),
+            ConsoleStreamV1::Stdin => Err(io::ErrorKind::Unsupported.into()),
         };
         result.map_err(|error| crate::io_error_identity_v1(&error))
     }
@@ -966,7 +966,7 @@ impl HostEffectBackendV1 for ProcessHost {
         let result = match stream {
             ConsoleStreamV1::Stdout => io::stdout().lock().flush(),
             ConsoleStreamV1::Stderr => io::stderr().lock().flush(),
-            ConsoleStreamV1::Stdin => Err(io::ErrorKind::InvalidInput.into()),
+            ConsoleStreamV1::Stdin => Err(io::ErrorKind::Unsupported.into()),
         };
         result.map_err(|error| crate::io_error_identity_v1(&error))
     }

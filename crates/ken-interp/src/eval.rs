@@ -4585,7 +4585,10 @@ impl HostHandler for PosixHost {
         match stream {
             ConsoleStream::Stdout => io::stdout().lock().flush(),
             ConsoleStream::Stderr => io::stderr().lock().flush(),
-            ConsoleStream::Stdin => Ok(()),
+            ConsoleStream::Stdin => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "stream is not writable",
+            )),
         }
     }
 
@@ -5028,6 +5031,21 @@ impl CaptureHost {
         self.closed[stream_index(stream)] = true;
     }
 
+    /// What a write or a flush of `stream` acts on. Standard input is no
+    /// output, whether it is open or closed.
+    fn scripted_output(&mut self, stream: ConsoleStream) -> io::Result<&mut Vec<u8>> {
+        let closed = self.closed[stream_index(stream)];
+        match stream {
+            ConsoleStream::Stdin => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "stream is not writable",
+            )),
+            _ if closed => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+            ConsoleStream::Stdout => Ok(&mut self.stdout),
+            ConsoleStream::Stderr => Ok(&mut self.stderr),
+        }
+    }
+
     pub fn stdout(&self) -> &[u8] {
         &self.stdout
     }
@@ -5371,29 +5389,13 @@ impl HostHandler for CaptureHost {
             stream,
             bytes: bytes.to_vec(),
         });
-        if self.closed[stream_index(stream)] {
-            return Err(io::Error::from(io::ErrorKind::BrokenPipe));
-        }
-        match stream {
-            ConsoleStream::Stdout => self.stdout.extend_from_slice(bytes),
-            ConsoleStream::Stderr => self.stderr.extend_from_slice(bytes),
-            ConsoleStream::Stdin => {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "stream is not writable",
-                ));
-            }
-        }
+        self.scripted_output(stream)?.extend_from_slice(bytes);
         Ok(())
     }
 
     fn console_flush(&mut self, stream: ConsoleStream) -> io::Result<()> {
         self.trace.push(ConsoleTrace::Flush { stream });
-        if self.closed[stream_index(stream)] {
-            Err(io::Error::from(io::ErrorKind::BrokenPipe))
-        } else {
-            Ok(())
-        }
+        self.scripted_output(stream).map(|_| ())
     }
 
     fn console_is_terminal(&mut self, stream: ConsoleStream) -> bool {
