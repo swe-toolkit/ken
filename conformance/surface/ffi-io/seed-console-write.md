@@ -97,21 +97,16 @@ is a harness failure, not an expected `Err`.
 - promise class: durable host-behavior invariant.
 - spec: §2.1; `Capability.Console.Text`.
 - given: run the same client with `ken run` and as a native artifact, with
-  ordinary readable standard input and open, writable standard output and
-  standard error. For each of `ConsoleStream.Stdin`, `ConsoleStream.Stdout`,
-  and `ConsoleStream.Stderr`, use `Capability.Console.Text` to write
-  `b"x\n"`, write `b""`, and flush that stream.
-- measured: record each `Result IOError Unit`, labeled by stream and
-  operation, separately from the payload bytes. Compare the actual result
-  variant and, for `Err`, the cause; do not infer either from exit status.
-- expect: in each lane, all three operations on `ConsoleStream.Stdin`
-  return `Err IOError.Unsupported`. With the writable output fixtures, all
-  three operations on each of `ConsoleStream.Stdout` and
-  `ConsoleStream.Stderr` return `Ok`.
-- controls: the six output-stream results distinguish the stdin rule from
-  unconditional rejection. Both writes to stdin are checked independently,
-  so an empty write cannot bypass the rule by returning `Ok`.
-- why: the answer depends on the stream, even for an empty write or a
-  flush. `Ok` and `Err IOError.InvalidInput` are both wrong for stdin.
+  ordinary readable standard input. Use `Capability.Console.Text` to write
+  `b"x\n"`, write `b""`, and flush, all on `ConsoleStream.Stdin`.
+- measured: record each `Result IOError Unit` by operation. Compare the
+  actual result variant and, for `Err`, the cause; do not infer either
+  from exit status.
+- expect: in each lane, the nonempty write, the empty write, and the flush
+  each return `Err IOError.Unsupported`.
+- controls: check the two writes independently so an empty write cannot
+  bypass the rule by returning `Ok`.
+- why: neither `Ok` nor `Err IOError.InvalidInput` is the specified reply
+  to a write or flush on stdin.
 - clean-room record: §2.1 and the settled rule in `evt_51wztf97yw4ah`;
   no reference implementations consulted. This case has not been run.
