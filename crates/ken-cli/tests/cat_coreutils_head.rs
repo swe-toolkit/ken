@@ -10,6 +10,8 @@
 //! each row, on the real host, with the library function behind `ken run`.
 #![cfg(target_os = "linux")]
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{Seek, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -17,17 +19,55 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use ken_elaborator::modules::{discover_source_path, SourcePathKind};
 use ken_elaborator::{ElabEnv, ElabResult};
+
+// Counts the memory that this process holds, so that a row can tell what its run
+// held at most. Resident memory also counts what the allocator keeps for later
+// use, and is too coarse for a few KiB.
+struct Counting;
+
+static HELD: AtomicUsize = AtomicUsize::new(0);
+static MOST: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: every call goes to the system's allocator unchanged. The provided
+// `alloc_zeroed` calls `alloc`.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let held = HELD.fetch_add(layout.size(), Relaxed) + layout.size();
+        MOST.fetch_max(held, Relaxed);
+        // SAFETY: the caller's promise about `layout` is handed on.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
+        HELD.fetch_sub(layout.size(), Relaxed);
+        // SAFETY: `at` came from this allocator, with this layout.
+        unsafe { System.dealloc(at, layout) }
+    }
+
+    unsafe fn realloc(&self, at: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        HELD.fetch_sub(layout.size(), Relaxed);
+        let held = HELD.fetch_add(size, Relaxed) + size;
+        MOST.fetch_max(held, Relaxed);
+        // SAFETY: `at` came from this allocator, with this layout, and the
+        // caller's promise about `size` is handed on.
+        unsafe { System.realloc(at, layout, size) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
 
 // One run of `ken run`, checking included. The watchdog leaves room for a shared
 // CI runner.
 const RUN: Duration = Duration::from_secs(300);
 
 // One row in a forked child, without the checking, on a few octets or on a file
-// of up to 256 KiB. After a row that is killed the later ones do not run.
+// of up to 64 KiB. After a row that is killed the later ones do not run.
 const ROW: Duration = Duration::from_secs(60);
 const LONG_ROW: Duration = Duration::from_secs(600);
 
@@ -114,9 +154,13 @@ struct Row {
     stdout_is: Stdout,
     /// A file to put into the folder.
     file: Option<(&'static str, Vec<u8>)>,
+    /// The length that file then gets. No octets are written for it.
+    file_length: Option<u64>,
     code: i32,
     stdout: Vec<u8>,
     stderr: String,
+    /// Where to write how much memory the row takes, if that is measured.
+    most: Option<PathBuf>,
     /// Where the row leaves a regular standard input.
     position: Option<u64>,
     limit: Duration,
@@ -131,9 +175,11 @@ fn row(args: &[&str], stdout: impl AsRef<[u8]>) -> Row {
         posix: false,
         stdout_is: Stdout::Kept,
         file: None,
+        file_length: None,
         code: 0,
         stdout: stdout.as_ref().to_vec(),
         stderr: String::new(),
+        most: None,
         position: None,
         limit: ROW,
     }
@@ -244,6 +290,9 @@ fn run_row(program: Program, row: &Row, dir: &Path, streams: [File; 3]) -> Resul
     if row.posix {
         environment.push((b"POSIXLY_CORRECT".into(), Vec::new()));
     }
+    if let Some(most) = &row.most {
+        return run_measured(row, &environment, dir, most);
+    }
     let seen = ken_cli::run_elaborated_program_effect_observation(
         env,
         results,
@@ -261,23 +310,58 @@ fn run_row(program: Program, row: &Row, dir: &Path, streams: [File; 3]) -> Resul
     Ok(seen.exit_status)
 }
 
+/// Checks and runs the tool with the function behind `ken run` itself, and writes
+/// to `most` how many octets the run held at most, beyond what the checked tool
+/// takes. The function that the other rows use also keeps a record of all that
+/// was read and written.
+fn run_measured(
+    row: &Row,
+    environment: &[(Vec<u8>, Vec<u8>)],
+    dir: &Path,
+    most: &Path,
+) -> Result<i32, String> {
+    let found = discover_source_path(&tool()).expect("the tool exists");
+    let source = std::fs::read_to_string(&found.canonical).expect("read the tool");
+    let SourcePathKind::Isolated(root) = found.kind else {
+        panic!("the tool is not a catalog package");
+    };
+    let checked = Cell::new(0);
+    let outcome = ken_cli::run_program_with_obligations(
+        &source,
+        ken_cli::SourceFormat::LiterateKen,
+        &root.into_iter().collect::<Vec<_>>(),
+        &row.args,
+        environment,
+        dir.as_os_str().as_bytes(),
+        &mut ken_interp::PosixHost::new(),
+        |_| {
+            checked.set(HELD.load(Relaxed));
+            MOST.store(checked.get(), Relaxed);
+        },
+    )
+    .map_err(|error| format!("run error: {error:?}"))?;
+    let more = MOST.load(Relaxed) - checked.get();
+    std::fs::write(most, more.to_string()).map_err(|error| error.to_string())?;
+    let _ = std::io::stdout().flush();
+    Ok(outcome.exit_status)
+}
+
 /// Checks the tool once, runs every row in its own child process, and fails
-/// with all the rows that differ. Returns the peak memory of each row in KiB.
-fn check_rows(name: &'static str, rows: Vec<Row>) -> Vec<i64> {
+/// with all the rows that differ.
+fn check_rows(name: &'static str, rows: Vec<Row>) {
     let worker = std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || differing_rows(name, &rows))
         .unwrap();
-    let (failures, peaks) = worker.join().expect("the row runner finished");
+    let failures = worker.join().expect("the row runner finished");
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
-    peaks
 }
 
-fn differing_rows(name: &str, rows: &[Row]) -> (Vec<String>, Vec<i64>) {
+fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
     let started = Instant::now();
     let program = checked_tool();
     eprintln!("{name}: checked: {:?}", started.elapsed());
-    let (mut failures, mut peaks) = (Vec::new(), Vec::new());
+    let mut failures = Vec::new();
     let mut longest = Duration::ZERO;
     for row in rows {
         let begun = Instant::now();
@@ -285,7 +369,11 @@ fn differing_rows(name: &str, rows: &[Row]) -> (Vec<String>, Vec<i64>) {
         let out = tempfile::tempdir_in("/tmp").unwrap();
         fill(dir.path());
         if let Some((name, contents)) = &row.file {
-            std::fs::write(dir.path().join(name), contents).unwrap();
+            let mut file = File::create(dir.path().join(name)).unwrap();
+            file.write_all(contents).unwrap();
+            if let Some(length) = row.file_length {
+                file.set_len(length).unwrap();
+            }
         }
         // Opening a named pipe waits for its other end, in GNU too. This is
         // both ends, and it does not wait.
@@ -341,9 +429,8 @@ fn differing_rows(name: &str, rows: &[Row]) -> (Vec<String>, Vec<i64>) {
             unsafe { libc::_exit(0) };
         }
         drop((stdout, stderr));
-        let (ended, peak) = wait_for(child, row.limit);
+        let ended = wait_for(child, row.limit);
         drop(other_end);
-        peaks.push(peak);
         longest = longest.max(begun.elapsed());
         let read = |name: &str| std::fs::read(at(name)).unwrap_or_default();
         let lossy = |name: &str| String::from_utf8_lossy(&read(name)).into_owned();
@@ -384,28 +471,25 @@ fn differing_rows(name: &str, rows: &[Row]) -> (Vec<String>, Vec<i64>) {
         rows.len(),
         started.elapsed()
     );
-    (failures, peaks)
+    failures
 }
 
 /// The child's exit code, or None if it was killed, by this watchdog or
-/// otherwise, and its peak memory in KiB.
-fn wait_for(child: libc::pid_t, limit: Duration) -> (Option<i32>, i64) {
+/// otherwise.
+fn wait_for(child: libc::pid_t, limit: Duration) -> Option<i32> {
     let started = Instant::now();
     let mut status: libc::c_int = 0;
-    // SAFETY: a `rusage` holds numbers only, for which zero is a value.
-    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
     loop {
         // SAFETY: `child` is this process's own child and is waited for only
-        // here; `status` and `usage` are valid out-pointers.
-        let waited = unsafe { libc::wait4(child, &mut status, libc::WNOHANG, &mut usage) };
+        // here; `status` is a valid out-pointer.
+        let waited = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
         if waited == child {
-            let code = libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status));
-            return (code, usage.ru_maxrss);
+            return libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status));
         }
         let error = std::io::Error::last_os_error();
         assert!(
             waited == 0 || error.kind() == std::io::ErrorKind::Interrupted,
-            "wait4: {error}"
+            "waitpid: {error}"
         );
         if started.elapsed() > limit {
             // SAFETY: the child has not been reaped, so the id is still its own.
@@ -915,8 +999,8 @@ fn reading_stops_when_nothing_is_owed() {
     let pieces =
         |texts: &[&str]| Endless(texts.iter().map(|text| text.as_bytes().into()).collect());
     let full = "error writing 'standard output': No space left on device";
-    let mut sparse = of("-n 5 sparse", numbers(5));
-    sparse.file = Some(("sparse", numbers(12)));
+    let mut sparse = of("-n 5 sparse", numbers(5)).with_file("sparse", &numbers(12));
+    sparse.file_length = Some(1 << 36);
     let rows = vec![
         of("-n 1", "a\n").reads(pieces(&["a\nb\n"])),
         of("-n 1", "a\n").reads(pieces(&["a", "\nb"])),
@@ -937,24 +1021,33 @@ fn reading_stops_when_nothing_is_owed() {
 
 /// AC-3. Promise class: durable invariant.
 ///
-/// MEASURED: the peak memory of `-n -2` on 64 KiB and on 256 KiB of lines.
-/// CLAIMED: the tool holds what may still be dropped, and not the file. THE GAP:
-/// holding 64 KiB of lines takes the evaluator about 29 MiB, so of the 192 KiB
-/// between the two a leak of a twentieth would pass.
+/// MEASURED: the most memory that `-n -2` takes at a time on 16 KiB and on 64 KiB
+/// of lines, as octets asked of the allocator. CLAIMED: the tool holds what may
+/// still be dropped, and not the file. A run that keeps every octet takes at least
+/// 48 KiB more for the longer file, and in the most compact form it took 78 KiB.
+/// The tool took 33 KiB more. That is a step and not a rate: from 8 to 32 KiB, from
+/// 16 to 64 and from 32 to 128 it was the same. THE GAP: a tool that keeps less than
+/// 15 KiB of the 48 would pass.
 #[test]
 fn the_negative_forms_do_not_hold_the_file() {
-    const ALLOWED: i64 = 4096;
+    let out = tempfile::tempdir_in("/tmp").unwrap();
     let line = b"a line of thirty-two octets, ok\n";
-    let rows = [64, 256].map(|kib: usize| {
+    let sizes = [16, 64];
+    let at = |kib: usize| out.path().join(kib.to_string());
+    let rows = sizes.map(|kib| {
         let whole = line.repeat(kib * 1024 / line.len());
         let kept = &whole[..whole.len() - 2 * line.len()];
         let mut long = of("-n -2 t", kept).with_file("t", &whole);
         long.limit = LONG_ROW;
+        long.most = Some(at(kib));
         long
     });
-    let peaks = check_rows("the_negative_forms_do_not_hold_the_file", rows.into());
-    eprintln!("peaks in KiB: {peaks:?}");
-    assert!(peaks[1] - peaks[0] < ALLOWED, "{peaks:?}");
+    check_rows("the_negative_forms_do_not_hold_the_file", rows.into());
+    let most = sizes.map(|kib| std::fs::read_to_string(at(kib)).unwrap());
+    let most = most.map(|octets| octets.parse::<usize>().unwrap());
+    eprintln!("peaks: {most:?}");
+    let longer_by = (sizes[1] - sizes[0]) * 1024;
+    assert!(most[1] < most[0] + longer_by, "{most:?}");
 }
 
 /// AC-1. Promise class: normative compatibility vector (what GNU says when
