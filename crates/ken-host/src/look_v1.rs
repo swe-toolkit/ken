@@ -19,6 +19,8 @@ pub(crate) enum Look {
     Owner,
     /// It asks for the mode and owner of the directory with the link.
     Directory,
+    /// `remove_directory_tree` asks whether the entry is a directory.
+    Removal,
 }
 
 pub(crate) fn looked<T>(look: Look, answer: io::Result<T>) -> io::Result<T> {

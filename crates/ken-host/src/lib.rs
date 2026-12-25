@@ -770,15 +770,13 @@ mod linux {
     }
 
     /// `remove_dir_all` unlinks a link it is given and reports success, so
-    /// the entry is looked at first. Only `ENOTDIR` refuses here; every other
-    /// answer is the removal's own.
+    /// the entry is looked at first. If the look fails, for whatever reason,
+    /// its error is the answer and nothing is removed. The look needs no
+    /// permission on the entry.
     pub(super) fn remove_directory_tree(parent: &Handle, leaf: &PathComponent) -> io::Result<()> {
         use std::os::unix::ffi::OsStrExt;
-        if let Err(error) = probe_directory_at(parent, leaf) {
-            if error.kind() == io::ErrorKind::NotADirectory {
-                return Err(error);
-            }
-        }
+        let look = probe_directory_at(parent, leaf);
+        looked(Look::Removal, look)?;
         let mut target = PathBuf::from(crate::facility_v1::proc_self_fd_path(&*parent.0)?);
         target.push(std::ffi::OsStr::from_bytes(leaf.as_bytes()));
         std::fs::remove_dir_all(target)
@@ -2223,6 +2221,67 @@ mod tests {
             );
         }
         assert_eq!(PathComponent::new(&[0xff]).unwrap().as_bytes(), &[0xff]);
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: `remove_directory_tree` of a link to a directory, and of a
+    /// directory, when the look at the entry fails; and of a directory with
+    /// mode 000, empty and full, beside `remove_dir_all` of its twin. CLAIMED:
+    /// an entry that could not be looked at is not removed, and a look needs no
+    /// permission on the entry, so it refuses no directory that could be
+    /// removed. THE GAP: the failure is scripted. A link that takes the
+    /// directory's name after the look is not covered.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tree_that_could_not_be_looked_at_is_not_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        const EIO: i32 = 5;
+        let directory =
+            std::env::temp_dir().join(format!("ken-tree-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(directory.join("d")).unwrap();
+        std::fs::write(directory.join("d/x"), b"x").unwrap();
+        std::os::unix::fs::symlink("d", directory.join("ld")).unwrap();
+        let root = open_root(&RootPath::new(&directory).unwrap()).unwrap();
+        let remove = |name: &str| {
+            remove_directory_tree(&root, &PathComponent::new(name.as_bytes()).unwrap())
+                .map_err(|error| error.into_io_error().raw_os_error())
+        };
+        let looked = ["ld", "d"].map(|name| {
+            crate::look_v1::with_failing_look(crate::look_v1::Look::Removal, EIO, || remove(name))
+        });
+        let kept = std::fs::symlink_metadata(directory.join("ld")).is_ok()
+            && directory.join("d/x").is_file();
+
+        let sealed = ["empty", "full"].map(|name| {
+            let twin = format!("{name}-twin");
+            for made in [name, &twin] {
+                let made = directory.join(made);
+                std::fs::create_dir(&made).unwrap();
+                if name == "full" {
+                    std::fs::write(made.join("x"), b"x").unwrap();
+                }
+                std::fs::set_permissions(&made, std::fs::Permissions::from_mode(0)).unwrap();
+            }
+            let twin_removed = std::fs::remove_dir_all(directory.join(&twin))
+                .map_err(|error| error.raw_os_error());
+            (name, remove(name), twin_removed)
+        });
+        for name in ["empty", "full", "empty-twin", "full-twin"] {
+            let _ = std::fs::set_permissions(
+                directory.join(name),
+                std::fs::Permissions::from_mode(0o700),
+            );
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
+
+        assert_eq!(looked, [Err(Some(EIO)), Err(Some(EIO))]);
+        assert!(kept, "something was removed");
+        for (name, removed, twin_removed) in sealed {
+            eprintln!("mode 000, {name}: {removed:?}");
+            assert_eq!(removed, twin_removed, "mode 000, {name}");
+        }
     }
 
     #[cfg(target_os = "linux")]
