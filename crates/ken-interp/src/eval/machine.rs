@@ -165,6 +165,14 @@ impl<'a> WrittenType<'a> {
         ty
     }
 
+    pub(super) fn same_environment(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.1, &other.1)
+    }
+
+    pub(super) fn same_term(&self, other: &Self) -> bool {
+        self.0.get() == other.0.get()
+    }
+
     pub(super) fn is_pair_type(&self) -> bool {
         matches!(self.plain().0.get(), Term::Sigma(..))
     }
@@ -357,6 +365,9 @@ enum Kont<'a> {
     /// The value is the scrutinee of this eliminator.
     Elim(ElimCx<'a>),
     Refl,
+    /// The value is a type. With it, whether a type was being evaluated
+    /// around it.
+    Type(bool),
     /// Operands of `Term::Cast` (the node) or `Term::Eq` evaluated so far.
     /// With it, whether a type was being evaluated around it.
     Cast(Rc<Env>, TermRef<'a>, Vec<EvalVal>, bool),
@@ -534,8 +545,14 @@ fn eval_step<'a>(
             return Ctl::Eval(env, tref.sub(Step::LetVal));
         }
 
-        // --- Ascription: erased at runtime ---
-        Term::Ascript(..) => return Ctl::Eval(env, tref.sub(Step::Ascribed)),
+        // --- Ascription: erased at runtime. To a sort, it marks a type. ---
+        Term::Ascript(_, ty) => {
+            if matches!(**ty, Term::Type(_) | Term::Omega(_)) {
+                let outside = std::mem::replace(&mut store.in_type, true);
+                stack.push(Kont::Type(outside));
+            }
+            return Ctl::Eval(env, tref.sub(Step::Ascribed));
+        }
 
         // --- Const: δ-unfold transparent; postulate → Unknown; prim → pending ---
         Term::Const { id, .. } => {
@@ -1314,6 +1331,15 @@ fn resume<'a>(
             ty: Rc::new(value.clone()),
             val: Rc::new(value),
         }),
+        Kont::Type(outside) => {
+            store.in_type = outside;
+            // No program step reads a type, so one without a value is only
+            // stuck.
+            Ctl::Return(match value {
+                EvalVal::Unknown => EvalVal::Neutral,
+                value => value,
+            })
+        }
         Kont::Cast(env, node, mut done, outside) => {
             done.push(value);
             // The first two operands are types.

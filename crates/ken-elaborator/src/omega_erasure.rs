@@ -331,6 +331,53 @@ struct InterpreterPlan {
     proof_domains: BTreeSet<u32>,
     /// A Σ whose second part is a proposition.
     refinements: BTreeSet<u32>,
+    /// A type or a type family that the interpreter evaluates (`42 §3.2`).
+    types: BTreeSet<u32>,
+    /// Above zero inside a marked type, and where nothing is evaluated.
+    quiet: u32,
+}
+
+/// Visit `node` where the interpreter evaluates nothing, or where a mark
+/// around it already holds.
+#[allow(clippy::too_many_arguments)]
+fn visit_quiet(
+    env: &GlobalEnv,
+    ctx: &mut Context,
+    node: &Term,
+    expected: Option<&Term>,
+    next: &mut u32,
+    plan: &mut OmegaErasurePlan,
+    memo: &mut ClassifyMemo,
+    mut interpreter: Option<&mut InterpreterPlan>,
+) -> Result<(), KernelError> {
+    if let Some(interpreter) = interpreter.as_deref_mut() {
+        interpreter.quiet += 1;
+    }
+    let result = visit(
+        env,
+        ctx,
+        node,
+        expected,
+        next,
+        plan,
+        memo,
+        interpreter.as_deref_mut(),
+    );
+    if let Some(interpreter) = interpreter {
+        interpreter.quiet -= 1;
+    }
+    result
+}
+
+/// What a term of a given checked type is to the interpreter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TypeLevel {
+    /// Its type is a sort.
+    Type,
+    /// Its type is a function type that ends in a sort.
+    Family,
+    /// Anything else: it computes a value.
+    Value,
 }
 
 /// Memoized kernel sort classifications for exactly one immutable GlobalEnv.
@@ -340,6 +387,8 @@ struct InterpreterPlan {
 pub(crate) struct ClassifyMemo {
     closed: HashMap<Term, bool>,
     scoped: Vec<HashMap<Term, bool>>,
+    closed_levels: HashMap<Term, TypeLevel>,
+    scoped_levels: Vec<HashMap<Term, TypeLevel>>,
     application_types: HashMap<usize, (Term, Term)>,
     /// Whether the term being normalized is part of a type, which never runs.
     in_type: bool,
@@ -365,6 +414,7 @@ impl ClassifyMemo {
     pub(crate) fn new() -> Self {
         Self {
             scoped: vec![HashMap::new()],
+            scoped_levels: vec![HashMap::new()],
             ..Self::default()
         }
     }
@@ -382,6 +432,43 @@ impl ClassifyMemo {
         let value = is_omega_classified(env, ctx, ty)?;
         table.insert(ty.clone(), value);
         Ok(value)
+    }
+
+    /// Whether a term of the checked type `ty` is a type, a type family or a
+    /// value. The term itself is never asked.
+    fn type_level(&mut self, env: &GlobalEnv, ctx: &mut Context, ty: &Term) -> TypeLevel {
+        let is_closed = !has_free_var(ty, 0);
+        let depth = ctx.len();
+        let table = if is_closed {
+            &self.closed_levels
+        } else {
+            &self.scoped_levels[depth]
+        };
+        if let Some(&hit) = table.get(ty) {
+            return hit;
+        }
+        let mut binders = 0;
+        let mut end = whnf(env, ctx, ty);
+        while let Term::Pi(domain, codomain) = end {
+            ctx.push(*domain);
+            binders += 1;
+            end = whnf(env, ctx, &codomain);
+        }
+        for _ in 0..binders {
+            ctx.pop();
+        }
+        let level = match end {
+            Term::Type(_) | Term::Omega(_) if binders == 0 => TypeLevel::Type,
+            Term::Type(_) | Term::Omega(_) => TypeLevel::Family,
+            _ => TypeLevel::Value,
+        };
+        let table = if is_closed {
+            &mut self.closed_levels
+        } else {
+            &mut self.scoped_levels[depth]
+        };
+        table.insert(ty.clone(), level);
+        level
     }
 
     /// Enter a `let` body as the kernel's `Let` rules do, with the value: a
@@ -403,7 +490,9 @@ impl ClassifyMemo {
             other => other?,
         }
         self.scoped.push(HashMap::new());
+        self.scoped_levels.push(HashMap::new());
         let result = f(ctx, self);
+        self.scoped_levels.pop();
         self.scoped.pop();
         ctx.pop();
         result
@@ -417,7 +506,9 @@ impl ClassifyMemo {
     ) -> Result<T, KernelError> {
         ctx.push(domain);
         self.scoped.push(HashMap::new());
+        self.scoped_levels.push(HashMap::new());
         let result = f(ctx, self);
+        self.scoped_levels.pop();
         self.scoped.pop();
         ctx.pop();
         result
@@ -2191,7 +2282,8 @@ pub fn erase_constructor_type_for_interpreter(
 ) -> Result<Term, KernelError> {
     let mut plan = OmegaErasurePlan::default();
     let mut interpreter = InterpreterPlan::default();
-    visit(
+    // Its reader evaluates every part of it as a type.
+    visit_quiet(
         env,
         &mut Context::new(),
         &constructor.type_,
@@ -2362,9 +2454,42 @@ fn visit(
         }
         return Ok(());
     }
+    // The mark is read off the checked type. These four hold nothing that
+    // could fault, and a λ is not evaluated: its body is marked instead.
+    let unmarked = matches!(
+        node,
+        Term::Var(_) | Term::Type(_) | Term::Omega(_) | Term::IndFormer { .. } | Term::Lam(..)
+    );
+    if let (false, Some(interpreter), Some(ty)) =
+        (unmarked, interpreter.as_deref_mut(), inferred.as_deref())
+    {
+        if interpreter.quiet == 0 {
+            match memo.type_level(env, ctx, ty) {
+                TypeLevel::Type => {
+                    interpreter.types.insert(here);
+                    *next = here;
+                    return visit_quiet(
+                        env,
+                        ctx,
+                        node,
+                        Some(ty),
+                        next,
+                        plan,
+                        memo,
+                        Some(interpreter),
+                    );
+                }
+                // A function made inside it can be called after the mark ends.
+                TypeLevel::Family => {
+                    interpreter.types.insert(here);
+                }
+                TypeLevel::Value => {}
+            }
+        }
+    }
     match node {
         Term::Lam(dom, body) => {
-            visit(
+            visit_quiet(
                 env,
                 ctx,
                 dom,
@@ -2422,7 +2547,7 @@ fn visit(
             })
         }
         Term::Let { ty, val, body } => {
-            visit(
+            visit_quiet(
                 env,
                 ctx,
                 ty,
@@ -2610,7 +2735,7 @@ fn visit(
                 memo,
                 interpreter.as_deref_mut(),
             )?;
-            visit(env, ctx, ty, None, next, plan, memo, interpreter)
+            visit_quiet(env, ctx, ty, None, next, plan, memo, interpreter)
         }
         Term::Elim {
             fam,
@@ -2637,7 +2762,7 @@ fn visit(
                 .collect();
             for (j, param) in params.iter().enumerate() {
                 let param_type = subst_tel(&inst_params[j], &params[..j]);
-                visit(
+                visit_quiet(
                     env,
                     ctx,
                     param,
@@ -2648,7 +2773,7 @@ fn visit(
                     interpreter.as_deref_mut(),
                 )?;
             }
-            visit(
+            visit_quiet(
                 env,
                 ctx,
                 motive,
@@ -2688,7 +2813,7 @@ fn visit(
                     &subst_outer(&inst_indices[j], params.len(), params, j),
                     &indices[..j],
                 );
-                visit(
+                visit_quiet(
                     env,
                     ctx,
                     index,
@@ -2770,7 +2895,25 @@ pub fn apply_omega_erasure(
     rewrite(env, term, plan, None, &mut next)
 }
 
+/// Rewrite one node. A type that the interpreter evaluates is ascribed to a
+/// sort: only a mark, since nothing checks the erased term again.
 fn rewrite(
+    env: &GlobalEnv,
+    node: &Term,
+    plan: &OmegaErasurePlan,
+    interpreter: Option<&InterpreterPlan>,
+    next: &mut u32,
+) -> Result<Term, KernelError> {
+    let marked = interpreter.is_some_and(|plan| plan.types.contains(next));
+    let term = rewrite_unmarked(env, node, plan, interpreter, next)?;
+    Ok(if marked {
+        Term::Ascript(Box::new(term), Box::new(Term::Type(Level::zero())))
+    } else {
+        term
+    })
+}
+
+fn rewrite_unmarked(
     env: &GlobalEnv,
     node: &Term,
     plan: &OmegaErasurePlan,

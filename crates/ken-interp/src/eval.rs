@@ -158,8 +158,9 @@ pub struct EvalStore {
     checked_nat: Option<CheckedNatIds>,
     /// Placeholders held by the type comparisons now running (`types_equal`).
     placeholders: u32,
-    /// A type is being evaluated for a cast. There a zero divisor is stuck, as
-    /// in the kernel (`18a §5.2`), and no program step reads the result.
+    /// A type is being evaluated: one that a cast compares, or one that a
+    /// program names or passes on. There a zero divisor is stuck, as in the
+    /// kernel (`18a §5.2`), and no program step reads the result.
     in_type: bool,
 }
 
@@ -1903,6 +1904,9 @@ fn push_type_values<'a>(
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) -> bool {
+    // Then every pair below is read in one environment too: a binder's two
+    // sides get the same placeholder.
+    let one_environment = a.same_environment(&b);
     let mut terms = vec![(a, b)];
     while let Some((a, b)) = terms.pop() {
         #[cfg(test)]
@@ -1920,6 +1924,9 @@ fn push_type_values<'a>(
         let y = b.value(globals, store);
         if !is_stuck(&x) && !is_stuck(&y) {
             work.push((x, y));
+            continue;
+        }
+        if one_environment && a.same_term(&b) {
             continue;
         }
         let ((f, xs), (g, ys)) = (a.named_spine(), b.named_spine());
@@ -3324,7 +3331,7 @@ pub fn eval(env: &[EvalVal], term: &Term, globals: &GlobalEnv, store: &mut EvalS
     )
 }
 
-/// `eval` of a type that a cast reads.
+/// `eval` of a type.
 fn eval_type(env: &[EvalVal], ty: &Term, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
     let outside = std::mem::replace(&mut store.in_type, true);
     let value = eval(env, ty, globals, store);
@@ -3372,7 +3379,7 @@ fn checked_codomain(mut ty: &Term) -> &Term {
 
 /// Evaluate a checked type by the same interpreter path as a source type term.
 pub fn checked_type_value(ty: &Term, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
-    eval(&[], ty, globals, store)
+    eval_type(&[], ty, globals, store)
 }
 
 /// Extract exactly the parameter slots of an unindexed checked family.
