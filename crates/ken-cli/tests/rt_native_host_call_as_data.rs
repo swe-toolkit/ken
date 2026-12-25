@@ -96,7 +96,6 @@ rows! {
     refused a_step_in_an_arm_beside_a_bracket: "arm_bracket.ken", [("", 12), ("s\n", 5)];
     refused a_step_then_a_bracket_in_one_arm: "arm_step_then_bracket.ken", [("s\n", 16), ("s\n", 5)];
     refused a_step_under_a_pair_pattern: "pair_pattern.ken", [("s\n", 16), ("s\n", 15)];
-    refused a_step_that_ends_a_continuation: "formal_ends_continuation.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     refused a_step_after_a_closed_inner_bracket: "formal_after_inner_bracket.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     refused a_step_kept_and_never_run: "formal_kept_unrun.ken", [("", 41), ("", 41)];
     refused a_step_in_an_option_never_run: "formal_in_option.ken", [("", 40), ("", 41)];
@@ -114,6 +113,7 @@ rows! {
     refused a_console_tree_kept_in_a_let_and_never_performed: "tree_in_let.ken", [("p\n", 2), ("p\n", 1)];
     refused a_step_whose_answer_type_is_a_parameter: "step_of_any_type.ken", [("p\n", 2), ("p\n", 1)];
     refused a_step_whose_answer_type_is_undecided: "step_of_chosen_type.ken", [("p\n", 2), ("p\n", 1)];
+    agrees a_step_that_ends_a_continuation: "formal_ends_continuation.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     agrees a_member_that_ends_a_continuation: "named_ends_continuation.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     agrees a_member_that_ends_an_arm_of_a_continuation: "named_ends_continuation_arm.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     agrees a_member_that_ends_a_continuation_in_a_bracket: "named_ends_bracket_body.ken", [("p\ns\n", 6), ("p\ns\n", 5)];

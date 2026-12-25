@@ -6,7 +6,8 @@
 //! caller's step. Before the repair the bind did not recognise the call as one
 //! that performs its I/O, and read the step's answer as a tree of operations.
 //! With a step of one argument the build was refused. With two or more it
-//! succeeded, and the program trapped once the step had run.
+//! succeeded, and the program trapped once the step had run, until
+//! LANG-NATIVE-HOST-CALL-AS-DATA refused every such call by name.
 //!
 //! **Promise classes.** That both lanes agree is a durable invariant
 //! (`spec/40-runtime/42-evaluation.md` §6.4). Each output and status is a
