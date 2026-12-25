@@ -1,0 +1,34 @@
+-- Prints twice and copies nothing.
+program capabilities FS AFull
+
+import Capability.Console.Text (print_line)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Buffer (BufferHandle)
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk,
+    withBuffer)
+
+const Body : Type = ResourceBodyResult Unit UInt8
+const Bracket : Type = Result ResourceError (ResourceBracketResult Unit UInt8)
+
+fn done (code : UInt8) : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit UInt8 code)
+
+proc body (text : Bytes) (buffer : BufferHandle) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Unit Body (host_console AFull Unit (print_line "p")) (λ_.
+    host_bind AFull Unit Body (host_console AFull Unit (print_line "q")) (λ_.
+      done 7))
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  match input { MkProcessInput arguments _ _ ↦
+    match arguments {
+      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+      Cons text _ ↦
+        host_bind AFull Bracket ExitCode
+          (withBuffer AFull Unit UInt8 (64 : Int) (body text))
+          (λoutcome. match outcome {
+            Ok (ResourceBracketOk code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
+            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 71);
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 72)
+          })
+    } }

@@ -1,0 +1,63 @@
+-- Calls a recursive function after the clock step, and builds no list.
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
+import Capability.System.Readiness (with_event_counter)
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult,
+    ResourceBracketOk, ResourceBracketBodyError,
+    ResourceBracketReleaseError, ResourceBracketBodyAndReleaseError)
+import Capability.Time.Monotonic (monotonic_now)
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+const Counter : Type = Resource ResourceKind.EventCounter
+
+data Steps = Done | Step Steps
+
+fn size (steps : Steps) : Int =
+  match steps {
+    Done ↦ (0 : Int);
+    Step rest ↦ add_int (1 : Int) (size rest)
+  }
+
+fn steps_for (text : Bytes) : Steps =
+  match eq_int (bytes_length text) (3 : Int) {
+    True ↦ Step (Step Done);
+    False ↦ Done
+  }
+
+fn verdict (right : Bool) : Body =
+  match right {
+    True ↦ ResourceBodyOk UInt8 Unit MkUnit;
+    False ↦ ResourceBodyErr UInt8 Unit 5
+  }
+
+proc body (text : Bytes) (_counter : Counter) : HostIO AFull Body visits [Clock] =
+  host_bind AFull MonotonicInstant Body
+    (host_clock AFull MonotonicInstant monotonic_now)
+    (λ_. host_pure AFull Body
+      (verdict (eq_int (size (steps_for text)) (2 : Int))))
+
+proc go (text : Bytes) : HostIO AFull ExitCode visits [FS, Clock] =
+  host_bind AFull (Result ResourceError Bracket) ExitCode
+    (with_event_counter AFull UInt8 Unit (body text))
+    (λobserved. host_pure AFull ExitCode
+      (match observed {
+        Ok bracket ↦
+          match bracket {
+            ResourceBracketOk _ ↦ ExitCode.Success;
+            ResourceBracketBodyError code ↦ ExitCode.Failure code;
+            ResourceBracketReleaseError _ ↦ ExitCode.Failure 22;
+            ResourceBracketBodyAndReleaseError _ _ ↦ ExitCode.Failure 22
+          };
+        Err _ ↦ ExitCode.Failure 23
+      }))
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Clock] =
+  match input { MkProcessInput arguments _ _ ↦
+    match arguments {
+      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+      Cons text _ ↦ go text
+    } }

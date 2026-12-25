@@ -3487,6 +3487,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
             &mut compiler,
             helpers,
             unit_bundle,
+            call_edges,
         )?;
         staged_result_bodies.extend(super::units::stage_continuation_context_bodies(
             &mut module,
