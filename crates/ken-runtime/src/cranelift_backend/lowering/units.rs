@@ -1412,6 +1412,22 @@ pub(in crate::cranelift_backend) struct ResolvedUnitTarget {
     offsets: Vec<u32>,
 }
 
+impl ResolvedUnitTarget {
+    /// This target as a call `func` can make.
+    fn declare_in_func<M: Module>(&self, module: &mut M, func: &mut Function) -> DeclaredUnitCall {
+        DeclaredUnitCall {
+            function: module.declare_func_in_func(self.function, func),
+            frame_owner: Some(PendingVisFrameOwner::Unit(self.callee)),
+            origin: self.origin,
+            call_site_origin: self.call_site_origin,
+            header: self.header,
+            slots: self.slots.clone(),
+            offsets: self.offsets.clone(),
+            result_contract: None,
+        }
+    }
+}
+
 /// A declared Result obligation for an existing typed unit. Presence means the
 /// finished graph must prove this identity; it is never itself a certificate.
 #[derive(Clone, Copy)]
@@ -1463,16 +1479,7 @@ impl CallEdgeTargets {
         let mut static_bodies = BTreeMap::new();
         let mut declarations = BTreeMap::new();
         for target in self.targets_in(caller) {
-            let call = DeclaredUnitCall {
-                function: module.declare_func_in_func(target.function, func),
-                frame_owner: Some(PendingVisFrameOwner::Unit(target.callee)),
-                origin: target.origin,
-                call_site_origin: target.call_site_origin,
-                header: target.header,
-                slots: target.slots.clone(),
-                offsets: target.offsets.clone(),
-                result_contract: None,
-            };
+            let call = target.declare_in_func(module, func);
             let (calls, duplicate) = match target.kind {
                 EmittableCallKind::StaticBody => (
                     &mut static_bodies,
@@ -1494,6 +1501,31 @@ impl CallEdgeTargets {
             static_bodies,
             declarations,
         })
+    }
+
+    /// Declare the callees of every K body that a function defined under
+    /// `owner` lowers although it belongs to another unit. A call site the
+    /// function already has a target for keeps it.
+    fn declare_foreign_k_callees_in_func<M: Module>(
+        &self,
+        plan: &StaticTransitionPlan<'_>,
+        owner: ContinuationEmissionOwner,
+        module: &mut M,
+        func: &mut Function,
+        function_local: &mut FunctionLocalRefs,
+    ) -> Result<(), CraneliftBackendError> {
+        for instance in plan.foreign_k_body_instances(owner)? {
+            for target in self.targets_in(instance) {
+                let calls = match target.kind {
+                    EmittableCallKind::StaticBody => &mut function_local.unit_calls,
+                    EmittableCallKind::Declaration => &mut function_local.declaration_calls,
+                };
+                calls
+                    .entry(target.call_site_origin)
+                    .or_insert_with(|| target.declare_in_func(module, func));
+            }
+        }
+        Ok(())
     }
 
     #[cfg(feature = "px8-ds-test-support")]
@@ -6585,6 +6617,13 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
                 }
             }
         }
+        call_edges.declare_foreign_k_callees_in_func(
+            &compiler.static_transition_plan,
+            emission.owner.base_owner(),
+            module,
+            &mut func,
+            &mut function_local,
+        )?;
         function_local.worker_calls = worker_targets.declare_in_func(module, &mut func);
         function_local.raw_worker_calls = function_local.worker_calls.clone();
         // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
@@ -7538,6 +7577,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
     compiler: &mut Lowering<'_>,
     helpers: ArtifactHelpers<'_>,
     bundle: &UnitBundle,
+    call_edges: &CallEdgeTargets,
 ) -> Result<Vec<StagedResultBody>, CraneliftBackendError> {
     // Own every projected fact BEFORE the loop: the projection borrows the
     // plan, and the definition below needs the compiler mutably.
@@ -7824,6 +7864,13 @@ pub(super) fn stage_continuation_bodies<M: Module>(
         // Declared here, into THIS function: no `FuncRef` crosses a function.
         let declared_workers = worker_targets.declare_in_func(module, &mut func);
         function_local.unit_calls = declared_workers.clone();
+        call_edges.declare_foreign_k_callees_in_func(
+            &compiler.static_transition_plan,
+            ContinuationEmissionOwner::Specialization(unit.id),
+            module,
+            &mut func,
+            &mut function_local,
+        )?;
         // `D6b` -- the RAW route's table, captured before the retarget below
         // rewrites `worker_calls`. This is the only point at which the raw
         // callee for a retargeted body is still in hand.
@@ -8583,6 +8630,13 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             &mut function_local.unit_calls,
         )?;
         function_local.declaration_calls = declared_calls.declarations;
+        call_edges.declare_foreign_k_callees_in_func(
+            &compiler.static_transition_plan,
+            ContinuationEmissionOwner::Specialization(context.enclosing),
+            module,
+            &mut func,
+            &mut function_local,
+        )?;
         function_local.worker_calls = worker_targets.declare_in_func(module, &mut func);
         // `D6b` -- no retarget happens in a generated context body, so the two
         // tables agree here. Populated anyway rather than left empty: the raw
@@ -9429,6 +9483,13 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
             ));
         }
         function_local.declaration_calls = declared_calls.declarations;
+        call_edges.declare_foreign_k_callees_in_func(
+            &compiler.static_transition_plan,
+            ContinuationEmissionOwner::Predeclared(fusion.producer_owner),
+            module,
+            &mut func,
+            &mut function_local,
+        )?;
         function_local.worker_calls = worker_targets.declare_in_func(module, &mut func);
         // No retarget happens in a fused body, so the two tables agree. Populated
         // anyway rather than left empty, for the same reason as every other
@@ -12875,6 +12936,13 @@ fn define_unit_body<M: Module>(
         bundle,
         unit.function,
         &mut function_local.unit_calls,
+    )?;
+    call_edges.declare_foreign_k_callees_in_func(
+        &compiler.static_transition_plan,
+        emission_owner,
+        module,
+        &mut func,
+        &mut function_local,
     )?;
     // `RT-DECL-CLOSURE-PORT` `D5` — the causal control on the ABI half.
     //

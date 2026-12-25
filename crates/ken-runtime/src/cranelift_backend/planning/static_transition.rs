@@ -893,18 +893,19 @@ fn runtime_value_lifetime(value: &crate::RuntimeValue) -> PlannedReferentLifetim
 /// The source origins each emittable unit emits, read once for a pass that
 /// asks about many seats. Reading them walks every source occurrence, so a
 /// pass that read them per seat cost seats x units x occurrences.
-pub(super) struct UnitEmissionOrigins(
-    BTreeMap<(PredeclaredFunctionId, StaticOriginId), BTreeSet<StaticOriginId>>,
-);
+pub(super) struct UnitEmissionOrigins {
+    units: BTreeMap<(PredeclaredFunctionId, StaticOriginId), BTreeSet<StaticOriginId>>,
+    foreign_k_bodies: Vec<ForeignKBody>,
+}
 
 impl UnitEmissionOrigins {
     pub(super) fn of(plan: &StaticTransitionPlan<'_>) -> Result<Self, CraneliftBackendError> {
-        let mut origins = BTreeMap::new();
+        let mut units = BTreeMap::new();
         for unit in plan.emittable_units()? {
             let key = (unit.function(), unit.body_occurrence());
-            origins.insert(key, plan.emission_source_origins(key.0, key.1)?);
+            units.insert(key, plan.emission_source_origins(key.0, key.1)?);
         }
-        Ok(Self(origins))
+        Ok(Self { units, foreign_k_bodies: plan.foreign_k_bodies()? })
     }
 
     fn emits(
@@ -914,7 +915,7 @@ impl UnitEmissionOrigins {
         body: StaticOriginId,
         origin: StaticOriginId,
     ) -> Result<bool, CraneliftBackendError> {
-        match self.0.get(&(function, body)) {
+        match self.units.get(&(function, body)) {
             Some(origins) => Ok(origins.contains(&origin)),
             // Not a planned unit: the uncached reader reports why.
             None => Ok(plan.emission_source_origins(function, body)?.contains(&origin)),
@@ -924,18 +925,19 @@ impl UnitEmissionOrigins {
 
 /// Every emission owner under which an inline synthesized aggregate is built.
 ///
-/// The seven sources are (a) predeclared units containing the seat, (b)
+/// The eight sources are (a) predeclared units containing the seat, (b)
 /// continuation specializations whose selected case body contains it, (c)
 /// Specialized response rows, their effect and its operands, under their base
 /// owner, (d) Deferred responses handled by another owner, (e) returned-Vis
 /// successors performed by the pending-Vis loop, their effect and its operands
 /// too, under each successor row's base owner, (f) a marked
 /// bracket's host effect under its row's base-owner authority at every S copy,
-/// and (g) every planned generated context under its enclosing specialization
+/// (g) every planned generated context under its enclosing specialization
 /// at seats in its raw owner's emission (synthesized aggregates only; not
-/// relays). Those are the
-/// emission populations lowering enters, not a reconstruction from response
-/// disposition alone. Generated continuation contexts authorize
+/// relays), and (h) every K body lowered inside another unit's function, under
+/// that function's owner ([`ForeignKBody`]; synthesized aggregates only).
+/// Those are the emission populations lowering enters, not a reconstruction
+/// from response disposition alone. Generated continuation contexts authorize
 /// synthesized-aggregate records through (g), keyed on the planned context
 /// population lowering stages; they do not authorize relay frames.
 ///
@@ -1022,6 +1024,82 @@ fn response_effect_emits_seat(
         }
     }
     Ok(false)
+}
+
+/// A K body that `owner` lowers inside its own function although the body
+/// belongs to another unit, `function`.
+///
+/// Two seams in lowering do this. (h1) A settled bracket lowers its K where it
+/// settles (core.rs `lower_construct_bracket_entry`, `lower_bracket_lexical_k`).
+/// (h2) A composed return closes out by lowering the payload of a K body that
+/// only returns (core.rs `emit_composed_return_ret_kmatch_closeout`).
+///
+/// This says who MAY lower the body. (h2) states the shape and the placement,
+/// not every condition the closeout tests, so an entry can go unused.
+struct ForeignKBody {
+    owner: ContinuationEmissionOwner,
+    function: PredeclaredFunctionId,
+    body: StaticOriginId,
+}
+
+impl StaticTransitionPlan<'_> {
+    /// The one census of K bodies lowered outside their own unit. The owner
+    /// list of synthesized aggregates and each function's callee table read it.
+    fn foreign_k_bodies(&self) -> Result<Vec<ForeignKBody>, CraneliftBackendError> {
+        let mut bodies = self
+            .settled_in_place_bracket_ks()?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let continuations = self.continuation_units()?;
+        for (identity, placement) in &self.k_call_placements {
+            let KCallPlacement::Transported { destination, .. } = placement else {
+                continue;
+            };
+            let target = continuations
+                .iter()
+                .find(|unit| unit.id() == identity.target())
+                .ok_or_else(|| planner_error("a transported K call names no continuation unit"))?;
+            let body = target.worker_body_origin();
+            if matches!(
+                self.planned_occurrence_expr(body)?,
+                RuntimeExpr::Construct { constructor, args }
+                    if constructor == &self.process_symbols.itree_ret && args.len() == 1
+            ) {
+                bodies.insert((*destination, body));
+            }
+        }
+        if bodies.is_empty() {
+            return Ok(Vec::new());
+        }
+        let units = self.emittable_units()?;
+        bodies
+            .into_iter()
+            .map(|(owner, body)| {
+                let mut own = units.iter().filter(|unit| {
+                    matches!(unit.definition(), AbiUnitDefinition::ClosureBody { .. })
+                        && unit.body_occurrence() == body
+                });
+                match (own.next(), own.next()) {
+                    (Some(unit), None) => Ok(ForeignKBody { owner, function: unit.function(), body }),
+                    _ => Err(planner_error("a K body lowered in another unit is not one unit's body")),
+                }
+            })
+            .collect()
+    }
+
+    /// The functions whose callees a function lowered under `owner` also needs,
+    /// because it lowers their K bodies: each K body's own unit, as the
+    /// instance this owner makes of it.
+    pub(in crate::cranelift_backend) fn foreign_k_body_instances(
+        &self,
+        owner: ContinuationEmissionOwner,
+    ) -> Result<BTreeSet<PredeclaredFunctionId>, CraneliftBackendError> {
+        self.foreign_k_bodies()?
+            .into_iter()
+            .filter(|entry| entry.owner == owner)
+            .map(|entry| Ok(self.effective_instance(owner, entry.function)?.function()))
+            .collect()
+    }
 }
 
 fn inline_synthesized_seat_emission_owners(
@@ -1125,6 +1203,13 @@ fn inline_synthesized_seat_emission_owners(
             owners.push(ContinuationEmissionOwner::Specialization(
                 context.enclosing_specialization(),
             ));
+        }
+    }
+    // (h) A K body lowered inside another unit's function, under that
+    // function's owner, through the K body's own unit's emission traversal.
+    for entry in &origins.foreign_k_bodies {
+        if origins.emits(plan, entry.function, entry.body, seat)? {
+            owners.push(entry.owner);
         }
     }
     owners.sort();

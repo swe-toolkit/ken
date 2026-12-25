@@ -230,6 +230,76 @@ impl BracketSettlement {
         -> &BTreeSet<super::responses::StaticResponseContinuationId> { &self.response_owners }
 }
 
+/// The response owners that return into one region's settlement, at the nearest
+/// region, own or ancestor, that has any, and the mode they give it.
+fn region_settlement(
+    plan: &StaticTransitionPlan<'_>,
+    region: BracketSettlementId,
+) -> Result<
+    (BTreeSet<super::responses::StaticResponseContinuationId>, BracketSettlementMode),
+    CraneliftBackendError,
+> {
+    let mut cursor = Some(region);
+    let mut owners = BTreeSet::new();
+    while let Some(id) = cursor {
+        let current = plan.bracket_settlements.regions.iter()
+            .find(|candidate| candidate.id == id)
+            .ok_or_else(|| planner_error("a bracket ancestor has no region"))?;
+        if owners.is_empty() {
+            owners.extend(plan.pending_vis_settlements.bracket_exits.iter()
+                .filter(|(_, exits)| exits.contains(&id))
+                .map(|(owner, _)| *owner));
+        }
+        cursor = current.parent;
+    }
+    let mode = if owners.is_empty() {
+        BracketSettlementMode::Deferred
+    } else {
+        BracketSettlementMode::InPlace
+    };
+    #[cfg(feature = "px8-ds-test-support")]
+    let mode = if std::env::var_os("RT_RECUT_FORCE_DEFERRED").is_some() {
+        BracketSettlementMode::Deferred
+    } else {
+        mode
+    };
+    Ok((owners, mode))
+}
+
+/// Whether a settled root enters its K through K's generated context. Every
+/// other region with a row lowers the K body where it settles.
+fn k_is_transferred(
+    mode: BracketSettlementMode,
+    parent: Option<BracketSettlementId>,
+    placement: ContinuationEmissionOwner,
+) -> bool {
+    mode == BracketSettlementMode::Deferred
+        && parent.is_none()
+        && matches!(placement, ContinuationEmissionOwner::Predeclared(_)
+            | ContinuationEmissionOwner::ClosureArgument(_))
+}
+
+impl StaticTransitionPlan<'_> {
+    /// (owner in force, K body) of every bracket whose settlement lowers its K
+    /// in place. The owner is the placement `settle_bracket_at_source` checks.
+    pub(super) fn settled_in_place_bracket_ks(
+        &self,
+    ) -> Result<Vec<(ContinuationEmissionOwner, StaticOriginId)>, CraneliftBackendError> {
+        let mut ks = Vec::new();
+        for region in &self.bracket_settlements.regions {
+            let Some(row) = self.bracket_rows.get(&region.id) else {
+                continue;
+            };
+            let placement = self.k_emission_placement(row.k_identity())?;
+            let (_, mode) = region_settlement(self, region.id)?;
+            if !k_is_transferred(mode, region.parent, placement) {
+                ks.push((placement, row.k_body_origin()));
+            }
+        }
+        Ok(ks)
+    }
+}
+
 impl BracketSettlementControlView {
     pub(in crate::cranelift_backend) fn from_plan(
         plan: &StaticTransitionPlan<'_>,
@@ -275,30 +345,7 @@ impl BracketSettlementControlView {
                     }
                 }
             }
-            let mut cursor = Some(region.id);
-            let mut owners = BTreeSet::new();
-            while let Some(id) = cursor {
-                let current = plan.bracket_settlements.regions.iter()
-                    .find(|candidate| candidate.id == id)
-                    .ok_or_else(|| planner_error("a bracket ancestor has no region"))?;
-                if owners.is_empty() {
-                    owners.extend(plan.pending_vis_settlements.bracket_exits.iter()
-                        .filter(|(_, exits)| exits.contains(&id))
-                        .map(|(owner, _)| *owner));
-                }
-                cursor = current.parent;
-            }
-            let mode = if owners.is_empty() {
-                BracketSettlementMode::Deferred
-            } else {
-                BracketSettlementMode::InPlace
-            };
-            #[cfg(feature = "px8-ds-test-support")]
-            let mode = if std::env::var_os("RT_RECUT_FORCE_DEFERRED").is_some() {
-                BracketSettlementMode::Deferred
-            } else {
-                mode
-            };
+            let (owners, mode) = region_settlement(plan, region.id)?;
             let row = plan.bracket_rows.get(&region.id).cloned();
             // Every checked continuation row settles at its own marked S.
             // Only a root with an Inline context and no row keeps the driver route.
@@ -322,10 +369,7 @@ impl BracketSettlementControlView {
                 .map(|row| plan.k_emission_placement(row.k_identity()))
                 .transpose()?;
             let k_transfer_claims = match (&row, k_placement) {
-                (Some(row), Some(emitter @ (ContinuationEmissionOwner::Predeclared(_)
-                    | ContinuationEmissionOwner::ClosureArgument(_))))
-                    if mode == BracketSettlementMode::Deferred && region.parent.is_none() =>
-                {
+                (Some(row), Some(emitter)) if k_is_transferred(mode, region.parent, emitter) => {
                     let body = row.k_body_origin();
                     let contexts = plan.continuation_contexts()?;
                     let context = match emitter {
