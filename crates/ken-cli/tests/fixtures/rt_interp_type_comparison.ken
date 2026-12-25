@@ -1,0 +1,469 @@
+-- Each answer passes through a cast between two spellings of a type, one with
+-- `n` and one with `Suc m`, that an indexed match makes. In the first half a
+-- division by zero stands in the type. The kernel leaves it stuck, and nothing
+-- in the program divides. In the second half the type is written in place, and
+-- a part of it is stuck on the number bound before it. The theorem states the
+-- value the kernel computes.
+data Fin : Nat → Type where {
+  FZero : (n : Nat) → Fin (Suc n);
+  FSuc : (n : Nat) → Fin n → Fin (Suc n)
+}
+
+data Num : Nat → Type where {
+  MkNum : (k : Nat) → Num k
+}
+
+data Whole : Int → Type where {
+  MkWhole : (k : Int) → Whole k
+}
+
+data Sixth : Int → Type where {
+  MkSixth : (k : Int) → Sixth (six_over k)
+}
+
+data Kept a = MkKept Nat
+
+fn six_over (k : Int) : Int = div_int 6 k
+
+fn less_two (n : Nat) : Int = sub_int (number n) 2
+
+fn number (n : Nat) : Int =
+  match n {
+    Zero ↦ 0;
+    Suc k ↦ add_int (number k) 1
+  }
+
+fn double (n : Nat) : Nat =
+  match n {
+    Zero ↦ Zero;
+    Suc k ↦ Suc (Suc (double k))
+  }
+
+const one : Nat = Suc Zero
+
+const two : Nat = Suc one
+
+const at0 : Fin two = FZero one
+
+const at1 : Fin two = FSuc one (FZero Zero)
+
+fn Cell (n : Nat) (a : Nat) : Type = (b : Num (double a)) × Fin n
+
+fn divided (n : Nat) : Kept (Whole (six_over (less_two n))) =
+  MkKept (Whole (six_over (less_two n))) one
+
+fn behind_a_function_made
+      (m : Nat)
+    : ((a : Nat) × (Nat → Kept (Whole (six_over (less_two (Suc m)))))) =
+  (one, λz.divided (Suc m))
+
+fn behind_a_function_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : ((a : Nat) × (Nat → Kept (Whole (six_over (less_two n))))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ behind_a_function_made m;
+        FSuc _ j ↦ behind_a_function_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ behind_a_function_made m;
+        FSuc _ j ↦ behind_a_function_made m
+      }
+  }
+
+const behind_a_function : Nat = (behind_a_function_at two at0 at1).1
+
+theorem behind_a_function_is : Equal Nat behind_a_function (Suc Zero) = Proved
+
+fn behind_a_function_in_a_list_made
+      (m : Nat)
+    : List ((a : Nat) × (Nat → Kept (Whole (six_over (less_two (Suc m)))))) =
+  Cons
+    ((a : Nat) × (Nat → Kept (Whole (six_over (less_two (Suc m))))))
+    (one, λz.divided (Suc m))
+    (Nil ((a : Nat) × (Nat → Kept (Whole (six_over (less_two (Suc m)))))))
+
+fn behind_a_function_in_a_list_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : List ((a : Nat) × (Nat → Kept (Whole (six_over (less_two n))))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ behind_a_function_in_a_list_made m;
+        FSuc _ j ↦ behind_a_function_in_a_list_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ behind_a_function_in_a_list_made m;
+        FSuc _ j ↦ behind_a_function_in_a_list_made m
+      }
+  }
+
+const behind_a_function_in_a_list : Nat =
+  match (behind_a_function_in_a_list_at two at0 at1) {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem behind_a_function_in_a_list_is : Equal Nat behind_a_function_in_a_list (Suc Zero) =
+  Proved
+
+fn behind_a_stuck_part_made
+      (m : Nat)
+    : List
+        ((a : Nat)
+          × ((b : Num (double a)) × (Nat → Kept (Whole (six_over (less_two (Suc m))))))) =
+  Cons
+    ((a : Nat) × ((b : Num (double a)) × (Nat → Kept (Whole (six_over (less_two (Suc m)))))))
+    (one, (MkNum two, λz.divided (Suc m)))
+    (Nil
+      ((a : Nat) × ((b : Num (double a)) × (Nat → Kept (Whole (six_over (less_two (Suc m))))))))
+
+fn behind_a_stuck_part_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : List ((a : Nat) × ((b : Num (double a)) × (Nat → Kept (Whole (six_over (less_two n)))))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ behind_a_stuck_part_made m;
+        FSuc _ j ↦ behind_a_stuck_part_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ behind_a_stuck_part_made m;
+        FSuc _ j ↦ behind_a_stuck_part_made m
+      }
+  }
+
+const behind_a_stuck_part : Nat =
+  match (behind_a_stuck_part_at two at0 at1) {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem behind_a_stuck_part_is : Equal Nat behind_a_stuck_part (Suc Zero) = Proved
+
+fn index_of_the_whole_type_made (m : Nat) : Sixth (six_over (less_two (Suc m))) =
+  MkSixth (less_two (Suc m))
+
+fn index_of_the_whole_type_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : Sixth (six_over (less_two n)) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ index_of_the_whole_type_made m;
+        FSuc _ j ↦ index_of_the_whole_type_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ index_of_the_whole_type_made m;
+        FSuc _ j ↦ index_of_the_whole_type_made m
+      }
+  }
+
+const index_of_the_whole_type : Nat =
+  match (index_of_the_whole_type_at two at0 at1) {
+    MkSixth k ↦ one
+  }
+
+theorem index_of_the_whole_type_is : Equal Nat index_of_the_whole_type (Suc Zero) = Proved
+
+fn index_in_the_first_part_made (m : Nat) : ((q : Sixth (six_over (less_two (Suc m)))) × Nat) =
+  (MkSixth (less_two (Suc m)), one)
+
+fn index_in_the_first_part_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : ((q : Sixth (six_over (less_two n))) × Nat) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ index_in_the_first_part_made m;
+        FSuc _ j ↦ index_in_the_first_part_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ index_in_the_first_part_made m;
+        FSuc _ j ↦ index_in_the_first_part_made m
+      }
+  }
+
+const index_in_the_first_part : Nat = (index_in_the_first_part_at two at0 at1).2
+
+theorem index_in_the_first_part_is : Equal Nat index_in_the_first_part (Suc Zero) = Proved
+
+fn index_in_the_second_part_made (m : Nat) : ((a : Nat) × Sixth (six_over (less_two (Suc m)))) =
+  (one, MkSixth (less_two (Suc m)))
+
+fn index_in_the_second_part_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : ((a : Nat) × Sixth (six_over (less_two n))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ index_in_the_second_part_made m;
+        FSuc _ j ↦ index_in_the_second_part_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ index_in_the_second_part_made m;
+        FSuc _ j ↦ index_in_the_second_part_made m
+      }
+  }
+
+const index_in_the_second_part : Nat = (index_in_the_second_part_at two at0 at1).1
+
+theorem index_in_the_second_part_is : Equal Nat index_in_the_second_part (Suc Zero) = Proved
+
+fn index_in_a_list_made (m : Nat) : List ((a : Nat) × Sixth (six_over (less_two (Suc m)))) =
+  Cons
+    ((a : Nat) × Sixth (six_over (less_two (Suc m))))
+    (one, MkSixth (less_two (Suc m)))
+    (Nil ((a : Nat) × Sixth (six_over (less_two (Suc m)))))
+
+fn index_in_a_list_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : List ((a : Nat) × Sixth (six_over (less_two n))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ index_in_a_list_made m;
+        FSuc _ j ↦ index_in_a_list_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ index_in_a_list_made m;
+        FSuc _ j ↦ index_in_a_list_made m
+      }
+  }
+
+const index_in_a_list : Nat =
+  match (index_in_a_list_at two at0 at1) {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem index_in_a_list_is : Equal Nat index_in_a_list (Suc Zero) = Proved
+
+data Fam : (Nat → Nat) → Nat → Type where {
+  MkFam : (f : Nat → Nat) → (k : Nat) → Fam f k
+}
+
+data Holder (a : Type) : Type where {
+  MkHolder : (k : Int) → Sixth (six_over k) → Nat → a → Holder a
+}
+
+-- No comparison of `Fam h n` with itself can succeed, because it would have to
+-- compare a function. So the cast goes through the fields of `MkHolder`, and
+-- the type of the second one divides by zero.
+fn type_of_a_field_made (h : Nat → Nat) (m : Nat) : Holder (Nat → Fam h (Suc m)) =
+  MkHolder (Nat → Fam h (Suc m)) 0 (MkSixth 0) one (λz. MkFam h (Suc m))
+
+fn type_of_a_field_at
+      (h : Nat → Nat) (n : Nat) (x : Fin n) (y : Fin n)
+    : Holder (Nat → Fam h n) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ type_of_a_field_made h m;
+        FSuc _ j ↦ type_of_a_field_made h m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ type_of_a_field_made h m;
+        FSuc _ j ↦ type_of_a_field_made h m
+      }
+  }
+
+const type_of_a_field : Nat =
+  match (type_of_a_field_at double two at0 at1) {
+    MkHolder k s r p ↦ r
+  }
+
+theorem type_of_a_field_is : Equal Nat type_of_a_field (Suc Zero) = Proved
+
+fn written_pair_made (m : Nat) : List ((a : Nat) × ((b : Num (double a)) × Fin (Suc m))) =
+  Cons
+    ((a : Nat) × ((b : Num (double a)) × Fin (Suc m)))
+    (one, (MkNum two, FZero m))
+    (Nil ((a : Nat) × ((b : Num (double a)) × Fin (Suc m))))
+
+fn written_pair_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : List ((a : Nat) × ((b : Num (double a)) × Fin n)) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ written_pair_made m;
+        FSuc _ j ↦ written_pair_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ written_pair_made m;
+        FSuc _ j ↦ written_pair_made m
+      }
+  }
+
+const written_pair : Nat =
+  match (written_pair_at two at0 at1) {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem written_pair_is : Equal Nat written_pair (Suc Zero) = Proved
+
+fn written_function_made (m : Nat) : List ((a : Nat) × (Num (double a) → Fin (Suc m))) =
+  Cons
+    ((a : Nat) × (Num (double a) → Fin (Suc m)))
+    (one, λz.FZero m)
+    (Nil ((a : Nat) × (Num (double a) → Fin (Suc m))))
+
+fn written_function_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : List ((a : Nat) × (Num (double a) → Fin n)) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ written_function_made m;
+        FSuc _ j ↦ written_function_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ written_function_made m;
+        FSuc _ j ↦ written_function_made m
+      }
+  }
+
+const written_function : Nat =
+  match (written_function_at two at0 at1) {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem written_function_is : Equal Nat written_function (Suc Zero) = Proved
+
+fn named_pair_made (m : Nat) : List ((a : Nat) × Cell (Suc m) a) =
+  Cons
+    ((a : Nat) × Cell (Suc m) a)
+    (one, (MkNum two, FZero m))
+    (Nil ((a : Nat) × Cell (Suc m) a))
+
+fn named_pair_at (n : Nat) (x : Fin n) (y : Fin n) : List ((a : Nat) × Cell n a) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ named_pair_made m;
+        FSuc _ j ↦ named_pair_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ named_pair_made m;
+        FSuc _ j ↦ named_pair_made m
+      }
+  }
+
+const named_pair : Nat =
+  match (named_pair_at two at0 at1) {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem named_pair_is : Equal Nat named_pair (Suc Zero) = Proved
+
+fn pairs_two_deep_made
+      (m : Nat)
+    : List ((a : Nat) × ((b : Num (double a)) × ((c : Num (double a)) × Fin (Suc m)))) =
+  Cons
+    ((a : Nat) × ((b : Num (double a)) × ((c : Num (double a)) × Fin (Suc m))))
+    (one, (MkNum two, (MkNum two, FZero m)))
+    (Nil ((a : Nat) × ((b : Num (double a)) × ((c : Num (double a)) × Fin (Suc m)))))
+
+fn pairs_two_deep_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : List ((a : Nat) × ((b : Num (double a)) × ((c : Num (double a)) × Fin n))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ pairs_two_deep_made m;
+        FSuc _ j ↦ pairs_two_deep_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ pairs_two_deep_made m;
+        FSuc _ j ↦ pairs_two_deep_made m
+      }
+  }
+
+const pairs_two_deep : Nat =
+  match (pairs_two_deep_at two at0 at1) {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem pairs_two_deep_is : Equal Nat pairs_two_deep (Suc Zero) = Proved
+
+fn functions_two_deep_made
+      (m : Nat)
+    : List ((a : Nat) × (Num (double a) → (Num (double a) → Fin (Suc m)))) =
+  Cons
+    ((a : Nat) × (Num (double a) → (Num (double a) → Fin (Suc m))))
+    (one, λz.λw.FZero m)
+    (Nil ((a : Nat) × (Num (double a) → (Num (double a) → Fin (Suc m)))))
+
+fn functions_two_deep_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : List ((a : Nat) × (Num (double a) → (Num (double a) → Fin n))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ functions_two_deep_made m;
+        FSuc _ j ↦ functions_two_deep_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ functions_two_deep_made m;
+        FSuc _ j ↦ functions_two_deep_made m
+      }
+  }
+
+const functions_two_deep : Nat =
+  match (functions_two_deep_at two at0 at1) {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem functions_two_deep_is : Equal Nat functions_two_deep (Suc Zero) = Proved
+
+fn function_in_a_pair_made
+      (m : Nat)
+    : List ((a : Nat) × ((b : Num (double a)) × (Num (double a) → Fin (Suc m)))) =
+  Cons
+    ((a : Nat) × ((b : Num (double a)) × (Num (double a) → Fin (Suc m))))
+    (one, (MkNum two, λw.FZero m))
+    (Nil ((a : Nat) × ((b : Num (double a)) × (Num (double a) → Fin (Suc m)))))
+
+fn function_in_a_pair_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : List ((a : Nat) × ((b : Num (double a)) × (Num (double a) → Fin n))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ function_in_a_pair_made m;
+        FSuc _ j ↦ function_in_a_pair_made m
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ function_in_a_pair_made m;
+        FSuc _ j ↦ function_in_a_pair_made m
+      }
+  }
+
+const function_in_a_pair : Nat =
+  match (function_in_a_pair_at two at0 at1) {
+    Nil ↦ Zero;
+    Cons h t ↦ h.1
+  }
+
+theorem function_in_a_pair_is : Equal Nat function_in_a_pair (Suc Zero) = Proved

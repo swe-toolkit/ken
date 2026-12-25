@@ -30,6 +30,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{self, IsTerminal, Read, Write};
 use std::rc::Rc;
 
+use machine::WrittenType;
+
 use ken_elaborator::capabilities;
 
 mod machine;
@@ -156,6 +158,9 @@ pub struct EvalStore {
     checked_nat: Option<CheckedNatIds>,
     /// Placeholders held by the type comparisons now running (`types_equal`).
     placeholders: u32,
+    /// A type is being evaluated for a cast. There a zero divisor is stuck, as
+    /// in the kernel (`18a §5.2`), and no program step reads the result.
+    in_type: bool,
 }
 
 impl EvalStore {
@@ -187,6 +192,7 @@ impl EvalStore {
             list_char_ids: None,
             checked_nat,
             placeholders: 0,
+            in_type: false,
         }
     }
 
@@ -1470,9 +1476,18 @@ fn cast_push_params(
             return None;
         };
         telescope = rest;
-        let from = eval(&source_env, field_ty, globals, store);
-        let to = eval(&target_env, field_ty, globals, store);
-        let moved = if types_equal(&from, &to, globals, store) {
+        let from = eval_type(&source_env, field_ty, globals, store);
+        let to = eval_type(&target_env, field_ty, globals, store);
+        // A stuck value has lost the terms it is stuck on, and the field's type
+        // still has them.
+        let equal = types_equal(&from, &to, globals, store)
+            || ((is_stuck(&from) || is_stuck(&to)) && {
+                let written = Rc::new((**field_ty).clone());
+                let source = WrittenType::new(written.clone(), source_env.clone());
+                let target = WrittenType::new(written, target_env.clone());
+                stuck_types_equal(source, target, globals, store)
+            });
+        let moved = if equal {
             field.clone()
         } else if !values_agree(&from, &to, true)
             // A plain difference stays stuck, as in the kernel. A field that
@@ -1499,7 +1514,7 @@ fn cast_push_params(
     }
     indices.reverse();
     for (index, expected) in indices.iter().skip(m).zip(target[m..].iter()) {
-        let made = eval(&target_env, index, globals, store);
+        let made = eval_type(&target_env, index, globals, store);
         if !types_equal(&made, expected, globals, store) {
             return None;
         }
@@ -1753,10 +1768,44 @@ fn types_equal(a: &EvalVal, b: &EvalVal, globals: &GlobalEnv, store: &mut EvalSt
     if eq_type_eq(a, b) {
         return true;
     }
+    compare_types(vec![(a.clone(), b.clone())], globals, store)
+}
+
+/// Whether two types are equal as they are written, for a caller that found the
+/// value of one of them stuck.
+fn stuck_types_equal(
+    a: WrittenType<'_>,
+    b: WrittenType<'_>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> bool {
     let held = store.placeholders;
-    let equal = types_equal_by_value(a, b, globals, store);
+    let outside = std::mem::replace(&mut store.in_type, true);
+    let mut work = Vec::new();
+    let equal = push_type_values(a, b, &mut work, globals, store)
+        && types_equal_by_value(work, globals, store);
+    store.in_type = outside;
     store.placeholders = held;
     equal
+}
+
+fn compare_types(
+    work: Vec<(EvalVal, EvalVal)>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> bool {
+    let held = store.placeholders;
+    let outside = std::mem::replace(&mut store.in_type, true);
+    let equal = types_equal_by_value(work, globals, store);
+    store.in_type = outside;
+    store.placeholders = held;
+    equal
+}
+
+fn new_placeholder(store: &mut EvalStore) -> EvalVal {
+    let id = GlobalId(FIRST_PLACEHOLDER_ID - store.placeholders);
+    store.placeholders += 1;
+    EvalVal::IndFormerVal { id }
 }
 
 /// Compare two function types, or two pair types, by evaluating both codomains
@@ -1768,16 +1817,16 @@ fn types_equal(a: &EvalVal, b: &EvalVal, globals: &GlobalEnv, store: &mut EvalSt
 /// records the arguments. Each binder has its own, or `(a : A) × (b : A) × F a`
 /// would equal the same type ending in `F b`.
 ///
-/// Where an evaluation is stuck, both sides must apply the same named function,
-/// type or constructor, and their arguments are compared one by one in the same
-/// way. Anything else is unequal.
+/// Two second parts that are both written as pair types, or both as function
+/// types, are compared part by part before they are evaluated. Where any other
+/// evaluation is stuck, both sides must apply the same named function, type or
+/// constructor, and their arguments are compared one by one in the same way.
+/// Anything else is unequal.
 fn types_equal_by_value(
-    a: &EvalVal,
-    b: &EvalVal,
+    mut work: Vec<(EvalVal, EvalVal)>,
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) -> bool {
-    let mut work = vec![(a.clone(), b.clone())];
     while let Some((a, b)) = work.pop() {
         #[cfg(test)]
         COMPARED.with(|count| count.set(count.get() + 1));
@@ -1807,13 +1856,10 @@ fn types_equal_by_value(
                 },
             ) => {
                 work.push(((**ad).clone(), (**bd).clone()));
-                let placeholder = EvalVal::IndFormerVal {
-                    id: GlobalId(FIRST_PLACEHOLDER_ID - store.placeholders),
-                };
-                store.placeholders += 1;
-                let ae = env_extend(ae, placeholder.clone());
-                let be = env_extend(be, placeholder);
-                if !push_codomain_values((ac, &ae), (bc, &be), &mut work, globals, store) {
+                let placeholder = new_placeholder(store);
+                let left = WrittenType::new(ac.clone(), env_extend(ae, placeholder.clone()));
+                let right = WrittenType::new(bc.clone(), env_extend(be, placeholder));
+                if !push_type_values(left, right, &mut work, globals, store) {
                     return false;
                 }
                 continue;
@@ -1848,11 +1894,11 @@ fn types_equal_by_value(
     true
 }
 
-/// Queue the values of two codomains, or of the arguments they give to one
-/// named head where a value is stuck. False where they cannot be compared.
-fn push_codomain_values(
-    (a, a_env): (&Term, &Env),
-    (b, b_env): (&Term, &Env),
+/// Queue the values of two types, or of their parts where a value is stuck.
+/// False where they cannot be compared.
+fn push_type_values<'a>(
+    a: WrittenType<'a>,
+    b: WrittenType<'a>,
     work: &mut Vec<(EvalVal, EvalVal)>,
     globals: &GlobalEnv,
     store: &mut EvalStore,
@@ -1861,14 +1907,23 @@ fn push_codomain_values(
     while let Some((a, b)) = terms.pop() {
         #[cfg(test)]
         COMPARED.with(|count| count.set(count.get() + 1));
-        let x = eval(a_env, a, globals, store);
-        let y = eval(b_env, b, globals, store);
+        if let (Some((ad, ac)), Some((bd, bc))) = (a.binder_parts(), b.binder_parts()) {
+            if a.is_pair_type() != b.is_pair_type() {
+                return false;
+            }
+            let placeholder = new_placeholder(store);
+            terms.push((ad, bd));
+            terms.push((ac.under(placeholder.clone()), bc.under(placeholder)));
+            continue;
+        }
+        let x = a.value(globals, store);
+        let y = b.value(globals, store);
         if !is_stuck(&x) && !is_stuck(&y) {
             work.push((x, y));
             continue;
         }
-        let ((f, xs), (g, ys)) = (named_spine(a), named_spine(b));
-        if f.is_none() || f != g || xs.is_empty() || xs.len() != ys.len() {
+        let ((f, xs), (g, ys)) = (a.named_spine(), b.named_spine());
+        if f.is_none() || f != g || xs.len() != ys.len() {
             return false;
         }
         terms.extend(xs.into_iter().zip(ys));
@@ -1902,25 +1957,6 @@ fn is_stuck(value: &EvalVal) -> bool {
         }
     }
     false
-}
-
-/// A term as a named head and its arguments; no head where it is anything else.
-fn named_spine(mut term: &Term) -> (Option<GlobalId>, Vec<&Term>) {
-    let mut args = Vec::new();
-    loop {
-        match term {
-            Term::App(f, arg) => {
-                args.push(&**arg);
-                term = f;
-            }
-            Term::Ascript(inner, _) => term = inner,
-            Term::Const { id, .. } | Term::IndFormer { id, .. } | Term::Constructor { id, .. } => {
-                args.reverse();
-                return (Some(*id), args);
-            }
-            _ => return (None, args),
-        }
-    }
 }
 
 /// A value that only application can observe: a closure, an unsaturated
@@ -3239,6 +3275,14 @@ pub fn eval(env: &[EvalVal], term: &Term, globals: &GlobalEnv, store: &mut EvalS
     )
 }
 
+/// `eval` of a type that a cast reads.
+fn eval_type(env: &[EvalVal], ty: &Term, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
+    let outside = std::mem::replace(&mut store.in_type, true);
+    let value = eval(env, ty, globals, store);
+    store.in_type = outside;
+    value
+}
+
 /// Run the evaluator loop, opening the erasure scope if no outer call has.
 fn run_scoped(ctl: machine::Ctl<'_>, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
     if store.erasure_scope.is_some() {
@@ -3261,6 +3305,7 @@ fn run_scoped(ctl: machine::Ctl<'_>, globals: &GlobalEnv, store: &mut EvalStore)
         machine::run(ctl, globals, store)
     }));
     store.erasure_scope = None;
+    store.in_type = false;
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 

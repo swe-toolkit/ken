@@ -17,6 +17,8 @@ data Fin : Nat → Type where {
 data Num : Nat → Type where { MkNum : (k : Nat) → Num k }
 data Fam : (Nat → Nat) → Type where { MkFam : (f : Nat → Nat) → Fam f }
 data Tag : Type where { TA : Tag; TB : Tag }
+data IB : Int → Type where { MkIB : (k : Int) → IB k }
+data NN a = MkNN Nat
 data Both (a : Type) (b : Type) : Type where { MkBoth : a → b → Both a b }
 fn plus (a : Nat) (b : Nat) : Nat = match a { Zero ↦ b; Suc k ↦ Suc (plus k b) }
 fn double (n : Nat) : Nat = match n { Zero ↦ Zero; Suc k ↦ Suc (Suc (double k)) }
@@ -31,6 +33,13 @@ fn WithNat (u : Nat) (a : Type) : Type = (k : Nat) × a
 fn Beside (n : Nat) : Type = (b : Nat) × Num n
 fn Through (h : Nat → Nat) : Type = (b : Nat) × Num (h b)
 fn Unused (h : Nat → Nat) : Type = (a : Nat) × Fam idn
+fn over (a : Int) (n : Nat) : Int = div_int a 0
+fn six_over (n : Nat) : Int = over 6 n
+fn seven_over (n : Nat) : Int = over 7 n
+fn six_rest (n : Nat) : Int = mod_int 6 0
+fn nought (n : Nat) : Int = 0
+fn number_of (n : Nat) : Int = match n { Zero ↦ 0; Suc k ↦ add_int (number_of k) 1 }
+fn any_over (k : Nat) (n : Nat) : Int = div_int (number_of k) (sub_int (number_of n) (number_of n))
 theorem same_type (a : Type) : Eq Type a a = Refl
 fn transport (a : Type) (b : Type) (e : Eq Type a b) (x : a) : b = J (λt _. t) x e
 ";
@@ -92,7 +101,49 @@ const AS_WRITTEN: [Equal; 5] = {
 
 /// Equal because their second parts have equal values, or are the same stuck
 /// function of arguments that do.
-const BY_VALUE: [Equal; 11] = [
+const BY_VALUE: [Equal; 17] = [
+    (
+        "zero_divisor_behind_a_function",
+        "((a : Nat) × (Nat → NN (IB (any_over one one))))",
+        "((a : Nat) × (Nat → NN (IB (any_over one (idn one)))))",
+        "(one, λz. MkNN (IB (any_over one one)) one)",
+        "p.1",
+    ),
+    (
+        "written_pair_in_a_pair",
+        "((a : Nat) × ((b : Num (double a)) × Fin two))",
+        "((a : Nat) × ((b : Num (double (idn a))) × Fin (plus one one)))",
+        "(one, (MkNum two, FZero one))",
+        "p.1",
+    ),
+    (
+        "written_function_in_a_pair",
+        "((a : Nat) × (Num (double a) → Fin two))",
+        "((a : Nat) × (Num (double (idn a)) → Fin (plus one one)))",
+        "(one, λz. FZero one)",
+        "p.1",
+    ),
+    (
+        "two_deep_pairs",
+        "((a : Nat) × ((b : Num (double a)) × ((c : Num (double a)) × Fin two)))",
+        "((a : Nat) × ((b : Num (double a)) × ((c : Num (double a)) × Fin (plus one one))))",
+        "(one, (MkNum two, (MkNum two, FZero one)))",
+        "p.1",
+    ),
+    (
+        "two_deep_functions",
+        "((a : Nat) × (Num (double a) → (Num (double a) → Fin two)))",
+        "((a : Nat) × (Num (double a) → (Num (double a) → Fin (plus one one))))",
+        "(one, λz. λw. FZero one)",
+        "p.1",
+    ),
+    (
+        "inner_binder_used",
+        "((a : Nat) × ((b : Nat) × ((c : Num (plus a b)) × Num b)))",
+        "((a : Nat) × ((b : Nat) × ((c : Num (plus (idn a) b)) × Num (idn b))))",
+        "(one, (Zero, (MkNum one, MkNum Zero)))",
+        "p.1",
+    ),
     (
         "index",
         "((a : Nat) × Fin two)",
@@ -173,7 +224,31 @@ const BY_VALUE: [Equal; 11] = [
 ];
 
 /// Name, element type, a type that differs from it, and an element.
-const DIFFERENT: [(&str, &str, &str, &str); 13] = [
+const DIFFERENT: [(&str, &str, &str, &str); 22] = [
+    (
+        "zero_divisors_differ",
+        "((a : Nat) × (Nat → NN (IB (six_over one))))",
+        "((a : Nat) × (Nat → NN (IB (seven_over one))))",
+        "(one, λz. MkNN (IB (six_over one)) one)",
+    ),
+    (
+        "zero_divisor_of_another_number",
+        "((a : Nat) × (Nat → NN (IB (any_over one one))))",
+        "((a : Nat) × (Nat → NN (IB (any_over two one))))",
+        "(one, λz. MkNN (IB (any_over one one)) one)",
+    ),
+    (
+        "zero_divisor_or_a_number",
+        "((a : Nat) × (Nat → NN (IB (six_over one))))",
+        "((a : Nat) × (Nat → NN (IB (nought one))))",
+        "(one, λz. MkNN (IB (six_over one)) one)",
+    ),
+    (
+        "division_or_remainder",
+        "((a : Nat) × (Nat → NN (IB (six_over one))))",
+        "((a : Nat) × (Nat → NN (IB (six_rest one))))",
+        "(one, λz. MkNN (IB (six_over one)) one)",
+    ),
     (
         "index",
         "((a : Nat) × Fin one)",
@@ -246,7 +321,37 @@ const DIFFERENT: [(&str, &str, &str, &str); 13] = [
         "((a : Nat) → Num Zero)",
         "(λz. MkNum z)",
     ),
-    // Last: the kernel's full normaliser does not finish on this one.
+    // From here on the kernel's full normaliser does not finish.
+    (
+        "written_inner_index",
+        "((a : Nat) × ((b : Num (double a)) × Fin one))",
+        "((a : Nat) × ((b : Num (double a)) × Fin two))",
+        "(one, (MkNum two, FZero Zero))",
+    ),
+    (
+        "written_first",
+        "((a : Nat) × ((b : Num (double a)) × Nat))",
+        "((a : Nat) × ((b : Num (double (Suc a))) × Nat))",
+        "(one, (MkNum two, one))",
+    ),
+    (
+        "written_pair_or_function",
+        "((a : Nat) × ((b : Num (double a)) × Nat))",
+        "((a : Nat) × (Num (double a) → Nat))",
+        "(one, (MkNum two, one))",
+    ),
+    (
+        "written_other_binder",
+        "((a : Nat) × ((b : Nat) × ((c : Num (double a)) × Num a)))",
+        "((a : Nat) × ((b : Nat) × ((c : Num (double a)) × Num b)))",
+        "(one, (one, (MkNum two, MkNum one)))",
+    ),
+    (
+        "written_function_result",
+        "((a : Nat) × (Num (double a) → Fin one))",
+        "((a : Nat) × (Num (double a) → Fin two))",
+        "(one, λz. FZero Zero)",
+    ),
     (
         "stuck_arguments_swapped",
         "((a : Nat) × ((b : Nat) × Num (plus a b)))",
@@ -338,7 +443,7 @@ fn types_written_alike_agree() {
     equal_rows_give_one(&AS_WRITTEN);
 }
 
-/// Promise: durable invariant. MEASURED: eleven lists, cast between two
+/// Promise: durable invariant. MEASURED: seventeen lists, cast between two
 /// spellings of a pair or function type, give the kernel's number. CLAIMED:
 /// second parts are compared by what they evaluate to at an argument nothing is
 /// known about, and by name and arguments where that is stuck. THE GAP: two
@@ -393,12 +498,13 @@ const {name} : Nat =
     }
 }
 
-/// Promise: durable invariant. AC-2. MEASURED: thirteen lists cast between
+/// Promise: durable invariant. AC-2. MEASURED: twenty-two lists cast between
 /// types that differ, along a false axiom. The kernel is stuck, and the
 /// interpreter gives the hole; taking the types as equal would give one.
 /// CLAIMED: neither reading identifies types that differ in a domain, an index,
-/// a binder, a name or an argument. THE GAP: the kernel is not asked about the
-/// last row, whose stuck form its full normaliser does not finish.
+/// a binder, a name or an argument, and a zero divisor equals nothing but the
+/// same division. THE GAP: the kernel is not asked about the last six rows,
+/// whose stuck form its full normaliser does not finish.
 #[test]
 fn types_that_differ_do_not_agree() {
     let mut source = DECLARATIONS.to_owned();
@@ -415,7 +521,7 @@ const {name} : Nat =
         );
     }
     let env = elaborate(&source);
-    for (name, ..) in &DIFFERENT[..DIFFERENT.len() - 1] {
+    for (name, ..) in &DIFFERENT[..DIFFERENT.len() - 6] {
         assert_eq!(kernel_gives_one(&env, name), None, "kernel: {name}");
     }
     let found = DIFFERENT.map(|(name, ..)| (name, interpreted(&env, name)));
