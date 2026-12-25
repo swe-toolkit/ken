@@ -2,33 +2,16 @@
 //! result endpoint is encoded relative to its owner's parameters, and the
 //! final frame every call to one callee shares is bound once.
 //!
-//! Promise classes, per row:
-//! - `plain_read_range_builds_past_the_recursive_endpoint_refusals`:
-//!   transition sentinel. It pins the next first refusal of a plain
-//!   `readRange` program, and is retired or retargeted when that refusal is
-//!   closed. Since RT-NATIVE-READ-RANGE-SPENT-CONTINUATION-ARGUMENT Step 1
-//!   admits `spent` (parameter 10) as a closure-argument flow,
-//!   RT-NATIVE-CLOSURE-ARGUMENT-STATIC-RUN-ASSEMBLY runs a flow member that
-//!   captures another static closure argument, and
-//!   RT-NATIVE-RUNTIME-STRING-FROM-CHARS lowers the fixture's own `decimal`,
-//!   that refusal was `spent`'s curried application. Since
-//!   RT-NATIVE-CLOSURE-ARGUMENT-FLOW-CURRIED-APPLICATION applies `spent` to
-//!   all its arguments at once, it was a call of a carried recursive
-//!   hypothesis with an argument. Now erasure refuses first: `readRange`'s bind
-//!   on `step` is lowered as data, where the call would run as it is built.
-//! - `call_local_result_at_a_framed_callee_refuses` and
-//!   `disagreeing_results_at_one_framed_callee_refuse`: durable invariants.
-//!   Each pins one fail-closed refusal on a program authored to reach it.
+//! Both rows are durable invariants. Each pins one fail-closed refusal on a
+//! program authored to reach it.
 //!
-//! MEASURED: the first native-build refusal of three programs.
-//! CLAIMED: `read_range_doubling`'s two self-calls, two binders apart, now
-//! agree on one shared endpoint (not observed while erasure refuses the
-//! `readRange` program before it closes the plan); a framed callee's
-//! call-local result, and two unequal results for one framed callee, each
-//! refuse with their own reason.
-//! THE GAP: the readRange row observes that neither endpoint refusal fires,
-//! not that the endpoint bytes are equal; equality is what lets the build
-//! pass `finish`, whose disagreement refusal is pinned separately below.
+//! MEASURED: the first native-build refusal of two programs.
+//! CLAIMED: a framed callee's call-local result, and two unequal results for
+//! one framed callee, each refuse with their own reason.
+//! THE GAP: that `read_range_doubling`'s two self-calls, two binders apart,
+//! agree on one shared endpoint is not observed here. A plain `readRange`
+//! program builds and runs in `cat_system_io_read_range`, which it could not if
+//! they disagreed.
 
 use ken_elaborator::checked_core::StableSymbol;
 use ken_elaborator::compiler_driver::NativeProgramBuildError;
@@ -51,14 +34,11 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 ///
 /// | row | overflows at | passes at |
 /// |---|---|---|
-/// | `plain_read_range_builds_past_the_recursive_endpoint_refusals` | 2256 KiB | 2312 KiB |
 /// | `call_local_result_at_a_framed_callee_refuses` | 1528 KiB | 1584 KiB |
 /// | `disagreeing_results_at_one_framed_callee_refuse` | 1528 KiB | 1584 KiB |
 ///
-/// The deepest row needs about 2.3 MiB, more than the 2 MiB libtest default,
-/// so the override is required rather than incidental. 32 MiB is 14x that
-/// peak and 20x the other two; the margin covers a different compiler or
-/// codegen on CI.
+/// Both need about 1.6 MiB, close to the 2 MiB libtest default. 32 MiB is 20x
+/// that peak; the margin covers a different compiler or codegen on CI.
 const NATIVE_BUILD_STACK: usize = 32 * 1024 * 1024;
 
 const HEADER: &str = r#"program capabilities FS APartial
@@ -160,34 +140,6 @@ fn oriented_refusal(error: &NativeProgramBuildError) -> Option<(&StableSymbol, &
 /// The refusal names the callee whose shared endpoint is in conflict.
 fn program_symbol(name: &str) -> StableSymbol {
     StableSymbol::declaration("native-program", &[], name)
-}
-
-#[test]
-fn plain_read_range_builds_past_the_recursive_endpoint_refusals() {
-    let source = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/read_range_window.ken"),
-    )
-    .expect("read the plain readRange program");
-    let error = native_build(source).expect_err(
-        "a plain readRange program now native-builds; retire this sentinel into parity rows",
-    );
-    assert_eq!(
-        oriented_refusal(&error),
-        None,
-        "no oriented-plan refusal may remain: {error:?}"
-    );
-    // LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL is the package that moves this
-    // refusal next.
-    assert!(
-        matches!(
-            &error,
-            NativeProgramBuildError::Erasure(ErasureError::ExpressionLowering {
-                lane: "host_computation_as_data",
-                ..
-            })
-        ),
-        "first native build refusal changed: {error:?}"
-    );
 }
 
 #[test]

@@ -1,4 +1,5 @@
-//! `Capability.System.IO.readRange` on a real host, through `ken run`.
+//! `Capability.System.IO.readRange` on a real host, through `ken run`, and in
+//! the last row as a native program.
 //!
 //! The fixture reads a range of `input.bin` from offset 1 and prints the
 //! result kind, the offset it reached, and every chunk the step saw as
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant};
 // `ken run` of this fixture took 3 s locally, checking included. Twenty
 // times that, rounded up to a minute, absorbs a shared CI runner.
 const RUN: Duration = Duration::from_secs(60);
+
+const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
 const TEN: &[u8] = b"abcdefghij";
 
@@ -154,14 +157,21 @@ fn run_preloaded(
     mode: &str,
     preload: impl FnOnce(&Path) -> Option<PathBuf>,
 ) -> String {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    command.arg("run").arg(fixture()).arg("--").arg(mode);
+    run_command(command, input, preload)
+}
+
+/// Runs `command`, one lane of the fixture with its mode, over `input` under
+/// the preload `preload` builds in the run's directory, if any; returns stdout.
+fn run_command(
+    mut command: Command,
+    input: &[u8],
+    preload: impl FnOnce(&Path) -> Option<PathBuf>,
+) -> String {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     std::fs::write(dir.path().join("input.bin"), input).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
     command
-        .arg("run")
-        .arg(fixture())
-        .arg("--")
-        .arg(mode)
         .current_dir(dir.path())
         .env_remove("RUST_MIN_STACK")
         .stdin(Stdio::null())
@@ -171,7 +181,7 @@ fn run_preloaded(
         command.env("LD_PRELOAD", library);
     }
     let started = Instant::now();
-    let mut child = command.spawn().expect("spawn ken run");
+    let mut child = command.spawn().expect("spawn the fixture");
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
@@ -179,7 +189,7 @@ fn run_preloaded(
         if started.elapsed() > RUN {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("ken run exceeded {RUN:?}");
+            panic!("{command:?} exceeded {RUN:?}");
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -188,7 +198,7 @@ fn run_preloaded(
         started.elapsed()
     );
     let stderr = std::fs::read_to_string(dir.path().join("stderr")).unwrap();
-    assert!(status.success(), "ken run failed: {status:?}; {stderr}");
+    assert!(status.success(), "{command:?} failed: {status:?}; {stderr}");
     std::fs::read_to_string(dir.path().join("stdout")).unwrap()
 }
 
@@ -440,4 +450,72 @@ fn zero_length_range_completes_without_a_chunk() {
 fn host_failure_after_a_chunk_carries_its_offset_and_state() {
     let out = run_preloaded(TEN, "short", |dir| Some(failing_pread_preload(dir)));
     assert_eq!(out, "failed 5 1:bcde\n");
+}
+
+/// SOURCE: LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL. `readRange` binds a call
+/// of its own `step`, which `native-build` refused.
+/// MEASURED: the fixture is built once and run natively in every mode, with
+/// short reads and a failing read forced as above. Its output is compared with
+/// the output each row above requires of `ken run`, or for a long range with
+/// that of `ken run` itself.
+/// CLAIMED: the native program answers as the interpreter does (durable
+/// invariant).
+/// GAP: the exit status is success in every case.
+#[test]
+fn the_native_program_answers_as_the_interpreter_does() {
+    let build = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("native-build")
+        .arg(fixture())
+        .arg(build.path())
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
+        .env_remove("RUST_MIN_STACK")
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let native = |input: &[u8], mode: &str, cap: Option<usize>| {
+        let mut command = Command::new(build.path().join("ken-starter"));
+        command.arg(mode);
+        run_command(command, input, |dir| {
+            cap.map(|cap| short_pread_preload(dir, cap))
+        })
+    };
+
+    for (input, mode, cap, expected) in [
+        (TEN, "short", None, "complete 1:bcde 5:fghi 9:j\n"),
+        (TEN, "wide", None, "complete 1:bcdefghij\n"),
+        (TEN, "minus", None, "complete 1:bcdefghi 9:j\n"),
+        (TEN, "equal", None, "complete 1:bcdefghij\n"),
+        (TEN, "plus", None, "complete 1:bcdefghij\n"),
+        (TEN, "zero", None, "complete\n"),
+        (&b"abcde"[..], "wide", None, "eof 5 1:bcde\n"),
+        (TEN, "wide", Some(2), "complete 1:bc 3:de 5:fg 7:hi 9:j\n"),
+        (TEN, "short", Some(2), "complete 1:bc 3:de 5:fg 7:hi 9:j\n"),
+    ] {
+        assert_eq!(
+            native(input, mode, cap),
+            expected,
+            "{mode}, reads capped at {cap:?}"
+        );
+    }
+
+    let input = long_input();
+    for (input, mode, cap) in [
+        (&input[..], "long", None),
+        (&input[..], "long", Some(1)),
+        (&input[..65], "huge", None),
+    ] {
+        assert_eq!(
+            native(input, mode, cap),
+            run_capped(input, mode, cap),
+            "{mode}, reads capped at {cap:?}"
+        );
+    }
+
+    let mut failing = Command::new(build.path().join("ken-starter"));
+    failing.arg("short");
+    assert_eq!(
+        run_command(failing, TEN, |dir| Some(failing_pread_preload(dir))),
+        "failed 5 1:bcde\n"
+    );
 }
