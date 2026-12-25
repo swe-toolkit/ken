@@ -51,6 +51,8 @@ program capabilities FS APartial FollowWithinScope
 
 import Capability.Console.Text (write)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle)
@@ -94,6 +96,8 @@ import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Collections.Derived (filter, list_append)
 
+import Data.Sums.Combinators (is_some)
+
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Text.ShellEscape (shell_escape_always_bytes)
@@ -106,22 +110,9 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match read_arguments (is_set b"POSIXLY_CORRECT" env) argv {
+          match read_arguments (is_some Bytes (environment_value b"POSIXLY_CORRECT" env)) argv {
             Err ending ↦ finish_early ending;
             Ok settings ↦ head_settled cap settings
-          }
-      }
-  }
-
-fn is_set (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦
-          match bytes_deceq_eq key name {
-            True ↦ True;
-            False ↦ is_set name rest
           }
       }
   }

@@ -55,6 +55,8 @@ import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
 
 import Capability.Time.WallClock (wall_now)
@@ -409,16 +411,9 @@ fn named_zone_refusal (name : Bytes) : Option Bytes =
 
 -- The value of TZ, or no octets when it is unset.
 fn zone (environment : List (Prod Bytes Bytes)) : Bytes =
-  match environment {
-    Nil ↦ b"";
-    Cons entry rest ↦
-      match entry {
-        MkProd name value ↦
-          match name {
-            b"TZ" ↦ value;
-            _ ↦ zone rest
-          }
-      }
+  match environment_value b"TZ" environment {
+    None ↦ b"";
+    Some value ↦ value
   }
 ```
 

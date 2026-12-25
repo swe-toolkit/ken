@@ -55,6 +55,8 @@ import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (file_metadata, rename_file)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.ErrorText
@@ -70,6 +72,8 @@ import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
 
 import Data.Collections.Derived (filter, reverse)
 
+import Data.Sums.Combinators (is_some)
+
 import Data.Text.ShellEscape (shell_escape_always_bytes)
 
 proc main
@@ -80,22 +84,11 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match read_options (is_set b"POSIXLY_CORRECT" env) no_settings argv {
+          match read_options
+            (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
+            no_settings argv {
             Err ending ↦ finish_early ending;
             Ok settings ↦ mv_settled cap settings
-          }
-      }
-  }
-
-fn is_set (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦
-          match bytes_deceq_eq key name {
-            True ↦ True;
-            False ↦ is_set name rest
           }
       }
   }
@@ -1310,7 +1303,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   `examples/cat` after 158 s, with `E0079` at `read_stdin`. Without the option
   reading this tool still had no answer after 10 minutes. The cause is not
   known. The tool runs in the interpreter and makes no native claim.
-- **Copied code.** The option loop follows `examples/cat` and `is_set` follows
-  `examples/env`. No catalog package holds an option parser, a lookup in an
-  environment, or a way to take a path apart and keep its spelling:
+- **Copied code.** The option loop follows `examples/cat`. No catalog package holds
+  an option parser, or a way to take a path apart and keep its spelling:
   `Capability.Filesystem.Path.Posix` renders `d//a` as `d/a`.

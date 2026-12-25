@@ -14,6 +14,8 @@ include!("../../tests/support/catalog_private/cat_tier_d_process_environment_imp
 
 const ENVIRONMENT: &str = "Capability.Process.Environment";
 
+const PROVIDERS: [&str; 2] = ["Core.Classes.LawfulClasses", "Core.Logic.Transport"];
+
 fn names(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
 }
@@ -22,12 +24,16 @@ fn load_environment() -> (ElabEnv, BTreeSet<GlobalId>, BTreeSet<GlobalId>) {
     let mut env = ElabEnv::new().expect("base environment");
     let mut base_ids = env.globals.values().copied().collect::<BTreeSet<_>>();
     base_ids.extend(env.env.declarations().iter().map(Decl::id));
+    for provider in PROVIDERS {
+        env.elaborate_module_from_roots(&[catalog_or::catalog_root()], provider)
+            .unwrap_or_else(|error| panic!("{provider} must roots-load: {error:?}"));
+    }
     let before_trust = env.env.trusted_base();
     let before_classes = env.class_env.class_entries().count();
     let before_instances = env.class_env.instances.len();
     let mut owned = env
         .elaborate_module_from_roots(&[catalog_or::catalog_root()], ENVIRONMENT)
-        .expect("Process.Environment must roots-load over only the prelude")
+        .expect("Process.Environment must roots-load through its declared providers")
         .into_iter()
         .collect::<BTreeSet<_>>();
     owned.extend(
@@ -101,12 +107,12 @@ fn collect_decl_globals(declaration: &Decl, out: &mut BTreeSet<GlobalId>) {
 
 /// Promise class: durable invariant.
 ///
-/// MEASURED: checked terms retain no identity outside the module and prelude.
-/// CLAIMED: Process.Environment has no undeclared provider edge. THE GAP: an
-/// unused import would not reach checked terms, so parsed imports are measured
-/// separately.
+/// MEASURED: every identity in the checked terms that is neither the module's nor
+/// the prelude's belongs to one of the two imported modules. CLAIMED:
+/// Process.Environment has no undeclared provider edge. THE GAP: an unused import
+/// would not reach checked terms, so parsed imports are measured separately.
 #[test]
-fn process_environment_checked_provider_ledger_is_empty() {
+fn process_environment_checked_provider_ledger_names_its_imports() {
     let (env, owned, base_ids) = load_environment();
     let mut resolved = BTreeSet::new();
     for identity in &owned {
@@ -121,22 +127,38 @@ fn process_environment_checked_provider_ledger_is_empty() {
         .difference(&base_ids)
         .copied()
         .collect::<BTreeSet<_>>();
-    assert!(
-        external.is_empty(),
-        "Process.Environment checked terms must depend only on the prelude"
+    let owner = |identity: &GlobalId| {
+        env.globals
+            .iter()
+            .filter(|(_, known)| *known == identity)
+            .find_map(|(name, _)| name.rsplit_once('.'))
+            .map(|(module, _)| module.to_owned())
+    };
+    let owners = external.iter().map(owner).collect::<BTreeSet<_>>();
+    assert_eq!(
+        owners,
+        PROVIDERS.map(|module| Some(module.to_owned())).into(),
+        "Process.Environment checked terms must depend only on its imports"
     );
 }
 
 /// Promise class: normative compatibility vector.
 ///
-/// MEASURED: loader publication queries return exactly the one D0-consumed
-/// projection, and a real external selective import preserves its canonical
-/// GlobalId. CLAIMED: Decoder can consume the provider without ambient
-/// resolution. THE GAP: the exact inventory query covers every sibling whose
-/// accidental publication the single positive client would not observe.
+/// MEASURED: loader publication queries return exactly the projection, the
+/// look-up and its three laws, and a real external selective import preserves the
+/// canonical GlobalId of both functions. CLAIMED: Decoder and the tools can
+/// consume the provider without ambient resolution. THE GAP: the exact inventory
+/// query covers every sibling whose accidental publication the positive client
+/// would not observe.
 #[test]
 fn process_environment_loader_visible_surface_is_exact_and_usable() {
-    let expected = names(&["process_environment"]);
+    let expected = names(&[
+        "environment_value",
+        "environment_value::first_has_another_name",
+        "environment_value::first_has_name",
+        "environment_value::no_entries",
+        "process_environment",
+    ]);
     assert_eq!(
         catalog_publication::published_module_surfaces(
             &*ENVIRONMENT_SOURCE,
@@ -146,22 +168,27 @@ fn process_environment_loader_visible_surface_is_exact_and_usable() {
         expected
     );
     let (mut env, _, _) = load_environment();
-    let canonical = env.globals["Capability.Process.Environment.process_environment"];
+    let canonical = ["process_environment", "environment_value"]
+        .map(|name| env.globals[&format!("{ENVIRONMENT}.{name}")]);
     env.elaborate_file(
         "import Capability.Process.Environment \
-           (process_environment as cat_tier_d_process_environment_projection) \
-         fn cat_tier_d_process_environment_client (input : ProcessInput) \
-           : List (Prod Bytes Bytes) = cat_tier_d_process_environment_projection input",
+           (environment_value as cat_tier_d_environment_value, \
+             process_environment as cat_tier_d_process_environment_projection) \
+         fn cat_tier_d_process_environment_client (name : Bytes) (input : ProcessInput) \
+           : Option Bytes = \
+           cat_tier_d_environment_value name (cat_tier_d_process_environment_projection input)",
     )
-    .expect("the Decoder-shaped projection must import from its real provider");
+    .expect("the tool-shaped client must import from its real provider");
     let client = env.globals["cat_tier_d_process_environment_client"];
     let declaration = env.env.lookup(client).expect("checked external client");
     let mut referenced = BTreeSet::new();
     collect_decl_globals(declaration, &mut referenced);
-    assert!(
-        referenced.contains(&canonical),
-        "the checked client must retain the provider's canonical identity"
-    );
+    for identity in canonical {
+        assert!(
+            referenced.contains(&identity),
+            "the checked client must retain the provider's canonical identity"
+        );
+    }
 }
 
 /// Promise class: durable invariant.

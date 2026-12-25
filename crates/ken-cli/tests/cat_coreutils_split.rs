@@ -574,6 +574,13 @@ fn commands_match_gnu() {
             .with_env("SHELL", "/bin/bash")
             .prints(b"bash bash\nbash bash\nbash bash\n"),
         two("echo $0").prints(b"sh\nsh\nsh\n"),
+        // The first SHELL counts, and no name that is longer or shorter.
+        two("echo $0")
+            .with_env("SHELLX", "/none")
+            .with_env("SHEL", "/none")
+            .with_env("SHELL", "/bin/bash")
+            .with_env("SHELL", "/none")
+            .prints(b"bash\nbash\nbash\n"),
         // The input may be a file, and names run out as they do for files.
         row(&["-b", "4", "-a", "1", "--filter=echo $FILE; cat", "f"])
             .given("f", LETTERS)
@@ -653,6 +660,10 @@ fn each_divergence_is_as_stated() {
         row(&["-l", "2", "--filter=cat"])
             .with_env("SHELL", "/none")
             .fails("failed to run command: \"/none -c cat\": No such file or directory"),
+        // The same for a SHELL that is set and empty.
+        row(&["-l", "2", "--filter=cat"])
+            .with_env("SHELL", "")
+            .fails("failed to run command: \" -c cat\": No such file or directory"),
         // GNU accepts a length of 256 and then cannot make the name.
         row(&["-a", "256"]).fails("invalid suffix length: '256': more than the limit of 255"),
         row(&["-a", "99999999999999999999"])
