@@ -184,33 +184,36 @@ fn a_nest_inside_a_passed_closure_builds() {
     assert_matches("nest_in_closure.ken", &[(None, 13)]);
 }
 
-/// Promise class: transition sentinels. The first retires when a relay's
-/// continuation names the worker whose words it needs, the second when a
-/// deferred response names the specialization that issued it. MEASURED: the
-/// interpreter runs both programs and the native build refuses them by name.
-/// CLAIMED: a record keyed by its place in the source alone is never read as
-/// one worker's or one specialization's. THE GAP: one shape each.
+/// Promise class: durable invariant. MEASURED: a recursive function opens one
+/// buffer after another, with one closure and with two, and each run exits as
+/// the interpreter does. CLAIMED: the first buffer's answer resumes the code
+/// that opens the second one with the words of its own specialization. With two
+/// closures the two relays of that answer meet at one seat and need different
+/// entry inputs. THE GAP: two relays at a seat, each with its own worker.
 #[test]
-fn records_without_a_specialization_are_refused_by_name() {
-    for (name, function, runs) in [
-        ("two_buffers_in_sequence.ken", "stage", &[(None, 22)][..]),
-        (
-            "nest_in_closure_two_functions.ken",
-            "outer",
-            &[(Some("x"), 13), (None, 9)][..],
-        ),
-    ] {
-        for &(argument, status) in runs {
-            assert_eq!(reference(name, argument), status, "{name}, {argument:?}");
-        }
-        let output = tempfile::tempdir().expect("isolated artifact directory");
-        let refusal = build(name, output.path()).expect_err("the build is refused");
-        let expected = format!(
-            "ClosureArgument: an occurrence in decl:native-program::{function} has a plan owned \
-             per declaration, which a closure-argument specialization does not own"
-        );
-        assert!(refusal.contains(&expected), "{name}: {refusal}");
-    }
+fn two_buffers_in_sequence_resume_in_their_own_specialization() {
+    assert_matches("two_buffers_in_sequence.ken", &[(None, 22)]);
+    assert_matches(
+        "two_buffers_two_functions.ken",
+        &[(Some("abcd"), 22), (None, 9)],
+    );
+    assert_matches(
+        "two_buffers_two_functions_capture.ken",
+        &[(Some("abcd"), 27), (None, 9)],
+    );
+}
+
+/// Promise class: durable invariant. MEASURED: the nest sits in a closure that
+/// is itself passed on, under two different closures, and each run exits as
+/// the interpreter does. CLAIMED: a response of one specialization is admitted
+/// and performed by that specialization, although both share its place in the
+/// source. THE GAP: two closures of one type.
+#[test]
+fn a_nest_inside_a_passed_closure_builds_for_two_functions() {
+    assert_matches(
+        "nest_in_closure_two_functions.ken",
+        &[(Some("x"), 13), (None, 9)],
+    );
 }
 
 fn refused_under(name: &str, mutation: Mutation) -> String {

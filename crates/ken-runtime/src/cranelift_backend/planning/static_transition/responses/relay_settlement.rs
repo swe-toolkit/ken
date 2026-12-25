@@ -224,17 +224,31 @@ fn source_shape(plan: &StaticTransitionPlan<'_>, vis: StaticOriginId) -> Result<
     Ok(matches!(&args[1], RuntimeExpr::LexicalClosure { params, .. } if params.len() == 1))
 }
 
-/// Relay admission (a): exactly one candidate row with a complete native
-/// seat plan. A failed admission does not mint a pair.
+/// Relay admission (a): exactly one candidate row in the owner's scope, with a
+/// complete native seat plan. A failed admission does not mint a pair, and
+/// inside a specialization a source with rows but not that one is refused.
 fn source_seat_row<'r>(
     plan: &StaticTransitionPlan<'_>,
     candidates: &'r [StaticResponseContinuation],
     source: StaticOriginId,
-) -> Option<&'r StaticResponseContinuation> {
-    let rows = candidates.iter().filter(|row| row.vis_origin() == source)
-        .collect::<Vec<_>>();
-    let [row] = rows.as_slice() else { return None; };
-    plan.has_complete_host_effect_seat_plan(row).then_some(*row)
+    owner: ContinuationEmissionOwner,
+) -> Result<Option<&'r StaticResponseContinuation>, CraneliftBackendError> {
+    let mut rows = Vec::new();
+    let mut any = false;
+    for row in candidates.iter().filter(|row| row.vis_origin() == source) {
+        any = true;
+        if plan.shares_emission_scope(row.base_owner(), owner)? {
+            rows.push(row);
+        }
+    }
+    let [row] = rows.as_slice() else {
+        if any {
+            plan.refuse_closure_argument_rooted(
+                owner, super::super::closure_arguments::ClosureArgumentOwnerFamily::RelayRoutes)?;
+        }
+        return Ok(None);
+    };
+    Ok(plan.has_complete_host_effect_seat_plan(row).then_some(*row))
 }
 
 // One source has one consumer. Exclude the union of the owners under which
@@ -244,7 +258,7 @@ fn deferred_drive_settles(
     vis: StaticOriginId,
     owner: ContinuationEmissionOwner,
 ) -> Result<bool, CraneliftBackendError> {
-    let Some(row) = plan.deferred_response_at_vis(vis)? else {
+    let Some(row) = plan.deferred_response_at_vis(vis, owner)? else {
         return Ok(false);
     };
     Ok(
@@ -282,10 +296,10 @@ pub(super) fn build_drive_pairs(
                     if !source.tail_edges || !source_shape(plan, source.vis).unwrap_or(false) {
                         continue;
                     }
-                    let Some(row) = source_seat_row(plan, candidates, source.vis) else {
+                    let owner_key = owner.base_owner();
+                    let Some(row) = source_seat_row(plan, candidates, source.vis, owner_key)? else {
                         continue;
                     };
-                    let owner_key = owner.base_owner();
                     if deferred_drive_settles(plan, source.vis, owner_key)? {
                         continue;
                     }

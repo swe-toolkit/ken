@@ -8110,7 +8110,7 @@ impl<'a> Lowering<'a> {
         let eliminator = eliminators[0];
         if let Some(row) = self
             .static_transition_plan
-            .deferred_response_at_vis(static_origin)?
+            .deferred_response_lowered_by(static_origin, self.defining_emission_owner)?
         {
             let current_owns_response = self
                 .static_transition_plan
@@ -20283,7 +20283,7 @@ impl<'a> Lowering<'a> {
         }
         if let Some(row) = self
             .static_transition_plan
-            .deferred_response_at_vis(static_origin)?
+            .deferred_response_lowered_by(static_origin, self.defining_emission_owner)?
         {
             if self
                 .static_transition_plan
