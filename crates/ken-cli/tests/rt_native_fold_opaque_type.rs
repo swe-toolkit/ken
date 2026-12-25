@@ -20,8 +20,8 @@ fn code (n : Nat) : UInt8 =
 "#;
 
 const UNSUPPORTED_DEPENDENT_MOTIVE: &str = concat!(
-    "error[E0075]: ken native-build: checked-core body view for checked computational IH ",
-    "authoritative runtime body at decl:native-program::g failed in lane ",
+    "error[E0075]: ken native-build: checked-core body view for normalized native closure ",
+    "at decl:native-program::g failed in lane ",
     "unsupported_dependent_motive: declaration decl:native-program::g uses unsupported ",
     "dependent motive for decl:native-program::Nat\n",
 );
