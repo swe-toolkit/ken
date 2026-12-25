@@ -1205,11 +1205,10 @@ fn cut_short (origin : Bytes) (names : Names) (why : Bytes) (read_whole : Bool) 
       Unlisted (bytes_concat b"cannot read file names from " (shell_escape_always_bytes origin))
   }
 
--- A list that cannot be described is taken to be read whole, so that a failure
--- gives no names.
+-- A list that cannot be described is read as it goes, as GNU does.
 fn whole (metadata : Option FileMetadata) : Bool =
   match metadata {
-    None ↦ True;
+    None ↦ False;
     Some known ↦ is_read_whole (metadata_kind known) (metadata_size known)
   }
 
@@ -1289,6 +1288,10 @@ fn negated (value : Bool) : Bool =
     True ↦ False;
     False ↦ True
   }
+
+theorem a_list_that_cannot_be_described_is_not_read_whole
+    : Equal Bool (whole (None FileMetadata)) False =
+  Proved
 
 theorem a_small_regular_list_is_read_whole
       (size : Int) (small : Equal Bool (leq_int size largest_whole_list) True)
