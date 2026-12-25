@@ -31,6 +31,11 @@ terminal outcome. Traversing this transition function yields the decoded
 prefix and ending; an end-of-input transition finishes pending octal or
 hex digits or reports an incomplete universal escape.
 
+`decode_onto` makes that traversal with tail calls only, so a long text
+needs no more stack than a short one. It keeps the bytes decoded so far
+in reverse and turns them round once, at the end. `escape_output` and
+`escape_end` say the same thing directly, in order, for the laws.
+
 ```ken
 import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or)
 
@@ -57,9 +62,7 @@ pub data EscapeResult = MkEscapeResult Bytes EscapeEnd
 export MkEscapeResult
 
 pub fn decode_backslash_escapes (dialect : EscapeDialect) (text : Bytes) : EscapeResult =
-  MkEscapeResult
-    (list_to_bytes (escape_output dialect EscapeText (bytes_to_list text)))
-    (escape_end dialect EscapeText (bytes_to_list text))
+  decode_onto dialect (Nil UInt8) EscapeText (bytes_to_list text)
 
 data EscapeState =
   EscapeText
@@ -71,6 +74,33 @@ data EscapeState =
 
 data EscapeStep = EscapeGo (List UInt8) EscapeState | EscapeHalt EscapeEnd
 
+-- `done` holds the bytes decoded so far, last one first.
+fn decode_onto
+      (d : EscapeDialect) (done : List UInt8) (state : EscapeState) (xs : List UInt8)
+    : EscapeResult =
+  match xs {
+    Nil ↦ decoded done (escape_last_output d state) (escape_last_end d state);
+    Cons b rest ↦ follow_onto d done rest (escape_step d state b)
+  }
+
+fn follow_onto
+      (d : EscapeDialect) (done : List UInt8) (rest : List UInt8) (step : EscapeStep)
+    : EscapeResult =
+  match step {
+    EscapeGo out next ↦ decode_onto d (reverse_onto out done) next rest;
+    EscapeHalt end ↦ decoded done (Nil UInt8) end
+  }
+
+fn decoded (done : List UInt8) (last : List UInt8) (end : EscapeEnd) : EscapeResult =
+  MkEscapeResult (list_to_bytes (reverse_onto done last)) end
+
+fn reverse_onto (xs : List UInt8) (acc : List UInt8) : List UInt8 =
+  match xs {
+    Nil ↦ acc;
+    Cons b rest ↦ reverse_onto rest (Cons UInt8 b acc)
+  }
+
+-- The laws speak about the next four functions; the decoder does not run them.
 fn escape_output (d : EscapeDialect) (state : EscapeState) (xs : List UInt8) : List UInt8 =
   match xs {
     Nil ↦ escape_last_output d state;
@@ -392,6 +422,11 @@ prefix before reporting the error.
 
 ## Laws & proofs
 
+`decode_onto_agrees` shows that the decoder returns the bytes of
+`escape_output` and the ending of `escape_end`, for every dialect, state,
+input and bytes already decoded. The laws below are proved about those two
+functions and carried over by `decode_agrees`.
+
 `decode_plain` follows the no-backslash condition through each scan step.
 `decode_stop` shows that extending the input preserves a reached halt and
 the bytes up to it; `decode_stop_reached` supplies the halt when a caller
@@ -483,6 +518,87 @@ theorem plain_end
 fn escape_list_result (d : EscapeDialect) (xs : List UInt8) : EscapeResult =
   MkEscapeResult (list_to_bytes (escape_output d EscapeText xs)) (escape_end d EscapeText xs)
 
+theorem reverse_onto_twice
+      (xs : List UInt8) (acc : List UInt8) (tail : List UInt8)
+    : Equal
+        (List UInt8)
+        (reverse_onto (reverse_onto xs acc) tail)
+        (reverse_onto acc (list_append UInt8 xs tail)) =
+  match xs {
+    Nil ↦ Refl;
+    Cons b rest ↦ reverse_onto_twice rest (Cons UInt8 b acc) tail
+  }
+
+theorem follow_onto_agrees
+      (d : EscapeDialect) (done : List UInt8) (rest : List UInt8) (step : EscapeStep)
+    : ((before : List UInt8)
+        → (state : EscapeState)
+        → Equal
+        EscapeResult
+        (decode_onto d before state rest)
+        (decoded before (escape_output d state rest) (escape_end d state rest)))
+      → Equal EscapeResult
+        (follow_onto d done rest step)
+        (decoded done (follow_output d rest step) (follow_end d rest step)) =
+  match step {
+    EscapeGo out next ↦
+      λih.
+        trans
+          EscapeResult
+          (decode_onto d (reverse_onto out done) next rest)
+          (decoded (reverse_onto out done) (escape_output d next rest) (escape_end d next rest))
+          (decoded
+            done
+            (list_append UInt8 out (escape_output d next rest))
+            (escape_end d next rest))
+          (ih (reverse_onto out done) next)
+          (cong
+            (List UInt8)
+            EscapeResult
+            (reverse_onto (reverse_onto out done) (escape_output d next rest))
+            (reverse_onto done (list_append UInt8 out (escape_output d next rest)))
+            (λoctets. MkEscapeResult (list_to_bytes octets) (escape_end d next rest))
+            (reverse_onto_twice out done (escape_output d next rest)));
+    EscapeHalt end ↦ λih. Refl
+  }
+
+theorem decode_onto_agrees
+      (d : EscapeDialect) (done : List UInt8) (state : EscapeState) (xs : List UInt8)
+    : Equal EscapeResult
+        (decode_onto d done state xs)
+        (decoded done (escape_output d state xs) (escape_end d state xs)) =
+  match xs {
+    Nil ↦ Refl;
+    Cons b rest ↦
+      follow_onto_agrees
+        d
+        done
+        rest
+        (escape_step d state b)
+        (λbefore. λnext. decode_onto_agrees d before next rest)
+  }
+
+theorem decode_agrees
+      (d : EscapeDialect) (text : Bytes)
+    : Equal EscapeResult
+        (decode_backslash_escapes d text)
+        (escape_list_result d (bytes_to_list text)) =
+  decode_onto_agrees d (Nil UInt8) EscapeText (bytes_to_list text)
+
+theorem decode_view
+      (d : EscapeDialect)
+      (text : Bytes)
+      (xs : List UInt8)
+      (viewed : Equal (List UInt8) (bytes_to_list text) xs)
+    : Equal EscapeResult (decode_backslash_escapes d text) (escape_list_result d xs) =
+  trans
+    EscapeResult
+    (decode_backslash_escapes d text)
+    (escape_list_result d (bytes_to_list text))
+    (escape_list_result d xs)
+    (decode_agrees d text)
+    (cong (List UInt8) EscapeResult (bytes_to_list text) xs (escape_list_result d) viewed)
+
 theorem result_cong
       (o1 : List UInt8)
       (o2 : List UInt8)
@@ -506,13 +622,7 @@ theorem decode_list_view
     : Equal EscapeResult
         (decode_backslash_escapes d (list_to_bytes xs))
         (escape_list_result d xs) =
-  cong
-    (List UInt8)
-    EscapeResult
-    (bytes_to_list (list_to_bytes xs))
-    xs
-    (escape_list_result d)
-    (list_bytes_roundtrip xs)
+  decode_view d (list_to_bytes xs) xs (list_bytes_roundtrip xs)
 
 pub theorem decode_plain
       (d : EscapeDialect) (text : Bytes) (free : IsTrue (backslash_free text))
@@ -520,22 +630,28 @@ pub theorem decode_plain
   trans
     EscapeResult
     (decode_backslash_escapes d text)
-    (MkEscapeResult (list_to_bytes (bytes_to_list text)) Exhausted)
+    (escape_list_result d (bytes_to_list text))
     (MkEscapeResult text Exhausted)
-    (result_cong
-      (escape_output d EscapeText (bytes_to_list text))
-      (bytes_to_list text)
-      (escape_end d EscapeText (bytes_to_list text))
-      Exhausted
-      (plain_output d (bytes_to_list text) free)
-      (plain_end d (bytes_to_list text) free))
-    (cong
-      Bytes
+    (decode_agrees d text)
+    (trans
       EscapeResult
-      (list_to_bytes (bytes_to_list text))
-      text
-      (λb. MkEscapeResult b Exhausted)
-      (bytes_list_roundtrip text))
+      (escape_list_result d (bytes_to_list text))
+      (MkEscapeResult (list_to_bytes (bytes_to_list text)) Exhausted)
+      (MkEscapeResult text Exhausted)
+      (result_cong
+        (escape_output d EscapeText (bytes_to_list text))
+        (bytes_to_list text)
+        (escape_end d EscapeText (bytes_to_list text))
+        Exhausted
+        (plain_output d (bytes_to_list text) free)
+        (plain_end d (bytes_to_list text) free))
+      (cong
+        Bytes
+        EscapeResult
+        (list_to_bytes (bytes_to_list text))
+        text
+        (λb. MkEscapeResult b Exhausted)
+        (bytes_list_roundtrip text)))
 
 fn end_stopped (end : EscapeEnd) : Bool =
   match end {
@@ -639,17 +755,40 @@ theorem stop_end
 
 theorem stopped_of
       (d : EscapeDialect)
-      (text : Bytes)
+      (xs : List UInt8)
       (out : Bytes)
-      (stopped : Equal
-        EscapeResult
-        (decode_backslash_escapes d text)
-        (MkEscapeResult out Stopped))
-    : IsTrue (end_stopped (escape_end d EscapeText (bytes_to_list text))) =
+      (stopped : Equal EscapeResult (escape_list_result d xs) (MkEscapeResult out Stopped))
+    : IsTrue (end_stopped (escape_end d EscapeText xs)) =
   J
     (λr _. IsTrue (end_stopped (result_end r)))
     Proved
-    (sym EscapeResult (decode_backslash_escapes d text) (MkEscapeResult out Stopped) stopped)
+    (sym EscapeResult (escape_list_result d xs) (MkEscapeResult out Stopped) stopped)
+
+theorem list_stop
+      (d : EscapeDialect)
+      (xs : List UInt8)
+      (more : List UInt8)
+      (out : Bytes)
+      (stopped : Equal EscapeResult (escape_list_result d xs) (MkEscapeResult out Stopped))
+    : Equal EscapeResult
+        (escape_list_result d (list_append UInt8 xs more))
+        (MkEscapeResult out Stopped) =
+  let halted =
+    stopped_of d xs out stopped
+  in
+    trans
+      EscapeResult
+      (escape_list_result d (list_append UInt8 xs more))
+      (escape_list_result d xs)
+      (MkEscapeResult out Stopped)
+      (result_cong
+        (escape_output d EscapeText (list_append UInt8 xs more))
+        (escape_output d EscapeText xs)
+        (escape_end d EscapeText (list_append UInt8 xs more))
+        (escape_end d EscapeText xs)
+        (stop_output d EscapeText xs more halted)
+        (stop_end d EscapeText xs more halted))
+      stopped
 
 pub theorem decode_stop
       (d : EscapeDialect)
@@ -668,39 +807,27 @@ pub theorem decode_stop
     (decode_backslash_escapes d (bytes_concat text more))
     (escape_list_result d (list_append UInt8 (bytes_to_list text) (bytes_to_list more)))
     (MkEscapeResult out Stopped)
-    (cong
-      (List UInt8)
-      EscapeResult
-      (bytes_to_list (bytes_concat text more))
+    (decode_view
+      d
+      (bytes_concat text more)
       (list_append UInt8 (bytes_to_list text) (bytes_to_list more))
-      (escape_list_result d)
       (bytes_concat_list_view text more))
-    (trans
-      EscapeResult
-      (escape_list_result d (list_append UInt8 (bytes_to_list text) (bytes_to_list more)))
-      (decode_backslash_escapes d text)
-      (MkEscapeResult out Stopped)
-      (result_cong
-        (escape_output
-          d
-          EscapeText
-          (list_append UInt8 (bytes_to_list text) (bytes_to_list more)))
-        (escape_output d EscapeText (bytes_to_list text))
-        (escape_end d EscapeText (list_append UInt8 (bytes_to_list text) (bytes_to_list more)))
-        (escape_end d EscapeText (bytes_to_list text))
-        (stop_output
-          d
-          EscapeText
-          (bytes_to_list text)
-          (bytes_to_list more)
-          (stopped_of d text out stopped))
-        (stop_end
-          d
-          EscapeText
-          (bytes_to_list text)
-          (bytes_to_list more)
-          (stopped_of d text out stopped)))
-      stopped)
+    (list_stop
+      d
+      (bytes_to_list text)
+      (bytes_to_list more)
+      out
+      (trans
+        EscapeResult
+        (escape_list_result d (bytes_to_list text))
+        (decode_backslash_escapes d text)
+        (MkEscapeResult out Stopped)
+        (sym
+          EscapeResult
+          (decode_backslash_escapes d text)
+          (escape_list_result d (bytes_to_list text))
+          (decode_agrees d text))
+        stopped))
 
 pub theorem decode_stop_reached
       (d : EscapeDialect) (text : Bytes) (free : IsTrue (backslash_free text))
@@ -712,12 +839,10 @@ pub theorem decode_stop_reached
     (decode_backslash_escapes d (bytes_concat text stop_escape))
     (escape_list_result d (list_append UInt8 (bytes_to_list text) stop_list))
     (MkEscapeResult text Stopped)
-    (cong
-      (List UInt8)
-      EscapeResult
-      (bytes_to_list (bytes_concat text stop_escape))
+    (decode_view
+      d
+      (bytes_concat text stop_escape)
       (list_append UInt8 (bytes_to_list text) stop_list)
-      (escape_list_result d)
       (trans
         (List UInt8)
         (bytes_to_list (bytes_concat text stop_escape))

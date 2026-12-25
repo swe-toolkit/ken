@@ -273,25 +273,19 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   so the tool prints `echo: write error: Broken pipe` and exits 1.
 - **A closed standard output** takes every write, and the exit is 0. GNU
   prints `echo: write error: Bad file descriptor` and exits 1.
-- **Long arguments in the native program.** With `-e`, one STRING of more
-  than about 300 octets overflows the usual 8 MiB stack, and so do about
-  4,000 STRINGs without it. The program then dies of SIGSEGV. The resource
-  profile given to `ken native-build` also fixes the memory for the whole
-  run; when it runs out, the program exits 1 without a message. The profile
-  in this tool's test has room to decode about 10,000 octets. The
-  interpreter has none of these limits: it decoded 20,000 octets in one
-  STRING.
+- **Many arguments in the native program.** More than about 5,800 STRINGs
+  overflow the usual 8 MiB stack, and the program dies of SIGSEGV. The length
+  of a STRING takes no stack, with or without `-e`.
+- **Memory of the native program.** The resource profile given to
+  `ken native-build` fixes it for the whole run. When it runs out, the
+  program exits 1 without a message. The profile in this tool's test has
+  room to decode about 32,000 octets. The interpreter has neither limit.
 
 ## Authoring findings
 
-- **Decoding is deep recursion.** `escape_output` in
-  `Data.Text.BackslashEscape` is not a tail call, so the native program keeps
-  stack for each octet of a STRING, about 26 KB. That is why the native limit
-  is so low.
 - **A second use of a parameter can repeat the work.** `all_of` was first
   `joined parts parts`. The native program then ran out of memory at half as
-  many decoded octets, 18 STRINGs of 300 octets instead of 36. The output was
-  the same.
+  many decoded octets. The output was the same.
 - **The checking dominates.** A run took about 12 s of processor time in the
   debug build, nearly all of it before `main` starts. `-e` added about 0.4 ms
   for each octet decoded.
