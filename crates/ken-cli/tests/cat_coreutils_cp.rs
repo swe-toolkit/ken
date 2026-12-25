@@ -1,0 +1,1870 @@
+//! APP-COREUTILS-CP: `examples/cp/cp.ken.md`, checked and run.
+//!
+//! The expected output, messages, exit codes and changes to the files are what
+//! GNU coreutils 9.7 `cp` gave with `LC_ALL=C` for the same arguments, files and
+//! mask, recorded as constants. No test runs a `cp` program. The tests named
+//! `*_as_stated` pin the tool's own answers and say what GNU does.
+//!
+//! A `ken run` of this tool spends most of its time checking it. So a row test
+//! checks the tool once, forks, and runs the checked program in one child for
+//! each row, on the real host, with the library function behind `ken run`. The
+//! tests that watch or disturb single system calls go through `ken run` itself,
+//! since they load a library before all others.
+#![cfg(target_os = "linux")]
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Write;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{symlink, FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use ken_elaborator::modules::{discover_source_path, SourcePathKind};
+use ken_elaborator::{ElabEnv, ElabResult};
+
+// One run of `ken run`, checking included. The watchdog leaves room for a shared
+// CI runner.
+const RUN: Duration = Duration::from_secs(300);
+
+// One row in a forked child, without the checking. After a row that is killed the
+// later ones do not run.
+const ROW: Duration = Duration::from_secs(120);
+
+// The stack `ken run` gives its elaboration and evaluation thread
+// (`CLI_ELABORATION_STACK_BYTES` in ken-cli's main.rs). Stated so that these
+// rows run on what the command runs on, not on the harness's default.
+const STACK: usize = 256 * 1024 * 1024;
+
+const TRY: &str = "Try 'cp --help' for more information.";
+
+// What the tool asks for in one read, `chunk_capacity` in its text.
+const CHUNK: usize = 65536;
+
+fn tool() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cp/cp.ken.md")
+}
+
+/// The files of every row: a name, the mode, and the text. A name that ends in a
+/// slash is a folder. `n` and `no` are never there.
+const FILES: [(&str, u32, &str); 29] = [
+    ("a", 0o644, "A\n"),
+    ("b", 0o644, "B\n"),
+    ("x", 0o755, "X\n"),
+    ("d/", 0o755, ""),
+    ("d/i", 0o644, "I\n"),
+    ("d/s/", 0o700, ""),
+    ("d/s/j", 0o644, "J\n"),
+    ("e/", 0o755, ""),
+    ("w", 0, "W\n"),
+    ("r", 0o444, "R\n"),
+    ("p/", 0o755, ""),
+    ("p/q", 0o644, "Q\n"),
+    ("o/", 0o755, ""),
+    ("o/a", 0o644, "O\n"),
+    ("su", 0o6755, "S\n"),
+    ("st/", 0o1777, ""),
+    ("u/", 0o755, ""),
+    ("u/v", 0o644, "U\n"),
+    ("u/z/", 0o755, ""),
+    ("u/z/z", 0o644, "Z\n"),
+    ("u/k", 0, "K\n"),
+    ("m/", 0o755, ""),
+    ("m/d/", 0o755, ""),
+    ("m/d/i", 0o600, "M\n"),
+    ("k/", 0o755, ""),
+    ("k/f", 0o644, "1\n"),
+    ("y/", 0o755, ""),
+    ("y/i/", 0o755, ""),
+    ("t", 0o600, "T\n"),
+];
+
+/// What each link leads to, and its name.
+const LINKS: [(&str, &str); 9] = [
+    ("a", "l"),
+    ("none", "dl"),
+    ("d", "ld"),
+    ("b", "lb"),
+    ("d/s", "lds"),
+    ("loop", "loop"),
+    ("r", "lr"),
+    ("../a", "k/l"),
+    ("/dev/null", "away"),
+];
+
+/// Fills the folder of a row. `h` is a second name of `a`, and `ff` is a pipe.
+fn fill(dir: &Path) {
+    let set = |name: &str, mode| {
+        std::fs::set_permissions(dir.join(name), PermissionsExt::from_mode(mode)).unwrap();
+    };
+    for (name, mode, text) in FILES {
+        match name.strip_suffix('/') {
+            Some(folder) => std::fs::create_dir(dir.join(folder)).unwrap(),
+            None => std::fs::write(dir.join(name), text).unwrap(),
+        }
+        set(name, mode);
+    }
+    for (to, link) in LINKS {
+        symlink(to, dir.join(link)).unwrap();
+    }
+    std::fs::hard_link(dir.join("a"), dir.join("h")).unwrap();
+    let pipe = std::ffi::CString::new(dir.join("ff").as_os_str().as_bytes()).unwrap();
+    // SAFETY: `pipe` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o644) }, 0);
+    set("ff", 0o644);
+    set("p", 0o555);
+    set("u/z", 0);
+}
+
+/// Every name below `dir` with its mode and text, `/` for a folder, or what a
+/// link leads to. A `?` stands for what this user may not read.
+fn left(dir: &Path) -> BTreeMap<String, String> {
+    fn walk(dir: &Path, below: &str, found: &mut BTreeMap<String, String>) {
+        let Ok(entries) = std::fs::read_dir(dir.join(below)) else {
+            return;
+        };
+        for entry in entries {
+            let name = format!("{below}{}", entry.unwrap().file_name().to_str().unwrap());
+            let path = dir.join(&name);
+            let metadata = std::fs::symlink_metadata(&path).unwrap();
+            let mode = metadata.permissions().mode() & 0o7777;
+            let kind = metadata.file_type();
+            let what = if kind.is_symlink() {
+                format!("-> {}", std::fs::read_link(&path).unwrap().display())
+            } else if kind.is_dir() {
+                format!("{mode:o}/")
+            } else if kind.is_fifo() {
+                format!("{mode:o} special")
+            } else {
+                let text = std::fs::read_to_string(&path);
+                format!("{mode:o} {}", text.unwrap_or("?".into()))
+            };
+            if kind.is_dir() {
+                walk(dir, &format!("{name}/"), found);
+            }
+            found.insert(name, what);
+        }
+    }
+    let mut found = BTreeMap::new();
+    walk(dir, "", &mut found);
+    found
+}
+
+/// The difference between two answers of `left`: `NAME WHAT` for what is new or
+/// has changed, and `-NAME` for what has gone.
+fn changes(before: &BTreeMap<String, String>, after: &BTreeMap<String, String>) -> Vec<String> {
+    let gone = before.keys().filter(|name| !after.contains_key(*name));
+    let new = after
+        .iter()
+        .filter(|(name, what)| before.get(*name) != Some(*what));
+    let mut all: Vec<String> = gone.map(|name| format!("-{name}")).collect();
+    all.extend(new.map(|(name, what)| format!("{name} {what}")));
+    all.sort();
+    all
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stdout {
+    Kept,
+    /// `/dev/full`, which refuses every write.
+    Full,
+    /// A pipe that nobody reads.
+    Gone,
+}
+
+/// One run in a folder of its own: its arguments, mask and environment, and what
+/// it must print, return and change.
+struct Row {
+    args: Vec<String>,
+    mask: libc::mode_t,
+    posix: bool,
+    stdout_is: Stdout,
+    code: i32,
+    /// The lines on stdout and stderr, in any order. The order of a folder's
+    /// entries has a test of its own.
+    stdout: Vec<String>,
+    stderr: Vec<String>,
+    changes: Vec<String>,
+}
+
+fn sorted<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut lines: Vec<String> = lines.into_iter().map(str::to_owned).collect();
+    lines.sort();
+    lines
+}
+
+/// A row with these messages and changes. It ends with exit code 1 if there is a
+/// message that is more than a warning.
+fn row(args: &[&str], stdout: &str, messages: &[&str], changes: &[&str]) -> Row {
+    let failures = messages.iter().filter(|why| !why.starts_with("warning: "));
+    Row {
+        args: args.iter().map(|&arg| arg.to_owned()).collect(),
+        mask: 0o022,
+        posix: false,
+        stdout_is: Stdout::Kept,
+        code: (failures.count() > 0).into(),
+        stdout: sorted(stdout.lines()),
+        stderr: {
+            let mut lines: Vec<String> = messages.iter().map(|why| format!("cp: {why}")).collect();
+            lines.sort();
+            lines
+        },
+        changes: sorted(changes.iter().copied()),
+    }
+}
+
+/// The arguments of a table entry, which have no spaces in them.
+fn words(args: &str) -> Vec<&str> {
+    args.split(' ').filter(|word| !word.is_empty()).collect()
+}
+
+/// A row that refuses its arguments with this line and GNU's `Try` line.
+fn misuse(args: &str, why: &str) -> Row {
+    let mut row = row(&words(args), "", &[why], &[]);
+    row.stderr.insert(0, TRY.into());
+    row
+}
+
+type Case = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+fn rows_of(table: &[Case], mask: libc::mode_t) -> Vec<Row> {
+    let one = |(args, stdout, why, changes): &Case| Row {
+        mask,
+        ..row(&words(args), stdout, why, changes)
+    };
+    table.iter().map(one).collect()
+}
+
+type Program = (ElabEnv, Vec<ElabResult>);
+
+/// Checks the tool the way `ken run` does.
+fn checked_tool() -> Program {
+    let found = discover_source_path(&tool()).expect("the tool exists");
+    let source = std::fs::read_to_string(&found.canonical).expect("read the tool");
+    let SourcePathKind::Isolated(root) = found.kind else {
+        panic!("the tool is not a catalog package");
+    };
+    let roots: Vec<PathBuf> = root.into_iter().collect();
+    let mut env = ElabEnv::new().expect("elaborator starts");
+    let results = env
+        .elaborate_isolated_ken_md_file_strict_v1(&roots, &source)
+        .unwrap_or_else(|error| panic!("the tool does not check: {error:?}"));
+    (env, results)
+}
+
+/// Runs `main` of the checked program for `row` in this forked child, whose
+/// standard streams, mask and working directory it replaces.
+fn run_row(program: Program, row: &Row, dir: &Path, streams: [File; 3]) -> Result<i32, String> {
+    let (env, results) = program;
+    for (file, stream) in streams.iter().zip(0..) {
+        // SAFETY: both descriptors are open, and this process is a forked
+        // child whose standard streams nothing else uses.
+        if unsafe { libc::dup2(file.as_raw_fd(), stream) } != stream {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+    }
+    drop(streams);
+    std::env::set_current_dir(dir).map_err(|error| error.to_string())?;
+    // SAFETY: `umask` only sets the mask of this process.
+    unsafe { libc::umask(row.mask) };
+    let mut environment: Vec<(Vec<u8>, Vec<u8>)> = vec![(b"LC_ALL".into(), b"C".into())];
+    if row.posix {
+        environment.push((b"POSIXLY_CORRECT".into(), Vec::new()));
+    }
+    let args: Vec<Vec<u8>> = row.args.iter().map(|arg| arg.clone().into()).collect();
+    let seen = ken_cli::run_elaborated_program_effect_observation(
+        env,
+        results,
+        &args,
+        &environment,
+        dir.as_os_str().as_bytes(),
+        &mut ken_interp::PosixHost::new(),
+    )
+    .map_err(|error| format!("run error: {error:?}"))?;
+    if let Some(error) = seen.terminal_error {
+        return Err(format!("terminal error: {error:?}"));
+    }
+    // As the exit of `ken run` does.
+    let _ = std::io::stdout().flush();
+    Ok(seen.exit_status)
+}
+
+/// Checks the tool once, runs every row in its own child process, and fails
+/// with all the rows that differ.
+fn check_rows(name: &'static str, rows: Vec<Row>) {
+    let worker = std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || differing_rows(name, &rows))
+        .unwrap();
+    let failures = worker.join().expect("the row runner finished");
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
+    let started = Instant::now();
+    let program = checked_tool();
+    eprintln!("{name}: checked: {:?}", started.elapsed());
+    let mut failures = Vec::new();
+    let mut longest = Duration::ZERO;
+    for row in rows {
+        let begun = Instant::now();
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let out = tempfile::tempdir_in("/tmp").unwrap();
+        fill(dir.path());
+        let before = left(dir.path());
+        let at = |name: &str| out.path().join(name);
+        let stdout = match row.stdout_is {
+            Stdout::Kept => File::create(at("stdout")).unwrap(),
+            Stdout::Full => File::options().write(true).open("/dev/full").unwrap(),
+            // The reader is dropped here.
+            Stdout::Gone => File::from(OwnedFd::from(std::io::pipe().unwrap().1)),
+        };
+        let stdin = File::open("/dev/null").unwrap();
+        let streams = [stdin, stdout, File::create(at("stderr")).unwrap()];
+        // The child writes through its copy of this process's standard
+        // streams. Holding both locks across the fork, with nothing buffered,
+        // means that no other thread holds one in the child, which has only
+        // this thread and may take them again.
+        let mut stdout = std::io::stdout().lock();
+        let stderr = std::io::stderr().lock();
+        stdout.flush().unwrap();
+        // SAFETY: the child runs only the interpreter, which starts no thread
+        // and takes no lock of the harness's but the two held here. It leaves
+        // through `_exit`, so it never returns into the harness. glibc keeps
+        // the allocator usable in a forked child.
+        let child = unsafe { libc::fork() };
+        assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
+        if child == 0 {
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_row(program, row, dir.path(), streams)
+            }));
+            let (name, text) = match ran {
+                Ok(Ok(code)) => ("code", code.to_string()),
+                Ok(Err(error)) => ("error", error),
+                Err(_) => ("error", "panic".to_owned()),
+            };
+            // The mask of the row may not keep the harness from reading this.
+            // SAFETY: `umask` only sets the mask of this process.
+            unsafe { libc::umask(0o022) };
+            let _ = std::fs::write(at(name), text);
+            // SAFETY: `_exit` ends the child at once, without unwinding.
+            unsafe { libc::_exit(0) };
+        }
+        drop((stdout, stderr));
+        let ended = wait_for(child);
+        longest = longest.max(begun.elapsed());
+        let read = |name: &str| std::fs::read_to_string(at(name)).unwrap_or_default();
+        let args = &row.args;
+        if ended != Some(0) || !read("error").is_empty() {
+            failures.push(format!("{args:?}: {ended:?}: {}", read("error")));
+            if ended.is_none() {
+                break;
+            }
+            continue;
+        }
+        let mut wrong = Vec::new();
+        let mut compare = |what: &str, seen: Vec<String>, expected: &Vec<String>| {
+            if seen != *expected {
+                wrong.push(format!("{what} {seen:?}\n  expected {expected:?}"));
+            }
+        };
+        compare("exit", vec![read("code")], &vec![row.code.to_string()]);
+        compare("stderr", sorted(read("stderr").lines()), &row.stderr);
+        if row.stdout_is == Stdout::Kept {
+            compare("stdout", sorted(read("stdout").lines()), &row.stdout);
+        }
+        compare("changes", changes(&before, &left(dir.path())), &row.changes);
+        if !wrong.is_empty() {
+            failures.push(format!("{args:?} {:o}\n  {}", row.mask, wrong.join("\n  ")));
+        }
+        open_up(dir.path());
+    }
+    eprintln!(
+        "{name}: {} rows: {:?}, the longest {longest:?} (watchdog {ROW:?})",
+        rows.len(),
+        started.elapsed()
+    );
+    failures
+}
+
+/// Lets the harness remove every folder below `dir`.
+fn open_up(dir: &Path) {
+    let _ = std::fs::set_permissions(dir, PermissionsExt::from_mode(0o700));
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            open_up(&entry.path());
+        }
+    }
+}
+
+/// The child's exit code, or None if it was killed, by this watchdog or
+/// otherwise.
+fn wait_for(child: libc::pid_t) -> Option<i32> {
+    let started = Instant::now();
+    let mut status: libc::c_int = 0;
+    loop {
+        // SAFETY: `child` is this process's own child and is waited for only
+        // here; `status` is a valid out-pointer.
+        let waited = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
+        if waited == child {
+            return libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status));
+        }
+        let error = std::io::Error::last_os_error();
+        assert!(
+            waited == 0 || error.kind() == std::io::ErrorKind::Interrupted,
+            "waitpid: {error}"
+        );
+        if started.elapsed() > ROW {
+            // SAFETY: the child has not been reaped, so the id is still its own.
+            unsafe { libc::kill(child, libc::SIGKILL) };
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// AC-1. Promise class: normative compatibility vector (what GNU copies, with
+/// which mode, and what it prints).
+#[test]
+fn files_are_copied_as_by_gnu() {
+    let table: &[Case] = &[
+        ("a n", "", &[], &["n 644 A\n"]),
+        ("a b", "", &[], &["b 644 A\n"]),
+        ("a e", "", &[], &["e/a 644 A\n"]),
+        ("a e/", "", &[], &["e/a 644 A\n"]),
+        ("a e/n", "", &[], &["e/n 644 A\n"]),
+        ("a no", "", &[], &["no 644 A\n"]),
+        ("a ld", "", &[], &["d/a 644 A\n"]),
+        ("a ld/", "", &[], &["d/a 644 A\n"]),
+        ("a ld/n", "", &[], &["d/n 644 A\n"]),
+        ("a lb", "", &[], &["b 644 A\n"]),
+        ("a e/.", "", &[], &["e/a 644 A\n"]),
+        ("l n", "", &[], &["n 644 A\n"]),
+        ("l e", "", &[], &["e/l 644 A\n"]),
+        ("lb n", "", &[], &["n 644 B\n"]),
+        ("x n", "", &[], &["n 755 X\n"]),
+        ("x b", "", &[], &["b 644 X\n"]),
+        ("t n", "", &[], &["n 600 T\n"]),
+        ("su n", "", &[], &["n 755 S\n"]),
+        ("su b", "", &[], &["b 644 S\n"]),
+        ("r n", "", &[], &["n 444 R\n"]),
+        ("-- a n", "", &[], &["n 644 A\n"]),
+        ("a n -r", "", &[], &["n 644 A\n"]),
+        ("-T a n", "", &[], &["n 644 A\n"]),
+        ("-T a b", "", &[], &["b 644 A\n"]),
+        ("-T l n", "", &[], &["n 644 A\n"]),
+        ("-T -T a n", "", &[], &["n 644 A\n"]),
+        ("-f a b", "", &[], &["b 644 A\n"]),
+        ("-f a lb", "", &[], &["b 644 A\n"]),
+        ("-f a w", "", &[], &["w 644 A\n"]),
+        ("-f a r", "", &[], &["r 644 A\n"]),
+        ("-f a p/q", "", &[], &["p/q 644 A\n"]),
+        ("-f a d", "", &[], &["d/a 644 A\n"]),
+        ("-f a loop", "", &[], &["loop 644 A\n"]),
+        ("-fv a r", "'a' -> 'r'\nremoved 'r'\n", &[], &["r 644 A\n"]),
+        ("-fv a w", "'a' -> 'w'\nremoved 'w'\n", &[], &["w 644 A\n"]),
+        (
+            "-fv a loop",
+            "'a' -> 'loop'\nremoved 'loop'\n",
+            &[],
+            &["loop 644 A\n"],
+        ),
+        (
+            "-fv a lr",
+            "'a' -> 'lr'\nremoved 'lr'\n",
+            &[],
+            &["lr 644 A\n"],
+        ),
+        (
+            "-frv k/f r",
+            "'k/f' -> 'r'\nremoved 'r'\n",
+            &[],
+            &["r 644 1\n"],
+        ),
+        ("-fv a b", "'a' -> 'b'\n", &[], &["b 644 A\n"]),
+        ("-r su n", "", &[], &["n 755 S\n"]),
+        ("-n a b", "", &[], &[]),
+        ("-n a n", "", &[], &["n 644 A\n"]),
+        ("-n a e", "", &[], &["e/a 644 A\n"]),
+        ("-n a d/i", "", &[], &[]),
+        ("-n w b", "", &[], &[]),
+        ("-n a a", "", &[], &[]),
+        ("-n a h", "", &[], &[]),
+        ("-n a l", "", &[], &[]),
+        ("-n a ff", "", &[], &[]),
+        ("-nT a d", "", &[], &[]),
+        ("-n -f a b", "", &[], &[]),
+        ("-f -n a r", "", &[], &[]),
+        ("-v a n", "'a' -> 'n'\n", &[], &["n 644 A\n"]),
+        ("-v a ld", "'a' -> 'ld/a'\n", &[], &["d/a 644 A\n"]),
+        ("-v ./a e", "'./a' -> 'e/a'\n", &[], &["e/a 644 A\n"]),
+        ("-v o//a e", "'o//a' -> 'e/a'\n", &[], &["e/a 644 O\n"]),
+        ("-v a e//", "'a' -> 'e/a'\n", &[], &["e/a 644 A\n"]),
+        ("-v a e/.", "'a' -> 'e/./a'\n", &[], &["e/a 644 A\n"]),
+        ("-vvv a n", "'a' -> 'n'\n", &[], &["n 644 A\n"]),
+        ("a p/q", "", &[], &["p/q 644 A\n"]),
+        ("d/i e", "", &[], &["e/i 644 I\n"]),
+    ];
+    let mut rows = rows_of(table, 0o022);
+    // With POSIXLY_CORRECT the first operand ends the options.
+    let mut posix = row(
+        &["a", "e", "-v"],
+        "",
+        &["target '-v': No such file or directory"],
+        &[],
+    );
+    posix.posix = true;
+    rows.push(posix);
+    rows.push(row(&["a", "n m"], "", &[], &["n m 644 A\n"]));
+    rows.push(row(
+        &["-r", "d", ""],
+        "",
+        &[],
+        &["i 644 I\n", "s 700/", "s/j 644 J\n"],
+    ));
+    check_rows("files_are_copied_as_by_gnu", rows);
+}
+
+/// AC-1. Promise class: normative compatibility vector (several sources, and
+/// which of them is refused).
+#[test]
+fn several_sources_match_gnu() {
+    let table: &[Case] = &[
+        ("a b e", "", &[], &["e/a 644 A\n", "e/b 644 B\n"]),
+        (
+            "-v a b e",
+            "'a' -> 'e/a'\n'b' -> 'e/b'\n",
+            &[],
+            &["e/a 644 A\n", "e/b 644 B\n"],
+        ),
+        ("a b e/", "", &[], &["e/a 644 A\n", "e/b 644 B\n"]),
+        ("a b ld", "", &[], &["d/a 644 A\n", "d/b 644 B\n"]),
+        ("a h e", "", &[], &["e/a 644 A\n", "e/h 644 A\n"]),
+        ("a l e", "", &[], &["e/a 644 A\n", "e/l 644 A\n"]),
+        ("l a e", "", &[], &["e/a 644 A\n", "e/l 644 A\n"]),
+        ("-r a h e", "", &[], &["e/a 644 A\n", "e/h 644 A\n"]),
+        ("-t e a b", "", &[], &["e/a 644 A\n", "e/b 644 B\n"]),
+        ("-t ld a b", "", &[], &["d/a 644 A\n", "d/b 644 B\n"]),
+        ("-t lds a", "", &[], &["d/s/a 644 A\n"]),
+        ("-te a", "", &[], &["e/a 644 A\n"]),
+        (
+            "a a e",
+            "",
+            &["warning: source file 'a' specified more than once"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "a ./a e",
+            "",
+            &["warning: source file './a' specified more than once"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "a a a e",
+            "",
+            &[
+                "warning: source file 'a' specified more than once",
+                "warning: source file 'a' specified more than once",
+            ],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "-n a a e",
+            "",
+            &["warning: source file 'a' specified more than once"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "-v a a e",
+            "'a' -> 'e/a'\n",
+            &["warning: source file 'a' specified more than once"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "r r e",
+            "",
+            &["warning: source file 'r' specified more than once"],
+            &["e/r 444 R\n"],
+        ),
+        (
+            "-r d d e",
+            "",
+            &["warning: source directory 'd' specified more than once"],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "-r d ./d e",
+            "",
+            &["warning: source directory './d' specified more than once"],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "a o/a e",
+            "",
+            &["will not overwrite just-created 'e/a' with 'o/a'"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "-f a o/a e",
+            "",
+            &["will not overwrite just-created 'e/a' with 'o/a'"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "-v a o/a e",
+            "'a' -> 'e/a'\n",
+            &["will not overwrite just-created 'e/a' with 'o/a'"],
+            &["e/a 644 A\n"],
+        ),
+        ("-n a o/a e", "", &[], &["e/a 644 A\n"]),
+        (
+            "-r a o/a e",
+            "",
+            &["will not overwrite just-created 'e/a' with 'o/a'"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "o/a a e",
+            "",
+            &["will not overwrite just-created 'e/a' with 'a'"],
+            &["e/a 644 O\n"],
+        ),
+        (
+            "a o/a a e",
+            "",
+            &[
+                "will not overwrite just-created 'e/a' with 'o/a'",
+                "warning: source file 'a' specified more than once",
+            ],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "a no b e",
+            "",
+            &["cannot stat 'no': No such file or directory"],
+            &["e/a 644 A\n", "e/b 644 B\n"],
+        ),
+        (
+            "no no e",
+            "",
+            &[
+                "cannot stat 'no': No such file or directory",
+                "cannot stat 'no': No such file or directory",
+            ],
+            &[],
+        ),
+        (
+            "w w e",
+            "",
+            &[
+                "cannot open 'w' for reading: Permission denied",
+                "warning: source file 'w' specified more than once",
+            ],
+            &[],
+        ),
+        (
+            "d a e",
+            "",
+            &["-r not specified; omitting directory 'd'"],
+            &["e/a 644 A\n"],
+        ),
+        (
+            "d d e",
+            "",
+            &[
+                "-r not specified; omitting directory 'd'",
+                "-r not specified; omitting directory 'd'",
+            ],
+            &[],
+        ),
+        (
+            "-r a w d e",
+            "",
+            &["cannot open 'w' for reading: Permission denied"],
+            &[
+                "e/a 644 A\n",
+                "e/d 755/",
+                "e/d/i 644 I\n",
+                "e/d/s 700/",
+                "e/d/s/j 644 J\n",
+            ],
+        ),
+        ("a b n", "", &["target 'n': No such file or directory"], &[]),
+        (
+            "a b no/",
+            "",
+            &["target 'no/': No such file or directory"],
+            &[],
+        ),
+        ("a b a", "", &["target 'a': Not a directory"], &[]),
+        ("a b lb", "", &["target 'lb': Not a directory"], &[]),
+        ("a a b", "", &["target 'b': Not a directory"], &[]),
+        (
+            "-t no a",
+            "",
+            &["target directory 'no': No such file or directory"],
+            &[],
+        ),
+        (
+            "-t a b",
+            "",
+            &["target directory 'a': Not a directory"],
+            &[],
+        ),
+        (
+            "-t dl a",
+            "",
+            &["target directory 'dl': No such file or directory"],
+            &[],
+        ),
+        (
+            "-t loop a",
+            "",
+            &["target directory 'loop': Too many levels of symbolic links"],
+            &[],
+        ),
+        (
+            "-tno a",
+            "",
+            &["target directory 'no': No such file or directory"],
+            &[],
+        ),
+        (
+            "-t e -t d a",
+            "",
+            &["multiple target directories specified"],
+            &[],
+        ),
+        (
+            "-T -t e a",
+            "",
+            &["cannot combine --target-directory (-t) and --no-target-directory (-T)"],
+            &[],
+        ),
+        (
+            "-Tt e a",
+            "",
+            &["cannot combine --target-directory (-t) and --no-target-directory (-T)"],
+            &[],
+        ),
+        ("-r d a b", "", &["target 'b': Not a directory"], &[]),
+        (
+            "-r d/s d e",
+            "",
+            &["will not create hard link 'e/d/s' to directory 'e/s'"],
+            &["e/d 755/", "e/d/i 644 I\n", "e/s 700/", "e/s/j 644 J\n"],
+        ),
+        (
+            "-r d ld/ e",
+            "",
+            &["will not create hard link 'e/ld' to directory 'e/d'"],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "-r d d/. e",
+            "",
+            &["will not create hard link 'e/.' to directory 'e/d'"],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "-r d d/s e",
+            "",
+            &[],
+            &[
+                "e/d 755/",
+                "e/d/i 644 I\n",
+                "e/d/s 700/",
+                "e/d/s/j 644 J\n",
+                "e/s 700/",
+                "e/s/j 644 J\n",
+            ],
+        ),
+        (
+            "-r d m/d e",
+            "",
+            &[],
+            &["e/d 755/", "e/d/i 644 M\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+    ];
+    let mut rows = rows_of(table, 0o022);
+    let missing = "cannot stat '': No such file or directory";
+    rows.push(row(&["", "a", "e"], "", &[missing], &["e/a 644 A\n"]));
+    let target = "target '': No such file or directory";
+    rows.push(row(&["a", "b", ""], "", &[target], &[]));
+    let folder = "target directory '': No such file or directory";
+    rows.push(row(&["-t", "", "a"], "", &[folder], &[]));
+    check_rows("several_sources_match_gnu", rows);
+}
+
+/// AC-1. Promise class: normative compatibility vector (GNU's messages, and that
+/// nothing changes).
+#[test]
+fn refusals_match_gnu() {
+    let table: &[Case] = &[
+        (
+            "a no/n",
+            "",
+            &["cannot create regular file 'no/n': No such file or directory"],
+            &[],
+        ),
+        (
+            "a no/no/n",
+            "",
+            &["cannot create regular file 'no/no/n': No such file or directory"],
+            &[],
+        ),
+        (
+            "a no/n/",
+            "",
+            &["cannot create regular file 'no/n/': No such file or directory"],
+            &[],
+        ),
+        (
+            "a n/",
+            "",
+            &["cannot create regular file 'n/': Not a directory"],
+            &[],
+        ),
+        (
+            "a n//",
+            "",
+            &["cannot create regular file 'n//': Not a directory"],
+            &[],
+        ),
+        (
+            "a n/.",
+            "",
+            &["cannot create regular file 'n/.': No such file or directory"],
+            &[],
+        ),
+        (
+            "a e/n/",
+            "",
+            &["cannot create regular file 'e/n/': Not a directory"],
+            &[],
+        ),
+        (
+            "a e/s/n",
+            "",
+            &["cannot create regular file 'e/s/n': No such file or directory"],
+            &[],
+        ),
+        (
+            "a d/i/n",
+            "",
+            &["cannot stat 'd/i/n': Not a directory"],
+            &[],
+        ),
+        ("a d/i/", "", &["cannot stat 'd/i/': Not a directory"], &[]),
+        (
+            "a d/i/.",
+            "",
+            &["cannot stat 'd/i/.': Not a directory"],
+            &[],
+        ),
+        ("a l/", "", &["cannot stat 'l/': Not a directory"], &[]),
+        ("a l/n", "", &["cannot stat 'l/n': Not a directory"], &[]),
+        (
+            "a dl",
+            "",
+            &["not writing through dangling symlink 'dl'"],
+            &[],
+        ),
+        (
+            "a dl/",
+            "",
+            &["cannot create regular file 'dl/': Not a directory"],
+            &[],
+        ),
+        (
+            "-f a dl",
+            "",
+            &["not writing through dangling symlink 'dl'"],
+            &[],
+        ),
+        (
+            "-n a dl",
+            "",
+            &["not writing through dangling symlink 'dl'"],
+            &[],
+        ),
+        (
+            "-r a dl",
+            "",
+            &["not writing through dangling symlink 'dl'"],
+            &[],
+        ),
+        (
+            "no n",
+            "",
+            &["cannot stat 'no': No such file or directory"],
+            &[],
+        ),
+        (
+            "no/ n",
+            "",
+            &["cannot stat 'no/': No such file or directory"],
+            &[],
+        ),
+        ("a/ n", "", &["cannot stat 'a/': Not a directory"], &[]),
+        ("a/x n", "", &["cannot stat 'a/x': Not a directory"], &[]),
+        ("d/i/ n", "", &["cannot stat 'd/i/': Not a directory"], &[]),
+        ("lb/ n", "", &["cannot stat 'lb/': Not a directory"], &[]),
+        (
+            "dl n",
+            "",
+            &["cannot stat 'dl': No such file or directory"],
+            &[],
+        ),
+        (
+            "-n dl n",
+            "",
+            &["cannot stat 'dl': No such file or directory"],
+            &[],
+        ),
+        (
+            "-n no b",
+            "",
+            &["cannot stat 'no': No such file or directory"],
+            &[],
+        ),
+        (
+            "loop n",
+            "",
+            &["cannot stat 'loop': Too many levels of symbolic links"],
+            &[],
+        ),
+        (
+            "a loop",
+            "",
+            &["cannot stat 'loop': Too many levels of symbolic links"],
+            &[],
+        ),
+        (
+            "-n a loop",
+            "",
+            &["cannot stat 'loop': Too many levels of symbolic links"],
+            &[],
+        ),
+        (
+            "-n loop n",
+            "",
+            &["cannot stat 'loop': Too many levels of symbolic links"],
+            &[],
+        ),
+        (
+            "w n",
+            "",
+            &["cannot open 'w' for reading: Permission denied"],
+            &[],
+        ),
+        (
+            "a w",
+            "",
+            &["cannot create regular file 'w': Permission denied"],
+            &[],
+        ),
+        (
+            "-v a w",
+            "'a' -> 'w'\n",
+            &["cannot create regular file 'w': Permission denied"],
+            &[],
+        ),
+        (
+            "a r",
+            "",
+            &["cannot create regular file 'r': Permission denied"],
+            &[],
+        ),
+        (
+            "a p/n",
+            "",
+            &["cannot create regular file 'p/n': Permission denied"],
+            &[],
+        ),
+        (
+            "-f a p/n",
+            "",
+            &["cannot create regular file 'p/n': Permission denied"],
+            &[],
+        ),
+        (
+            "-f a no/n",
+            "",
+            &["cannot create regular file 'no/n': No such file or directory"],
+            &[],
+        ),
+        (
+            "-f a n/",
+            "",
+            &["cannot create regular file 'n/': Not a directory"],
+            &[],
+        ),
+        (
+            "-r a p",
+            "",
+            &["cannot create regular file 'p/a': Permission denied"],
+            &[],
+        ),
+        (
+            "d n",
+            "",
+            &["-r not specified; omitting directory 'd'"],
+            &[],
+        ),
+        (
+            "d e",
+            "",
+            &["-r not specified; omitting directory 'd'"],
+            &[],
+        ),
+        (
+            "-n d b",
+            "",
+            &["-r not specified; omitting directory 'd'"],
+            &[],
+        ),
+        (
+            "-T d n",
+            "",
+            &["-r not specified; omitting directory 'd'"],
+            &[],
+        ),
+        (
+            "-T d a",
+            "",
+            &["-r not specified; omitting directory 'd'"],
+            &[],
+        ),
+        (
+            "-f d/s e",
+            "",
+            &["-r not specified; omitting directory 'd/s'"],
+            &[],
+        ),
+        (
+            ". e",
+            "",
+            &["-r not specified; omitting directory '.'"],
+            &[],
+        ),
+        (
+            "-T a e",
+            "",
+            &["cannot overwrite directory 'e' with non-directory 'a'"],
+            &[],
+        ),
+        (
+            "-T a d",
+            "",
+            &["cannot overwrite directory 'd' with non-directory 'a'"],
+            &[],
+        ),
+        (
+            "-T a ld",
+            "",
+            &["cannot overwrite directory 'ld' with non-directory 'a'"],
+            &[],
+        ),
+        (
+            "-v a no/n",
+            "'a' -> 'no/n'\n",
+            &["cannot create regular file 'no/n': No such file or directory"],
+            &[],
+        ),
+        (
+            "it's n",
+            "",
+            &["cannot stat \"it's\": No such file or directory"],
+            &[],
+        ),
+    ];
+    let usage = [
+        ("", "missing file operand"),
+        ("a", "missing destination file operand after 'a'"),
+        ("-- a", "missing destination file operand after 'a'"),
+        ("a -r", "missing destination file operand after 'a'"),
+        ("-T a", "missing destination file operand after 'a'"),
+        ("-T a b e", "extra operand 'e'"),
+        ("-T a b e x", "extra operand 'e'"),
+        ("-t e", "missing file operand"),
+        ("-t no", "missing file operand"),
+        ("-t", "option requires an argument -- 't'"),
+        ("-rt", "option requires an argument -- 't'"),
+        ("-q a b", "invalid option -- 'q'"),
+    ];
+    let mut rows = rows_of(table, 0o022);
+    rows.extend(usage.map(|(args, why)| misuse(args, why)));
+    let missing = "cannot stat '': No such file or directory";
+    rows.push(row(&["", "n"], "", &[missing], &[]));
+    let unmade = "cannot create regular file '': No such file or directory";
+    rows.push(row(&["a", ""], "", &[unmade], &[]));
+    let folder = "cannot overwrite directory '' with non-directory 'a'";
+    rows.push(row(&["-T", "a", ""], "", &[folder], &[]));
+    check_rows("refusals_match_gnu", rows);
+}
+
+/// AC-1 and AC-5. Promise class: normative compatibility vector (what GNU copies
+/// of a tree, with which modes, and that one entry that cannot be copied does not
+/// stop the rest).
+#[test]
+fn trees_are_copied_as_by_gnu() {
+    let table: &[Case] = &[
+        (
+            "-r d n",
+            "",
+            &[],
+            &["n 755/", "n/i 644 I\n", "n/s 700/", "n/s/j 644 J\n"],
+        ),
+        (
+            "-R d n",
+            "",
+            &[],
+            &["n 755/", "n/i 644 I\n", "n/s 700/", "n/s/j 644 J\n"],
+        ),
+        (
+            "-rR d n",
+            "",
+            &[],
+            &["n 755/", "n/i 644 I\n", "n/s 700/", "n/s/j 644 J\n"],
+        ),
+        (
+            "d -r n",
+            "",
+            &[],
+            &["n 755/", "n/i 644 I\n", "n/s 700/", "n/s/j 644 J\n"],
+        ),
+        (
+            "-v -r d n",
+            "'d' -> 'n'\n'd/i' -> 'n/i'\n'd/s' -> 'n/s'\n'd/s/j' -> 'n/s/j'\n",
+            &[],
+            &["n 755/", "n/i 644 I\n", "n/s 700/", "n/s/j 644 J\n"],
+        ),
+        (
+            "-rv d e",
+            "'d' -> 'e/d'\n'd/i' -> 'e/d/i'\n'd/s' -> 'e/d/s'\n'd/s/j' -> 'e/d/s/j'\n",
+            &[],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "-rv d/ e",
+            "'d/' -> 'e/d'\n'd/i' -> 'e/d/i'\n'd/s' -> 'e/d/s'\n'd/s/j' -> 'e/d/s/j'\n",
+            &[],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "-rv d// e//",
+            "'d//' -> 'e/d'\n'd/i' -> 'e/d/i'\n'd/s' -> 'e/d/s'\n'd/s/j' -> 'e/d/s/j'\n",
+            &[],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "-rv d/. e",
+            "'d/./i' -> 'e/./i'\n'd/./s' -> 'e/./s'\n'd/./s/j' -> 'e/./s/j'\n",
+            &[],
+            &["e/i 644 I\n", "e/s 700/", "e/s/j 644 J\n"],
+        ),
+        (
+            "-rv d/. n",
+            "'d/.' -> 'n'\n'd/./i' -> 'n/i'\n'd/./s' -> 'n/s'\n'd/./s/j' -> 'n/s/j'\n",
+            &[],
+            &["n 755/", "n/i 644 I\n", "n/s 700/", "n/s/j 644 J\n"],
+        ),
+        (
+            "-rv ./d e",
+            "'./d' -> 'e/d'\n'./d/i' -> 'e/d/i'\n'./d/s' -> 'e/d/s'\n'./d/s/j' -> 'e/d/s/j'\n",
+            &[],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "-rvT d ./n/",
+            "'d' -> './n/'\n'd/i' -> './n/i'\n'd/s' -> './n/s'\n'd/s/j' -> './n/s/j'\n",
+            &[],
+            &["n 755/", "n/i 644 I\n", "n/s 700/", "n/s/j 644 J\n"],
+        ),
+        (
+            "-r d n/",
+            "",
+            &[],
+            &["n 755/", "n/i 644 I\n", "n/s 700/", "n/s/j 644 J\n"],
+        ),
+        (
+            "-r ld/ n",
+            "",
+            &[],
+            &["n 755/", "n/i 644 I\n", "n/s 700/", "n/s/j 644 J\n"],
+        ),
+        (
+            "-T -r d e",
+            "",
+            &[],
+            &["e/i 644 I\n", "e/s 700/", "e/s/j 644 J\n"],
+        ),
+        ("-rT p e", "", &[], &["e/q 644 Q\n"]),
+        ("-rT p d", "", &[], &["d/q 644 Q\n"]),
+        ("-rT e p", "", &[], &[]),
+        ("-r p n", "", &[], &["n 555/", "n/q 644 Q\n"]),
+        ("-r p e", "", &[], &["e/p 555/", "e/p/q 644 Q\n"]),
+        ("-r st n", "", &[], &["n 1755/"]),
+        ("-r y n", "", &[], &["n 755/", "n/i 755/"]),
+        (
+            "-r m e",
+            "",
+            &[],
+            &["e/m 755/", "e/m/d 755/", "e/m/d/i 600 M\n"],
+        ),
+        (
+            "-rv m/d d",
+            "'m/d' -> 'd/d'\n'm/d/i' -> 'd/d/i'\n",
+            &[],
+            &["d/d 755/", "d/d/i 600 M\n"],
+        ),
+        ("-rvT m/d d", "'m/d/i' -> 'd/i'\n", &[], &["d/i 644 M\n"]),
+        (
+            "-rvT d m",
+            "'d/i' -> 'm/i'\n'd/s' -> 'm/s'\n'd/s/j' -> 'm/s/j'\n",
+            &[],
+            &["m/i 644 I\n", "m/s 700/", "m/s/j 644 J\n"],
+        ),
+        (
+            "-r d m",
+            "",
+            &[],
+            &["m/d/i 600 I\n", "m/d/s 700/", "m/d/s/j 644 J\n"],
+        ),
+        ("-rn d m", "", &[], &["m/d/s 700/", "m/d/s/j 644 J\n"]),
+        ("-rnT m/d d", "", &[], &[]),
+        ("-rnT m/d y", "", &[], &[]),
+        ("-rnT d d", "", &[], &[]),
+        (
+            "-rvn d e",
+            "'d' -> 'e/d'\n'd/i' -> 'e/d/i'\n'd/s' -> 'e/d/s'\n'd/s/j' -> 'e/d/s/j'\n",
+            &[],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        ("-rT d/s d", "", &[], &["d/j 644 J\n"]),
+        (
+            "-r d e/no/x",
+            "",
+            &["cannot create directory 'e/no/x': No such file or directory"],
+            &[],
+        ),
+        (
+            "-r d no/n",
+            "",
+            &["cannot create directory 'no/n': No such file or directory"],
+            &[],
+        ),
+        (
+            "-r d no/n/",
+            "",
+            &["cannot create directory 'no/n/': No such file or directory"],
+            &[],
+        ),
+        (
+            "-r d n/.",
+            "",
+            &["cannot create directory 'n/.': No such file or directory"],
+            &[],
+        ),
+        (
+            "-r d p",
+            "",
+            &["cannot create directory 'p/d': Permission denied"],
+            &[],
+        ),
+        (
+            "-rT d/s p",
+            "",
+            &["cannot create regular file 'p/j': Permission denied"],
+            &[],
+        ),
+        (
+            "-r d a",
+            "",
+            &["cannot overwrite non-directory 'a' with directory 'd'"],
+            &[],
+        ),
+        ("-r d a/", "", &["cannot stat 'a/': Not a directory"], &[]),
+        ("-r d a/n", "", &["cannot stat 'a/n': Not a directory"], &[]),
+        (
+            "-r d/. a",
+            "",
+            &["cannot overwrite non-directory 'a' with directory 'd/.'"],
+            &[],
+        ),
+        (
+            "-rf d a",
+            "",
+            &["cannot overwrite non-directory 'a' with directory 'd'"],
+            &[],
+        ),
+        (
+            "-rn d b",
+            "",
+            &["cannot overwrite non-directory 'b' with directory 'd'"],
+            &[],
+        ),
+        (
+            "-r d lb",
+            "",
+            &["cannot overwrite non-directory 'lb' with directory 'd'"],
+            &[],
+        ),
+        (
+            "-r d dl",
+            "",
+            &["cannot overwrite non-directory 'dl' with directory 'd'"],
+            &[],
+        ),
+        (
+            "-r d dl/",
+            "",
+            &["cannot create directory 'dl/': File exists"],
+            &[],
+        ),
+        (
+            "-r d loop",
+            "",
+            &["cannot overwrite non-directory 'loop' with directory 'd'"],
+            &[],
+        ),
+        (
+            "-rf d dl",
+            "",
+            &["cannot overwrite non-directory 'dl' with directory 'd'"],
+            &[],
+        ),
+        (
+            "-rT d lds",
+            "",
+            &["cannot overwrite non-directory 'lds' with directory 'd'"],
+            &[],
+        ),
+        (
+            "-rT y d",
+            "",
+            &["cannot overwrite non-directory 'd/i' with directory 'y/i'"],
+            &[],
+        ),
+        (
+            "-rT m/d y",
+            "",
+            &["cannot overwrite directory 'y/i' with non-directory 'm/d/i'"],
+            &[],
+        ),
+        (
+            "-rv u n",
+            "'u' -> 'n'\n'u/k' -> 'n/k'\n'u/v' -> 'n/v'\n'u/z' -> 'n/z'\n",
+            &[
+                "cannot access 'u/z': Permission denied",
+                "cannot open 'u/k' for reading: Permission denied",
+            ],
+            &["n 755/", "n/v 644 U\n", "n/z 0/"],
+        ),
+        (
+            "-r u/z n",
+            "",
+            &["cannot access 'u/z': Permission denied"],
+            &["n 0/"],
+        ),
+        (
+            "-rT u e",
+            "",
+            &[
+                "cannot access 'u/z': Permission denied",
+                "cannot open 'u/k' for reading: Permission denied",
+            ],
+            &["e/v 644 U\n", "e/z 0/"],
+        ),
+        (
+            "-r no n",
+            "",
+            &["cannot stat 'no': No such file or directory"],
+            &[],
+        ),
+        (
+            "-r d/i/x n",
+            "",
+            &["cannot stat 'd/i/x': Not a directory"],
+            &[],
+        ),
+    ];
+    check_rows("trees_are_copied_as_by_gnu", rows_of(table, 0o022));
+}
+
+/// AC-2. Promise class: normative compatibility vector (GNU's messages), and
+/// durable invariant.
+///
+/// MEASURED: for source and copy that are one file, by the same path, another
+/// path, a link, a hard link or a folder's link, the message and that no file
+/// has changed, its text included. CLAIMED: a copy never empties its source. THE
+/// GAP: no row changes a name while the tool runs. The tool writes in place and
+/// cuts at the end, so that would lose nothing either, but it is not shown here.
+#[test]
+fn a_copy_never_empties_its_source() {
+    let table: &[Case] = &[
+        ("a a", "", &["'a' and 'a' are the same file"], &[]),
+        ("a ./a", "", &["'a' and './a' are the same file"], &[]),
+        ("a .", "", &["'a' and './a' are the same file"], &[]),
+        ("a ./", "", &["'a' and './a' are the same file"], &[]),
+        ("-T a a", "", &["'a' and 'a' are the same file"], &[]),
+        ("-f a a", "", &["'a' and 'a' are the same file"], &[]),
+        ("-r a a", "", &["'a' and 'a' are the same file"], &[]),
+        ("a h", "", &["'a' and 'h' are the same file"], &[]),
+        ("-f a h", "", &["'a' and 'h' are the same file"], &[]),
+        ("-f h a", "", &["'h' and 'a' are the same file"], &[]),
+        ("a l", "", &["'a' and 'l' are the same file"], &[]),
+        ("-f a l", "", &["'a' and 'l' are the same file"], &[]),
+        ("-T a l", "", &["'a' and 'l' are the same file"], &[]),
+        ("l a", "", &["'l' and 'a' are the same file"], &[]),
+        ("-f l a", "", &["'l' and 'a' are the same file"], &[]),
+        ("l l", "", &["'l' and 'l' are the same file"], &[]),
+        ("b lb", "", &["'b' and 'lb' are the same file"], &[]),
+        ("w w", "", &["'w' and 'w' are the same file"], &[]),
+        ("r r", "", &["'r' and 'r' are the same file"], &[]),
+        ("-f r r", "", &["'r' and 'r' are the same file"], &[]),
+        ("-r a l", "", &["'a' and 'l' are the same file"], &[]),
+        ("-r a h", "", &["'a' and 'h' are the same file"], &[]),
+        ("d/i ld", "", &["'d/i' and 'ld/i' are the same file"], &[]),
+        ("ld/i d", "", &["'ld/i' and 'd/i' are the same file"], &[]),
+        (
+            "-t ld d/i",
+            "",
+            &["'d/i' and 'ld/i' are the same file"],
+            &[],
+        ),
+        ("-rT d d", "", &["'d' and 'd' are the same file"], &[]),
+        ("-rT d ./d", "", &["'d' and './d' are the same file"], &[]),
+        ("-rT d ld", "", &["'d' and 'ld' are the same file"], &[]),
+        ("-r d/s d", "", &["'d/s' and 'd/s' are the same file"], &[]),
+    ];
+    check_rows("a_copy_never_empties_its_source", rows_of(table, 0o022));
+}
+
+/// AC-1 and AC-3. Promise class: normative compatibility vector (GNU's modes
+/// under four masks).
+#[test]
+fn modes_follow_the_source_and_the_mask() {
+    let mut rows = Vec::new();
+    let mut under = |mask, table: &[Case]| rows.extend(rows_of(table, mask));
+    under(
+        0o077,
+        &[
+            ("a n", "", &[], &["n 600 A\n"]),
+            ("x n", "", &[], &["n 700 X\n"]),
+            ("t n", "", &[], &["n 600 T\n"]),
+            ("su n", "", &[], &["n 700 S\n"]),
+            ("r n", "", &[], &["n 400 R\n"]),
+            ("-f a r", "", &[], &["r 600 A\n"]),
+            (
+                "-r d n",
+                "",
+                &[],
+                &["n 700/", "n/i 600 I\n", "n/s 700/", "n/s/j 600 J\n"],
+            ),
+            ("-r st n", "", &[], &["n 1700/"]),
+            ("-r p n", "", &[], &["n 500/", "n/q 600 Q\n"]),
+            (
+                "-r d e",
+                "",
+                &[],
+                &["e/d 700/", "e/d/i 600 I\n", "e/d/s 700/", "e/d/s/j 600 J\n"],
+            ),
+        ],
+    );
+    under(
+        0o027,
+        &[
+            ("a n", "", &[], &["n 640 A\n"]),
+            ("x n", "", &[], &["n 750 X\n"]),
+            ("t n", "", &[], &["n 600 T\n"]),
+            ("su n", "", &[], &["n 750 S\n"]),
+            ("r n", "", &[], &["n 440 R\n"]),
+            ("-f a r", "", &[], &["r 640 A\n"]),
+            (
+                "-r d n",
+                "",
+                &[],
+                &["n 750/", "n/i 640 I\n", "n/s 700/", "n/s/j 640 J\n"],
+            ),
+            ("-r st n", "", &[], &["n 1750/"]),
+            ("-r p n", "", &[], &["n 550/", "n/q 640 Q\n"]),
+            (
+                "-r d e",
+                "",
+                &[],
+                &["e/d 750/", "e/d/i 640 I\n", "e/d/s 700/", "e/d/s/j 640 J\n"],
+            ),
+        ],
+    );
+    under(
+        0,
+        &[
+            ("a n", "", &[], &["n 644 A\n"]),
+            ("x n", "", &[], &["n 755 X\n"]),
+            ("t n", "", &[], &["n 600 T\n"]),
+            ("su n", "", &[], &["n 755 S\n"]),
+            ("r n", "", &[], &["n 444 R\n"]),
+            ("-f a r", "", &[], &["r 644 A\n"]),
+            (
+                "-r d n",
+                "",
+                &[],
+                &["n 755/", "n/i 644 I\n", "n/s 700/", "n/s/j 644 J\n"],
+            ),
+            ("-r st n", "", &[], &["n 1777/"]),
+            ("-r p n", "", &[], &["n 555/", "n/q 644 Q\n"]),
+            (
+                "-r d e",
+                "",
+                &[],
+                &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+            ),
+        ],
+    );
+    under(
+        0o200,
+        &[
+            ("a n", "", &[], &["n 444 A\n"]),
+            ("x n", "", &[], &["n 555 X\n"]),
+            ("t n", "", &[], &["n 400 T\n"]),
+            ("su n", "", &[], &["n 555 S\n"]),
+            ("r n", "", &[], &["n 444 R\n"]),
+            ("-f a r", "", &[], &["r 444 A\n"]),
+            (
+                "-r d n",
+                "",
+                &[],
+                &["n 555/", "n/i 444 I\n", "n/s 500/", "n/s/j 444 J\n"],
+            ),
+            ("-r st n", "", &[], &["n 1577/"]),
+            ("-r p n", "", &[], &["n 555/", "n/q 444 Q\n"]),
+            (
+                "-r d e",
+                "",
+                &[],
+                &["e/d 555/", "e/d/i 444 I\n", "e/d/s 500/", "e/d/s/j 444 J\n"],
+            ),
+        ],
+    );
+    check_rows("modes_follow_the_source_and_the_mask", rows);
+}
+
+/// AC-1. Promise class: normative compatibility vector (GNU's exit code and
+/// message when a `-v` line is lost, and that the copies are made all the same).
+#[test]
+fn lost_lines_match_gnu() {
+    let with_reason = "write error: No space left on device";
+    let missing = "cannot stat 'no': No such file or directory";
+    let twice = "warning: source file 'a' specified more than once";
+    let omitted = "-r not specified; omitting directory 'd'";
+    let copied: &[&str] = &["e/a 644 A\n"];
+    let table: [(&str, &[&str], &[&str]); 5] = [
+        ("-v a n", &[with_reason], &["n 644 A\n"]),
+        ("-v a a e", &[twice, "write error"], copied),
+        ("-v a d e", &[omitted, "write error"], copied),
+        ("-v no a e", &[missing, with_reason], copied),
+        ("-v a no e", &[missing, "write error"], copied),
+    ];
+    let rows = table.map(|(args, why, changes)| Row {
+        stdout_is: Stdout::Full,
+        ..row(&words(args), "", why, changes)
+    });
+    check_rows("lost_lines_match_gnu", rows.into());
+}
+
+/// Promise class: transition sentinel for the divergences in the tool's text.
+/// Each row says what GNU does. A row retires when the tool gains the option or
+/// the host gains what it lacks here.
+#[test]
+fn each_divergence_is_as_stated() {
+    let of = |args: &str, why: &[&str], changes: &[&str]| row(&words(args), "", why, changes);
+    let link = |name: &str| format!("not copying symbolic link '{name}'");
+    let pipe = "not copying special file 'ff'";
+    let inside =
+        |from: &str, to: &str| format!("cannot copy a directory, '{from}', into itself, '{to}'");
+    let denied = |name: &str| format!("cannot stat '{name}': Capability denied");
+    let mut rows = vec![
+        // GNU makes a link.
+        of("-r l n", &[&link("l")], &[]),
+        of("-r a l e", &[&link("l")], &["e/a 644 A\n"]),
+        of("-r l a", &[&link("l")], &[]),
+        of("-r ld n", &[&link("ld")], &[]),
+        of("-r k n", &[&link("k/l")], &["n 755/", "n/f 644 1\n"]),
+        // GNU makes a pipe.
+        of("-r ff n", &[pipe], &[]),
+        of("-r ff a e", &[pipe], &["e/a 644 A\n"]),
+        // GNU reads the pipe, and writes to it.
+        of("ff n", &[pipe], &[]),
+        of("a ff", &["not writing to special file 'ff'"], &[]),
+        // GNU copies a part of the tree first.
+        of("-r d d", &[&inside("d", "d/d")], &[]),
+        of("-r d d/n", &[&inside("d", "d/n")], &[]),
+        of("-r d d/s", &[&inside("d", "d/s/d")], &[]),
+        of("-r d ./d/s/n", &[&inside("d", "./d/s/n")], &[]),
+        of("-r d ld", &[&inside("d", "ld/d")], &[]),
+        of("-rT d d/s", &[&inside("d", "d/s")], &[]),
+        of("-rn d d", &[&inside("d", "d/d")], &[]),
+        of("-r . e", &[&inside(".", "e/.")], &[]),
+        of("-r . d/n", &[&inside(".", "d/n")], &[]),
+        // As GNU, since the link hides where the copy goes.
+        of(
+            "-r d lds",
+            &[&inside("d", "lds/d")],
+            &[
+                "d/s/d 755/",
+                "d/s/d/i 644 I\n",
+                "d/s/d/s 700/",
+                "d/s/d/s/j 644 J\n",
+            ],
+        ),
+        // GNU follows them.
+        of("/dev/null n", &[&denied("/dev/null")], &[]),
+        of("a /n", &["cannot stat '/n': Capability denied"], &[]),
+        of("d/../a n", &[&denied("d/../a")], &[]),
+        of("away n", &[&denied("away")], &[]),
+        of("a away", &[&denied("away")], &[]),
+        // GNU's mode is 644.
+        Row {
+            mask: 0o111,
+            ..of("x n", &[], &["n 755 X\n"])
+        },
+        // GNU's mode is 355.
+        Row {
+            mask: 0o400,
+            ..of("x n", &[], &["n 255 ?"])
+        },
+    ];
+    // GNU takes them all, and prints its own text for the last two.
+    for option in [
+        "-a", "-b", "-d", "-i", "-l", "-p", "-s", "-u", "-x", "-H", "-L", "-P", "-S", "-Z",
+    ] {
+        let why = format!("invalid option -- '{}'", &option[1..]);
+        rows.push(misuse(&format!("{option} a n"), &why));
+    }
+    for option in [
+        "--archive",
+        "--recursive",
+        "--force",
+        "--target-directory=e",
+        "--help",
+        "--version",
+    ] {
+        let why = format!("unrecognized option '{option}'");
+        rows.push(misuse(&format!("{option} a n"), &why));
+    }
+    // GNU ends by SIGPIPE.
+    let mut gone = of("-v a n", &["write error: Broken pipe"], &["n 644 A\n"]);
+    gone.stdout_is = Stdout::Gone;
+    rows.push(gone);
+    check_rows("each_divergence_is_as_stated", rows);
+}
+
+/// What a run of `ken run` came to.
+struct Ran {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+/// Runs the tool through `ken run` in `dir`, with the C functions of `library`
+/// before those of the C library, and stdout where `redirection` puts it.
+fn ken_run(dir: &Path, args: &[&str], library: Option<&str>, redirection: &str) -> Ran {
+    let out = tempfile::tempdir_in("/tmp").unwrap();
+    let output = |name: &str| File::create(out.path().join(name)).unwrap();
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", &format!("umask 022; exec \"$@\" {redirection}"), "sh"])
+        .arg(env!("CARGO_BIN_EXE_ken"))
+        .arg("run")
+        .arg(tool())
+        .arg("--")
+        .args(args)
+        .current_dir(dir)
+        .env_remove("RUST_MIN_STACK")
+        .env_remove("POSIXLY_CORRECT")
+        .stdin(Stdio::null())
+        .stdout(output("stdout"))
+        .stderr(output("stderr"));
+    if let Some(functions) = library {
+        let (source, built) = (out.path().join("lib.c"), out.path().join("lib.so"));
+        let start = "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <errno.h>\n\
+                     #include <fcntl.h>\n#include <stdio.h>\n#include <sys/stat.h>\n\
+                     #include <unistd.h>\n";
+        std::fs::write(&source, format!("{start}{functions}")).unwrap();
+        let mut cc = Command::new("cc");
+        cc.args(["-shared", "-fPIC", "-o"]).arg(&built).arg(&source);
+        assert!(cc.arg("-ldl").status().unwrap().success(), "compile lib.c");
+        command.env("LD_PRELOAD", built);
+    }
+    let started = Instant::now();
+    let mut child = command.spawn().expect("spawn ken run");
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > RUN {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("ken run exceeded {RUN:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    eprintln!("cp {args:?}: {:?} (watchdog {RUN:?})", started.elapsed());
+    let read = |name: &str| std::fs::read_to_string(out.path().join(name)).unwrap();
+    Ran {
+        code: status.code(),
+        stdout: read("stdout"),
+        stderr: read("stderr"),
+    }
+}
+
+/// Octets that differ from one place to the next.
+fn octets(length: usize) -> Vec<u8> {
+    (0..length).map(|at| (at * 7 + at / 251) as u8).collect()
+}
+
+/// Writes a line to `LOG` before each write to a file: the file's mode, its
+/// length, and the offset and length of the write.
+const LOGGING: &str = r#"
+ssize_t pwrite64(int fd, const void *buf, size_t count, off64_t offset) {
+  static ssize_t (*next)(int, const void *, size_t, off64_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "pwrite64");
+  struct stat64 st;
+  fstat64(fd, &st);
+  FILE *log = fopen("LOG", "a");
+  fprintf(log, "%o %ld %ld %zu\n", st.st_mode & 07777, (long)st.st_size, (long)offset, count);
+  fclose(log);
+  return next(fd, buf, count, offset);
+}
+"#;
+
+/// AC-3 and AC-4. Promise class: durable invariant.
+///
+/// MEASURED: the mode and length of the copy before each write, seen from below
+/// the tool, for a new file and for an existing longer one, and the copies'
+/// octets. CLAIMED: a new file has its source's mode before its first octet, a
+/// file longer than the largest read is copied in pieces, and an existing file
+/// is not emptied first. THE GAP: the writes are seen where the C library makes
+/// them, so a write by any other way would not be.
+#[test]
+fn a_copy_has_its_mode_before_its_first_octet() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let long = octets(2 * CHUNK + 5);
+    let source = dir.path().join("private");
+    std::fs::write(&source, &long).unwrap();
+    std::fs::set_permissions(&source, PermissionsExt::from_mode(0o600)).unwrap();
+    let old = dir.path().join("old");
+    std::fs::write(&old, octets(3 * CHUNK)).unwrap();
+    std::fs::set_permissions(&old, PermissionsExt::from_mode(0o640)).unwrap();
+    let log = dir.path().join("LOG");
+    let run = |name: &str| {
+        let library = LOGGING.replace("LOG", log.to_str().unwrap());
+        let ran = ken_run(dir.path(), &["private", name], Some(&library), "");
+        assert_eq!((ran.code, ran.stderr.as_str()), (Some(0), ""));
+        assert!(
+            std::fs::read(dir.path().join(name)).unwrap() == long,
+            "{name}"
+        );
+        let seen = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(&log).unwrap();
+        seen
+    };
+    assert_eq!(
+        run("new"),
+        "600 0 0 65536\n600 65536 65536 65536\n600 131072 131072 5\n"
+    );
+    assert_eq!(
+        run("old"),
+        "640 196608 0 65536\n640 196608 65536 65536\n640 196608 131072 5\n"
+    );
+    let mode = |name: &str| {
+        let metadata = std::fs::metadata(dir.path().join(name)).unwrap();
+        metadata.mode() & 0o7777
+    };
+    assert_eq!((mode("new"), mode("old")), (0o600, 0o640));
+}
+
+/// Fails the call of `name` at the offset of the second piece with `errno`.
+fn failing(name: &str, buffer: &str, errno: &str) -> String {
+    format!(
+        "ssize_t {name}(int fd, {buffer} *buf, size_t count, off64_t offset) {{\n\
+         static ssize_t (*next)(int, {buffer} *, size_t, off64_t) = 0;\n\
+         if (!next) next = dlsym(RTLD_NEXT, \"{name}\");\n\
+         if (offset == {CHUNK}) {{ errno = {errno}; return -1; }}\n\
+         return next(fd, buf, count, offset);\n}}\n"
+    )
+}
+
+/// AC-4. Promise class: normative compatibility vector (the message of GNU for a
+/// failing `read` or `write`, and that the copy ends where the failure was).
+#[test]
+fn a_failure_half_way_is_reported() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let long = octets(2 * CHUNK);
+    std::fs::write(dir.path().join("s"), &long).unwrap();
+    std::fs::write(dir.path().join("old"), octets(3 * CHUNK)).unwrap();
+    let read = failing("pread64", "void", "EIO");
+    let write = failing("pwrite64", "const void", "ENOSPC");
+    for (library, name, why) in [
+        (&read, "new", "error reading 's': Input/output error"),
+        (&read, "old", "error reading 's': Input/output error"),
+        (
+            &write,
+            "old",
+            "error writing 'old': No space left on device",
+        ),
+    ] {
+        let ran = ken_run(dir.path(), &["s", name], Some(library), "");
+        assert_eq!((ran.code, ran.stderr), (Some(1), format!("cp: {why}\n")));
+        let copy = std::fs::read(dir.path().join(name)).unwrap();
+        assert!(copy == long[..CHUNK], "{name}: {} octets", copy.len());
+    }
+}
+
+/// AC-1. Promise class: normative compatibility vector. GNU copies the entries of
+/// a folder in the order of their inode numbers; the names are made in another
+/// order here. A closed standard output takes every line, with exit 0; GNU prints
+/// `write error: Bad file descriptor` and exits 1, which is a stated divergence.
+#[test]
+fn entries_are_copied_in_inode_order() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    std::fs::create_dir(dir.path().join("d")).unwrap();
+    for name in ["f5", "f2", "f9", "f7", "f1", "f8", "f3", "f6", "f4"] {
+        std::fs::write(dir.path().join("d").join(name), name).unwrap();
+    }
+    let mut names: Vec<(u64, String)> = std::fs::read_dir(dir.path().join("d"))
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .map(|entry| {
+            (
+                entry.metadata().unwrap().ino(),
+                entry.file_name().into_string().unwrap(),
+            )
+        })
+        .collect();
+    names.sort();
+    let lines = names
+        .iter()
+        .map(|(_, name)| format!("'d/{name}' -> 'n/{name}'\n"));
+    let expected: String = std::iter::once("'d' -> 'n'\n".into())
+        .chain(lines)
+        .collect();
+    let ran = ken_run(dir.path(), &["-rv", "d", "n"], None, "");
+    assert_eq!(
+        (ran.code, ran.stdout, ran.stderr),
+        (Some(0), expected, String::new())
+    );
+    let closed = ken_run(dir.path(), &["-rv", "d", "m"], None, ">&-");
+    assert_eq!((closed.code, closed.stderr), (Some(0), String::new()));
+    let copied = std::fs::read_dir(dir.path().join("m")).unwrap().count();
+    assert_eq!(copied, names.len());
+}
