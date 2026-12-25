@@ -43,16 +43,16 @@ that is proved here for any numbers.
 
 ## The entry point
 
-The program declares `program capabilities FS AFull`: it reads FILE and creates
-or empties the file of `-o`, both under the working directory. If
-`POSIXLY_CORRECT` is in the environment, even empty, the first operand ends the
-options.
+The program declares `program capabilities FS AFull FollowWithinScope`: it reads
+FILE and creates or empties the file of `-o`, both under the working directory,
+also through a symbolic link that stays there. If `POSIXLY_CORRECT` is in the
+environment, even empty, the first operand ends the options.
 
 FILE is read before the output is opened, so `shuf f -o f` works. With `-n 0`
 nothing is read, not even opened, but the output is.
 
 ```ken
-program capabilities FS AFull
+program capabilities FS AFull FollowWithinScope
 
 import Algorithm.Sorting.Dedup (dedup)
 
@@ -1680,7 +1680,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   octets never change, a short choice from a range ends after 1024 rounds with
   `the random numbers keep repeating`. Both exit 1.
 - **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link fail with `Capability denied`. GNU follows them.
+  `..` and a symbolic link that leaves that directory fail with `Capability
+  denied`. GNU follows them.
 - **A named pipe** as FILE or as the output fails with `Illegal seek` once its
   other end is open, because files are read and written at an offset. GNU reads
   it and writes to it. Standard input and output may be pipes.

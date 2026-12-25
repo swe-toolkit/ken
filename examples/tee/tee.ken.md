@@ -24,15 +24,15 @@ ken run examples/tee/tee.ken.md -- [-a] [-p] [FILE]...
 
 ## The entry point
 
-The program declares `program capabilities FS AFull`, because it creates and
-writes files under the working directory. It uses the interpreter and makes
-no native parity claim.
+The program declares `program capabilities FS AFull FollowWithinScope`, because
+it creates and writes files under the working directory, also through a symbolic
+link that stays there. It uses the interpreter and makes no native parity claim.
 
 `main` reads all the options before it opens a file. Then every FILE is
 opened, in order, before the first read.
 
 ```ken
-program capabilities FS AFull
+program capabilities FS AFull FollowWithinScope
 
 import Capability.Console.Text (read, write)
 
@@ -698,10 +698,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   unknown option and exits 1. GNU accepts `-i`, `--output-error`, shortened
   long names such as `--app`, `--help` and `--version`; the tool does not.
 - **Paths outside the grant.** The host refuses an absolute path, such as
-  `/dev/null`, or one that leaves the working directory through `..`. It
-  also refuses to write through a symbolic link. The tool prints
-  `tee: /dev/null: Capability denied`. GNU writes to all of these. The
-  refusal has no errno, so the text is Ken's own.
+  `/dev/null`, or one that leaves the working directory through `..` or a
+  symbolic link. The tool prints `tee: /dev/null: Capability denied`. GNU writes
+  to all of these. The refusal has no errno, so the text is Ken's own.
 - **A FILE that is a pipe** opens, but has no offsets to write at, so the
   tool prints `Illegal seek` for it and exits 1, with and without `-a`. GNU
   writes to it.

@@ -29,12 +29,13 @@ stays one line.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`: it opens files for
-reading under the working directory and nothing else. `main` collects the
-operands, then digests them in order.
+The program declares `program capabilities FS APartial FollowWithinScope`: it
+opens files for reading under the working directory and nothing else. It follows
+a symbolic link that stays there. `main` collects the operands, then digests
+them in order.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial FollowWithinScope
 
 import Capability.Console.Text (write)
 
@@ -492,10 +493,10 @@ fn t (text : String) : Bytes = bytes_encode text
 - **The empty name.** An empty FILE names the working directory to the host,
   so the tool prints `sha256sum: '': Is a directory`, where GNU prints `No
   such file or directory`.
-- **Reasons without an errno.** `Capability denied` and `Capability
-  revoked` are Ken's refusals, such as for an absolute path, `..` or a
-  symbolic link, which GNU follows. They have no errno. A resource failure
-  that carries no host error prints `Unrecognized error`.
+- **Reasons without an errno.** `Capability denied` and `Capability revoked` are
+  Ken's refusals, such as for an absolute path, `..` or a symbolic link that
+  leaves the working directory. GNU opens such a path. They have no errno. A
+  resource failure that carries no host error prints `Unrecognized error`.
 - **A failed release.** If closing FILE or releasing the read buffer
   fails, the tool prints `sha256sum: NAME: REASON` with the reason for the
   host's error and no digest line for that FILE. It still digests the files

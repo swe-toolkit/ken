@@ -57,9 +57,10 @@ Options may come in any order and may repeat; the last `-w` wins, and `N`
 may be attached, as in `-w8`. `N` is one or more decimal digits with a value
 of at least 1, of any size. Exactly one `FILE` is required.
 
-The entrypoint declares `program capabilities FS APartial`, so it can read
-with the supplied capability but cannot write files. It uses the interpreter
-and makes no native parity claim.
+The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
+it can read with the supplied capability but cannot write files, and it follows
+a symbolic link that stays under the working directory. A link that leaves it is
+refused. It uses the interpreter and makes no native parity claim.
 
 **Divergences from GNU fold.** Measured against coreutils 9.7 under
 `LC_ALL=C`:

@@ -34,20 +34,23 @@ before the next file is read.
   opens and then fails to read, such as a directory, gives `tac: NAME: read
   error: REASON`, with NAME quoted only when it needs quoting. NAME is quoted as
   GNU quotes it. REASON is the C library's text for the host error.
-  Ken's own refusals, such as for an absolute path, `..` or a symbolic link,
-  print `Capability denied` or `Capability revoked`; GNU opens such a path. A
-  failure with no errno prints `Unrecognized error`.
+  Ken's own refusals, such as for an absolute path, `..` or a symbolic link that
+  leaves the working directory, print `Capability denied` or `Capability
+  revoked`; GNU opens such a path. A failure with no errno prints `Unrecognized
+  error`.
   For a directory GNU tac seeks before it reads, so its errno depends on the
   filesystem and may be `Invalid argument` or `Is a directory`; this tool reads,
   and prints `Is a directory`.
 - **2:** Invalid invocation: no file, or an option.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial`, so it can read
-with the supplied capability but cannot write files. It uses the interpreter
-and makes no native parity claim. Standard input and the `-b`, `-r` and `-s`
-options are not supported. An argument that starts with a dash and has more
-after it is an option; a lone dash is a file name.
+The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
+it can read with the supplied capability but cannot write files, and it follows
+a symbolic link that stays under the working directory. A link that leaves it is
+refused. It uses the interpreter and makes no native parity claim. Standard
+input and the `-b`, `-r` and `-s` options are not supported. An argument that
+starts with a dash and has more after it is an option; a lone dash is a file
+name.
 
 **Memory and time grow with the file (GAP).** On a 64 KiB file of 1886
 records (65509 octets), run locally with the debug build of `ken` on a shared

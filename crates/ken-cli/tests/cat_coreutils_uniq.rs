@@ -43,7 +43,7 @@ const HELP: &str = "Try 'uniq --help' for more information.\n";
 const CHUNK: usize = 4096;
 
 /// The files in the folder of every row, besides the folder `d`, the link
-/// `link` to `f` and the named pipe `pipe`. `no` is never there.
+/// `link` to `/dev/null` and the named pipe `pipe`. `no` is never there.
 const FILES: [(&str, &[u8]); 10] = [
     ("f", b"a\na\nb\nB\nc 2\nc 2"),
     ("g", b"x 1 k\ny 1 k\nz 2 k\n"),
@@ -181,7 +181,7 @@ impl Row {
     }
 }
 
-/// Puts FILES, the folders `d` and `that's`, the link `link` to `f` and the named
+/// Puts FILES, the folders `d` and `that's`, the link `link` to `/dev/null` and the named
 /// pipe `pipe` in `dir`.
 fn fill(dir: &Path) {
     for (name, contents) in FILES {
@@ -190,7 +190,7 @@ fn fill(dir: &Path) {
     for name in ["d", "that's"] {
         std::fs::create_dir(dir.join(name)).unwrap();
     }
-    std::os::unix::fs::symlink("f", dir.join("link")).unwrap();
+    std::os::unix::fs::symlink("/dev/null", dir.join("link")).unwrap();
     let pipe = std::ffi::CString::new(dir.join("pipe").as_os_str().as_bytes()).unwrap();
     // SAFETY: `pipe` is a NUL-terminated path that outlives the call.
     assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);

@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS APartial FollowWithinScope
 
 import Algorithm.Sorting.SortedCompare (Compared, FirstOnly, InBoth, SecondOnly, sorted_compare)
 

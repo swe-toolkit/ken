@@ -42,13 +42,13 @@ unfinished last line carry over from each operand to the next.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`: it can read files
-under the working directory and cannot write them. `main` reads the
-arguments, then prints a text of its own, refuses the arguments, or writes
-the operands.
+The program declares `program capabilities FS APartial FollowWithinScope`: it
+can read files under the working directory and cannot write them. It follows a
+symbolic link that stays there. `main` reads the arguments, then prints a text
+of its own, refuses the arguments, or writes the operands.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial FollowWithinScope
 
 import Capability.Console.Text (read, write)
 
@@ -1059,10 +1059,10 @@ otherwise.
   chunk written is there to be read. GNU prints
   `cat: f: input file is output file` and exits 1. Ken's Console says nothing
   about which file standard output is, so the tool cannot compare them.
-- **Files outside the working directory.** Ken's host opens files only
-  under the directory the tool was started in. An absolute path, a path with
-  `..` and any symbolic link print `Capability denied`. GNU reads them; for a
-  link to itself it prints `Too many levels of symbolic links`.
+- **Files outside the working directory.** Ken's host opens files only under the
+  directory the tool was started in. An absolute path, a path with `..` and a
+  symbolic link that leaves that directory print `Capability denied`. GNU reads
+  them.
 - **Named pipes.** `readRange` reads at an offset, which a pipe refuses:
   `cat: p: Illegal seek`. GNU reads the pipe. Standard input may be a pipe.
 - **An empty name** names the working directory here, so it prints

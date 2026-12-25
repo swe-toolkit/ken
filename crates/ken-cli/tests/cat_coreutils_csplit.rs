@@ -1572,11 +1572,11 @@ fn each_divergence_is_as_stated() {
         row(&["../in", "3"]).fails(&[&no_input("../in")]),
         row(&["/etc/passwd", "3"]).fails(&[&no_input("/etc/passwd")]),
         row(&["link", "3"])
-            .given(&[Link("link", "in")])
+            .given(&[Link("link", "/dev/null")])
             .fails(&[&no_input("link")]),
         row(&["-f", "../x", "in", "3"]).fails(&["../x00: Capability denied"]),
         row(&["in", "3"])
-            .given(&[Link("xx01", "other")])
+            .given(&[Link("xx01", "/dev/null")])
             .prints("4\n")
             .fails(&["xx01: Capability denied"]),
         // GNU reads the pipe.

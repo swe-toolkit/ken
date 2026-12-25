@@ -35,14 +35,14 @@ removes LF before decoding and writes the result.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`: it opens one file
-for reading under the working directory and cannot write files. It uses
-the interpreter and makes no native parity claim. `main` reads the
-arguments, and anything it cannot accept ends with the usage line and exit
-2.
+The program declares `program capabilities FS APartial FollowWithinScope`: it
+opens one file for reading under the working directory and cannot write files.
+It follows a symbolic link that stays there. It uses the interpreter and makes
+no native parity claim. `main` reads the arguments, and anything it cannot
+accept ends with the usage line and exit 2.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial FollowWithinScope
 
 import Capability.Console.Text (write)
 
@@ -563,11 +563,11 @@ failed release. Those bullets say so.
   ended by LF.
 - **Write errors.** A failed write exits 3, head's code for it, where GNU
   exits 1. The message is the same.
-- **Reasons without an errno.** `Capability denied` and `Capability
-  revoked` are Ken's refusals, such as for an absolute path, `..` or a
-  symbolic link, which GNU follows. A resource failure with no errno prints
-  `Unrecognized error`; that path needs a host failure and was not measured
-  against GNU.
+- **Reasons without an errno.** `Capability denied` and `Capability revoked` are
+  Ken's refusals, such as for an absolute path, `..` or a symbolic link that
+  leaves the working directory. GNU opens such a path. A resource failure with
+  no errno prints `Unrecognized error`; that path needs a host failure and was
+  not measured against GNU.
 - **The empty name.** An empty FILE names the working directory to the host,
   so the tool prints `base64: read error: Is a directory`, where GNU prints
   `base64: '': No such file or directory`.
