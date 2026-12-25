@@ -564,7 +564,8 @@ fn check_in_proc(programs: &[InProc]) {
 /// first. CLAIMED: an open that follows describes the target or fails; it never
 /// describes the link in its place. THE GAP: the walk refuses these links
 /// itself. One put there between the walk and the open is refused by
-/// `refuse_held_link_v1` and has no row.
+/// `refuse_held_link_v1`, and `a_link_put_in_place_after_the_walk_is_not_described`
+/// in `ken-host` and in `ken-interp` has the rows.
 #[test]
 fn an_open_for_metadata_refuses_a_link_that_cannot_be_read() {
     let refused = UNREADABLE.map(|path| (path, "PermissionDenied"));

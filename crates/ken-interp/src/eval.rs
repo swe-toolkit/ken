@@ -6298,6 +6298,14 @@ fn read_limit(value: &EvalVal) -> Option<Option<u64>> {
     Some((n.sign() != NumSign::Minus).then(|| u64::try_from(n).unwrap_or(u64::MAX)))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What a row changes between the walk of a path and the open of its last
+    /// name, where another process could do the same.
+    static AFTER_WALK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 struct InterpreterHostBackend<'a, H: HostHandler> {
     handler: &'a mut H,
 }
@@ -6347,6 +6355,10 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
                 is_root: false,
             } => return Self::open_held_resource(&directory, request),
         };
+        #[cfg(test)]
+        if let Some(change) = AFTER_WALK.with(|slot| slot.borrow_mut().take()) {
+            change();
+        }
         let leaf = ken_host::PathComponent::new(&leaf)
             .map_err(|error| host_error_v1(error.into_io_error()))?;
         let request = if directory_leaf {
@@ -12964,6 +12976,59 @@ mod trailing_slash_directory_leaf_tests {
                 let found = ken_host::resource_metadata_v1(&held).unwrap().kind;
                 assert_eq!(found, expected, "{policy:?} {path:?}");
             }
+        }
+    }
+
+    /// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
+    ///
+    /// MEASURED: the interpreter's open for metadata of a file that is replaced
+    /// by a link to another file after the walk, and of one that is not, under
+    /// each policy. CLAIMED: an open that follows never describes a link: one
+    /// that the walk did not see is refused. An open that does not follow holds
+    /// the link itself, as it does for any other link. THE GAP: the test makes
+    /// the change, at the moment another process could. `ken-host` has the same
+    /// row for the native open.
+    #[test]
+    fn a_link_put_in_place_after_the_walk_is_not_described() {
+        use capabilities::SymlinkPolicy::{FollowWithinScope, NoFollow};
+        let refused = io(ken_host::IoErrorIdentityV1::PermissionDenied);
+        for (policy, replaced, expected) in [
+            (FollowWithinScope, false, Ok(ken_host::FsNodeKindV1::File)),
+            (FollowWithinScope, true, Err(refused.unwrap())),
+            (NoFollow, true, Ok(ken_host::FsNodeKindV1::Symlink)),
+        ] {
+            let lane = Lane::new("metadata-after-walk");
+            std::fs::write(lane.directory.join("entry"), b"file").unwrap();
+            let capability = lane
+                .host
+                .mint_scoped_fs_cap(
+                    capabilities::AUTH_FULL,
+                    b".",
+                    capabilities::RightSet::METADATA,
+                    policy,
+                )
+                .unwrap();
+            let grant = ken_host::CapabilityGrantV1::mint_root(
+                ken_host::program_caps_fs_trace_identity_v1(),
+                capability,
+                &mut ken_host::RevocationDomain::default(),
+            );
+            let mut handler = PosixHost::new_at(&lane.directory);
+            let backend = InterpreterHostBackend {
+                handler: &mut handler,
+            };
+            let entry = lane.directory.join("entry");
+            let change = move || {
+                if replaced {
+                    std::fs::remove_file(&entry).unwrap();
+                    std::os::unix::fs::symlink("one", &entry).unwrap();
+                }
+            };
+            super::AFTER_WALK.with(|slot| *slot.borrow_mut() = Some(Box::new(change)));
+            let found = backend
+                .open_resource_at(&grant, b"entry", ken_host::OpenRequest::Metadata)
+                .map(|held| ken_host::resource_metadata_v1(&held).unwrap().kind);
+            assert_eq!(found, expected, "{policy:?}, replaced: {replaced}");
         }
     }
 
