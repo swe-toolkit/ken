@@ -1,0 +1,100 @@
+//! A call that performs a HostIO computation, written where native code would
+//! have to keep the computation as data.
+//!
+//! Durable invariant for every row here. MEASURED: `ken run` prints the stated
+//! text and exits as stated; `ken native-build` refuses the program by the lane
+//! `host_computation_as_data`, or builds it and the binary answers as `ken run`
+//! does. CLAIMED: native code never performs such a call at the point where the
+//! computation is only built. THE GAP: two inputs a row; the refused programs
+//! are lawful Ken, so a package that can keep the computation turns their rows
+//! into answers.
+//!
+//! Unguarded, most of these programs built and then trapped, wrote the call's
+//! output early, or answered with another value.
+
+#![cfg(target_os = "linux")]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn fixture(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/rt_native_host_call_as_data")
+        .join(file)
+}
+
+type Answers = [(&'static str, i32); 2];
+
+fn answers(lane: &str, command: impl Fn() -> Command, expected: Answers) {
+    for (argument, (text, status)) in ["ab", "a"].into_iter().zip(expected) {
+        let output = command().arg(argument).output().unwrap();
+        assert_eq!(
+            (String::from_utf8_lossy(&output.stdout).as_ref(), output.status.code()),
+            (text, Some(status)),
+            "{lane} {argument}: {output:?}"
+        );
+    }
+}
+
+/// The interpreter's answers, then the native build.
+fn build(name: &str, out: &Path, expected: Answers) -> Output {
+    let source = fixture(name);
+    answers(
+        "ken run",
+        || {
+            let mut run = Command::new(env!("CARGO_BIN_EXE_ken"));
+            run.arg("run").arg(&source).arg("--");
+            run
+        },
+        expected,
+    );
+    Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("native-build")
+        .arg(&source)
+        .arg(out)
+        .arg(fixture("profile.json"))
+        .output()
+        .unwrap()
+}
+
+fn refused(name: &str, expected: Answers) {
+    let out = tempfile::tempdir().unwrap();
+    let built = build(name, out.path(), expected);
+    assert_eq!(built.status.code(), Some(1), "{name}: {built:?}");
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(stderr.contains("[host_computation_as_data]"), "{name}: {stderr}");
+    assert!(!out.path().join("ken-starter").exists(), "{name}");
+}
+
+fn agrees(name: &str, expected: Answers) {
+    let out = tempfile::tempdir().unwrap();
+    let built = build(name, out.path(), expected);
+    assert!(built.status.success(), "{name}: {built:?}");
+    answers("native", || Command::new(out.path().join("ken-starter")), expected);
+}
+
+macro_rules! rows {
+    ($($check:ident $name:ident: $file:literal, $expected:expr;)*) => {$(
+        #[test]
+        fn $name() {
+            $check($file, $expected);
+        }
+    )*};
+}
+
+rows! {
+    refused a_step_in_an_arm_beside_a_bracket: "arm_bracket.ken", [("", 12), ("s\n", 5)];
+    refused a_step_then_a_bracket_in_one_arm: "arm_step_then_bracket.ken", [("s\n", 16), ("s\n", 5)];
+    refused a_step_under_a_pair_pattern: "pair_pattern.ken", [("s\n", 16), ("s\n", 15)];
+    refused a_step_that_ends_a_continuation: "formal_ends_continuation.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
+    refused a_step_kept_and_never_run: "formal_kept_unrun.ken", [("", 41), ("", 41)];
+    refused a_step_in_an_option_never_run: "formal_in_option.ken", [("", 40), ("", 41)];
+    refused a_member_in_an_option_never_run: "named_in_option.ken", [("", 40), ("", 41)];
+    refused a_step_kept_in_a_list_and_run: "formal_in_list.ken", [("s\n", 6), ("s\n", 5)];
+    refused a_step_inside_an_effect_argument: "formal_in_effect_argument.ken", [("1e\n1e\n", 2), ("1e\n", 1)];
+    refused a_member_inside_an_effect_argument: "named_in_effect_argument.ken", [("1e\n1e\n", 2), ("1e\n", 1)];
+    refused a_member_inside_a_condition: "named_as_condition.ken", [("", 7), ("", 7)];
+    agrees a_member_that_ends_a_continuation: "named_ends_continuation.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
+    agrees a_member_that_ends_an_arm_of_a_continuation: "named_ends_continuation_arm.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
+    agrees a_member_that_ends_a_continuation_in_a_bracket: "named_ends_bracket_body.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
+}

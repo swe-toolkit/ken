@@ -578,6 +578,157 @@ fn demanded_host_formals(
     Ok(demanded)
 }
 
+/// Whether `term` applies a formal of `owner`, an admitted recursive member,
+/// to all the arguments its type takes before `HostIO`. Such a formal is
+/// performed at the call and answers with its payload, as a performing member
+/// does. `depth` counts the binders between the owner's formals and `term`.
+fn host_formal_application(
+    term: &CheckedCoreBodyTerm,
+    owner: &StableSymbol,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    depth: usize,
+    host_io: &StableSymbol,
+) -> Result<bool, ErasureError> {
+    let (Some((index, arguments)), Some(declaration)) =
+        (variable_application(term), declarations.get(owner)) else { return Ok(false) };
+    if !admitted_recursive_member(semantic, owner) {
+        return Ok(false);
+    }
+    let (formals, _) = checked_host_formals(declaration)?;
+    Ok(host_answer_formal(semantic, owner, &formals, depth, index, arguments.len(), host_io)?.is_some())
+}
+
+/// A call that performs may be lowered only where its answer is read as the
+/// payload: by the host lowerer, or as the first half of a performed bind.
+/// Lowered as data it would run where it is built, and its payload would be
+/// read as a tree, or not at all. `nested` also looks inside `term`, for a term
+/// whose parts are not lowered with plans. The classification trial has no
+/// performing authority and is not checked; the lowering after it always is.
+///
+/// `ends_continuation` says that `term` ends the continuation of a host
+/// operation. A named member's call there runs when the continuation does, and
+/// the fold over the operation reads its answer as the payload, so it is
+/// lawful. A formal's call has no such reading and stays refused.
+#[allow(clippy::too_many_arguments)]
+fn refuse_host_call_as_data(
+    term: &CheckedCoreBodyTerm,
+    nested: bool,
+    ends_continuation: bool,
+    owner: &StableSymbol,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    root: &StableSymbol,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
+    native_plans: &NativeLoweringPlanCollector,
+) -> Result<(), ErasureError> {
+    let (Some(authority), Some(host_io)) =
+        (&native_plans.performed_members, &native_plans.host_answer_family)
+    else {
+        return Ok(());
+    };
+    let Some(depth) =
+        context_depth.checked_sub(branch_remap.map_or(0, |remap| remap.host_formal_base))
+    else {
+        return Err(expression_lowering_error(
+            root,
+            "host_answer_member_type",
+            "missing lexical context for HostIO member",
+        ));
+    };
+    let mut check = |term: &CheckedCoreBodyTerm, depth: usize| {
+        let performs = host_formal_application(term, owner, declarations, semantic, depth, host_io)?
+            || match declaration_application(term) {
+                Some((symbol, arity))
+                    if !ends_continuation && authority.members.contains(symbol) =>
+                {
+                    answers_host_io(symbol, arity, declarations, semantic, root, host_io)?
+                }
+                _ => false,
+            };
+        if performs {
+            return Err(expression_lowering_error(
+                root,
+                "host_computation_as_data",
+                format!(
+                    "the call at checked path {path:?} performs a HostIO computation where it is \
+                     built; native code cannot keep the computation as data"
+                ),
+            ));
+        }
+        Ok(())
+    };
+    if nested {
+        try_walk_checked_body(term, depth, &mut check)
+    } else {
+        check(term, depth)
+    }
+}
+
+/// Lower data that needs no plans: a term with no form of its own in
+/// [`lower_body_term_with_plans`], or a host operation's selected operation,
+/// its capability or one of its arguments. `native_plans` only says which
+/// calls perform.
+#[allow(clippy::too_many_arguments)]
+fn lower_data_without_plans(
+    term: &CheckedCoreBodyTerm,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    stack: &mut Vec<StableSymbol>,
+    root: &StableSymbol,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
+    native_plans: Option<&NativeLoweringPlanCollector>,
+) -> Result<RuntimeExpr, ErasureError> {
+    if let Some(plans) = native_plans {
+        let owner = stack.last().expect("expression lowering stack always has an owner");
+        refuse_host_call_as_data(
+            term, true, false, owner, declarations, semantic, root, context_depth, branch_remap,
+            path, plans,
+        )?;
+    }
+    lower_body_term_inner(term, declarations, semantic, stack, root, context_depth, branch_remap)
+}
+
+/// The declaration `term` applies, with the number of arguments.
+fn declaration_application(term: &CheckedCoreBodyTerm) -> Option<(&StableSymbol, usize)> {
+    if let Some((call, args)) = recursive_application_spine(term) {
+        Some((&call.symbol, args.len()))
+    } else {
+        direct_application_spine(term).map(|(symbol, _, args)| (symbol, args.len()))
+    }
+}
+
+/// Whether `symbol` applied to `arity` arguments has a `HostIO` type. The
+/// codomain's head is resolved through transparent aliases by checked
+/// identity, keeping HostIO itself, so a member typed through a `const` alias
+/// is found too. An alias cycle or an undecided or variable head declines.
+fn answers_host_io(
+    symbol: &StableSymbol,
+    arity: usize,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    root: &StableSymbol,
+    host_io: &StableSymbol,
+) -> Result<bool, ErasureError> {
+    let Some(declaration) = declarations.get(symbol) else { return Ok(false) };
+    let type_error = |reason| expression_lowering_error(root, "host_answer_member_type", reason);
+    let Some(answer) = checked_core::checked_pi_codomain_through_aliases(
+        semantic, &declaration.checked_type, arity, host_io,
+    )
+    .map_err(type_error)?
+    else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        checked_core::checked_type_whnf_head(semantic, &answer, host_io).map_err(type_error)?,
+        Some(checked_core::CheckedTypeWhnfHead::Symbol(head)) if head == *host_io
+    ))
+}
+
 /// The formal a bare checked Variable names, `depth` binders inside its owner.
 /// A Variable bound inside the body gives a position past the last formal.
 fn named_formal(term: &CheckedCoreBodyTerm, depth: usize) -> Option<usize> {
@@ -1716,13 +1867,7 @@ impl PerformedScrutinee<'_> {
         if self.thunk_scrutinee.is_some_and(|scrutinee| std::ptr::eq(scrutinee, term)) {
             return Ok(true);
         }
-        let (symbol, arity) = if let Some((call, args)) = recursive_application_spine(term) {
-            (&call.symbol, args.len())
-        } else if let Some((symbol, _, args)) = direct_application_spine(term) {
-            (symbol, args.len())
-        } else {
-            return Ok(false);
-        };
+        let Some((symbol, arity)) = declaration_application(term) else { return Ok(false) };
         if let Some(authority) = &self.plans.performed_members {
             return Ok(authority.members.contains(symbol));
         }
@@ -1732,29 +1877,11 @@ impl PerformedScrutinee<'_> {
         if !admitted_recursive_member(self.semantic, symbol) {
             return Ok(false);
         }
-        let Some(decl) = self.declarations.get(symbol) else {
-            return Ok(false);
-        };
-        let type_error = |reason| expression_lowering_error(self.root, "host_answer_member_type", reason);
-        // Resolve the codomain's head through transparent aliases by checked
-        // identity, keeping HostIO itself, so a member typed through a `const`
-        // alias classifies in this trial exactly as the real pass's authority
-        // does. An alias cycle or an undecided or variable head declines.
-        let Some(answer) = checked_core::checked_pi_codomain_through_aliases(
-            self.semantic,
-            &decl.checked_type,
-            arity,
-            &self.spine.host_io,
+        // The answer type classifies in this trial exactly as the real pass's
+        // authority does.
+        answers_host_io(
+            symbol, arity, self.declarations, self.semantic, self.root, &self.spine.host_io,
         )
-        .map_err(type_error)?
-        else {
-            return Ok(false);
-        };
-        Ok(matches!(
-            checked_core::checked_type_whnf_head(self.semantic, &answer, &self.spine.host_io)
-                .map_err(type_error)?,
-            Some(checked_core::CheckedTypeWhnfHead::Symbol(head)) if head == self.spine.host_io
-        ))
     }
 
     /// The static-Vis-arm admission is scoped to a self-recursive performing
@@ -2847,6 +2974,9 @@ struct PerformedMemberAuthority {
 #[derive(Clone)]
 struct NativeLoweringPlanCollector {
     performed_members: Option<PerformedMemberAuthority>,
+    /// Set for the one term lowered next, when it ends the continuation of a
+    /// host operation lowered as data. See [`refuse_host_call_as_data`].
+    ends_host_continuation: bool,
     host_scrutinee_spine: Option<CheckedHostSpineV1>,
     host_answer_family: Option<StableSymbol>,
     /// The host spine while a HostIO root is lowered. Arity-0 HostIO formals
@@ -3069,6 +3199,7 @@ impl NativeLoweringPlanCollector {
             .collect();
         Self {
             performed_members: None,
+            ends_host_continuation: false,
             host_scrutinee_spine: None,
             host_answer_family: None,
             host_thunk_spine: None,
@@ -5406,6 +5537,11 @@ fn lower_body_term_with_plans(
         .last()
         .expect("expression lowering stack always has an owner")
         .clone();
+    let ends_continuation = std::mem::take(&mut native_plans.ends_host_continuation);
+    refuse_host_call_as_data(
+        term, false, ends_continuation, &owner, declarations, semantic, root, context_depth,
+        branch_remap, path, native_plans,
+    )?;
     if let Some((slot_template_id, ih_node_id, arguments)) =
         computational_ih_application_spine(term, branch_remap)
     {
@@ -5646,6 +5782,7 @@ fn lower_body_term_with_plans(
                 stack.push(symbol.clone());
                 let mut child_path = path.to_vec();
                 child_path.extend([12, ken_runtime::fnv1a_64(symbol.to_string().as_bytes())]);
+                native_plans.ends_host_continuation = ends_continuation;
                 let lowered = lower_body_term_with_plans(
                     body,
                     declarations,
@@ -5712,6 +5849,12 @@ fn lower_body_term_with_plans(
             }
             let mut child_path = path.to_vec();
             child_path.extend([13, index as u64]);
+            native_plans.ends_host_continuation = index + 1 == runtime_arguments.len()
+                && matches!(**argument, CheckedCoreBodyTerm::Lambda { .. })
+                && native_plans
+                    .host_scrutinee_spine
+                    .as_ref()
+                    .is_some_and(|spine| spine.vis == constructor.symbol);
             args.push(lower_body_term_with_plans(
                 argument,
                 declarations,
@@ -5754,6 +5897,7 @@ fn lower_body_term_with_plans(
                 .cloned()
                 .unwrap_or_default()
                 .enter_binding(*erased_parameter);
+            native_plans.ends_host_continuation = ends_continuation;
             Ok(RuntimeExpr::LexicalClosure {
                 captures: (0..runtime_depth)
                     .map(|index| RuntimeExpr::Var(index as u32))
@@ -5847,6 +5991,7 @@ fn lower_body_term_with_plans(
                 .cloned()
                 .unwrap_or_default()
                 .enter_binding(*erased_value);
+            native_plans.ends_host_continuation = ends_continuation;
             let lowered_body = lower_body_term_with_plans(
                 body,
                 declarations,
@@ -5956,6 +6101,7 @@ fn lower_body_term_with_plans(
                 if convoy_binders != 0 {
                     branch_path.push(14);
                 }
+                native_plans.ends_host_continuation = ends_continuation;
                 let body = lower_body_term_with_plans(
                     method,
                     declarations,
@@ -6089,6 +6235,7 @@ fn lower_body_term_with_plans(
                 if convoy_binders != 0 {
                     branch_path.push(14);
                 }
+                native_plans.ends_host_continuation = ends_continuation;
                 let body = lower_body_term_with_plans(
                     method,
                     declarations,
@@ -6169,7 +6316,7 @@ fn lower_body_term_with_plans(
                 }),
             )
         }
-        _ => lower_body_term_inner(
+        _ => lower_data_without_plans(
             term,
             declarations,
             semantic,
@@ -6177,6 +6324,8 @@ fn lower_body_term_with_plans(
             root,
             context_depth,
             branch_remap,
+            path,
+            Some(&*native_plans),
         ),
     }
 }
@@ -6776,7 +6925,7 @@ fn lower_checked_host_computation(
             let decoded = match select_checked_host_operation(operation_term, &entry, spine, root, true)? {
                 CheckedHostOperationSelection::Static(decoded) => decoded,
                 CheckedHostOperationSelection::RuntimeSelected => {
-                    let operation = lower_body_term_inner(
+                    let operation = lower_data_without_plans(
                         operation_term,
                         declarations,
                         semantic,
@@ -6784,6 +6933,8 @@ fn lower_checked_host_computation(
                         root,
                         context_depth,
                         branch_remap,
+                        path,
+                        native_plans.as_deref(),
                     )?;
                     return lower_runtime_selected_host_operation(
                         operation,
@@ -6831,7 +6982,7 @@ fn lower_checked_host_computation(
                             "FS operation is missing its live capability operand",
                         )
                     })?;
-                    let value = lower_body_term_inner(
+                    let value = lower_data_without_plans(
                         cap,
                         declarations,
                         semantic,
@@ -6839,6 +6990,8 @@ fn lower_checked_host_computation(
                         root,
                         context_depth,
                         branch_remap,
+                        path,
+                        native_plans.as_deref(),
                     )?;
                     (
                         Some(RuntimeCapabilityUse {
@@ -6868,7 +7021,7 @@ fn lower_checked_host_computation(
             let args = semantic_args
                 .iter()
                 .map(|argument| {
-                    lower_body_term_inner(
+                    lower_data_without_plans(
                         argument,
                         declarations,
                         semantic,
@@ -6876,6 +7029,8 @@ fn lower_checked_host_computation(
                         root,
                         context_depth,
                         branch_remap,
+                        path,
+                        native_plans.as_deref(),
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
