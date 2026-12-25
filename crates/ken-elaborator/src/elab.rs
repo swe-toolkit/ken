@@ -1016,7 +1016,9 @@ struct ElabCtx<'e> {
     /// bare `Var` in that case, not a `Cast`.
     var_refinements: HashMap<usize, (Term, Term, usize)>,
     /// 34 §3.3 arm-local source-name coordinates: a variable scrutinee and its
-    /// bare-variable indices denote the constructor coordinate inside one arm.
+    /// bare-variable indices denote the constructor coordinate inside one arm,
+    /// and a field an enclosing arm solved to a term over one of those names
+    /// reads that term with the name's new meaning.
     /// Name resolution only; convoy and closure planning never read it.
     arm_coordinates: HashMap<usize, (Term, Term, usize)>,
     /// During a generalized branch-goal check, a premise sentinel resolves to
@@ -10565,7 +10567,9 @@ fn rebase_arm_coordinates_through_fields(cx: &mut ElabCtx<'_>, from: usize, to: 
 /// names of the scrutinee and of each bare-variable index denote the
 /// constructor coordinate. A name is the scrutinee's (or index's) when its
 /// active occurrence is that variable, so an alias resolving to it is renamed
-/// with it. Name resolution only: no equation, no conversion, no convoy key.
+/// with it. A field of an enclosing arm solved to a term over a renamed name
+/// follows it (`solved_field_coordinates`). Name resolution only: no equation,
+/// no conversion, no convoy key.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn install_arm_coordinates(
@@ -10673,9 +10677,51 @@ fn install_arm_coordinates(
             )
         })
         .collect();
+    let solved = solved_field_coordinates(cx, ambient, &substitutions, convoy_refinements);
     cx.arm_coordinates.extend(rebased);
+    cx.arm_coordinates.extend(solved);
+    // Last, so a name for a renamed variable keeps its direct reading. No known
+    // program tells the order from the reverse.
     cx.arm_coordinates.extend(installs);
     Ok(())
+}
+
+/// The coordinates of the fields an enclosing arm solved to a term, such as
+/// `b` to `Suc n` in the arm `VCons b h r` of a `Vec a (Suc (Suc n))`. The name
+/// `b` reads that term, so when this arm renames `n`, it must read the renamed
+/// one. A field solved to `n` itself is a name for `n` and is installed above.
+///
+/// Only a value that uses no premise is read: a transported field is a cast
+/// along the enclosing arm's equations, and renaming its ends without its proof
+/// would leave it ill-typed. No known program tells: without this condition the
+/// rows and the whole catalog still check.
+#[inline(never)]
+fn solved_field_coordinates(
+    cx: &ElabCtx<'_>,
+    ambient: usize,
+    substitutions: &[(Term, Term)],
+    convoy_refinements: &[(usize, Term, Term)],
+) -> Vec<(usize, (Term, Term, usize))> {
+    let depth = cx.ctx.len();
+    (0..ambient)
+        .filter(|position| {
+            !cx.arm_coordinates.contains_key(position)
+                && !convoy_refinements.iter().any(|(moved, _, _)| moved == position)
+        })
+        .filter_map(|position| {
+            let (value, ty, at) = cx.var_refinements.get(&position)?;
+            let growth = depth.checked_sub(*at)? as i64;
+            let value = weaken(value, growth);
+            if crate::omega_erasure::has_free_var(&value, INDEX_REFINEMENT_SENTINEL_BASE) {
+                return None;
+            }
+            let renamed = subst_term_generalize_many(&value, substitutions);
+            (renamed != value).then(|| {
+                let ty = subst_term_generalize_many(&weaken(ty, growth), substitutions);
+                (position, (renamed, ty, depth))
+            })
+        })
+        .collect()
 }
 
 /// Build the checked constructor equation only for a demanded convoy. It
