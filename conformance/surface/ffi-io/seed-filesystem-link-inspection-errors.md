@@ -1,5 +1,7 @@
 # Filesystem symlink inspection-error conformance
 
+SPEC-LINK-READ-ERROR.
+
 Format: `../../README.md`.
 Spec: `spec/30-surface/38-ffi-io.md` §1.12; ADR 0017 §4 step 4.
 

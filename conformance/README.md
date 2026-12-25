@@ -256,7 +256,8 @@ claim with no conformance case is a claim no one can rely on
 - `surface/ffi-io/seed-filesystem-unreadable-link.md` —
   RT-FS-LINK-READ-REFUSAL-LOST `38 §1.12`: `PermissionDenied` for unreadable
   symlink text under either policy, with final-link metadata behavior retained.
-- `surface/ffi-io/seed-filesystem-link-inspection-errors.md` — `38 §1.12`:
+- `surface/ffi-io/seed-filesystem-link-inspection-errors.md` —
+  SPEC-LINK-READ-ERROR `38 §1.12`:
   injected `EIO` during component inspection and `ENOENT` from an identified
   link-text read preserve their exact `FileError` causes under both policies;
   the latter is distinguished from ordinary missing-entry lookup by the
