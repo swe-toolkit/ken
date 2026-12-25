@@ -96,6 +96,23 @@ pub(crate) fn with_scripted_effective_uid_v1<T>(raw: u32, run: impl FnOnce() -> 
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    static AFTER_WALK_V1: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `change` once in `run`, between the walk of the first path and the open
+/// of its last name. Another process could do the same at that moment.
+#[cfg(test)]
+fn with_change_after_walk_v1<T>(change: impl FnOnce() + 'static, run: impl FnOnce() -> T) -> T {
+    AFTER_WALK_V1.with(|slot| *slot.borrow_mut() = Some(Box::new(change)));
+    let result = run();
+    let left = AFTER_WALK_V1.with(|slot| slot.borrow_mut().take());
+    assert!(left.is_none(), "no path was walked");
+    result
+}
+
 fn establish_process_posture_v1(
     effective_uid: Result<EffectiveUidSnapshotV1, ()>,
     allow_root_execution: bool,
@@ -722,8 +739,14 @@ impl ProcessHost {
         }
         let policy = grant.capability.scope().symlink;
         let directory = suffix != LeafSuffix::None;
+        let resolved =
+            crate::walk_scoped_v1(&HeldTreeV1, root, &components, directory, last, policy)?;
+        #[cfg(test)]
+        if let Some(change) = AFTER_WALK_V1.with(|slot| slot.borrow_mut().take()) {
+            change();
+        }
         Ok(
-            match crate::walk_scoped_v1(&HeldTreeV1, root, &components, directory, last, policy)? {
+            match resolved {
                 ResolvedV1::Named {
                     parent,
                     name,
@@ -4248,6 +4271,75 @@ mod tests {
 
         unsafe { ken_host_invocation_v1_destroy(initialized.context) };
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
+    ///
+    /// MEASURED: the native lane's open for metadata of a file that is replaced
+    /// by a link to another file after the walk, and of one that is not, under
+    /// each policy. CLAIMED: an open that follows never describes a link: one
+    /// that the walk did not see is refused. An open that does not follow holds
+    /// the link itself, as it does for any other link. THE GAP: the test makes
+    /// the change, at the moment another process could. `ken-interp` has the
+    /// same row for the interpreter's open.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_put_in_place_after_the_walk_is_not_described() {
+        let refused = FileErrorCauseV1::Io(IoErrorIdentityV1::PermissionDenied);
+        for (policy, replaced, expected) in [
+            (
+                SymlinkPolicy::FollowWithinScope,
+                false,
+                Ok(crate::FsNodeKindV1::File),
+            ),
+            (SymlinkPolicy::FollowWithinScope, true, Err(refused)),
+            (
+                SymlinkPolicy::NoFollow,
+                true,
+                Ok(crate::FsNodeKindV1::Symlink),
+            ),
+        ] {
+            let directory =
+                std::env::temp_dir().join(format!("ken-link-after-walk-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&directory);
+            std::fs::create_dir(&directory).unwrap();
+            let entry = directory.join("entry");
+            std::fs::write(&entry, b"file").unwrap();
+            std::fs::write(directory.join("other"), b"other").unwrap();
+            let root = crate::RootPath::new(directory.to_str().unwrap()).unwrap();
+            let root = crate::open_root(&root).unwrap();
+            let identity = crate::metadata(&root).unwrap().identity;
+            let scope = crate::FsScope::root(
+                crate::RightSet::METADATA,
+                FsHandle::Posix(root),
+                crate::FsIdentity::Posix {
+                    device: identity.device,
+                    inode: identity.inode,
+                },
+                policy,
+            );
+            let capability = Cap::mint_scoped(AUTH_FULL, "FS", scope);
+            let grant = CapabilityGrantV1::mint_root(
+                crate::program_caps_fs_trace_identity_v1(),
+                capability,
+                &mut crate::RevocationDomain::default(),
+            );
+            let initialized = context(&directory);
+            let host = unsafe { &mut (*initialized.context.cast::<ProcessContext>()).host };
+            let change = move || {
+                if replaced {
+                    std::fs::remove_file(&entry).unwrap();
+                    std::os::unix::fs::symlink("other", &entry).unwrap();
+                }
+            };
+            let found = with_change_after_walk_v1(change, || {
+                host.fs_open_resource(&grant, b"entry", crate::FsOpenModeV1::Metadata)
+            })
+            .map(|held| crate::resource_metadata_v1(&held).unwrap().kind);
+            unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+            std::fs::remove_dir_all(&directory).unwrap();
+            assert_eq!(found, expected, "{policy:?}, replaced: {replaced}");
+        }
     }
 
     /// Durable invariant (I-5, ADR 0017): `FsOpenDirectory` uses the scoped
