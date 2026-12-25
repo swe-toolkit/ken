@@ -142,9 +142,18 @@ pub(crate) fn run_parent(relay_run_signals: bool) -> i32 {
             "{fd}:{}:{dev}:{ino}:{life_fd}:{life_dev}:{life_ino}:{fence_fd}:{fence_dev}:{fence_ino}:{ack_fd}:{ack_dev}:{ack_ino}",
             std::process::id()
         );
+        // The marker goes into this process's own environment, which the child
+        // then inherits as it is. `Command::env` would build a new one from a
+        // sorted map: one entry for each name, in alphabetical order, and none
+        // without `=`. The program that `ken run` runs would see that.
+        //
+        // Changing the environment is sound only while no other thread can read
+        // it. `main` calls this function before it starts its one thread, and
+        // does not start that thread at all in the parent. The signal relay
+        // comes after the spawn. `role` removed any earlier marker.
+        std::env::set_var(WORKER_CHILD_VAR, marker);
         let child = Command::new(executable)
             .args(std::env::args_os().skip(1))
-            .env(WORKER_CHILD_VAR, marker)
             .spawn()?;
         drop(writer);
         drop(lifeline_reader);
