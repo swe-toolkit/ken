@@ -34,7 +34,7 @@ opened, in order, before the first read.
 ```ken
 program capabilities FS AFull FollowWithinScope
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (append_file)
 
@@ -44,24 +44,32 @@ import Capability.System.Buffer (BufferHandle)
 
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
-import Capability.System.IO (writeBytesAt)
+import Capability.System.IO
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readStdinChunk,
+    repeat_turns,
+    writeBytesAt)
 
 import Capability.System.Resource
-  (ResourceBodyErr,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
-    ResourceBracketResult,
+  (ResourceBracketResult,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
+    resource_as_error,
+    resource_bracket_end,
     withBuffer,
     withResource)
 
 import Core.Classes.LawfulClasses (DecEq, DecEq_instance_Bytes)
 
 import Data.Collections.Derived (reverse)
-
-import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
 
@@ -380,7 +388,9 @@ proc open_replaced
               name
               (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
               (λfile.
-                as_error
+                resource_as_error
+                  AFull
+                  Progress
                   (open_replaced
                     cap
                     pipe
@@ -405,11 +415,10 @@ proc closed
       (number : Int) (name : Bytes) (bracket : ResourceBracketResult Progress Progress)
     : HostIO AFull Progress
     visits [Console] =
-  match bracket {
-    ResourceBracketOk progress ↦ host_pure AFull Progress progress;
-    ResourceBracketBodyError progress ↦ host_pure AFull Progress progress;
-    ResourceBracketReleaseError e ↦ not_closed name e (Nil Output);
-    ResourceBracketBodyAndReleaseError progress e ↦
+  match resource_bracket_end Progress bracket {
+    ResourceReleased progress ↦ host_pure AFull Progress progress;
+    ResourceNoValue e ↦ not_closed name e (Nil Output);
+    ResourceUnreleased progress e ↦
       match progress {
         MkProgress working _ ↦
           match has_number number working {
@@ -437,21 +446,6 @@ fn has_number (number : Int) (outputs : List Output) : Bool =
         False ↦ has_number number rest
       }
   }
-
-proc as_error
-      (action : HostIO AFull Progress)
-    : HostIO AFull (ResourceBodyResult Progress Progress)
-    visits [FS, Console] =
-  host_bind
-    AFull
-    Progress
-    (ResourceBodyResult Progress Progress)
-    action
-    (λprogress.
-      host_pure
-        AFull
-        (ResourceBodyResult Progress Progress)
-        (ResourceBodyErr Progress Progress progress))
 ```
 
 One buffer serves every file, since each write fills it again. If the host
@@ -472,16 +466,15 @@ proc with_write_buffer
       Progress
       Progress
       chunk_capacity
-      (λbuffer. as_error (body ExitCode.Success buffer)))
+      (λbuffer. resource_as_error AFull Progress (body ExitCode.Success buffer)))
     (λdone.
       match done {
         Err e ↦ no_buffer e;
         Ok bracket ↦
-          match bracket {
-            ResourceBracketOk progress ↦ host_pure AFull Progress progress;
-            ResourceBracketBodyError progress ↦ host_pure AFull Progress progress;
-            ResourceBracketBodyAndReleaseError progress _ ↦ host_pure AFull Progress progress;
-            ResourceBracketReleaseError e ↦ no_buffer e
+          match resource_bracket_end Progress bracket {
+            ResourceReleased progress ↦ host_pure AFull Progress progress;
+            ResourceUnreleased progress _ ↦ host_pure AFull Progress progress;
+            ResourceNoValue e ↦ no_buffer e
           }
       })
 
@@ -491,79 +484,104 @@ proc no_buffer (e : ResourceError) : HostIO AFull Progress visits [Console] =
     (bytes_concat (t "tee: ") (resource_reason e))
     (host_pure AFull Progress (MkProgress (Nil Output) failed))
 
--- The octets asked for in one read, and the size of the buffer.
+-- The size of the buffer, and the most octets that a read gives.
 const chunk_capacity : Int = 4096
 ```
 
 ## Copying
 
-`copy` reads a chunk, writes it to every output and goes on with those that
+`copy_chunk` reads a chunk, writes it to every output and goes on with those that
 still work. It stops at the end of the input, at a read error, or when no
-output is left, so `yes | tee -p | true` ends.
+output is left, so `yes | tee -p | true` ends. It is one turn of the loop
+`repeat_turns` from `Capability.System.IO`. The memory in use does not grow with
+the input.
 
-The loop is structural recursion on a closed depth, as in
-`Capability.System.IO.readRange`: each level runs the level below it twice,
-so 54 levels make at most `2^54` reads. Each read returns at least one octet
-before the end, so an input shorter than `2^54` octets is always copied
-whole. The memory in use does not grow with the input.
+The loop makes at most 2^54 reads. Past that the run would end with
+`tee: read error: File too large` and exit 1. No real run gets there. Under
+`ken run` a read of a single octet, with the write of it, took 0.1 seconds of
+processor time, so the bound is over 50 million years away.
 
 ```ken
+-- The offset of the next chunk, and how the outputs stand.
+data Copying = MkCopying Int Progress
+
 proc copy_input
       (pipe : Bool) (opened : List Output) (code : ExitCode)
     : HostIO AFull Progress
     visits [FS, Console] =
-  copy
-    pipe
-    copy_doublings
-    (0 : Int)
-    (MkProgress
-      (Cons
-        Output
-        (MkOutput (0 : Int) (t "standard output") (λ_ chunk. write_stdout chunk))
-        (reverse Output opened))
-      code)
-    too_long
+  host_bind
+    AFull
+    (Turn Copying Progress)
+    Progress
+    (repeat_turns
+      AFull
+      Copying
+      Progress
+      (copy_chunk pipe)
+      loop_doublings
+      (MkCopying
+        (0 : Int)
+        (MkProgress
+          (Cons
+            Output
+            (MkOutput (0 : Int) (t "standard output") (λ_ chunk. write_stdout chunk))
+            (reverse Output opened))
+          code)))
+    (λturn.
+      match turn {
+        Done progress ↦ host_pure AFull Progress progress;
+        Again (MkCopying _ (MkProgress outputs _)) ↦ read_failed outputs file_too_large
+      })
 
-proc copy
-      (pipe : Bool)
-      (depth : Nat)
-      (offset : Int)
-      (progress : Progress)
-      (next : Int → Progress → HostIO AFull Progress)
-    : HostIO AFull Progress
+proc copy_chunk
+      (pipe : Bool) (copying : Copying)
+    : HostIO AFull (Turn Copying Progress)
     visits [FS, Console] =
-  match depth {
-    Suc half ↦
-      copy pipe half offset progress (λreached carried. copy pipe half reached carried next);
-    Zero ↦
+  match copying {
+    MkCopying offset progress ↦
       match progress {
         MkProgress outputs code ↦
           match outputs {
-            Nil ↦ host_pure AFull Progress progress;
+            Nil ↦ stop (host_pure AFull Progress progress);
             Cons _ _ ↦
               host_bind
                 AFull
-                (Result IOError ReadResult)
-                Progress
-                (host_console
-                  AFull
-                  (Result IOError ReadResult)
-                  (read ConsoleStream.Stdin chunk_capacity))
-                (λobserved.
-                  match observed {
-                    Err cause ↦ read_failed outputs (io_error_text cause);
-                    Ok ReadResult.Eof ↦ host_pure AFull Progress progress;
-                    Ok (ReadResult.Chunk chunk) ↦
+                InputChunk
+                (Turn Copying Progress)
+                (readStdinChunk AFull)
+                (λchunk.
+                  match chunk {
+                    InputFailed e ↦ stop (read_failed outputs (resource_reason e));
+                    InputEnd ↦ stop (host_pure AFull Progress progress);
+                    InputOctets octets ↦
                       host_bind
                         AFull
                         Progress
-                        Progress
-                        (write_each pipe offset chunk outputs code)
-                        (λwritten. next (add_int offset (bytes_length chunk)) written)
+                        (Turn Copying Progress)
+                        (write_each pipe offset octets outputs code)
+                        (λwritten.
+                          host_pure
+                            AFull
+                            (Turn Copying Progress)
+                            (Again
+                              Copying
+                              Progress
+                              (MkCopying (add_int offset (bytes_length octets)) written)))
                   })
           }
       }
   }
+
+proc stop
+      (ending : HostIO AFull Progress)
+    : HostIO AFull (Turn Copying Progress)
+    visits [FS, Console] =
+  host_bind
+    AFull
+    Progress
+    (Turn Copying Progress)
+    ending
+    (λprogress. host_pure AFull (Turn Copying Progress) (Done Copying Progress progress))
 
 proc read_failed
       (outputs : List Output) (why : Bytes)
@@ -573,16 +591,6 @@ proc read_failed
     Progress
     (bytes_concat (t "tee: read error: ") why)
     (host_pure AFull Progress (MkProgress outputs failed))
-
--- Reached only after 2^54 reads.
-proc too_long (_offset : Int) (progress : Progress) : HostIO AFull Progress visits [Console] =
-  match progress {
-    MkProgress outputs _ ↦ read_failed outputs file_too_large
-  }
-
-const copy_doublings : Nat = mul six (Suc (Suc (Suc six)))
-
-const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
 ```
 
 `write_each` writes one chunk to the outputs in turn. An output that fails
@@ -731,7 +739,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   worked.
 - **A failed release drops the body's value.** `withResource` returns the
   body's error beside the release error, but not the body's value. A client
-  that needs the value has to return it as an error, as `as_error` does.
-- **Copied code.** The options loop and the loop over standard input are the
-  ones in `examples/unexpand`. No catalog function reads standard input to its
-  end.
+  that needs the value has to return it as an error, with `resource_as_error` from
+  `Capability.System.Resource`.
+- **Copied code.** The options loop is the one in `examples/unexpand`. No catalog
+  package holds an option parser.
