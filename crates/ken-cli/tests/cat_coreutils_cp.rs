@@ -537,6 +537,20 @@ fn files_are_copied_as_by_gnu() {
 #[test]
 fn several_sources_match_gnu() {
     let table: &[Case] = &[
+        // The name in the last two is two quotes.
+        (
+            "d/i a/i e",
+            "",
+            &["cannot stat 'a/i': Not a directory"],
+            &["e/i 644 I\n"],
+        ),
+        ("a ''", "", &[], &["'' 644 A\n"]),
+        (
+            "'' n",
+            "",
+            &["cannot stat \"''\": No such file or directory"],
+            &[],
+        ),
         ("a b e", "", &[], &["e/a 644 A\n", "e/b 644 B\n"]),
         (
             "-v a b e",
@@ -1117,6 +1131,30 @@ fn refusals_match_gnu() {
 #[test]
 fn trees_are_copied_as_by_gnu() {
     let table: &[Case] = &[
+        (
+            "-R d e",
+            "",
+            &[],
+            &["e/d 755/", "e/d/i 644 I\n", "e/d/s 700/", "e/d/s/j 644 J\n"],
+        ),
+        (
+            "-r d/. e",
+            "",
+            &[],
+            &["e/i 644 I\n", "e/s 700/", "e/s/j 644 J\n"],
+        ),
+        (
+            "-r a d e",
+            "",
+            &[],
+            &[
+                "e/a 644 A\n",
+                "e/d 755/",
+                "e/d/i 644 I\n",
+                "e/d/s 700/",
+                "e/d/s/j 644 J\n",
+            ],
+        ),
         (
             "-r d n",
             "",
