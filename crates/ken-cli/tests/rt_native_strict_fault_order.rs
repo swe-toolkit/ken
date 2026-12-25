@@ -731,6 +731,87 @@ fn a_chosen_host_computation_that_can_fault_is_refused_not_reordered() {
 // AC-2: the four cases of `conformance/runtime/evaluation/seed-strict-faults.md`.
 // Their divisors are literals, so each divisor is its own program.
 
+/// `cell` writes one item, and a new line after it when `i` is a multiple of
+/// `width`.
+const CELL: &str = r#"
+proc cell (i : Int) (width : Int) : HostIO APartial (Result IOError Unit) visits [Console] =
+  match eq_int (mod_int i width) (0 : Int) { True ↦ put "o\n"; False ↦ put "o" }
+"#;
+
+/// Runs `write` once and exits with 3. The width is the first argument's
+/// length and the item's number is the second's.
+#[track_caller]
+fn assert_one_write_chosen_by_a_quotient(helpers: &str, write: &str) {
+    let body =
+        format!("host_bind APartial (Result IOError Unit) ExitCode ({write}) (λ_. leave (3 : Int))");
+    let source = program(Place::Main, helpers, &body);
+    assert_rows(
+        &source,
+        &[
+            ("ab", "abcde", "o", End::Exit(3)),
+            ("ab", "abcd", "o\n", End::Exit(3)),
+            ("", "abcd", "", End::Fault),
+        ],
+    );
+}
+
+#[test]
+fn a_quotient_that_chooses_a_write_faults_before_it() {
+    assert_one_write_chosen_by_a_quotient(CELL, "cell {flag} {d}");
+}
+
+#[test]
+fn a_quotient_that_chooses_a_write_in_place_faults_before_it() {
+    let write = r#"match eq_int (mod_int {flag} {d}) (0 : Int) { True ↦ put "o\n"; False ↦ put "o" }"#;
+    assert_one_write_chosen_by_a_quotient("", write);
+}
+
+#[test]
+fn a_quotient_in_a_pure_helper_that_chooses_a_write_faults_before_it() {
+    let helpers = r#"
+fn multiple (i : Int) (width : Int) : Bool = eq_int (mod_int i width) (0 : Int)
+
+proc cell (i : Int) (width : Int) : HostIO APartial (Result IOError Unit) visits [Console] =
+  match multiple i width { True ↦ put "o\n"; False ↦ put "o" }
+"#;
+    assert_one_write_chosen_by_a_quotient(helpers, "cell {flag} {d}");
+}
+
+#[test]
+fn a_let_bound_quotient_that_chooses_a_write_faults_before_it() {
+    let helpers = r#"
+proc cell (i : Int) (width : Int) : HostIO APartial (Result IOError Unit) visits [Console] =
+  let left : Int = mod_int i width in
+  match eq_int left (0 : Int) { True ↦ put "o\n"; False ↦ put "o" }
+"#;
+    assert_one_write_chosen_by_a_quotient(helpers, "cell {flag} {d}");
+}
+
+/// A new line after every `width` items, one item for each octet of `text`.
+#[test]
+fn a_loop_that_starts_a_new_line_by_a_quotient_faults_before_its_first_write() {
+    let helpers = format!(
+        r#"{CELL}
+proc cells (items : List UInt8) (i : Int) (width : Int) : HostIO APartial ExitCode visits [Console] =
+  match items {{
+    Nil ↦ leave (3 : Int);
+    Cons _ rest ↦ host_bind APartial (Result IOError Unit) ExitCode (cell i width)
+      (λ_. cells rest (add_int i (1 : Int)) width)
+  }}
+"#
+    );
+    let source = program(Place::Main, &helpers, "cells {text} (1 : Int) {d}");
+    assert_rows(
+        &source,
+        &[
+            ("ab", "abcde", "oo\noo\no", End::Exit(3)),
+            ("abc", "abcdef", "ooo\nooo\n", End::Exit(3)),
+            ("", "abcde", "", End::Fault),
+            ("", "", "", End::Exit(3)),
+        ],
+    );
+}
+
 #[track_caller]
 fn assert_conformance_case(before: &str, body: &str, completed: &str, status: i32) {
     for (divisor, stdout, end) in [
