@@ -5,7 +5,7 @@ crates/ken-cli/tests/rt_console_write_lost_unfinished_line.rs	examples/basename/
 crates/ken-cli/tests/rt_console_write_lost_unfinished_line.rs	examples/cat/cat.ken.md	ken-cli::rt_console_write_lost_unfinished_line
 crates/ken-cli/tests/rt_console_write_lost_unfinished_line.rs	examples/dirname/dirname.ken	ken-cli::rt_console_write_lost_unfinished_line
 crates/ken-cli/tests/rt_console_write_lost_unfinished_line.rs	examples/expand/expand.ken.md	ken-cli::rt_console_write_lost_unfinished_line
-crates/ken-cli/tests/rt_console_write_lost_unfinished_line.rs	examples/head/head.ken	ken-cli::rt_console_write_lost_unfinished_line
+crates/ken-cli/tests/rt_console_write_lost_unfinished_line.rs	examples/head/head.ken.md	ken-cli::rt_console_write_lost_unfinished_line
 crates/ken-cli/tests/rt_console_write_lost_unfinished_line.rs	examples/tac/tac.ken	ken-cli::rt_console_write_lost_unfinished_line
 crates/ken-cli/tests/rt_console_write_lost_unfinished_line.rs	examples/tail/tail.ken	ken-cli::rt_console_write_lost_unfinished_line
 crates/ken-cli/tests/rt_console_write_lost_unfinished_line.rs	examples/unexpand/unexpand.ken.md	ken-cli::rt_console_write_lost_unfinished_line

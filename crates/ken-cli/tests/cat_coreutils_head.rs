@@ -1,72 +1,1066 @@
-//! APP-COREUTILS-WC-HEAD: `examples/head/head.ken` on a real host, through
-//! `ken run`.
+//! APP-COREUTILS-HEAD-DROP-IN: `examples/head/head.ken.md`, checked and run.
 //!
-//! The expected output comes from `head`, a Rust reading of spec §77's
-//! `head_bytes`, not from the Ken package the tool folds.
+//! The expected output, messages and exit codes are what GNU coreutils 9.7
+//! `head` gave with `LC_ALL=C` for the same arguments, input and files, recorded
+//! as constants. No test runs a `head` program. The tests named `*_as_stated`
+//! pin the tool's own answers and say what GNU does.
+//!
+//! A `ken run` of this tool spends most of its time checking it. So a row test
+//! checks the tool once, forks, and runs the checked program in one child for
+//! each row, on the real host, with the library function behind `ken run`.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
+use std::io::{Seek, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-// A run of this tool on these fixtures took about 8 s locally, checking
-// included. This is also the AC-0 wall bound for the sparse-file row: a
-// client that kept reading after its last owed line would read 2^24 more
-// chunks and not finish inside it.
-const RUN: Duration = Duration::from_secs(120);
+use ken_elaborator::modules::{discover_source_path, SourcePathKind};
+use ken_elaborator::{ElabEnv, ElabResult};
 
-// The tool's buffer capacity, `chunk_capacity` in head.ken.
+// One run of `ken run`, checking included. The watchdog leaves room for a shared
+// CI runner.
+const RUN: Duration = Duration::from_secs(300);
+
+// One row in a forked child, without the checking, on a few octets or on a file
+// of up to 256 KiB. After a row that is killed the later ones do not run.
+const ROW: Duration = Duration::from_secs(60);
+const LONG_ROW: Duration = Duration::from_secs(600);
+
+// The stack `ken run` gives its elaboration and evaluation thread
+// (`CLI_ELABORATION_STACK_BYTES` in ken-cli's main.rs). Stated so that these
+// rows run on what the command runs on, not on the harness's default.
+const STACK: usize = 256 * 1024 * 1024;
+
+const TRY: &str = "Try 'head --help' for more information.\n";
+
+// What the tool asks for in one read, `chunk_capacity` in its text.
 const CHUNK: usize = 4096;
 
-// The short-read cap for the second run of the boundary row.
-const SHORT: usize = 61;
-
 fn tool() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/head/head.ken")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/head/head.ken.md")
 }
 
-struct Ran {
+/// The numbers from 1 to `last`, a line each.
+fn numbers(last: usize) -> Vec<u8> {
+    (1..=last)
+        .flat_map(|n| format!("{n}\n").into_bytes())
+        .collect()
+}
+
+/// The folder of every row, besides `no`, which is never there.
+fn fill(dir: &Path) {
+    let files: [(&str, &[u8]); 9] = [
+        ("f", &numbers(12)),
+        ("g", b"a\nb\nc"),
+        ("e", b""),
+        ("z", b"x\0y\0z"),
+        ("-x", b"d\n"),
+        ("w", b"a\n"),
+        ("a b", b"q\n"),
+        ("n\no", b"q\n"),
+        ("big", &numbers(3000)),
+    ];
+    for (name, contents) in files {
+        std::fs::write(dir.join(name), contents).unwrap();
+    }
+    std::fs::set_permissions(dir.join("w"), PermissionsExt::from_mode(0)).unwrap();
+    std::fs::create_dir(dir.join("d")).unwrap();
+    let links = [
+        ("g", "link"),
+        ("loop", "loop"),
+        ("none", "lost"),
+        ("/dev/null", "away"),
+    ];
+    for (to, link) in links {
+        std::os::unix::fs::symlink(to, dir.join(link)).unwrap();
+    }
+    let pipe = std::ffi::CString::new(dir.join("pipe").as_os_str().as_bytes()).unwrap();
+    // SAFETY: `pipe` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+}
+
+enum Stdin {
+    Regular(Vec<u8>),
+    /// The folder `d`.
+    Folder,
+    /// Each read gets one of these texts, and then the end of the input.
+    Pieces(Vec<Vec<u8>>),
+    /// The same, but the input does not end: a read after the last text waits
+    /// for ever.
+    Endless(Vec<Vec<u8>>),
+}
+use Stdin::{Endless, Folder, Pieces, Regular};
+
+#[derive(PartialEq)]
+enum Stdout {
+    Kept,
+    /// `/dev/full`, which refuses every write.
+    Full,
+    /// A pipe that nobody reads.
+    Gone,
+}
+
+/// One run in a folder of its own: its arguments, standard input and
+/// environment, and what it must print and return.
+struct Row {
+    args: Vec<Vec<u8>>,
+    stdin: Stdin,
+    posix: bool,
+    stdout_is: Stdout,
+    /// A file to put into the folder.
+    file: Option<(&'static str, Vec<u8>)>,
     code: i32,
     stdout: Vec<u8>,
-    stderr: Vec<u8>,
+    stderr: String,
+    /// Where the row leaves a regular standard input.
+    position: Option<u64>,
+    limit: Duration,
 }
 
-/// Runs head in a fresh directory holding `files`, with `args` as its
-/// arguments. `prepare` may change the directory before the run.
-/// `read_cap` caps every positioned read at that many octets;
-/// `full_stdout` sends stdout to `/dev/full`, so every write to it fails.
-fn run_in(
-    files: &[(&str, &[u8])],
-    prepare: impl FnOnce(&Path),
-    args: &[&str],
-    read_cap: Option<usize>,
-    full_stdout: bool,
-) -> Ran {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
-    for (name, bytes) in files {
-        std::fs::write(dir.path().join(name), bytes).unwrap();
+/// A row that ends with exit code 0 and this output, until it is told
+/// otherwise.
+fn row(args: &[&str], stdout: impl AsRef<[u8]>) -> Row {
+    Row {
+        args: args.iter().map(|arg| arg.as_bytes().to_vec()).collect(),
+        stdin: Regular(Vec::new()),
+        posix: false,
+        stdout_is: Stdout::Kept,
+        file: None,
+        code: 0,
+        stdout: stdout.as_ref().to_vec(),
+        stderr: String::new(),
+        position: None,
+        limit: ROW,
     }
-    prepare(dir.path());
-    let stdout = if full_stdout {
-        File::options().write(true).open("/dev/full").unwrap()
-    } else {
-        File::create(dir.path().join("stdout")).unwrap()
+}
+
+/// The arguments of a table entry, which have no spaces in them.
+fn words(args: &str) -> Vec<&str> {
+    args.split(' ').filter(|word| !word.is_empty()).collect()
+}
+
+/// A row whose arguments have no spaces in them.
+fn of(args: &str, stdout: impl AsRef<[u8]>) -> Row {
+    row(&words(args), stdout)
+}
+
+impl Row {
+    fn reads(mut self, stdin: Stdin) -> Row {
+        self.stdin = stdin;
+        self
+    }
+
+    fn with_file(mut self, name: &'static str, contents: &[u8]) -> Row {
+        self.file = Some((name, contents.to_vec()));
+        self
+    }
+
+    fn into_full(mut self) -> Row {
+        self.stdout_is = Stdout::Full;
+        self
+    }
+
+    fn posix(mut self) -> Row {
+        self.posix = true;
+        self
+    }
+
+    /// Exit 1 with these lines on standard error, each after `head: `.
+    fn reports(mut self, lines: &[&str]) -> Row {
+        self.code = 1;
+        self.stderr = lines.iter().map(|line| format!("head: {line}\n")).collect();
+        self
+    }
+
+    /// Exit 1 with this line and GNU's `Try` line.
+    fn misuses(self, line: &str) -> Row {
+        let mut row = self.reports(&[line]);
+        row.stderr.push_str(TRY);
+        row
+    }
+}
+
+/// The octets for a message, cut short when there are many.
+fn shown(octets: &[u8]) -> String {
+    let start = octets[..octets.len().min(200)].escape_ascii();
+    format!("{} octets \"{start}\"", octets.len())
+}
+
+/// A packet socket that holds `texts`, and its other end. A read takes one
+/// packet at most, so the texts are the pieces in which the input arrives.
+fn packets(texts: &[Vec<u8>]) -> (File, File) {
+    let mut ends = [0; 2];
+    // SAFETY: `ends` has room for the two descriptors, and each then has one
+    // owner.
+    let (reader, mut writer) = unsafe {
+        let made = libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0, ends.as_mut_ptr());
+        assert_eq!(made, 0, "{}", std::io::Error::last_os_error());
+        let own = |end| File::from(OwnedFd::from_raw_fd(end));
+        (own(ends[0]), own(ends[1]))
     };
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    for text in texts {
+        assert!(!text.is_empty() && text.len() <= CHUNK);
+        assert_eq!(writer.write(text).unwrap(), text.len());
+    }
+    (reader, writer)
+}
+
+type Program = (ElabEnv, Vec<ElabResult>);
+
+/// Checks the tool the way `ken run` does.
+fn checked_tool() -> Program {
+    let found = discover_source_path(&tool()).expect("the tool exists");
+    let source = std::fs::read_to_string(&found.canonical).expect("read the tool");
+    let SourcePathKind::Isolated(root) = found.kind else {
+        panic!("the tool is not a catalog package");
+    };
+    let roots: Vec<PathBuf> = root.into_iter().collect();
+    let mut env = ElabEnv::new().expect("elaborator starts");
+    let results = env
+        .elaborate_isolated_ken_md_file_strict_v1(&roots, &source)
+        .unwrap_or_else(|error| panic!("the tool does not check: {error:?}"));
+    (env, results)
+}
+
+/// Runs `main` of the checked program for `row` in this forked child, whose
+/// standard streams and working directory it replaces.
+fn run_row(program: Program, row: &Row, dir: &Path, streams: [File; 3]) -> Result<i32, String> {
+    let (env, results) = program;
+    for (file, stream) in streams.iter().zip(0..) {
+        // SAFETY: both descriptors are open, and this process is a forked
+        // child whose standard streams nothing else uses.
+        if unsafe { libc::dup2(file.as_raw_fd(), stream) } != stream {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+    }
+    drop(streams);
+    std::env::set_current_dir(dir).map_err(|error| error.to_string())?;
+    let mut environment: Vec<(Vec<u8>, Vec<u8>)> = vec![(b"LC_ALL".into(), b"C".into())];
+    if row.posix {
+        environment.push((b"POSIXLY_CORRECT".into(), Vec::new()));
+    }
+    let seen = ken_cli::run_elaborated_program_effect_observation(
+        env,
+        results,
+        &row.args,
+        &environment,
+        dir.as_os_str().as_bytes(),
+        &mut ken_interp::PosixHost::new(),
+    )
+    .map_err(|error| format!("run error: {error:?}"))?;
+    if let Some(error) = seen.terminal_error {
+        return Err(format!("terminal error: {error:?}"));
+    }
+    // As the exit of `ken run` does.
+    let _ = std::io::stdout().flush();
+    Ok(seen.exit_status)
+}
+
+/// Checks the tool once, runs every row in its own child process, and fails
+/// with all the rows that differ. Returns the peak memory of each row in KiB.
+fn check_rows(name: &'static str, rows: Vec<Row>) -> Vec<i64> {
+    let worker = std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || differing_rows(name, &rows))
+        .unwrap();
+    let (failures, peaks) = worker.join().expect("the row runner finished");
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    peaks
+}
+
+fn differing_rows(name: &str, rows: &[Row]) -> (Vec<String>, Vec<i64>) {
+    let started = Instant::now();
+    let program = checked_tool();
+    eprintln!("{name}: checked: {:?}", started.elapsed());
+    let (mut failures, mut peaks) = (Vec::new(), Vec::new());
+    let mut longest = Duration::ZERO;
+    for row in rows {
+        let begun = Instant::now();
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let out = tempfile::tempdir_in("/tmp").unwrap();
+        fill(dir.path());
+        if let Some((name, contents)) = &row.file {
+            std::fs::write(dir.path().join(name), contents).unwrap();
+        }
+        // Opening a named pipe waits for its other end, in GNU too. This is
+        // both ends, and it does not wait.
+        let mut both_ends = File::options();
+        both_ends.read(true).write(true);
+        let _pipe = both_ends.open(dir.path().join("pipe")).unwrap();
+        let at = |name: &str| out.path().join(name);
+        let mut other_end = None;
+        let stdin = match &row.stdin {
+            Regular(text) => {
+                std::fs::write(at("stdin"), text).unwrap();
+                File::open(at("stdin")).unwrap()
+            }
+            Folder => File::open(dir.path().join("d")).unwrap(),
+            Pieces(texts) => packets(texts).0,
+            Endless(texts) => {
+                let (reader, writer) = packets(texts);
+                other_end = Some(writer);
+                reader
+            }
+        };
+        let stdout = match row.stdout_is {
+            Stdout::Kept => File::create(at("stdout")).unwrap(),
+            Stdout::Full => File::options().write(true).open("/dev/full").unwrap(),
+            // The reader is dropped here.
+            Stdout::Gone => File::from(OwnedFd::from(std::io::pipe().unwrap().1)),
+        };
+        let streams = [stdin, stdout, File::create(at("stderr")).unwrap()];
+        // The child writes through its copy of this process's standard
+        // streams. Holding both locks across the fork, with nothing buffered,
+        // means that no other thread holds one in the child, which has only
+        // this thread and may take them again.
+        let mut stdout = std::io::stdout().lock();
+        let stderr = std::io::stderr().lock();
+        stdout.flush().unwrap();
+        // SAFETY: the child runs only the interpreter, which starts no thread
+        // and takes no lock of the harness's but the two held here. It leaves
+        // through `_exit`, so it never returns into the harness. glibc keeps
+        // the allocator usable in a forked child.
+        let child = unsafe { libc::fork() };
+        assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
+        if child == 0 {
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_row(program, row, dir.path(), streams)
+            }));
+            let (name, text) = match ran {
+                Ok(Ok(code)) => ("code", code.to_string()),
+                Ok(Err(error)) => ("error", error),
+                Err(_) => ("error", "panic".to_owned()),
+            };
+            let _ = std::fs::write(at(name), text);
+            // SAFETY: `_exit` ends the child at once, without unwinding.
+            unsafe { libc::_exit(0) };
+        }
+        drop((stdout, stderr));
+        let (ended, peak) = wait_for(child, row.limit);
+        drop(other_end);
+        peaks.push(peak);
+        longest = longest.max(begun.elapsed());
+        let read = |name: &str| std::fs::read(at(name)).unwrap_or_default();
+        let lossy = |name: &str| String::from_utf8_lossy(&read(name)).into_owned();
+        let shown_args = row.args.iter().map(|arg| arg.escape_ascii().to_string());
+        let args: Vec<String> = shown_args.collect();
+        if ended != Some(0) || !read("error").is_empty() {
+            failures.push(format!("{args:?}: {ended:?}: {}", lossy("error")));
+            if ended.is_none() {
+                break;
+            }
+            continue;
+        }
+        let mut wrong = Vec::new();
+        let (code, stderr, stdout) = (lossy("code"), lossy("stderr"), read("stdout"));
+        if code != row.code.to_string() {
+            wrong.push(format!("exit {code}, expected {}", row.code));
+        }
+        if stderr != row.stderr {
+            wrong.push(format!("stderr {stderr:?}\n  expected {:?}", row.stderr));
+        }
+        if row.stdout_is == Stdout::Kept && stdout != row.stdout {
+            let (seen, expected) = (shown(&stdout), shown(&row.stdout));
+            wrong.push(format!("stdout {seen}\n  expected {expected}"));
+        }
+        if let Some(expected) = row.position {
+            // The child had this file's position, not a copy of it.
+            let position = (&streams[0]).stream_position().unwrap();
+            if position != expected {
+                wrong.push(format!("standard input at {position}, expected {expected}"));
+            }
+        }
+        if !wrong.is_empty() {
+            failures.push(format!("{args:?}\n  {}", wrong.join("\n  ")));
+        }
+    }
+    eprintln!(
+        "{name}: {} rows: {:?}, the longest {longest:?}",
+        rows.len(),
+        started.elapsed()
+    );
+    (failures, peaks)
+}
+
+/// The child's exit code, or None if it was killed, by this watchdog or
+/// otherwise, and its peak memory in KiB.
+fn wait_for(child: libc::pid_t, limit: Duration) -> (Option<i32>, i64) {
+    let started = Instant::now();
+    let mut status: libc::c_int = 0;
+    // SAFETY: a `rusage` holds numbers only, for which zero is a value.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    loop {
+        // SAFETY: `child` is this process's own child and is waited for only
+        // here; `status` and `usage` are valid out-pointers.
+        let waited = unsafe { libc::wait4(child, &mut status, libc::WNOHANG, &mut usage) };
+        if waited == child {
+            let code = libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status));
+            return (code, usage.ru_maxrss);
+        }
+        let error = std::io::Error::last_os_error();
+        assert!(
+            waited == 0 || error.kind() == std::io::ErrorKind::Interrupted,
+            "wait4: {error}"
+        );
+        if started.elapsed() > limit {
+            // SAFETY: the child has not been reaped, so the id is still its own.
+            unsafe { libc::kill(child, libc::SIGKILL) };
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// AC-1. Promise class: normative compatibility vector (what GNU prints).
+#[test]
+fn output_matches_gnu() {
+    let table: &[(&str, &str)] = &[
+        ("f", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"),
+        ("g", "a\nb\nc"),
+        ("e", ""),
+        (
+            "f g",
+            "==> f <==\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n\n==> g <==\na\nb\nc",
+        ),
+        ("-n 2 f", "1\n2\n"),
+        ("-n2 f", "1\n2\n"),
+        ("-n 0 f", ""),
+        ("-n 0 d", ""),
+        ("-n 0 g e", "==> g <==\n\n==> e <==\n"),
+        ("-n 0 d g", "==> d <==\n\n==> g <==\n"),
+        ("-n +2 f", "1\n2\n"),
+        ("-n 007 f", "1\n2\n3\n4\n5\n6\n7\n"),
+        ("-n -0 g", "a\nb\nc"),
+        ("-n -1 g", "a\nb\n"),
+        ("-n -2 g", "a\n"),
+        ("-n -3 g", ""),
+        ("-n -9 g", ""),
+        ("-n -10 f", "1\n2\n"),
+        ("-n -1 e", ""),
+        ("-n 99999999999999999999999 g", "a\nb\nc"),
+        ("-n -99999999999999999999999 g", ""),
+        ("-n 1 -n 0 g", ""),
+        ("-c 3 f", "1\n2"),
+        ("-c3 f", "1\n2"),
+        ("-c 0 f", ""),
+        ("-c -0 g", "a\nb\nc"),
+        ("-c -1 g", "a\nb\n"),
+        ("-c -4 g", "a"),
+        ("-c -5 g", ""),
+        ("-c -9 g", ""),
+        ("-c 1b f", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n"),
+        ("-c 1K g", "a\nb\nc"),
+        ("-c 1kB g", "a\nb\nc"),
+        ("-c 1KiB g", "a\nb\nc"),
+        ("-c 1k g", "a\nb\nc"),
+        ("-c 1MB g", "a\nb\nc"),
+        ("-c 1M g", "a\nb\nc"),
+        ("-c 1G g", "a\nb\nc"),
+        ("-c 1T g", "a\nb\nc"),
+        ("-c 1P g", "a\nb\nc"),
+        ("-c 1E g", "a\nb\nc"),
+        ("-c 1Z g", "a\nb\nc"),
+        ("-c 1Y g", "a\nb\nc"),
+        ("-c 1R g", "a\nb\nc"),
+        ("-c 1Q g", "a\nb\nc"),
+        ("-c 1m g", "a\nb\nc"),
+        ("-c 1KB g", "a\nb\nc"),
+        ("-c K g", "a\nb\nc"),
+        ("-c -1K g", ""),
+        ("-c -1Q g", ""),
+        ("-n 1K g", "a\nb\nc"),
+        ("-n 1b g", "a\nb\nc"),
+        ("-c 2 -n 1 f", "1\n"),
+        ("-n 1 -c 2 f", "1\n"),
+        ("-1 f", "1\n"),
+        ("-2 f", "1\n2\n"),
+        ("-12 g", "a\nb\nc"),
+        ("-1c f", "1"),
+        ("-1l f", "1\n"),
+        ("-1b g", "a\nb\nc"),
+        ("-1k g", "a\nb\nc"),
+        ("-1m g", "a\nb\nc"),
+        ("-1cl f", "1\n"),
+        ("-1lc f", "1"),
+        ("-2q f g", "1\n2\na\nb\n"),
+        ("-2v g", "==> g <==\na\nb\n"),
+        ("-2z z", "x\0y\0"),
+        ("-1kc f", "1"),
+        ("-0 f", ""),
+        ("-99999999999999999999999 g", "a\nb\nc"),
+        ("-5 -c 2 f", "1\n"),
+        ("-1vq f", "1\n"),
+        ("-1qv f", "==> f <==\n1\n"),
+        ("-q f g", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\na\nb\nc"),
+        ("-v g", "==> g <==\na\nb\nc"),
+        ("-qv g", "==> g <==\na\nb\nc"),
+        ("-vq g e", "a\nb\nc"),
+        ("-v e", "==> e <==\n"),
+        ("-z z", "x\0y\0z"),
+        ("-z -n 1 z", "x\0"),
+        ("-zn 1 z", "x\0"),
+        ("-qn1 z", "x\0y\0z"),
+        ("-z -n -1 z", "x\0y\0"),
+        ("-z -v -n 1 z", "==> z <==\nx\0"),
+        ("-z -n 1 z z", "==> z <==\nx\0\n==> z <==\nx\0"),
+        ("--lines=1 g", "a\n"),
+        ("--lines 1 g", "a\n"),
+        ("--lines=-1 g", "a\nb\n"),
+        ("--bytes=2 g", "a\n"),
+        ("--by 1 g", "a"),
+        ("--li=1 g", "a\n"),
+        ("--quiet g e", "a\nb\nc"),
+        ("--silent g e", "a\nb\nc"),
+        ("--verbose g", "==> g <==\na\nb\nc"),
+        ("--zero-terminated z", "x\0y\0z"),
+        ("--qu g", "a\nb\nc"),
+        ("--s g e", "a\nb\nc"),
+        ("---presume-input-pipe g", "a\nb\nc"),
+        ("-- -x", "d\n"),
+        ("-- g", "a\nb\nc"),
+        ("g -n 1", "a\n"),
+        ("-", ""),
+        ("- g", "==> standard input <==\n\n==> g <==\na\nb\nc"),
+        ("-- -", ""),
+        ("--", ""),
+        ("g g", "==> g <==\na\nb\nc\n==> g <==\na\nb\nc"),
+        ("-n 1 g -v", "==> g <==\na\n"),
+        ("-n 1kiB g", "a\nb\nc"),
+        ("-n 1miB g", "a\nb\nc"),
+        ("-n -K g", ""),
+        ("-n -b g", ""),
+        ("-n -0K g", "a\nb\nc"),
+        ("-n -+1 g", "a\nb\n"),
+        ("-v link", "==> link <==\na\nb\nc"),
+    ];
+    let exact: &[(&[&str], &str)] = &[
+        (&["-n", " 1", "g"], "a\n"),
+        (&["-n", "\t\x0b\x0c\x0d\n+1", "g"], "a\n"),
+        (&["-n", "- 1", "g"], "a\nb\n"),
+        (&["-n", "- +1", "g"], "a\nb\n"),
+        (&["-v", "n\no"], "==> n\no <==\nq\n"),
+        (&["a b", "n\no"], "==> a b <==\nq\n\n==> n\no <==\nq\n"),
+    ];
+    let mut rows: Vec<Row> = table.iter().map(|(args, out)| of(args, out)).collect();
+    rows.extend(exact.iter().map(|(args, out)| row(args, out)));
+    // The units of the old form, which a short file cannot tell apart.
+    let huge = numbers(2000);
+    let lines = |count| numbers(count);
+    let octets = |count: usize| huge[..count].to_vec();
+    for (args, out) in [
+        ("-1b n", octets(512)),
+        ("-1k n", octets(1024)),
+        ("-3kq n", octets(3072)),
+        ("-1bk n", octets(1024)),
+        ("-1kb n", octets(512)),
+        ("-1lb n", octets(512)),
+        ("-1lk n", octets(1024)),
+        ("-1cb n", octets(512)),
+        ("-1mc n", octets(1)),
+        ("-1bl n", lines(512)),
+        ("-1kl n", lines(1024)),
+        ("-c 1b n", octets(512)),
+        ("-c 2K n", octets(2048)),
+        ("-c 2kB n", octets(2000)),
+        ("-n 1K n", lines(1024)),
+        ("-n 1KB n", lines(1000)),
+        ("-n -1K n", lines(976)),
+    ] {
+        rows.push(of(args, out).with_file("n", &huge));
+    }
+    check_rows("output_matches_gnu", rows);
+}
+
+/// AC-1. Promise class: normative compatibility vector (GNU's messages and exit
+/// codes, and what is printed all the same).
+#[test]
+fn refusals_match_gnu() {
+    let table: &[(&str, &str, &[&str])] = &[
+        (
+            "no",
+            "",
+            &["cannot open 'no' for reading: No such file or directory"],
+        ),
+        (".", "", &["error reading '.': Is a directory"]),
+        ("d", "", &["error reading 'd': Is a directory"]),
+        ("w", "", &["cannot open 'w' for reading: Permission denied"]),
+        (
+            "g no e",
+            "==> g <==\na\nb\nc\n==> e <==\n",
+            &["cannot open 'no' for reading: No such file or directory"],
+        ),
+        (
+            "no g",
+            "==> g <==\na\nb\nc",
+            &["cannot open 'no' for reading: No such file or directory"],
+        ),
+        (
+            "d g",
+            "==> d <==\n\n==> g <==\na\nb\nc",
+            &["error reading 'd': Is a directory"],
+        ),
+        (
+            "w g",
+            "==> g <==\na\nb\nc",
+            &["cannot open 'w' for reading: Permission denied"],
+        ),
+        (
+            "-n 0 no",
+            "",
+            &["cannot open 'no' for reading: No such file or directory"],
+        ),
+        ("-n -1 d", "", &["error reading 'd': Is a directory"]),
+        ("-n x f", "", &["invalid number of lines: 'x'"]),
+        ("-n 1x f", "", &["invalid number of lines: '1x'"]),
+        ("-n -x f", "", &["invalid number of lines: 'x'"]),
+        ("-n -- g", "", &["invalid number of lines: '-'"]),
+        (
+            "-c 0 no",
+            "",
+            &["cannot open 'no' for reading: No such file or directory"],
+        ),
+        ("-c x f", "", &["invalid number of bytes: 'x'"]),
+        ("-c 1x f", "", &["invalid number of bytes: '1x'"]),
+        ("-c -x f", "", &["invalid number of bytes: 'x'"]),
+        ("-c 1g g", "", &["invalid number of bytes: '1g'"]),
+        ("-c 1B g", "", &["invalid number of bytes: '1B'"]),
+        ("-c 1c g", "", &["invalid number of bytes: '1c'"]),
+        ("-c 1w g", "", &["invalid number of bytes: '1w'"]),
+        (
+            "-- -1",
+            "",
+            &["cannot open '-1' for reading: No such file or directory"],
+        ),
+        (
+            "-v no",
+            "",
+            &["cannot open 'no' for reading: No such file or directory"],
+        ),
+        (
+            "-v d",
+            "==> d <==\n",
+            &["error reading 'd': Is a directory"],
+        ),
+        ("--lines= g", "", &["invalid number of lines: ''"]),
+        ("--lines=x --help", "", &["invalid number of lines: 'x'"]),
+        ("-c= g", "", &["invalid number of bytes: '='"]),
+        (
+            "g/ -n 1",
+            "",
+            &["cannot open 'g/' for reading: Not a directory"],
+        ),
+        (
+            "no/x",
+            "",
+            &["cannot open 'no/x' for reading: No such file or directory"],
+        ),
+        (
+            "g/x",
+            "",
+            &["cannot open 'g/x' for reading: Not a directory"],
+        ),
+        (
+            "-n 1 -- g -v",
+            "==> g <==\na\n",
+            &["cannot open '-v' for reading: No such file or directory"],
+        ),
+        (
+            "it's",
+            "",
+            &["cannot open \"it's\" for reading: No such file or directory"],
+        ),
+        ("-n 1iB g", "", &["invalid number of lines: '1iB'"]),
+        ("-n 1Kib g", "", &["invalid number of lines: '1Kib'"]),
+        ("-n 1KK g", "", &["invalid number of lines: '1KK'"]),
+        ("-n 1bB g", "", &["invalid number of lines: '1bB'"]),
+        ("-n 1qB g", "", &["invalid number of lines: '1qB'"]),
+        ("-n +K g", "", &["invalid number of lines: '+K'"]),
+        ("-n -", "", &["invalid number of lines: ''"]),
+        ("-n +", "", &["invalid number of lines: '+'"]),
+        ("-n --1 g", "", &["invalid number of lines: '-1'"]),
+        ("-n +-1 g", "", &["invalid number of lines: '+-1'"]),
+        ("-n BK g", "", &["invalid number of lines: 'BK'"]),
+        ("-n 1b0 g", "", &["invalid number of lines: '1b0'"]),
+        ("-c a'b g", "", &["invalid number of bytes: 'a\\'b'"]),
+        ("-c a\\b g", "", &["invalid number of bytes: 'a\\\\b'"]),
+        (
+            "lost",
+            "",
+            &["cannot open 'lost' for reading: No such file or directory"],
+        ),
+        (
+            "loop",
+            "",
+            &["cannot open 'loop' for reading: Too many levels of symbolic links"],
+        ),
+    ];
+    let exact: &[(&[&str], &str, &[&str])] = &[
+        (
+            &[""],
+            "",
+            &["cannot open '' for reading: No such file or directory"],
+        ),
+        (
+            &["", "g"],
+            "==> g <==\na\nb\nc",
+            &["cannot open '' for reading: No such file or directory"],
+        ),
+        (&["-n", "", "g"], "", &["invalid number of lines: ''"]),
+        (&["-c", "", "g"], "", &["invalid number of bytes: ''"]),
+        (&["-n", "1 ", "g"], "", &["invalid number of lines: '1 '"]),
+        (&["-n", " K", "g"], "", &["invalid number of lines: ' K'"]),
+        (
+            &["n\nno"],
+            "",
+            &["cannot open 'n'$'\\n''no' for reading: No such file or directory"],
+        ),
+        (
+            &["a c"],
+            "",
+            &["cannot open 'a c' for reading: No such file or directory"],
+        ),
+        (
+            &["-n", "1\n", "g"],
+            "",
+            &["invalid number of lines: '1\\n'"],
+        ),
+        (
+            &["-n", "é", "g"],
+            "",
+            &["invalid number of lines: '\\303\\251'"],
+        ),
+    ];
+    let misuses = [
+("-n", "option requires an argument -- 'n'"),
+("-1x f", "invalid trailing option -- x"),
+("-1 -2 f", "invalid trailing option -- 2"),
+("-n 3 -1 f", "invalid trailing option -- 1"),
+("f -1", "invalid trailing option -- 1"),
+("-q -1 f", "invalid trailing option -- 1"),
+("-q1 f", "invalid trailing option -- 1"),
+("-1n f", "invalid trailing option -- n"),
+("-1c5 f", "invalid trailing option -- 5"),
+("-1-", "invalid trailing option -- -"),
+("--ver g", "option '--ver' is ambiguous; possibilities: '--verbose' '--version'"),
+("--ve g", "option '--ve' is ambiguous; possibilities: '--verbose' '--version'"),
+("--v g", "option '--v' is ambiguous; possibilities: '--verbose' '--version'"),
+("--=x", "option '--=x' is ambiguous; possibilities: '--bytes' '--lines' '---presume-input-pipe' '--quiet' '--silent' '--verbose' '--zero-terminated' '--help' '--version'"),
+("--quiet=1 g", "option '--quiet' doesn't allow an argument"),
+("--help=x", "option '--help' doesn't allow an argument"),
+("--lines", "option '--lines' requires an argument"),
+("-Q g", "invalid option -- 'Q'"),
+("--zz g", "unrecognized option '--zz'"),
+("-x", "invalid option -- 'x'"),
+    ];
+    let mut rows: Vec<Row> = Vec::new();
+    rows.extend(
+        table
+            .iter()
+            .map(|(args, out, why)| of(args, out).reports(why)),
+    );
+    rows.extend(
+        exact
+            .iter()
+            .map(|(args, out, why)| row(args, out).reports(why)),
+    );
+    rows.extend(misuses.map(|(args, why)| of(args, "").misuses(why)));
+    // With POSIXLY_CORRECT the first operand ends the options.
+    let missing =
+        |name: &str| format!("cannot open '{name}' for reading: No such file or directory");
+    let (option, value) = (missing("-n"), missing("1"));
+    rows.push(
+        of("g -n 1", "==> g <==\na\nb\nc")
+            .posix()
+            .reports(&[&option, &value]),
+    );
+    rows.push(of("-2 -q f g", "1\n2\na\nb\n").posix());
+    let folder = "error reading 'standard input': Is a directory";
+    rows.push(of("", "").reads(Folder).reports(&[folder]));
+    rows.push(of("-n 0", "").reads(Folder));
+    rows.push(
+        of("- g", "==> standard input <==\n\n==> g <==\na\nb\nc")
+            .reads(Folder)
+            .reports(&[folder]),
+    );
+    check_rows("refusals_match_gnu", rows);
+}
+
+/// AC-1. Promise class: normative compatibility vector (what GNU prints for a
+/// regular file on standard input, and, but for the rows of
+/// `each_divergence_is_as_stated`, for a pipe).
+#[test]
+fn standard_input_matches_gnu() {
+    let table = [
+        ("", "a\nb\nc"),
+        ("-", "a\nb\nc"),
+        ("g -", "==> g <==\na\nb\nc\n==> standard input <==\na\nb\nc"),
+        (
+            "- -",
+            "==> standard input <==\na\nb\nc\n==> standard input <==\n",
+        ),
+        ("-v", "==> standard input <==\na\nb\nc"),
+        ("-v -", "==> standard input <==\na\nb\nc"),
+        ("-n -1", "a\nb\n"),
+        ("-n -1 -", "a\nb\n"),
+        ("-c -2", "a\nb"),
+        ("-c 2", "a\n"),
+        ("-n 1", "a\n"),
+        ("-n 0", ""),
+        (
+            "-c 1 - - -",
+            "==> standard input <==\na\n==> standard input <==\n\n\n==> standard input <==\nb",
+        ),
+        (
+            "-n -1 - -",
+            "==> standard input <==\na\nb\n\n==> standard input <==\n",
+        ),
+        (
+            "-c -1 - -",
+            "==> standard input <==\na\nb\n\n==> standard input <==\n",
+        ),
+        (
+            "-n -2 - g -",
+            "==> standard input <==\na\n\n==> g <==\na\n\n==> standard input <==\n",
+        ),
+        (
+            "-n 0 - -",
+            "==> standard input <==\n\n==> standard input <==\n",
+        ),
+        (
+            "-n -0 - -",
+            "==> standard input <==\na\nb\nc\n==> standard input <==\n",
+        ),
+        (
+            "-n 1 - -",
+            "==> standard input <==\na\n\n==> standard input <==\nb\n",
+        ),
+        (
+            "-n 1 - g -",
+            "==> standard input <==\na\n\n==> g <==\na\n\n==> standard input <==\nb\n",
+        ),
+    ];
+    let rows = table.into_iter().flat_map(|(args, out)| {
+        let whole = b"a\nb\nc".to_vec();
+        let regular = of(args, out).reads(Regular(whole.clone()));
+        [regular, of(args, out).reads(Pieces(vec![whole]))]
+    });
+    check_rows("standard_input_matches_gnu", rows.collect());
+}
+
+/// AC-2. Promise class: durable invariant.
+///
+/// MEASURED: the output for one input that arrives whole, one octet at a time,
+/// and cut at each place, and for a file whose lines and last lines cross the
+/// end of a read. CLAIMED: where a read ends changes nothing, for each of the
+/// four forms. THE GAP: the theorem `reads_do_not_show` in the tool is about
+/// what is chosen from each read; these rows are about the reading around it.
+#[test]
+fn where_a_read_ends_does_not_show() {
+    const TEXT: &str = "ab\n\ncd\ne";
+    let forms = [
+        ("-n 2", "ab\n\n"),
+        ("-n 3", "ab\n\ncd\n"),
+        ("-n -1", "ab\n\ncd\n"),
+        ("-n -2", "ab\n\n"),
+        ("-c 4", "ab\n\n"),
+        ("-c 5", "ab\n\nc"),
+        ("-c -3", "ab\n\nc"),
+        ("-c -5", "ab\n"),
+        // A second operand goes on after the last octet that was used.
+        ("-q -n 2 - -", TEXT),
+        ("-q -c 3 - - -", TEXT),
+    ];
+    let mut rows = Vec::new();
+    for (args, out) in forms {
+        let single = TEXT.bytes().map(|octet| vec![octet]).collect();
+        rows.push(of(args, out).reads(Pieces(single)));
+        for at in 1..TEXT.len() {
+            let (first, second) = TEXT.split_at(at);
+            let pieces = vec![first.into(), second.into()];
+            rows.push(of(args, out).reads(Pieces(pieces)));
+        }
+    }
+    // The second line crosses the end of the first read, and so do the last two.
+    let mut long = b"one\n".to_vec();
+    long.resize(CHUNK + 10, b'x');
+    long.extend_from_slice(b"\ntwo\nthree");
+    let end = long.len();
+    for (args, out) in [
+        ("-n 2 l", &long[..CHUNK + 11]),
+        ("-n -2 l", &long[..CHUNK + 11]),
+        ("-n -3 l", &long[..4]),
+        ("-n -4 l", &long[..0]),
+        ("-c 4097 l", &long[..CHUNK + 1]),
+        ("-c -20 l", &long[..end - 20]),
+        ("-c -4100 l", &long[..end - 4100]),
+    ] {
+        rows.push(of(args, out).with_file("l", &long));
+    }
+    check_rows("where_a_read_ends_does_not_show", rows);
+}
+
+/// AC-3. Promise class: durable invariant.
+///
+/// MEASURED: runs whose standard input has the owed text and does not end, and
+/// one on a file of 2^36 octets with the owed lines in its first read. CLAIMED:
+/// no read starts after the last owed octet, and what is chosen from a read is
+/// written before the next. THE GAP: only the row into `/dev/full` sees the writing,
+/// because a refused write ends the run.
+#[test]
+fn reading_stops_when_nothing_is_owed() {
+    let pieces =
+        |texts: &[&str]| Endless(texts.iter().map(|text| text.as_bytes().into()).collect());
+    let full = "error writing 'standard output': No space left on device";
+    let mut sparse = of("-n 5 sparse", numbers(5));
+    sparse.file = Some(("sparse", numbers(12)));
+    let rows = vec![
+        of("-n 1", "a\n").reads(pieces(&["a\nb\n"])),
+        of("-n 1", "a\n").reads(pieces(&["a", "\nb"])),
+        of("-c 1", "a").reads(pieces(&["a"])),
+        of("-c 3", "abc").reads(pieces(&["ab", "cd"])),
+        of("-zn 1", "a\n\0").reads(pieces(&["a\n", "\0"])),
+        of("-n 0", "").reads(pieces(&[])),
+        of("-c -0 g", "a\nb\nc").reads(pieces(&[])),
+        of("-q -n 1 - -", "a\nb\n").reads(pieces(&["a\nb\n"])),
+        of("-n 9", "")
+            .reads(pieces(&[&"a".repeat(CHUNK)]))
+            .into_full()
+            .reports(&[full]),
+        sparse,
+    ];
+    check_rows("reading_stops_when_nothing_is_owed", rows);
+}
+
+/// AC-3. Promise class: durable invariant.
+///
+/// MEASURED: the peak memory of `-n -2` on 64 KiB and on 256 KiB of lines.
+/// CLAIMED: the tool holds what may still be dropped, and not the file. THE GAP:
+/// holding 64 KiB of lines takes the evaluator about 29 MiB, so of the 192 KiB
+/// between the two a leak of a twentieth would pass.
+#[test]
+fn the_negative_forms_do_not_hold_the_file() {
+    const ALLOWED: i64 = 4096;
+    let line = b"a line of thirty-two octets, ok\n";
+    let rows = [64, 256].map(|kib: usize| {
+        let whole = line.repeat(kib * 1024 / line.len());
+        let kept = &whole[..whole.len() - 2 * line.len()];
+        let mut long = of("-n -2 t", kept).with_file("t", &whole);
+        long.limit = LONG_ROW;
+        long
+    });
+    let peaks = check_rows("the_negative_forms_do_not_hold_the_file", rows.into());
+    eprintln!("peaks in KiB: {peaks:?}");
+    assert!(peaks[1] - peaks[0] < ALLOWED, "{peaks:?}");
+}
+
+/// AC-1. Promise class: normative compatibility vector (what GNU says when
+/// standard output refuses every write).
+#[test]
+fn failed_writes_match_gnu() {
+    let at_end = "write error: No space left on device";
+    let at_once = "error writing 'standard output': No space left on device";
+    let folder = "error reading 'd': Is a directory";
+    let missing = "cannot open 'no' for reading: No such file or directory";
+    let table: &[(&str, &[&str])] = &[
+        ("f f", &[at_end]),
+        ("-v e", &[at_end]),
+        ("--help", &[at_end]),
+        ("--version", &[at_end]),
+        ("-n -1 f no", &[missing, "write error"]),
+        ("f no", &[missing, "write error"]),
+        ("no g", &[missing, at_end]),
+        ("g no g", &[missing, at_end]),
+        ("g d", &[folder, "write error"]),
+        ("d g", &[folder, at_end]),
+        ("-v d", &[folder, "write error"]),
+        ("d", &[folder]),
+        ("big -n 1000", &[at_end]),
+        ("big -n 2000", &[at_once]),
+        ("-n -1 big", &[at_once]),
+        ("-n 1500 big no", &[at_once]),
+        ("no big -n 1500", &[missing, at_once]),
+        ("-c 4095 big", &[at_end]),
+        ("-c 4096 big", &[at_once]),
+        // The header has 12 octets.
+        ("-v -c 4083 big", &[at_end]),
+        ("-v -c 4085 big", &[at_once]),
+        ("-q -c 4000 big f no", &[missing, "write error"]),
+        ("-q -c 4000 big no big", &[missing, at_end]),
+        ("-q -c 4000 big big", &[at_once]),
+    ];
+    let mut rows: Vec<Row> = Vec::new();
+    rows.extend(
+        table
+            .iter()
+            .map(|(args, why)| of(args, "").into_full().reports(why)),
+    );
+    rows.push(of("-n 0 f", "").into_full());
+    check_rows("failed_writes_match_gnu", rows);
+}
+
+/// Promise class: transition sentinel for the divergences in the tool's text.
+/// Each row says what GNU does. A row retires when the host gains what it
+/// lacks here.
+#[test]
+fn each_divergence_is_as_stated() {
+    let denied = |name: &str| format!("cannot open '{name}' for reading: Capability denied");
+    let refused = |name: &str| of(name, "").reports(&[&denied(name)]);
+    let whole = |args: &str, out: &str| of(args, out).reads(Pieces(vec![b"a\nb\nc".to_vec()]));
+    let mut left = of("-n 1", "1\n").reads(Regular(numbers(3000)));
+    // GNU leaves it at 2, after the line.
+    left.position = Some(8192);
+    let rows = vec![
+        // GNU prints its own texts.
+        of("--version", "head (Ken examples)\n"),
+        of("--vers", "head (Ken examples)\n"),
+        // GNU opens them.
+        refused("/dev/null"),
+        refused("/proc/version"),
+        refused("../x"),
+        refused("away"),
+        // GNU reads a named pipe.
+        of("pipe", "").reports(&["error reading 'pipe': Illegal seek"]),
+        left,
+        // GNU drops what it read from a pipe after the last owed line, here
+        // `b`, so its second header has nothing under it.
+        whole(
+            "-n 1 - -",
+            "==> standard input <==\na\n\n==> standard input <==\nb\n",
+        ),
+        // GNU reports the loss at the end: 12 octets of header and 4084 fill its
+        // buffer and do not overflow it.
+        of("-v -c 4084 big", "")
+            .into_full()
+            .reports(&["error writing 'standard output': No space left on device"]),
+    ];
+    check_rows("each_divergence_is_as_stated", rows);
+}
+
+/// Runs the tool through `ken run`, in a folder that `fill` made, with the
+/// standard streams where the shell's `redirection` puts them.
+fn ken_run(args: &str, redirection: &str) -> (Option<i32>, String, String) {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    fill(dir.path());
+    let out = tempfile::tempdir_in("/tmp").unwrap();
+    let output = |name: &str| File::create(out.path().join(name)).unwrap();
+    let mut command = Command::new("/bin/sh");
     command
+        .args(["-c", &format!("exec \"$@\" {redirection}"), "sh"])
+        .arg(env!("CARGO_BIN_EXE_ken"))
         .arg("run")
         .arg(tool())
         .arg("--")
-        .args(args)
+        .args(words(args))
         .current_dir(dir.path())
         .env_remove("RUST_MIN_STACK")
+        .env_remove("POSIXLY_CORRECT")
         .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(File::create(dir.path().join("stderr")).unwrap());
-    if let Some(cap) = read_cap {
-        command.env("LD_PRELOAD", short_pread_preload(dir.path(), cap));
-    }
+        .stdout(output("stdout"))
+        .stderr(output("stderr"));
     let started = Instant::now();
     let mut child = command.spawn().expect("spawn ken run");
     let status = loop {
@@ -80,224 +1074,36 @@ fn run_in(
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    eprintln!("head: {:?} (watchdog {RUN:?})", started.elapsed());
-    Ran {
-        code: status.code().expect("head exited with a code"),
-        stdout: if full_stdout {
-            Vec::new()
-        } else {
-            std::fs::read(dir.path().join("stdout")).unwrap()
-        },
-        stderr: std::fs::read(dir.path().join("stderr")).unwrap(),
-    }
+    eprintln!("ken run: {:?} (watchdog {RUN:?})", started.elapsed());
+    let read = |name: &str| std::fs::read_to_string(out.path().join(name)).unwrap();
+    (status.code(), read("stdout"), read("stderr"))
 }
 
-fn run(files: &[(&str, &[u8])], args: &[&str]) -> Ran {
-    run_in(files, |_| {}, args, None, false)
-}
-
-// A test-side cap on positioned reads: every `pread`/`pread64` transfers at
-// most `cap` octets, so the host returns short chunks without any runtime
-// change.
-fn short_pread_preload(dir: &Path, cap: usize) -> PathBuf {
-    let source = dir.join("short_pread.c");
-    let library = dir.join("libshort_pread.so");
-    std::fs::write(
-        &source,
-        r#"#define _GNU_SOURCE
-#include <dlfcn.h>
-#include <stddef.h>
-#include <sys/types.h>
-#include <unistd.h>
-
-ssize_t pread(int fd, void *buf, size_t count, off_t offset) {
-  static ssize_t (*next)(int, void *, size_t, off_t) = 0;
-  if (!next) next = dlsym(RTLD_NEXT, "pread");
-  return next(fd, buf, count > CAP ? CAP : count, offset);
-}
-
-ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
-  static ssize_t (*next)(int, void *, size_t, off64_t) = 0;
-  if (!next) next = dlsym(RTLD_NEXT, "pread64");
-  return next(fd, buf, count > CAP ? CAP : count, offset);
-}
-"#,
-    )
-    .unwrap();
-    let status = Command::new("cc")
-        .arg(format!("-DCAP={cap}"))
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(&source)
-        .arg("-ldl")
-        .status()
-        .expect("compile the short-pread preload");
-    assert!(status.success(), "short-pread preload compilation failed");
-    library
-}
-
-/// Spec §77 `head_bytes n`: empty for zero; otherwise the input through its
-/// `n`th LF, or the whole input if it has fewer.
-fn head(n: usize, bytes: &[u8]) -> &[u8] {
-    if n == 0 {
-        return &[];
-    }
-    match bytes
-        .iter()
-        .enumerate()
-        .filter(|(_, &b)| b == b'\n')
-        .nth(n - 1)
-    {
-        Some((at, _)) => &bytes[..=at],
-        None => bytes,
-    }
-}
-
-/// Three LFs in the first chunk, the fourth at offset 5000 in the second,
-/// and more after it.
-fn boundary_fixture() -> Vec<u8> {
-    let mut bytes = b"one\ntwo\r\nthree\n".to_vec();
-    bytes.resize(5000, b'x');
-    bytes.extend_from_slice(b"\nfive\nsix\n");
-    bytes.resize(3 * CHUNK, b'y');
-    bytes.extend_from_slice(b"\nunterminated");
-    bytes
-}
-
-/// AC-2. Promise class: durable invariant. head -n 4 prints the input
-/// through its fourth LF, which falls in the second chunk, at the natural
-/// boundaries and at 61-octet ones. MEASURED: stdout bytes against `head` of
-/// the whole file. CLAIMED: the carried allowance makes the chunking
-/// invisible. THE GAP: the natural run relies on the host transferring each
-/// 4096-octet request in full, which a regular file does, and the capped run
-/// on the preload capping every read at 61 octets.
+/// AC-1. Promise class: normative compatibility vector. The tool as the command
+/// runs it: a file, a message and the exit code.
 #[test]
-fn head_equals_the_whole_file_prefix_at_any_read_boundary() {
-    let input = boundary_fixture();
-    let fourth = head(4, &input);
-    assert!(
-        fourth.len() > CHUNK,
-        "the fourth LF is past the first chunk"
-    );
-    assert!(head(3, &input).len() < SHORT);
-    for cap in [None, Some(SHORT)] {
-        let ran = run_in(
-            &[("input", &input)],
-            |_| {},
-            &["-n", "4", "input"],
-            cap,
-            false,
-        );
-        assert_eq!(ran.code, 0, "{:?}", String::from_utf8_lossy(&ran.stderr));
-        assert_eq!(ran.stdout, fourth, "read cap {cap:?}");
-        assert!(ran.stderr.is_empty());
-    }
+fn ken_run_prints_and_reports() {
+    let (code, stdout, stderr) = ken_run("-n -1 g no", "");
+    assert_eq!(code, Some(1));
+    assert_eq!(stdout, "==> g <==\na\nb\n");
+    let missing = "head: cannot open 'no' for reading: No such file or directory\n";
+    assert_eq!(stderr, missing);
 }
 
-/// Promise class: durable invariant. The default is ten lines; an input with
-/// fewer prints whole, unterminated tail included; zero prints nothing.
+/// Promise class: transition sentinel for the stated divergences of the standard
+/// streams. GNU ends by SIGPIPE when the reader has gone, and prints
+/// `Bad file descriptor` for a closed stream. A row retires when `ken` leaves
+/// SIGPIPE alone or the host reports a closed stream.
 #[test]
-fn default_short_input_and_zero_lines() {
-    let lines: Vec<u8> = (0..12)
-        .flat_map(|i| format!("line {i}\n").into_bytes())
-        .collect();
-    let ten = run(&[("input", &lines)], &["input"]);
-    assert_eq!((ten.code, ten.stdout.as_slice()), (0, head(10, &lines)));
-
-    let short = b"a\nb\nno newline".to_vec();
-    let whole = run(&[("input", &short)], &["-n", "5", "input"]);
-    assert_eq!((whole.code, whole.stdout), (0, short));
-
-    let zero = run(&[("input", &lines)], &["-n", "0", "input"]);
-    assert_eq!(zero.code, 0);
-    assert!(zero.stdout.is_empty() && zero.stderr.is_empty());
-}
-
-/// AC-2, the stop (AC-0). Promise class: durable invariant. The five owed
-/// lines are in the first chunk of a 2^36-octet sparse file. MEASURED: head
-/// prints exactly them and exits 0 within `RUN`. CLAIMED: no read starts
-/// after the allowance reaches zero. THE GAP: the read count is not
-/// observed; a client that read on would need 2^24 more reads of 4096
-/// octets, which the wall bound refuses (the AC-0 mutation of
-/// `head_continue` is killed by it).
-#[test]
-fn no_read_follows_the_last_owed_line() {
-    let lines = b"1\n22\n333\n4444\n55555\n666666\n".to_vec();
-    let ran = run_in(
-        &[("sparse", &lines)],
-        |dir| {
-            File::options()
-                .write(true)
-                .open(dir.join("sparse"))
-                .unwrap()
-                .set_len(1 << 36)
-                .unwrap()
-        },
-        &["-n", "5", "sparse"],
-        None,
-        false,
-    );
-    assert_eq!(ran.code, 0, "{:?}", String::from_utf8_lossy(&ran.stderr));
-    assert_eq!(ran.stdout, b"1\n22\n333\n4444\n55555\n");
-}
-
-/// AC-4 of APP-COREUTILS-TAIL-CUT. Promise class: durable invariant. At zero
-/// lines head opens the file and makes no read, so a directory, which opens
-/// but fails to read, exits 0 with nothing on either stream (spec §77.2.1).
-/// MEASURED: exit code and both streams on a directory operand. CLAIMED: no
-/// read starts at zero allowance. THE GAP: the read is observed only through
-/// its failure on a directory; at -n 1 the same operand exits 1.
-#[test]
-fn zero_lines_make_no_read_of_a_directory() {
-    let make_dir = |dir: &Path| std::fs::create_dir(dir.join("d")).unwrap();
-    let zero = run_in(&[], make_dir, &["-n", "0", "d"], None, false);
-    assert_eq!(zero.code, 0, "{:?}", String::from_utf8_lossy(&zero.stderr));
-    assert!(zero.stdout.is_empty() && zero.stderr.is_empty());
-
-    let one = run_in(&[], make_dir, &["-n", "1", "d"], None, false);
-    assert_eq!(one.code, 1);
-    assert_eq!(one.stderr, b"cannot read file: d\n");
-}
-
-/// Promise class: normative compatibility vector. N is decimal and at most
-/// 100000, the ceiling the unary allowance sets; above it, or not a decimal,
-/// is an invalid invocation.
-#[test]
-fn line_count_ceiling() {
-    let input = b"a\nb\n".to_vec();
-    let at = run(&[("input", &input)], &["-n", "100000", "input"]);
-    assert_eq!((at.code, at.stdout), (0, input.clone()));
-
-    let over = run(&[("input", &input)], &["-n", "100001", "input"]);
-    assert_eq!(over.code, 2);
-    assert!(over.stdout.is_empty());
-    assert_eq!(over.stderr, b"line count exceeds 100000\n");
-
-    let word = run(&[("input", &input)], &["-n", "ten", "input"]);
-    assert_eq!(word.code, 2);
-    assert_eq!(word.stderr, b"invalid line count: ten\n");
-
-    let padded = run(&[("input", &input)], &["-n", "0001", "input"]);
-    assert_eq!((padded.code, padded.stdout.as_slice()), (0, &b"a\n"[..]));
-}
-
-/// AC-3. Promise class: normative compatibility vector; the exit codes and
-/// messages are tree_verify's scheme. 2 for an invalid invocation, 1 for an
-/// unreadable file (also at -n 0, which opens the file), 3 when stdout fails.
-#[test]
-fn exit_codes_follow_the_tree_verify_scheme() {
-    for args in [&[][..], &["a", "b"], &["-n", "3"], &["-n", "3", "a", "b"]] {
-        let usage = run(&[("a", b"x\n")], args);
-        assert_eq!(usage.code, 2, "{args:?}");
-        assert!(usage.stdout.is_empty());
-        assert_eq!(usage.stderr, b"usage: head [-n N] FILE\n");
-    }
-    for args in [&["missing"][..], &["-n", "0", "missing"]] {
-        let missing = run(&[], args);
-        assert_eq!(missing.code, 1, "{args:?}");
-        assert!(missing.stdout.is_empty());
-        assert_eq!(missing.stderr, b"cannot read file: missing\n");
-    }
-    let full = run_in(&[("a", b"x\n")], |_| {}, &["a"], None, true);
-    assert_eq!(full.code, 3, "{:?}", String::from_utf8_lossy(&full.stderr));
+fn closed_streams_end_as_stated() {
+    let quiet = (Some(0), String::new(), String::new());
+    std::thread::scope(|scope| {
+        let input = scope.spawn(|| ken_run("-", "<&-"));
+        let output = ken_run("g", ">&-");
+        assert_eq!(input.join().unwrap(), quiet, "closed standard input");
+        assert_eq!(output, quiet, "closed standard output");
+    });
+    let mut gone = of("f no", "").reports(&[]);
+    gone.stdout_is = Stdout::Gone;
+    check_rows("closed_streams_end_as_stated", vec![gone]);
 }

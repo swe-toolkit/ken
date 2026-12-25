@@ -385,7 +385,7 @@ type Tool = (
 
 const TOOLS: [Tool; 10] = [
     ("examples/cat/cat.ken.md", &["line"], &["piece"]),
-    ("examples/head/head.ken", &["line"], &["piece"]),
+    ("examples/head/head.ken.md", &["line"], &["piece"]),
     ("examples/tail/tail.ken", &["line"], &["piece"]),
     ("examples/tac/tac.ken", &["line"], &["piece"]),
     ("examples/expand/expand.ken.md", &["line"], &["piece"]),
