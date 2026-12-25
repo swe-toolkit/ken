@@ -507,6 +507,20 @@ fn requests_in_one_write(executor: Executor<'_>) -> Transcript {
     run.transcript(IO, replies)
 }
 
+/// RT-NATIVE-PER-ITERATION-NODE-RELEASE AC-3: one peer that stays, and 200
+/// requests. Every reply carries the request's ordinal. While finished
+/// iterations kept their nodes, the profile ran out after 50.
+fn long_conversation(executor: Executor<'_>) -> Transcript {
+    let mut run = Run::start_on(executor, "300");
+    let mut a = run.client();
+    let replies = (0..200)
+        .map(|n| a.answer(b"q\n", &format!("request {n} of a long conversation")))
+        .collect();
+    run.stop(libc::SIGTERM);
+    a.eof();
+    run.transcript(IO, replies)
+}
+
 /// One accept and five replies, then an exhausted budget.
 fn exhausted_budget(executor: Executor<'_>) -> Transcript {
     let mut run = Run::start_on(executor, "6");
@@ -536,15 +550,15 @@ fn assert_native_matches_interpreter(
 /// Durable invariant. MEASURED: for one native build of line_service, the exit
 /// code, stdout, stderr and every reply line of each scenario, beside the same
 /// scenario under `ken run`: two interleaved peers ended by TERM and by INT, a
-/// request at and past the line limit, twelve requests in one write, an
-/// exhausted budget, and three invalid argument lists.
+/// request at and past the line limit, twelve requests in one write, 200
+/// requests on one connection, an exhausted budget, and three invalid argument
+/// lists.
 /// CLAIMED: line_service builds natively and matches the interpreter on these
 /// workloads. The rows above pin what that behavior is.
-/// GAP: parity is claimed for these workloads only. On a longer run that the
-/// interpreter serves, the native service runs out of invocation nodes, which
-/// RT-NATIVE-PER-ITERATION-NODE-RELEASE owns. Its stack also grows with each
-/// connection, because an accept nests the rest of the run within its bracket.
-/// No limit is asserted here.
+/// GAP: parity is claimed for these workloads only. An accept nests the rest of
+/// the run within its bracket, so each connection keeps its nodes and its stack
+/// until the service ends, and with more of them than the profile holds the
+/// native service dies where the interpreter goes on. No limit is asserted here.
 /// Effect traces are not compared.
 #[test]
 fn line_service_native_build_matches_the_interpreter() {
@@ -553,6 +567,9 @@ fn line_service_native_build_matches_the_interpreter() {
     fs::create_dir(&artifacts).unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
+    // The interpreter takes three minutes for this one, so it runs beside the
+    // build, which takes longer.
+    let interpreted = std::thread::spawn(|| long_conversation(Executor::Interpreter));
     let started = Instant::now();
     let mut build = Run::spawn(
         root,
@@ -572,6 +589,9 @@ fn line_service_native_build_matches_the_interpreter() {
     assert_native_matches_interpreter("line limit", &executable, line_limit);
     assert_native_matches_interpreter("one write", &executable, requests_in_one_write);
     assert_native_matches_interpreter("budget", &executable, exhausted_budget);
+    let native = long_conversation(Executor::Native(&executable));
+    let interpreted = interpreted.join().unwrap();
+    assert_eq!(native, interpreted, "long conversation: native, then interpreted");
     for args in [
         &["/tmp/line.sock"][..],
         &["/tmp/line.sock", "1x"],

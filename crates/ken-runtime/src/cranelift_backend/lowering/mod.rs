@@ -25,6 +25,7 @@ mod frame_validation;
 mod bracket_ledger;
 mod bracket_emission;
 mod carried_resume;
+mod loop_head;
 mod self_tail_call;
 mod tail_call_cycle;
 mod scratch_slots;
@@ -1303,6 +1304,7 @@ struct ArtifactHelpers<'h> {
     selected_call_issue: FuncId,
     control_stack: ControlStackHelpers<FuncId>,
     record_region_capacity: FuncId,
+    loop_release: FuncId,
     selected_call_consume: FuncId,
     text_nfc: FuncId,
     native_int: &'h crate::native_int_clif::NativeIntLocalFuncs,

@@ -237,6 +237,20 @@ pub(crate) struct ControlStackV1 {
 }
 
 impl ControlStackV1 {
+    /// Records open now.
+    pub(crate) fn depth(&self) -> u64 {
+        self.depth
+    }
+
+    /// A stack with one empty record, for the loop release rows.
+    #[cfg(test)]
+    pub(crate) fn with_open_record() -> Self {
+        Self {
+            words: vec![0, 1],
+            depth: 1,
+        }
+    }
+
     fn top_tag(&self) -> u64 {
         self.words.last().copied().unwrap_or(0)
     }
@@ -581,10 +595,10 @@ pub unsafe extern "C" fn ken_selected_call_v1_consume(
     }
 }
 
-/// Record both regions' published counts in the bound host context, once,
-/// after the generated entry returns and before any host finish. The counts
-/// are read from the published headers, the same words the emitted allocator
-/// bumps, so they are the activation's high-water marks.
+/// Record both regions' ends in the bound host context, once, after the
+/// generated entry returns and before any host finish. The live counts are read
+/// from the published headers, the same words the emitted allocator bumps. What
+/// the activation's loops released is recorded beside them.
 ///
 /// # Safety
 /// `activation` is a live handle whose process frame is bound to a host
@@ -1209,6 +1223,7 @@ mod tests {
             std::ptr::null_mut(),
             invocation.as_mut_ptr(),
             (&mut issuer as *mut InvocationTicketIssuerV1).cast(),
+            std::ptr::null_mut(),
             std::ptr::null_mut(),
         );
         action(&services, &mut invocation, &mut persistent);

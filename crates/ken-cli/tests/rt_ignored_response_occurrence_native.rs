@@ -189,6 +189,10 @@ fn run_plain_recursive_match_census() {
     // import ref, so fn and sig references are renumbered and the unit ids
     // move 47/48 -> 48/49. No instruction, block or call changes. Capacity
     // routing is unchanged.
+    // RT-NATIVE-PER-ITERATION-NODE-RELEASE declares the loop release import
+    // `ken_activation_v1_loop_head` module-wide. This unit has no loop, so it
+    // gains no reference: only the ids after it move by one (48/49 -> 49/50).
+    // No instruction, block or call changes. Capacity routing is unchanged.
     assert_eq!(emitted_ir.trim_end_matches('\n').as_bytes(),
         PLAIN_MATCH_CAPACITY_IR.trim_end_matches('\n').as_bytes(),
         "the measured zero-S native unit IR differs from reviewed capacity routing");

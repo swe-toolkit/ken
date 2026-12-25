@@ -1,5 +1,5 @@
-=== funcid48
-function u2:48(i64, i64) -> i64 system_v {
+=== funcid49
+function u2:49(i64, i64) -> i64 system_v {
     ss0 = explicit_slot 8, align = 8
     ss1 = explicit_slot 8, align = 8
     ss2 = explicit_slot 48, align = 8
@@ -64,9 +64,9 @@ function u2:48(i64, i64) -> i64 system_v {
     fn2 = u0:42 sig2
     fn3 = u0:43 sig3
     fn4 = u0:44 sig4
-    fn5 = u0:45 sig5
-    fn6 = u0:46 sig6
-    fn7 = u0:47 sig7
+    fn5 = u0:46 sig5
+    fn6 = u0:47 sig6
+    fn7 = u0:48 sig7
     fn8 = colocated u0:5 sig8
     fn9 = colocated u0:6 sig9
     fn10 = colocated u0:4 sig10
@@ -96,9 +96,9 @@ function u2:48(i64, i64) -> i64 system_v {
     fn34 = colocated u0:29 sig34
     fn35 = colocated u0:38 sig35
     fn36 = colocated u0:39 sig36
-    fn37 = colocated u0:49 sig37
-    fn38 = colocated u0:48 sig38
-    fn39 = colocated u0:49 sig39
+    fn37 = colocated u0:50 sig37
+    fn38 = colocated u0:49 sig38
+    fn39 = colocated u0:50 sig39
 
 block0(v0: i64, v1: i64):
     v2 = load.i64 notrap aligned v0
@@ -543,8 +543,8 @@ block52(v113: i64):
     return v185  ; v185 = 0
 }
 
-=== funcid49
-function u2:49(i64, i64) -> i64 system_v {
+=== funcid50
+function u2:50(i64, i64) -> i64 system_v {
     ss0 = explicit_slot 8, align = 8
     ss1 = explicit_slot 8, align = 8
     ss2 = explicit_slot 8, align = 8
@@ -606,9 +606,9 @@ function u2:49(i64, i64) -> i64 system_v {
     fn2 = u0:42 sig2
     fn3 = u0:43 sig3
     fn4 = u0:44 sig4
-    fn5 = u0:45 sig5
-    fn6 = u0:46 sig6
-    fn7 = u0:47 sig7
+    fn5 = u0:46 sig5
+    fn6 = u0:47 sig6
+    fn7 = u0:48 sig7
     fn8 = colocated u0:5 sig8
     fn9 = colocated u0:6 sig9
     fn10 = colocated u0:4 sig10
@@ -638,8 +638,8 @@ function u2:49(i64, i64) -> i64 system_v {
     fn34 = colocated u0:29 sig34
     fn35 = colocated u0:38 sig35
     fn36 = colocated u0:39 sig36
-    fn37 = colocated u0:48 sig37
-    fn38 = colocated u0:49 sig38
+    fn37 = colocated u0:49 sig37
+    fn38 = colocated u0:50 sig38
 
 block0(v0: i64, v1: i64):
     v2 = load.i64 notrap aligned v0

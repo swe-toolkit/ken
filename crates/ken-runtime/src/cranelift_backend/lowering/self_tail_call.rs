@@ -32,6 +32,7 @@
 //! `tail_call_cycle` covers tail calls between different units, by the same
 //! match and the same pin.
 
+use super::loop_head::LoopHead;
 use super::tail_call_cycle::HeldFunction;
 use super::units::{resolve_stack_address, IndexedFunction};
 use super::{backend_module, verify_cranelift_function, Lowering, LoweringCause};
@@ -44,7 +45,7 @@ use cranelift_codegen::ir::{
     types, Block, Function, Inst, InstBuilder, InstructionData, MemFlags, Opcode, StackSlot, Value,
     ValueDef,
 };
-use cranelift_module::FuncId;
+use cranelift_module::{FuncId, Module};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One unit's activation frame as its callers write and read it.
@@ -115,6 +116,8 @@ pub(super) struct TailCallFacts {
     pub(super) frames: BTreeMap<FuncId, Option<UnitFrameLayout>>,
     /// The Functions whose arguments can become a node's scalar.
     pub(super) writers: ScalarWriters,
+    /// The helper a loop calls at its head, `None` until it is recorded.
+    pub(super) loop_release: Option<FuncId>,
     /// Finished Functions that call another unit, held until every tail call
     /// between units is known.
     pub(super) held: BTreeMap<FuncId, HeldFunction>,
@@ -137,6 +140,10 @@ pub(super) struct ScalarWriters {
 impl TailCallFacts {
     pub(super) fn record_store_scalar(&mut self, id: FuncId) {
         self.writers.store_scalar = Some(id);
+    }
+
+    pub(super) fn record_loop_release(&mut self, id: FuncId) {
+        self.loop_release = Some(id);
     }
 
     pub(super) fn record_transfer_helpers(&mut self, ids: &[FuncId]) {
@@ -164,18 +171,21 @@ impl TailCallFacts {
 
 impl Lowering<'_> {
     /// Rewrite the self tail calls of the finished Function `id`.
-    pub(super) fn loop_self_tail_calls(
+    pub(super) fn loop_self_tail_calls<M: Module>(
         &mut self,
+        module: &mut M,
         id: FuncId,
         ctx: &mut cranelift_codegen::Context,
-        isa: &dyn cranelift_codegen::isa::TargetIsa,
     ) -> Result<(), CraneliftBackendError> {
         let emitted = calls_of(&ctx.func, id);
         if emitted.is_empty() {
             return Ok(());
         }
         let kept = match self.tail_calls.frames.get(&id) {
-            Some(Some(layout)) => rewrite(ctx, id, layout, &self.tail_calls.writers, isa)?,
+            Some(Some(layout)) => {
+                let facts = &self.tail_calls;
+                rewrite(module, ctx, id, layout, &facts.writers, facts.loop_release)?
+            }
             Some(None) | None => {
                 vec!["the callee has no one recorded unit frame".to_string(); emitted.len()]
             }
@@ -215,12 +225,13 @@ pub(super) struct TailCall {
 
 /// Rewrite every self tail call of `id` that qualifies, and return why each
 /// other self call was kept.
-fn rewrite(
+fn rewrite<M: Module>(
+    module: &mut M,
     ctx: &mut cranelift_codegen::Context,
     id: FuncId,
     layout: &UnitFrameLayout,
     writers: &ScalarWriters,
-    isa: &dyn cranelift_codegen::isa::TargetIsa,
+    loop_release: Option<FuncId>,
 ) -> Result<Vec<String>, CraneliftBackendError> {
     let mut kept = Vec::new();
     let mut tail_calls = Vec::new();
@@ -272,6 +283,8 @@ fn rewrite(
         FuncCursor::new(func).at_inst(call).ins().jump(header, &[]);
         remove_from(func, call);
     }
+    LoopHead::new(module, func, loop_release)?.run_before(func, first, layout)?;
+    let isa = module.isa();
     // The exits of a rewritten call are unreachable now, and they name results
     // of an instruction that is gone.
     ctx.flowgraph();
@@ -1076,6 +1089,7 @@ fn record_self_tail_calls(row: SelfTailCallObservation) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::loop_head::stand_in::{self, Does};
     use super::*;
     use crate::activation_services::UNIT_CALL_FRAME_BYTES;
     use crate::cranelift_backend::artifact::new_jit_module_for_lowering_tests;
@@ -1130,6 +1144,7 @@ mod tests {
         ctx: cranelift_codegen::Context,
         unit: FuncId,
         writers: ScalarWriters,
+        release: FuncId,
     }
 
     fn slot(builder: &mut FunctionBuilder<'_>, bytes: usize) -> StackSlot {
@@ -1147,7 +1162,12 @@ mod tests {
     /// transfer helper with an out pointer, and tests a word a callee wrote,
     /// as generated bodies do.
     fn fixture(shape: Shape) -> Fixture {
+        fixture_with(shape, Does::Nothing)
+    }
+
+    fn fixture_with(shape: Shape, release: Does) -> Fixture {
         let mut module = new_jit_module_for_lowering_tests().expect("JIT module constructs");
+        let release = stand_in::define(&mut module, release);
         let mut helper = |name: &str, parameters: usize| {
             let mut signature = module.make_signature();
             signature
@@ -1197,6 +1217,7 @@ mod tests {
             ctx,
             unit,
             writers,
+            release,
         }
     }
 
@@ -1386,6 +1407,79 @@ mod tests {
         builder.finalize();
     }
 
+    /// The status and result word of the finished `unit(inputs)`.
+    fn run_unit(module: &JITModule, unit: FuncId, inputs: [i64; 3]) -> (i64, i64) {
+        // Fixed, so the depth a call per iteration would need cannot fit: a
+        // million frames are at least 16 MB.
+        const STACK_BYTES: usize = 256 * 1024;
+        let code = module.get_finalized_function(unit) as usize;
+        let services = stand_in::services();
+        std::thread::Builder::new()
+            .stack_size(STACK_BYTES)
+            .spawn(move || {
+                let [count, first, second] = inputs;
+                let mut words: [i64; FRAME_WORDS] = [count, first, second, 0, 0, 0];
+                let mut envelope = [0_i64; UNIT_CALL_FRAME_BYTES as usize / 8];
+                envelope[usize::try_from(UNIT_CALL_FRAME_SLOTS).unwrap() / 8] =
+                    words.as_mut_ptr() as i64;
+                // SAFETY: `code` is the finalized unit, whose module outlives
+                // this thread; its signature is two words in and one out, and
+                // the envelope names a live frame.
+                let status = unsafe {
+                    let run: extern "C" fn(*const i64, i64) -> i64 = std::mem::transmute(code);
+                    run(envelope.as_ptr(), services)
+                };
+                (status, std::hint::black_box(&words)[RESULT as usize / 8])
+            })
+            .expect("spawns")
+            .join()
+            .expect("runs")
+    }
+
+    /// Durable invariant (Architect evt_5x9en5df2hn2s). MEASURED: with a helper
+    /// that renames the last input at every turn but a loop's first, the unit
+    /// returns what its definition gives with the same renaming, twice in a row;
+    /// and with one that refuses at the second turn, a loop that gets there
+    /// returns -1. CLAIMED: the helper runs once a turn, before any input is
+    /// read, over all of them, with state that starts at zero in every call of
+    /// the unit. THE GAP: a hand-built unit, and a stand-in for the helper.
+    #[test]
+    fn a_loop_releases_before_it_reads_its_inputs() {
+        let looping = |release: Does| {
+            let Fixture {
+                mut module,
+                mut ctx,
+                unit,
+                writers,
+                release,
+            } = fixture_with(Shape::TailCall, release);
+            rewrite(&mut module, &mut ctx, unit, &layout(), &writers, Some(release))
+                .expect("rewrites");
+            module
+                .define_function(unit, &mut ctx)
+                .expect("the loop defines");
+            module.finalize_definitions().expect("finalizes");
+            (module, unit)
+        };
+        let by_definition = |count: i64| {
+            let (mut first, mut second) = (11, 22);
+            for _ in 0..count {
+                (first, second) = (second, first + 1);
+            }
+            first
+        };
+        let (module, unit) = looping(Does::Renames);
+        for count in [0, 1, 2, 7, 1000] {
+            for _ in 0..2 {
+                let observed = run_unit(&module, unit, [count, 11, 22]);
+                assert_eq!(observed, (0, by_definition(count)), "count {count}");
+            }
+        }
+        let (module, unit) = looping(Does::Refuses);
+        assert_eq!(run_unit(&module, unit, [0, 11, 22]), (0, 11));
+        assert_eq!(run_unit(&module, unit, [1, 11, 22]).0, -1);
+    }
+
     /// Durable invariant (Architect evt_2hzemp9n1h9w9 item 4). MEASURED: a unit
     /// whose self call matches loses it, and the loop returns the word the
     /// recursion would for an odd and an even count, on a 256 KiB stack at a
@@ -1401,43 +1495,23 @@ mod tests {
             mut ctx,
             unit,
             writers,
+            release,
         } = fixture(Shape::TailCall);
         assert_eq!(
             calls_of(&ctx.func, unit).len(),
             1,
             "the fixture calls itself"
         );
-        let kept = rewrite(&mut ctx, unit, &layout(), &writers, module.isa()).expect("rewrites");
+        let kept = rewrite(&mut module, &mut ctx, unit, &layout(), &writers, Some(release))
+            .expect("rewrites");
         assert_eq!(kept, Vec::<String>::new());
         assert_eq!(calls_of(&ctx.func, unit), Vec::new());
         module
             .define_function(unit, &mut ctx)
             .expect("the loop defines");
         module.finalize_definitions().expect("finalizes");
-        let code = module.get_finalized_function(unit) as usize;
-        // Fixed, so the depth a call per iteration would need cannot fit: a
-        // million frames are at least 16 MB.
-        const STACK_BYTES: usize = 256 * 1024;
         for (count, expected) in [(0, 11), (1_000_000, 11), (1_000_001, 22)] {
-            let observed = std::thread::Builder::new()
-                .stack_size(STACK_BYTES)
-                .spawn(move || {
-                    let mut words: [i64; FRAME_WORDS] = [count, 11, 22, 0, 0, 0];
-                    let mut envelope = [0_i64; UNIT_CALL_FRAME_BYTES as usize / 8];
-                    envelope[usize::try_from(UNIT_CALL_FRAME_SLOTS).unwrap() / 8] =
-                        words.as_mut_ptr() as i64;
-                    // SAFETY: `code` is the finalized unit above, whose module
-                    // outlives this thread; its signature is two words in and
-                    // one out, and the envelope names a live frame.
-                    let status = unsafe {
-                        let run: extern "C" fn(*const i64, i64) -> i64 = std::mem::transmute(code);
-                        run(envelope.as_ptr(), 0)
-                    };
-                    (status, std::hint::black_box(&words)[RESULT as usize / 8])
-                })
-                .expect("spawns")
-                .join()
-                .expect("runs");
+            let observed = run_unit(&module, unit, [count, 11, 22]);
             assert_eq!(observed, (0, expected), "count {count}");
         }
     }
@@ -1455,13 +1529,14 @@ mod tests {
     fn a_word_computed_from_admitted_words_is_admitted() {
         for shape in [Shape::ShiftedArgument, Shape::WordLoadedThroughCallResult] {
             let Fixture {
-                module,
+                mut module,
                 mut ctx,
                 unit,
                 writers,
+                release,
             } = fixture(shape);
-            let kept =
-                rewrite(&mut ctx, unit, &layout(), &writers, module.isa()).expect("rewrites");
+            let kept = rewrite(&mut module, &mut ctx, unit, &layout(), &writers, Some(release))
+                .expect("rewrites");
             assert_eq!(kept, Vec::<String>::new(), "{shape:?}");
             assert_eq!(calls_of(&ctx.func, unit), Vec::new(), "{shape:?}");
         }
@@ -1478,16 +1553,18 @@ mod tests {
     fn a_self_call_that_does_not_qualify_stays_a_call() {
         let unchanged = |shape: Shape, layout: &UnitFrameLayout, known: bool, reason: &str| {
             let Fixture {
-                module,
+                mut module,
                 mut ctx,
                 unit,
                 mut writers,
+                release,
             } = fixture(shape);
             if !known {
                 writers.store_scalar = None;
             }
             let before = ctx.func.display().to_string();
-            let kept = rewrite(&mut ctx, unit, layout, &writers, module.isa()).expect("decides");
+            let kept = rewrite(&mut module, &mut ctx, unit, layout, &writers, Some(release))
+                .expect("decides");
             assert_eq!(
                 ctx.func.display().to_string(),
                 before,

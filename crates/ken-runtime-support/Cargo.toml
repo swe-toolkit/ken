@@ -18,6 +18,9 @@ default = []
 # Enables fault injection only for ken-runtime's compiler-dependent unit tests.
 # No normal dependency edge enables this feature.
 test-hooks = []
+# A support archive for testing only: a native loop releases at every turn and
+# leaves unreadable words behind (`loop_release`). No dependency edge enables it.
+loop-release-stress = []
 
 [dependencies]
 ken-host = { path = "../ken-host" }
