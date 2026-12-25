@@ -97,7 +97,24 @@ export write_all_exact_prefix_prop,
   file_fold_unreadable_fails_body,
   file_fold_folded_completes_body,
   file_fold_unopenable_completes_body,
-  file_fold_exceeded_completes_body
+  file_fold_exceeded_completes_body,
+  DirectoryListing,
+  DirectoryListed,
+  DirectoryUnreadable,
+  DirectoryExceeded,
+  readDirectoryEntries,
+  DirectoryScan,
+  DirectoryScanning,
+  DirectoryScanned,
+  directory_scan_reply,
+  directory_scan_listing,
+  directory_joined,
+  directory_before,
+  directory_scan_replies,
+  directory_batch_replies,
+  directory_listed_in_order,
+  directory_unreadable_in_order,
+  directory_exceeded_in_order
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -750,6 +767,339 @@ const file_fold_chunk_capacity : Int = 4096
 
 -- 2^53, below readRange's bound of 2^54 reads. A longer file is FileExceeded.
 const file_fold_range_length : Int = 9007199254740992
+```
+
+## Reading a directory
+
+`readDirectoryEntries` reads an open directory to its end and returns every
+entry, in the order the host gave them. `readDirectoryBatch` answers with the
+entries of one kernel read, so a caller of that alone sees only the start of a
+large directory.
+
+The three results cannot be taken for one another:
+
+- `DirectoryListed entries` means that the host reported the end, and `entries`
+  are all it returned.
+- `DirectoryUnreadable entries error` means that a read failed. `entries` came
+  before the failure, and there are none if the first read failed, because the
+  host returns no empty batch. The read is not tried again.
+- `DirectoryExceeded entries` means that the bound was reached first. `entries`
+  are those read so far, and there may be more.
+
+The caller chooses the bound, as a number of doublings: the loop makes at most
+2 to the power `doublings` reads. The read that reports the end is one of them,
+so a directory of `n` batches needs `n + 1`. As in `readRange`, each level runs
+the level below it twice. A bound of 65536 reads is then the number 16, and not
+a unary number of 65536 constructors.
+
+The entries are held until the end is reached. A caller that must act on each
+batch, or that cannot hold them all, loops over `readDirectoryBatch` itself.
+
+```ken
+pub data DirectoryListing =
+  DirectoryListed (List DirEntry)
+  | DirectoryUnreadable (List DirEntry) ResourceError
+  | DirectoryExceeded (List DirEntry)
+
+pub proc readDirectoryEntries
+      (a : Auth) (dir : DirectoryHandle) (doublings : Nat)
+    : HostIO a DirectoryListing
+    visits [FS] =
+  host_bind
+    a
+    DirectoryScan
+    DirectoryListing
+    (directory_scan_doubling a dir doublings (Nil DirEntry))
+    (λscan. host_pure a DirectoryListing (directory_scan_listing scan))
+
+proc directory_scan_doubling
+      (a : Auth) (dir : DirectoryHandle) (doublings : Nat) (newest : List DirEntry)
+    : HostIO a DirectoryScan
+    visits [FS] =
+  match doublings {
+    Zero ↦
+      host_bind
+        a
+        (Result ResourceError DirectoryProgress)
+        DirectoryScan
+        (readDirectoryBatch a dir)
+        (λreply.
+          host_pure a DirectoryScan (directory_scan_reply (DirectoryScanning newest) reply));
+    Suc half ↦
+      host_bind
+        a
+        DirectoryScan
+        DirectoryScan
+        (directory_scan_doubling a dir half newest)
+        (λscan.
+          match scan {
+            DirectoryScanned listing ↦ host_pure a DirectoryScan (DirectoryScanned listing);
+            DirectoryScanning updated ↦ directory_scan_doubling a dir half updated
+          })
+  }
+```
+
+A scan is either still reading, with the entries so far held newest first, or
+finished. `directory_scan_reply` is the whole of what the loop does with one
+answer from the host, and `directory_scan_listing` is what it returns when no
+more reads are made. `directory_onto` puts one list in front of another in
+reverse, one entry at a time. It adds a batch to the entries so far, and at the
+end it turns them round.
+
+```ken
+pub data DirectoryScan = DirectoryScanning (List DirEntry) | DirectoryScanned DirectoryListing
+
+pub fn directory_scan_reply
+      (scan : DirectoryScan) (reply : Result ResourceError DirectoryProgress)
+    : DirectoryScan =
+  match scan {
+    DirectoryScanned listing ↦ DirectoryScanned listing;
+    DirectoryScanning newest ↦
+      match reply {
+        Err error ↦
+          DirectoryScanned (DirectoryUnreadable (directory_onto newest (Nil DirEntry)) error);
+        Ok progress ↦
+          match progress {
+            DirectoryProgress.DirectoryEnd ↦
+              DirectoryScanned (DirectoryListed (directory_onto newest (Nil DirEntry)));
+            DirectoryProgress.DirectoryEntries entries ↦
+              DirectoryScanning (directory_onto entries newest)
+          }
+      }
+  }
+
+pub fn directory_scan_listing (scan : DirectoryScan) : DirectoryListing =
+  match scan {
+    DirectoryScanned listing ↦ listing;
+    DirectoryScanning newest ↦ DirectoryExceeded (directory_onto newest (Nil DirEntry))
+  }
+
+fn directory_onto (entries : List DirEntry) (later : List DirEntry) : List DirEntry =
+  match entries {
+    Nil ↦ later;
+    Cons entry rest ↦ directory_onto rest (Cons DirEntry entry later)
+  }
+```
+
+The laws say what a sequence of answers comes to. `directory_scan_replies` is the
+scan after each of `replies` in turn. `directory_batch_replies` is one reply for
+each batch and then those in `last`, and `directory_joined` is the entries of the
+batches, one batch after the other. For any list of batches,
+`directory_listed_in_order` states that when the host answers with those
+batches and then the end, the result is `DirectoryListed` of the batches joined
+in order. No entry is dropped, repeated or moved. `directory_unreadable_in_order`
+and `directory_exceeded_in_order` state the same of the entries that come before
+a failed read, and before the bound.
+
+They are laws of `directory_scan_reply` and `directory_scan_listing`, which the
+loop calls. That the loop makes one read for each answer, and makes no more than
+its bound, cannot be stated here: the operation behind `readDirectoryBatch` is
+private to the prelude. Tests that answer each read by hand cover it.
+
+```ken
+pub fn directory_joined (batches : List (List DirEntry)) : List DirEntry =
+  match batches {
+    Nil ↦ Nil DirEntry;
+    Cons batch rest ↦ directory_before batch (directory_joined rest)
+  }
+
+pub fn directory_before (entries : List DirEntry) (later : List DirEntry) : List DirEntry =
+  match entries {
+    Nil ↦ later;
+    Cons entry rest ↦ Cons DirEntry entry (directory_before rest later)
+  }
+
+pub fn directory_scan_replies
+      (replies : List (Result ResourceError DirectoryProgress)) (scan : DirectoryScan)
+    : DirectoryScan =
+  match replies {
+    Nil ↦ scan;
+    Cons reply rest ↦ directory_scan_replies rest (directory_scan_reply scan reply)
+  }
+
+pub fn directory_batch_replies
+      (batches : List (List DirEntry)) (last : List (Result ResourceError DirectoryProgress))
+    : List (Result ResourceError DirectoryProgress) =
+  match batches {
+    Nil ↦ last;
+    Cons batch rest ↦
+      Cons
+        (Result ResourceError DirectoryProgress)
+        (Ok ResourceError DirectoryProgress (DirectoryProgress.DirectoryEntries batch))
+        (directory_batch_replies rest last)
+  }
+
+pub theorem directory_listed_in_order
+      (batches : List (List DirEntry))
+    : Equal DirectoryListing
+        (directory_scan_listing
+          (directory_scan_replies
+            (directory_batch_replies
+              batches
+              (Cons
+                (Result ResourceError DirectoryProgress)
+                (Ok ResourceError DirectoryProgress DirectoryProgress.DirectoryEnd)
+                (Nil (Result ResourceError DirectoryProgress))))
+            (DirectoryScanning (Nil DirEntry))))
+        (DirectoryListed (directory_joined batches)) =
+  directory_scan_batches
+    batches
+    (Cons
+      (Result ResourceError DirectoryProgress)
+      (Ok ResourceError DirectoryProgress DirectoryProgress.DirectoryEnd)
+      (Nil (Result ResourceError DirectoryProgress)))
+    (λentries. DirectoryListed entries)
+    (λnewest. Refl)
+
+pub theorem directory_unreadable_in_order
+      (batches : List (List DirEntry)) (error : ResourceError)
+    : Equal DirectoryListing
+        (directory_scan_listing
+          (directory_scan_replies
+            (directory_batch_replies
+              batches
+              (Cons
+                (Result ResourceError DirectoryProgress)
+                (Err ResourceError DirectoryProgress error)
+                (Nil (Result ResourceError DirectoryProgress))))
+            (DirectoryScanning (Nil DirEntry))))
+        (DirectoryUnreadable (directory_joined batches) error) =
+  directory_scan_batches
+    batches
+    (Cons
+      (Result ResourceError DirectoryProgress)
+      (Err ResourceError DirectoryProgress error)
+      (Nil (Result ResourceError DirectoryProgress)))
+    (λentries. DirectoryUnreadable entries error)
+    (λnewest. Refl)
+
+pub theorem directory_exceeded_in_order
+      (batches : List (List DirEntry))
+    : Equal DirectoryListing
+        (directory_scan_listing
+          (directory_scan_replies
+            (directory_batch_replies batches (Nil (Result ResourceError DirectoryProgress)))
+            (DirectoryScanning (Nil DirEntry))))
+        (DirectoryExceeded (directory_joined batches)) =
+  directory_scan_batches
+    batches
+    (Nil (Result ResourceError DirectoryProgress))
+    (λentries. DirectoryExceeded entries)
+    (λnewest. Refl)
+```
+
+All three come from `directory_scan_batches`, which holds for any `last` whose
+listing is built from the entries so far, turned round. The step under it is
+`directory_onto_onto`: putting a batch in front of the entries so far, and then
+turning everything round, leaves the batch in order after them.
+
+```ken
+theorem directory_scan_batches
+      (batches : List (List DirEntry))
+      (last : List (Result ResourceError DirectoryProgress))
+      (listing : List DirEntry → DirectoryListing)
+      (ends : (newest : List DirEntry)
+        → Equal
+        DirectoryListing
+        (directory_scan_listing (directory_scan_replies last (DirectoryScanning newest)))
+        (listing (directory_onto newest (Nil DirEntry))))
+    : Equal DirectoryListing
+        (directory_scan_listing
+          (directory_scan_replies
+            (directory_batch_replies batches last)
+            (DirectoryScanning (Nil DirEntry))))
+        (listing (directory_joined batches)) =
+  let
+    newest : List DirEntry = directory_batches_onto batches (Nil DirEntry);
+    after_batches : DirectoryScan =
+      directory_scan_replies
+        (directory_batch_replies batches last)
+        (DirectoryScanning (Nil DirEntry));
+    after_last : DirectoryScan = directory_scan_replies last (DirectoryScanning newest);
+    in_order : List DirEntry = directory_onto newest (Nil DirEntry)
+  in
+    trans
+      DirectoryListing
+      (directory_scan_listing after_batches)
+      (directory_scan_listing after_last)
+      (listing (directory_joined batches))
+      (cong
+        DirectoryScan
+        DirectoryListing
+        after_batches
+        after_last
+        directory_scan_listing
+        (directory_scan_batches_step batches last (Nil DirEntry)))
+      (trans
+        DirectoryListing
+        (directory_scan_listing after_last)
+        (listing in_order)
+        (listing (directory_joined batches))
+        (ends newest)
+        (cong
+          (List DirEntry)
+          DirectoryListing
+          in_order
+          (directory_joined batches)
+          listing
+          (directory_batches_in_order batches (Nil DirEntry))))
+
+theorem directory_scan_batches_step
+      (batches : List (List DirEntry))
+      (last : List (Result ResourceError DirectoryProgress))
+      (newest : List DirEntry)
+    : Equal DirectoryScan
+        (directory_scan_replies
+          (directory_batch_replies batches last)
+          (DirectoryScanning newest))
+        (directory_scan_replies
+          last
+          (DirectoryScanning (directory_batches_onto batches newest))) =
+  match batches {
+    Nil ↦ Refl;
+    Cons batch rest ↦ directory_scan_batches_step rest last (directory_onto batch newest)
+  }
+
+theorem directory_batches_in_order
+      (batches : List (List DirEntry)) (newest : List DirEntry)
+    : Equal
+        (List DirEntry)
+        (directory_onto (directory_batches_onto batches newest) (Nil DirEntry))
+        (directory_onto newest (directory_joined batches)) =
+  match batches {
+    Nil ↦ Refl;
+    Cons batch rest ↦
+      let with_batch : List DirEntry =
+        directory_onto batch newest
+      in
+        trans
+          (List DirEntry)
+          (directory_onto (directory_batches_onto rest with_batch) (Nil DirEntry))
+          (directory_onto with_batch (directory_joined rest))
+          (directory_onto newest (directory_before batch (directory_joined rest)))
+          (directory_batches_in_order rest with_batch)
+          (directory_onto_onto batch newest (directory_joined rest))
+  }
+
+theorem directory_onto_onto
+      (entries : List DirEntry) (newest : List DirEntry) (later : List DirEntry)
+    : Equal
+        (List DirEntry)
+        (directory_onto (directory_onto entries newest) later)
+        (directory_onto newest (directory_before entries later)) =
+  match entries {
+    Nil ↦ Refl;
+    Cons entry rest ↦ directory_onto_onto rest (Cons DirEntry entry newest) later
+  }
+
+-- `newest` after each of `batches` has been put in front of it.
+fn directory_batches_onto
+      (batches : List (List DirEntry)) (newest : List DirEntry)
+    : List DirEntry =
+  match batches {
+    Nil ↦ newest;
+    Cons batch rest ↦ directory_batches_onto rest (directory_onto batch newest)
+  }
 ```
 
 ## Reading a range

@@ -1,0 +1,197 @@
+program capabilities FS APartial
+
+-- Reads the directory named by the first argument with
+-- System.IO.readDirectoryEntries. The bound's doublings are the number of
+-- octets in the second argument. With a third argument the read comes after
+-- the directory has been closed.
+--
+-- The first line of the output says how the read ended: `listed`,
+-- `unreadable ` and the reason, or `exceeded`. Each entry's name follows, on
+-- its own line and in the order given. Every ending exits 0.
+import Capability.Console.Text (write)
+
+import Capability.Filesystem.Authority (withDirectory)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.IO
+  (DirectoryExceeded,
+    DirectoryListed,
+    DirectoryListing,
+    DirectoryUnreadable,
+    readDirectoryEntries)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult)
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match argv {
+            Nil ↦ stop 2;
+            Cons path rest ↦
+              match rest {
+                Nil ↦ stop 2;
+                Cons bound more ↦
+                  match more {
+                    Nil ↦ read_open cap path (octets (bytes_to_list bound));
+                    Cons _ _ ↦ read_closed cap path (octets (bytes_to_list bound))
+                  }
+              }
+          }
+      }
+  }
+
+proc read_open
+      (cap : Cap APartial) (path : Bytes) (doublings : Nat)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit DirectoryListing))
+    ExitCode
+    (withDirectory
+      APartial
+      Unit
+      DirectoryListing
+      cap
+      path
+      (λdir.
+        host_bind
+          APartial
+          DirectoryListing
+          (ResourceBodyResult Unit DirectoryListing)
+          (readDirectoryEntries APartial dir doublings)
+          (λlisting.
+            host_pure
+              APartial
+              (ResourceBodyResult Unit DirectoryListing)
+              (ResourceBodyOk Unit DirectoryListing listing))))
+    (λopened.
+      match opened {
+        Err _ ↦ stop 4;
+        Ok bracket ↦
+          match bracket {
+            ResourceBracketOk listing ↦ say listing;
+            ResourceBracketBodyError _ ↦ stop 5;
+            ResourceBracketReleaseError _ ↦ stop 6;
+            ResourceBracketBodyAndReleaseError _ _ ↦ stop 7
+          }
+      })
+
+proc read_closed
+      (cap : Cap APartial) (path : Bytes) (doublings : Nat)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit DirectoryHandle))
+    ExitCode
+    (withDirectory
+      APartial
+      Unit
+      DirectoryHandle
+      cap
+      path
+      (λdir.
+        host_pure
+          APartial
+          (ResourceBodyResult Unit DirectoryHandle)
+          (ResourceBodyOk Unit DirectoryHandle dir)))
+    (λopened.
+      match opened {
+        Err _ ↦ stop 4;
+        Ok bracket ↦
+          match bracket {
+            ResourceBracketOk dir ↦
+              host_bind
+                APartial
+                DirectoryListing
+                ExitCode
+                (readDirectoryEntries APartial dir doublings)
+                (λlisting. say listing);
+            ResourceBracketBodyError _ ↦ stop 5;
+            ResourceBracketReleaseError _ ↦ stop 6;
+            ResourceBracketBodyAndReleaseError _ _ ↦ stop 7
+          }
+      })
+
+proc say (listing : DirectoryListing) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stdout (list_to_bytes (described listing))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ ExitCode.Success
+        }))
+
+fn described (listing : DirectoryListing) : List UInt8 =
+  match listing {
+    DirectoryListed entries ↦ line (bytes_encode "listed") (names entries);
+    DirectoryUnreadable entries reason ↦
+      line (bytes_concat (bytes_encode "unreadable ") (reason_name reason)) (names entries);
+    DirectoryExceeded entries ↦ line (bytes_encode "exceeded") (names entries)
+  }
+
+fn names (entries : List DirEntry) : List UInt8 =
+  match entries {
+    Nil ↦ Nil UInt8;
+    Cons entry rest ↦
+      match entry {
+        DirEntry.MkDirEntry name _ ↦ line name (names rest)
+      }
+  }
+
+fn line (text : Bytes) (later : List UInt8) : List UInt8 =
+  before (bytes_to_list text) (Cons UInt8 (10 : UInt8) later)
+
+fn before (front : List UInt8) (later : List UInt8) : List UInt8 =
+  match front {
+    Nil ↦ later;
+    Cons octet rest ↦ Cons UInt8 octet (before rest later)
+  }
+
+fn reason_name (reason : ResourceError) : Bytes =
+  match reason {
+    ResourceError.Closed ↦ bytes_encode "Closed";
+    ResourceError.ResourceHostIO _ ↦ bytes_encode "ResourceHostIO";
+    ResourceError.MalformedResource ↦ bytes_encode "MalformedResource";
+    ResourceError.RightNotHeld _ _ ↦ bytes_encode "RightNotHeld";
+    ResourceError.ReleaseFailed _ _ _ ↦ bytes_encode "ReleaseFailed";
+    ResourceError.ResourceKindMismatch _ _ ↦ bytes_encode "ResourceKindMismatch";
+    ResourceError.BufferLimit ↦ bytes_encode "BufferLimit";
+    ResourceError.AllocationFailed ↦ bytes_encode "AllocationFailed";
+    ResourceError.InvalidOffset ↦ bytes_encode "InvalidOffset";
+    ResourceError.InvalidBounds ↦ bytes_encode "InvalidBounds";
+    ResourceError.NoProgress ↦ bytes_encode "NoProgress";
+    ResourceError.MappingLimit ↦ bytes_encode "MappingLimit"
+  }
+
+fn octets (counted : List UInt8) : Nat =
+  match counted {
+    Nil ↦ Zero;
+    Cons _ rest ↦ Suc (octets rest)
+  }
+
+fn stop (code : UInt8) : HostIO APartial ExitCode =
+  host_pure APartial ExitCode (ExitCode.Failure code)
