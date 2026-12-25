@@ -9847,25 +9847,41 @@ mod tests {
         }
     }
 
-    /// Durable invariant: two opens of the same removed inode differ only
-    /// in whether this handle has already delivered End. A generic conversion
-    /// of ENOENT to End is not equivalent to the latch.
+    /// Promise class: durable invariant (spec 38 §1.14.2).
+    ///
+    /// MEASURED: after a removal, the batch of a handle that has not been read
+    /// and of one that has ended; and with the file offset of the held
+    /// directory set back to its start, the batch of a handle that has not
+    /// ended and of one that has. CLAIMED: a removed directory is at its end,
+    /// and a handle that has ended stays so whatever a read would give. THE
+    /// GAP: Ken has no operation that sets the offset back; the test does it
+    /// to make a second read find entries.
     #[cfg(target_os = "linux")]
     #[test]
-    fn directory_end_is_sticky_after_removal_but_not_for_an_unread_handle() {
+    fn directory_end_is_sticky_and_a_removed_directory_is_at_its_end() {
+        use std::io::Seek;
+        let end = CanonicalOutcomeV1::Success(CanonicalReplyV1::DirectoryEnd);
         let mut f = DirectoryDispatchFixture::new("removed");
         let exhausted = f.open_directory();
         let unread = f.open_directory();
-        let end = CanonicalOutcomeV1::Success(CanonicalReplyV1::DirectoryEnd);
         assert_eq!(f.batch(exhausted), end);
         std::fs::remove_dir(f.root.join("directory")).unwrap();
-        // Keep the observations independent so the m7 control is evaluated
-        // even when the previously exhausted handle no longer returns End.
-        let unread_after_removal = f.batch(unread);
-        let exhausted_after_removal = f.batch(exhausted);
-        assert_eq!(unread_after_removal, CanonicalOutcomeV1::Error(
-            SemanticErrorV1::Io(IoErrorIdentityV1::NotFound)), "unread handle");
-        assert_eq!(exhausted_after_removal, end, "handle already at End");
+        assert_eq!(f.batch(unread), end, "unread handle");
+        assert_eq!(f.batch(exhausted), end, "handle already at End");
+
+        let mut f = DirectoryDispatchFixture::new("rewound");
+        std::fs::write(f.root.join("directory/x"), b"").unwrap();
+        let [begun, ended] = [(); 2].map(|()| f.open_directory());
+        let entries = f.batch(begun);
+        assert_ne!(entries, end, "precondition: the directory has an entry");
+        assert_eq!(f.batch(ended), entries);
+        assert_eq!(f.batch(ended), end);
+        for token in [begun, ended] {
+            let (handle, _, _) = f.resources.resolve_directory_mut(token).unwrap();
+            (&handle.inner.0).rewind().unwrap();
+        }
+        assert_eq!(f.batch(begun), entries, "read again from the start");
+        assert_eq!(f.batch(ended), end, "not read again");
     }
 
     /// Promise class: durable discriminator. MEASURED: a metadata resource

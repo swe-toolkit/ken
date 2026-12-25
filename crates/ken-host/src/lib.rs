@@ -317,9 +317,9 @@ pub fn file_metadata_from_statx(status: &rustix::fs::Statx) -> io::Result<FileMe
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use crate::look_v1::{looked, Look};
+    use crate::look_v1::{looked, reported_kind, Look};
     use rustix::fd::OwnedFd;
-    use rustix::fs::{self, AtFlags, Mode, OFlags};
+    use rustix::fs::{self, AtFlags, FileType, Mode, OFlags};
 
     /// A held entry. The descriptor is kept as a `File`, whose operations take
     /// `&File`, so none of them duplicates it: a duplicate can be refused
@@ -559,7 +559,7 @@ mod linux {
         } else {
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "statx did not supply an owner or a mode",
+                "statx did not supply what was asked for",
             ))
         }
     }
@@ -708,9 +708,13 @@ mod linux {
         .map_err(io::Error::from)
     }
 
+    /// Linux answers `ENOENT` to a read of a directory that has been removed.
+    /// A directory is empty when it is removed, so that is the end. In `/proc`
+    /// a directory of an ended process answers the same, and has no entries
+    /// left either. A FUSE or network server could send `ENOENT` for another
+    /// reason; the C library takes that for the end as well.
     pub(super) fn read_directory_batch(handle: &ResourceHandle) -> io::Result<DirectoryBatch> {
         use std::mem::MaybeUninit;
-        use rustix::fs::FileType;
 
         let mut buffer = [MaybeUninit::uninit(); DIRECTORY_BATCH_BYTES];
         let mut dir = fs::RawDir::new(&handle.0, &mut buffer);
@@ -719,37 +723,55 @@ mod linux {
             let Some(entry) = dir.next() else {
                 return Ok(DirectoryBatch::End);
             };
-            let entry = entry?;
-            let name = entry.file_name();
-            if !matches!(name.to_bytes(), b"." | b"..") {
-                let kind = match entry.file_type() {
-                    FileType::Unknown => {
-                        let status = statx_checked(
-                            &handle.0,
-                            name,
-                            AtFlags::SYMLINK_NOFOLLOW,
-                            fs::StatxFlags::TYPE,
-                        )?;
-                        if !fs::StatxFlags::from_bits_retain(status.stx_mask)
-                            .contains(fs::StatxFlags::TYPE)
-                        {
-                            return Err(io::ErrorKind::Unsupported.into());
-                        }
-                        FileType::from_raw_mode(status.stx_mode.into())
-                    },
-                    kind => kind,
-                };
-                entries.push(DirEntryV1 {
-                    name: name.to_bytes().to_vec(),
-                    kind: node_kind_from_file_type(kind),
-                });
+            let entry = match looked(Look::Read, entry.map_err(io::Error::from)) {
+                Err(error) if is_no_entry(&error) => return Ok(DirectoryBatch::End),
+                entry => entry?,
+            };
+            let name = entry.file_name().to_bytes();
+            if !matches!(name, b"." | b"..") {
+                // An entry that is gone by now is left out. The check below
+                // still has to run for it.
+                if let Some(kind) = entry_kind(handle, &entry)? {
+                    entries.push(DirEntryV1 {
+                        name: name.to_vec(),
+                        kind: node_kind_from_file_type(kind),
+                    });
+                }
             }
-            // Don't let next() refill after a nonempty batch. A fill with
-            // only dot entries is skipped within this call, not exposed.
+            // Don't let next() refill after a nonempty batch. A fill of which
+            // no entry is left is skipped within this call, not exposed.
             if dir.is_buffer_empty() && !entries.is_empty() {
                 return Ok(DirectoryBatch::Entries(entries));
             }
         }
+    }
+
+    /// The kind of an entry that a read of `directory` gave, or `None` if the
+    /// read gave no kind and the entry is gone when asked for it.
+    fn entry_kind(
+        directory: &ResourceHandle,
+        entry: &fs::RawDirEntry<'_>,
+    ) -> io::Result<Option<FileType>> {
+        let kind = reported_kind(entry);
+        if kind != FileType::Unknown {
+            return Ok(Some(kind));
+        }
+        let status = statx_checked(
+            &directory.0,
+            entry.file_name(),
+            AtFlags::SYMLINK_NOFOLLOW,
+            fs::StatxFlags::TYPE,
+        );
+        let status = match looked(Look::EntryKind, status) {
+            Err(error) if is_no_entry(&error) => return Ok(None),
+            status => status?,
+        };
+        require_supplied(&status, fs::StatxFlags::TYPE)?;
+        Ok(Some(FileType::from_raw_mode(status.stx_mode.into())))
+    }
+
+    fn is_no_entry(error: &io::Error) -> bool {
+        error.raw_os_error() == Some(rustix::io::Errno::NOENT.raw_os_error())
     }
 
     pub(super) fn create_directory(parent: &Handle, leaf: &PathComponent) -> io::Result<()> {
@@ -2282,6 +2304,153 @@ mod tests {
             eprintln!("mode 000, {name}: {removed:?}");
             assert_eq!(removed, twin_removed, "mode 000, {name}");
         }
+    }
+
+    /// A new directory under the temporary one, removed again at the end.
+    #[cfg(target_os = "linux")]
+    struct Listed(PathBuf);
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Listed {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Listed {
+        /// With `files` files whose names have 200 octets, so that a read of
+        /// 32768 octets of records takes fewer than 150 of them.
+        fn new(name: &str, files: usize) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("ken-host-listed-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir(&path).unwrap();
+            for i in 0..files {
+                std::fs::write(path.join(format!("{i:0200}")), b"").unwrap();
+            }
+            Listed(path)
+        }
+
+        fn open(&self) -> ResourceHandleV1 {
+            let parent = RootPath::new(self.0.parent().unwrap()).unwrap();
+            let name = self.0.file_name().unwrap().as_encoded_bytes();
+            open_resource_at_v1(
+                &open_root(&parent).unwrap(),
+                &PathComponent::new(name).unwrap(),
+                OpenRequest::ReadDirectory,
+            )
+            .unwrap()
+        }
+
+        /// The batches of a new handle, up to the end.
+        fn batches(&self) -> Vec<Vec<DirEntryV1>> {
+            let handle = self.open();
+            std::iter::from_fn(|| match read_directory_batch(&handle).unwrap() {
+                DirectoryBatch::Entries(entries) => Some(entries),
+                DirectoryBatch::End => None,
+            })
+            .collect()
+        }
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.14.2).
+    ///
+    /// MEASURED: the batches of a real directory of 400 files, a directory and
+    /// a link, when its reads give no kinds and some entries of the first read
+    /// are removed before their kind is asked for: none, a middle one, the last
+    /// one and all of them; and a directory whose only entry goes like that.
+    /// CLAIMED: an entry that has gone is left out and nothing else changes,
+    /// not even where one batch ends and the next begins. THE GAP: the missing
+    /// kinds are scripted, since the usual file systems give them; the
+    /// removals and what the host answers to them are real.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_entry_that_has_gone_is_left_out_of_its_batch() {
+        let directory = Listed::new("gone", 400);
+        std::fs::create_dir(directory.0.join("d")).unwrap();
+        std::os::unix::fs::symlink("d", directory.0.join("l")).unwrap();
+        let removing = |directory: &Listed, gone: Vec<Vec<u8>>| {
+            let path = directory.0.clone();
+            crate::look_v1::with_no_kinds(
+                move |name| {
+                    if gone.iter().any(|gone| gone == name) {
+                        let path = path.join(std::str::from_utf8(name).unwrap());
+                        std::fs::remove_file(&path)
+                            .or_else(|_| std::fs::remove_dir(&path))
+                            .unwrap();
+                    }
+                },
+                || directory.batches(),
+            )
+        };
+        let whole = directory.batches();
+        assert!(whole.len() > 2, "precondition: more than two reads");
+        assert_eq!(removing(&directory, vec![]), whole, "asked for each kind");
+
+        type Chosen = fn(usize) -> std::ops::Range<usize>;
+        let cases: [(&str, Chosen); 3] = [
+            ("a middle one", |count| count / 2..count / 2 + 1),
+            ("the last one", |count| count - 1..count),
+            ("all", |count| 0..count),
+        ];
+        for (which, chosen) in cases {
+            let mut expected = directory.batches();
+            let chosen = chosen(expected[0].len());
+            let gone = expected[0].drain(chosen);
+            let gone: Vec<Vec<u8>> = gone.map(|entry| entry.name).collect();
+            expected.retain(|batch| !batch.is_empty());
+            assert!(!expected.is_empty(), "precondition: {which} leaves entries");
+            assert_eq!(removing(&directory, gone), expected, "{which} gone");
+        }
+
+        let single = Listed::new("single", 1);
+        let only = single.batches()[0][0].name.clone();
+        assert!(removing(&single, vec![only]).is_empty(), "the only one gone");
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.14.2).
+    ///
+    /// MEASURED: two reads of a real directory that was removed after it was
+    /// opened, and of one removed after its first batch; and the answer when
+    /// the read, or the question for one entry's kind, fails with EIO.
+    /// CLAIMED: a removed directory is at its end, and any other failure is an
+    /// error. THE GAP: EIO is scripted, and stands for the other errors.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_removed_directory_is_at_its_end_and_a_failed_read_is_not() {
+        use crate::look_v1::{with_failing_look, with_no_kinds, Look};
+        const EIO: i32 = 5;
+        for (files, batches) in [(0, 0), (3, 0), (400, 1)] {
+            let directory = Listed::new("removed", files);
+            let handle = directory.open();
+            for _ in 0..batches {
+                let Ok(DirectoryBatch::Entries(entries)) = read_directory_batch(&handle) else {
+                    panic!("precondition: the first read has entries");
+                };
+                assert!(entries.len() < files, "precondition: and not all of them");
+            }
+            std::fs::remove_dir_all(&directory.0).unwrap();
+            for read in 1..=2 {
+                let found = read_directory_batch(&handle);
+                assert!(
+                    matches!(found, Ok(DirectoryBatch::End)),
+                    "{files} files, {batches} batches, read {read}: {found:?}"
+                );
+            }
+        }
+
+        let directory = Listed::new("failing", 3);
+        let failed = |look| {
+            let handle = directory.open();
+            let found = with_no_kinds(
+                |_| {},
+                || with_failing_look(look, EIO, || read_directory_batch(&handle)),
+            );
+            found.map(|_| ()).map_err(|error| error.raw_os_error())
+        };
+        assert_eq!(failed(Look::Read), Err(Some(EIO)));
+        assert_eq!(failed(Look::EntryKind), Err(Some(EIO)));
     }
 
     #[cfg(target_os = "linux")]

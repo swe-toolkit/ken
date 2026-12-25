@@ -7,6 +7,8 @@
 
 use std::io;
 
+use rustix::fs::{FileType, RawDirEntry};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Look {
     /// `held_link_at` holds the entry.
@@ -21,6 +23,11 @@ pub(crate) enum Look {
     Directory,
     /// `remove_directory_tree` asks whether the entry is a directory.
     Removal,
+    /// `read_directory_batch` takes the next entry, which may read the
+    /// directory.
+    Read,
+    /// It asks for the kind of an entry that was read without one.
+    EntryKind,
 }
 
 pub(crate) fn looked<T>(look: Look, answer: io::Result<T>) -> io::Result<T> {
@@ -55,5 +62,39 @@ pub(crate) fn with_failing_look<T>(look: Look, errno: i32, run: impl FnOnce() ->
     let result = run();
     let left = FAILURE.with(std::cell::Cell::take);
     assert!(left.is_none(), "nothing came to {look:?}");
+    result
+}
+
+/// The kind that the directory read gave for `entry`. Some file systems give
+/// none, and a test can say so for one that does.
+pub(crate) fn reported_kind(entry: &RawDirEntry<'_>) -> FileType {
+    #[cfg(test)]
+    if hide_kind(entry.file_name().to_bytes()) {
+        return FileType::Unknown;
+    }
+    entry.file_type()
+}
+
+#[cfg(test)]
+thread_local! {
+    static ON_ENTRY: std::cell::RefCell<Option<Box<dyn FnMut(&[u8])>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn hide_kind(name: &[u8]) -> bool {
+    ON_ENTRY.with(|slot| slot.borrow_mut().as_mut().map(|run| run(name)).is_some())
+}
+
+/// Runs `run` with every directory read on this thread giving no kinds. Each
+/// entry's name goes to `on_entry` before its kind is asked for.
+#[cfg(test)]
+pub(crate) fn with_no_kinds<T>(
+    on_entry: impl FnMut(&[u8]) + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    ON_ENTRY.with(|slot| *slot.borrow_mut() = Some(Box::new(on_entry)));
+    let result = run();
+    ON_ENTRY.with(|slot| *slot.borrow_mut() = None);
     result
 }
