@@ -278,6 +278,26 @@ fn lowered_char_list(value: &Lowered) -> Option<Vec<char>> {
     Some(tail)
 }
 
+/// Whether some part of a list template is a borrowed value of the process
+/// input. The input holds no list of bytes or characters, so an arm that
+/// builds one from it cannot run.
+fn list_template_is_borrowed(list: &Lowered) -> bool {
+    let mut unread = vec![list];
+    while let Some(value) = unread.pop() {
+        match value {
+            Lowered::BorrowedNativeValue { .. } => return true,
+            Lowered::Constructor { args, .. } => {
+                unread.extend(args.iter().filter_map(|field| match field {
+                    ConstructorField::Specialized(value) => Some(value),
+                    ConstructorField::StaticWorker { .. } => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 impl<'a> Lowering<'a> {
     /// `static_origin` is the `PrimitiveCall` occurrence's own origin; argument
     /// *i* is child *i* (a primitive symbol is an atom, not a child).
@@ -330,6 +350,17 @@ impl<'a> Lowering<'a> {
         let native = NativePrimitive::from_symbol(&primitive.symbol);
         let route = native.map(NativePrimitive::operand_route);
         if let Some(OperandRoute::Emitted) = route {
+            if matches!(
+                native,
+                Some(NativePrimitive::ListToBytes | NativePrimitive::ListCharToString)
+            ) {
+                if let [LoweringOperand::Specialized(list)] = lowered_args.as_slice() {
+                    if list_template_is_borrowed(list) {
+                        let word = self.abort_borrowed(builder)?;
+                        return Ok(LoweringOperand::Carried(CarriedBoundaryWord { word }));
+                    }
+                }
+            }
             if native == Some(NativePrimitive::ListToBytes) {
                 let [operand] = lowered_args.as_slice() else {
                     return Err(unsupported(
@@ -603,13 +634,22 @@ impl<'a> Lowering<'a> {
         &mut self,
         builder: &mut FunctionBuilder<'_>,
     ) -> Result<Lowered, CraneliftBackendError> {
+        let word = self.abort_borrowed(builder)?;
+        Ok(self.lower_dynamic_small_int(builder, word))
+    }
+
+    /// End an arm that reads a borrowed value it cannot have. The word stands
+    /// for the arm's result in the code after it, which never runs.
+    fn abort_borrowed(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+    ) -> Result<cranelift_codegen::ir::Value, CraneliftBackendError> {
         let failure = builder.ins().iconst(types::I64, -1);
         builder.ins().return_(&[failure]);
         self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
         let unreachable = builder.create_block();
         builder.switch_to_block(unreachable);
-        let zero = builder.ins().iconst(types::I64, 0);
-        Ok(self.lower_dynamic_small_int(builder, zero))
+        Ok(builder.ins().iconst(types::I64, 0))
     }
 
     fn lower_int_binop(
