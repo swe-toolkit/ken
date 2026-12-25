@@ -1,0 +1,43 @@
+program capabilities FS AFull
+import Capability.Process.Exit (host_bind, host_fs, host_console, host_pure)
+import Capability.Console.Text (write)
+import Capability.System.Resource
+  (withBuffer, ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk,
+    ResourceBracketBodyError, ResourceBracketReleaseError, ResourceBracketBodyAndReleaseError)
+
+const Buf : Type = ResourceBodyResult Unit Bytes
+
+fn cat (a : Bytes) (b : Bytes) : Bytes = bytes_concat a b
+
+fn lit (a : String) : Bytes = bytes_encode a
+
+fn units (xs : List Bytes) : List Unit =
+  match xs { Nil ↦ Nil Unit; Cons _ rest ↦ Cons Unit MkUnit (units rest) }
+
+fn unbuf (r : Result ResourceError (ResourceBracketResult Unit Bytes)) : Bytes =
+  match r {
+    Ok (ResourceBracketOk b) ↦ b;
+    Ok (ResourceBracketBodyError _) ↦ lit "E";
+    Ok (ResourceBracketReleaseError _) ↦ lit "R";
+    Ok (ResourceBracketBodyAndReleaseError _ _) ↦ lit "B";
+    Err _ ↦ lit "X"
+  }
+
+proc run (xs : List Unit) (a : Bytes) (f : Bytes → Bytes) : HostIO AFull Bytes visits [FS, Console] =
+  match xs {
+    Nil ↦ host_pure AFull Bytes (f a);
+    Cons _ rest ↦ let m : HostIO AFull Bytes = host_bind AFull Bytes Bytes (run rest (match eq_int (div_int (8 : Int) (bytes_length a)) (8 : Int) { True ↦ cat a a; False ↦ a }) f) (λw. host_pure AFull Bytes (cat w (lit "k"))) in host_bind AFull (Result IOError Unit) Bytes (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (lit "o"))) (λ_. m)
+  }
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
+        Cons left rest ↦
+          host_bind AFull Bytes ExitCode (run (units arguments) left (λx. cat x (lit "f")))
+            (λout. host_bind AFull (Result IOError Unit) ExitCode
+              (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (cat out (lit "!\n"))))
+              (λ_. host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8))))
+      }
+  }
