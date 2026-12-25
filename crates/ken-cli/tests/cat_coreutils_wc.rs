@@ -926,19 +926,38 @@ fn ken_run_counts_nothing_when_a_later_read_of_a_list_fails() {
     assert_eq!(ran, (Some(1), String::new(), message.into()));
 }
 
-/// Promise class: normative compatibility vector (GNU's answer for this list,
-/// whose second read `strace` made fail). The list has more than 10 MiB. Its
-/// first chunk holds `a` and the start of a second name, which is a long
-/// spelling of `b` as far as it was read. Both are counted. The size decides:
-/// the row above has the same failure in a small list.
-#[test]
-fn ken_run_counts_the_names_before_a_failure_in_a_large_list() {
-    const LARGE: usize = 10_500_000;
+/// The most octets of a list that GNU reads whole before it counts: 10 MiB.
+const READ_WHOLE: usize = 10_485_760;
+
+/// Runs the tool on a list of `size` octets whose second read fails. The first
+/// chunk holds `a` and the start of a second name, which is a long spelling of
+/// `b` as far as it was read. Gives that name too.
+fn a_list_that_fails(size: usize) -> (String, (Option<i32>, String, String)) {
     let name = [".//", &"./".repeat((CHUNK - 6) / 2), "b"].concat();
     let mut list = format!("a\0{name}").into_bytes();
     assert_eq!(list.len(), CHUNK);
-    list.resize(LARGE, b'z');
-    let (code, stdout, stderr) = with_reads(SECOND_CHUNK_FAILS, &["--files0-from=f"], &list);
+    list.resize(size, b'z');
+    let ran = with_reads(SECOND_CHUNK_FAILS, &["--files0-from=f"], &list);
+    (name, ran)
+}
+
+/// Promise class: normative compatibility vector (GNU 9.7's answer for this
+/// list, whose second read `strace` made fail). Nothing of the first chunk is
+/// counted. This is the largest list for which that holds: with one octet more
+/// the row below applies.
+#[test]
+fn ken_run_counts_nothing_when_the_largest_whole_list_fails() {
+    let (_, ran) = a_list_that_fails(READ_WHOLE);
+    let message = "wc: cannot read file names from 'f'\n";
+    assert_eq!(ran, (Some(1), String::new(), message.into()));
+}
+
+/// Promise class: normative compatibility vector (GNU 9.7's answer for this
+/// list, whose second read `strace` made fail). The list is one octet longer
+/// than the one above, and both names are counted. The size alone decides.
+#[test]
+fn ken_run_counts_the_names_before_a_failure_in_a_large_list() {
+    let (name, (code, stdout, stderr)) = a_list_that_fails(READ_WHOLE + 1);
     assert_eq!(stderr, "wc: f: read error: Input/output error\n");
     assert_eq!(stdout, format!("2 3 14 a\n1 3 7 {name}\n3 6 21 total\n"));
     assert_eq!(code, Some(1));
