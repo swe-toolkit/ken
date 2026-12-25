@@ -15,6 +15,9 @@
 //! at run time.
 #![cfg(target_os = "linux")]
 
+#[path = "support/exact_environment.rs"]
+mod exact_environment;
+
 use std::fs::File;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -178,6 +181,27 @@ fn bin(root: &Path) -> String {
 #[test]
 fn assignments_print_in_order() {
     runs(&["-i", "A=1", "B=2"], 0, b"A=1\nB=2\n", b"");
+}
+
+/// Promise class: normative compatibility vector. The starting environment
+/// keeps its order, and a name that stands twice keeps both entries. The
+/// environment of a COMMAND is the same list, and GNU `env` prints it here.
+#[test]
+fn the_starting_environment_keeps_its_order_and_repeated_names() {
+    for args in [&[][..], &["/usr/bin/env"]] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+        command.arg("run").arg(source()).arg("--").args(args);
+        exact_environment::set_exact_environment(&mut command, &[b"Z=1", b"A=2", b"B=", b"A=3"]);
+        let output = command.output().unwrap();
+        let ran = Ran {
+            code: output.status.code().unwrap(),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        };
+        let args = args.iter().map(|arg| arg.to_string());
+        let args: Vec<String> = args.collect();
+        check(&args, &ran, 0, b"Z=1\nA=2\nB=\nA=3\n", b"");
+    }
 }
 
 /// `-u` removes a name from the starting environment before the

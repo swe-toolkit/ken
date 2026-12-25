@@ -140,6 +140,65 @@ impl<'a> TermRef<'a> {
     }
 }
 
+/// A type as it is written, in the environment it is read in.
+#[derive(Clone)]
+pub(super) struct WrittenType<'a>(TermRef<'a>, Rc<Env>);
+
+impl<'a> WrittenType<'a> {
+    pub(super) fn new(ty: Rc<Term>, env: Env) -> Self {
+        WrittenType(TermRef::owned(ty), Rc::new(env))
+    }
+
+    fn part(&self, step: Step) -> Self {
+        WrittenType(self.0.sub(step), self.1.clone())
+    }
+
+    pub(super) fn under(self, argument: EvalVal) -> Self {
+        WrittenType(self.0, extend(&self.1, argument))
+    }
+
+    fn plain(&self) -> Self {
+        let mut ty = self.clone();
+        while let Term::Ascript(..) = ty.0.get() {
+            ty = ty.part(Step::Ascribed);
+        }
+        ty
+    }
+
+    pub(super) fn is_pair_type(&self) -> bool {
+        matches!(self.plain().0.get(), Term::Sigma(..))
+    }
+
+    /// The first part and the part under the binder of a pair or function type.
+    pub(super) fn binder_parts(&self) -> Option<(Self, Self)> {
+        let ty = self.plain();
+        matches!(ty.0.get(), Term::Sigma(..) | Term::Pi(..))
+            .then(|| (ty.part(Step::BinderDom), ty.part(Step::BinderCod)))
+    }
+
+    pub(super) fn value(&self, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
+        run_scoped(Ctl::Eval(self.1.clone(), self.0.clone()), globals, store)
+    }
+
+    /// A named head and its arguments; no head where it is anything else.
+    pub(super) fn named_spine(&self) -> (Option<GlobalId>, Vec<Self>) {
+        let mut args = Vec::new();
+        let mut ty = self.plain();
+        while let Term::App(..) = ty.0.get() {
+            args.push(ty.part(Step::AppArg));
+            ty = ty.part(Step::AppFun).plain();
+        }
+        args.reverse();
+        let head = match ty.0.get() {
+            Term::Const { id, .. } | Term::IndFormer { id, .. } | Term::Constructor { id, .. } => {
+                Some(*id)
+            }
+            _ => None,
+        };
+        (head, args)
+    }
+}
+
 /// The eliminator data a W-style IH carries instead of a `Term::Elim` node.
 struct IhSpec {
     level_args: Rc<[Level]>,
@@ -299,7 +358,8 @@ enum Kont<'a> {
     Elim(ElimCx<'a>),
     Refl,
     /// Operands of `Term::Cast` (the node) or `Term::Eq` evaluated so far.
-    Cast(Rc<Env>, TermRef<'a>, Vec<EvalVal>),
+    /// With it, whether a type was being evaluated around it.
+    Cast(Rc<Env>, TermRef<'a>, Vec<EvalVal>, bool),
     Eq(Rc<Env>, TermRef<'a>, Vec<EvalVal>),
     QuotRelation(Rc<Env>, TermRef<'a>),
     QuotMake(EvalVal),
@@ -556,7 +616,13 @@ fn eval_step<'a>(
 
         // --- Cast: observational regularity C5 + structural C6 ---
         Term::Cast(..) => {
-            stack.push(Kont::Cast(env.clone(), tref.clone(), Vec::with_capacity(4)));
+            let outside = std::mem::replace(&mut store.in_type, true);
+            stack.push(Kont::Cast(
+                env.clone(),
+                tref.clone(),
+                Vec::with_capacity(4),
+                outside,
+            ));
             return Ctl::Eval(env, tref.sub(Step::Operand(0)));
         }
 
@@ -816,6 +882,13 @@ fn saturate(
         }
         if is_safe_constructor_primitive(symbol) {
             return reduce_safe_bytes_primitive(id, symbol, &args, globals, store);
+        }
+        // The only fault among the primitives. In a type it is stuck.
+        if store.in_type
+            && matches!(*symbol, "div_int" | "mod_int")
+            && matches!(&args[..], [_, by] if eval_to_bigint(by) == Some(BigInt::from(0u8)))
+        {
+            return EvalVal::Neutral;
         }
         return prim_reduce_inner(symbol, &args);
     }
@@ -1242,12 +1315,16 @@ fn resume<'a>(
             ty: Rc::new(value.clone()),
             val: Rc::new(value),
         }),
-        Kont::Cast(env, node, mut done) => {
+        Kont::Cast(env, node, mut done, outside) => {
             done.push(value);
+            // The first two operands are types.
+            if done.len() == 2 {
+                store.in_type = outside;
+            }
             if done.len() < 4 {
                 let index = done.len();
                 let next = node.sub(Step::Operand(index as u8));
-                stack.push(Kont::Cast(env.clone(), node, done));
+                stack.push(Kont::Cast(env.clone(), node, done, outside));
                 return Ctl::Eval(env, next);
             }
             let tv = done.pop().expect("four operands");
@@ -1265,6 +1342,12 @@ fn resume<'a>(
             }
             if a == b || types_equal(&av, &bv, globals, store) {
                 return Ctl::Return(tv);
+            }
+            if is_stuck(&av) || is_stuck(&bv) {
+                let written = |i| WrittenType(node.sub(Step::Operand(i)), env.clone());
+                if stuck_types_equal(written(0), written(1), globals, store) {
+                    return Ctl::Return(tv);
+                }
             }
             if let Some((env, term)) = cast_push_sigma(&av, &bv, &ev, &tv, store) {
                 return Ctl::Eval(Rc::new(env), TermRef::owned(Rc::new(term)));
