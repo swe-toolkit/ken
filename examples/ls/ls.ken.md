@@ -658,14 +658,6 @@ proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] 
   these two apart, but it does not follow a link, so it succeeds on a link that
   leads through a file. Opening the operand with
   `ResourceOpenMode.ResourceMetadata` follows the link and fails on both.
-- **The native build accepts the entry but cannot emit it.**
-  `ken native-build` reads `main` from the plain `ken` fence and checks the
-  program, then fails in object emission: "unsupported runtime-IR lowering:
-  ClosureArgument: the argument at parameter 1 of
-  `Algorithm::Sorting::MergeSort::merge_into` is not a static lexical
-  closure". The comparator `merge_sort` passes down its recursion is not a
-  closure the native planner can place
-  (`crates/ken-runtime/src/cranelift_backend/planning/static_transition/closure_arguments.rs`).
-  `examples/sort`, which uses the same sort, fails native emission earlier,
-  on "recursive call template checked endpoints do not compose". The tool
-  runs under `ken run` and makes no native parity claim.
+- **The native build.** `ken native-build` was stopped after 20 minutes, with no
+  program and no refusal, as with `examples/head` and `examples/wc`. The cause is
+  not known. The tool runs under `ken run` and makes no native claim.
