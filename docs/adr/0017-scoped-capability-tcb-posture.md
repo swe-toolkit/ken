@@ -204,12 +204,13 @@ checking in order, all fail-closed:
    or `/.`. Under `NoFollow` such a link gives `SymlinkDenied`, except that an
    open for metadata without that suffix holds the link itself. Under
    `FollowWithinScope` its text is resolved from the directory that holds it,
-   each `..` in its place, against directories already held. More than 40 links
-   is the host's own `ELOOP`. A link in a sticky, world-writable directory is
-   followed only if the effective user or the directory's owner owns it;
-   otherwise the answer is `PermissionDenied`. Under either policy, a link
-   whose text the effective user may not read gives `PermissionDenied`.
-   An operation on the entry itself
+   each `..` in its place, against the directories the walk came through: the
+   last few stay open, and an earlier one is entered again from the root by its
+   names. More than 40 links is the host's own `ELOOP`. A link in a sticky,
+   world-writable directory is followed only if the effective user or the
+   directory's owner owns it; otherwise the answer is `PermissionDenied`. Under
+   either policy, a link whose text the effective user may not read gives
+   `PermissionDenied`. An operation on the entry itself
    (create-new, create-directory, remove, rename, and `file_metadata` without
    that suffix) never follows the last component, so the policy does not apply
    to it. The walk is one function in `ken-host`, using `openat(O_NOFOLLOW)`

@@ -17,6 +17,10 @@ use crate::{
 /// The most links one path may lead through, as on Linux.
 pub const MAX_LINKS_V1: usize = 40;
 
+/// How many of the directories it last entered a walk that follows links keeps
+/// open. A `..` that goes back further opens the way down from the root again.
+const OPEN_DIRECTORIES: usize = 16;
+
 /// Linux's `ELOOP`, which `IOError` does not name.
 const ELOOP: i32 = 40;
 
@@ -84,7 +88,7 @@ pub enum ResolvedV1<D> {
         name: Vec<u8>,
         directory: bool,
     },
-    /// A followed link ended at a directory that the walk already holds.
+    /// A followed link ended at a directory that the walk came through.
     /// The root answers as the operand `.` does.
     Held { directory: D, is_root: bool },
 }
@@ -93,6 +97,50 @@ enum Step {
     Name(Vec<u8>),
     /// A `..` in a link's text. One in the operand never reaches the walk.
     Up,
+}
+
+/// The directories entered from the root down to where the walk stands: the
+/// name of each, and the last few of them open.
+struct EnteredV1<D> {
+    root: D,
+    names: Vec<Vec<u8>>,
+    /// The directories at the end of `names`, at most `most_open` of them.
+    open: VecDeque<D>,
+    most_open: usize,
+}
+
+impl<D: Clone> EnteredV1<D> {
+    fn push(&mut self, name: Vec<u8>, directory: D) {
+        self.names.push(name);
+        self.open.push_back(directory);
+        if self.open.len() > self.most_open {
+            self.open.pop_front();
+        }
+    }
+
+    /// Go back for one `..`. At the root there is no way back, and the answer
+    /// is `false`. Nothing is opened until `here` needs a directory, so a run
+    /// of `..` costs one way down at most.
+    fn up(&mut self) -> bool {
+        self.open.pop_back();
+        self.names.pop().is_some()
+    }
+
+    /// The directory where the walk stands. If it is no longer open, every
+    /// name is entered again from the root, and `enter` never follows a link.
+    /// So the walk stays below the root whatever was moved in between: a name
+    /// that is gone or is now a link is an error, and a directory that took
+    /// the name is used as a walk that starts now would use it.
+    fn here<T: LinkTreeV1<Dir = D>>(&mut self, tree: &T) -> Result<D, FileErrorCauseV1> {
+        if self.open.is_empty() {
+            for name in std::mem::take(&mut self.names) {
+                let parent = self.open.back().unwrap_or(&self.root);
+                let directory = tree.enter(parent, &name)?;
+                self.push(name, directory);
+            }
+        }
+        Ok(self.open.back().unwrap_or(&self.root).clone())
+    }
 }
 
 /// Walk `components` from `root`. The caller has split the operand: no
@@ -107,9 +155,16 @@ pub fn walk_scoped_v1<T: LinkTreeV1>(
     policy: SymlinkPolicy,
 ) -> Result<ResolvedV1<T::Dir>, FileErrorCauseV1> {
     let denied = |denial| Err(FileErrorCauseV1::Capability(denial));
-    // The directories entered from the root down. `..` drops the last one, so
-    // it needs no lookup and cannot pass the root.
-    let mut held = vec![root];
+    let mut entered = EnteredV1 {
+        root,
+        names: Vec::new(),
+        open: VecDeque::new(),
+        // Only a link's text can hold a `..`.
+        most_open: match policy {
+            SymlinkPolicy::NoFollow => 1,
+            SymlinkPolicy::FollowWithinScope => OPEN_DIRECTORIES,
+        },
+    };
     let mut steps: VecDeque<Step> = components
         .iter()
         .map(|component| Step::Name(component.as_ref().to_vec()))
@@ -117,13 +172,12 @@ pub fn walk_scoped_v1<T: LinkTreeV1>(
     let mut links = 0;
     while let Some(step) = steps.pop_front() {
         let Step::Name(name) = step else {
-            if held.len() == 1 {
+            if !entered.up() {
                 return denied(CapabilityDeniedV1::ScopeEscape);
             }
-            held.pop();
             continue;
         };
-        let parent = held.last().expect("the root stays held").clone();
+        let parent = entered.here(tree)?;
         let is_last = steps.is_empty();
         let link = if is_last && !last.asks_policy(directory, policy) {
             None
@@ -138,7 +192,8 @@ pub fn walk_scoped_v1<T: LinkTreeV1>(
                     directory,
                 });
             }
-            held.push(tree.enter(&parent, &name)?);
+            let directory = tree.enter(&parent, &name)?;
+            entered.push(name, directory);
             continue;
         };
         if policy == SymlinkPolicy::NoFollow {
@@ -166,10 +221,9 @@ pub fn walk_scoped_v1<T: LinkTreeV1>(
             }
         }
     }
-    let is_root = held.len() == 1;
     Ok(ResolvedV1::Held {
-        directory: held.pop().expect("the root stays held"),
-        is_root,
+        directory: entered.here(tree)?,
+        is_root: entered.names.is_empty(),
     })
 }
 
@@ -307,6 +361,115 @@ mod tests {
             name: name.as_bytes().to_vec(),
             directory,
         }
+    }
+
+    /// Every name is a directory but `links`. `changed`, if given, is a
+    /// directory that can be entered once and is something else after that.
+    struct Deep {
+        links: Vec<(String, String)>,
+        changed: Option<String>,
+        entered: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl LinkTreeV1 for Deep {
+        type Dir = String;
+
+        fn link(
+            &self,
+            directory: &String,
+            name: &[u8],
+        ) -> Result<Option<LinkV1>, FileErrorCauseV1> {
+            let path = child(directory, name);
+            let found = self.links.iter().find(|(at, _)| *at == path);
+            Ok(found.map(|(_, text)| LinkV1 {
+                text: text.as_bytes().to_vec(),
+                may_follow: true,
+            }))
+        }
+
+        fn enter(&self, directory: &String, name: &[u8]) -> Result<String, FileErrorCauseV1> {
+            let path = child(directory, name);
+            let mut entered = self.entered.borrow_mut();
+            if self.changed.as_ref() == Some(&path) && entered.contains(&path) {
+                return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::NotDirectory));
+            }
+            entered.push(path.clone());
+            Ok(path)
+        }
+    }
+
+    /// Opens the link `at` 40 directories down, whose text goes up `up` times
+    /// and then through `rest`.
+    fn from_below(
+        up: usize,
+        rest: &str,
+        changed: Option<usize>,
+    ) -> Result<ResolvedV1<String>, FileErrorCauseV1> {
+        let tree = Deep {
+            links: vec![(format!("{}/at", "/a".repeat(40)), "../".repeat(up) + rest)],
+            changed: changed.map(|depth| "/a".repeat(depth)),
+            entered: Default::default(),
+        };
+        let components: Vec<_> = std::iter::repeat_n("a", 40).chain(["at"]).collect();
+        walk_scoped_v1(
+            &tree,
+            String::new(),
+            &components,
+            false,
+            LastLinkV1::Open,
+            SymlinkPolicy::FollowWithinScope,
+        )
+    }
+
+    /// Promise class: durable invariant (ADR 0017 §4 step 4).
+    ///
+    /// MEASURED: where a link 40 directories down ends when its text goes up
+    /// fewer directories than stay open, exactly as many, one more, 20, and
+    /// all 40. CLAIMED: a `..` leads to the directory the walk came through,
+    /// open or not, and one more than all of them is an escape. THE GAP: the
+    /// entries are scripted, and so is how many stay open; `ken-cli`'s
+    /// `rt_fs_follow_within_scope` runs the walk under a descriptor limit.
+    #[test]
+    fn a_text_that_goes_far_up_ends_where_the_walk_came_through() {
+        for up in [1, OPEN_DIRECTORIES - 1, OPEN_DIRECTORIES, OPEN_DIRECTORIES + 1, 20, 40] {
+            let above = "/a".repeat(40 - up);
+            assert_eq!(
+                from_below(up, "b/b/g", None),
+                Ok(named(&format!("{above}/b/b"), "g", false)),
+                "up {up}, then down"
+            );
+            assert_eq!(
+                from_below(up, "", None),
+                Ok(ResolvedV1::Held {
+                    directory: above,
+                    is_root: up == 40,
+                }),
+                "up {up}"
+            );
+        }
+        assert_eq!(
+            from_below(41, "x", None),
+            Err(FileErrorCauseV1::Capability(CapabilityDeniedV1::ScopeEscape))
+        );
+    }
+
+    /// Promise class: durable invariant (ADR 0017 §4 step 4).
+    ///
+    /// MEASURED: the walk's answer when a directory on the way is no longer
+    /// one, for a text that goes back past the open directories and for one
+    /// that does not. CLAIMED: a directory that is entered again gets the same
+    /// check as the first time, and its refusal is the walk's. THE GAP: the
+    /// change is scripted between two calls; no other process makes it.
+    #[test]
+    fn a_directory_entered_again_is_checked_again() {
+        assert_eq!(
+            from_below(20, "g", Some(10)),
+            Err(FileErrorCauseV1::Io(IoErrorIdentityV1::NotDirectory))
+        );
+        assert_eq!(
+            from_below(2, "g", Some(10)),
+            Ok(named(&"/a".repeat(38), "g", false))
+        );
     }
 
     /// Promise class: durable invariant (ADR 0017 §4 step 4).

@@ -9,6 +9,7 @@
 #![cfg(target_os = "linux")]
 
 use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -647,6 +648,114 @@ proc perform (cap : Cap AFull) (path : Bytes)
         ]
     });
     check_in_proc(&programs.concat());
+}
+
+/// How deep the deep tree is, and how many descriptors its rows may use.
+const DEEP: usize = 1100;
+const DESCRIPTORS: libc::rlim_t = 64;
+
+/// Limits what `command` may open, for the program that it runs.
+fn with_few_descriptors(mut command: Command) -> Command {
+    let limit = libc::rlimit {
+        rlim_cur: DESCRIPTORS,
+        rlim_max: DESCRIPTORS,
+    };
+    // SAFETY: between fork and exec the child makes this one system call.
+    unsafe {
+        command.pre_exec(move || match libc::setrlimit(libc::RLIMIT_NOFILE, &limit) {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        });
+    }
+    command
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4).
+///
+/// MEASURED: in both lanes, with 64 descriptors, `read_bytes` and a metadata
+/// open of a file 1,100 directories down, and of links beside it whose text
+/// goes up 5 and down again, up 600 and down again, and up one more than there
+/// are. CLAIMED: how many descriptors a path needs does not depend on how deep
+/// it is or how far its links go back. A link that leaves the root is refused
+/// there too. THE GAP: no directory is moved while a row runs; `path_walk_v1`
+/// scripts that.
+#[test]
+fn a_deep_path_needs_few_descriptors() {
+    let program = r#"
+import Capability.Filesystem.Authority (read_bytes)
+
+proc held (resource : Resource ResourceKind.FsHandle)
+  : HostIO AFull (ResourceBodyResult ResourceError Bytes) visits [FS] =
+  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult ResourceError Bytes)
+    (resourceMetadata AFull resource)
+    (\answer. host_pure AFull (ResourceBodyResult ResourceError Bytes)
+      (match answer {
+        Err error |-> ResourceBodyErr ResourceError Bytes error;
+        Ok metadata |-> ResourceBodyOk ResourceError Bytes (metadata_text metadata)
+      }))
+
+fn both (read : Result FileError Bytes)
+    (opened : Result FileError (ResourceBracketResult ResourceError Bytes)) : Bytes =
+  bytes_concat
+    (match read { Err error |-> error_text error; Ok found |-> found })
+    (bytes_concat (bytes_encode " ")
+      (match opened { Err error |-> error_text error; Ok found |-> bracket_text found }))
+
+proc perform (cap : Cap AFull) (path : Bytes)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result FileError Bytes) ExitCode
+    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap path))
+    (\read.
+      host_bind AFull (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
+        (withResource AFull ResourceError Bytes cap path ResourceOpenMode.ResourceMetadata held)
+        (\opened. say (both read opened)))
+"#;
+    let program = [BRACKETS, KINDS, program].concat();
+    let tree = tempfile::tempdir().unwrap();
+    let bottom = tree.path().join("a/".repeat(DEEP));
+    std::fs::create_dir_all(&bottom).unwrap();
+    std::fs::write(bottom.join("f"), "deep").unwrap();
+    for (link, up) in [("near", 5), ("far", 600)] {
+        let text = "../".repeat(up) + &"a/".repeat(up) + "f";
+        symlink(text, bottom.join(link)).unwrap();
+    }
+    symlink("../".repeat(DEEP + 1) + "f", bottom.join("out")).unwrap();
+    let mut wrong = Vec::new();
+    for (name, header, rows) in [
+        (
+            "deep-asked",
+            ASKS,
+            [
+                ("f", "deep KFile"),
+                ("near", "deep KFile"),
+                ("far", "deep KFile"),
+                ("out", "CapabilityDenied CapabilityDenied"),
+            ],
+        ),
+        (
+            "deep-unasked",
+            DOES_NOT_ASK,
+            [
+                ("f", "deep KFile"),
+                ("near", "CapabilityDenied KSymlink"),
+                ("far", "CapabilityDenied KSymlink"),
+                ("out", "CapabilityDenied KSymlink"),
+            ],
+        ),
+    ] {
+        let built = build(name, header, &program);
+        for (entry, expected) in rows {
+            let path = "a/".repeat(DEEP) + entry;
+            for lane in ["interpreted", "native"] {
+                let (command, limit) = built.command(lane, &path);
+                let found = answer(with_few_descriptors(command), tree.path(), limit);
+                if found != expected {
+                    wrong.push(format!("{name} {lane} {entry}: {found}, not {expected}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");
 }
 
 /// Promise class: durable invariant (ADR 0017 §4 step 4).
