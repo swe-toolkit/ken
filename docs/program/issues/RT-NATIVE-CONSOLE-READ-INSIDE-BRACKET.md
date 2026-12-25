@@ -2,12 +2,12 @@
 id: RT-NATIVE-CONSOLE-READ-INSIDE-BRACKET
 title: "native-build refuses a read of standard input, or the removal of a directory, that stands directly in the body of a buffer or a mapping, although a write there works"
 status: ready
-owner: language
+owner: verify
 size: S
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
 origin: "Found by the Steward 2026-12-25 while reducing RT-NATIVE-FREEZE-WRITE-THEN-RECURSION; cause and sibling by language-implementer evt_33s6s1m1gzw1m. L1b. Steward-framed 2026-12-25."
 ---
@@ -41,7 +41,10 @@ it cannot observe in CarriedWord". Programs, `run2.sh` and `res.txt` are in
   `ConsoleIsTerminal`, not `ConsoleRead`.
 - `FsRemoveDirectory` argument 0 has the same gap: `remove_directory` in
   `withBuffer` is refused with the same text.
-- No exit program of the Linux ABI campaign needs this.
+- **`tree_mirror` needs it.** With `RT-NATIVE-NESTED-PATTERN-BEFORE-A-FIELD` and
+  `RT-NATIVE-LIST-HEAD-FROM-CARRIED-LIST` in, its build stops at `FsRemoveDirectory`
+  with this text (`evt_19sxdyytcaym3`). It calls `remove_directory` in
+  `perform_action` and in `actions_then_cleanup`.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
@@ -50,7 +53,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-0 (Architect), before code.** The cause, and every operation whose tag seat
   has no list.
 - **AC-1.** The refused programs, and one with `remove_directory`, build and equal
-  `ken run`, on empty standard input and on `zz`. The others still do.
+  `ken run`, on empty standard input and on `zz`. The others still do. The handoff
+  quotes the next refusal of `tree_mirror`, or says that it builds.
 - **AC-2.** A row for the recursive reader keeps building.
 - **AC-3.** The repair undone, AC-1 is red with the text above. A carried word that
   is no stream is still refused at run time. CI is green.
