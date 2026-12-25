@@ -65,6 +65,9 @@ Then the repair.
   output. Reverting the repair reddens AC-1 with the two texts above.
 - **AC-3.** The handoff states `tree_mirror`'s first native refusal with this
   change, or that it builds, and its sentinel row is retargeted. CI is green.
+  **Decided** in `evt_2144f5xdc2j7r`: on main the build gives no answer in 31
+  minutes, so the refusal is measured, and the row retargeted, on the language
+  union, which has WC-BUILD. This package lands after that union.
 
 ## Stop
 
