@@ -14,6 +14,10 @@
 //!
 //! In the `let_*` rows the computation can fault, so normalization keeps the
 //! `let` that binds it (`spec/40-runtime/42-evaluation.md` §2).
+//!
+//! `write` answers a tree over the console effect alone (`tree_*`). In the
+//! `step_*` rows the callee's type does not say that its step performs, so the
+//! function passed is judged by what it does.
 
 #![cfg(target_os = "linux")]
 
@@ -101,10 +105,18 @@ rows! {
     refused a_loop_step_kept_in_a_let_and_never_performed: "let_own_result_never_performed.ken", [("p\n", 2), ("p\n", 1)];
     refused a_step_kept_in_a_let_and_never_performed: "let_step_never_performed.ken", [("p\n", 2), ("p\n", 1)];
     refused a_bind_kept_in_a_let_and_performed_later: "let_performed_later.ken", [("oabfk!\n", 7), ("oaafk!\n", 7)];
+    refused a_choice_kept_in_a_field: "let_choice_in_field.ken", [("p\n", 2), ("p\n", 1)];
+    refused a_console_tree_in_an_option_never_run: "tree_in_option.ken", [("", 40), ("", 41)];
+    refused a_console_tree_kept_in_a_let_and_never_performed: "tree_in_let.ken", [("p\n", 2), ("p\n", 1)];
+    refused a_step_whose_answer_type_is_a_parameter: "step_of_any_type.ken", [("p\n", 2), ("p\n", 1)];
+    refused a_step_whose_answer_type_is_undecided: "step_of_chosen_type.ken", [("p\n", 2), ("p\n", 1)];
     agrees a_member_that_ends_a_continuation: "named_ends_continuation.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     agrees a_member_that_ends_an_arm_of_a_continuation: "named_ends_continuation_arm.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     agrees a_member_that_ends_a_continuation_in_a_bracket: "named_ends_bracket_body.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     agrees a_member_performed_where_it_is_bound: "let_performed_at_once.ken", [("s\n", 6), ("s\n", 12)];
     agrees a_pure_answer_bound_and_performed_later: "let_pure.ken", [("p\n", 6), ("p\n", 12)];
     agrees a_write_bound_and_performed_later: "let_writes.ken", [("p\ns\n", 6), ("p\ns\n", 12)];
+    agrees a_console_tree_performed: "tree_performed.ken", [("s\n", 2), ("s\n", 1)];
+    agrees a_pure_step_whose_answer_type_is_a_parameter: "step_of_any_type_pure.ken", [("p\n", 2), ("p\n", 1)];
+    agrees a_pure_step_whose_answer_type_is_undecided: "step_of_chosen_type_pure.ken", [("p\n", 2), ("p\n", 1)];
 }
