@@ -16,6 +16,7 @@ import Capability.Process.Exit (host_bind, host_console, host_program_then, host
 ";
 const CASTS: &str = include_str!("fixtures/rt_interp_pair_type_cast.ken");
 const LISTS: &str = include_str!("fixtures/rt_interp_pair_type_agreement.ken");
+const COMPARISONS: &str = include_str!("fixtures/rt_interp_type_comparison.ken");
 const PRINTER: &str = r#"
 proc ticks (n : Nat) : HostIO APartial Unit visits [Console] =
   match n {
@@ -160,4 +161,54 @@ fn lists_of_pairs() {
     let (first, second) = answers.split_at(4);
     prints_the_kernels_values(LISTS, first);
     prints_the_kernels_values(LISTS, second);
+}
+
+/// RT-INTERP-TYPE-COMPARISON-FAULTS-AND-STOPS-SHORT AC-1. Promise, these three
+/// rows: durable invariant. MEASURED: answers that pass through a cast between
+/// types in which a division by zero stands print the value the fixture proves,
+/// under `ken run` and in the native build. CLAIMED: a type that nothing reads
+/// does not stop a program, wherever in the cast it is evaluated: in the
+/// comparison, as the type itself, or as the type of a field. THE GAP: a zero
+/// divisor in a type that is an argument of a value still stops `ken run`, and
+/// `ken-interp` has the types that must not agree.
+#[test]
+fn types_that_divide_by_zero_under_a_binder() {
+    let answers = [
+        ("behind_a_function", 1),
+        ("behind_a_function_in_a_list", 1),
+        ("behind_a_stuck_part", 1),
+        ("index_in_a_list", 1),
+    ];
+    prints_the_kernels_values(COMPARISONS, &answers);
+}
+
+#[test]
+fn types_that_divide_by_zero_in_an_index_or_a_field() {
+    let answers = [
+        ("index_of_the_whole_type", 1),
+        ("index_in_the_first_part", 1),
+        ("index_in_the_second_part", 1),
+        ("type_of_a_field", 1),
+    ];
+    prints_the_kernels_values(COMPARISONS, &answers);
+}
+
+/// AC-1 and AC-2. MEASURED: the same for pair and function types that are
+/// written in place, up to two deep, with a part that is stuck on the number
+/// bound before it, and for one that has a name. CLAIMED: they are compared part
+/// by part, at any depth. THE GAP: a named type against the same type written
+/// out is not compared, and no row here has one.
+#[test]
+fn types_written_in_place() {
+    let answers = [
+        ("written_pair", 1),
+        ("written_function", 1),
+        ("named_pair", 1),
+        ("pairs_two_deep", 1),
+        ("functions_two_deep", 1),
+        ("function_in_a_pair", 1),
+    ];
+    let (first, second) = answers.split_at(3);
+    prints_the_kernels_values(COMPARISONS, first);
+    prints_the_kernels_values(COMPARISONS, second);
 }
