@@ -854,12 +854,13 @@ fn changes(before: &BTreeMap<String, String>, after: &BTreeMap<String, String>) 
 
 type Program = (ElabEnv, Vec<ElabResult>);
 
-/// Checks a tool the way `ken run` does, literate or not.
+/// Checks the tool in this file, literate or not, the way `ken run` does.
 fn checked(tool: &str) -> Program {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    let named = |ending: &str| folder.join(tool).join(format!("{tool}{ending}"));
-    let literate = named(".ken.md").exists();
-    let found = discover_source_path(&named(if literate { ".ken.md" } else { ".ken" }));
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(tool);
+    let literate = tool.ends_with(".md");
+    let found = discover_source_path(&path);
     let found = found.expect("the tool exists");
     let source = std::fs::read_to_string(&found.canonical).expect("read the tool");
     let SourcePathKind::Isolated(root) = found.kind else {
@@ -906,18 +907,19 @@ fn run_row(program: Program, args: &str, dir: &Path, streams: [File; 3]) -> Resu
     Ok(seen.exit_status)
 }
 
-/// Runs the rows of these tools in the two tables, and fails with all that
-/// differ. Every tool must have rows.
-fn check(tools: &'static [&'static str]) {
+/// Runs the rows of the tools in these files, and fails with all that differ.
+/// Every tool must have rows.
+fn check(files: &'static [&'static str]) {
     let worker = std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || {
             let mut failures = Vec::new();
-            for tool in tools {
+            for file in files {
+                let tool = file.split('/').nth(1).unwrap();
                 let rows = READING.iter().chain(WRITING);
-                let rows: Vec<&Row> = rows.filter(|row| row.0 == *tool).collect();
+                let rows: Vec<&Row> = rows.filter(|row| row.0 == tool).collect();
                 assert!(!rows.is_empty(), "{tool} has no row");
-                failures.extend(differing_rows(tool, &rows));
+                failures.extend(differing_rows(tool, file, &rows));
             }
             failures
         })
@@ -926,9 +928,9 @@ fn check(tools: &'static [&'static str]) {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-fn differing_rows(tool: &str, rows: &[&Row]) -> Vec<String> {
+fn differing_rows(tool: &str, file: &str, rows: &[&Row]) -> Vec<String> {
     let started = Instant::now();
-    let program = checked(tool);
+    let program = checked(file);
     let checked = started.elapsed();
     let mut failures = Vec::new();
     let mut longest = Duration::ZERO;
@@ -1037,26 +1039,50 @@ fn wait_for(child: libc::pid_t) -> Option<i32> {
 /// outside its directory.
 #[test]
 fn encoders_and_sums_follow_links() {
-    check(&["base32", "base64", "cksum", "sha256sum", "sum"]);
+    check(&[
+        "examples/base32/base32.ken.md",
+        "examples/base64/base64.ken.md",
+        "examples/cksum/cksum.ken",
+        "examples/sha256sum/sha256sum.ken.md",
+        "examples/sum/sum.ken",
+    ]);
 }
 
 /// AC-1. Promise class: as for `encoders_and_sums_follow_links`.
 #[test]
 fn line_tools_follow_links() {
-    check(&["cat", "fold", "nl", "tac", "tail"]);
+    check(&[
+        "examples/cat/cat.ken.md",
+        "examples/fold/fold.ken",
+        "examples/nl/nl.ken",
+        "examples/tac/tac.ken",
+        "examples/tail/tail.ken",
+    ]);
 }
 
 /// AC-1. Promise class: as for `encoders_and_sums_follow_links`.
 #[test]
 fn column_tools_follow_links() {
-    check(&["cut", "expand", "od", "paste", "unexpand"]);
+    check(&[
+        "examples/cut/cut.ken",
+        "examples/expand/expand.ken.md",
+        "examples/od/od.ken",
+        "examples/paste/paste.ken",
+        "examples/unexpand/unexpand.ken.md",
+    ]);
 }
 
 /// AC-1. Promise class: as for `encoders_and_sums_follow_links`. GNU `ls` prints
 /// the name of a link that leads nowhere or to itself.
 #[test]
 fn sorted_inputs_and_folders_follow_links() {
-    check(&["comm", "join", "ls", "sort", "tsort"]);
+    check(&[
+        "examples/comm/comm.ken",
+        "examples/join/join.ken",
+        "examples/ls/ls.ken.md",
+        "examples/sort/sort.ken.md",
+        "examples/tsort/tsort.ken",
+    ]);
 }
 
 /// AC-1 and AC-2. Promise class: as for `encoders_and_sums_follow_links`.
@@ -1069,5 +1095,11 @@ fn sorted_inputs_and_folders_follow_links() {
 /// link when it cleans up after a failure, as GNU does.
 #[test]
 fn outputs_go_through_links() {
-    check(&["csplit", "shuf", "split", "tee", "uniq"]);
+    check(&[
+        "examples/csplit/csplit.ken.md",
+        "examples/shuf/shuf.ken.md",
+        "examples/split/split.ken.md",
+        "examples/tee/tee.ken.md",
+        "examples/uniq/uniq.ken.md",
+    ]);
 }
