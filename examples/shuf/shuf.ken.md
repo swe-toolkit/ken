@@ -58,7 +58,7 @@ import Algorithm.Sorting.Dedup (dedup)
 
 import Algorithm.Sorting.MergeSort (merge, merge_sort, merge_sort_agrees)
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
 
@@ -71,16 +71,24 @@ import Capability.System.Entropy (random_bytes)
 import Capability.System.ErrorText (io_error_text, resource_io_error)
 
 import Capability.System.IO
-  (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile, writeBytesAt)
+  (FileExceeded,
+    FileFold,
+    FileFolded,
+    FileUnopenable,
+    FileUnreadable,
+    foldFile,
+    foldStdin,
+    loop_doublings,
+    writeBytesAt)
 
 import Capability.System.Resource
-  (ResourceBodyErr,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
-    ResourceBracketResult,
+  (ResourceBracketResult,
+    ResourceEnd,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
+    resource_as_error,
+    resource_bracket_end,
     withBuffer,
     withResource)
 
@@ -798,7 +806,7 @@ data Drawn = Drew (List Bytes) | NotDrawn Bytes
 proc draw (width : Int) (left : Int) : HostIO AFull Drawn visits [Entropy] =
   draw_more
     width
-    doublings
+    loop_doublings
     left
     (Nil Bytes)
     (λ_ _. host_pure AFull Drawn (NotDrawn (no_numbers b"File too large")))
@@ -838,10 +846,6 @@ proc draw_more
 const most_octets : Int = 1024
 
 fn no_numbers (why : Bytes) : Bytes = bytes_concat b"cannot get random numbers: " why
-
-const doublings : Nat = mul six (Suc (Suc (Suc six)))
-
-const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
 
 fn pieces (width : Int) (octets : Bytes) (how_many : Int) (later : List Bytes) : List Bytes =
   counted Bytes sixty_four (λplace. part octets (mul_int place width) width) 0 how_many later
@@ -1133,7 +1137,7 @@ proc repeat_places
         (λplace. bytes_concat (text_at place) ending)
         size
         (div_int two_to_64 size)
-        doublings
+        loop_doublings
         wanted
         0
         (λ_ _. host_pure AFull Outcome (Trouble (write_error b"File too large")))
@@ -1270,7 +1274,13 @@ proc gather
     Between range ↦ host_pure AFull Gathered (Found (Numbers range));
     Contents name ↦
       match name {
-        b"-" ↦ read_stdin end doublings nothing_read (λ_. host_pure AFull Gathered too_long);
+        b"-" ↦
+          host_bind
+            AFull
+            (FileFold Text)
+            Gathered
+            (foldStdin AFull Text nothing_read (with_chunk end))
+            (λended. host_pure AFull Gathered (gathered name ended));
         b"" ↦ host_pure AFull Gathered (NotRead (about name (io_error_text IOError.NotFound)));
         _ ↦
           host_bind
@@ -1278,17 +1288,16 @@ proc gather
             (FileFold Text)
             Gathered
             (foldFile AFull Text cap name nothing_read (with_chunk end))
-            (λended.
-              host_pure
-                AFull
-                Gathered
-                (match ended {
-                  FileFolded text ↦ Found (Lines (all_lines text));
-                  FileUnopenable cause ↦ NotRead (about name (io_error_text cause));
-                  FileUnreadable e ↦ NotRead (read_error (resource_reason e));
-                  FileExceeded ↦ too_long
-                }))
+            (λended. host_pure AFull Gathered (gathered name ended))
       }
+  }
+
+fn gathered (name : Bytes) (ended : FileFold Text) : Gathered =
+  match ended {
+    FileFolded text ↦ Found (Lines (all_lines text));
+    FileUnopenable cause ↦ NotRead (about name (io_error_text cause));
+    FileUnreadable _ e ↦ NotRead (read_error (resource_reason e));
+    FileExceeded _ ↦ too_long
   }
 
 const too_long : Gathered = NotRead (read_error b"File too large")
@@ -1346,30 +1355,7 @@ fn all_lines (text : Text) : List Bytes =
       }
   }
 
-proc read_stdin
-      (end : UInt8) (depth : Nat) (text : Text) (next : Text → HostIO AFull Gathered)
-    : HostIO AFull Gathered
-    visits [Console] =
-  match depth {
-    Suc half ↦ read_stdin end half text (λmore. read_stdin end half more next);
-    Zero ↦
-      host_bind
-        AFull
-        (Result IOError ReadResult)
-        Gathered
-        (host_console
-          AFull
-          (Result IOError ReadResult)
-          (read ConsoleStream.Stdin chunk_capacity))
-        (λobserved.
-          match observed {
-            Err cause ↦ host_pure AFull Gathered (NotRead (read_error (io_error_text cause)));
-            Ok ReadResult.Eof ↦ host_pure AFull Gathered (Found (Lines (all_lines text)));
-            Ok (ReadResult.Chunk chunk) ↦ next (with_chunk end text chunk)
-          })
-  }
-
--- The octets asked for in one read, and the size of the buffer for `-o`.
+-- The size of the buffer for `-o`.
 const chunk_capacity : Int = 4096
 ```
 
@@ -1462,11 +1448,15 @@ proc to_output
               cap
               name
               (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
-              (λfile. as_error (with_buffer (λbuffer. body (write_file file buffer)))))
+              (λfile.
+                resource_as_error
+                  AFull
+                  Outcome
+                  (with_buffer (λbuffer. body (write_file file buffer)))))
             (λdone.
               match done {
                 Err (MkFileError _ _ cause) ↦ complain (about name (io_error_text cause));
-                Ok bracket ↦ finish (bracket_outcome bracket)
+                Ok bracket ↦ finish (closed (resource_bracket_end Outcome bracket))
               })
       }
   }
@@ -1479,38 +1469,27 @@ proc with_buffer
     AFull
     (Result ResourceError (ResourceBracketResult Outcome Outcome))
     Outcome
-    (withBuffer AFull Outcome Outcome chunk_capacity (λbuffer. as_error (body buffer)))
+    (withBuffer
+      AFull
+      Outcome
+      Outcome
+      chunk_capacity
+      (λbuffer. resource_as_error AFull Outcome (body buffer)))
     (λdone.
       host_pure
         AFull
         Outcome
         (match done {
           Err e ↦ Trouble (write_error (resource_reason e));
-          Ok bracket ↦ bracket_outcome bracket
+          Ok bracket ↦ closed (resource_bracket_end Outcome bracket)
         }))
 
-proc as_error
-      (action : HostIO AFull Outcome)
-    : HostIO AFull (ResourceBodyResult Outcome Outcome)
-    visits [FS, Console, Entropy] =
-  host_bind
-    AFull
-    Outcome
-    (ResourceBodyResult Outcome Outcome)
-    action
-    (λoutcome.
-      host_pure
-        AFull
-        (ResourceBodyResult Outcome Outcome)
-        (ResourceBodyErr Outcome Outcome outcome))
-
 -- A failed close is a failed write, unless something failed before it.
-fn bracket_outcome (bracket : ResourceBracketResult Outcome Outcome) : Outcome =
-  match bracket {
-    ResourceBracketOk outcome ↦ outcome;
-    ResourceBracketBodyError outcome ↦ outcome;
-    ResourceBracketReleaseError e ↦ Trouble (write_error (resource_reason e));
-    ResourceBracketBodyAndReleaseError outcome e ↦
+fn closed (ended : ResourceEnd Outcome) : Outcome =
+  match ended {
+    ResourceReleased outcome ↦ outcome;
+    ResourceNoValue e ↦ Trouble (write_error (resource_reason e));
+    ResourceUnreleased outcome e ↦
       match outcome {
         Written ↦ Trouble (write_error (resource_reason e));
         Trouble problem ↦ Trouble problem
@@ -1547,7 +1526,7 @@ proc write_file
   write_pieces
     file
     buffer
-    doublings
+    loop_doublings
     offset
     text
     (λ_ _. host_pure AFull (Option Bytes) (Some Bytes b"File too large"))
@@ -1724,14 +1703,13 @@ draw for each.
 ## Authoring findings
 
 - **The native build is refused.** `ken native-build` ends after about four
-  minutes with `E0079`: `read_stdin requires a host-lowered closure at formal
-  parameter 4`. That parameter is what the bounded loop goes on with. The tool
+  minutes with `E0079`: `write_pieces requires a host-lowered closure at formal
+  parameter 6`. That parameter is what the bounded loop goes on with. The tool
   runs in the interpreter and makes no native claim.
 - **A zero divisor is a fault in Ken.** `ken run` then stops with
   `div_int has zero divisor` and exit code 101. An empty range led there in an
   early version, so `is_short_choice` asks for an empty one first.
-- **Copied code.** The option loop, the bounded loops, `write_pieces` and the
-  handling of brackets follow `examples/uniq`. No catalog package holds an option
-  parser, a loop over standard input or a write of more octets than a buffer
-  holds.
+- **Copied code.** The option loop, the bounded loops of `draw` and `write_pieces`
+  follow `examples/uniq`. No catalog package holds an option parser or a write of
+  more octets than a buffer holds.
 - **`result` cannot name a parameter.** It gives `UnboundName`.

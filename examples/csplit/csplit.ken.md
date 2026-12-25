@@ -60,7 +60,7 @@ of its own.
 ```ken
 program capabilities FS AFull FollowWithinScope
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (remove_file)
 
@@ -68,7 +68,7 @@ import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze)
+import Capability.System.Buffer (BufferHandle)
 
 import Capability.System.ErrorText
   (LostOutput,
@@ -80,24 +80,34 @@ import Capability.System.ErrorText
     resource_io_error,
     write_error_text)
 
-import Capability.System.IO (readAt, writeBytesAt)
+import Capability.System.IO
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readFileChunk,
+    readStdinChunk,
+    repeat_turns,
+    writeBytesAt)
 
 import Capability.System.Resource
-  (ResourceBodyErr,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
-    ResourceBracketResult,
+  (ResourceBracketResult,
+    ResourceEnd,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
+    resource_as_error,
+    resource_bracket_end,
     withBuffer,
     withResource)
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Data.Collections.Derived (filter, reverse)
-
-import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Text.BasicRegex
   (ByteClass, Item, basic_regex, basic_regex_error_text, basic_regex_search)
@@ -783,8 +793,9 @@ fn doubled (times : Nat) (octets : Bytes) : Bytes =
 ## Reading lines
 
 A line is its octets with the LF that ends it. The last line may have none. The
-input arrives in chunks of at most 8192 octets. `Data.Text.Lines` cuts a chunk
-into lines, and a line that crosses the end of a chunk is put together again.
+input arrives in chunks: at most 8192 octets of a file, which is what the buffer
+holds, or 4096 of standard input. `Data.Text.Lines` cuts a chunk into lines, and a
+line that crosses the end of a chunk is put together again.
 
 The tool stands between two lines. `behind` are the lines that it has passed and
 not written yet, because a later cut may still lie before them. `ahead` are the
@@ -793,10 +804,8 @@ lines that it has read and not passed.
 ```ken
 const chunk_capacity : Int = 8192
 
-data Chunk = EndOfInput | Octets Bytes | ReadFailed Bytes
-
 -- Reads the chunk at an offset. Standard input ignores the offset.
-const Source : Type = Int → HostIO AFull Chunk
+const Source : Type = Int → HostIO AFull InputChunk
 
 -- The start of a line whose end has not been read, the offset of the next read,
 -- and whether the input has ended.
@@ -827,7 +836,7 @@ proc ready
                     Supply
                     (Result Bytes Text)
                     (read_more source behind passed)
-                    endless
+                    loop_doublings
                     supply
                     (λ_.
                       host_pure
@@ -847,7 +856,7 @@ proc read_more
     MkSupply started offset _ ↦
       host_bind
         AFull
-        Chunk
+        InputChunk
         (Turn Supply (Result Bytes Text))
         (source offset)
         (λobserved.
@@ -855,9 +864,12 @@ proc read_more
             AFull
             (Turn Supply (Result Bytes Text))
             (match observed {
-              ReadFailed why ↦
-                Done Supply (Result Bytes Text) (Err Bytes Text (read_error why));
-              EndOfInput ↦
+              InputFailed e ↦
+                Done
+                  Supply
+                  (Result Bytes Text)
+                  (Err Bytes Text (read_error (resource_reason e)));
+              InputEnd ↦
                 Done
                   Supply
                   (Result Bytes Text)
@@ -865,7 +877,7 @@ proc read_more
                     Bytes
                     Text
                     (MkText behind (last_line started) passed (MkSupply b"" offset True)));
-              Octets chunk ↦
+              InputOctets chunk ↦
                 let after : Int =
                   add_int offset (bytes_length chunk)
                 in
@@ -931,51 +943,6 @@ fn part (octets : Bytes) (start : Int) (length : Int) : Bytes =
     None ↦ octets;
     Some found ↦ found
   }
-
-proc stdin_chunk (_offset : Int) : HostIO AFull Chunk visits [Console] =
-  host_bind
-    AFull
-    (Result IOError ReadResult)
-    Chunk
-    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin chunk_capacity))
-    (λobserved.
-      host_pure
-        AFull
-        Chunk
-        (match observed {
-          Err cause ↦ ReadFailed (io_error_text cause);
-          Ok ReadResult.Eof ↦ EndOfInput;
-          Ok (ReadResult.Chunk octets) ↦ Octets octets
-        }))
-
-proc file_chunk
-      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (offset : Int)
-    : HostIO AFull Chunk
-    visits [FS] =
-  host_bind
-    AFull
-    (Result ResourceError ReadProgress)
-    Chunk
-    (readAt AFull file offset buffer (MkBufferWindow 0 chunk_capacity))
-    (λobserved.
-      match observed {
-        Err e ↦ host_pure AFull Chunk (ReadFailed (resource_reason e));
-        Ok ReadProgress.ReadEof ↦ host_pure AFull Chunk EndOfInput;
-        Ok (ReadProgress.ReadSome span _) ↦
-          host_bind
-            AFull
-            (Result ResourceError Bytes)
-            Chunk
-            (freeze AFull buffer span)
-            (λfrozen.
-              host_pure
-                AFull
-                Chunk
-                (match frozen {
-                  Err e ↦ ReadFailed (resource_reason e);
-                  Ok octets ↦ Octets octets
-                }))
-      })
 ```
 
 ## Writing a piece
@@ -1028,7 +995,7 @@ proc add
               Out
               (Result Bytes Out)
               (write_full writer)
-              endless
+              loop_doublings
               more
               (λ_. host_pure AFull (Result Bytes Out) (Err Bytes Out (errno_text 27)))
         }
@@ -1415,7 +1382,7 @@ proc copy_lines
     Copying
     Passage
     (copy_line source writer)
-    endless
+    loop_doublings
     (MkCopying count text out)
     (λ_. host_pure AFull Passage (MkPassage text out (Halted (Unreadable (errno_text 27)))))
 
@@ -1615,7 +1582,7 @@ proc search
         Copying
         Passage
         (search_line source writer expression hold)
-        endless
+        loop_doublings
         (MkCopying (None Int) start out)
         (λ_.
           host_pure AFull Passage (MkPassage start out (Halted (Unreadable (errno_text 27)))))
@@ -1780,7 +1747,7 @@ proc read_and_cut
                 Run
                 ExitCode
                 (next_piece cap buffer manner source)
-                endless
+                loop_doublings
                 (MkRun patterns 0 (Nil Bytes) 0 NoneLost at_the_start)
                 (λ_. complain (errno_text 27))
           })
@@ -2163,11 +2130,11 @@ proc with_input
       ExitCode
       ExitCode
       chunk_capacity
-      (λbuffer. as_error ExitCode (open_input cap file buffer (body buffer))))
+      (λbuffer. resource_as_error AFull ExitCode (open_input cap file buffer (body buffer))))
     (λreleased.
       match released {
         Err e ↦ complain (resource_reason e);
-        Ok bracket ↦ input_closed (bracket_end ExitCode bracket)
+        Ok bracket ↦ input_closed (resource_bracket_end ExitCode bracket)
       })
 
 proc open_input
@@ -2178,7 +2145,7 @@ proc open_input
     : HostIO AFull ExitCode
     visits [FS, Console] =
   match file {
-    b"-" ↦ body (λoffset. stdin_chunk offset);
+    b"-" ↦ body (λ_. readStdinChunk AFull);
     b"" ↦ complain (cannot_open file IOError.NotFound);
     _ ↦
       host_bind
@@ -2192,20 +2159,21 @@ proc open_input
           cap
           file
           ResourceOpenMode.ResourceRead
-          (λopened. as_error ExitCode (body (λoffset. file_chunk opened buffer offset))))
+          (λopened.
+            resource_as_error AFull ExitCode (body (readFileChunk AFull opened buffer))))
         (λreleased.
           match released {
-            Ok bracket ↦ input_closed (bracket_end ExitCode bracket);
+            Ok bracket ↦ input_closed (resource_bracket_end ExitCode bracket);
             Err (MkFileError _ _ cause) ↦
               match is_directory cause {
                 False ↦ complain (cannot_open file cause);
-                True ↦ body (λoffset. unreadable cause offset)
+                True ↦ body (λ_. unreadable cause)
               }
           })
   }
 
-fn unreadable (cause : IOError) (_offset : Int) : HostIO AFull Chunk =
-  host_pure AFull Chunk (ReadFailed (io_error_text cause))
+fn unreadable (cause : IOError) : HostIO AFull InputChunk =
+  host_pure AFull InputChunk (InputFailed (ResourceError.ResourceHostIO cause))
 
 fn is_directory (cause : IOError) : Bool =
   match cause {
@@ -2224,20 +2192,11 @@ fn is_directory (cause : IOError) : Bool =
     IOError.Other _ ↦ False
   }
 
-proc input_closed (closed : End ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc input_closed (closed : ResourceEnd ExitCode) : HostIO AFull ExitCode visits [Console] =
   match closed {
-    MkEnd code unreleased ↦
-      match unreleased {
-        Some e ↦ complain (read_error (resource_reason e));
-        None ↦
-          host_pure
-            AFull
-            ExitCode
-            (match code {
-              None ↦ ExitCode.Failure 1;
-              Some given ↦ given
-            })
-      }
+    ResourceReleased code ↦ host_pure AFull ExitCode code;
+    ResourceUnreleased _ e ↦ complain (read_error (resource_reason e));
+    ResourceNoValue e ↦ complain (read_error (resource_reason e))
   }
 
 data Opened = NotOpened Bytes | WasOpened Passage
@@ -2261,14 +2220,15 @@ proc in_file
       cap
       name
       (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
-      (λfile. as_error Passage (write_whole (file_writer name buffer file) body)))
+      (λfile.
+        resource_as_error AFull Passage (write_whole (file_writer name buffer file) body)))
     (λreleased.
       host_pure
         AFull
         Opened
         (match released {
           Err (MkFileError _ _ cause) ↦ NotOpened (about name (io_error_text cause));
-          Ok bracket ↦ WasOpened (closed_piece name (bracket_end Passage bracket))
+          Ok bracket ↦ WasOpened (closed_piece name (resource_bracket_end Passage bracket))
         }))
 
 proc write_whole
@@ -2305,21 +2265,15 @@ proc write_whole
           }
       })
 
-fn closed_piece (name : Bytes) (closed : End Passage) : Passage =
+fn closed_piece (name : Bytes) (closed : ResourceEnd Passage) : Passage =
   match closed {
-    MkEnd passage unreleased ↦
-      let lost : Bytes → Passage =
-        λwhy. MkPassage at_the_start nothing_out (Halted (Unwritten (about name why)))
-      in
-        match unreleased {
-          Some e ↦ lost (resource_reason e);
-          None ↦
-            match passage {
-              None ↦ lost (errno_text 5);
-              Some given ↦ given
-            }
-        }
+    ResourceReleased passage ↦ passage;
+    ResourceUnreleased _ e ↦ lost_piece name e;
+    ResourceNoValue e ↦ lost_piece name e
   }
+
+fn lost_piece (name : Bytes) (e : ResourceError) : Passage =
+  MkPassage at_the_start nothing_out (Halted (Unwritten (about name (resource_reason e))))
 
 proc file_writer
       (name : Bytes)
@@ -2350,75 +2304,41 @@ fn not_written (moment : Moment) (name : Bytes) (why : Bytes) : Bytes =
       bytes_concat (around b"write error for " (shell_escape_always_bytes name) b": ") why;
     Closing ↦ about name why
   }
-
--- The value a body returned, and the error of a failed release.
-data End r = MkEnd (Option r) (Option ResourceError)
-
-fn bracket_end (r : Type) (bracket : ResourceBracketResult r r) : End r =
-  match bracket {
-    ResourceBracketOk value ↦ MkEnd r (Some r value) (None ResourceError);
-    ResourceBracketBodyError value ↦ MkEnd r (Some r value) (None ResourceError);
-    ResourceBracketReleaseError e ↦ MkEnd r (None r) (Some ResourceError e);
-    ResourceBracketBodyAndReleaseError value e ↦ MkEnd r (Some r value) (Some ResourceError e)
-  }
-
-proc as_error
-      (r : Type) (action : HostIO AFull r)
-    : HostIO AFull (ResourceBodyResult r r)
-    visits [FS, Console] =
-  host_bind
-    AFull
-    r
-    (ResourceBodyResult r r)
-    action
-    (λvalue. host_pure AFull (ResourceBodyResult r r) (ResourceBodyErr r r value))
 ```
 
 ## Loops
 
 The pieces, the lines of a piece and the chunks of a line have no known number.
-`repeat` runs a step until it says `Done`. It is structural recursion on a depth:
-each level runs the level below it twice, so 54 levels allow `2^54` steps. Every
-step but the last passes a line, reads or writes an octet, or uses a pattern, so
-no real run gets there.
+`repeat` runs a step until it says `Done`, with `repeat_turns` from
+`Capability.System.IO`, and says what to do when the bound runs out. The bound is
+2^54 steps. Every step but the last passes a line, reads or writes an octet, or
+uses a pattern, so no real run gets there.
 
 ```ken
-data Turn s r = Again s | Done r
-
 proc repeat
       (s : Type)
       (r : Type)
       (step : s → HostIO AFull (Turn s r))
-      (depth : Nat)
+      (doublings : Nat)
       (state : s)
-      (next : s → HostIO AFull r)
+      (otherwise : s → HostIO AFull r)
     : HostIO AFull r
     visits [FS, Console] =
-  match depth {
-    Suc half ↦ repeat s r step half state (λreached. repeat s r step half reached next);
-    Zero ↦
-      host_bind
-        AFull
-        (Turn s r)
-        r
-        (step state)
-        (λturn.
-          match turn {
-            Done value ↦ host_pure AFull r value;
-            Again reached ↦ next reached
-          })
-  }
+  host_bind
+    AFull
+    (Turn s r)
+    r
+    (repeat_turns AFull s r step doublings state)
+    (λturn.
+      match turn {
+        Done value ↦ host_pure AFull r value;
+        Again reached ↦ otherwise reached
+      })
 
 fn done (s : Type) (r : Type) (value : r) : HostIO AFull (Turn s r) =
   host_pure AFull (Turn s r) (Done s r value)
 
-const endless : Nat = mul six nine
-
-const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
-
-const eight : Nat = Suc (Suc six)
-
-const nine : Nat = Suc eight
+const eight : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))
 ```
 
 ## Messages
@@ -2570,10 +2490,7 @@ last:
 - **The native build gave no answer.** `ken native-build` was stopped after 30
   minutes, with no program and no diagnostic. `examples/mv` behaves the same.
   The cause is not known. The tool makes no native claim.
-- **Repeated helpers.** Other tools hold these too, and export none of them.
-  `repeat` and `bracket_end` are in `split`, `as_error` in `split` and `tee`,
-  and `stdin_chunk` and `file_chunk` in `split` and `unexpand`. The long options
-  are read as in `mv`, `split` and `stat`. The catalog has no option parser, no
-  loop whose step reads and writes, and no reader of standard input.
+- **Repeated helpers.** The long options are read as in `mv`, `split` and `stat`.
+  The catalog has no option parser.
 - **Names are simpler than in `split`.** They are decimal numbers with zeros
   before them, so nothing of `split`'s suffixes is needed.

@@ -982,6 +982,7 @@ crates/ken-interp/src/proof_erasure_checker.rs	catalog/packages/Tooling/Verifica
 crates/ken-interp/tests/b3_acceptance.rs	catalog/packages/	ken-interp::b3_acceptance
 crates/ken-interp/tests/cat_i3_fs_floor.rs	catalog/packages/Capability/Filesystem/Errors.ken.md	ken-interp::cat_i3_fs_floor
 crates/ken-interp/tests/cat_interp_constant_stack_recursion.rs	catalog/packages/	ken-interp::cat_interp_constant_stack_recursion
+crates/ken-interp/tests/cat_system_io_fold_stdin.rs	catalog/packages/	ken-interp::cat_system_io_fold_stdin
 crates/ken-interp/tests/cat_system_io_read_directory_entries.rs	catalog/packages/	ken-interp::cat_system_io_read_directory_entries
 crates/ken-interp/tests/fs_driver_build_acceptance.rs	conformance/	ken-interp::fs_driver_build_acceptance
 crates/ken-interp/tests/fs_driver_build_capability_acceptance.rs	conformance/	ken-interp::fs_driver_build_capability_acceptance

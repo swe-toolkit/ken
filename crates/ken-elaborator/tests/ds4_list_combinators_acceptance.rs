@@ -165,11 +165,16 @@ fn all_five_combinators_and_their_laws_are_real_globals() {
         "range",
         "range_from_length",
         "range_length",
-        "foldl",
     ] {
         catalog_or::provider_owned_id(&env, &owned, "Data.Collections.Derived", name)
             .unwrap_or_else(|error| panic!("{name} must be owned by Derived: {error}"));
     }
+    // `Data.Collections.List` defines the left fold, and Derived re-exports it.
+    let fold = env.globals["Data.Collections.List.foldl"];
+    assert!(
+        env.env.transparent_body(fold).is_some(),
+        "foldl must be a checked definition"
+    );
 }
 
 // Zero-Axiom acceptance bar over the Ken code extracted from this literate

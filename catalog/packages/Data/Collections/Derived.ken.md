@@ -96,9 +96,9 @@ import Core.Logic.OrdResult
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.List (length)
+import Data.Collections.List (foldl, length)
 
-export length, zip
+export foldl, length, zip
 
 pub fn list_append (a : Type) (xs : List a) (ys : List a) : List a =
   match xs {
@@ -1555,10 +1555,10 @@ that would need a `sum` combinator not in this floor
 (subsume-don't-proliferate).
 `range n` produces `[0, 1, .., n-1]` via a `start`-threaded helper
 (`range_from`) so the recursion is structural on `n` while the contents
-count up. `foldl` similarly ships with only its two structural equations —
-no `foldl`/`foldr` relationship law, since `foldr` is not in this floor and
-inventing one solely to state a law here would be exactly the proliferation
-this package avoids elsewhere.
+count up. `foldl` comes from `Data.Collections.List` and is re-exported here. It
+ships with only its two structural equations — no `foldl`/`foldr` relationship
+law, since `foldr` is not in this floor and inventing one solely to state a law
+here would be exactly the proliferation this package avoids elsewhere.
 
 ```ken
 pub fn reverse (a : Type) (xs : List a) : List a =
@@ -1863,14 +1863,6 @@ theorem range_nth
       (Some Nat i)
       (range_from_nth Zero n i below)
       (cong Nat (Option Nat) (add Zero i) i (Some Nat) ((proof zero_l for add) i))
-```
-
-```ken
-fn foldl (a : Type) (b : Type) (f : b → a → b) (z : b) (xs : List a) : b =
-  match xs {
-    Nil ↦ z;
-    Cons h t ↦ foldl a b f (f z h) t
-  }
 ```
 
 ### 4.3 CAT-3 D2 — generic insertion sort and `List Bool` laws

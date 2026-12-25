@@ -50,7 +50,7 @@ the options and the byte 0xA0 does not separate words.
 ```ken
 program capabilities FS APartial FollowWithinScope
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (file_metadata)
 
@@ -61,13 +61,27 @@ import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 import Capability.System.ErrorText (io_error_errno, io_error_text, resource_io_error)
 
 import Capability.System.IO
-  (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
+  (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile, foldStdin)
+
+import Capability.System.Resource
+  (ResourceBodyErr,
+    ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    resourceMetadata,
+    withResource)
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
+import Core.Logic.Transport (cong)
+
 import Data.Collections.Derived (filter, list_append)
 
-import Data.Numeric.Nat.Arithmetic (mul)
+import Data.Filesystem.Metadata (metadata_kind, metadata_size)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -645,7 +659,7 @@ read before the first file is counted.
 
 If reading the list fails part way, the names up to there are counted, also one
 that has not ended. Then the failure is reported, and the total is printed if it
-was asked for. If F is a regular file, nothing is counted.
+was asked for. If F is a regular file of at most 10 MiB, nothing is counted.
 
 ```ken
 -- Standard input as no operand named it, a named operand, or only a message: for
@@ -742,7 +756,8 @@ fn turned (a : Type) (items : List a) (later : List a) : List a =
 
 Every number in a run is right-aligned to one width, which is fixed before
 anything is counted. It is 1 if there can be only one number, for
-`--total=only`, and if the names came from standard input. Otherwise it is the
+`--total=only`, and if the names came from standard input or from another list
+that is not read whole first. Otherwise it is the
 number of digits in the sum of the sizes of the regular files, and at least 7 if
 an operand is something else that exists, such as a directory, a symbolic link or
 standard input. Only the files' metadata is read for this, so a file that cannot be opened
@@ -897,13 +912,13 @@ proc wc_settled
                   (λlisting.
                     match listing {
                       Unlisted problem ↦ complain problem;
-                      Listed names problem ↦
+                      Listed names problem as_it_goes ↦
                         wc_sources
                           cap
                           columns
                           posix
                           when
-                          (bytes_deceq_eq origin b"-")
+                          as_it_goes
                           (listed_sources origin 1 names)
                           problem
                     })
@@ -925,7 +940,7 @@ proc wc_sources
       (columns : Columns)
       (posix : Bool)
       (when : When)
-      (piped : Bool)
+      (as_it_goes : Bool)
       (sources : List Source)
       (problem : Option Bytes)
     : HostIO APartial ExitCode
@@ -935,7 +950,7 @@ proc wc_sources
     Int
     ExitCode
     (match either
-      (either piped (is_only when))
+      (either as_it_goes (is_only when))
       (both (is_single sources) (has_one_column columns)) {
       True ↦ host_pure APartial Int 1;
       False ↦ planned_width cap 1 0 sources
@@ -1074,11 +1089,10 @@ proc print_counted
 
 ## Reading
 
-A file is read with `Capability.System.IO.foldFile`, 4096 bytes at a time.
-Standard input is read in the same steps by `fold_stdin`. Its loop is structural
-recursion on a closed depth, as in `readRange`: each level runs the level below
-it twice, so 54 levels make at most 2^54 reads. A second `-` finds standard
-input at its end and counts nothing.
+A file is read with `Capability.System.IO.foldFile`, and standard input with
+`foldStdin`, 4096 bytes at a time. Both return the state they had reached when a
+read fails, so what was counted before a failure is printed and is part of the
+total. A second `-` finds standard input at its end and counts nothing.
 
 An operand that cannot be opened has no line. One that opens and cannot be read,
 such as a directory, has a line of zeros and a message.
@@ -1103,19 +1117,9 @@ proc count_source
                 (FileFold Tally)
                 Counted
                 (foldFile APartial Tally cap name nothing_seen (count_chunk columns posix))
-                (λfolded. host_pure APartial Counted (file_counted name folded))
+                (λfolded. host_pure APartial Counted (counted name folded))
           }
       }
-  }
-
-fn file_counted (name : Bytes) (folded : FileFold Tally) : Counted =
-  match folded {
-    FileFolded tally ↦ MkCounted (Some Sums (sums_of tally)) (None Bytes);
-    FileUnopenable cause ↦
-      MkCounted (None Sums) (Some Bytes (about name (io_error_text cause)));
-    FileUnreadable failure ↦
-      MkCounted (Some Sums no_sums) (Some Bytes (about name (resource_reason failure)));
-    FileExceeded ↦ MkCounted (Some Sums no_sums) (Some Bytes (about name too_large))
   }
 
 proc count_stdin
@@ -1124,74 +1128,39 @@ proc count_stdin
     visits [Console] =
   host_bind
     APartial
-    (Heard Tally)
+    (FileFold Tally)
     Counted
-    (hear_stdin Tally (count_chunk columns posix) nothing_seen)
-    (λheard.
-      host_pure
-        APartial
-        Counted
-        (match heard {
-          MkHeard tally problem ↦
-            MkCounted
-              (Some Sums (sums_of tally))
-              (match problem {
-                None ↦ None Bytes;
-                Some why ↦ Some Bytes (about name why)
-              })
-        }))
+    (foldStdin APartial Tally nothing_seen (count_chunk columns posix))
+    (λfolded. host_pure APartial Counted (counted name folded))
 
--- What the bytes of standard input came to, and why it ended early.
-data Heard state = MkHeard state (Option Bytes)
-
-proc hear_stdin
-      (state : Type) (step : state → Bytes → state) (initial : state)
-    : HostIO APartial (Heard state)
-    visits [Console] =
-  fold_stdin
-    state
-    step
-    read_doublings
-    initial
-    (λreached. host_pure APartial (Heard state) (MkHeard state reached (Some Bytes too_large)))
-
-proc fold_stdin
-      (state : Type)
-      (step : state → Bytes → state)
-      (depth : Nat)
-      (seen : state)
-      (next : state → HostIO APartial (Heard state))
-    : HostIO APartial (Heard state)
-    visits [Console] =
-  match depth {
-    Zero ↦
-      host_bind
-        APartial
-        (Result IOError ReadResult)
-        (Heard state)
-        (host_console APartial (Result IOError ReadResult) (read ConsoleStream.Stdin 4096))
-        (λobserved.
-          match observed {
-            Err cause ↦
-              host_pure
-                APartial
-                (Heard state)
-                (MkHeard state seen (Some Bytes (io_error_text cause)));
-            Ok ReadResult.Eof ↦
-              host_pure APartial (Heard state) (MkHeard state seen (None Bytes));
-            Ok (ReadResult.Chunk chunk) ↦ next (step seen chunk)
-          });
-    Suc half ↦
-      fold_stdin state step half seen (λreached. fold_stdin state step half reached next)
+fn counted (name : Bytes) (folded : FileFold Tally) : Counted =
+  match folded {
+    FileFolded tally ↦ MkCounted (Some Sums (sums_of tally)) (None Bytes);
+    FileUnopenable cause ↦
+      MkCounted (None Sums) (Some Bytes (about name (io_error_text cause)));
+    FileUnreadable tally failure ↦
+      MkCounted (Some Sums (sums_of tally)) (Some Bytes (about name (resource_reason failure)));
+    FileExceeded tally ↦
+      MkCounted (Some Sums (sums_of tally)) (Some Bytes (about name too_large))
   }
+```
 
-const read_doublings : Nat = mul six (Suc (Suc (Suc six)))
+GNU reads a list of names whole before it counts, if the list is a regular file of
+at most 10 MiB. A failure there ends the run without a count. It reads any other
+list as it goes: the names up to a failure are counted, and the columns are narrow,
+because the sizes of the files are not known in time. Which of the two it is depends
+on the list and not on how much of it was read, so the tool asks for its kind and
+size. It asks through an open for metadata, which describes the file that a symbolic
+link leads to.
 
-const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
+`is_read_whole` decides, and a law states each of its three cases. The kernel does
+not compute with `leq_int` on a size that is not known, so the laws about the size
+take the comparison as their premise.
 
--- The names in a list, with the message if it could not be read to its end, or
--- the message for a list that ends the run.
-data Listing = Listed (List Bytes) (Option Bytes) | Unlisted Bytes
+```ken
+-- The names in a list, the message if it could not be read to its end, and
+-- whether it is read as it goes. Or the message for a list that ends the run.
+data Listing = Listed (List Bytes) (Option Bytes) Bool | Unlisted Bytes
 
 proc names_from
       (cap : Cap APartial) (origin : Bytes)
@@ -1202,22 +1171,10 @@ proc names_from
     b"-" ↦
       host_bind
         APartial
-        (Heard Names)
+        (FileFold Names)
         Listing
-        (hear_stdin Names read_names no_names)
-        (λheard.
-          host_pure
-            APartial
-            Listing
-            (match heard {
-              MkHeard names problem ↦
-                Listed
-                  (all_names names)
-                  (match problem {
-                    None ↦ None Bytes;
-                    Some why ↦ Some Bytes (read_error origin why)
-                  })
-            }));
+        (foldStdin APartial Names no_names read_names)
+        (λfolded. host_pure APartial Listing (listing origin folded False));
     _ ↦
       host_bind
         APartial
@@ -1225,43 +1182,138 @@ proc names_from
         Listing
         (foldFile APartial Names cap origin no_names read_names)
         (λfolded.
-          host_pure
+          host_bind
             APartial
+            (Option FileMetadata)
             Listing
-            (match folded {
-              FileFolded names ↦ Listed (all_names names) (None Bytes);
-              FileUnopenable cause ↦ Unlisted (cannot_open origin cause);
-              FileUnreadable failure ↦ unreadable_list origin failure;
-              FileExceeded ↦ Unlisted (read_error origin too_large)
-            }))
+            (described cap origin)
+            (λmetadata. host_pure APartial Listing (listing origin folded (whole metadata))))
   }
 
--- GNU reads a regular file whole before it counts, if the list has an ordinary
--- size, so a failure there ends the run. Another list has given no name yet: a
--- directory gives none, and a named pipe refuses the first read.
-fn unreadable_list (origin : Bytes) (failure : ResourceError) : Listing =
-  match resource_io_error failure {
-    None ↦ Unlisted (read_error origin (resource_reason failure));
-    Some cause ↦
-      match is_unfit cause {
-        True ↦ Listed (Nil Bytes) (Some Bytes (read_error origin (io_error_text cause)));
-        False ↦
-          Unlisted
-            (bytes_concat b"cannot read file names from " (shell_escape_always_bytes origin))
-      }
+fn listing (origin : Bytes) (folded : FileFold Names) (read_whole : Bool) : Listing =
+  match folded {
+    FileFolded names ↦ Listed (all_names names) (None Bytes) (negated read_whole);
+    FileUnopenable cause ↦ Unlisted (cannot_open origin cause);
+    FileUnreadable names failure ↦ cut_short origin names (resource_reason failure) read_whole;
+    FileExceeded names ↦ cut_short origin names too_large read_whole
   }
 
--- The reasons for which no regular file refuses a read: EISDIR and ESPIPE.
-fn is_unfit (cause : IOError) : Bool =
-  match io_error_errno cause {
-    None ↦ False;
-    Some errno ↦
-      match errno {
-        21 ↦ True;
-        29 ↦ True;
-        _ ↦ False
-      }
+fn cut_short (origin : Bytes) (names : Names) (why : Bytes) (read_whole : Bool) : Listing =
+  match read_whole {
+    False ↦ Listed (all_names names) (Some Bytes (read_error origin why)) True;
+    True ↦
+      Unlisted (bytes_concat b"cannot read file names from " (shell_escape_always_bytes origin))
   }
+
+-- A list that cannot be described is taken to be read whole, so that a failure
+-- gives no names.
+fn whole (metadata : Option FileMetadata) : Bool =
+  match metadata {
+    None ↦ True;
+    Some known ↦ is_read_whole (metadata_kind known) (metadata_size known)
+  }
+
+proc described
+      (cap : Cap APartial) (origin : Bytes)
+    : HostIO APartial (Option FileMetadata)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult ResourceError FileMetadata))
+    (Option FileMetadata)
+    (withResource
+      APartial
+      ResourceError
+      FileMetadata
+      cap
+      origin
+      ResourceOpenMode.ResourceMetadata
+      describe)
+    (λopened.
+      host_pure
+        APartial
+        (Option FileMetadata)
+        (match opened {
+          Err _ ↦ None FileMetadata;
+          Ok bracket ↦
+            match bracket {
+              ResourceBracketOk metadata ↦ Some FileMetadata metadata;
+              ResourceBracketBodyError _ ↦ None FileMetadata;
+              ResourceBracketReleaseError _ ↦ None FileMetadata;
+              ResourceBracketBodyAndReleaseError _ _ ↦ None FileMetadata
+            }
+        }))
+
+proc describe
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial (ResourceBodyResult ResourceError FileMetadata)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError FileMetadata)
+    (ResourceBodyResult ResourceError FileMetadata)
+    (resourceMetadata APartial file)
+    (λanswer.
+      host_pure
+        APartial
+        (ResourceBodyResult ResourceError FileMetadata)
+        (match answer {
+          Err e ↦ ResourceBodyErr ResourceError FileMetadata e;
+          Ok metadata ↦ ResourceBodyOk ResourceError FileMetadata metadata
+        }))
+
+-- 10 MiB.
+const largest_whole_list : Int = 10485760
+
+-- Whether GNU reads a list of this kind and size whole before it counts.
+fn is_read_whole (kind : FileKind) (size : Int) : Bool =
+  match is_regular kind {
+    False ↦ False;
+    True ↦ leq_int size largest_whole_list
+  }
+
+fn is_regular (kind : FileKind) : Bool =
+  match kind {
+    FileKind.KFile ↦ True;
+    FileKind.KDirectory ↦ False;
+    FileKind.KSymlink ↦ False;
+    FileKind.KOther ↦ False;
+    FileKind.KFifo ↦ False;
+    FileKind.KSocket ↦ False;
+    FileKind.KBlockDevice ↦ False;
+    FileKind.KCharDevice ↦ False
+  }
+
+fn negated (value : Bool) : Bool =
+  match value {
+    True ↦ False;
+    False ↦ True
+  }
+
+theorem a_small_regular_list_is_read_whole
+      (size : Int) (small : Equal Bool (leq_int size largest_whole_list) True)
+    : Equal Bool (is_read_whole FileKind.KFile size) True =
+  small
+
+theorem a_large_regular_list_is_not_read_whole
+      (size : Int) (large : Equal Bool (leq_int size largest_whole_list) False)
+    : Equal Bool (is_read_whole FileKind.KFile size) False =
+  large
+
+theorem another_kind_of_list_is_not_read_whole
+      (kind : FileKind) (size : Int) (other : Equal Bool (is_regular kind) False)
+    : Equal Bool (is_read_whole kind size) False =
+  cong
+    Bool
+    Bool
+    (is_regular kind)
+    False
+    (λregular.
+      match regular {
+        False ↦ False;
+        True ↦ leq_int size largest_whole_list
+      })
+    other
 
 fn cannot_open (origin : Bytes) (cause : IOError) : Bytes =
   bytes_concat
@@ -1475,9 +1527,6 @@ rows:
 - **A symbolic link** makes the columns at least seven wide, because
   `file_metadata` describes the link itself. GNU uses the size of the file that
   the link leads to.
-- **A file that fails part way** has a line of zeros and adds nothing to the
-  total. GNU prints what it had counted. `foldFile` does not return the state
-  that it had reached.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits 1. Neither prints anything.
 - **A named pipe** has a line of zeros and the message `Illegal seek`, because
@@ -1485,19 +1534,17 @@ rows:
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.
-- **Names from standard input** are all read before the first file is counted.
-  GNU counts each file as its name arrives.
+- **Names from standard input**, and from a list of more than 10 MiB, are all read
+  before the first file is counted. GNU counts each file as its name arrives.
 - **A list on standard input that is a regular file**, when a read fails, is
   treated as a pipe is: the names before the failure are counted, and the
   message is `wc: -: read error: REASON`. GNU counts nothing and prints
   `wc: cannot read file names from '-'`, but a program cannot ask what kind of
   file its standard input is.
-- **A list in a file of more than 10 MiB**, when a read fails, is treated as a
-  smaller one is: nothing is counted, and the message is
-  `wc: cannot read file names from 'F'`. GNU counts the names it had read and
-  prints `wc: F: read error: REASON`. `foldFile` does not return the state that
-  it had reached.
-- **Sizes out of reach.** A file of 2^53 octets or more prints
+- **The reason in a message about a list of more than 10 MiB** is the one the read
+  failed with. GNU opens the names it has while it reads the list, and may print
+  the reason of a later failure, such as `No such file or directory`.
+- **Sizes out of reach.** An input that has not ended after 2^54 reads prints
   `File too large`.
 
 ## Memory and time
@@ -1521,10 +1568,9 @@ ms with `-l`, 0.32 ms with `-w` or `-L`, and 0.39 ms with no option.
 
 - **The native build gave no answer.** `ken native-build` was stopped after 51
   minutes of processor time, with no program and no diagnostic. Its memory stayed
-  at 370 MB. The same compiler refuses `examples/cat` after 80 s, with `E0079` at
-  `read_stdin`, whose loop `fold_stdin` follows. Without the option loop this
-  tool still had no answer after 10 minutes. The cause is not known. The tool
-  runs in the interpreter and makes no native claim.
+  at 370 MB. Without the option loop this tool still had no answer after 10
+  minutes. The cause is not known. The tool runs in the interpreter and makes no
+  native claim.
 - **`Data.Text.Lines.Counts` does not fit.** Its separators do not include 0xA0
   and it has no line width, so the scans are written here. For
   `POSIXLY_CORRECT` they count what `count_bytes` counts.
@@ -1535,7 +1581,5 @@ ms with `-l`, 0.32 ms with `-w` or `-L`, and 0.39 ms with no option.
   checks, but the formatter stops with
   `formatter output does not parse: expected RParen, found RBrace`.
   `words_after` and `widths_after` are functions of their own for that reason.
-- **Copied code.** The option loop and `fold_stdin` follow `examples/cat`, and
-  `is_set` follows `examples/env`.
-  No catalog package holds an option parser, a loop over standard input or a
-  lookup in an environment.
+- **Copied code.** The option loop follows `examples/cat`, and `is_set` follows
+  `examples/env`. No catalog package holds an option parser.
