@@ -2411,6 +2411,11 @@ fn refuse_performing_argument(
 /// and its payload would be read as the computation. The formal's type may not
 /// show this (`Int → a`, with `HostIO` for `a`), so the function is judged by
 /// what it does.
+///
+/// Open: a formal of the caller is only a variable here, and nothing in it shows
+/// that it performs. Handed on, bare or as `λv. step v`, to a recursive callee
+/// that keeps its answer, it is not refused and performs early
+/// (`LANG-NATIVE-HANDED-ON-STEP-PERFORMED-EARLY`).
 fn refuse_performing_function(
     root: &StableSymbol,
     argument: &RuntimeExpr,
