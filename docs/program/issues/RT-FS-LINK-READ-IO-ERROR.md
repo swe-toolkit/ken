@@ -44,9 +44,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** Which errors of this read mean "no link";
-  `ENOENT` is the only one known. Say also what the same function should do when the
-  owner of the link or its directory cannot be read: today that is "no link" too.
+- **AC-0: ruled** in `evt_6h8j2ypyr44xg`. The fixed input on `ENOENT` holds in one
+  direction only: a held link can answer it too. So the held object is asked whether
+  it is a link, and every failure to find out is an error, the hold's included.
 - **AC-1.** In both lanes, a read, a removal and a metadata open below a link whose
   text gives `EIO` answer with that error. The row makes the read fail inside the
   test build, without `strace`.
@@ -55,6 +55,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-3.** The comment on `held_link_at` says what the code does. The handoff states
   the four commands of the table, run by the Adversary's script.
 - **AC-4.** Mutation: pass on `EACCES` only; the AC-1 rows fail. CI is green.
+- **AC-5.** `remove_directory_tree` answers with the error of its look at the entry,
+  whichever it is, and removes nothing. Today only `ENOTDIR` stops it, and
+  `remove_dir_all` may remove a link and report success. A row, and a mutation that
+  lets only `ENOTDIR` stop it.
 
 ## Stop
 
