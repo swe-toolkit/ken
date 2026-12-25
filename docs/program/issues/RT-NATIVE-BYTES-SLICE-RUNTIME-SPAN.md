@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BYTES-SLICE-RUNTIME-SPAN
 title: "bytes_slice builds natively only when the bytes, the start and the length are all known at compile time, so tree_mirror, wc, mv and split cannot build. Lower it for run-time operands"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1
