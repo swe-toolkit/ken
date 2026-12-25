@@ -509,7 +509,7 @@ fn every_entry_of_a_name_reaches_the_tool() {
 }
 
 /// Promise class: normative compatibility vector; the host's own answer, a
-/// stated divergence. GNU prints all four entries.
+/// stated divergence. GNU prints all five entries.
 #[test]
 fn entries_that_are_not_name_and_value_are_as_stated() {
     let environment: &[&[u8]] = &[b"NOEQ", b"=x", b"=x=y", b"", b"A=1"];

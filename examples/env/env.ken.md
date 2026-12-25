@@ -780,6 +780,9 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   name, or one holding NUL, with `IOError.InvalidInput`, so with a COMMAND
   the tool prints `env: NAME: Invalid argument` and exits 126. Without one,
   it prints `=x` as GNU does.
+- **An entry named `KEN_CLI_WORKER_CHILD_FAULT_FD`** does not reach the tool
+  under `ken run`, which uses that name for its own worker process. GNU has no
+  such name.
 - **Other errors a search moves past.** The C library's `execvp` also
   moves on to the next directory after ESTALE, ENODEV and ETIMEDOUT. These
   arrive as `IOError.Other`, and the tool stops the search on any `Other`,

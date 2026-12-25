@@ -308,6 +308,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **An entry without `=`, or whose only `=` comes first,** such as `=x`, does not
   reach the tool. GNU prints it when no NAME is given. Neither finds it by a
   NAME.
+- **An entry named `KEN_CLI_WORKER_CHILD_FAULT_FD`** does not reach the tool
+  under `ken run`, which uses that name for its own worker process. GNU has no
+  such name.
 - **A long output that cannot be written.** The tool always gives the reason.
   GNU left it out for a line of more than 4,096 octets on a full device, and
   gave it for some longer outputs to a file that reached its largest size.
