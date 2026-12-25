@@ -1,7 +1,7 @@
 ---
 id: CI-READ-AUDIT-OPAQUE-CONTEXT
 title: "When the CI read audit stops on an opaque record, the trace it keeps is cut before that record, so the cause cannot be found and the next red is a rerun again. Print the records that decide the case"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T2

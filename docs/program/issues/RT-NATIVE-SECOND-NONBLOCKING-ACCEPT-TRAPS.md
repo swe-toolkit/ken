@@ -1,6 +1,6 @@
 ---
 id: RT-NATIVE-SECOND-NONBLOCKING-ACCEPT-TRAPS
-title: "Two non-blocking accepts one after another build natively without a diagnostic and then stop with 'malformed borrowed process input'. ken run answers. Repair the second accept"
+title: "Two socket brackets one after another inside a listener's body build natively without a diagnostic and then stop. ken run answers. The planner's list of returned effects omits what the enclosing bind returns"
 status: ready
 owner: verify
 size: S
@@ -12,16 +12,17 @@ github: null
 origin: "Architect evt_42vm5wv1stdhx section 4, found while ruling RT-NATIVE-BRACKETS-IN-SEQUENCE-GROWTH. Reproduced by the Steward 2026-12-24."
 ---
 
-# A second non-blocking accept
+# Two socket brackets in a row inside a listener's body
 
 ## Objective
 
-A native program that calls `with_socket_accept_nonblocking` twice in a row gives
-the same answer as in `ken run`.
+A native program that opens two socket resources in a row inside a listener's body
+gives the same answer as in `ken run`.
 
 ## Fixed inputs
 
-Programs: `/workspaces/ken/tmp/stw-accept2/`. `Y2` calls it twice on one listener
+Programs: `/workspaces/ken/tmp/stw-accept2/` and `tmp/accept2/`. `Y2` calls
+`with_socket_accept_nonblocking` twice on one listener
 with no peer, then writes `end`. `Y1`, the control, calls it once.
 
 | Program | `ken run` | native |
@@ -29,24 +30,28 @@ with no peer, then writes `end`. `Y1`, the control, calls it once.
 | `Y1` | `end`, exit 0 | `end`, exit 0 |
 | `Y2` | `end`, exit 0 | exit 1, `ken native trap: malformed borrowed process input` |
 
-- The table was measured with a compiler of an older main. The Architect saw the
-  same trap on `a60f9acdf` and on TRAP's candidate `cdec26f70`, so neither
-  package repairs it.
-- The build gives no diagnostic.
-- `main` never reads its `ProcessInput`. The message may name the wrong thing.
-- **The cause is not known.** Whether two accepts that both find a peer, or a
-  blocking accept before a non-blocking one, fail too has not been measured.
+- **Not only accepts** (AC-0, `evt_201em04g9d81d`): two blocking accepts, two
+  connections and two plain listeners trap too. Directly in `main`, two in a row
+  work. The build gives no diagnostic, and no program gave a wrong answer.
+- **The cause.** The operand that arrives malformed is a pending effect's member
+  number, not process input. `returned_vis_in_context`
+  (`planning/static_transition/returned_vis.rs`) stops at the second bracket's own
+  bind. It leaves out what the enclosing bind, the listener's, returns after it.
+- That predicts all 30 programs measured: 20 trap and 10 answer.
 - `supervisor` and `line_service` accept in a recursive loop and run natively.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** Name the operand that arrives malformed and
-  where it is made. Measure the two open cases above. The Architect rules.
+- **AC-0 (Architect).** Done but for the ruling: whether the walk follows the call
+  that takes the context's own result, and whether lowering also refuses a member
+  that its owner's list does not hold.
 - **AC-1.** `Y2` gives `end` and exit 0 in both lanes. Rows cover a peer at the
-  first accept only, at the second only, and at both.
-- **AC-2.** Three accepts in a row agree as well.
+  first accept only, at the second only, and at both, and two connections and two
+  listeners in a row.
+- **AC-2.** Three accepts in a row, and two file or buffer brackets in a row inside
+  a listener's body, agree as well.
 - **AC-3.** Undoing the repair makes a `Y2` row fail with the trap. CI is green.
 
 ## Stop
