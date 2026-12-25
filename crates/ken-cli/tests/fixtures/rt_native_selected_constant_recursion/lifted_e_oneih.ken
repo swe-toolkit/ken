@@ -1,0 +1,60 @@
+program capabilities FS APartial
+import Capability.Process.Exit (host_pure)
+
+data Bag (a : Type) : Type where {
+  Empty : Bag a;
+  One : a -> Bag a;
+  Join : Bag a -> Bag a -> Bag a
+}
+
+data LiftRose = LiftLeaf | LiftNode (Bag LiftRose)
+
+fn liftAdd (x : Nat) (y : Nat) : Nat = match x {
+  Zero |-> y;
+  Suc x2 |-> Suc (liftAdd x2 y)
+}
+
+fn liftSizeAcc (acc : Nat) (r : LiftRose) : Nat = match r {
+  LiftLeaf |-> Suc acc;
+  LiftNode b |-> Suc (match b {
+    Empty |-> acc;
+    One x |-> recursive result for x;
+    Join xs ys |-> recursive result for xs
+  })
+}
+
+fn eqNat (x : Nat) (y : Nat) : Bool = match x {
+  Zero |-> match y {
+    Zero |-> True;
+    Suc _ |-> False
+  };
+  Suc x2 |-> match y {
+    Zero |-> False;
+    Suc y2 |-> eqNat x2 y2
+  }
+}
+
+fn code (value : Nat) : UInt8 =
+  match eqNat value (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))) {
+    True |-> (17 : UInt8);
+    False |-> match eqNat value (Suc (Suc (Suc Zero))) {
+      True |-> (33 : UInt8);
+      False |-> (99 : UInt8)
+    }
+  }
+
+fn hasTwo (input : ProcessInput) : Bool = match input {
+  MkProcessInput arguments _e _c |-> match arguments { Nil |-> False; Cons _ rest |-> match rest { Nil |-> False; Cons _ _ |-> True } } }
+fn len (xs : List Bytes) : Int = match xs { Nil |-> (0 : Int); Cons _ t |-> add_int (len t) (1 : Int) }
+fn count (input : ProcessInput) : Int = match input { MkProcessInput arguments _e _c |-> len arguments }
+fn pick (b : Bool) : LiftRose = match b { False |-> LiftLeaf; True |-> LiftNode (Empty LiftRose) }
+fn inputAcc (input : ProcessInput) : Nat = match input {
+  MkProcessInput arguments _environment _cwd |-> match arguments {
+    Nil |-> Zero;
+    Cons _ _ |-> Suc (Suc Zero)
+  }
+}
+
+fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode =
+  host_pure APartial ExitCode (ExitCode.Failure (code (liftSizeAcc (inputAcc input) (pick (leq_int (2 : Int) (count input))))))

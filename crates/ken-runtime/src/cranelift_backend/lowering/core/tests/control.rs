@@ -581,6 +581,8 @@ pub(in crate::cranelift_backend::lowering) enum Px8dsEdgeMutation {
 pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(seed_env: &'a NativeSeedEnvironment) -> Lowering<'a> {
     Lowering {
         scalar_operand_refused: false,
+        arms_with_suffix: Default::default(),
+        forced_carrier_joins: Default::default(),
         refused_scalar_join: None,
         grafted_spine_builder: None,
         grafted_spine_graph: None,
@@ -812,6 +814,8 @@ fn run_px8j_malformed_recursor_consumer(
     let (static_transition_plan, fixture_origin) = planned_root_occurrence(lowered_fixture);
     let mut compiler = Lowering {
         scalar_operand_refused: false,
+        arms_with_suffix: Default::default(),
+        forced_carrier_joins: Default::default(),
         refused_scalar_join: None,
         grafted_spine_builder: None,
         grafted_spine_graph: None,
@@ -2924,6 +2928,8 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
     let seed_env = NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
     let mut lowering = Lowering {
         scalar_operand_refused: false,
+        arms_with_suffix: Default::default(),
+        forced_carrier_joins: Default::default(),
         refused_scalar_join: None,
         grafted_spine_builder: None,
         grafted_spine_graph: None,
