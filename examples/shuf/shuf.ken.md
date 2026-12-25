@@ -1726,8 +1726,9 @@ draw for each.
   minutes with `E0079`: `read_stdin requires a host-lowered closure at formal
   parameter 4`. That parameter is what the bounded loop goes on with. The tool
   runs in the interpreter and makes no native claim.
-- **A division by zero stops `ken run`** with a Rust panic and exit code 101, not
-  with a message of its own. An empty range led there in an early version.
+- **A zero divisor is a fault in Ken.** `ken run` then stops with
+  `div_int has zero divisor` and exit code 101. An empty range led there in an
+  early version, so `is_short_choice` asks for an empty one first.
 - **Copied code.** The option loop, the bounded loops, `write_pieces` and the
   handling of brackets follow `examples/uniq`. No catalog package holds an option
   parser, a loop over standard input or a write of more octets than a buffer

@@ -40,7 +40,7 @@ in that place is the FORMAT, so `printf -x` writes `-x`.
 ```ken
 program capabilities FS APartial
 
-import Capability.Console.Text (flush, write)
+import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
@@ -766,8 +766,7 @@ fn paired (parts : List Bytes) : List Bytes =
   }
 ```
 
-The flush after the write finds an error that the host's buffer would
-otherwise keep to itself. A message that cannot be written is dropped.
+A message that cannot be written is dropped.
 
 If the write fails, all output is lost. The error has a reason only if no message
 came after the last output, in the order of the events. `Capability.System.ErrorText`
@@ -818,16 +817,7 @@ fn lost_output
   }
 
 proc write_output (text : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
-  host_bind
-    APartial
-    (Result IOError Unit)
-    (Result IOError Unit)
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λwritten.
-      match written {
-        Err cause ↦ host_pure APartial (Result IOError Unit) (Err IOError Unit cause);
-        Ok _ ↦ host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout)
-      })
+  host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text)
 
 proc finish (messages : Bytes) (failed : Bool) : HostIO APartial ExitCode visits [Console] =
   host_bind

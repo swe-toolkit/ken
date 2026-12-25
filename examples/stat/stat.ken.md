@@ -45,7 +45,7 @@ wait for a FIFO's writer.
 ```ken
 program capabilities FS APartial
 
-import Capability.Console.Text (flush, write)
+import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (file_metadata)
 
@@ -912,10 +912,9 @@ fn all_zeros (digits : List UInt8) : Bool =
 
 ## Output
 
-Each file's text is written and flushed before the next file, so a message
-stands after the text before it when both streams go to the same place. The
-flush finds an error that the host's buffer would otherwise keep to itself.
-After a write error the next text is still tried, as in GNU.
+Each file's text is written before the next file is read, so a message stands
+after the text before it when both streams go to the same place. After a write
+error the next text is still tried, as in GNU.
 
 ```ken
 proc put (output : LostOutput) (text : Bytes) : HostIO APartial LostOutput visits [Console] =
@@ -924,17 +923,7 @@ proc put (output : LostOutput) (text : Bytes) : HostIO APartial LostOutput visit
     (Result IOError Unit)
     LostOutput
     (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λwritten.
-      match written {
-        Err _ ↦ host_pure APartial LostOutput (after_write written output);
-        Ok _ ↦
-          host_bind
-            APartial
-            (Result IOError Unit)
-            LostOutput
-            (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-            (λflushed. host_pure APartial LostOutput (after_write flushed output))
-      })
+    (λwritten. host_pure APartial LostOutput (after_write written output))
 
 -- Writes to stderr. A failure to write there is not reported.
 proc say (text : Bytes) : HostIO APartial Unit visits [Console] =

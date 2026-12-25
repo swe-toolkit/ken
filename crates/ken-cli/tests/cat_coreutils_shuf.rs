@@ -668,6 +668,8 @@ fn output_files_and_failed_writes_match_gnu() {
         row(&["-o", "", "f"], b"").reports("'': No such file or directory"),
         of("f").into_full().reports(full),
         of("-i 1-100").into_full().reports(full),
+        // No newline ends this output.
+        of("-z z").into_full().reports(full),
         // Without -n these end only because the write fails.
         of("-r f").into_full().reports(full),
         of("-r -i 1-3").into_full().reports(full),

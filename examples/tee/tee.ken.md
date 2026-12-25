@@ -34,7 +34,7 @@ opened, in order, before the first read.
 ```ken
 program capabilities FS AFull
 
-import Capability.Console.Text (flush, read, write)
+import Capability.Console.Text (read, write)
 
 import Capability.Filesystem.Authority (append_file)
 
@@ -185,10 +185,8 @@ An `Output` is a number, a name for messages and a writer. The writer takes
 the offset of a chunk in the input and the chunk. Standard output is number
 0 and comes first, as in GNU. The three writers are:
 
-- `write_stdout` writes the chunk and flushes it. The host's buffer writes
-  out whole lines, but without the flush the octets after the last newline
-  stay there until the program ends. A reader downstream would wait for
-  them, and an error would go unseen.
+- `write_stdout` writes the chunk to standard output. The host delivers it at
+  once, so a reader downstream need not wait for the end of the line.
 - `write_replaced` writes at the chunk's offset in an open file. Each output
   has its own open file, so a FILE named twice gets the input once, written
   twice in the same place.
@@ -208,23 +206,13 @@ proc write_stdout (chunk : Bytes) : HostIO AFull Written visits [Console] =
     Written
     (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout chunk))
     (λwritten.
-      match written {
-        Err cause ↦ host_pure AFull Written (stdout_failure cause);
-        Ok _ ↦
-          host_bind
-            AFull
-            (Result IOError Unit)
-            Written
-            (host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout))
-            (λflushed.
-              host_pure
-                AFull
-                Written
-                (match flushed {
-                  Err cause ↦ stdout_failure cause;
-                  Ok _ ↦ Kept
-                }))
-      })
+      host_pure
+        AFull
+        Written
+        (match written {
+          Err cause ↦ stdout_failure cause;
+          Ok _ ↦ Kept
+        }))
 
 fn stdout_failure (cause : IOError) : Written =
   match cause {
