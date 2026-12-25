@@ -1,0 +1,11 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure, host_bind, host_console)
+import Capability.Console.Text (write)
+
+data P = MkP Bool Bytes
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match input { MkProcessInput arguments _ _ ↦ match arguments { Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9); Cons first _ ↦
+      let n : Int = bytes_length first in
+      match MkP (eq_int n 1) first { MkP True _ ↦ host_pure AFull ExitCode ExitCode.Success; MkP False y ↦ host_bind AFull (Result IOError Unit) ExitCode (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout y)) (λ_. host_pure AFull ExitCode ExitCode.Success) } } }

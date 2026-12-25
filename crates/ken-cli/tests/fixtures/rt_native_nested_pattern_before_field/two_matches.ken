@@ -1,0 +1,15 @@
+program capabilities FS AFull
+import Capability.Console.Text (write, read)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+data P = MkP Bool (List UInt8)
+fn got (o : Option (List UInt8)) : Bool = match o { None ↦ False; Some _ ↦ True }
+fn isa (l : List UInt8) : Bool = match l { Nil ↦ False; Cons b _ ↦ eq_int (uint8_to_int b) (47 : Int) }
+fn rev (l : List UInt8) (o : List UInt8) : List UInt8 = match l { Nil ↦ o; Cons b r ↦ rev r (Cons UInt8 b o) }
+fn mk (raw : Bytes) : P = MkP (isa (bytes_to_list raw)) (rev (bytes_to_list raw) (Nil UInt8))
+fn rel (raw : Bytes) : Option (List UInt8) = match mk raw { MkP a path ↦ match a { True ↦ None (List UInt8); False ↦ Some (List UInt8) path } }
+fn answer (b : Bool) : ExitCode = match b { True ↦ ExitCode.Failure (7 : UInt8); False ↦ ExitCode.Failure (73 : UInt8) }
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result IOError ReadResult) ExitCode (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (16 : Int))) (λf. match f {
+    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
+    Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8));
+    Ok (ReadResult.Chunk g) ↦ host_pure AFull ExitCode (answer (got (rel g))) })

@@ -341,6 +341,8 @@ pub(crate) struct ClassifyMemo {
     closed: HashMap<Term, bool>,
     scoped: Vec<HashMap<Term, bool>>,
     application_types: HashMap<usize, (Term, Term)>,
+    /// Whether the term being normalized is part of a type, which never runs.
+    in_type: bool,
 }
 
 pub(crate) fn has_free_var(term: &Term, bound: usize) -> bool {
@@ -1697,6 +1699,12 @@ fn whnf_admitted(env: &GlobalEnv, checked: &GlobalEnv, ctx: &Context, t: &Term) 
 /// selected noncanonical applications keep their heads folded; their arguments
 /// still go through both gates. Each gate only declines kernel reductions,
 /// so the result is a reduct of `t`, convertible at the same type (`16 §8.2`).
+/// One step is not a kernel reduction: `apply_in_arms` gives the arguments of a
+/// stuck match to its arms, which the kernel does not equate with the match
+/// applied to them. It does the same work in the same order: the scrutinee, the
+/// chosen arm, then the arguments. A proof is kept as written, so one about the
+/// match no longer fits a value changed this way. The step is therefore taken
+/// only where the term runs and native code could not carry it as it is.
 /// J subtrees keep the kernel's folding treatment, including recorded endpoints.
 /// `env` decides what unfolds; `checked`, where the body was admitted, decides
 /// whether a stuck `J` is well typed.
@@ -1717,6 +1725,13 @@ pub(crate) fn normalize_runtime_body(
         .unwrap_or(false);
     if is_proof {
         return t.clone();
+    }
+    // A type is not run, so nothing in it needs the form native code can carry.
+    if is_type && !memo.in_type {
+        memo.in_type = true;
+        let normal = normalize_runtime_body(env, checked, ctx, t, folds, work, memo);
+        memo.in_type = false;
+        return normal;
     }
     if !is_type && work.mentions(env, t) {
         let depth = ctx.len();
@@ -1745,6 +1760,185 @@ pub(crate) fn normalize_runtime_body(
     normalize_components(env, checked, ctx, h, folds, work, memo)
 }
 
+/// The match that gives each arm the arguments of the stuck match `t` is, or
+/// `None` where `t` keeps its form. The arms of such a match are functions,
+/// which native code cannot carry as its answer.
+///
+/// The match compiler writes this form for a pattern that splits a field before
+/// others: each arm is a function of the later fields. No arm is copied. `None`
+/// stands for a match with an arm that reads a recursive result or does not
+/// bind all its fields, for an argument whose type depends on the value matched
+/// on, and for what erasure repairs itself.
+fn apply_in_arms(
+    env: &GlobalEnv,
+    checked: &GlobalEnv,
+    ctx: &mut Context,
+    work: &KeptWork,
+    t: &Term,
+) -> Option<Term> {
+    if !matches!((t, application_head(t)), (Term::App(..), Term::Elim { .. })) {
+        return None;
+    }
+    let (head, args) = peel_app(t);
+    let Term::Elim {
+        fam,
+        level_args,
+        params,
+        motive,
+        methods,
+        indices,
+        scrut,
+    } = head
+    else {
+        return None;
+    };
+    let ind = checked.inductive(fam)?;
+    let binders = known_method_binders(checked, fam, &methods)?;
+    let bound = |(method, binders): (&Term, &usize)| leading_lambdas(method) >= *binders;
+    if uses_induction(checked, fam, &methods) || !methods.iter().zip(&binders).all(bound) {
+        return None;
+    }
+    let depth = ctx.len();
+    let applied = apply_motive_body(checked, ctx, &motive, indices.len() + 1, &args);
+    let performed = applied.as_ref().is_some_and(|(_, answer)| {
+        let head = application_head(answer);
+        matches!(head, Term::IndFormer { id, .. } if Some(*id) == work.host_tree)
+    });
+    ctx.truncate(depth);
+    let (motive, _) = applied?;
+    if !performed && erasure_applies(env, checked, ctx, &methods, &binders, &args) {
+        return None;
+    }
+    let methods = methods
+        .into_iter()
+        .zip(binders)
+        .enumerate()
+        .map(|(k, (method, binders))| {
+            // The type of a hypothesis names the match's answer, so the binders
+            // are read from the new method type.
+            let mut expected =
+                method_type_node(checked, ctx, ind, k, &motive, &params, &level_args).ok()?;
+            let mut domains = Vec::new();
+            let mut body = method;
+            while domains.len() < binders {
+                let (Term::Lam(_, inner), Term::Pi(domain, rest)) =
+                    (body, whnf(checked, ctx, &expected))
+                else {
+                    return None;
+                };
+                ctx.push((*domain).clone());
+                domains.push(*domain);
+                (body, expected) = (*inner, *rest);
+            }
+            ctx.truncate(depth);
+            let given = args.iter().map(|a| weaken(a, binders as i64));
+            Some(under_lambdas(domains, given.fold(body, Term::app)))
+        })
+        .collect::<Option<Vec<_>>>();
+    ctx.truncate(depth);
+    Some(Term::Elim {
+        fam,
+        level_args,
+        params,
+        motive: Box::new(motive),
+        methods: methods?,
+        indices,
+        scrut,
+    })
+}
+
+/// The motive with `binders` binders whose answer is what `motive` answers once
+/// it has `args`, and that answer reduced. Leaves `ctx` extended by the binders.
+fn apply_motive_body(
+    env: &GlobalEnv,
+    ctx: &mut Context,
+    motive: &Term,
+    binders: usize,
+    args: &[Term],
+) -> Option<(Term, Term)> {
+    let mut domains = Vec::new();
+    let mut answer = motive;
+    while domains.len() < binders {
+        match answer {
+            Term::Ascript(x, _) => answer = x,
+            Term::Lam(domain, body) => {
+                ctx.push((**domain).clone());
+                domains.push((**domain).clone());
+                answer = body;
+            }
+            _ => return None,
+        }
+    }
+    let answer = args.iter().try_fold(answer.clone(), |answer, a| {
+        let Term::Pi(domain, codomain) = whnf(env, ctx, &answer) else {
+            return None;
+        };
+        // The two shifts differ only at a variable that the motive binds.
+        (shift(&domain, 1, 0) == shift(&domain, 1, binders))
+            .then(|| subst0(&codomain, &weaken(a, binders as i64)))
+    })?;
+    let reduced = whnf(env, ctx, &answer);
+    Some((under_lambdas(domains, answer), reduced))
+}
+
+fn under_lambdas(domains: Vec<Term>, body: Term) -> Term {
+    let bind = |body, domain| Term::lam(domain, body);
+    domains.into_iter().rev().fold(body, bind)
+}
+
+/// Whether erasure gives the arms their argument itself: it does for one that it
+/// can copy, where each arm takes just that one (`apply_runtime_callee`). That
+/// form is left alone, because a proof about it still fits.
+fn erasure_applies(
+    env: &GlobalEnv,
+    checked: &GlobalEnv,
+    ctx: &mut Context,
+    methods: &[Term],
+    binders: &[usize],
+    args: &[Term],
+) -> bool {
+    let depth = ctx.len();
+    let [a] = args else {
+        return false;
+    };
+    copyable(env, checked, ctx, a)
+        && methods.iter().zip(binders).all(|(method, binders)| {
+            let mut body = method;
+            for _ in 0..*binders {
+                let Term::Lam(domain, inner) = body else {
+                    return false;
+                };
+                ctx.push((**domain).clone());
+                body = inner;
+            }
+            let takes_one = match whnf_admitted(env, checked, ctx, body) {
+                Term::Lam(domain, inner) => {
+                    ctx.push(*domain);
+                    !matches!(whnf_admitted(env, checked, ctx, &inner), Term::Lam(..))
+                }
+                _ => false,
+            };
+            ctx.truncate(depth);
+            takes_one
+        })
+}
+
+/// Whether erasure turns `a` into an expression that it copies freely
+/// (`runtime_arg_is_duplicable`).
+fn copyable(env: &GlobalEnv, checked: &GlobalEnv, ctx: &Context, a: &Term) -> bool {
+    let copyable = |a: &Term| copyable(env, checked, ctx, a);
+    match whnf_admitted(env, checked, ctx, a) {
+        Term::Var(_) | Term::IntLit(_) | Term::Const { .. } | Term::Constructor { .. } => true,
+        Term::Proj1(p) | Term::Proj2(p) => copyable(&p),
+        Term::Pair(x, y) => copyable(&x) && copyable(&y),
+        a @ Term::App(..) => {
+            let (head, args) = peel_app(&a);
+            matches!(head, Term::Constructor { .. }) && args.iter().all(copyable)
+        }
+        _ => false,
+    }
+}
+
 /// Normalize the immediate subterms of a weak-head normal term.
 fn normalize_components(
     env: &GlobalEnv,
@@ -1755,8 +1949,19 @@ fn normalize_components(
     work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
+    if !memo.in_type {
+        if let Some(applied) = apply_in_arms(env, checked, ctx, work, &h) {
+            return normalize_components(env, checked, ctx, applied, folds, work, memo);
+        }
+    }
     let n = |ctx: &mut Context, memo: &mut ClassifyMemo, s: &Term| {
         normalize_runtime_body(env, checked, ctx, s, folds, work, memo)
+    };
+    let in_type = |ctx: &mut Context, memo: &mut ClassifyMemo, s: &Term| {
+        let outer = std::mem::replace(&mut memo.in_type, true);
+        let normal = n(ctx, memo, s);
+        memo.in_type = outer;
+        normal
     };
     fn under(
         env: &GlobalEnv,
@@ -1811,10 +2016,10 @@ fn normalize_components(
         } => Term::Elim {
             fam: *fam,
             level_args: level_args.clone(),
-            params: params.iter().map(|p| n(ctx, memo, p)).collect(),
-            motive: Box::new(n(ctx, memo, motive)),
+            params: params.iter().map(|p| in_type(ctx, memo, p)).collect(),
+            motive: Box::new(in_type(ctx, memo, motive)),
             methods: methods.iter().map(|m| n(ctx, memo, m)).collect(),
-            indices: indices.iter().map(|i| n(ctx, memo, i)).collect(),
+            indices: indices.iter().map(|i| in_type(ctx, memo, i)).collect(),
             scrut: Box::new(n(ctx, memo, scrut)),
         },
         Term::Eq(a, x, y) => Term::Eq(
@@ -3022,45 +3227,58 @@ mod tests {
     }
 
     /// The dividends of the divisions in `t`, in the order strict evaluation
-    /// reaches them. Every division here is by a variable, so any can fault.
-    fn dividends_in_order(t: &Term, division: GlobalId, found: &mut Vec<Term>) {
-        let mut each = |t: &Term| dividends_in_order(t, division, found);
+    /// reaches them, once for each choice of arms. Every division here is by a
+    /// variable, so any can fault.
+    fn dividends_in_order(t: &Term, division: GlobalId) -> Vec<Vec<Term>> {
+        let each = |t: &Term| dividends_in_order(t, division);
+        let then = |first: Vec<Vec<Term>>, next: Vec<Vec<Term>>| -> Vec<Vec<Term>> {
+            let after = |a: &Vec<Term>| next.iter().map(|b| [&a[..], &b[..]].concat()).collect();
+            first
+                .iter()
+                .flat_map(|a| -> Vec<Vec<Term>> { after(a) })
+                .collect()
+        };
         match t {
-            Term::Let { val, body, .. } => {
-                each(val);
-                each(body);
-            }
+            Term::Let { val, body, .. } => then(each(val), each(body)),
             Term::Elim { methods, scrut, .. } => {
-                each(scrut);
-                methods.iter().for_each(each);
+                then(each(scrut), methods.iter().flat_map(each).collect())
             }
             Term::Lam(_, x) | Term::Ascript(x, _) => each(x),
             Term::App(..) => {
                 let (head, args) = peel_app(t);
-                each(&head);
-                args.iter().for_each(&mut each);
-                if matches!(head, Term::Const { id, .. } if id == division) {
-                    found.push(args[0].clone());
+                let operands = args
+                    .iter()
+                    .fold(each(&head), |found, a| then(found, each(a)));
+                match head {
+                    Term::Const { id, .. } if id == division => {
+                        then(operands, vec![vec![args[0].clone()]])
+                    }
+                    _ => operands,
                 }
             }
-            _ => {}
+            _ => vec![Vec::new()],
         }
     }
 
     /// Durable invariant (`42 §2`: the first fault in left-to-right order is the
     /// one that propagates; Architect evt_24bn7qxqh7aeb). A `match` whose answer
     /// is a function is applied to an argument that divides. MEASURED: the order
-    /// of the divisions in the normalized body. CLAIMED: an arm that divides
-    /// still does so before the argument, because `settle_choice` leaves such a
-    /// match as it is. The second program is the control: with no division in
-    /// the arm, the argument's division is bound before the match. THE GAP: this
-    /// reads the normalized term. Native code refuses the first program, and
-    /// reports every division by zero alike, so no native row can show the order.
+    /// of the divisions in the normalized body, for each arm. CLAIMED: an arm
+    /// that divides still does so before the argument: `settle_choice` does not
+    /// bind the argument before such a match, and `apply_in_arms` gives it to
+    /// the arm after the arm's own work. The second program is the control: with
+    /// no division in the arm, the argument's division is bound before the
+    /// match. THE GAP: this reads the normalized term. Native code reports every
+    /// division by zero alike, so no native row can show the order.
     #[test]
     fn an_arm_that_divides_keeps_its_place_before_the_argument() {
         for (arm, expected, bound_first) in [
-            ("let q : Int = div_int (6 : Int) d in λx. λy. add_int q x", vec![6, 7], false),
-            ("λx. λy. add_int d x", vec![7], true),
+            (
+                "let q : Int = div_int (6 : Int) d in λx. λy. add_int q x",
+                [vec![7], vec![6, 7]],
+                false,
+            ),
+            ("λx. λy. add_int d x", [vec![7], vec![7]], true),
         ] {
             let mut elaborated = ElabEnv::new().expect("checked prelude");
             elaborated
@@ -3092,9 +3310,10 @@ mod tests {
                 &work,
                 &mut ClassifyMemo::new(),
             );
-            let mut found = Vec::new();
-            dividends_in_order(&normalized, elaborated.globals["div_int"], &mut found);
-            let expected: Vec<Term> = expected.into_iter().map(|n: i64| Term::IntLit(n.into())).collect();
+            let found = dividends_in_order(&normalized, elaborated.globals["div_int"]);
+            let literals =
+                |arm: Vec<i64>| arm.into_iter().map(|n| Term::IntLit(n.into())).collect();
+            let expected: Vec<Vec<Term>> = expected.into_iter().map(literals).collect();
             assert_eq!(found, expected, "{normalized:?}");
             let mut inner = &normalized;
             while let Term::Lam(_, next) = inner {

@@ -5,24 +5,22 @@
 //!
 //! The match compiler reverts tail columns over a scrutinee erasure cannot
 //! reduce, which leaves an application of a dynamic match whose arms are
-//! lexical closures. Erasure commutes that application into the arms
-//! (`apply_runtime_callee`), so native lowering never joins on a closure.
+//! lexical closures. The arguments are given to the arms, by erasure for one
+//! argument (`apply_runtime_callee`) and before it for more (`apply_in_arms`),
+//! so native lowering never joins on a closure.
 //! Genuine closure values are unchanged and still meet the existing boundary
 //! refusal.
 //!
 //! Every row runs through the `ken` binary with the PX11 parity profile and a
 //! private tempdir as the default FS root and working directory.
 //!
-//! MEASURED: the four carried rows (p6, w1, w2, g2) build and agree with the
-//! interpreter on exit status, stdout and stderr; the literal control (p1)
-//! does too; the genuine-closure (g1) and partial two-column (m2) rows still
-//! refuse with N0001 while the interpreter runs them. CLAIMED: the commute
-//! admits exactly saturated applications of closure-armed matches to
-//! duplicable arguments. THE GAP: the population is these seven programs.
-//! A partial multi-column convoy (m2), a computational-match callee, a
-//! non-duplicable argument (an effect, call, let or closure) and a match in
-//! argument position are not admitted, and no row here proves them refused
-//! for any other shape.
+//! MEASURED: the five carried rows (p6, w1, w2, g2, m2) build and agree with
+//! the interpreter on exit status, stdout and stderr; the literal control (p1)
+//! does too; the genuine-closure row (g1) still refuses with N0001 while the
+//! interpreter runs it. CLAIMED: a closure-armed match that is applied at once
+//! builds. THE GAP: the population is these seven programs. More arguments,
+//! computed ones and arms that perform are measured in
+//! `cat_rt_native_nested_pattern_before_field`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -143,7 +141,6 @@ fn missing_socket(root: &Path) -> String {
     path.to_str().unwrap().to_owned()
 }
 
-const CLOSURE_BOUNDARY: &str = "Closure: a closure cannot cross the boundary";
 const CALLEE_NOT_CLOSURE: &str = "Call: callee is not a closure";
 
 /// Promise class: durable invariant. The FS-only reproducer: a buffer
@@ -205,11 +202,11 @@ fn g1_genuine_bracket_closure_still_refuses() {
     assert_refuses("g1_genuine_closure.ken", CALLEE_NOT_CLOSURE, 0);
 }
 
-/// Promise class: normative compatibility vector for the N0001 cause text.
-/// A two-column convoy over a constructed `MkTriple` leaves a partial
-/// application, so the arity gate does not commute it and the closure
-/// boundary refusal stands. The interpreter runs it to 0.
+/// Promise class: durable invariant. Two columns stand after the one that
+/// decides, so each arm takes two arguments.
 #[test]
-fn m2_partial_two_column_convoy_still_refuses() {
-    assert_refuses("m2_two_columns.ken", CLOSURE_BOUNDARY, 0);
+fn m2_two_later_columns_build_and_agree() {
+    let root = root();
+    let path = missing_socket(root.path());
+    assert_parity("m2_two_columns.ken", root.path(), &[&path], 0);
 }

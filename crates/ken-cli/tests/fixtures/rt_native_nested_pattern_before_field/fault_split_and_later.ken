@@ -1,0 +1,11 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure, host_bind, host_console)
+import Capability.Console.Text (write)
+
+data V = MkV Bool Int
+fn rel (p : V) : Int = match p { MkV True _ ↦ 7; MkV False y ↦ add_int 6 y }
+proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match input { MkProcessInput arguments _ _ ↦ match arguments { Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9); Cons first _ ↦
+      let n : Int = bytes_length first in
+      match eq_int (rel (MkV (eq_int (div_int 4 (sub_int n 1)) 9) (div_int 3 (sub_int n 1)))) 7 { True ↦ host_pure AFull ExitCode ExitCode.Success; False ↦ host_pure AFull ExitCode (ExitCode.Failure 5) } } }
