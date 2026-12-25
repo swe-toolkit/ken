@@ -5057,11 +5057,10 @@ impl<'a> Lowering<'a> {
                     record_narrow_failure(builder, invalid, error_reply_tag, detail);
                 }
                 if recursive_remove {
-                    let recursive = self.wire_constructor_tag_seat(
+                    let recursive = self.wire_bool_seat(
                         builder,
                         &seats,
                         SEAT_0,
-                        bool_tag,
                         "FS directory operation has a malformed recursive Bool",
                     )?;
                     builder
