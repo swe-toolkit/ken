@@ -92,6 +92,11 @@ pub(in crate::cranelift_backend) struct PendingVisRecordProtocol {
         BTreeMap<PendingVisMemberKey, StaticResponseContinuation>,
     /// Forwarded relay copies, keyed by construct origin and emitting owner.
     pub(in crate::cranelift_backend) relays: BTreeMap<PendingVisRelayKey, PendingVisRelay>,
+    /// Relay copies whose reader knows the wrapped effect by its producer's
+    /// member. Minting such a copy writes nothing: the record already holds the
+    /// member's number and captures, and both resume the same row. The copy
+    /// keeps its own number in `relays`, which is then never written.
+    pub(in crate::cranelift_backend) kept_members: BTreeSet<PendingVisRelayKey>,
     /// Closed operation clauses of each relay-bearing response owner.
     pub(in crate::cranelift_backend) relay_arms:
         BTreeMap<StaticResponseContinuationId, Vec<super::responses::RelayHostResponseArm>>,
@@ -142,6 +147,15 @@ pub(in crate::cranelift_backend) enum PendingVisRelayResume {
         row: StaticResponseContinuation,
     },
     Trap(String),
+}
+
+/// How one context that reads a relay copy knows the effect the copy wraps.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum ReturnedVisCopyReader {
+    /// By its producer construct, a member with this successor row.
+    Member(Option<StaticResponseContinuationId>),
+    Relay,
+    Neither,
 }
 
 /// The relay's carried operation and K environment, not the target's captures.
@@ -489,17 +503,96 @@ impl StaticTransitionPlan<'_> {
             numbered.insert(key, PendingVisRelay { discriminant: next, resume });
             next = next.checked_add(1).ok_or_else(exhausted)?;
         }
+        let kept_members = self.kept_returned_vis_members(&owners, &numbered)?;
         Ok(PendingVisSettlements {
             protocol: (!owners.is_empty()).then_some(PendingVisRecordProtocol {
                 owners,
                 members,
                 relays: numbered,
+                kept_members,
                 relay_arms,
                 frames,
             }),
             owners: settlements,
             bracket_exits,
         })
+    }
+
+    /// The relay copies that keep the member they wrap.
+    ///
+    /// A continuation unit that a generated context emits wraps the effect its
+    /// producer construct returned. The contexts of that specialization read
+    /// the copy, and each lists either the bare producer or the relay. The
+    /// record holds one number, so all of them must agree. A copy that any
+    /// other owner emits is listed as a relay by the walk that passes its bind.
+    fn kept_returned_vis_members(
+        &self,
+        owners: &BTreeMap<StaticResponseContinuationId, ReturnedVisProtocol>,
+        relays: &BTreeMap<PendingVisRelayKey, PendingVisRelay>,
+    ) -> Result<BTreeSet<PendingVisRelayKey>, CraneliftBackendError> {
+        let mut kept = BTreeSet::new();
+        if relays.is_empty() {
+            return Ok(kept);
+        }
+        let units = self.continuation_units()?;
+        let enclosing = self
+            .continuation_contexts()?
+            .iter()
+            .map(|context| (context.id(), context.enclosing_specialization()))
+            .collect::<BTreeMap<_, _>>();
+        for (key, relay) in relays {
+            let super::ContinuationEmissionOwner::Specialization(minting) = key.owner else {
+                continue;
+            };
+            let unit = units.iter().find(|unit| unit.id() == minting).ok_or_else(|| {
+                planner_error("a relay copy's minting specialization was never interned")
+            })?;
+            let super::ContinuationEmissionOwner::Specialization(emitter) = unit.emission_owner()
+            else {
+                continue;
+            };
+            let producer = unit.producer_construct_origin();
+            let mut verdicts = BTreeSet::new();
+            for context in owners.values().flat_map(|owner| &owner.contexts)
+                .filter(|context| enclosing.get(&context.context) == Some(&emitter))
+            {
+                let bare = context.members.iter()
+                    .find(|member| member.origin == producer && !member.relay);
+                let wrapped = context.members.iter()
+                    .any(|member| member.origin == key.origin && member.relay);
+                verdicts.insert(match (bare, wrapped) {
+                    (Some(member), false) => ReturnedVisCopyReader::Member(
+                        member.successor.as_ref().map(StaticResponseContinuation::id),
+                    ),
+                    (None, true) => ReturnedVisCopyReader::Relay,
+                    (None, false) => ReturnedVisCopyReader::Neither,
+                    (Some(_), true) => return Err(planner_error(
+                        "one returned Vis copy is read under two member numbers",
+                    )),
+                });
+            }
+            if verdicts.len() > 1 {
+                return Err(planner_error(
+                    "one returned Vis copy is read under two member numbers",
+                ));
+            }
+            match verdicts.first() {
+                Some(ReturnedVisCopyReader::Member(member)) => {
+                    let resumed = match &relay.resume {
+                        PendingVisRelayResume::Row { row, .. } => Some(row.id()),
+                        PendingVisRelayResume::Trap(_) => None,
+                    };
+                    if member.is_none() || resumed != *member {
+                        return Err(planner_error(
+                            "a kept returned-Vis member resumes another row than its relay copy",
+                        ));
+                    }
+                    kept.insert(*key);
+                }
+                Some(ReturnedVisCopyReader::Relay | ReturnedVisCopyReader::Neither) | None => {}
+            }
+        }
+        Ok(kept)
     }
 
     /// The only permitted case exclusion: the *same* planned-result traversal
@@ -1119,6 +1212,7 @@ mod tests {
                 owners: BTreeMap::new(),
                 members: BTreeMap::new(),
                 relays: BTreeMap::new(),
+                kept_members: BTreeSet::new(),
                 relay_arms: BTreeMap::new(),
                 frames: BTreeMap::from([(
                     frame,

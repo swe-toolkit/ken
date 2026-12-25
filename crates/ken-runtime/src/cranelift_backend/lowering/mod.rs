@@ -8886,6 +8886,13 @@ impl<'a> Lowering<'a> {
                 origin,
                 owner: self.defining_emission_owner.expect("the mint gate checked this owner"),
             };
+            // The reader knows this effect by the member its producer minted,
+            // whose number and captures are in the record already.
+            if self.pending_vis_record_protocol.as_ref()
+                .is_some_and(|protocol| protocol.kept_members.contains(&key))
+            {
+                return Ok(());
+            }
             let relay = self.pending_vis_record_protocol.as_ref()
                 .and_then(|protocol| protocol.relays.get(&key))
                 .cloned().ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,
