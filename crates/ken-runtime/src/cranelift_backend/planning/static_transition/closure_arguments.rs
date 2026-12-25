@@ -477,9 +477,10 @@ pub(super) struct ClosureArgumentPlan {
     /// `evt_4makn5994pwaa`): (declaration origin, formal) to the sorted member
     /// occurrences, each a `LexicalClosure` or a `DeclarationRef`.
     pub(super) flows: BTreeMap<(StaticOriginId, u32), Vec<StaticOriginId>>,
-    /// Every callee `Var` occurrence of an admitted flow formal, direct or
-    /// reached through capture slots: the applications the labelled select
-    /// consumes.
+    /// Every application of an admitted flow formal, direct or reached through
+    /// capture slots, keyed by the callee occurrence of its outermost `Call`:
+    /// the formal's `Var` for `k a`, the inner `Call` for `k a b`. The labelled
+    /// select consumes the whole application.
     pub(super) flow_applications: BTreeMap<StaticOriginId, ClosureArgumentFlowApplication>,
     /// Member occurrences that are themselves the operand at a flow
     /// position, to the flow they are constructed for.
@@ -487,13 +488,16 @@ pub(super) struct ClosureArgumentPlan {
     unresolved: Option<(StaticOriginId, u32)>,
 }
 
-/// One application of a flow formal: its flow key and the number of lexical
-/// closures between the application and the declaration body.
+/// One application of a flow formal: its flow key, the number of lexical
+/// closures between the application and the declaration body, and the number
+/// of nested `Call`s that apply it. Only the answer of the last layer leaves
+/// the select's arm.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::cranelift_backend) struct ClosureArgumentFlowApplication {
     pub(in crate::cranelift_backend) declaration: StaticOriginId,
     pub(in crate::cranelift_backend) position: u32,
     pub(in crate::cranelift_backend) depth: u32,
+    pub(in crate::cranelift_backend) layers: u32,
 }
 
 /// Upper bound on the members of one closure-argument flow set.
@@ -1117,12 +1121,25 @@ pub(super) fn plan_closure_arguments(
                     if formal as u32 != position {
                         continue;
                     }
+                    let (callee, layers) = curried_application(plan, &parents, origin)?;
                     let application = ClosureArgumentFlowApplication {
                         declaration: *declaration_origin,
                         position,
                         depth,
+                        layers,
                     };
-                    if result.flow_applications.insert(origin, application).is_some() {
+                    // The arm applies every layer, so each member must write
+                    // that many lambdas directly. A named function writes none.
+                    // One layer keeps that member's later refusal.
+                    for &member in &result.flows[&(*declaration_origin, position)] {
+                        if layers > 1 && closure_layers(plan, member, layers)?.is_none() {
+                            return Err(unsupported(LoweringCause::Fragment, "ClosureArgument", format!(
+                                "parameter {position} of {symbol} is applied to {layers} arguments, \
+                                 but a closure passed for it does not take them all directly"
+                            )));
+                        }
+                    }
+                    if result.flow_applications.insert(callee, application).is_some() {
                         return Err(planner_error(
                             "a closure-argument flow application has two flows",
                         ));
@@ -1302,6 +1319,53 @@ pub(super) fn plan_closure_arguments(
             })
     });
     Ok(result)
+}
+
+/// The callee occurrence of the outermost `Call` applying `formal`, and how many
+/// nested `Call`s apply it.
+fn curried_application(
+    plan: &StaticTransitionPlan<'_>,
+    parents: &[Option<(StaticOriginId, usize)>],
+    formal: StaticOriginId,
+) -> Result<(StaticOriginId, u32), CraneliftBackendError> {
+    let applied_by = |callee: StaticOriginId| -> Result<Option<StaticOriginId>, CraneliftBackendError> {
+        Ok(match parents[callee.0 as usize] {
+            Some((parent, 0)) if matches!(plan.planned_occurrence_expr(parent)?, RuntimeExpr::Call { .. }) => {
+                Some(parent)
+            }
+            _ => None,
+        })
+    };
+    let (mut callee, mut layers) = (formal, 1u32);
+    let mut call = applied_by(formal)?
+        .ok_or_else(|| planner_error("a closure-argument flow callee has no call"))?;
+    while let Some(outer) = applied_by(call)? {
+        callee = call;
+        call = outer;
+        layers = layers.checked_add(1)
+            .ok_or_else(|| planner_capacity_error("closure argument application layers exhausted"))?;
+    }
+    Ok((callee, layers))
+}
+
+/// The first `layers` lambdas of a closure when each is written directly as the
+/// body of the one before it, outermost first. `None` when one is not.
+pub(super) fn closure_layers(
+    plan: &StaticTransitionPlan<'_>,
+    closure: StaticOriginId,
+    layers: u32,
+) -> Result<Option<Vec<StaticOriginId>>, CraneliftBackendError> {
+    let (mut closures, mut layer) = (Vec::new(), closure);
+    for _ in 0..layers {
+        if !closures.is_empty() {
+            layer = plan.semantic.child_origin(layer, 0)?;
+        }
+        if !matches!(plan.planned_occurrence_expr(layer)?, RuntimeExpr::LexicalClosure { .. }) {
+            return Ok(None);
+        }
+        closures.push(layer);
+    }
+    Ok(Some(closures))
 }
 
 /// Each source occurrence's unique (parent, child position).
@@ -2382,7 +2446,14 @@ impl StaticTransitionPlan<'_> {
             .map_err(|_| planner_capacity_error("a closure-argument flow ordinal exceeds the label space"))
     }
 
-    /// The flow a callee `Var` occurrence applies, if it applies one.
+    #[cfg(test)]
+    pub(super) fn closure_argument_flow_applications(
+        &self,
+    ) -> &BTreeMap<StaticOriginId, ClosureArgumentFlowApplication> {
+        &self.closure_arguments.flow_applications
+    }
+
+    /// The flow application whose outermost `Call` has the callee `callee`.
     pub(in crate::cranelift_backend) fn closure_argument_flow_application(
         &self,
         callee: StaticOriginId,

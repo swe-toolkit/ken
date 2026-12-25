@@ -401,6 +401,7 @@ impl StaticTransitionPlan<'_> {
                     let members = self.closure_arguments.flows
                         .get(&(application.declaration, application.position))
                         .ok_or_else(|| planner_error("a closure-argument flow application names no flow"))?;
+                    let mut layers = Vec::new();
                     for &member in members {
                         if !matches!(
                             self.planned_occurrence_expr(member)?,
@@ -408,6 +409,14 @@ impl StaticTransitionPlan<'_> {
                         ) {
                             continue;
                         }
+                        // The arm applies every layer, so it calls the body of
+                        // each lambda the application enters.
+                        layers.extend(super::closure_arguments::closure_layers(self, member, application.layers)?
+                            .ok_or_else(|| planner_error(
+                                "a closure-argument flow member has fewer direct lambdas than its application",
+                            ))?);
+                    }
+                    for member in layers {
                         let bodies = units.iter().filter(|candidate| matches!(
                             candidate.definition(),
                             AbiUnitDefinition::ClosureBody {

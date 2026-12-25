@@ -409,6 +409,13 @@ pub(crate) struct Reach {
     unknown_calls: bool,
     /// Whether an eliminator that uses an induction hypothesis is a member.
     folds: bool,
+    /// How many arguments a call of each of `definitions` needs before it does
+    /// the work, read from the bodies. `None` reads the callee's type instead.
+    runs_after: Option<BTreeMap<GlobalId, usize>>,
+    /// How many arguments a call of each definition needs before its body calls
+    /// a function it was given: `same f = f` calls `f` once it has two. Empty
+    /// where only a call of a variable counts as one of an unknown function.
+    hands_on: BTreeMap<GlobalId, usize>,
 }
 
 /// The work normalization may not move or copy freely. The default, with both
@@ -537,13 +544,22 @@ impl Reach {
             types: types.clone(),
             unknown_calls,
             folds: false,
+            runs_after: None,
+            hands_on: BTreeMap::new(),
         };
         let sources = start(false).close(env, &BTreeMap::new());
         if !bodies.iter().any(|(_, body)| sources.mentions(env, body)) {
             return Self::default();
         }
+        let hands_on = hands_on(env);
+        let start = |unknown_calls| Reach {
+            hands_on: hands_on.clone(),
+            ..start(unknown_calls)
+        };
         let widest = KeptWork {
-            faults: start(true).close(env, &BTreeMap::new()),
+            faults: start(true)
+                .close(env, &BTreeMap::new())
+                .count_arguments(env, &BTreeMap::new()),
             ..KeptWork::default()
         };
         let mut memo = ClassifyMemo::new();
@@ -568,7 +584,96 @@ impl Reach {
         if !kept.values().any(|body| direct.mentions(env, body)) {
             return Self::default();
         }
-        start(true).close(env, &kept)
+        start(true).close(env, &kept).count_arguments(env, &kept)
+    }
+
+    /// Fill in `runs_after`, reading `reduced` in place of the source where it
+    /// has a body.
+    fn count_arguments(mut self, env: &GlobalEnv, reduced: &BTreeMap<GlobalId, Term>) -> Self {
+        let bodies = env.decls().filter_map(|decl| match decl {
+            Decl::Transparent { id, ty, body, .. } if self.definitions.contains(id) => {
+                Some((*id, ty, reduced.get(id).unwrap_or(body)))
+            }
+            _ => None,
+        });
+        let after = fewest_arguments(bodies, |after, body, applied| {
+            self.runs(env, after, body, applied)
+        });
+        self.runs_after = Some(after);
+        self
+    }
+
+    /// Whether evaluating `t`, and then applying its value to `applied`
+    /// arguments that are values already, does this work.
+    fn runs(
+        &self,
+        env: &GlobalEnv,
+        after: &BTreeMap<GlobalId, usize>,
+        t: &Term,
+        applied: usize,
+    ) -> bool {
+        let runs = |t: &Term, applied: usize| self.runs(env, after, t, applied);
+        match t {
+            Term::Lam(_, x) => applied > 0 && runs(x, applied - 1),
+            Term::Ascript(x, _) | Term::Cast(_, _, _, x) | Term::J(_, x, _) => runs(x, applied),
+            Term::Pair(a, b) => runs(a, 0) || runs(b, 0),
+            Term::Proj1(x) | Term::Proj2(x) => {
+                runs(x, 0) || (applied > 0 && (self.unknown_calls || self.mentions(env, x)))
+            }
+            Term::QuotClass(x) | Term::TruncProj(x) => runs(x, 0),
+            Term::Let { val, body, .. } => runs(val, 0) || runs(body, applied),
+            Term::Elim {
+                fam,
+                methods,
+                scrut,
+                ..
+            } => {
+                (self.folds && uses_induction(env, *fam, methods))
+                    || runs(scrut, 0)
+                    || match known_method_binders(env, *fam, methods) {
+                        Some(binders) => methods
+                            .iter()
+                            .zip(binders)
+                            .any(|(method, binders)| runs(method, binders + applied)),
+                        None => methods.iter().any(|method| self.mentions(env, method)),
+                    }
+            }
+            Term::QuotElim { method, scrut, .. } => runs(scrut, 0) || runs(method, applied + 1),
+            Term::Var(_) => self.unknown_calls && applied > 0,
+            Term::Const { .. } | Term::App(..) => {
+                let (head, args) = peel_app(t);
+                if matches!(head, Term::IndFormer { .. })
+                    || matches!(&head, Term::Const { id, .. } if self.types.contains(id))
+                {
+                    return false;
+                }
+                let (beyond, applied) = (applied, args.len() + applied);
+                args.iter().any(|a| runs(a, 0))
+                    || match &head {
+                        Term::Const { id, .. } if self.partial.contains(id) => {
+                            applied > 1 && !args.get(1).is_some_and(|d| is_nonzero_literal(env, d))
+                        }
+                        Term::Const { id, .. } => match after.get(id) {
+                            Some(needed) => applied >= *needed,
+                            // It does no such work itself, but it can call a
+                            // function it was given: one of these arguments, or
+                            // one from outside `t`. A primitive has no body to
+                            // ask, so it may call any of its arguments.
+                            None => {
+                                let calls = self.hands_on.get(id);
+                                let outside =
+                                    beyond > 0 || args.iter().any(|a| has_free_var(a, 0));
+                                calls.is_none_or(|needed| applied >= *needed)
+                                    && (args.iter().any(|a| self.mentions(env, a))
+                                        || (calls.is_some() && self.unknown_calls && outside))
+                            }
+                        },
+                        Term::Constructor { .. } => false,
+                        head => runs(head, applied),
+                    }
+            }
+            _ => false,
+        }
     }
 
     /// Add every definition that reaches a member, reading `reduced` in place
@@ -611,7 +716,9 @@ impl Reach {
                         return self.mentions(env, dividend);
                     }
                 }
-                (self.unknown_calls && matches!(head, Term::Var(_)))
+                (self.unknown_calls
+                    && (matches!(head, Term::Var(_))
+                        || (!self.hands_on.is_empty() && calls_given(env, &self.hands_on, t, 0))))
                     || self.mentions(env, f)
                     || self.mentions(env, a)
             }
@@ -640,6 +747,9 @@ impl Reach {
     /// Whether evaluating `t` to a value does this work. A function that would
     /// do it when called is already a value.
     fn evaluation_reaches(&self, env: &GlobalEnv, t: &Term) -> bool {
+        if let Some(after) = &self.runs_after {
+            return self.runs(env, after, t, 0);
+        }
         match t {
             Term::Lam(..) => false,
             Term::Ascript(x, _) => self.evaluation_reaches(env, x),
@@ -656,6 +766,87 @@ impl Reach {
             }
             _ => self.mentions(env, t),
         }
+    }
+}
+
+/// For each definition, the fewest arguments with which its body `does` what is
+/// asked, given the counts of the others. The counts start one above what the
+/// type or the body shows, which stands for "not with fewer", and fall until
+/// none can fall further.
+fn fewest_arguments<'t>(
+    definitions: impl Iterator<Item = (GlobalId, &'t Term, &'t Term)>,
+    does: impl Fn(&BTreeMap<GlobalId, usize>, &Term, usize) -> bool,
+) -> BTreeMap<GlobalId, usize> {
+    let mut counts = BTreeMap::new();
+    let mut bodies = Vec::new();
+    for (id, ty, body) in definitions {
+        counts.insert(id, leading_arrows(ty).max(leading_lambdas(body)) + 1);
+        bodies.push((id, body));
+    }
+    loop {
+        let fallen: Vec<(GlobalId, usize)> = bodies
+            .iter()
+            .filter_map(|(id, body)| {
+                (0..counts[id])
+                    .find(|applied| does(&counts, body, *applied))
+                    .map(|applied| (*id, applied))
+            })
+            .collect();
+        if fallen.is_empty() {
+            return counts;
+        }
+        counts.extend(fallen);
+    }
+}
+
+/// For every definition, how many arguments a call needs before its body calls
+/// a function it was given.
+fn hands_on(env: &GlobalEnv) -> BTreeMap<GlobalId, usize> {
+    let definitions = env.decls().filter_map(|decl| match decl {
+        Decl::Transparent { id, ty, body, .. } => Some((*id, ty, body)),
+        _ => None,
+    });
+    fewest_arguments(definitions, |hands_on, body, applied| {
+        calls_given(env, hands_on, body, applied)
+    })
+}
+
+/// Whether applying the value of `t` to `applied` arguments can call a function
+/// that `t` does not define: a variable, or one taken out of a pair. The
+/// arguments and scrutinees inside `t` are separate questions.
+fn calls_given(
+    env: &GlobalEnv,
+    hands_on: &BTreeMap<GlobalId, usize>,
+    t: &Term,
+    applied: usize,
+) -> bool {
+    let calls = |t: &Term, applied: usize| calls_given(env, hands_on, t, applied);
+    match t {
+        Term::Var(_) | Term::Proj1(_) | Term::Proj2(_) => applied > 0,
+        Term::Lam(_, x) => applied > 0 && calls(x, applied - 1),
+        Term::Ascript(x, _) | Term::Cast(_, _, _, x) | Term::J(_, x, _) => calls(x, applied),
+        Term::Let { body, .. } => calls(body, applied),
+        Term::Elim { fam, methods, .. } => known_method_binders(env, *fam, methods)
+            .is_none_or(|binders| {
+                methods
+                    .iter()
+                    .zip(binders)
+                    .any(|(method, binders)| calls(method, binders + applied))
+            }),
+        Term::QuotElim { method, .. } => calls(method, applied + 1),
+        Term::Const { .. } | Term::App(..) => {
+            let (head, args) = peel_app(t);
+            let (beyond, applied) = (applied, args.len() + applied);
+            match &head {
+                Term::Const { id, .. } => {
+                    hands_on.get(id).is_some_and(|needed| applied >= *needed)
+                        && (beyond > 0 || args.iter().any(|a| has_free_var(a, 0)))
+                }
+                Term::Constructor { .. } | Term::IndFormer { .. } => false,
+                head => calls(head, applied),
+            }
+        }
+        _ => false,
     }
 }
 
@@ -693,6 +884,22 @@ fn named_constants(t: &Term, found: &mut BTreeSet<GlobalId>) {
     }
 }
 
+fn leading_arrows(mut ty: &Term) -> usize {
+    let mut count = 0;
+    while let Term::Pi(_, codomain) = ty {
+        (count, ty) = (count + 1, codomain);
+    }
+    count
+}
+
+fn leading_lambdas(mut t: &Term) -> usize {
+    let mut count = 0;
+    while let Term::Lam(_, body) = t {
+        (count, t) = (count + 1, body);
+    }
+    count
+}
+
 fn application_head(mut t: &Term) -> &Term {
     while let Term::App(f, _) = t {
         t = f;
@@ -712,16 +919,9 @@ fn application_arguments<'t>(env: &GlobalEnv, t: &'t Term) -> (Vec<&'t Term>, bo
     args.reverse();
     let waits = match head {
         Term::Constructor { .. } => true,
-        Term::Const { id, .. } => env.const_type(*id).is_some_and(|(_, ty)| {
-            let mut ty = &ty;
-            for _ in 0..args.len() {
-                let Term::Pi(_, codomain) = ty else {
-                    return false;
-                };
-                ty = codomain;
-            }
-            matches!(ty, Term::Pi(..))
-        }),
+        Term::Const { id, .. } => env
+            .const_type(*id)
+            .is_some_and(|(_, ty)| leading_arrows(&ty) > args.len()),
         _ => false,
     };
     (args, waits)
@@ -787,6 +987,7 @@ impl StrictHead<'_> {
                         return self.enter(ctx, kept, first, *dom, body);
                     }
                     cur = apply(f, &mut args);
+                    cur = self.settle_functions(ctx, &mut kept, cur);
                     if self.work.faults.mentions(env, &cur) {
                         return (kept, cur);
                     }
@@ -977,8 +1178,9 @@ impl StrictHead<'_> {
     }
 
     /// Bind the fields of a constructor, pair or partial application whose
-    /// evaluation still reaches `set`, in order. Any other term is returned as
-    /// it is.
+    /// evaluation still reaches `set`, in order. A stuck match that can fault is
+    /// returned with its arms reduced and, if native code cannot store its
+    /// answer, decided by a bound value. Any other term is returned as it is.
     fn settle(
         &self,
         ctx: &mut Context,
@@ -989,6 +1191,15 @@ impl StrictHead<'_> {
     ) -> Term {
         let env = self.env;
         if !set.evaluation_reaches(env, &v) {
+            return v;
+        }
+        let mut v = v;
+        if std::ptr::eq(set, &self.work.faults) && matches!(application_head(&v), Term::Elim { .. })
+        {
+            v = self.open_arms(ctx, v);
+            if ty.is_some_and(|ty| self.unstorable(ctx, &ty)) {
+                v = self.settle_choice(ctx, kept, v);
+            }
             return v;
         }
         let depth = ctx.len();
@@ -1007,18 +1218,188 @@ impl StrictHead<'_> {
         if !waits {
             return v;
         }
+        let all = args.len();
+        self.settle_arguments(ctx, kept, &v, all, set)
+    }
+
+    /// Bind those of the first `count` arguments of `call` whose evaluation
+    /// still reaches `set`, in order.
+    fn settle_arguments(
+        &self,
+        ctx: &mut Context,
+        kept: &mut Vec<Kept>,
+        call: &Term,
+        count: usize,
+        set: &Reach,
+    ) -> Term {
+        let depth = ctx.len();
+        let (head, args) = peel_app(call);
         let mut settled = Vec::new();
-        for a in args {
-            let a = weaken(a, (ctx.len() - depth) as i64);
-            let a = self.field(ctx, kept, &a, None, set);
+        for (i, a) in args.iter().enumerate() {
+            let mut a = weaken(a, (ctx.len() - depth) as i64);
+            if i < count {
+                a = self.field(ctx, kept, &a, None, set);
+            }
             settled.push((a, ctx.len()));
         }
         let end = ctx.len();
         settled
             .into_iter()
-            .fold(application_head(&v).clone(), |f, (a, at)| {
+            .fold(weaken(&head, (end - depth) as i64), |f, (a, at)| {
                 Term::app(f, weaken(&a, (end - at) as i64))
             })
+    }
+
+    /// Native lowering takes a function argument only as a written lambda. If
+    /// evaluating one can fault, bind that work before the call, and bind the
+    /// arguments before it too, so that the first fault stays the first.
+    fn settle_functions(&self, ctx: &mut Context, kept: &mut Vec<Kept>, call: Term) -> Term {
+        let faults = &self.work.faults;
+        if !faults.mentions(self.env, &call) {
+            return call;
+        }
+        let last = peel_app(&call).1.iter().rposition(|a| {
+            faults.evaluation_reaches(self.env, a)
+                && infer_node(self.checked, ctx, a)
+                    .is_ok_and(|ty| matches!(whnf(self.checked, ctx, &ty), Term::Pi(..)))
+        });
+        match last {
+            Some(last) => self.settle_arguments(ctx, kept, &call, last + 1, faults),
+            None => call,
+        }
+    }
+
+    /// Reduce each arm of a stuck match that can fault, so that a division its
+    /// body only reaches later no longer counts as running now.
+    fn open_arms(&self, ctx: &mut Context, v: Term) -> Term {
+        match v {
+            Term::App(f, a) => Term::app(self.open_arms(ctx, *f), *a),
+            Term::Elim {
+                fam,
+                level_args,
+                params,
+                motive,
+                methods,
+                indices,
+                scrut,
+            } => {
+                let methods = match known_method_binders(self.env, fam, &methods) {
+                    Some(binders) => methods
+                        .into_iter()
+                        .zip(binders)
+                        .map(|(method, binders)| self.open_arm(ctx, method, binders))
+                        .collect(),
+                    None => methods,
+                };
+                Term::Elim {
+                    fam,
+                    level_args,
+                    params,
+                    motive,
+                    methods,
+                    indices,
+                    scrut,
+                }
+            }
+            v => v,
+        }
+    }
+
+    fn open_arm(&self, ctx: &mut Context, method: Term, binders: usize) -> Term {
+        if leading_lambdas(&method) < binders || !self.arm_faults(&method, binders) {
+            return method;
+        }
+        let depth = ctx.len();
+        let mut domains = Vec::new();
+        let mut body = method;
+        while domains.len() < binders {
+            let Term::Lam(domain, inner) = body else {
+                unreachable!("the binders were counted")
+            };
+            ctx.push((*domain).clone());
+            domains.push(domain);
+            body = *inner;
+        }
+        let (kept, head) = self.head(ctx, &body);
+        let head = self.open_arms(ctx, head);
+        ctx.truncate(depth);
+        let body = kept
+            .into_iter()
+            .rev()
+            .fold(head, |body, (ty, val)| Term::Let {
+                ty: Box::new(ty),
+                val: Box::new(val),
+                body: Box::new(body),
+            });
+        domains
+            .into_iter()
+            .rev()
+            .fold(body, |body, domain| Term::lam(*domain, body))
+    }
+
+    /// Whether an arm can fault once it has `applied` arguments.
+    fn arm_faults(&self, method: &Term, applied: usize) -> bool {
+        let faults = &self.work.faults;
+        match &faults.runs_after {
+            Some(after) => faults.runs(self.env, after, method, applied),
+            None => faults.mentions(self.env, method),
+        }
+    }
+
+    /// Whether a value of type `ty` is a function or a host computation, which
+    /// native code cannot keep in a binding.
+    fn unstorable(&self, ctx: &Context, ty: &Term) -> bool {
+        match application_head(&whnf(self.checked, ctx, ty)) {
+            Term::Pi(..) => true,
+            Term::IndFormer { id, .. } => Some(*id) == self.work.host_tree,
+            _ => false,
+        }
+    }
+
+    /// Bind what a stuck match is decided by, and then the arguments it is
+    /// applied to. What is left cannot fault, so the choice can be repeated
+    /// where its answer is used. A match with an arm that can itself fault is
+    /// returned as it is: that arm runs between the two.
+    fn settle_choice(&self, ctx: &mut Context, kept: &mut Vec<Kept>, v: Term) -> Term {
+        let (head, args) = peel_app(&v);
+        let Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        } = head
+        else {
+            return v;
+        };
+        let settled = known_method_binders(self.env, fam, &methods).is_some_and(|binders| {
+            methods
+                .iter()
+                .zip(binders)
+                .all(|(method, binders)| !self.arm_faults(method, binders + args.len()))
+        });
+        if !settled {
+            return v;
+        }
+        let faults = &self.work.faults;
+        let depth = ctx.len();
+        let scrut = self.field(ctx, kept, &scrut, None, faults);
+        let by = (ctx.len() - depth) as i64;
+        let w = |ts: &[Term]| ts.iter().map(|t| weaken(t, by)).collect::<Vec<_>>();
+        let choice = Term::Elim {
+            fam,
+            level_args,
+            params: w(&params),
+            motive: Box::new(weaken(&motive, by)),
+            methods: w(&methods),
+            indices: w(&indices),
+            scrut: Box::new(scrut),
+        };
+        let count = args.len();
+        let call = w(&args).into_iter().fold(choice, Term::app);
+        self.settle_arguments(ctx, kept, &call, count, faults)
     }
 
     fn field(
@@ -1088,6 +1469,21 @@ fn builds_value(env: &GlobalEnv, t: &Term) -> bool {
         Term::Ascript(x, _) => builds_value(env, x),
         _ => application_arguments(env, t).1,
     }
+}
+
+/// How many arguments each of `methods` takes before its body runs, or `None`
+/// where that is not known.
+fn known_method_binders(env: &GlobalEnv, fam: GlobalId, methods: &[Term]) -> Option<Vec<usize>> {
+    let ind = env.inductive(fam)?;
+    let binders = ind
+        .constructors
+        .iter()
+        .map(|c| {
+            let hypotheses = recursive_shapes(env, c, fam, ind.params.len()).ok()?;
+            Some(c.args.len() + hypotheses.len())
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (binders.len() == methods.len()).then_some(binders)
 }
 
 /// The field and induction-hypothesis binder counts of each method of `fam`.
@@ -2580,6 +2976,132 @@ mod tests {
             }
             assert_eq!(*inner == call, admitted, "{inner:?}");
             assert_eq!(matches!(inner, Term::J(..)), !admitted, "{inner:?}");
+        }
+    }
+
+    /// The dividends of the divisions in `t`, in the order strict evaluation
+    /// reaches them. Every division here is by a variable, so any can fault.
+    fn dividends_in_order(t: &Term, division: GlobalId, found: &mut Vec<Term>) {
+        let mut each = |t: &Term| dividends_in_order(t, division, found);
+        match t {
+            Term::Let { val, body, .. } => {
+                each(val);
+                each(body);
+            }
+            Term::Elim { methods, scrut, .. } => {
+                each(scrut);
+                methods.iter().for_each(each);
+            }
+            Term::Lam(_, x) | Term::Ascript(x, _) => each(x),
+            Term::App(..) => {
+                let (head, args) = peel_app(t);
+                each(&head);
+                args.iter().for_each(&mut each);
+                if matches!(head, Term::Const { id, .. } if id == division) {
+                    found.push(args[0].clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Durable invariant (`42 §2`: the first fault in left-to-right order is the
+    /// one that propagates; Architect evt_24bn7qxqh7aeb). A `match` whose answer
+    /// is a function is applied to an argument that divides. MEASURED: the order
+    /// of the divisions in the normalized body. CLAIMED: an arm that divides
+    /// still does so before the argument, because `settle_choice` leaves such a
+    /// match as it is. The second program is the control: with no division in
+    /// the arm, the argument's division is bound before the match. THE GAP: this
+    /// reads the normalized term. Native code refuses the first program, and
+    /// reports every division by zero alike, so no native row can show the order.
+    #[test]
+    fn an_arm_that_divides_keeps_its_place_before_the_argument() {
+        for (arm, expected, bound_first) in [
+            ("let q : Int = div_int (6 : Int) d in λx. λy. add_int q x", vec![6, 7], false),
+            ("λx. λy. add_int d x", vec![7], true),
+        ] {
+            let mut elaborated = ElabEnv::new().expect("checked prelude");
+            elaborated
+                .elaborate_file(&format!(
+                    "fn choose (d : Int) (flag : Int) : Int → Int → Int = \
+                     match eq_int flag (0 : Int) {{ True ↦ λx. λy. x; False ↦ {arm} }}\n\
+                     fn probe (d : Int) (flag : Int) (e : Int) : Int = \
+                     let g : Int → Int = choose d flag (div_int (7 : Int) e) in g (1 : Int)"
+                ))
+                .expect("checked declarations");
+            let env = &elaborated.env;
+            let probe = elaborated.globals["probe"];
+            let (_, body) = env.transparent_body(probe).expect("probe has a body");
+            let folds = BTreeSet::new();
+            let mut work = KeptWork::of(
+                env,
+                env,
+                &[(probe, &body)],
+                &folds,
+                elaborated.prelude_env.itree_id,
+            );
+            work.enter_definition(probe);
+            let normalized = normalize_runtime_body(
+                env,
+                env,
+                &mut Context::new(),
+                &body,
+                &folds,
+                &work,
+                &mut ClassifyMemo::new(),
+            );
+            let mut found = Vec::new();
+            dividends_in_order(&normalized, elaborated.globals["div_int"], &mut found);
+            let expected: Vec<Term> = expected.into_iter().map(|n: i64| Term::IntLit(n.into())).collect();
+            assert_eq!(found, expected, "{normalized:?}");
+            let mut inner = &normalized;
+            while let Term::Lam(_, next) = inner {
+                inner = next;
+            }
+            let binds_the_argument = matches!(inner, Term::Let { val, .. }
+                if peel_app(val).1.first() == Some(&Term::IntLit(7.into())));
+            assert_eq!(binds_the_argument, bound_first, "{inner:?}");
+        }
+    }
+
+    /// Durable invariant (Architect evt_24bn7qxqh7aeb): a `match` whose methods
+    /// have an unknown number of binders may do anything its methods mention.
+    /// MEASURED: both answers for two eliminators that differ only in whether
+    /// the environment knows the family. CLAIMED: not knowing it never reads as
+    /// "cannot fault" or "calls nothing it was given". THE GAP: the kernel
+    /// admits no such eliminator, so this one is built by hand.
+    #[test]
+    fn a_match_on_an_unknown_family_may_do_what_its_methods_mention() {
+        let elaborated = ElabEnv::new().expect("checked prelude");
+        let env = &elaborated.env;
+        let int = Term::const_(elaborated.globals["Int"], vec![]);
+        let division = elaborated.globals["div_int"];
+        let faults = Reach {
+            partial: BTreeSet::from([division]),
+            ..Reach::default()
+        };
+        let bool_id = elaborated.globals["Bool"];
+        let unknown = GlobalId(u32::MAX);
+        assert!(env.inductive(unknown).is_none());
+        for (fam, known) in [(bool_id, true), (unknown, false)] {
+            let eliminates = |method: Term| Term::Elim {
+                fam,
+                level_args: vec![],
+                params: vec![],
+                motive: Box::new(int.clone()),
+                methods: vec![method.clone(), method],
+                indices: vec![],
+                scrut: Box::new(Term::var(0)),
+            };
+            // A function that would divide, and one that would call `Var(1)`.
+            // Choosing one of them does neither yet.
+            let divides = [Term::IntLit(6.into()), Term::var(0)]
+                .into_iter()
+                .fold(Term::const_(division, vec![]), Term::app);
+            let divides = eliminates(Term::lam(int.clone(), divides));
+            assert_eq!(faults.runs(env, &BTreeMap::new(), &divides, 0), !known, "{fam:?}");
+            let calls = eliminates(Term::lam(int.clone(), Term::app(Term::var(1), Term::var(0))));
+            assert_eq!(calls_given(env, &BTreeMap::new(), &calls, 0), !known, "{fam:?}");
         }
     }
 

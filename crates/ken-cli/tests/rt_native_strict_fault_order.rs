@@ -9,8 +9,8 @@
 //! **Promise classes.** That both lanes write the same output before the same
 //! kind of end is a durable invariant (`spec/40-runtime/42-evaluation.md` §2,
 //! `45 §4`). Each expected output and status is a normative compatibility
-//! vector from strict evaluation. `a_chosen_host_computation_...` is a
-//! transition sentinel, and names what retires it.
+//! vector from strict evaluation. The three `..._is_refused_not_...` rows are
+//! transition sentinels, and name what retires them.
 //!
 //! **MEASURED:** stdout, and whether each lane faults or completes. **CLAIMED:**
 //! native lowering runs every strict computation that can fault where the
@@ -431,6 +431,231 @@ fn a_function_value_faults_only_when_it_is_called() {
     host_bind APartial (Result IOError Unit) ExitCode (put \"x\") (λ_. leave (f d))",
     );
     assert_faults_after("x", &source, "x", 3);
+}
+
+// RT-NATIVE-FAULT-ORDER-FUNCTION-RESULT AC-1: a call that divides and then
+// returns a function has already faulted, whether or not the function is used.
+
+/// Divides, then returns a function.
+const DIVIDES: &str = "fn k (d : Int) : Int → Int =
+  let q : Int = div_int (6 : Int) d in λx. add_int q x
+";
+
+/// The function that comes back is chosen by a `match` on the quotient.
+const CHOOSES: &str = "fn k (d : Int) : Int → Int =
+  match eq_int (div_int (6 : Int) d) (3 : Int) {
+    True ↦ λx. add_int (3 : Int) x;
+    False ↦ λx. x
+  }
+";
+
+/// A recursive function that takes a function, and one to partially apply.
+const TOTAL: &str = "fn scale (k : Int) (x : Int) : Int = mul_int k x
+fn total (f : Int → Int) (left : List UInt8) (a : Int) : Int =
+  match left {
+    Nil ↦ a;
+    Cons _ rest ↦ total f rest (add_int a (f (1 : Int)))
+  }
+";
+
+const AFTER_X: &str = "host_bind APartial (Result IOError Unit) ExitCode (put \"x\")";
+
+#[test]
+fn a_call_that_returns_a_function_nobody_reads_still_faults() {
+    for helpers in [DIVIDES, CHOOSES] {
+        let source = program(
+            Place::Procedure,
+            helpers,
+            "let g : Int → Int = k d in after (leave (5 : Int))",
+        );
+        assert_faults_after("", &source, "x", 5);
+    }
+}
+
+#[test]
+fn a_call_that_returns_a_function_faults_before_the_function_is_used() {
+    for helpers in [DIVIDES, CHOOSES] {
+        let source = program(
+            Place::Procedure,
+            helpers,
+            &format!("let g : Int → Int = k d in {AFTER_X} (λ_. leave (g (1 : Int)))"),
+        );
+        assert_faults_after("", &source, "x", 4);
+    }
+}
+
+#[test]
+fn a_function_in_an_unread_constructor_field_still_faults() {
+    for helpers in [DIVIDES, CHOOSES] {
+        let source = program(
+            Place::Procedure,
+            &format!("{helpers}data Holder = MkHolder (Int → Int) Int\n"),
+            "match MkHolder (k d) (3 : Int) { MkHolder _ b ↦ after (leave b) }",
+        );
+        assert_faults_after("", &source, "x", 3);
+    }
+}
+
+#[test]
+fn a_recursive_call_that_returns_an_unread_function_still_faults() {
+    let source = program(
+        Place::Procedure,
+        "fn k (left : List UInt8) (d : Int) : Int → Int =
+  match left {
+    Nil ↦ let q : Int = div_int (6 : Int) d in λx. add_int q x;
+    Cons _ rest ↦ k rest d
+  }
+",
+        "let g : Int → Int = k text d in after (leave (5 : Int))",
+    );
+    assert_faults_after("", &source, "x", 5);
+}
+
+/// What `host_bind` runs next is an argument too, so it is computed first.
+#[test]
+fn a_computed_continuation_faults_before_the_write_it_follows() {
+    let source = program(
+        Place::Procedure,
+        "fn next (d : Int) : Result IOError Unit → HostIO APartial ExitCode =
+  let q : Int = div_int (6 : Int) d in λ_. leave q
+",
+        &format!("{AFTER_X} (next d)"),
+    );
+    assert_faults_after("", &source, "x", 3);
+}
+
+/// `total` stays a call, and native lowering takes its function argument only as
+/// a written lambda, so the division has to be bound before the call.
+#[test]
+fn a_function_argument_of_a_recursive_call_faults_before_the_call() {
+    for (argument, status) in [("scale (div_int (6 : Int) d)", 3), ("k d", 4)] {
+        let source = program(
+            Place::Procedure,
+            &format!("{TOTAL}{DIVIDES}"),
+            &format!("after (leave (total ({argument}) text (0 : Int)))"),
+        );
+        assert_faults_after("", &source, "x", status);
+    }
+}
+
+/// Transition sentinel. The function comes back from an arm that itself
+/// divides, so the arm's work cannot be bound without running the match, and
+/// native lowering cannot hold a chosen function. Before this row's change the
+/// program built and lost the fault. Retired by the change that lowers a stored
+/// function value; the program is then an ordinary row: a fault with empty
+/// output.
+#[test]
+fn a_function_from_an_arm_that_divides_is_refused_not_dropped() {
+    let source = program(
+        Place::Procedure,
+        "fn k (d : Int) (flag : Int) : Int → Int =
+  match eq_int flag (0 : Int) {
+    True ↦ λx. x;
+    False ↦ let q : Int = div_int (6 : Int) d in λx. add_int q x
+  }
+",
+        "let g : Int → Int = k d flag in after (leave (5 : Int))",
+    );
+    let refusal = build(&source)
+        .err()
+        .expect("the program is refused, or its row needs promoting");
+    assert!(
+        refusal.contains("error[N0001]") && refusal.contains("a closure cannot cross the boundary"),
+        "{refusal}"
+    );
+}
+
+/// A recursive function that calls `f a` through `call`, then goes on with
+/// `next`. It stays a unit of its own, so it does not show what `f` is.
+fn calls_through(call: &str, next: &str) -> String {
+    format!(
+        "fn same (f : Int → Int) : Int → Int = f
+fn pick (n : Int) (f : Int → Int) : Int → Int =
+  match eq_int n (7 : Int) {{ True ↦ λx. x; False ↦ f }}
+fn go (left : List UInt8) (f : Int → Int) (a : Int) : Int =
+  match left {{
+    Nil ↦ f (2 : Int);
+    Cons _ rest ↦ let u : Int = {call} in go rest f {next}
+  }}
+"
+    )
+}
+
+#[test]
+fn an_unknown_function_reached_through_a_value_still_faults() {
+    for call in ["f a", "same f a", "(f, a).1 a"] {
+        let source = program(
+            Place::Procedure,
+            &calls_through(call, "a"),
+            "let q : Int = go text (λv. div_int (6 : Int) v) d in after (leave (5 : Int))",
+        );
+        assert_faults_after("", &source, "x", 5);
+    }
+}
+
+/// Transition sentinel. A `match` chooses between a lambda and the function
+/// parameter. Native lowering does not admit that choice once it has to keep the
+/// call, and before this row's change it dropped the call and lost the fault.
+/// Retired by the change that lowers such a choice; the program is then a row of
+/// the test above. The control has no division, and reads what the call gives, so
+/// that the call is not dropped there either.
+#[test]
+fn an_unknown_function_chosen_by_a_match_is_refused_not_dropped() {
+    let row = |function: &str, next: &str| {
+        program(
+            Place::Procedure,
+            &calls_through("pick a f a", next),
+            &format!("let q : Int = go text ({function}) d in after (leave (5 : Int))"),
+        )
+    };
+    let control = row("λv. add_int (6 : Int) v", "u");
+    assert_rows(&control, &[("", "z", "x", End::Exit(5))]);
+    let refusal = build(&row("λv. div_int (6 : Int) v", "a"))
+        .err()
+        .expect("the program is refused, or its row needs promoting");
+    assert!(
+        refusal.contains("error[N0001]")
+            && refusal.contains("is captured by a closure and also used as a value"),
+        "{refusal}"
+    );
+}
+
+// A division that a program only reaches later is not a fault now.
+
+#[test]
+fn a_division_in_a_later_continuation_of_an_arm_waits_for_it() {
+    let source = program(
+        Place::Procedure,
+        "",
+        "after (match eq_int flag (0 : Int) {
+    True ↦ leave (5 : Int);
+    False ↦ host_bind APartial (Result IOError Unit) ExitCode (put \"b\")
+      (λ_. leave (div_int (6 : Int) d))
+  })",
+    );
+    assert_rows(
+        &source,
+        &[
+            ("", "", "x", End::Exit(5)),
+            ("", "z", "xb", End::Fault),
+            ("ab", "z", "xb", End::Exit(3)),
+        ],
+    );
+}
+
+/// A host computation chosen by the quotient: the choice is made now, and
+/// performed after the write.
+#[test]
+fn a_division_that_chooses_a_host_computation_faults_before_the_write() {
+    let source = program(
+        Place::Procedure,
+        "",
+        "after (match eq_int (div_int (6 : Int) d) (0 : Int) {
+    True ↦ leave (5 : Int);
+    False ↦ leave (4 : Int)
+  })",
+    );
+    assert_faults_after("", &source, "x", 4);
 }
 
 // AC-3: a fault in the branch that is not taken does not happen.
