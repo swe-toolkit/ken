@@ -262,9 +262,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   so the tool prints `echo: write error: Broken pipe` and exits 1.
 - **A closed standard output** takes every write, and the exit is 0. GNU
   prints `echo: write error: Bad file descriptor` and exits 1.
-- **Many arguments in the native program.** More than about 5,800 STRINGs
-  overflow the usual 8 MiB stack, and the program dies of SIGSEGV. The length
-  of a STRING takes no stack, with or without `-e`.
+- **Many arguments in the native program.** Built with the resource profile of
+  this tool's test, the program wrote 20,163 STRINGs, and 10,485 with `-e`. With
+  one more it runs out of memory and exits 1 without a message. From about 22,600
+  STRINGs without `-e` it overflows the usual 8 MiB stack and dies of SIGSEGV.
 - **Memory of the native program.** The resource profile given to
   `ken native-build` fixes it for the whole run. When it runs out, the
   program exits 1 without a message. The profile in this tool's test has

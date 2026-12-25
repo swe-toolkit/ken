@@ -1665,10 +1665,9 @@ that this file replaces took 954 MiB and 78 s for 64 KiB.
 
 ## Authoring findings
 
-- **The native build gave no answer.** `ken native-build` was stopped after 40
-  minutes, with no program and no diagnostic. The same happened with
-  `examples/wc` and `examples/mv`. Whether the cause is the same is not known.
-  The tool runs in the interpreter and makes no native claim.
+- **The native build is refused.** `ken native-build` ends after about eight minutes
+  with `E0079`, `performed_call_scrutinee_not_direct`. `examples/tee` is refused
+  in the same words. The tool runs in the interpreter and makes no native claim.
 - **Copied code.** The option loop follows `examples/wc`, and `with_buffer` follows
   `examples/split`. No catalog package holds an option parser, or a write of more
   octets than a buffer holds.
