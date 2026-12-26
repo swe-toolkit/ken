@@ -815,9 +815,11 @@ impl StaticTransitionPlan<'_> {
     /// Entry 17 (Architect evt_2m88vn1w3d9na): the unit/K protocol boundary,
     /// stated as a plan fact. A predeclared unit publishes its direct-style
     /// answer, while a K context's result seat publishes an ITree carrier. For
-    /// every planned context that is the K context of at least one installed
-    /// response row, this returns the Call occurrences in the context's OWN
-    /// result walk whose checked call edge is a `Declaration` edge into a unit.
+    /// every planned context that a response owner enters as a K context, this
+    /// returns the Call occurrences in the context's OWN result walk whose
+    /// checked call edge is a `Declaration` edge into a unit. An owner enters
+    /// its installed row's K and then the K of every returned Vis it resumes;
+    /// a successor row need not be installed, so both populations are read.
     /// The walk never descends into a unit body: a Call found inside a unit
     /// body is that unit's own answer, not this context's result.
     ///
@@ -829,11 +831,22 @@ impl StaticTransitionPlan<'_> {
         let contexts = self.continuation_contexts()?;
         let edges = self.emittable_call_edges()?;
         let binders = build_checked_binder_provenance(self)?;
+        let mut resumed = Vec::new();
+        if let Some(protocol) = &self.pending_vis_settlements.protocol {
+            resumed.extend(protocol.members.values());
+            for relay in protocol.relays.values() {
+                match &relay.resume {
+                    PendingVisRelayResume::Row { row, .. } => resumed.push(row),
+                    PendingVisRelayResume::Trap(_) => {}
+                }
+            }
+        }
         let mut answers = Vec::new();
         for context in &contexts {
             let identities = self
                 .static_response_continuations
                 .iter()
+                .chain(resumed.iter().copied())
                 .filter(|row| row.k_context() == context.id())
                 .map(|row| row.k_ret_identity())
                 .collect::<Vec<_>>();

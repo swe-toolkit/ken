@@ -1,0 +1,155 @@
+program capabilities FS AFull, Net Loopback
+
+import Capability.Console.Text (print_line)
+
+import Capability.Net.Datagram (SocketAddress, socket_ipv4, Nonblocking)
+
+import Capability.Net.Option (with_reusable_socket_listener)
+
+import Capability.Net.Stream (with_socket_accept_nonblocking)
+
+import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
+
+import Capability.System.Readiness
+  (with_readiness_set, readiness_register, readiness_wait, ReadinessOutcome, ReadinessReady, ReadinessExpired, ReadinessEvent,
+    MemberReady, MemberReleased, ReadableInterest, LevelTriggered)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk, ResourceBracketBodyError,
+    ResourceBracketReleaseError, ResourceBracketBodyAndReleaseError)
+
+import Capability.Time.Monotonic (monotonic_now)
+
+import Data.Vector.Vector (VCons, VNil)
+
+const Set : Type = Resource ResourceKind.ReadinessSet
+
+const Listener : Type = Resource ResourceKind.SocketListener
+
+const Stream : Type = Resource ResourceKind.SocketStream
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const forever : Deadline =
+  Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (0 : Int))
+
+fn pure (t : Type) (x : t) : HostIO AFull t = host_pure AFull t x
+
+fn failed (r : Type) (code : UInt8) : HostIO AFull (ResourceBodyResult UInt8 r) =
+  pure (ResourceBodyResult UInt8 r) (ResourceBodyErr UInt8 r code)
+
+fn succeeded (r : Type) (value : r) : HostIO AFull (ResourceBodyResult UInt8 r) =
+  pure (ResourceBodyResult UInt8 r) (ResourceBodyOk UInt8 r value)
+
+data ServerProgress = ServerRunning Nat | ServerStopped
+
+proc checked
+      (t : Type)
+      (r : Type)
+      (action : HostIO AFull (Result ResourceError t))
+      (code : UInt8)
+      (next : t → HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console] =
+  host_bind
+    AFull
+    (Result ResourceError t)
+    (ResourceBodyResult UInt8 r)
+    action
+    (λoutcome.
+      match outcome {
+        Ok value ↦ next value;
+        Err _ ↦ failed r code
+      })
+
+proc settled
+      (t : Type)
+      (r : Type)
+      (action : HostIO AFull (Result ResourceError (ResourceBracketResult UInt8 t)))
+      (code : UInt8)
+      (next : t → HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console] =
+  checked
+    (ResourceBracketResult UInt8 t)
+    r
+    action
+    code
+    (λoutcome.
+      match outcome {
+        ResourceBracketOk value ↦ next value;
+        ResourceBracketBodyError err ↦ failed r err;
+        ResourceBracketReleaseError _ ↦ failed r code;
+        ResourceBracketBodyAndReleaseError _ _ ↦ failed r code
+      })
+
+proc write_line
+      (r : Type) (line : String) (next : HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console] =
+  host_bind
+    AFull
+    Unit
+    (ResourceBodyResult UInt8 r)
+    (host_console AFull Unit (print_line line))
+    (λ_. next)
+
+proc with_batch
+      (r : Type)
+      (set : Set)
+      (next : List ReadinessEvent → HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console] =
+  checked
+    ReadinessOutcome
+    r
+    (readiness_wait AFull set forever)
+    20
+    (λreport.
+      match report {
+        ReadinessExpired ↦ next (Nil ReadinessEvent);
+        ReadinessReady first rest ↦ next (Cons ReadinessEvent first rest)
+      })
+
+proc accept_stream (listener : Listener) (fuel : Nat) (next : ServerProgress → HostIO AFull Body) : HostIO AFull Body visits [FS, Net, Clock, Console] =
+  checked (Nonblocking (ResourceBracketResult UInt8 ServerProgress)) Unit
+    (with_socket_accept_nonblocking AFull UInt8 ServerProgress listener (λstream. write_line ServerProgress "b" (failed ServerProgress 31)))
+    33
+    (λaccepted.
+      match accepted {
+        Nonblocking.WouldBlock ↦ next (ServerRunning fuel);
+        Nonblocking.Completed (ResourceBracketOk progress) ↦ next progress;
+        Nonblocking.Completed (ResourceBracketBodyError code) ↦ failed Unit code;
+        Nonblocking.Completed (ResourceBracketReleaseError _) ↦ failed Unit 33;
+        Nonblocking.Completed (ResourceBracketBodyAndReleaseError _ _) ↦ failed Unit 33
+      })
+
+proc idle_events (listener : Listener) (fuel : Nat) (events : List ReadinessEvent) (next_wait : Nat → HostIO AFull Body) : HostIO AFull Body visits [FS, Net, Clock, Console] =
+  match events {
+    Nil ↦ next_wait fuel;
+    Cons report rest ↦
+      accept_stream listener fuel
+        (λprogress.
+          match progress {
+            ServerStopped ↦ succeeded Unit MkUnit;
+            ServerRunning remaining ↦ idle_events listener remaining rest next_wait
+          })
+  }
+
+proc idle_server (outer : Nat) (set : Set) (listener : Listener) (ledger : Nat) : HostIO AFull Body visits [FS, Net, Clock, Console] =
+  match outer {
+    Zero ↦ failed Unit 31;
+    Suc more ↦ match ledger { Zero ↦ failed Unit 31; Suc remaining ↦ with_batch Unit set (λevents. idle_events listener remaining events (idle_server more set listener)) }
+  }
+
+const four : Nat = Suc (Suc (Suc (Suc Zero)))
+
+proc responder (cap : Cap AFull) : HostIO AFull Body visits [FS, Net, Clock, Console] =
+  settled Unit Unit (with_readiness_set AFull UInt8 Unit (λset. settled Unit Unit (with_reusable_socket_listener AFull UInt8 Unit cap (socket_ipv4 (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8) (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8) (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero (1 : UInt8) (VNil UInt8))))) (0 : UInt16)) (λlistener. idle_server four set listener four)) 43 (succeeded Unit))) 45 (succeeded Unit)
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Net, Clock, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind AFull Body ExitCode (responder cap)
+        (λoutcome. match outcome { ResourceBodyOk _ ↦ pure ExitCode ExitCode.Success; ResourceBodyErr code ↦ pure ExitCode (ExitCode.Failure code) })
+  }

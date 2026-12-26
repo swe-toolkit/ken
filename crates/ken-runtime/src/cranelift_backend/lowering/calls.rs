@@ -3096,6 +3096,15 @@ impl<'a> Lowering<'a> {
             builder.seal_block(trap_block);
             builder.switch_to_block(result_block);
             builder.seal_block(result_block);
+            // Read the answer before the copy-up. That writes through the
+            // caller's frame pointer, and the finished-code check cannot rule
+            // out that such a write reaches the callee's frame.
+            #[cfg(any(test, feature = "px8-ds-test-support"))]
+            let word = early_result.unwrap_or_else(|| {
+                builder.ins().stack_load(types::I64, payload, result_offset)
+            });
+            #[cfg(not(any(test, feature = "px8-ds-test-support")))]
+            let word = builder.ins().stack_load(types::I64, payload, result_offset);
             if let (Some(source), Some(destination)) = (
                 pending_region,
                 self.function_local.pending_vis_frame,
@@ -3196,12 +3205,6 @@ impl<'a> Lowering<'a> {
                 builder.switch_to_block(ready);
                 builder.seal_block(ready);
             }
-            #[cfg(any(test, feature = "px8-ds-test-support"))]
-            let word = early_result.unwrap_or_else(|| {
-                builder.ins().stack_load(types::I64, payload, result_offset)
-            });
-            #[cfg(not(any(test, feature = "px8-ds-test-support")))]
-            let word = builder.ins().stack_load(types::I64, payload, result_offset);
             self.function_local.scratch.end(payload);
             self.function_local.pending_call_result_obligations.push(PendingCallResultObligation {
                 identity: target.result_contract.map(units::DeclaredResultContract::identity),
