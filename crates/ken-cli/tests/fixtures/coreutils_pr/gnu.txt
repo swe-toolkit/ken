@@ -1,0 +1,2794 @@
+# What GNU pr 9.7 gave, with LC_ALL=C and TZ=UTC, SIGPIPE at its usual effect.
+link link n5
+file n5 count 5
+file n70 count 70
+file n150 count 150
+file k count 1000
+file ff is a\x0cb\nc\n
+file ff2 is a\n\x0c\nb\n
+file tab is x\ty\n
+file nonl is no newline
+file empty is
+file oct is \x01\xffz\n
+file ffend is a\n\x0c
+file ffff is a\x0c\x0cb\n
+file full is 1\n2\n\x0c3\n
+file blank is a\n\nb\n
+file ffe2 is a\x0c
+file ff1 is \x0c
+file ffnl is a\x0c\n\nb\n
+file two is x\ny\n
+file back is \x08a\nab\x08\x08\x08c\n\t\x08\x08b\n\x01\x08c\x08\n\x08\n\x08\x0cx\x08
+file cr is a\x0d\x08b\x00\x7f\xff\x08\x08c\n
+file a\sb is spaced\n
+file r0 is \x0c\x0c\x0c\x08\n\x0ca\x08\n
+file r1 is \n\n\ta\n\naa\x0c
+file r2 is \x0ca\x0c\n\n\n\t\n
+file r3 is \na\n\n\n\naa
+file r4 is \n\x08a\n\x0caa\n\x08\x08\n\x0ca\n\n\x08\x08aaaa\x0c\n
+file r5 is \n\x0c\x0c\n\n\x0c\x08\na\x08\n\x0c\n\ta\n\x0ca\n\na\x0c\n
+file r6 is a\na\x0c\n\n\n\x0c\x08\n\t\x08\n\x0ca
+file r7 is \t\n\n\x0c\x0c\t\n\n\x08\n\x0c\x08\x0c\x0c
+file r8 is \x0ca\x0c\t\n\x0c\n\n\x0c\naa\n\na\x08\x08\n
+file r9 is a\x0ca\na\na\x0c\n\n\x0c\t\n\n\n\n\n\n\x0ca
+file r10 is \x0c\n\n\na\naa\x08a\n
+file r11 is a\n\n\n
+file r12 is \n\n\na\x0c\x08
+file r13 is \ta\n\x08a
+file r14 is \n\x08\n\x0c\n
+file r15 is \na\x08a\n\x0c\x0c\t\n\na\n\n\n\n\n
+file r16 is \n\n\x0ca\x0c\x0c\n\x08\na\n\n\x0c\x08\x0c\na\x0c\n
+file r17 is \n\t\n\x08\naaa\n\x0c\n\x0c\x0c\x08\x0c\n\naa\x0c\x0c\na
+file r18 is \n\n\na\x0c\n\n\n\n\x0c\na\x08\x0c
+file r19 is \x08\x08a\x0c\ta\n
+file r20 is \x08\n\x08\n\x08\x0ca\n\n\x08\n\x0c\n\t\t\n\x0ca\x08a\x08a
+file r21 is \n\n\x0ca\x0caa\x0c\x08
+file r22 is \x08\na\n\n\x0ca\t\x0ca\n\x0c\n\n\x0ca\x0c\n\x0ca
+file r23 is \n\x08\x08a\n\t\n\x0caa\t\n\n\n\x0c\na\n\n\n\x08
+file r24 is a\naa\x08\x0c
+file r25 is \n\n\n\n\na\t\n\t\t\x0ca\n\n\n\n
+file r26 is \na\x08\naaa\n\x0ca\n
+file r27 is \n\x0c\n\x0c\x0c\na\na\x08\n\n\n\n\x0c\n
+file r28 is \n\na\x0ca\n\n
+file r29 is \n\n\n\na\x0c\n\na\x08a\n\n\n\x08
+file r30 is \n\naa\x0c\n\t\x0c\x08\x0c\naa\t\x08\n\na\x08a
+file r31 is a\na\x08\n\n\x0c\x0c\n\na\n\x0c\x08
+file r32 is \na\x08\na\x0c\x0c\x0c\n\t\x0c\n\x0ca
+file r33 is \n\n\x0c\x0c\x08\n
+file r34 is \x0c\na\n\x08\n\x08\x0c\n\x0c\n\x08\n\x0c\na\n
+file r35 is \x08\t\n\n\n\x08\n
+file r36 is a\n\n\x0c\n\n\x0c\n
+file r37 is \x0c\x08\n\n\na\x0c
+file r38 is \t\na\n\x0c\n\x08\n
+file r39 is \x08\n\n\x08\x0c\n\n\n
+file r40 is \n\n\n\x0c\n\x0c\n\x08\n\x0c\n\na\n\x08\n\n\n\n\n\n\n
+file r41 is \n\x0c\x08\x0c\n\n\na\ta\x0c\t\n\n
+file r42 is \n\n\x08\n\t\naa\x08a\x08\n\x0c\x08\n\x0c
+file r43 is aa\na\x0c\t\n\n\na\x0c\x0c\n\n\x0c\x08\n\x0c
+file r44 is \na\n\x0c\na\x0c\n\x0c\x08\n\x08\na\x08\n\ta
+file r45 is a\n\na\na\n\x0c\x0ca\na\t
+file r46 is \n\n\n\n\x08a\x0c\t\n\n\n\x08a\x0c\x08a\na\n
+file r47 is \n\x0c\t\x08\t\n\n
+file r48 is a\x08aa\x0ca\x0c\x0c\n\na\t\x0c\t\x0c\n
+file r49 is \n\naa\n\x0c\n\n\n\na\na\x08\n\x0c\n\x0c
+file r50 is \n\ta\x0c\n\x0c\x0c\x0c\x0c\n\naa\n
+file r51 is \taa\x08\n\n
+file r52 is \ta\naa\x0c\x08a\n\x08\naa\n\n\n\x0c
+file r53 is \t\n\x0c\n\n\taa\na\ta\x08\x0c\n\na\x08\n\x0c
+file r54 is \x0c\t\n\n\t\x0c\na
+file r55 is \n\n\n\x0caa\n\x0c\n\n\n\x08\x08\x08
+file r56 is \na\x08a\n\n\n
+file r57 is \n\x0c\x0c\x0c\n\t\n\n\x08aa\n\n\x0c
+file r58 is \x08a\n\x0c
+file r59 is \t\x08\n\n\n\n\n\n\n\x0ca\x0c\n\x0ca\n
+file r60 is \n\n\x0c\n\n\t\na\x08\n\t\na
+file r61 is \x0c\t\n\x0ca
+file r62 is \n\n\naa\x08\n\n\x0c\x08a
+file r63 is \x0c\t\n\n\x08\t\na\x0ca\t\n\na\n\x0c\n\x08\n\na\n
+file r64 is a\n\t\ta\n\na
+file r65 is \x0c\n\na\x08\n\x0c\x08\x0c\x0c\n\n\x0c
+file r66 is \na\na\t\x0c\x0c\n\t\n\x0c\n
+file r67 is \ta\x0c\n\x0ca\na\x0c\n\x08
+file r68 is \n\t\n\x0c\x0c\x0c\n\n\n\n\x0c
+file r69 is aa\x08\na\x0c\x0ca
+file r70 is \x0c\n\x0c\n\n
+file r71 is a\na\n\x08\x08\n\n\n\na\x0c\n
+file r72 is \n\x08\x0c\x08\n\x08\n\n\x0ca\n\x0c\x0c\x08\ta\n\n\na
+file r73 is \na\n\x0c\x0c\naa\x0c\n\n\t\naa\n\x08a\n
+file r74 is a\n\n\n\n\t\x0ca\x0ca
+file r75 is \x0c\x0c\n\n\x0c\x0c\t\n\x08\x08\n\x0c\x0c\x0c\x08\na\n\n
+file r76 is \n\n\n\n\ta\x08\na\n\naa\n\ta\n\n\x0c\n\na
+file r77 is \n\x0ca\x0c\n\naa
+file r78 is \n\n\na\n\n\n\na\x0c\x0c\n\n\x08\x0ca\x08\na\n\x0c\n\n
+file r79 is \n\x08\n\x0c\x0c\n\na\n\n\n\n\n\na\na\na\na
+
+== first
+$ n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+# 1 5
+~ 56
+exit 0
+$ -h My\stitle n5
+~ 2
+| 2026-03-04 05:06                     My title                     Page 1
+~ 2
+# 1 5
+~ 56
+exit 0
+$ -h "" n5
+~ 2
+| 2026-03-04 05:06                                                  Page 1
+~ 2
+# 1 5
+~ 56
+exit 0
+$ -h xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx -l 12 n5
+~ 2
+| 2026-03-04 05:06 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Page 1
+~ 2
+| 1
+| 2
+~ 7
+| 2026-03-04 05:06 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Page 3
+~ 2
+| 5
+~ 6
+exit 0
+$ -h ab -l 12 n5
+~ 2
+| 2026-03-04 05:06                        ab                        Page 1
+~ 2
+| 1
+| 2
+~ 7
+| 2026-03-04 05:06                        ab                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        ab                        Page 3
+~ 2
+| 5
+~ 6
+exit 0
+$ -l 10 n5
+# 1 5
+exit 0
+$ -l 11 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+~ 7
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 2
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 3
+~ 7
+| 2026-03-04 05:06                        n5                        Page 4
+~ 2
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 5
+~ 2
+| 5
+~ 5
+exit 0
+$ -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+| 2
+~ 7
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+exit 0
+$ -l 0 n5
+! pr: '-l PAGE_LENGTH' invalid number of lines: '0': Numerical result out of range
+exit 1
+$ -l x n5
+! pr: '-l PAGE_LENGTH' invalid number of lines: 'x'
+exit 1
+$ -l -3 n5
+! pr: '-l PAGE_LENGTH' invalid number of lines: '-3': Numerical result out of range
+exit 1
+$ -t n5
+# 1 5
+exit 0
+$ -t -l 3 n5
+# 1 5
+exit 0
+$ -t -d n5
+| 1
+~ 1
+| 2
+~ 1
+| 3
+~ 1
+| 4
+~ 1
+| 5
+~ 1
+exit 0
+$ -d -l 14 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+~ 1
+| 2
+~ 8
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+~ 1
+| 4
+~ 8
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 8
+exit 0
+$ -n n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+|     1\t1
+|     2\t2
+|     3\t3
+|     4\t4
+|     5\t5
+~ 56
+exit 0
+$ -t -n n5
+|     1\t1
+|     2\t2
+|     3\t3
+|     4\t4
+|     5\t5
+exit 0
+$ -t -n: n5
+|     1:1
+|     2:2
+|     3:3
+|     4:4
+|     5:5
+exit 0
+$ -t -n:3 n5
+|   1:1
+|   2:2
+|   3:3
+|   4:4
+|   5:5
+exit 0
+$ -t -n3 n5
+|   1\t1
+|   2\t2
+|   3\t3
+|   4\t4
+|   5\t5
+exit 0
+$ -t -n1 n70
+| 1\t1
+| 2\t2
+| 3\t3
+| 4\t4
+| 5\t5
+| 6\t6
+| 7\t7
+| 8\t8
+| 9\t9
+| 0\t10
+| 1\t11
+| 2\t12
+| 3\t13
+| 4\t14
+| 5\t15
+| 6\t16
+| 7\t17
+| 8\t18
+| 9\t19
+| 0\t20
+| 1\t21
+| 2\t22
+| 3\t23
+| 4\t24
+| 5\t25
+| 6\t26
+| 7\t27
+| 8\t28
+| 9\t29
+| 0\t30
+| 1\t31
+| 2\t32
+| 3\t33
+| 4\t34
+| 5\t35
+| 6\t36
+| 7\t37
+| 8\t38
+| 9\t39
+| 0\t40
+| 1\t41
+| 2\t42
+| 3\t43
+| 4\t44
+| 5\t45
+| 6\t46
+| 7\t47
+| 8\t48
+| 9\t49
+| 0\t50
+| 1\t51
+| 2\t52
+| 3\t53
+| 4\t54
+| 5\t55
+| 6\t56
+| 7\t57
+| 8\t58
+| 9\t59
+| 0\t60
+| 1\t61
+| 2\t62
+| 3\t63
+| 4\t64
+| 5\t65
+| 6\t66
+| 7\t67
+| 8\t68
+| 9\t69
+| 0\t70
+exit 0
+$ -t -n0 n5
+! pr: '-n' extra characters or invalid number in the argument: '0'
+! Try 'pr --help' for more information.
+exit 1
+$ -t -nab n5
+! pr: '-n' extra characters or invalid number in the argument: 'b'
+! Try 'pr --help' for more information.
+exit 1
+$ -t -N 7 -n n5
+|     7\t1
+|     8\t2
+|     9\t3
+|    10\t4
+|    11\t5
+exit 0
+$ -t -N 7 n5
+# 1 5
+exit 0
+$ -t -N -2 -n n5
+|    -2\t1
+|    -1\t2
+|     0\t3
+|     1\t4
+|     2\t5
+exit 0
+$ -t -o 4 n5
+|     1
+|     2
+|     3
+|     4
+|     5
+exit 0
+$ -o 4 -l 12 n5
+|    \s
+~ 1
+|     2026-03-04 05:06                        n5                        Page 1
+~ 2
+|     1
+|     2
+~ 5
+|    \s
+~ 1
+|     2026-03-04 05:06                        n5                        Page 2
+~ 2
+|     3
+|     4
+~ 5
+|    \s
+~ 1
+|     2026-03-04 05:06                        n5                        Page 3
+~ 2
+|     5
+~ 6
+exit 0
+$ -o 4 -n -l 12 n5
+|    \s
+~ 1
+|     2026-03-04 05:06                        n5                        Page 1
+~ 2
+|         1\t1
+|         2\t2
+~ 5
+|    \s
+~ 1
+|     2026-03-04 05:06                        n5                        Page 2
+~ 2
+|         3\t3
+|         4\t4
+~ 5
+|    \s
+~ 1
+|     2026-03-04 05:06                        n5                        Page 3
+~ 2
+|         5\t5
+~ 6
+exit 0
+$ -t -o x n5
+! pr: '-o MARGIN' invalid line offset: 'x'
+exit 1
+$ +2 n70
+~ 2
+| 2026-03-04 05:06                       n70                        Page 2
+~ 2
+# 57 70
+~ 47
+exit 0
+$ +2:2 n150
+~ 2
+| 2026-03-04 05:06                       n150                       Page 2
+~ 2
+# 57 112
+~ 5
+exit 0
+$ +3:2 n150
+~ 2
+| 2026-03-04 05:06                       n150                       Page 1
+~ 2
+# 1 56
+~ 7
+| 2026-03-04 05:06                       n150                       Page 2
+~ 2
+# 57 112
+~ 7
+| 2026-03-04 05:06                       n150                       Page 3
+~ 2
+# 113 150
+~ 23
+! pr: '+3:2': No such file or directory
+exit 1
+$ +9 n5
+! pr: starting page number 9 exceeds page count 1
+exit 0
+$ +0 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+# 1 5
+~ 56
+! pr: +0: No such file or directory
+exit 1
+$ +x n5
+! pr: invalid + argument 'x'
+exit 1
+$ +1:x n5
+! pr: invalid + argument '1:x'
+exit 1
+$ -l 12 +2:3 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+exit 0
+$ -l 12 +2 -n n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+|     3\t3
+|     4\t4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+|     5\t5
+~ 6
+exit 0
+$ -F n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+# 1 5
+|- \x0c
+exit 0
+$ -F -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+| 2
+| \x0c
+~ 1
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+| \x0c
+~ 1
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+|- \x0c
+exit 0
+$ -f -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+| 2
+| \x0c
+~ 1
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+| \x0c
+~ 1
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+|- \x0c
+exit 0
+$ -F -t n5
+# 1 5
+exit 0
+$ -l 14 ff
+~ 2
+| 2026-03-04 05:06                        ff                        Page 1
+~ 2
+| a
+~ 10
+| 2026-03-04 05:06                        ff                        Page 2
+~ 2
+| b
+| c
+~ 7
+exit 0
+$ -t ff
+| a
+| \x0cb
+| c
+exit 0
+$ -T ff
+| a
+| b
+| c
+exit 0
+$ -l 14 ff2
+~ 2
+| 2026-03-04 05:06                       ff2                        Page 1
+~ 2
+| a
+~ 10
+| 2026-03-04 05:06                       ff2                        Page 2
+~ 2
+| b
+~ 8
+exit 0
+$ -l 14 ffend
+~ 2
+| 2026-03-04 05:06                      ffend                       Page 1
+~ 2
+| a
+~ 8
+exit 0
+$ -l 14 ffff
+~ 2
+| 2026-03-04 05:06                       ffff                       Page 1
+~ 2
+| a
+~ 10
+| 2026-03-04 05:06                       ffff                       Page 2
+~ 13
+| 2026-03-04 05:06                       ffff                       Page 3
+~ 2
+| b
+~ 8
+exit 0
+$ -T -l 14 ff2
+| a
+| b
+exit 0
+$ -t tab
+| x\ty
+exit 0
+$ -l 12 tab
+~ 2
+| 2026-03-04 05:06                       tab                        Page 1
+~ 2
+| x\ty
+~ 6
+exit 0
+$ -t nonl
+| no newline
+exit 0
+$ -l 12 nonl
+~ 2
+| 2026-03-04 05:06                       nonl                       Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ empty
+exit 0
+$ -t empty
+exit 0
+$ -l 14 oct
+~ 2
+| 2026-03-04 05:06                       oct                        Page 1
+~ 2
+| \x01\xffz
+~ 8
+exit 0
+$ -l 12 n5 empty nonl
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+| 2
+~ 7
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 8
+| 2026-03-04 05:06                       nonl                       Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -l 12 missing n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+| 2
+~ 7
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+! pr: missing: No such file or directory
+exit 1
+$ -r missing n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+# 1 5
+~ 56
+exit 1
+$ -l 12 .
+! pr: .: Is a directory
+exit 1
+$ -t n5 -n
+|     1\t1
+|     2\t2
+|     3\t3
+|     4\t4
+|     5\t5
+exit 0
+$ -Z n5
+! pr: invalid option -- 'Z'
+! Try 'pr --help' for more information.
+exit 1
+$ -t -- n5
+# 1 5
+exit 0
+$ -t - n5
+# 1 5
+exit 0
+
+== second
+$ -l 12 full
+~ 2
+| 2026-03-04 05:06                       full                       Page 1
+~ 2
+| 1
+| 2
+~ 7
+| 2026-03-04 05:06                       full                       Page 2
+~ 2
+| 3
+~ 6
+exit 0
+$ -l 12 -F full
+~ 2
+| 2026-03-04 05:06                       full                       Page 1
+~ 2
+| 1
+| 2
+| \x0c
+~ 1
+| 2026-03-04 05:06                       full                       Page 2
+~ 2
+| 3
+|- \x0c
+exit 0
+$ -t full
+| 1
+| 2
+| \x0c3
+exit 0
+$ -l 14 ffe2
+~ 2
+| 2026-03-04 05:06                       ffe2                       Page 1
+~ 2
+| a
+~ 8
+exit 0
+$ -t ffe2
+| a
+|- \x0c
+exit 0
+$ -t ff1
+|- \x0c
+exit 0
+$ -l 12 ff1
+~ 2
+| 2026-03-04 05:06                       ff1                        Page 1
+~ 9
+exit 0
+$ -l 14 ffnl
+~ 2
+| 2026-03-04 05:06                       ffnl                       Page 1
+~ 2
+| a
+~ 10
+| 2026-03-04 05:06                       ffnl                       Page 2
+~ 3
+| b
+~ 7
+exit 0
+$ -t ffnl
+| a
+| \x0c
+| b
+exit 0
+$ -t -n ff
+|     1\ta
+| \x0c    2\tb
+|     3\tc
+exit 0
+$ -t -d ff
+| a
+| \x0cb
+~ 1
+| c
+~ 1
+exit 0
+$ -t -o 2 blank
+|   a
+|  \s
+|   b
+exit 0
+$ -t -n blank
+|     1\ta
+|     2\t
+|     3\tb
+exit 0
+$ -o 2 -l 14 blank
+|  \s
+~ 1
+|   2026-03-04 05:06                      blank                       Page 1
+~ 2
+|   a
+|  \s
+|   b
+~ 6
+exit 0
+$ -d -n -l 14 blank
+~ 2
+| 2026-03-04 05:06                      blank                       Page 1
+~ 2
+|     1\ta
+~ 1
+|     2\t
+~ 8
+| 2026-03-04 05:06                      blank                       Page 2
+~ 2
+|     3\tb
+~ 8
+exit 0
+$ -t -n2: -N 98 n5
+! pr: '-n' extra characters or invalid number in the argument: '2:'
+! Try 'pr --help' for more information.
+exit 1
+$ -n -N 5 -l 12 +2 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+|     5\t3
+|     6\t4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+|     7\t5
+~ 6
+exit 0
+$ +2 -l 12 n5 n150x n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 8
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+! pr: n150x: No such file or directory
+exit 1
+$ +4 -l 12 n5 n5
+! pr: starting page number 4 exceeds page count 3
+! pr: starting page number 4 exceeds page count 3
+exit 0
+$ +1:1 -l 12 n5 nonl
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+| 2
+~ 7
+| 2026-03-04 05:06                       nonl                       Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -l 12 +2:1 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+| 2
+~ 7
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+! pr: '+2:1': No such file or directory
+exit 1
+$ -l 12 +3:3 n5 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 8
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+exit 0
+$ -t +2 n70
+# 67 70
+exit 0
+$ -t -l 12 +2 n5
+! pr: starting page number 2 exceeds page count 1
+exit 0
+$ -h a -h b -l 12 nonl
+~ 2
+| 2026-03-04 05:06                        b                         Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -l 12 -t -l 20 nonl
+| no newline
+exit 0
+$ -tn n5
+|     1\t1
+|     2\t2
+|     3\t3
+|     4\t4
+|     5\t5
+exit 0
+$ -tn5 nonl
+|     1\tno newline
+exit 0
+$ -t -n 3 nonl
+|     1\tno newline
+! pr: 3: No such file or directory
+exit 1
+$ -l
+! pr: option requires an argument -- 'l'
+! Try 'pr --help' for more information.
+exit 1
+$ -o 0 -t nonl
+| no newline
+exit 0
+$ -o -1 -t nonl
+! pr: '-o MARGIN' invalid line offset: '-1': Value too large for defined data type
+exit 1
+$ -N x -t nonl
+! pr: '-N NUMBER' invalid starting line number: 'x'
+exit 1
+$ -N 99999999999 -t nonl
+! pr: '-N NUMBER' invalid starting line number: '99999999999': Value too large for defined data type
+exit 1
+$ -l 99999999999 -t nonl
+! pr: '-l PAGE_LENGTH' invalid number of lines: '99999999999': Value too large for defined data type
+exit 1
+$ -t -n99 nonl
+|                                                                                                   1\tno newline
+exit 0
+$ -t -n33 nonl
+|                                 1\tno newline
+exit 0
+$ -h \xc3\xa9 -l 12 nonl
+~ 2
+| 2026-03-04 05:06                        \xc3\xa9                        Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -h a\nb -l 12 nonl
+~ 2
+| 2026-03-04 05:06                        a
+| b                        Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -l 12 ./nonl
+~ 2
+| 2026-03-04 05:06                      ./nonl                      Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -l 11 +1000 k
+~ 2
+| 2026-03-04 05:06                       k                       Page 1000
+~ 2
+| 1000
+~ 5
+exit 0
+$ --foo n5
+! pr: unrecognized option '--foo'
+! Try 'pr --help' for more information.
+exit 1
+
+== stdin
+$ -t
+stdin q\n
+| q
+exit 0
+$ -t - n5
+stdin q\n
+| q
+# 1 5
+exit 0
+$ -t - -
+stdin q\n
+| q
+exit 0
+$ -t -l 2 +1:1 - - -
+stdin 1\n2\n3\n4\n5\n
+# 1 5
+exit 0
+$ -t -l 1 +1:1 - -
+stdin a\n\x0cb\n
+| a
+|- \x0c
+exit 0
+$ -t -l 2 +1:1 - n5 -
+stdin a\n\x0c\nb\nc\n\x0cd\n
+| a
+| \x0c1
+| 2
+| b
+| c
+exit 0
+$ +3 -
+stdin a\n
+! pr: starting page number 3 exceeds page count 1
+exit 0
+$ -t -r . n5
+! pr: .: Is a directory
+exit 1
+$ -t n5 . n5
+# 1 5
+! pr: .: Is a directory
+exit 1
+
+== ranges
+$ n5 -t +2
+! pr: starting page number 2 exceeds page count 1
+exit 0
+$ -t +2 +3 n70
+# 67 70
+! pr: +3: No such file or directory
+exit 1
+$ -t -- +2 n5
+# 1 5
+! pr: +2: No such file or directory
+exit 1
+$ -t n70 +2 -- n5
+# 67 70
+! pr: starting page number 2 exceeds page count 1
+exit 0
+$ -t -l 12 -- -n n5
+# 1 5
+! pr: -n: No such file or directory
+exit 1
+$ -t + n5
+! pr: invalid + argument ''
+exit 1
+$ -t +2: n5
+! pr: invalid + argument '2:'
+exit 1
+$ -t +2:3:4 n5
+! pr: invalid suffix in + argument '2:3:4'
+exit 1
+$ -t +-1 n5
+! pr: invalid + argument '-1'
+exit 1
+$ -t +\s2 n70
+# 67 70
+exit 0
+$ -t +2x n5
+# 1 5
+! pr: +2x: No such file or directory
+exit 1
+$ -t +0x2 n5
+# 1 5
+! pr: +0x2: No such file or directory
+exit 1
+$ -t +99999999999999999999 n5
+! pr: + argument '99999999999999999999' too large
+exit 1
+$ -t +18446744073709551615 n5
+! pr: starting page number 18446744073709551615 exceeds page count 1
+exit 0
+$ -t +18446744073709551616 n5
+! pr: + argument '18446744073709551616' too large
+exit 1
+$ -t +2:99999999999999999999 n5
+! pr: + argument '2:99999999999999999999' too large
+exit 1
+$ -t +1:0 n5
+# 1 5
+! pr: '+1:0': No such file or directory
+exit 1
+$ -t +0:5 n5
+# 1 5
+! pr: '+0:5': No such file or directory
+exit 1
+$ -t +:3 n5
+! pr: invalid + argument ':3'
+exit 1
+$ -t ++2 n70
+# 67 70
+exit 0
+$ -t +2\s n5
+# 1 5
+! pr: '+2 ': No such file or directory
+exit 1
+$ -t +08 n5
+! pr: starting page number 8 exceeds page count 1
+exit 0
+$ -t +2:+2 n70
+# 67 70
+exit 0
+$ -t +x\ny n5
+! pr: invalid + argument 'x
+! y'
+exit 1
+$ -t +2x:3 n5
+# 1 5
+! pr: '+2x:3': No such file or directory
+exit 1
+$ -t +2:3x n5
+! pr: invalid suffix in + argument '2:3x'
+exit 1
+$ -t +0:x n5
+# 1 5
+! pr: '+0:x': No such file or directory
+exit 1
+$ -t +0: n5
+# 1 5
+! pr: '+0:': No such file or directory
+exit 1
+$ -t +99999999999999999999:x n5
+! pr: invalid suffix in + argument '99999999999999999999:x'
+exit 1
+$ -t +2:-1 n5
+! pr: invalid + argument '2:-1'
+exit 1
+$ -t +2:x3 n5
+! pr: invalid + argument '2:x3'
+exit 1
+$ -t +3:2x n5
+! pr: invalid suffix in + argument '3:2x'
+exit 1
+$ -t +2:: n5
+! pr: invalid + argument '2::'
+exit 1
+$ -t +99999999999999999999:2 n5
+! pr: invalid suffix in + argument '99999999999999999999:2'
+exit 1
+$ -t +it's\xff n5
+! pr: invalid + argument 'it's\xff'
+exit 1
+$ -t +\x0b2:\x0c3 n70
+# 67 70
+exit 0
+
+== numbers
+$ -t -l \s5 nonl
+| no newline
+exit 0
+$ -t -l +5 nonl
+| no newline
+exit 0
+$ -t -l 5x nonl
+! pr: '-l PAGE_LENGTH' invalid number of lines: '5x'
+exit 1
+$ -t -l "" nonl
+! pr: '-l PAGE_LENGTH' invalid number of lines: ''
+exit 1
+$ -t -l 010 nonl
+| no newline
+exit 0
+$ -t -l 5\s nonl
+! pr: '-l PAGE_LENGTH' invalid number of lines: '5 '
+exit 1
+$ -t -l 2147483647 nonl
+| no newline
+exit 0
+$ -t -l 2147483648 nonl
+! pr: '-l PAGE_LENGTH' invalid number of lines: '2147483648': Value too large for defined data type
+exit 1
+$ -t -l -0 nonl
+! pr: '-l PAGE_LENGTH' invalid number of lines: '-0': Numerical result out of range
+exit 1
+$ -t -l -99999999999999999999 nonl
+! pr: '-l PAGE_LENGTH' invalid number of lines: '-99999999999999999999': Numerical result out of range
+exit 1
+$ -t -l it's\n\xff nonl
+! pr: '-l PAGE_LENGTH' invalid number of lines: 'it\\'s\\n\\377'
+exit 1
+$ -t -o +2 nonl
+|   no newline
+exit 0
+$ -t -o 2147483648 nonl
+! pr: '-o MARGIN' invalid line offset: '2147483648': Value too large for defined data type
+exit 1
+$ -t -o -0 nonl
+| no newline
+exit 0
+$ -t -o "" nonl
+! pr: '-o MARGIN' invalid line offset: ''
+exit 1
+$ -tn -N 2147483647 n5
+| 83647\t1
+| 83648\t2
+| 83647\t3
+| 83646\t4
+| 83645\t5
+exit 0
+$ -tn -N -2147483648 n5
+| 83648\t1
+| 83647\t2
+| 83646\t3
+| 83645\t4
+| 83644\t5
+exit 0
+$ -tn -N -2147483649 n5
+! pr: '-N NUMBER' invalid starting line number: '-2147483649': Value too large for defined data type
+exit 1
+$ -tn -N 2147483648 n5
+! pr: '-N NUMBER' invalid starting line number: '2147483648': Value too large for defined data type
+exit 1
+$ -t -n2 -N -12 n5
+| 12\t1
+| 11\t2
+| 10\t3
+| -9\t4
+| -8\t5
+exit 0
+$ -t -n3 -N -12 n5
+| -12\t1
+| -11\t2
+| -10\t3
+|  -9\t4
+|  -8\t5
+exit 0
+$ -t -n2 -N 98 n5
+| 98\t1
+| 99\t2
+| 00\t3
+| 01\t4
+| 02\t5
+exit 0
+$ -t -n:: nonl
+! pr: '-n' extra characters or invalid number in the argument: ':'
+! Try 'pr --help' for more information.
+exit 1
+$ -t -n:5x nonl
+! pr: '-n' extra characters or invalid number in the argument: '5x'
+! Try 'pr --help' for more information.
+exit 1
+$ -t -n- nonl
+|     1-no newline
+exit 0
+$ -t -n-3 nonl
+|   1-no newline
+exit 0
+$ -t -n+3 nonl
+|   1+no newline
+exit 0
+$ -t -n:-3 nonl
+! pr: '-n' extra characters or invalid number in the argument: '-3'
+! Try 'pr --help' for more information.
+exit 1
+$ -t -n:0 nonl
+! pr: '-n' extra characters or invalid number in the argument: '0'
+! Try 'pr --help' for more information.
+exit 1
+$ -t -n2147483648 nonl
+! pr: '-n' extra characters or invalid number in the argument: '2147483648': Value too large for defined data type
+! Try 'pr --help' for more information.
+exit 1
+$ -t -n00005 nonl
+|     1\tno newline
+exit 0
+$ -t -n\t4 nonl
+|    1\tno newline
+exit 0
+$ -t -n\xff3 nonl
+|   1\xffno newline
+exit 0
+$ -t -nt nonl
+|     1tno newline
+exit 0
+$ -t -n3t nonl
+! pr: '-n' extra characters or invalid number in the argument: '3t'
+! Try 'pr --help' for more information.
+exit 1
+$ -t -n:3 -n nonl
+|   1:no newline
+exit 0
+$ -t -n: -n nonl
+|     1:no newline
+exit 0
+$ -t -n:3 -n4 nonl
+|    1:no newline
+exit 0
+$ -tn n5 nonl
+|     1\t1
+|     2\t2
+|     3\t3
+|     4\t4
+|     5\t5
+|     1\tno newline
+exit 0
+$ -tn -N 5 nonl n5
+|     5\tno newline
+|     5\t1
+|     6\t2
+|     7\t3
+|     8\t4
+|     9\t5
+exit 0
+$ -N 3 -N 4 -tn nonl
+|     4\tno newline
+exit 0
+
+== letters
+$ -Z -l x nonl
+! pr: invalid option -- 'Z'
+! Try 'pr --help' for more information.
+exit 1
+$ -l x -Z nonl
+! pr: '-l PAGE_LENGTH' invalid number of lines: 'x'
+exit 1
+$ missing -Z
+! pr: invalid option -- 'Z'
+! Try 'pr --help' for more information.
+exit 1
+$ +x -Z
+! pr: invalid + argument 'x'
+exit 1
+$ -Z +x
+! pr: invalid option -- 'Z'
+! Try 'pr --help' for more information.
+exit 1
+$ -h
+! pr: option requires an argument -- 'h'
+! Try 'pr --help' for more information.
+exit 1
+$ -tl
+! pr: option requires an argument -- 'l'
+! Try 'pr --help' for more information.
+exit 1
+$ -N
+! pr: option requires an argument -- 'N'
+! Try 'pr --help' for more information.
+exit 1
+$ -o
+! pr: option requires an argument -- 'o'
+! Try 'pr --help' for more information.
+exit 1
+$ -h -t -l 12 nonl
+~ 2
+| 2026-03-04 05:06                        -t                        Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -tl5 nonl
+| no newline
+exit 0
+$ -thX nonl
+| no newline
+exit 0
+$ -to2 nonl
+|   no newline
+exit 0
+$ -n -l
+! pr: option requires an argument -- 'l'
+! Try 'pr --help' for more information.
+exit 1
+$ -tdn: n5
+|     1:1
+~ 1
+|     2:2
+~ 1
+|     3:3
+~ 1
+|     4:4
+~ 1
+|     5:5
+~ 1
+exit 0
+$ -Ttd ff
+| a
+| \x0cb
+~ 1
+| c
+~ 1
+exit 0
+$ -tT ff
+| a
+| b
+| c
+exit 0
+$ -l 5 -T ff
+| a
+| \x0cb
+| c
+exit 0
+$ -T -l 5 ff
+| a
+| \x0cb
+| c
+exit 0
+$ -1 -t n5
+# 1 5
+exit 0
+$ -1tn n5
+|     1\t1
+|     2\t2
+|     3\t3
+|     4\t4
+|     5\t5
+exit 0
+$ -dl 11 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+~ 8
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 2
+~ 8
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 3
+~ 8
+| 2026-03-04 05:06                        n5                        Page 4
+~ 2
+| 4
+~ 8
+| 2026-03-04 05:06                        n5                        Page 5
+~ 2
+| 5
+~ 6
+exit 0
+$ -dl 13 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+~ 8
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 2
+~ 8
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 3
+~ 8
+| 2026-03-04 05:06                        n5                        Page 4
+~ 2
+| 4
+~ 8
+| 2026-03-04 05:06                        n5                        Page 5
+~ 2
+| 5
+~ 6
+exit 0
+$ -dl 13 -F n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+~ 1
+| \x0c
+~ 1
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 2
+~ 1
+| \x0c
+~ 1
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 3
+~ 1
+| \x0c
+~ 1
+| 2026-03-04 05:06                        n5                        Page 4
+~ 2
+| 4
+~ 1
+| \x0c
+~ 1
+| 2026-03-04 05:06                        n5                        Page 5
+~ 2
+| 5
+~ 1
+|- \x0c
+exit 0
+$ -dl 16 -F two
+~ 2
+| 2026-03-04 05:06                       two                        Page 1
+~ 2
+| x
+~ 1
+| y
+~ 2
+|- \x0c
+exit 0
+$ -dl 16 -F nonl
+~ 2
+| 2026-03-04 05:06                       nonl                       Page 1
+~ 2
+| no newline
+~ 1
+|- \x0c
+exit 0
+$ -dl 16 -F ff
+~ 2
+| 2026-03-04 05:06                        ff                        Page 1
+~ 2
+| a
+~ 1
+| \x0c
+~ 1
+| 2026-03-04 05:06                        ff                        Page 2
+~ 2
+| b
+~ 1
+| c
+~ 2
+|- \x0c
+exit 0
+$ -dl 16 -F ff1
+~ 2
+| 2026-03-04 05:06                       ff1                        Page 1
+~ 4
+|- \x0c
+exit 0
+$ -Fl 14 ff1
+~ 2
+| 2026-03-04 05:06                       ff1                        Page 1
+~ 3
+|- \x0c
+exit 0
+$ -dl 14 -F two
+~ 2
+| 2026-03-04 05:06                       two                        Page 1
+~ 2
+| x
+~ 1
+| y
+~ 1
+|- \x0c
+exit 0
+$ -dFtl 14 two
+| x
+~ 1
+| y
+~ 1
+exit 0
+$ -\xff n5
+! pr: invalid option -- '\xff'
+! Try 'pr --help' for more information.
+exit 1
+
+== text
+$ -t back
+| a
+| ab\x08\x08c
+| \t\x08\x08b
+| \x01c\x08
+~ 2
+| \x0cx\x08
+exit 0
+$ -t -n -o 3 back
+|        1\ta
+|        2\tab\x08\x08c
+|        3\t\t\x08\x08b
+|        4\t\x01c\x08
+|        5\t
+|        6\t
+| \x0c       7\tx\x08
+exit 0
+$ -l 14 back
+~ 2
+| 2026-03-04 05:06                       back                       Page 1
+~ 2
+| a
+| ab\x08\x08c
+| \t\x08\x08b
+| \x01c\x08
+~ 7
+| 2026-03-04 05:06                       back                       Page 2
+~ 13
+| 2026-03-04 05:06                       back                       Page 3
+~ 2
+| x\x08
+~ 8
+exit 0
+$ -t cr
+| a\x0d\x08b\x00\x7f\xff\x08c
+exit 0
+$ -t -n: cr
+|     1:a\x0d\x08b\x00\x7f\xff\x08c
+exit 0
+$ -l 1 -t -d back
+| a
+~ 1
+| ab\x08\x08c
+~ 1
+| \t\x08\x08b
+~ 1
+| \x01c\x08
+~ 4
+| \x0cx\x08
+exit 0
+$ -l 2 -t full
+| 1
+| 2
+| 3
+exit 0
+$ -l 12 two
+~ 2
+| 2026-03-04 05:06                       two                        Page 1
+~ 2
+| x
+| y
+~ 5
+exit 0
+$ -l 12 +2 two
+exit 0
+$ -l 12 +3 ff
+exit 0
+$ -l 12 +2 ff1
+exit 0
+$ -l 12 +3 ff1
+! pr: starting page number 3 exceeds page count 2
+exit 0
+$ +2 empty
+! pr: starting page number 2 exceeds page count 1
+exit 0
+$ -t +2 ffe2
+exit 0
+$ -h \x01 -l 12 nonl
+~ 2
+| 2026-03-04 05:06                         \x01                         Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -h \t -l 12 nonl
+~ 2
+| 2026-03-04 05:06                         \t                         Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -h \x7f -l 12 nonl
+~ 2
+| 2026-03-04 05:06                         \x7f                         Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -h \x80\x81\x82 -l 12 nonl
+~ 2
+| 2026-03-04 05:06                       \x80\x81\x82                        Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -l 12 -h xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx nonl
+~ 2
+| 2026-03-04 05:06 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -l 12 -h xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx nonl
+~ 2
+| 2026-03-04 05:06 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -l 12 -o 2 -h xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx nonl
+|  \s
+~ 1
+|   2026-03-04 05:06 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Page 1
+~ 2
+|   no newline
+~ 6
+exit 0
+$ -t missing a\sb no\snne n5/ "" it's c:d n5
+| spaced
+# 1 5
+! pr: missing: No such file or directory
+! pr: 'no nne': No such file or directory
+! pr: n5/: Not a directory
+! pr: '': No such file or directory
+! pr: "it's": No such file or directory
+! pr: 'c:d': No such file or directory
+exit 1
+
+== environment
+$ -l 12 link
+~ 2
+| 2026-03-04 05:06                       link                       Page 1
+~ 2
+| 1
+| 2
+~ 7
+| 2026-03-04 05:06                       link                       Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                       link                       Page 3
+~ 2
+| 5
+~ 6
+exit 0
+$ -l 12 n5
+posix 1
+~ 2
+| Mar  4 05:06 2026                       n5                        Page 1
+~ 2
+| 1
+| 2
+~ 7
+| Mar  4 05:06 2026                       n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| Mar  4 05:06 2026                       n5                        Page 3
+~ 2
+| 5
+~ 6
+exit 0
+$ -t n5 -n
+posix
+|     1\t1
+|     2\t2
+|     3\t3
+|     4\t4
+|     5\t5
+exit 0
+$ -l 12 nonl
+tz is
+~ 2
+| 2026-03-04 05:06                       nonl                       Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -l 12 nonl
+tz is UTC0
+~ 2
+| 2026-03-04 05:06                       nonl                       Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+$ -l 12 nonl
+tz unset
+~ 2
+| 2026-03-04 05:06                       nonl                       Page 1
+~ 2
+| no newline
+~ 6
+exit 0
+
+== lost
+$ -t n5
+full
+! pr: write error: No space left on device
+exit 1
+$ -t n5 missing
+full
+! pr: missing: No such file or directory
+! pr: write error
+exit 1
+$ -t missing n5
+full
+! pr: missing: No such file or directory
+! pr: write error: No space left on device
+exit 1
+$ -t n5 missing n5
+full
+! pr: missing: No such file or directory
+! pr: write error: No space left on device
+exit 1
+$ -t n5 .
+full
+! pr: .: Is a directory
+! pr: write error
+exit 1
+$ +9 n5
+full
+! pr: starting page number 9 exceeds page count 1
+exit 0
+$ -t empty
+full
+exit 0
+$ missing
+full
+! pr: missing: No such file or directory
+exit 1
+$ -Z
+full
+! pr: invalid option -- 'Z'
+! Try 'pr --help' for more information.
+exit 1
+$ -t k
+full
+! pr: write error: No space left on device
+exit 1
+$ -t k missing
+full
+! pr: missing: No such file or directory
+! pr: write error
+exit 1
+
+== mixed
+$ -l 1 -n:2 r0
+| \x0c\x0c\x0c 1:
+|  2:a\x08
+exit 0
+$ -l 5 -t r1
+~ 2
+| \ta
+~ 1
+| aa
+|- \x0c
+exit 0
+$ -l 16 -N7 +3:4 r2
+~ 2
+| 2026-03-04 05:06                        r2                        Page 3
+~ 4
+| \t
+~ 8
+exit 0
+$ -l 5 -N7 +3:4 r3
+! pr: starting page number 3 exceeds page count 2
+exit 0
+$ -l 12 -t -T -F -n:2 r4
+|  1:
+|  2:a
+|  3:aa
+|  4:
+|  5:a
+|  6:
+|  7:aaaa
+exit 0
+$ -l 13 -d r5
+~ 2
+| 2026-03-04 05:06                        r5                        Page 1
+~ 11
+| 2026-03-04 05:06                        r5                        Page 2
+~ 11
+| 2026-03-04 05:06                        r5                        Page 3
+~ 11
+| 2026-03-04 05:06                        r5                        Page 4
+~ 11
+| 2026-03-04 05:06                        r5                        Page 5
+~ 2
+| a\x08
+~ 8
+| 2026-03-04 05:06                        r5                        Page 6
+~ 2
+| \ta
+~ 8
+| 2026-03-04 05:06                        r5                        Page 7
+~ 2
+| a
+~ 8
+| 2026-03-04 05:06                        r5                        Page 8
+~ 11
+| 2026-03-04 05:06                        r5                        Page 9
+~ 2
+| a
+~ 6
+exit 0
+$ -l 5 -T -o1 r6
+|  a
+|  a
+| \x0c\s
+| \s
+| \x0c\s
+|  \t\x08
+| \x0c a
+exit 0
+$ -l 2 r7
+| \t
+~ 1
+| \x0c\t
+~ 2
+| \x0c
+|- \x0c\x0c
+exit 0
+$ -l 12 -d r8
+~ 2
+| 2026-03-04 05:06                        r8                        Page 1
+~ 11
+| 2026-03-04 05:06                        r8                        Page 2
+~ 2
+| a
+~ 8
+| 2026-03-04 05:06                        r8                        Page 3
+~ 2
+| \t
+~ 8
+| 2026-03-04 05:06                        r8                        Page 4
+~ 11
+| 2026-03-04 05:06                        r8                        Page 5
+~ 2
+| aa
+~ 8
+| 2026-03-04 05:06                        r8                        Page 6
+~ 11
+| 2026-03-04 05:06                        r8                        Page 7
+~ 2
+| a\x08
+~ 6
+exit 0
+$ -l 14 -d r9
+~ 2
+| 2026-03-04 05:06                        r9                        Page 1
+~ 2
+| a
+~ 10
+| 2026-03-04 05:06                        r9                        Page 2
+~ 2
+| a
+~ 1
+| a
+~ 8
+| 2026-03-04 05:06                        r9                        Page 3
+~ 2
+| a
+~ 10
+| 2026-03-04 05:06                        r9                        Page 4
+~ 13
+| 2026-03-04 05:06                        r9                        Page 5
+~ 2
+| \t
+~ 10
+| 2026-03-04 05:06                        r9                        Page 6
+~ 13
+| 2026-03-04 05:06                        r9                        Page 7
+~ 13
+| 2026-03-04 05:06                        r9                        Page 8
+~ 2
+| a
+~ 8
+exit 0
+$ -l 16 -t -d r10
+| \x0c
+~ 3
+| a
+~ 1
+| aa\x08a
+~ 1
+exit 0
+$ -l 15 -d -N7 r11
+~ 2
+| 2026-03-04 05:06                       r11                        Page 1
+~ 2
+| a
+~ 10
+| 2026-03-04 05:06                       r11                        Page 2
+~ 11
+exit 0
+$ -l 3 -F -n:2 r12
+|  1:
+|  2:
+|  3:
+|  4:a
+| \x0c 5:
+exit 0
+$ -l 11 -T -d +3 r13
+! pr: starting page number 3 exceeds page count 1
+exit 0
+$ -l 5 r14
+~ 2
+|- \x0c
+exit 0
+$ -l 1 -F -n:2 r15
+|  1:
+|  2:a\x08a
+| \x0c 3:\t
+|  4:
+|  5:a
+|  6:
+|  7:
+|  8:
+|  9:
+exit 0
+$ -l 16 -d -n:2 -o1 r16
+| \s
+~ 1
+|  2026-03-04 05:06                       r16                        Page 1
+~ 2
+|   1:
+~ 1
+|   2:
+~ 8
+| \s
+~ 1
+|  2026-03-04 05:06                       r16                        Page 2
+~ 2
+|   3:a
+~ 10
+| \s
+~ 1
+|  2026-03-04 05:06                       r16                        Page 3
+~ 13
+| \s
+~ 1
+|  2026-03-04 05:06                       r16                        Page 4
+~ 2
+|   4:
+~ 1
+|   5:a
+~ 1
+|   6:
+~ 6
+| \s
+~ 1
+|  2026-03-04 05:06                       r16                        Page 5
+~ 2
+|   7:
+~ 10
+| \s
+~ 1
+|  2026-03-04 05:06                       r16                        Page 6
+~ 2
+|   8:a
+~ 10
+exit 0
+$ -l 14 -t -n:2 -N7 r17
+|  7:
+|  8:\t
+|  9:
+| 10:aaa
+| \x0c\x0c\x0c11:
+| \x0c12:
+| 13:aa
+| \x0c\x0c14:a
+exit 0
+$ -l 13 -F -n:2 +3:4 r18
+~ 2
+| 2026-03-04 05:06                       r18                        Page 3
+~ 2
+|  5:
+|  6:
+|  7:
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r18                        Page 4
+~ 2
+|  8:a\x08
+|- \x0c
+exit 0
+$ -l 14 +2:2 r19
+~ 2
+| 2026-03-04 05:06                       r19                        Page 2
+~ 2
+| \ta
+~ 8
+exit 0
+$ -l 11 -n:2 +3 r20
+~ 2
+| 2026-03-04 05:06                       r20                        Page 3
+~ 2
+|  3:
+~ 7
+| 2026-03-04 05:06                       r20                        Page 4
+~ 2
+|  4:a
+~ 7
+| 2026-03-04 05:06                       r20                        Page 5
+~ 2
+|  5:
+~ 7
+| 2026-03-04 05:06                       r20                        Page 6
+~ 2
+|  6:
+~ 7
+| 2026-03-04 05:06                       r20                        Page 7
+~ 2
+|  7:\t\t
+~ 7
+| 2026-03-04 05:06                       r20                        Page 8
+~ 2
+|  8:a\x08a\x08a
+~ 5
+exit 0
+$ -l 5 -T -n:2 -o1 r21
+|   1:
+|   2:
+| \x0c  3:a
+| \x0c  4:aa
+| \x0c  5:
+exit 0
+$ -l 14 -n:2 +3:4 r22
+~ 2
+| 2026-03-04 05:06                       r22                        Page 3
+~ 2
+|  5:a
+~ 10
+| 2026-03-04 05:06                       r22                        Page 4
+~ 2
+|  6:
+~ 8
+exit 0
+$ -l 2 r23
+~ 1
+| a
+| \t
+| \x0caa\t
+~ 2
+| \x0ca
+~ 3
+exit 0
+$ -l 5 -d r24
+| a
+~ 1
+| aa\x08
+|- \x0c
+exit 0
+$ -l 14 -n:2 -o1 r25
+| \s
+~ 1
+|  2026-03-04 05:06                       r25                        Page 1
+~ 2
+|   1:
+|   2:
+|   3:
+|   4:
+~ 5
+| \s
+~ 1
+|  2026-03-04 05:06                       r25                        Page 2
+~ 2
+|   5:
+|   6:a\t
+|   7:\t\t
+~ 6
+| \s
+~ 1
+|  2026-03-04 05:06                       r25                        Page 3
+~ 2
+|   8:a
+|   9:
+|  10:
+|  11:
+~ 5
+exit 0
+$ -l 5 -d r26
+~ 2
+| a\x08
+~ 1
+| aaa
+~ 1
+| \x0ca
+~ 1
+exit 0
+$ -l 14 r27
+~ 2
+| 2026-03-04 05:06                       r27                        Page 1
+~ 13
+| 2026-03-04 05:06                       r27                        Page 2
+~ 13
+| 2026-03-04 05:06                       r27                        Page 3
+~ 13
+| 2026-03-04 05:06                       r27                        Page 4
+~ 2
+| a
+| a\x08
+~ 9
+| 2026-03-04 05:06                       r27                        Page 5
+~ 11
+exit 0
+$ -l 11 +3:4 r28
+~ 2
+| 2026-03-04 05:06                       r28                        Page 3
+~ 2
+| a
+~ 7
+| 2026-03-04 05:06                       r28                        Page 4
+~ 2
+| a
+~ 5
+exit 0
+$ -l 12 -n:2 -o1 r29
+| \s
+~ 1
+|  2026-03-04 05:06                       r29                        Page 1
+~ 2
+|   1:
+|   2:
+~ 5
+| \s
+~ 1
+|  2026-03-04 05:06                       r29                        Page 2
+~ 2
+|   3:
+|   4:
+~ 5
+| \s
+~ 1
+|  2026-03-04 05:06                       r29                        Page 3
+~ 2
+|   5:a
+~ 6
+| \s
+~ 1
+|  2026-03-04 05:06                       r29                        Page 4
+~ 2
+|   6:
+|   7:a\x08a
+~ 5
+| \s
+~ 1
+|  2026-03-04 05:06                       r29                        Page 5
+~ 2
+|   8:
+|   9:
+~ 5
+| \s
+~ 1
+|  2026-03-04 05:06                       r29                        Page 6
+~ 2
+|  10:
+~ 6
+exit 0
+$ -l 11 -t -F -n:2 -N7 r30
+|  7:
+|  8:
+|  9:aa
+| \x0c10:\t
+| \x0c11:
+| \x0c12:aa\t\x08
+| 13:
+| 14:a\x08a
+exit 0
+$ -l 12 -F r31
+~ 2
+| 2026-03-04 05:06                       r31                        Page 1
+~ 2
+| a
+| a\x08
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r31                        Page 2
+~ 3
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r31                        Page 3
+~ 3
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r31                        Page 4
+~ 3
+| a
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r31                        Page 5
+~ 3
+|- \x0c
+exit 0
+$ -l 2 -t -d -n:2 r32
+|  1:
+~ 1
+|  2:a\x08
+~ 1
+|  3:a
+| \x0c\x0c\x0c 4:\t
+| \x0c\x0c 5:a
+exit 0
+$ -l 5 -o1 r33
+| \s
+| \s
+| \x0c\x0c\s
+exit 0
+$ -l 15 -t -N7 +2 r34
+| a
+~ 2
+| \x0c\x0c
+| \x0ca
+exit 0
+$ -l 15 -n:2 r35
+~ 2
+| 2026-03-04 05:06                       r35                        Page 1
+~ 2
+|  1:\t
+|  2:
+|  3:
+|  4:
+~ 6
+exit 0
+$ -l 13 -t -F -N7 +3 r36
+exit 0
+$ -l 14 -o1 r37
+| \s
+~ 1
+|  2026-03-04 05:06                       r37                        Page 1
+~ 11
+| \s
+~ 1
+|  2026-03-04 05:06                       r37                        Page 2
+~ 2
+| \s
+| \s
+| \s
+|  a
+~ 5
+exit 0
+$ -l 2 -F +1:1 r38
+| \t
+| a
+exit 0
+$ -l 5 -o1 r39
+| \s
+| \s
+| \s
+| \x0c\s
+| \s
+exit 0
+
+== more mixed
+$ -l 5 -t -d r40
+~ 6
+| \x0c\x0c
+~ 1
+| \x0c
+~ 1
+| a
+~ 15
+exit 0
+$ -l 1 -n:2 -o1 r41
+|   1:
+|   2:
+| \x0c  3:
+|   4:
+|   5:a\ta
+| \x0c  6:\t
+|   7:
+exit 0
+$ -l 16 r42
+~ 2
+| 2026-03-04 05:06                       r42                        Page 1
+~ 5
+| \t
+| aa\x08a\x08
+~ 8
+| 2026-03-04 05:06                       r42                        Page 2
+~ 13
+exit 0
+$ -l 16 -t -F -n:2 r43
+|  1:aa
+|  2:a
+| \x0c 3:\t
+|  4:
+|  5:
+|  6:a
+| \x0c\x0c 7:
+| \x0c 8:
+|- \x0c
+exit 0
+$ -l 16 -T -o1 r44
+| \s
+|  a
+|  a
+| \s
+| \s
+|  a\x08
+|  \ta
+exit 0
+$ -l 14 -d r45
+~ 2
+| 2026-03-04 05:06                       r45                        Page 1
+~ 2
+| a
+~ 10
+| 2026-03-04 05:06                       r45                        Page 2
+~ 2
+| a
+~ 1
+| a
+~ 8
+| 2026-03-04 05:06                       r45                        Page 3
+~ 13
+| 2026-03-04 05:06                       r45                        Page 4
+~ 2
+| a
+~ 1
+| a\t
+~ 6
+exit 0
+$ -l 1 -t -F r46
+~ 4
+| a
+| \x0c\t
+~ 2
+| a
+| \x0ca
+| a
+exit 0
+$ -l 15 -t -N7 r47
+~ 1
+| \x0c\t\x08\t
+~ 1
+exit 0
+$ -l 13 r48
+~ 2
+| 2026-03-04 05:06                       r48                        Page 1
+~ 2
+| a\x08aa
+~ 9
+| 2026-03-04 05:06                       r48                        Page 2
+~ 2
+| a
+~ 9
+| 2026-03-04 05:06                       r48                        Page 3
+~ 12
+| 2026-03-04 05:06                       r48                        Page 4
+~ 3
+| a\t
+~ 8
+| 2026-03-04 05:06                       r48                        Page 5
+~ 2
+| \t
+~ 7
+exit 0
+$ -l 13 -t -n:2 -N7 +3 r49
+|- \x0c
+exit 0
+$ -l 12 -o1 +2:2 r50
+| \s
+~ 1
+|  2026-03-04 05:06                       r50                        Page 2
+~ 9
+exit 0
+$ -l 1 -t -n:2 -N7 r51
+|  7:\taa\x08
+|  8:
+exit 0
+$ -l 15 -t -F r52
+| \ta
+| aa
+| \x0ca
+~ 1
+| aa
+~ 2
+|- \x0c
+exit 0
+$ -l 3 -n:2 -o1 r53
+|   1:\t
+| \x0c  2:
+|   3:\taa
+|   4:a\ta\x08
+| \x0c  5:
+|   6:a\x08
+|- \x0c
+exit 0
+$ -l 11 -F r54
+~ 2
+| 2026-03-04 05:06                       r54                        Page 1
+~ 3
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r54                        Page 2
+~ 2
+| \t
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r54                        Page 3
+~ 3
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r54                        Page 4
+~ 2
+| \t
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r54                        Page 5
+~ 2
+| a
+|- \x0c
+exit 0
+$ -l 11 -F +3:3 r55
+~ 2
+| 2026-03-04 05:06                       r55                        Page 3
+~ 3
+|- \x0c
+exit 0
+$ -l 1 -t -n:2 r56
+|  1:
+|  2:a\x08a
+|  3:
+|  4:
+exit 0
+$ -l 12 -T r57
+~ 1
+| \t
+~ 1
+| aa
+~ 1
+exit 0
+$ -l 5 -n:2 -N7 +1:2 r58
+|  7:a
+|- \x0c
+exit 0
+$ -l 2 -t +2:2 r59
+~ 2
+exit 0
+$ -l 13 -d -F -n:2 -o1 -N7 r60
+| \s
+~ 1
+|  2026-03-04 05:06                       r60                        Page 1
+~ 2
+|   7:
+~ 1
+| \x0c\s
+~ 1
+|  2026-03-04 05:06                       r60                        Page 2
+~ 2
+|   8:
+~ 1
+| \x0c\s
+~ 1
+|  2026-03-04 05:06                       r60                        Page 3
+~ 2
+|   9:
+~ 1
+| \x0c\s
+~ 1
+|  2026-03-04 05:06                       r60                        Page 4
+~ 2
+|  10:\t
+~ 1
+| \x0c\s
+~ 1
+|  2026-03-04 05:06                       r60                        Page 5
+~ 2
+|  11:a\x08
+~ 1
+| \x0c\s
+~ 1
+|  2026-03-04 05:06                       r60                        Page 6
+~ 2
+|  12:\t
+~ 1
+| \x0c\s
+~ 1
+|  2026-03-04 05:06                       r60                        Page 7
+~ 2
+|  13:a
+~ 1
+|- \x0c
+exit 0
+$ -l 16 r61
+~ 2
+| 2026-03-04 05:06                       r61                        Page 1
+~ 15
+| 2026-03-04 05:06                       r61                        Page 2
+~ 2
+| \t
+~ 12
+| 2026-03-04 05:06                       r61                        Page 3
+~ 2
+| a
+~ 10
+exit 0
+$ -l 12 -t -F -n:2 r62
+|  1:
+|  2:
+|  3:
+|  4:aa\x08
+|  5:
+| \x0c 6:a
+exit 0
+$ -l 14 -t -d -n:2 r63
+| \x0c 1:\t
+~ 1
+|  2:
+~ 1
+|  3:\t
+~ 1
+|  4:a
+| \x0c 5:a\t
+~ 1
+|  6:
+~ 1
+|  7:a
+~ 1
+| \x0c 8:
+~ 1
+|  9:
+~ 1
+| 10:a
+~ 1
+exit 0
+$ -l 13 -d -F r64
+~ 2
+| 2026-03-04 05:06                       r64                        Page 1
+~ 2
+| a
+~ 1
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r64                        Page 2
+~ 2
+| \t\ta
+~ 1
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r64                        Page 3
+~ 4
+| \x0c
+~ 1
+| 2026-03-04 05:06                       r64                        Page 4
+~ 2
+| a
+~ 1
+|- \x0c
+exit 0
+$ -l 13 -t r65
+| \x0c
+| a\x08
+| \x0c
+| \x0c\x0c
+|- \x0c
+exit 0
+$ -l 1 -t -d -F +1 r66
+~ 2
+| a
+~ 1
+| a\t
+| \x0c\x0c\t
+~ 1
+exit 0
+$ -l 2 r67
+| \ta
+| \x0c\x0ca
+| a
+| \x0c
+exit 0
+$ -l 2 -N7 r68
+~ 1
+| \t
+| \x0c\x0c
+~ 2
+|- \x0c
+exit 0
+$ -l 3 r69
+| aa\x08
+| a
+| \x0c\x0ca
+exit 0
+$ -l 12 -t r70
+| \x0c\x0c
+exit 0
+$ -l 3 -n:2 r71
+|  1:a
+|  2:a
+|  3:
+|  4:
+|  5:
+|  6:
+|  7:a
+|- \x0c
+exit 0
+$ -l 5 -T +1:1 r72
+~ 2
+|- \x0c
+exit 0
+$ -l 1 +2:3 r73
+| a
+|- \x0c
+exit 0
+$ -l 14 -T r74
+| a
+~ 3
+| \t
+| a
+| a
+exit 0
+$ -l 12 -n:2 r75
+~ 2
+| 2026-03-04 05:06                       r75                        Page 1
+~ 11
+| 2026-03-04 05:06                       r75                        Page 2
+~ 11
+| 2026-03-04 05:06                       r75                        Page 3
+~ 2
+|  1:
+~ 8
+| 2026-03-04 05:06                       r75                        Page 4
+~ 11
+| 2026-03-04 05:06                       r75                        Page 5
+~ 2
+|  2:\t
+|  3:
+~ 7
+| 2026-03-04 05:06                       r75                        Page 6
+~ 11
+| 2026-03-04 05:06                       r75                        Page 7
+~ 11
+| 2026-03-04 05:06                       r75                        Page 8
+~ 2
+|  4:
+|  5:a
+~ 7
+| 2026-03-04 05:06                       r75                        Page 9
+~ 2
+|  6:
+~ 6
+exit 0
+$ -l 14 r76
+~ 2
+| 2026-03-04 05:06                       r76                        Page 1
+~ 13
+| 2026-03-04 05:06                       r76                        Page 2
+~ 2
+| \ta\x08
+| a
+~ 1
+| aa
+~ 7
+| 2026-03-04 05:06                       r76                        Page 3
+~ 2
+| \ta
+~ 10
+| 2026-03-04 05:06                       r76                        Page 4
+~ 3
+| a
+~ 7
+exit 0
+$ -l 14 r77
+~ 2
+| 2026-03-04 05:06                       r77                        Page 1
+~ 13
+| 2026-03-04 05:06                       r77                        Page 2
+~ 2
+| a
+~ 10
+| 2026-03-04 05:06                       r77                        Page 3
+~ 3
+| aa
+~ 7
+exit 0
+$ -l 14 r78
+~ 2
+| 2026-03-04 05:06                       r78                        Page 1
+~ 5
+| a
+~ 7
+| 2026-03-04 05:06                       r78                        Page 2
+~ 5
+| a
+~ 7
+| 2026-03-04 05:06                       r78                        Page 3
+~ 13
+| 2026-03-04 05:06                       r78                        Page 4
+~ 13
+| 2026-03-04 05:06                       r78                        Page 5
+~ 2
+| a\x08
+| a
+~ 9
+| 2026-03-04 05:06                       r78                        Page 6
+~ 11
+exit 0
+$ -l 16 -t -F -n:2 -o1 r79
+|   1:
+|   2:
+| \x0c\x0c  3:
+|   4:a
+|   5:
+|   6:
+|   7:
+|   8:
+|   9:
+|  10:a
+|  11:a
+|  12:a
+|  13:a
+exit 0

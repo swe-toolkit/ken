@@ -1,0 +1,2032 @@
+# `pr`: split text into pages
+
+`pr` writes text files as pages with a header, as GNU `pr` 9.7 does for one column
+of text with `LC_ALL=C` and the zone UTC:
+
+```sh
+ken run examples/pr/pr.ken.md -- [+FIRST[:LAST]] [-dFfrtT] [-h TITLE] \
+  [-l LINES] [-n[SEP][DIGITS]] [-N NUMBER] [-o MARGIN] [--] [FILE]...
+```
+
+| Option | Effect |
+|---|---|
+| `+FIRST[:LAST]` | write only these pages |
+| `-d` | write a blank line after each line |
+| `-F`, `-f` | end a page with a form feed, not with blank lines |
+| `-h TITLE` | put TITLE in the header in place of the file's name |
+| `-l LINES` | the length of a page, 66 without this option |
+| `-n[SEP][DIGITS]` | number the lines, in DIGITS places (5) and then SEP (a tab) |
+| `-N NUMBER` | give this number to the first line that is written |
+| `-o MARGIN` | start each line with so many spaces |
+| `-r` | do not say which files cannot be opened |
+| `-t` | write no header and no blank lines around a page, but keep form feeds |
+| `-T` | as `-t`, and leave out form feeds |
+
+With no FILE, or where FILE is `-`, it reads standard input. A file is read and
+written a piece at a time, so it need not fit in memory, and neither need a line.
+
+## Contents
+
+1. [The entry point](#the-entry-point)
+2. [Options](#options)
+3. [Numbers in arguments](#numbers-in-arguments)
+4. [The pages to write](#the-pages-to-write)
+5. [The layout of a page](#the-layout-of-a-page)
+6. [Pieces of text](#pieces-of-text)
+7. [Where the text stands](#where-the-text-stands)
+8. [Line numbers](#line-numbers)
+9. [The header](#the-header)
+10. [The time in the header](#the-time-in-the-header)
+11. [The files in turn](#the-files-in-turn)
+12. [Reading and writing](#reading-and-writing)
+13. [Messages](#messages)
+14. [Exit codes](#exit-codes)
+15. [Divergences from GNU](#divergences-from-gnu)
+16. [Time and memory](#time-and-memory)
+17. [Authoring findings](#authoring-findings)
+
+## The entry point
+
+The program declares `program capabilities FS APartial FollowWithinScope`: it can
+read files under the working directory and cannot write them. It follows a symbolic
+link that stays there.
+
+All arguments are read before the first file is opened, so a wrong one leaves
+nothing written.
+
+```ken
+program capabilities FS APartial FollowWithinScope
+
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Arguments (process_arguments)
+
+import Capability.Process.Environment (environment_value, process_environment)
+
+import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle)
+
+import Capability.System.ErrorText
+  (LostOutput,
+    NoneLost,
+    after_message,
+    after_write,
+    io_error_errno,
+    io_error_text,
+    resource_io_error,
+    write_error_text)
+
+import Capability.System.IO
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readFileChunk,
+    readStdinChunk,
+    repeat_turns)
+
+import Capability.System.Resource
+  (ResourceBodyErr,
+    ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
+    resourceMetadata,
+    resource_as_error,
+    resource_bracket_end,
+    withBuffer,
+    withResource)
+
+import Capability.Time.WallClock (wall_now)
+
+import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
+
+import Data.Filesystem.Metadata (metadata_modified)
+
+import Data.Sums.Combinators (is_some)
+
+import Data.Text.OperandQuote (quote_operand_bytes)
+
+import Data.Text.ShellEscape (shell_escape_bytes)
+
+import Data.Time.CivilDate
+  (UtcDateTime, utc_clock, utc_clock_text, utc_date, utc_date_text, utc_from_unix)
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console, Clock] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match read_arguments no_options (process_arguments input) {
+        Err problem ↦ refuse problem;
+        Ok options ↦
+          match unknown_zone options (environment_value b"TZ" (process_environment input)) {
+            Some problem ↦ refuse problem;
+            None ↦
+              run
+                cap
+                options
+                (is_some
+                  Bytes
+                  (environment_value b"POSIXLY_CORRECT" (process_environment input)))
+          }
+      }
+  }
+```
+
+## Options
+
+Options and `+FIRST` may stand before, between and after the FILEs, until `--`,
+whatever `POSIXLY_CORRECT` says. Letters may share an argument, as in `-tn5`. `-h`,
+`-l`, `-N` and `-o` take the rest of their argument or the next one, and `-n` takes
+only the rest of its own. Where an option is given twice, the last one counts, but
+`-n` without a separator or a width keeps the earlier one.
+
+`-1` is accepted, once, since one column is what the tool writes. Every other
+option of GNU is refused by its name.
+
+The arguments are read in order, and the first one that is refused is reported.
+
+```ken
+-- The length of a page; for `-t` and `-T`, whether a form feed is kept; `-d`; `-F`.
+data Look = MkLook Int (Option Bool) Bool Bool
+
+-- `-n` with its separator and width; `-N`; `-o`; `-h`.
+data Marks = MkMarks (Option Numbering) (Option Int) Int (Option Bytes)
+
+data Numbering = MkNumbering Bytes Int
+
+-- The first page to write, and the last.
+data Range = MkRange Int (Option Int)
+
+-- `-r`, and whether `-1` was given.
+data Switches = MkSwitches Bool Bool
+
+-- The FILEs stand in reverse.
+data Options = MkOptions Look Marks (Option Range) Switches (List Bytes)
+
+const no_options : Options =
+  MkOptions
+    (MkLook 66 (None Bool) False False)
+    (MkMarks (None Numbering) (None Int) 0 (None Bytes))
+    (None Range)
+    (MkSwitches False False)
+    (Nil Bytes)
+
+-- What an option still needs from the next argument.
+data Need = ForLength | ForTitle | ForNumber | ForMargin
+
+data Step = Continue Options | Wants Need Options | OnlyFilesFollow | Stop Bytes
+
+fn read_arguments (seen : Options) (argv : List Bytes) : Result Bytes Options =
+  match argv {
+    Nil ↦ Ok Bytes Options seen;
+    Cons first rest ↦
+      match read_argument seen first {
+        Stop problem ↦ Err Bytes Options problem;
+        OnlyFilesFollow ↦ Ok Bytes Options (with_files seen rest);
+        Continue options ↦ read_arguments options rest;
+        Wants need options ↦
+          match rest {
+            Nil ↦ Err Bytes Options (no_value need);
+            Cons value more ↦
+              match supply need options value {
+                Err problem ↦ Err Bytes Options problem;
+                Ok supplied ↦ read_arguments supplied more
+              }
+          }
+      }
+  }
+
+fn read_argument (seen : Options) (argument : Bytes) : Step =
+  match bytes_to_list argument {
+    Nil ↦ Continue (with_file seen argument);
+    Cons first letters ↦
+      match first {
+        43 ↦ read_pages seen argument letters;
+        45 ↦
+          match letters {
+            Nil ↦ Continue (with_file seen argument);
+            Cons second name ↦
+              match second {
+                45 ↦
+                  match name {
+                    Nil ↦ OnlyFilesFollow;
+                    Cons _ _ ↦ Stop (misuse (in_ticks b"unrecognized option " argument))
+                  };
+                _ ↦ read_letters seen letters
+              }
+          };
+        _ ↦ Continue (with_file seen argument)
+      }
+  }
+
+fn read_letters (seen : Options) (letters : List UInt8) : Step =
+  match letters {
+    Nil ↦ Continue seen;
+    Cons letter more ↦
+      match letter {
+        49 ↦
+          match one_column_given seen {
+            True ↦ Stop (not_supported letter);
+            False ↦ read_letters (with_one_column seen) more
+          };
+        70 ↦ read_letters (with_look seen (look_feed (look_of seen))) more;
+        78 ↦ with_value ForNumber seen more;
+        84 ↦ read_letters (with_look seen (look_plain False (look_of seen))) more;
+        100 ↦ read_letters (with_look seen (look_double (look_of seen))) more;
+        102 ↦ read_letters (with_look seen (look_feed (look_of seen))) more;
+        104 ↦ with_value ForTitle seen more;
+        108 ↦ with_value ForLength seen more;
+        110 ↦ continued (read_numbering seen more);
+        111 ↦ with_value ForMargin seen more;
+        114 ↦ read_letters (with_quiet seen) more;
+        116 ↦ read_letters (with_look seen (look_plain True (look_of seen))) more;
+        _ ↦
+          match is_member letter b"023456789DJSWaceimsvw" {
+            True ↦ Stop (not_supported letter);
+            False ↦ Stop (misuse (in_ticks b"invalid option -- " (one_octet letter)))
+          }
+      }
+  }
+
+fn with_value (need : Need) (seen : Options) (more : List UInt8) : Step =
+  match more {
+    Nil ↦ Wants need seen;
+    Cons _ _ ↦ continued (supply need seen (list_to_bytes more))
+  }
+
+fn continued (options : Result Bytes Options) : Step =
+  match options {
+    Err problem ↦ Stop problem;
+    Ok next ↦ Continue next
+  }
+
+fn no_value (need : Need) : Bytes =
+  misuse
+    (in_ticks
+      b"option requires an argument -- "
+      (match need {
+        ForLength ↦ b"l";
+        ForTitle ↦ b"h";
+        ForNumber ↦ b"N";
+        ForMargin ↦ b"o"
+      }))
+
+fn not_supported (letter : UInt8) : Bytes =
+  bytes_concat b"option -" (bytes_concat (one_octet letter) b" is not supported")
+```
+
+These functions put one more thing into the options.
+
+```ken
+fn look_of (seen : Options) : Look =
+  match seen {
+    MkOptions look _ _ _ _ ↦ look
+  }
+
+fn with_look (seen : Options) (look : Look) : Options =
+  match seen {
+    MkOptions _ marks range switches files ↦ MkOptions look marks range switches files
+  }
+
+fn look_length (length : Int) (look : Look) : Look =
+  match look {
+    MkLook _ plain double feed ↦ MkLook length plain double feed
+  }
+
+fn look_plain (keeps_feeds : Bool) (look : Look) : Look =
+  match look {
+    MkLook length _ double feed ↦ MkLook length (Some Bool keeps_feeds) double feed
+  }
+
+fn look_double (look : Look) : Look =
+  match look {
+    MkLook length plain _ feed ↦ MkLook length plain True feed
+  }
+
+fn look_feed (look : Look) : Look =
+  match look {
+    MkLook length plain double _ ↦ MkLook length plain double True
+  }
+
+fn marks_of (seen : Options) : Marks =
+  match seen {
+    MkOptions _ marks _ _ _ ↦ marks
+  }
+
+fn with_marks (seen : Options) (marks : Marks) : Options =
+  match seen {
+    MkOptions look _ range switches files ↦ MkOptions look marks range switches files
+  }
+
+fn marks_numbering (numbering : Numbering) (marks : Marks) : Marks =
+  match marks {
+    MkMarks _ number margin title ↦ MkMarks (Some Numbering numbering) number margin title
+  }
+
+fn marks_number (number : Int) (marks : Marks) : Marks =
+  match marks {
+    MkMarks numbering _ margin title ↦ MkMarks numbering (Some Int number) margin title
+  }
+
+fn marks_margin (margin : Int) (marks : Marks) : Marks =
+  match marks {
+    MkMarks numbering number _ title ↦ MkMarks numbering number margin title
+  }
+
+fn marks_title (title : Bytes) (marks : Marks) : Marks =
+  match marks {
+    MkMarks numbering number margin _ ↦ MkMarks numbering number margin (Some Bytes title)
+  }
+
+fn with_range (seen : Options) (range : Range) : Options =
+  match seen {
+    MkOptions look marks _ switches files ↦
+      MkOptions look marks (Some Range range) switches files
+  }
+
+fn with_quiet (seen : Options) : Options =
+  match seen {
+    MkOptions look marks range (MkSwitches _ column) files ↦
+      MkOptions look marks range (MkSwitches True column) files
+  }
+
+fn with_one_column (seen : Options) : Options =
+  match seen {
+    MkOptions look marks range (MkSwitches quiet _) files ↦
+      MkOptions look marks range (MkSwitches quiet True) files
+  }
+
+fn one_column_given (seen : Options) : Bool =
+  match seen {
+    MkOptions _ _ _ (MkSwitches _ column) _ ↦ column
+  }
+
+fn with_file (seen : Options) (file : Bytes) : Options =
+  match seen {
+    MkOptions look marks range switches files ↦
+      MkOptions look marks range switches (Cons Bytes file files)
+  }
+
+fn with_files (seen : Options) (files : List Bytes) : Options =
+  match files {
+    Nil ↦ seen;
+    Cons file more ↦ with_files (with_file seen file) more
+  }
+```
+
+## Numbers in arguments
+
+A number may have spaces and a sign before its digits, and nothing after them. Its
+size is not limited when it is read, so that a number that is too large is told from
+one that is none. LINES is at least 1, MARGIN at least 0, and none of the three is
+more than 2147483647.
+
+`-n` takes its first octet as SEP, unless that is a digit. What follows is DIGITS.
+
+```ken
+-- A number, and the octets after it.
+data Counted = MkCounted Int (List UInt8)
+
+fn read_number (text : List UInt8) : Option Counted =
+  match text {
+    Nil ↦ None Counted;
+    Cons octet more ↦
+      match is_member octet b" \t\n\x0b\x0c\r" {
+        True ↦ read_number more;
+        False ↦
+          match octet {
+            43 ↦ read_digits more;
+            45 ↦
+              match read_digits more {
+                None ↦ None Counted;
+                Some (MkCounted size rest) ↦ Some Counted (MkCounted (sub_int 0 size) rest)
+              };
+            _ ↦ read_digits text
+          }
+      }
+  }
+
+fn read_digits (text : List UInt8) : Option Counted =
+  match text {
+    Nil ↦ None Counted;
+    Cons first _ ↦
+      match is_digit first {
+        False ↦ None Counted;
+        True ↦ Some Counted (more_digits 0 text)
+      }
+  }
+
+fn more_digits (so_far : Int) (text : List UInt8) : Counted =
+  match text {
+    Nil ↦ MkCounted so_far text;
+    Cons octet more ↦
+      match is_digit octet {
+        False ↦ MkCounted so_far text;
+        True ↦ more_digits (add_int (mul_int so_far 10) (sub_int (uint8_to_int octet) 48)) more
+      }
+  }
+
+fn whole_number (text : Bytes) : Option Int =
+  match read_number (bytes_to_list text) {
+    None ↦ None Int;
+    Some (MkCounted number rest) ↦
+      match rest {
+        Nil ↦ Some Int number;
+        Cons _ _ ↦ None Int
+      }
+  }
+
+const largest : Int = 2147483647
+
+const least_number : Int = sub_int 0 2147483648
+
+fn supply (need : Need) (seen : Options) (value : Bytes) : Result Bytes Options =
+  match need {
+    ForTitle ↦ Ok Bytes Options (with_marks seen (marks_title value (marks_of seen)));
+    ForLength ↦
+      match whole_number value {
+        None ↦ Err Bytes Options (wrong_length value b"");
+        Some lines ↦
+          match leq_int 1 lines {
+            False ↦ Err Bytes Options (wrong_length value b": Numerical result out of range");
+            True ↦
+              match leq_int lines largest {
+                False ↦ Err Bytes Options (wrong_length value too_large);
+                True ↦ Ok Bytes Options (with_look seen (look_length lines (look_of seen)))
+              }
+          }
+      };
+    ForMargin ↦
+      match limited b"'-o MARGIN' invalid line offset: " 0 value {
+        Err problem ↦ Err Bytes Options problem;
+        Ok margin ↦ Ok Bytes Options (with_marks seen (marks_margin margin (marks_of seen)))
+      };
+    ForNumber ↦
+      match limited b"'-N NUMBER' invalid starting line number: " least_number value {
+        Err problem ↦ Err Bytes Options problem;
+        Ok number ↦ Ok Bytes Options (with_marks seen (marks_number number (marks_of seen)))
+      }
+  }
+
+fn limited (what : Bytes) (least : Int) (value : Bytes) : Result Bytes Int =
+  match whole_number value {
+    None ↦ Err Bytes Int (bytes_concat what (quote_operand_bytes value));
+    Some number ↦
+      match bool_and (leq_int least number) (leq_int number largest) {
+        True ↦ Ok Bytes Int number;
+        False ↦
+          Err Bytes Int (bytes_concat what (bytes_concat (quote_operand_bytes value) too_large))
+      }
+  }
+
+fn wrong_length (value : Bytes) (why : Bytes) : Bytes =
+  bytes_concat
+    b"'-l PAGE_LENGTH' invalid number of lines: "
+    (bytes_concat (quote_operand_bytes value) why)
+
+const too_large : Bytes = b": Value too large for defined data type"
+
+fn read_numbering (seen : Options) (text : List UInt8) : Result Bytes Options =
+  match numbering_of (marks_of seen) {
+    MkNumbering separator width ↦
+      match text {
+        Nil ↦ numbered seen separator width;
+        Cons first more ↦
+          match is_digit first {
+            True ↦ read_width seen separator text;
+            False ↦
+              match more {
+                Nil ↦ numbered seen (one_octet first) width;
+                Cons _ _ ↦ read_width seen (one_octet first) more
+              }
+          }
+      }
+  }
+
+fn read_width
+      (seen : Options) (separator : Bytes) (digits : List UInt8)
+    : Result Bytes Options =
+  match whole_number (list_to_bytes digits) {
+    None ↦ wrong_width digits b"";
+    Some width ↦
+      match leq_int 1 width {
+        False ↦ wrong_width digits b"";
+        True ↦
+          match leq_int width largest {
+            False ↦ wrong_width digits too_large;
+            True ↦ numbered seen separator width
+          }
+      }
+  }
+
+fn wrong_width (digits : List UInt8) (why : Bytes) : Result Bytes Options =
+  Err
+    Bytes
+    Options
+    (misuse
+      (bytes_concat
+        b"'-n' extra characters or invalid number in the argument: "
+        (bytes_concat (quote_operand_bytes (list_to_bytes digits)) why)))
+
+fn numbered (seen : Options) (separator : Bytes) (width : Int) : Result Bytes Options =
+  Ok
+    Bytes
+    Options
+    (with_marks seen (marks_numbering (MkNumbering separator width) (marks_of seen)))
+
+-- What `-n` alone means after the options so far.
+fn numbering_of (marks : Marks) : Numbering =
+  match marks {
+    MkMarks numbering _ _ _ ↦
+      match numbering {
+        None ↦ MkNumbering b"\t" 5;
+        Some earlier ↦ earlier
+      }
+  }
+```
+
+## The pages to write
+
+An argument that starts with `+` is a range of pages, if there was none before it.
+It is refused if it holds no number where one is due. But if its first number is 0,
+or has something else than `:` after it, or if LAST is less than FIRST, the argument
+is taken as the name of a file, as by GNU. So `pr +3:2 f` says that there is no file
+`+3:2`, and goes on with `f`.
+
+```ken
+-- `text` is the argument after the `+`.
+fn read_pages (seen : Options) (argument : Bytes) (text : List UInt8) : Step =
+  match range_given seen {
+    True ↦ Continue (with_file seen argument);
+    False ↦
+      match read_page text {
+        None ↦ Stop (wrong_pages b"invalid + argument " text b"");
+        Some (MkCounted first rest) ↦
+          match rest {
+            Nil ↦ from_page seen argument text first;
+            Cons mark last ↦
+              match largest_page_exceeded first {
+                True ↦ Stop (wrong_pages b"invalid suffix in + argument " text b"");
+                False ↦
+                  match bool_and (is_member mark b":") (bool_not (eq_int first 0)) {
+                    False ↦ Continue (with_file seen argument);
+                    True ↦ to_page seen argument text first (read_page last)
+                  }
+              }
+          }
+      }
+  }
+
+fn from_page (seen : Options) (argument : Bytes) (text : List UInt8) (first : Int) : Step =
+  match largest_page_exceeded first {
+    True ↦ Stop (wrong_pages b"+ argument " text b" too large");
+    False ↦
+      match first {
+        0 ↦ Continue (with_file seen argument);
+        _ ↦ Continue (with_range seen (MkRange first (None Int)))
+      }
+  }
+
+fn to_page
+      (seen : Options)
+      (argument : Bytes)
+      (text : List UInt8)
+      (first : Int)
+      (found : Option Counted)
+    : Step =
+  match found {
+    None ↦ Stop (wrong_pages b"invalid + argument " text b"");
+    Some (MkCounted last rest) ↦
+      match rest {
+        Cons _ _ ↦ Stop (wrong_pages b"invalid suffix in + argument " text b"");
+        Nil ↦
+          match largest_page_exceeded last {
+            True ↦ Stop (wrong_pages b"+ argument " text b" too large");
+            False ↦
+              match leq_int first last {
+                False ↦ Continue (with_file seen argument);
+                True ↦ Continue (with_range seen (MkRange first (Some Int last)))
+              }
+          }
+      }
+  }
+
+-- A number without a minus sign.
+fn read_page (text : List UInt8) : Option Counted =
+  match text {
+    Nil ↦ None Counted;
+    Cons octet more ↦
+      match is_member octet b" \t\n\x0b\x0c\r" {
+        True ↦ read_page more;
+        False ↦
+          match octet {
+            43 ↦ read_digits more;
+            _ ↦ read_digits text
+          }
+      }
+  }
+
+fn range_given (seen : Options) : Bool =
+  match seen {
+    MkOptions _ _ range _ _ ↦ is_some Range range
+  }
+
+fn largest_page_exceeded (page : Int) : Bool = bool_not (leq_int page 18446744073709551615)
+
+fn wrong_pages (before : Bytes) (text : List UInt8) (after : Bytes) : Bytes =
+  bytes_concat (in_ticks before (list_to_bytes text)) after
+```
+
+## The layout of a page
+
+A page has five lines before its text and five after it. On a page of 10 lines or
+less there is no room for them. It is written as with `-t`, and so it keeps its form
+feeds, even with `-T`.
+
+With `-d` a page holds half as many lines, and at least one.
+
+```ken
+-- How many lines of text a page holds; how many lines each of them takes; whether
+-- there is a header, or else whether form feeds are kept; whether `-F` was given.
+data Layout = MkLayout Int Int Frame
+
+data Frame = Headed Bool | Plain Bool
+
+fn layout_of (look : Look) : Layout =
+  match look {
+    MkLook length plain double feed ↦
+      match leq_int length 10 {
+        True ↦ spaced double length (Plain True);
+        False ↦
+          match plain {
+            Some keeps_feeds ↦ spaced double length (Plain keeps_feeds);
+            None ↦ spaced double (sub_int length 10) (Headed feed)
+          }
+      }
+  }
+
+fn spaced (double : Bool) (room : Int) (frame : Frame) : Layout =
+  match double {
+    False ↦ MkLayout room 1 frame;
+    True ↦
+      match leq_int room 1 {
+        True ↦ MkLayout 1 2 frame;
+        False ↦ MkLayout (div_int room 2) 2 frame
+      }
+  }
+```
+
+## Pieces of text
+
+Four octets mean something: a newline, a form feed, a backspace and a tab. The tab
+matters only for the backspace. So a chunk of input is cut into pieces, and the text
+between them is written as it stands.
+
+```ken
+data Piece = Text Bytes | NewLine | FormFeed | Backspace
+
+fn pieces (chunk : Bytes) : List Piece = cut chunk (bytes_to_list chunk) 0 0
+
+-- `start` is where the text before `at` began, and `octets` stand from `at` on.
+fn cut (chunk : Bytes) (octets : List UInt8) (start : Int) (at : Int) : List Piece =
+  match octets {
+    Nil ↦ text_before chunk start at (Nil Piece);
+    Cons octet more ↦
+      match octet {
+        10 ↦ cut_at chunk start at NewLine (cut chunk more (add_int at 1) (add_int at 1));
+        12 ↦ cut_at chunk start at FormFeed (cut chunk more (add_int at 1) (add_int at 1));
+        8 ↦ cut_at chunk start at Backspace (cut chunk more (add_int at 1) (add_int at 1));
+        _ ↦ cut chunk more start (add_int at 1)
+      }
+  }
+
+fn cut_at
+      (chunk : Bytes) (start : Int) (at : Int) (mark : Piece) (later : List Piece)
+    : List Piece =
+  text_before chunk start at (Cons Piece mark later)
+
+fn text_before (chunk : Bytes) (start : Int) (at : Int) (later : List Piece) : List Piece =
+  match eq_int start at {
+    True ↦ later;
+    False ↦
+      match bytes_slice chunk start (sub_int at start) {
+        None ↦ later;
+        Some text ↦ Cons Piece (Text text) later
+      }
+  }
+```
+
+A backspace is written only if the column before it is not 0, counted from the start
+of the text. A printable octet moves the column on by one, a tab moves it to the next
+multiple of 8, and a control character or an octet over 126 does not move it.
+
+```ken
+fn column_after (column : Int) (text : Bytes) : Int = columns column (bytes_to_list text)
+
+fn columns (column : Int) (text : List UInt8) : Int =
+  match text {
+    Nil ↦ column;
+    Cons octet more ↦
+      match octet {
+        9 ↦ columns (mul_int (add_int (div_int column 8) 1) 8) more;
+        _ ↦
+          match is_printable octet {
+            True ↦ columns (add_int column 1) more;
+            False ↦ columns column more
+          }
+      }
+  }
+
+fn is_printable (octet : UInt8) : Bool =
+  bool_and (leq_int 32 (uint8_to_int octet)) (leq_int (uint8_to_int octet) 126)
+```
+
+## Where the text stands
+
+`Place` says where the reading stands between two pieces. A page is opened only by a
+piece that belongs on it, so nothing is written after the last one, and an empty file
+has no page.
+
+A form feed ends its page. One newline directly after it is dropped. After a page
+that ended because it was full, one form feed is dropped, since the page has ended
+already.
+
+```ken
+data Place = Between Gap | AtLine Int | InLine Int Int Bytes
+
+-- How the page before ended, or that there was none.
+data Gap = NoGap | AfterFeed | AfterFullPage
+
+-- `AtLine n`: a page is open, and n lines stand on it. `InLine n column text`: the
+-- next line has begun, and `column` is where its last piece, `text`, began.
+--
+-- With the place go the number of the last page opened and that of the next line.
+data Spot = MkSpot Place Int Int
+
+const at_the_start : Spot = MkSpot (Between NoGap) 0 1
+
+-- What stays the same while one file is read: the layout, the pages, `-n`, `-N`, the
+-- margin, and the header up to the page number.
+data Sheet = MkSheet Layout Range (Option Numbering) (Option Int) Bytes Heading
+
+-- The output for some pieces, and either where the text stands after them, or the
+-- pieces that are left after the last page to write.
+data Paged = Going Bytes Spot | Finished Bytes (List Piece)
+
+fn page_pieces (sheet : Sheet) (spot : Spot) (written : Bytes) (text : List Piece) : Paged =
+  match text {
+    Nil ↦ Going written spot;
+    Cons piece more ↦
+      match step sheet spot piece {
+        None ↦ Finished written text;
+        Some (MkPrinted output next) ↦ page_pieces sheet next (bytes_concat written output) more
+      }
+  }
+
+data Printed = MkPrinted Bytes Spot
+
+-- `None` if the piece belongs on a page after the last one to write.
+fn step (sheet : Sheet) (spot : Spot) (piece : Piece) : Option Printed =
+  match spot {
+    MkSpot place page number ↦
+      match place {
+        AtLine lines ↦ Some Printed (on_page sheet page number place piece);
+        InLine lines column text ↦ Some Printed (on_page sheet page number place piece);
+        Between gap ↦
+          match bool_and (is_last sheet page) (bool_not (is_dropped_newline gap piece)) {
+            True ↦ None Printed;
+            False ↦
+              match dropped gap piece {
+                Some next ↦ Some Printed (MkPrinted b"" (MkSpot (Between next) page number));
+                None ↦ Some Printed (open_page sheet (add_int page 1) number piece)
+              }
+          }
+      }
+  }
+
+fn is_dropped_newline (gap : Gap) (piece : Piece) : Bool =
+  match gap {
+    NoGap ↦ False;
+    AfterFullPage ↦ False;
+    AfterFeed ↦ is_newline piece
+  }
+
+fn is_newline (piece : Piece) : Bool =
+  match piece {
+    NewLine ↦ True;
+    Text _ ↦ False;
+    FormFeed ↦ False;
+    Backspace ↦ False
+  }
+
+-- The gap after a piece that belongs on no page, or `None`.
+fn dropped (gap : Gap) (piece : Piece) : Option Gap =
+  match gap {
+    NoGap ↦ None Gap;
+    AfterFeed ↦
+      match is_newline piece {
+        True ↦ Some Gap NoGap;
+        False ↦ None Gap
+      };
+    AfterFullPage ↦
+      match piece {
+        FormFeed ↦ Some Gap AfterFeed;
+        NewLine ↦ None Gap;
+        Text _ ↦ None Gap;
+        Backspace ↦ None Gap
+      }
+  }
+
+fn is_last (sheet : Sheet) (page : Int) : Bool =
+  match sheet {
+    MkSheet _ (MkRange _ last) _ _ _ _ ↦
+      match last {
+        None ↦ False;
+        Some final ↦ leq_int final page
+      }
+  }
+
+-- Whether the page is written, and not passed over.
+fn is_shown (sheet : Sheet) (page : Int) : Bool =
+  match sheet {
+    MkSheet _ (MkRange first _) _ _ _ _ ↦ leq_int first page
+  }
+
+fn if_shown (sheet : Sheet) (page : Int) (output : Bytes) : Bytes =
+  match is_shown sheet page {
+    True ↦ output;
+    False ↦ b""
+  }
+
+fn open_page (sheet : Sheet) (page : Int) (number : Int) (piece : Piece) : Printed =
+  match on_page sheet page (number_on_opening sheet page number) (AtLine 0) piece {
+    MkPrinted output next ↦
+      MkPrinted (bytes_concat (if_shown sheet page (header_of sheet page)) output) next
+  }
+
+fn on_page
+      (sheet : Sheet) (page : Int) (number : Int) (place : Place) (piece : Piece)
+    : Printed =
+  match place {
+    Between _ ↦ MkPrinted b"" (MkSpot place page number);
+    AtLine lines ↦
+      match piece {
+        NewLine ↦
+          line_ended sheet page number lines (bytes_concat (line_start sheet number) b"\n");
+        FormFeed ↦ page_ended sheet page number b"" lines True;
+        Backspace ↦
+          MkPrinted
+            (if_shown sheet page (line_start sheet number))
+            (MkSpot (InLine lines 0 b"") page number);
+        Text text ↦
+          MkPrinted
+            (if_shown sheet page (bytes_concat (line_start sheet number) text))
+            (MkSpot (InLine lines 0 text) page number)
+      };
+    InLine lines column before ↦
+      match piece {
+        NewLine ↦ line_ended sheet page number lines b"\n";
+        FormFeed ↦ page_ended sheet page (add_int number 1) b"\n" (add_int lines 1) False;
+        Text text ↦
+          MkPrinted
+            (if_shown sheet page text)
+            (MkSpot (InLine lines (column_after column before) text) page number);
+        Backspace ↦
+          let reached : Int =
+            column_after column before
+          in
+            match leq_int 1 reached {
+              False ↦ MkPrinted b"" (MkSpot (InLine lines 0 b"") page number);
+              True ↦
+                MkPrinted
+                  (if_shown sheet page b"\x08")
+                  (MkSpot (InLine lines (sub_int reached 1) b"") page number)
+            }
+      }
+  }
+```
+
+A newline ends a line, and with `-d` it also writes the blank line. The last
+line that a page has room for ends the page too.
+
+```ken
+fn line_ended
+      (sheet : Sheet) (page : Int) (number : Int) (lines : Int) (ending : Bytes)
+    : Printed =
+  match sheet {
+    MkSheet (MkLayout room each frame) _ _ _ _ _ ↦
+      let
+        output : Bytes = bytes_concat ending (blank_lines (sub_int each 1));
+        now : Int = add_int lines 1
+      in
+        match leq_int room now {
+          False ↦
+            MkPrinted
+              (if_shown sheet page output)
+              (MkSpot (AtLine now) page (add_int number 1));
+          True ↦
+            MkPrinted
+              (if_shown sheet page (bytes_concat output (full_page_end room each frame)))
+              (MkSpot (Between AfterFullPage) page (add_int number 1))
+        }
+  }
+
+fn full_page_end (room : Int) (each : Int) (frame : Frame) : Bytes =
+  match frame {
+    Plain _ ↦ b"";
+    Headed feed ↦
+      match feed {
+        True ↦ b"\x0c";
+        False ↦ blank_lines 5
+      }
+  }
+
+-- A form feed ends the page. `ended_by_newline` says how its last line ended.
+fn page_ended
+      (sheet : Sheet)
+      (page : Int)
+      (number : Int)
+      (before : Bytes)
+      (lines : Int)
+      (ended_by_newline : Bool)
+    : Printed =
+  match sheet {
+    MkSheet (MkLayout room each frame) _ _ _ _ _ ↦
+      MkPrinted
+        (if_shown
+          sheet
+          page
+          (bytes_concat
+            before
+            (match frame {
+              Headed feed ↦ short_page_end room each feed lines ended_by_newline;
+              Plain keeps_feeds ↦
+                match keeps_feeds {
+                  True ↦ b"\x0c";
+                  False ↦ b""
+                }
+            })))
+        (MkSpot (Between AfterFeed) page number)
+  }
+```
+
+A page with a header that ends before it is full is filled with blank lines, and then
+come the five at its end. With `-F` a form feed stands in their place. Before it GNU
+still writes one blank line on a page without text. With `-d` it writes two there. If
+there is text, `-d` gives one blank line after the last line, and one more if that
+line ended with a newline.
+
+```ken
+fn short_page_end
+      (room : Int) (each : Int) (feed : Bool) (lines : Int) (ended_by_newline : Bool)
+    : Bytes =
+  match feed {
+    False ↦
+      blank_lines
+        (add_int 5 (sub_int (mul_int room each) (lines_used each lines ended_by_newline)));
+    True ↦
+      match lines {
+        0 ↦ bytes_concat (blank_lines each) b"\x0c";
+        _ ↦ bytes_concat (blank_lines (sub_int each 1)) b"\x0c"
+      }
+  }
+
+-- A last line without a newline has no blank line after it.
+fn lines_used (each : Int) (lines : Int) (ended_by_newline : Bool) : Int =
+  match bool_and (eq_int each 2) (bool_not ended_by_newline) {
+    True ↦ sub_int (mul_int lines each) 1;
+    False ↦ mul_int lines each
+  }
+```
+
+The input may end on an open page. That page is written to its end like one that a
+form feed ends, but without the form feed that `-t` would keep. If the input ends
+before the first page to write, GNU says so, and that is no failure.
+
+```ken
+-- The last output, and what to report.
+data Ending = MkEnding Bytes (Option Bytes)
+
+fn input_ended (sheet : Sheet) (spot : Spot) : Ending =
+  match spot {
+    MkSpot place page number ↦
+      match place {
+        Between _ ↦ MkEnding b"" (missing_page sheet (add_int page 1));
+        AtLine lines ↦ last_page_ended sheet page b"" lines True;
+        InLine lines _ _ ↦ last_page_ended sheet page b"\n" (add_int lines 1) False
+      }
+  }
+
+fn last_page_ended
+      (sheet : Sheet) (page : Int) (before : Bytes) (lines : Int) (ended_by_newline : Bool)
+    : Ending =
+  match sheet {
+    MkSheet (MkLayout room each frame) _ _ _ _ _ ↦
+      MkEnding
+        (if_shown
+          sheet
+          page
+          (bytes_concat
+            before
+            (match frame {
+              Plain _ ↦ b"";
+              Headed feed ↦ short_page_end room each feed lines ended_by_newline
+            })))
+        (missing_page sheet page)
+  }
+
+-- `page` is the page on which the input ended, or would have gone on.
+fn missing_page (sheet : Sheet) (page : Int) : Option Bytes =
+  match is_shown sheet page {
+    True ↦ None Bytes;
+    False ↦
+      match sheet {
+        MkSheet _ (MkRange first _) _ _ _ _ ↦
+          Some
+            Bytes
+            (bytes_concat
+              b"starting page number "
+              (bytes_concat
+                (decimal first)
+                (bytes_concat b" exceeds page count " (decimal page))))
+      }
+  }
+```
+
+## Line numbers
+
+The lines of a file are counted from 1, those on pages that are passed over too.
+With `-N`, the first line that is written has that number instead. A number is a
+whole number of 32 bits, as in GNU: 2147483647 is followed by -2147483648. If it is
+wider than DIGITS, only its last digits are written.
+
+```ken
+fn number_on_opening (sheet : Sheet) (page : Int) (number : Int) : Int =
+  match sheet {
+    MkSheet _ (MkRange first _) _ start _ _ ↦
+      match start {
+        None ↦ number;
+        Some given ↦
+          match eq_int page first {
+            True ↦ given;
+            False ↦ number
+          }
+      }
+  }
+
+-- The margin and the number.
+fn line_start (sheet : Sheet) (number : Int) : Bytes =
+  match sheet {
+    MkSheet _ _ numbering _ margin _ ↦
+      match numbering {
+        None ↦ margin;
+        Some (MkNumbering separator width) ↦
+          bytes_concat
+            margin
+            (bytes_concat (last_places width (decimal (in_32_bits number))) separator)
+      }
+  }
+
+fn in_32_bits (number : Int) : Int =
+  match leq_int number largest {
+    True ↦ number;
+    False ↦
+      let past : Int =
+        sub_int number 2147483648
+      in
+        sub_int (sub_int past (mul_int (div_int past 4294967296) 4294967296)) 2147483648
+  }
+
+fn last_places (width : Int) (digits : Bytes) : Bytes =
+  match leq_int (bytes_length digits) width {
+    True ↦ bytes_concat (copies (sub_int width (bytes_length digits)) b" ") digits;
+    False ↦
+      match bytes_slice digits (sub_int (bytes_length digits) width) width {
+        None ↦ digits;
+        Some places ↦ places
+      }
+  }
+
+-- `render_decimal` is for numbers that are not negative.
+fn decimal (number : Int) : Bytes =
+  match leq_int 0 number {
+    True ↦ digits_of number;
+    False ↦ bytes_concat b"-" (digits_of (sub_int 0 number))
+  }
+
+fn digits_of (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
+```
+
+`copies` doubles a text that is half as long, so a wide margin or a long page takes
+few steps.
+
+```ken
+fn blank_lines (count : Int) : Bytes = copies count b"\n"
+
+fn copies (count : Int) (unit : Bytes) : Bytes = copies_in loop_doublings count unit
+
+-- `halvings` only bounds the recursion.
+fn copies_in (halvings : Nat) (count : Int) (unit : Bytes) : Bytes =
+  match leq_int count 0 {
+    True ↦ b"";
+    False ↦
+      match halvings {
+        Zero ↦ b"";
+        Suc fewer ↦
+          let
+            half : Int = div_int count 2;
+            text : Bytes = copies_in fewer half unit
+          in
+            match eq_int (add_int half half) count {
+              True ↦ bytes_concat text text;
+              False ↦ bytes_concat unit (bytes_concat text text)
+            }
+      }
+  }
+```
+
+## The header
+
+The header is 72 columns wide, or wider if its three parts need it: the time, the
+title, and the page. The title stands in the middle of what the other two leave, one
+column further left if that cannot be split evenly. At least one space stands on each
+side of it. Control characters count as no column, and every octet over 127 as one.
+
+The margin of `-o` stands before the header, and before the first of the two blank
+lines above it, but not before the second.
+
+```ken
+-- The margin, the time and the title, as they stand on every page, and the columns
+-- that the time and the title take.
+data Heading = MkHeading Bytes Bytes Bytes Int
+
+fn heading_of (margin : Bytes) (time : Bytes) (title : Bytes) : Heading =
+  MkHeading margin time title (add_int (width_of time) (width_of title))
+
+fn width_of (text : Bytes) : Int = header_columns 0 (bytes_to_list text)
+
+fn header_columns (so_far : Int) (text : List UInt8) : Int =
+  match text {
+    Nil ↦ so_far;
+    Cons octet more ↦
+      match bool_or (is_printable octet) (leq_int 128 (uint8_to_int octet)) {
+        True ↦ header_columns (add_int so_far 1) more;
+        False ↦ header_columns so_far more
+      }
+  }
+
+fn header_of (sheet : Sheet) (page : Int) : Bytes =
+  match sheet {
+    MkSheet (MkLayout _ _ frame) _ _ _ _ heading ↦
+      match frame {
+        Plain _ ↦ b"";
+        Headed _ ↦
+          match heading {
+            MkHeading margin time title taken ↦
+              let
+                last : Bytes = bytes_concat b"Page " (decimal page);
+                free : Int = sub_int (sub_int 72 taken) (bytes_length last);
+                left : Int = div_int free 2
+              in
+                all_of
+                  (Cons Bytes margin
+                  (Cons Bytes b"\n\n"
+                  (Cons Bytes margin
+                  (Cons Bytes time
+                  (Cons Bytes (gap_of left)
+                  (Cons Bytes title
+                  (Cons Bytes (gap_of (sub_int free left))
+                  (Cons Bytes last
+                  (Cons Bytes b"\n\n\n"
+                  (Nil Bytes))))))))))
+          }
+      }
+  }
+
+fn gap_of (columns_free : Int) : Bytes =
+  match leq_int columns_free 1 {
+    True ↦ b" ";
+    False ↦ copies columns_free b" "
+  }
+
+fn all_of (texts : List Bytes) : Bytes =
+  match texts {
+    Nil ↦ b"";
+    Cons first more ↦ bytes_concat first (all_of more)
+  }
+```
+
+## The time in the header
+
+The header of a file has the time of its last change, and that of standard input the
+time when its reading begins. It looks like `2026-03-04 05:06`, or like
+`Mar  4 05:06 2026` if `POSIXLY_CORRECT` is in the environment.
+
+The tool knows only UTC. If `TZ` names another zone, a header would have a wrong
+time, so the tool refuses to write one. An unset or empty `TZ`, `UTC` and `UTC0` are
+accepted. Without a header `TZ` is not looked at.
+
+```ken
+fn unknown_zone (options : Options) (zone : Option Bytes) : Option Bytes =
+  match has_header (layout_of (look_of options)) {
+    False ↦ None Bytes;
+    True ↦
+      match zone {
+        None ↦ None Bytes;
+        Some name ↦
+          match name {
+            b"" ↦ None Bytes;
+            b"UTC" ↦ None Bytes;
+            b"UTC0" ↦ None Bytes;
+            _ ↦
+              Some
+                Bytes
+                (bytes_concat
+                  b"unsupported time zone TZ="
+                  (bytes_concat (quote_operand_bytes name) b"; use TZ=UTC, or -t"))
+          }
+      }
+  }
+
+fn has_header (layout : Layout) : Bool =
+  match layout {
+    MkLayout _ _ frame ↦
+      match frame {
+        Headed _ ↦ True;
+        Plain _ ↦ False
+      }
+  }
+
+-- `None` for a time outside the years 0000 to 9999.
+fn time_text (posix : Bool) (time : Instant) : Option Bytes =
+  match time {
+    Instant.MkInstant nanos ↦
+      match utc_from_unix (second_before nanos (div_int nanos 1000000000)) {
+        Err _ ↦ None Bytes;
+        Ok utc ↦
+          let
+            date : Bytes = utc_date_text (utc_date utc);
+            clock : Bytes = part 0 5 (utc_clock_text (utc_clock utc))
+          in
+            match posix {
+              False ↦ Some Bytes (bytes_concat date (bytes_concat b" " clock));
+              True ↦
+                Some
+                  Bytes
+                  (all_of
+                    (Cons Bytes (month_name (part 5 2 date))
+                    (Cons Bytes b" "
+                    (Cons Bytes (day_text (part 8 2 date))
+                    (Cons Bytes b" "
+                    (Cons Bytes clock
+                    (Cons Bytes b" "
+                    (Cons Bytes (part 0 4 date)
+                    (Nil Bytes)))))))))
+            }
+      }
+  }
+
+-- `div_int` rounds towards zero, so a time before 1970 may need one second less.
+fn second_before (nanos : Int) (truncated : Int) : Int =
+  match leq_int (mul_int truncated 1000000000) nanos {
+    True ↦ truncated;
+    False ↦ sub_int truncated 1
+  }
+
+fn part (start : Int) (length : Int) (text : Bytes) : Bytes =
+  match bytes_slice text start length {
+    None ↦ b"";
+    Some found ↦ found
+  }
+
+fn month_name (month : Bytes) : Bytes =
+  match month {
+    b"01" ↦ b"Jan";
+    b"02" ↦ b"Feb";
+    b"03" ↦ b"Mar";
+    b"04" ↦ b"Apr";
+    b"05" ↦ b"May";
+    b"06" ↦ b"Jun";
+    b"07" ↦ b"Jul";
+    b"08" ↦ b"Aug";
+    b"09" ↦ b"Sep";
+    b"10" ↦ b"Oct";
+    b"11" ↦ b"Nov";
+    _ ↦ b"Dec"
+  }
+
+-- A day under 10 has a space in front.
+fn day_text (day : Bytes) : Bytes =
+  match part 0 1 day {
+    b"0" ↦ bytes_concat b" " (part 1 1 day);
+    _ ↦ day
+  }
+```
+
+## The files in turn
+
+A file that cannot be opened is reported, or with `-r` only counted as a failure, and
+the next one follows. But a file that opens and then cannot be read, as a directory,
+ends the run, and the files after it are not written. This is what GNU does.
+
+If the last page to write comes before the end of standard input, the rest is kept.
+A second `-` goes on there. At the end of standard input, a further `-` is empty.
+
+```ken
+-- What is unread of standard input, what became of the output, and whether a file
+-- failed.
+data Progress = MkProgress (List Piece) LostOutput Bool
+
+data Outcome = GoOn Progress | EndNow Progress
+
+proc run
+      (cap : Cap APartial) (options : Options) (posix : Bool)
+    : HostIO APartial ExitCode
+    visits [FS, Console, Clock] =
+  host_bind
+    APartial
+    (Result ResourceError (ResourceBracketResult Unit ExitCode))
+    ExitCode
+    (withBuffer
+      APartial
+      Unit
+      ExitCode
+      4096
+      (λbuffer.
+        host_bind
+          APartial
+          ExitCode
+          (ResourceBodyResult Unit ExitCode)
+          (each_file
+            cap
+            buffer
+            options
+            posix
+            (files_of options)
+            (MkProgress (Nil Piece) NoneLost False))
+          (λcode.
+            host_pure
+              APartial
+              (ResourceBodyResult Unit ExitCode)
+              (ResourceBodyOk Unit ExitCode code))))
+    (λdone.
+      match done {
+        Err e ↦ refuse (resource_reason e);
+        Ok bracket ↦
+          match bracket {
+            ResourceBracketOk code ↦ host_pure APartial ExitCode code;
+            ResourceBracketBodyError _ ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+            ResourceBracketReleaseError e ↦ refuse (resource_reason e);
+            ResourceBracketBodyAndReleaseError _ e ↦ refuse (resource_reason e)
+          }
+      })
+
+fn files_of (options : Options) : List Bytes =
+  match options {
+    MkOptions _ _ _ _ files ↦
+      match files {
+        Nil ↦ Cons Bytes b"-" (Nil Bytes);
+        Cons _ _ ↦ turned files (Nil Bytes)
+      }
+  }
+
+fn turned (files : List Bytes) (seen : List Bytes) : List Bytes =
+  match files {
+    Nil ↦ seen;
+    Cons file more ↦ turned more (Cons Bytes file seen)
+  }
+
+proc each_file
+      (cap : Cap APartial)
+      (buffer : BufferHandle)
+      (options : Options)
+      (posix : Bool)
+      (files : List Bytes)
+      (progress : Progress)
+    : HostIO APartial ExitCode
+    visits [FS, Console, Clock] =
+  match files {
+    Nil ↦ finish progress;
+    Cons name rest ↦
+      host_bind
+        APartial
+        Outcome
+        ExitCode
+        (match name {
+          b"-" ↦ standard_input options posix progress;
+          _ ↦ named_file cap buffer options posix name progress
+        })
+        (λoutcome.
+          match outcome {
+            GoOn next ↦ each_file cap buffer options posix rest next;
+            EndNow next ↦ finish next
+          })
+  }
+
+proc finish (progress : Progress) : HostIO APartial ExitCode visits [Console] =
+  match progress {
+    MkProgress _ lost failed ↦
+      match write_error_text lost {
+        Some problem ↦ refuse problem;
+        None ↦
+          host_pure
+            APartial
+            ExitCode
+            (match failed {
+              True ↦ ExitCode.Failure 1;
+              False ↦ ExitCode.Success
+            })
+      }
+  }
+
+proc standard_input
+      (options : Options) (posix : Bool) (progress : Progress)
+    : HostIO APartial Outcome
+    visits [FS, Console, Clock] =
+  match has_header (layout_of (look_of options)) {
+    False ↦ standard_pages options b"" progress;
+    True ↦
+      host_bind
+        APartial
+        Instant
+        Outcome
+        (host_clock APartial Instant wall_now)
+        (λnow.
+          match time_text posix now {
+            None ↦ unreadable b"-" out_of_range progress;
+            Some time ↦ standard_pages options time progress
+          })
+  }
+
+proc standard_pages
+      (options : Options) (time : Bytes) (progress : Progress)
+    : HostIO APartial Outcome
+    visits [FS, Console] =
+  match progress {
+    MkProgress unread lost failed ↦
+      host_bind
+        APartial
+        Reached
+        Outcome
+        (write_pages (sheet_of options time b"") (λ_. readStdinChunk APartial) unread lost)
+        (outcome_of b"-" failed)
+  }
+
+proc named_file
+      (cap : Cap APartial)
+      (buffer : BufferHandle)
+      (options : Options)
+      (posix : Bool)
+      (name : Bytes)
+      (progress : Progress)
+    : HostIO APartial Outcome
+    visits [FS, Console] =
+  match name {
+    b"" ↦ unopenable options name IOError.NotFound progress;
+    _ ↦
+      match has_header (layout_of (look_of options)) {
+        False ↦ file_pages cap buffer options b"" name progress;
+        True ↦
+          host_bind
+            APartial
+            (Result IOError (Option Instant))
+            Outcome
+            (last_change cap name)
+            (λanswer.
+              match answer {
+                Err cause ↦ unopenable options name cause progress;
+                Ok changed ↦
+                  match file_time posix changed {
+                    None ↦ unreadable name out_of_range progress;
+                    Some time ↦ file_pages cap buffer options time name progress
+                  }
+              })
+      }
+  }
+
+fn file_time (posix : Bool) (changed : Option Instant) : Option Bytes =
+  match changed {
+    None ↦ None Bytes;
+    Some time ↦ time_text posix time
+  }
+
+const out_of_range : Bytes = b"its time cannot be written"
+
+proc file_pages
+      (cap : Cap APartial)
+      (buffer : BufferHandle)
+      (options : Options)
+      (time : Bytes)
+      (name : Bytes)
+      (progress : Progress)
+    : HostIO APartial Outcome
+    visits [FS, Console] =
+  match progress {
+    MkProgress unread lost failed ↦
+      host_bind
+        APartial
+        (Result FileError (ResourceBracketResult Reached Reached))
+        Outcome
+        (withResource
+          APartial
+          Reached
+          Reached
+          cap
+          name
+          ResourceOpenMode.ResourceRead
+          (λfile.
+            resource_as_error
+              APartial
+              Reached
+              (write_pages
+                (sheet_of options time name)
+                (readFileChunk APartial file buffer)
+                (Nil Piece)
+                lost)))
+        (λopened.
+          match opened {
+            Err (MkFileError _ _ cause) ↦ unopenable options name cause progress;
+            Ok bracket ↦
+              match resource_bracket_end Reached bracket {
+                ResourceReleased reached ↦ outcome_of name failed (with_unread unread reached);
+                ResourceUnreleased reached e ↦
+                  outcome_of
+                    name
+                    failed
+                    (with_unread unread (failed_release reached (resource_reason e)));
+                ResourceNoValue e ↦ unreadable name (resource_reason e) progress
+              }
+          })
+  }
+
+proc outcome_of
+      (name : Bytes) (failed : Bool) (reached : Reached)
+    : HostIO APartial Outcome
+    visits [Console] =
+  match reached {
+    MkReached how unread lost ↦
+      match how {
+        AllWritten ↦ host_pure APartial Outcome (GoOn (MkProgress unread lost failed));
+        ReaderGone ↦ host_pure APartial Outcome (EndNow (MkProgress unread lost True));
+        ReadFailed why ↦ unreadable name why (MkProgress unread lost failed)
+      }
+  }
+
+proc unopenable
+      (options : Options) (name : Bytes) (cause : IOError) (progress : Progress)
+    : HostIO APartial Outcome
+    visits [Console] =
+  match progress {
+    MkProgress unread lost _ ↦
+      match is_quiet options {
+        True ↦ host_pure APartial Outcome (GoOn (MkProgress unread lost True));
+        False ↦
+          host_bind
+            APartial
+            Unit
+            Outcome
+            (say (about name (io_error_text cause)))
+            (λ_.
+              host_pure APartial Outcome (GoOn (MkProgress unread (after_message lost) True)))
+      }
+  }
+
+proc unreadable
+      (name : Bytes) (why : Bytes) (progress : Progress)
+    : HostIO APartial Outcome
+    visits [Console] =
+  match progress {
+    MkProgress unread lost _ ↦
+      host_bind
+        APartial
+        Unit
+        Outcome
+        (say (about name why))
+        (λ_. host_pure APartial Outcome (EndNow (MkProgress unread (after_message lost) True)))
+  }
+
+fn is_quiet (options : Options) : Bool =
+  match options {
+    MkOptions _ _ _ (MkSwitches quiet _) _ ↦ quiet
+  }
+```
+
+The time is that of the file itself, also when `name` is a link to it.
+
+```ken
+proc last_change
+      (cap : Cap APartial) (name : Bytes)
+    : HostIO APartial (Result IOError (Option Instant))
+    visits [FS] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult ResourceError (Option Instant)))
+    (Result IOError (Option Instant))
+    (withResource
+      APartial
+      ResourceError
+      (Option Instant)
+      cap
+      name
+      ResourceOpenMode.ResourceMetadata
+      (λfile.
+        host_bind
+          APartial
+          (Result ResourceError FileMetadata)
+          (ResourceBodyResult ResourceError (Option Instant))
+          (resourceMetadata APartial file)
+          (λanswer.
+            host_pure
+              APartial
+              (ResourceBodyResult ResourceError (Option Instant))
+              (match answer {
+                Err e ↦ ResourceBodyErr ResourceError (Option Instant) e;
+                Ok metadata ↦
+                  ResourceBodyOk ResourceError (Option Instant) (metadata_modified metadata)
+              }))))
+    (λopened.
+      host_pure
+        APartial
+        (Result IOError (Option Instant))
+        (match opened {
+          Err (MkFileError _ _ cause) ↦ Err IOError (Option Instant) cause;
+          Ok bracket ↦
+            match bracket {
+              ResourceBracketOk time ↦ Ok IOError (Option Instant) time;
+              ResourceBracketBodyError _ ↦ Ok IOError (Option Instant) (None Instant);
+              ResourceBracketReleaseError _ ↦ Ok IOError (Option Instant) (None Instant);
+              ResourceBracketBodyAndReleaseError _ _ ↦
+                Ok IOError (Option Instant) (None Instant)
+            }
+        }))
+```
+
+## Reading and writing
+
+`write_pages` is `repeat_turns` from `Capability.System.IO`. One turn reads at most
+4096 octets, cuts them, and writes what they give before the next turn reads.
+
+After a failed write the reading goes on, because GNU's messages about later files
+still come. But if the reader of the output has gone, the run ends at once, so that
+`pr | head` ends when the input does not.
+
+The loop makes at most 2^54 reads. Past that the run would end with
+`File too large` and exit 1. No real run gets there: a read of a single
+octet took 0.1 seconds of processor time, so the bound is over 50 million years away.
+
+```ken
+-- How the reading of a file ended.
+data How = AllWritten | ReaderGone | ReadFailed Bytes
+
+-- That, the pieces that were read and belong to no page that is written, and what
+-- became of the output.
+data Reached = MkReached How (List Piece) LostOutput
+
+-- The offset of the next chunk, where the text stands, the pieces to write before the
+-- next read, and what became of the output.
+data Reading = MkReading Int Spot (List Piece) LostOutput
+
+proc write_pages
+      (sheet : Sheet)
+      (source : Int → HostIO APartial InputChunk)
+      (unread : List Piece)
+      (lost : LostOutput)
+    : HostIO APartial Reached
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Turn Reading Reached)
+    Reached
+    (repeat_turns
+      APartial
+      Reading
+      Reached
+      (write_chunk sheet source)
+      loop_doublings
+      (MkReading 0 at_the_start unread lost))
+    (λturn.
+      host_pure
+        APartial
+        Reached
+        (match turn {
+          Done reached ↦ reached;
+          Again (MkReading _ _ left now) ↦ MkReached (ReadFailed b"File too large") left now
+        }))
+
+proc write_chunk
+      (sheet : Sheet) (source : Int → HostIO APartial InputChunk) (reading : Reading)
+    : HostIO APartial (Turn Reading Reached)
+    visits [FS, Console] =
+  match reading {
+    MkReading offset spot unread lost ↦
+      match unread {
+        Cons _ _ ↦ write_paged offset lost (page_pieces sheet spot b"" unread);
+        Nil ↦
+          host_bind
+            APartial
+            InputChunk
+            (Turn Reading Reached)
+            (source offset)
+            (λchunk.
+              match chunk {
+                InputOctets octets ↦
+                  write_paged
+                    (add_int offset (bytes_length octets))
+                    lost
+                    (page_pieces sheet spot b"" (pieces octets));
+                InputEnd ↦ write_end (input_ended sheet spot) lost;
+                InputFailed e ↦
+                  host_pure
+                    APartial
+                    (Turn Reading Reached)
+                    (Done
+                      Reading
+                      Reached
+                      (MkReached (ReadFailed (resource_reason e)) (Nil Piece) lost))
+              })
+      }
+  }
+
+proc write_paged
+      (offset : Int) (lost : LostOutput) (paged : Paged)
+    : HostIO APartial (Turn Reading Reached)
+    visits [Console] =
+  match paged {
+    Going output spot ↦
+      host_bind
+        APartial
+        Written
+        (Turn Reading Reached)
+        (put output lost)
+        (λwritten.
+          host_pure
+            APartial
+            (Turn Reading Reached)
+            (match written {
+              MkWritten now gone ↦
+                match gone {
+                  True ↦ Done Reading Reached (MkReached ReaderGone (Nil Piece) now);
+                  False ↦ Again Reading Reached (MkReading offset spot (Nil Piece) now)
+                }
+            }));
+    Finished output left ↦
+      host_bind
+        APartial
+        Written
+        (Turn Reading Reached)
+        (put output lost)
+        (λwritten.
+          host_pure
+            APartial
+            (Turn Reading Reached)
+            (Done Reading Reached (after_last_page left written)))
+  }
+
+fn after_last_page (left : List Piece) (written : Written) : Reached =
+  match written {
+    MkWritten now gone ↦
+      match gone {
+        True ↦ MkReached ReaderGone left now;
+        False ↦ MkReached AllWritten left now
+      }
+  }
+
+proc write_end
+      (ending : Ending) (lost : LostOutput)
+    : HostIO APartial (Turn Reading Reached)
+    visits [Console] =
+  match ending {
+    MkEnding output report ↦
+      match report {
+        None ↦ write_paged 0 lost (Finished output (Nil Piece));
+        Some problem ↦
+          host_bind
+            APartial
+            Unit
+            (Turn Reading Reached)
+            (say problem)
+            (λ_.
+              host_pure
+                APartial
+                (Turn Reading Reached)
+                (Done Reading Reached (MkReached AllWritten (Nil Piece) (after_message lost))))
+      }
+  }
+
+-- What became of the output after a write, and whether its reader has gone.
+data Written = MkWritten LostOutput Bool
+
+proc put (output : Bytes) (lost : LostOutput) : HostIO APartial Written visits [Console] =
+  match bytes_length output {
+    0 ↦ host_pure APartial Written (MkWritten lost False);
+    _ ↦
+      host_bind
+        APartial
+        (Result IOError Unit)
+        Written
+        (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
+        (λwritten.
+          host_pure
+            APartial
+            Written
+            (MkWritten (after_write written lost) (is_broken_pipe written)))
+  }
+
+fn is_broken_pipe (written : Result IOError Unit) : Bool =
+  match written {
+    Ok _ ↦ False;
+    Err cause ↦
+      match io_error_errno cause {
+        None ↦ False;
+        Some found ↦ eq_int found 32
+      }
+  }
+
+fn with_unread (unread : List Piece) (reached : Reached) : Reached =
+  match reached {
+    MkReached how _ lost ↦ MkReached how unread lost
+  }
+
+-- An error from before counts more than that of the release.
+fn failed_release (reached : Reached) (why : Bytes) : Reached =
+  match reached {
+    MkReached how unread lost ↦
+      match how {
+        AllWritten ↦ MkReached (ReadFailed why) unread lost;
+        ReaderGone ↦ reached;
+        ReadFailed _ ↦ reached
+      }
+  }
+
+fn sheet_of (options : Options) (time : Bytes) (name : Bytes) : Sheet =
+  match options {
+    MkOptions look (MkMarks numbering number margin title) range _ _ ↦
+      let indent : Bytes =
+        copies margin b" "
+      in
+        MkSheet
+          (layout_of look)
+          (match range {
+            None ↦ MkRange 1 (None Int);
+            Some given ↦ given
+          })
+          numbering
+          number
+          indent
+          (heading_of
+            indent
+            time
+            (match title {
+              None ↦ name;
+              Some given ↦ given
+            }))
+  }
+```
+
+## Messages
+
+A file's name is quoted by `Data.Text.ShellEscape`, as by GNU, which writes it
+bare if it needs no quotes. A wrong number is quoted by
+`Data.Text.OperandQuote`, and a wrong range of pages stands between ticks as it
+is. A message that cannot be written is dropped, and the exit is the same.
+
+```ken
+proc say (message : Bytes) : HostIO APartial Unit visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    Unit
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat b"pr: " (bytes_concat message b"\n"))))
+    (λ_. host_pure APartial Unit MkUnit)
+
+proc refuse (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    Unit
+    ExitCode
+    (say problem)
+    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+
+fn about (name : Bytes) (why : Bytes) : Bytes =
+  bytes_concat
+    (match name {
+      b"-" ↦ b"'standard input'";
+      _ ↦ shell_escape_bytes name
+    })
+    (bytes_concat b": " why)
+
+fn misuse (problem : Bytes) : Bytes =
+  bytes_concat problem b"\nTry 'pr --help' for more information."
+
+fn in_ticks (before : Bytes) (text : Bytes) : Bytes =
+  bytes_concat before (bytes_concat b"'" (bytes_concat text b"'"))
+
+fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
+
+fn is_member (octet : UInt8) (set : Bytes) : Bool = is_among octet (bytes_to_list set)
+
+fn is_among (octet : UInt8) (set : List UInt8) : Bool =
+  match set {
+    Nil ↦ False;
+    Cons first more ↦
+      match eq_int (uint8_to_int octet) (uint8_to_int first) {
+        True ↦ True;
+        False ↦ is_among octet more
+      }
+  }
+
+fn is_digit (octet : UInt8) : Bool =
+  bool_and (leq_int 48 (uint8_to_int octet)) (leq_int (uint8_to_int octet) 57)
+
+-- A host error has the C library's text. Every other failure of a resource is the
+-- tool's own and has no such text.
+fn resource_reason (failure : ResourceError) : Bytes =
+  match resource_io_error failure {
+    Some cause ↦ io_error_text cause;
+    None ↦ b"Unrecognized error"
+  }
+```
+
+## Exit codes
+
+- **0:** Every file was written. A first page past the end of a file is reported
+  and is no failure.
+- **1:** An argument was refused, a file could not be opened or read, or
+  standard output could not be written. Stderr says which, except with `-r` for
+  a file that cannot be opened.
+
+## Divergences from GNU
+
+Measured against coreutils 9.7 with `LC_ALL=C`:
+
+- **Options that are not supported.** Several columns (`-2`, `-a`, `-m`), `-c`,
+  `-D`, `-e`, `-i`, `-J`, `-s`, `-S`, `-v`, `-w` and `-W` are refused by name,
+  with exit 1, and nothing is written. Long options are refused like unknown
+  ones.
+- **The time zone.** A `TZ` other than UTC is refused, with exit 1, if pages have a
+  header, even if no file has one. GNU writes the time of that zone.
+- **A reader that goes away.** GNU dies of SIGPIPE. Ken ignores that signal, so
+  the tool ends with `pr: write error: Broken pipe` and exit 1. Where the signal
+  is ignored GNU reads on to the end of its input.
+- **A standard output that is closed, or open only for reading,** takes every
+  write, and the tool exits 0. GNU prints `pr: write error: Bad file descriptor`
+  and exits 1.
+- **A closed standard input** reads as empty, with exit 0. GNU prints
+  `pr: 'standard input': Bad file descriptor` and exits 1.
+- **A named pipe** as a FILE fails with `Illegal seek`, because a file is read at an
+  offset, and that ends the run. GNU reads it.
+- **A file outside the working directory,** given by an absolute path, by `..`
+  or through a link, is refused with `Capability denied`.
+- **A time after the year 9999** cannot be written in a header, so the file is
+  refused and the run ends. GNU writes the year.
+
+A margin, a line number or the blank lines of a page are put together in memory
+before they are written, so `-o 2147483647` needs more than 2 GiB for each line.
+GNU writes the margin a space at a time.
+
+## Time and memory
+
+Measured under `ken run`, with a debug build of `ken` on a busy machine:
+
+- **Memory** does not grow with the file. With `-t -n` the resident size was
+  118,544 KiB for a file of 64 KiB and 109,736 KiB for one of 256 KiB.
+- **Time.** 64 KiB of text took 32 s of processor time, about half a millisecond
+  for each octet, and 256 KiB took 136 s.
+- **Before the first read** a run checks the tool, for about 60 s of processor
+  time. That is as long as for `date`, which imports the same calendar.
+
+## Authoring findings
+
+- **The native build is refused.** `ken native-build` first refused `foldl` from
+  `Data.Collections.List`, for `motive result sort is not readable from
+  delivered declarations`. The tool now has two short loops of its own in place
+  of it. The answer after that, about `each_file`, came after 94 s of processor
+  time:
+
+  ```text
+  pair body has no package-owned expected record/Sigma type
+  ```
+
+  No way around this one was looked for. The tool runs in the interpreter and
+  makes no native claim.
+- **`render_decimal` is for numbers from zero up.** It writes a negative one as
+  `0`, so `decimal` puts the sign in front itself.
