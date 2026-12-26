@@ -7,7 +7,8 @@ directory field in the landed `ProcessInput` ABI. The directory remains
 ## 1. Raw working directory
 
 Projection and replacement preserve argv and the captured environment
-unchanged.
+unchanged. A program imports the projection, `process_working_directory`. Under
+`ken run` and in a native program it is the path that `getcwd` gives.
 
 ```ken
 fn process_working_directory (input : ProcessInput) : Bytes =
@@ -31,6 +32,8 @@ proof round_trip for process_working_directory
   match input {
     MkProcessInput arguments environment previous ↦ Refl
   }
+
+export process_working_directory
 ```
 
 ## 2. Trust & derivation
