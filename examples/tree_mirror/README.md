@@ -35,6 +35,12 @@ checksum on each copy line. Stdout reports counts by action kind.
 | 3 | A walk or operation failed. No rollback is attempted. |
 | 4 | Exhausted walk budget, unclean destination, or duplicate paths; no filesystem mutation. |
 
+The example also builds with `ken native-build`, and the executable takes the
+same arguments. On the profile the tests use, it has room for 37 directories
+side by side or a chain of 36; 1,600 files in one directory still fit. On a
+larger tree it exits 1 without a message, and it may have begun to write `DEST`.
+Use the interpreter for more.
+
 Source symlinks are not opened, even when they point inside the scope. A
 destination containing a symlink or other non-regular entry is refused before
 mutation. The pure plan and pointwise model live in

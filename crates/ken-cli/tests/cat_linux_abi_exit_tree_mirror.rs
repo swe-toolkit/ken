@@ -14,9 +14,10 @@ use ken_runtime::EffectObservation;
 use num_bigint::BigInt;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 struct ScriptedHost {
     posix: PosixHost,
@@ -626,6 +627,135 @@ const FRESH_ACTIONS: &[&str] = &[
     "directory-mode sub/deeper",
     "directory-mode sub",
 ];
+
+/// The limits of the invocation in which a native run may allocate.
+const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
+
+/// What a run leaves behind: how it ended, what it wrote, and every path below
+/// the scoped root with its mode and contents. The lines of standard error and
+/// of the manifest are sorted, because the order of siblings is not fixed.
+#[derive(Debug, PartialEq, Eq)]
+struct Observed {
+    code: Option<i32>,
+    stdout: String,
+    stderr: Vec<String>,
+    manifest: Option<Vec<String>>,
+    tree: Snapshot,
+}
+
+fn observe_process(
+    command: &mut Command,
+    fixture: &Fixture,
+    args: [&str; 3],
+    input: &str,
+) -> Observed {
+    let mut child = command
+        .args(args)
+        .current_dir(&fixture.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The input fits a pipe. A program that ends without reading it is fine.
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    let output = child.wait_with_output().unwrap();
+    let lines = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes);
+        let mut lines: Vec<_> = text.lines().map(str::to_owned).collect();
+        lines.sort_unstable();
+        lines
+    };
+    assert_eq!(
+        fs::read(fixture.container.path().join("outside.txt")).unwrap(),
+        OUTSIDE
+    );
+    let mut tree = snapshot(&fixture.root);
+    let manifest = match tree.remove(Path::new("work/MANIFEST")) {
+        Some((_, Node::File(bytes))) => Some(lines(&bytes)),
+        Some(other) => panic!("the manifest is not a file: {other:?}"),
+        None => None,
+    };
+    Observed {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: lines(&output.stderr),
+        manifest,
+        tree,
+    }
+}
+
+/// Durable invariant. MEASURED: for one native build of tree_mirror, the exit
+/// code, both outputs, the manifest and the whole tree afterwards, beside the
+/// same run under `ken run`: a fresh, an incremental and an excluded mirror,
+/// three refused links, a chain of sixteen directories, one that is too deep to
+/// walk, an unclean destination, an invalid argument, a missing source and an
+/// existing work directory.
+/// CLAIMED: tree_mirror builds natively and does what the interpreter does on
+/// these trees. The rows below pin what that behavior is.
+/// GAP: small trees only. With these limits a native run has too few words for
+/// 38 directories side by side or a chain of 37. It then exits 1 without a
+/// message, after the chain with two directories made, and the interpreter
+/// mirrors the tree. Effect traces, a terminal as standard input and the batch
+/// limit are not compared.
+#[test]
+fn tree_mirror_native_build_matches_the_interpreter() {
+    let work = tempfile::tempdir().unwrap();
+    let profile = work.path().join("profile.json");
+    fs::write(&profile, PROFILE).unwrap();
+    let ken = env!("CARGO_BIN_EXE_ken");
+    let example = Path::new(REPO).join("examples/tree_mirror/tree_mirror.ken");
+    let artifact = work.path().join("artifact");
+    let started = std::time::Instant::now();
+    let built = Command::new(ken)
+        .arg("native-build")
+        .args([&example, &artifact, &profile])
+        .output()
+        .unwrap();
+    eprintln!("tree_mirror: native-build took {:?}", started.elapsed());
+    assert!(built.status.success(), "{built:?}");
+
+    let linked = || {
+        let f = fresh_tree();
+        f.link("src/escape", "../../outside.txt");
+        f.link("src/link-file", "private");
+        f.link("src/link-directory", "sub");
+        f
+    };
+    let unclean = || {
+        let f = incremental_tree();
+        f.link("dst/added", "../src/added");
+        f
+    };
+    let occupied = || {
+        let f = fresh_tree();
+        f.directory("work", 0o755);
+        f
+    };
+    type Tree<'a> = &'a dyn Fn() -> Fixture;
+    let args = ["src", "dst", "work"];
+    let cases: [(&str, Tree, [&str; 3], &str, i32); 10] = [
+        ("fresh", &fresh_tree, args, "", 0),
+        ("incremental", &incremental_tree, args, "", 0),
+        ("excluded", &excluded_tree, args, "skip\n", 0),
+        ("linked", &linked, args, "", 1),
+        ("deep", &|| deep_tree(16), args, "", 0),
+        ("too deep", &|| deep_tree(64), args, "", 4),
+        ("unclean", &unclean, args, "", 4),
+        ("invalid", &fresh_tree, ["../outside", "dst", "work"], "", 2),
+        ("missing", &fresh_tree, ["absent", "dst", "work"], "", 3),
+        ("occupied", &occupied, args, "", 2),
+    ];
+    for (case, tree, args, input, code) in cases {
+        let mut interpreter = Command::new(ken);
+        interpreter.arg("run").arg(&example).arg("--");
+        let interpreted = observe_process(&mut interpreter, &tree(), args, input);
+        assert_eq!(interpreted.code, Some(code), "{case}: {interpreted:?}");
+        let mut native = Command::new(artifact.join("ken-starter"));
+        let native = observe_process(&mut native, &tree(), args, input);
+        assert_eq!(native, interpreted, "{case}: native, then interpreted");
+    }
+}
 
 /// TREE-MIRROR R-fresh/R-incremental/R-exclusions and the AC-0 effect roster
 /// (durable invariant). The filesystem oracle is an independent lstat walk,
