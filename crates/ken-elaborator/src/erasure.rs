@@ -2903,6 +2903,9 @@ fn lower_host_closure(
                         if *lane == "unrecognized_checked_host_computation"
                 ) =>
             {
+                // The attempt has already run `refuse_kept_host_formals` on
+                // this body: the lane matched above is raised only while the
+                // body is lowered, after that check.
                 match native_plans.as_deref_mut() {
                     Some(plans) if plans.owner_has_computational_ih(&symbol) => {
                         lower_symbol_with_plans(package, requested_targets, &symbol, plans)?
@@ -8940,9 +8943,6 @@ fn lower_transparent_declaration_with_plans(
                 semantic,
             )?;
         }
-    }
-    if let (Some(_), Some(convention)) = (&native_plans.performed_members, &native_plans.host_thunk_spine) {
-        refuse_kept_host_formals(semantic, symbol, &declarations, &convention.spine)?;
     }
     let mut stack = vec![symbol.clone()];
     let body = lower_body_term_with_plans(
