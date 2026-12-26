@@ -7,6 +7,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
+use std::io::Write;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -90,11 +91,15 @@ fn nothing() -> File {
     File::open("/dev/null").unwrap()
 }
 
-/// A file of so many blocks, each of one octet: its number.
+/// A file of so many blocks, each of one octet: its number. It is written a block
+/// at a time, since the most memory of a child counts what this process held when
+/// it forked.
 fn blocks(dir: &Path, count: usize) -> File {
     let path = dir.join("input");
-    let octets: Vec<u8> = (0..count).flat_map(|n| block_of(n as u8)).collect();
-    std::fs::write(&path, octets).unwrap();
+    let mut file = File::create(&path).unwrap();
+    for n in 0..count {
+        file.write_all(&block_of(n as u8)).unwrap();
+    }
     File::open(path).unwrap()
 }
 
