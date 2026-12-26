@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-NESTED-RESULT-LET-FAULT-DROPPED
 title: "A native program answers where ken run stops: an unread let whose value is a recursive call through a nested field is dropped with its fault"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T1

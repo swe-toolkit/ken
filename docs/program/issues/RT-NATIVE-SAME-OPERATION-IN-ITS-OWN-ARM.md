@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-SAME-OPERATION-IN-ITS-OWN-ARM
 title: "When a bracket's body performs an operation, matches the answer, and performs it again in the arm, native-build stops with an internal error, or it builds a program that traps: ordinary code with an open buffer or file cannot check one write before the next"
-status: ready
+status: active
 owner: verify
 size: S
 tier: T1
@@ -19,6 +19,9 @@ origin: "Architect evt_2c3qs2kbstbvf, found beside RT-NATIVE-CONSOLE-READ-INSIDE
 Inside a bracket a program performs an operation, matches on its answer, and
 performs the same operation again in an arm. It builds natively and equals `ken
 run`.
+
+**Delivered in `RT-NATIVE-PREPARED-LOOP-IN-A-BRACKET-BODY`** (2026-12-26): both
+have one cause, and one handoff brings the rows of both.
 
 ## Fixed inputs
 

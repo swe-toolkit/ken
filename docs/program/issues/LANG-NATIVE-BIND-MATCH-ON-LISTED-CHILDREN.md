@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-BIND-MATCH-ON-LISTED-CHILDREN
 title: "A step chosen by a match on a tree is refused natively when the tree keeps its children in a list or an option, though the same match on a plain recursive type builds"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T2

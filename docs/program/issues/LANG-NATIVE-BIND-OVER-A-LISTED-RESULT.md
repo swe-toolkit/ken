@@ -1,0 +1,55 @@
+---
+id: LANG-NATIVE-BIND-OVER-A-LISTED-RESULT
+title: "The native build panics on a step that binds the result for the rest of a list of children: checked computational IH call is not enclosed by its slot frame"
+status: ready
+owner: language
+size: S
+tier: T1
+gate: architect
+depends_on: [LANG-NATIVE-BIND-MATCH-ON-LISTED-CHILDREN]
+blocks: []
+github: null
+origin: "research evt_5z1yydbampbwj, found beside RT-NATIVE-PLANNER-COUNTS-CONTAINER-RESULTS; reproduced by the Steward 2026-12-26."
+---
+
+# Bind the result for a list of children
+
+## Objective
+
+A procedure that walks a tree and performs its children's work before its own
+builds natively, or is refused with a stated reason. It never panics.
+
+## Fixed inputs
+
+- **The program:** `c3.ken` in `/workspaces/ken/tmp/stw-ihc.hgiJ/`. Its core:
+
+```text
+Node k kids ↦ match kids {
+  Nil ↦ tell "node " k;
+  Cons x rest ↦ host_bind AFull Nat Nat (recursive result for rest)
+                  (λv. tell "up " (Suc v)) }
+```
+
+- `c4` uses `x` in place of `rest`. `ken run` is right for both.
+- **The panic:** `crates/ken-elaborator/src/erasure.rs:4750` on `69039e4e6`, "checked
+  computational IH call is not enclosed by its slot frame". It comes before the
+  native planner.
+- The same walk over a plain list, written as a direct call, builds (`c1`, in
+  `/workspaces/ken/tmp/research-ihcount.ofBC/p/`).
+
+If a fixed input is false on the landed base, stop and report the mismatch.
+
+## Acceptance
+
+- **AC-0 (Architect), before code.** Which frame is missing and why the plain list
+  has it.
+- **AC-1.** `c3` and `c4` get past erasure. If they then meet
+  RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE, they are pinned to its refusal and become
+  runs there; else they equal `ken run`.
+- **AC-2.** The repair undone brings back the panic on `c3`. CI is green.
+
+## Stop
+
+- None beyond the fixed inputs.
+
+Checks: 4 fired: both programs were run, and built to the panic, on this compiler.

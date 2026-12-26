@@ -37,6 +37,12 @@ Each program asks `is_terminal` n times and branches on each answer.
 - `RT-NATIVE-CONTINUATION-DUPLICATION-BUDGET` (merged) shares the code after a
   match on a carried value. It does not reach these programs.
 - `lowering/joins.rs`, `join_once_suffix`, is where lowering decides today.
+- **`env` may be a case of it** (ergo-implementer, `evt_t9jqdcsm1p97`, compiler
+  `35d461575`): after 861 s of processor time its build is refused, N0002,
+  "function u2:81 is too large for Cranelift register allocation". The cause of
+  that function's size is not measured; AC-0 says whether this package reaches it.
+- **So may `mv`** (language-implementer, `evt_1fxsc36djzmyg`, compiler
+  `61423d3d1`): the same refusal for "function u2:89" after 2,737 s.
 - Programs: `P2` to `P5` and `D1` to `D5` in `/workspaces/ken/.scratch/arch-seq/`.
   Copy them.
 

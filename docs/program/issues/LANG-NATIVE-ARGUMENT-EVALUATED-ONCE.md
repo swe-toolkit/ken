@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-ARGUMENT-EVALUATED-ONCE
 title: "The native build substitutes an argument into every use of its parameter, so a value that comes from a run-time branch is compiled once per use and may run once per use. Keep the argument bound, as call-by-value requires"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

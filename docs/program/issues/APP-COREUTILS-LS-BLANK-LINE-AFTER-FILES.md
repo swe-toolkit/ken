@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LS-BLANK-LINE-AFTER-FILES
 title: "ls leaves out the blank line after the file names when none of the directories can be opened"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2
