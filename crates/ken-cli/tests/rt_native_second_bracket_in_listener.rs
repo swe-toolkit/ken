@@ -9,8 +9,10 @@
 //! that the program went on, not what each bracket answered.
 //!
 //! Ten of the rows built and then stopped with "ken native trap: malformed
-//! borrowed process input", until a relay copy left the number that its reader
-//! knows (RT-NATIVE-WRAPPED-EFFECT-KEEPS-ITS-NUMBER). The control and
+//! borrowed process input". `a_peer_at_the_second_accept` answers since the code
+//! after a bracket is compiled once (RT-NATIVE-BRACKETS-IN-SEQUENCE-GROWTH), the
+//! other nine since a relay copy leaves the number that its reader knows
+//! (RT-NATIVE-WRAPPED-EFFECT-KEEPS-ITS-NUMBER). The control and
 //! `a_peer_at_both_accepts` answered before too.
 
 #![cfg(target_os = "linux")]
