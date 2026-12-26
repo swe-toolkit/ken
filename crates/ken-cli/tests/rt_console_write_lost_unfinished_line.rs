@@ -1,8 +1,10 @@
 //! RT-CONSOLE-WRITE-LOST-UNFINISHED-LINE: a write to standard output that says
 //! `Ok` has been taken by the system, also when its text ends in no newline.
+//! RT-CONSOLE-STDIN-WRITE-AND-FLUSH-ANSWER: standard input takes neither a
+//! write nor a flush.
 //!
-//! `spec/30-surface/36-effects.md` section 2.1 states the rule, and the cases of
-//! `conformance/surface/ffi-io/seed-console-write.md` are the first four tests.
+//! `spec/30-surface/36-effects.md` section 2.1 states the rules, and the cases of
+//! `conformance/surface/ffi-io/seed-console-write.md` are the first five tests.
 //! One Ken program performs them, as `ken run` and as a native artifact. The
 //! last test runs the tools that lost an unfinished line.
 #![cfg(target_os = "linux")]
@@ -23,10 +25,11 @@ const LIMIT: Duration = Duration::from_secs(120);
 
 const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-/// The first argument, `stdout` or `err`, names the stream that the program
-/// writes to. It writes each later argument there, or flushes the stream for an
-/// empty one. After each it says on the other stream what the host answered,
-/// and waits for an octet of standard input or its end.
+/// The first argument, `stdout`, `err` or `in`, names the stream that the
+/// program writes to. It writes each later argument there, or flushes the
+/// stream for `flush`. After each it says what the host answered, on standard
+/// error for `stdout` and on standard output for the others, and waits for an
+/// octet of standard input or its end. It compares arguments by their length.
 const PROGRAM: &str = r#"program capabilities FS AFull
 
 import Capability.Console.Text (flush, read, write)
@@ -36,14 +39,29 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 fn answer_text (answer : Result IOError Unit) : Bytes =
   match answer {
     Ok _ ↦ bytes_encode "ok\n";
-    Err _ ↦ bytes_encode "error\n"
+    Err error ↦
+      match error {
+        IOError.Unsupported ↦ bytes_encode "unsupported\n";
+        IOError.NotFound ↦ bytes_encode "error\n";
+        IOError.NotDirectory ↦ bytes_encode "error\n";
+        IOError.PermissionDenied ↦ bytes_encode "error\n";
+        IOError.CapabilityDenied ↦ bytes_encode "error\n";
+        IOError.BrokenPipe ↦ bytes_encode "error\n";
+        IOError.Interrupted ↦ bytes_encode "error\n";
+        IOError.InvalidInput ↦ bytes_encode "error\n";
+        IOError.AlreadyExists ↦ bytes_encode "error\n";
+        IOError.IsDirectory ↦ bytes_encode "error\n";
+        IOError.NotEmpty ↦ bytes_encode "error\n";
+        IOError.Revoked ↦ bytes_encode "error\n";
+        IOError.Other _ ↦ bytes_encode "error\n"
+      }
   }
 
 proc act
       (target : ConsoleStream) (text : Bytes)
     : HostIO AFull (Result IOError Unit)
     visits [Console] =
-  match eq_int (bytes_length text) (0 : Int) {
+  match eq_int (bytes_length text) (bytes_length (bytes_encode "flush")) {
     True ↦ host_console AFull (Result IOError Unit) (flush target);
     False ↦ host_console AFull (Result IOError Unit) (write target text)
   }
@@ -78,7 +96,11 @@ proc main
         Cons stream rest ↦
           match eq_int (bytes_length stream) (bytes_length (bytes_encode "stdout")) {
             True ↦ writes ConsoleStream.Stdout ConsoleStream.Stderr rest;
-            False ↦ writes ConsoleStream.Stderr ConsoleStream.Stdout rest
+            False ↦
+              match eq_int (bytes_length stream) (bytes_length (bytes_encode "in")) {
+                True ↦ writes ConsoleStream.Stdin ConsoleStream.Stdout rest;
+                False ↦ writes ConsoleStream.Stderr ConsoleStream.Stdout rest
+              }
           }
       }
   }
@@ -125,12 +147,17 @@ type Said = [(&'static str, Option<i32>, String); 2];
 /// What both lanes say about one write of `x` to `stream`, which `prepare`
 /// sets. They say it on the other stream.
 fn one_write(stream: &str, prepare: impl Fn(&mut Command)) -> Said {
+    acts(stream, &["x"], prepare)
+}
+
+/// What both lanes say about each of `acts` on `stream`.
+fn acts(stream: &str, acts: &[&str], prepare: impl Fn(&mut Command)) -> Said {
     lanes().map(|(lane, mut command)| {
-        command.args([stream, "x"]).stdin(Stdio::null());
+        command.arg(stream).args(acts).stdin(Stdio::null());
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         prepare(&mut command);
         let output = command.spawn().unwrap().wait_with_output().unwrap();
-        // The stream under test is no pipe here, so it gives nothing.
+        // An output under test is no pipe here, so it gives nothing.
         let said = [output.stdout, output.stderr].concat();
         let said = String::from_utf8_lossy(&said).into_owned();
         (lane, output.status.code(), said)
@@ -193,6 +220,37 @@ fn an_output_that_is_closed_or_not_open_for_writing_answers_ok() {
         one_write("err", |command| close_in_child(command, 2)),
     ];
     assert_eq!(answers, [(); 4].map(|()| both_say("ok")));
+}
+
+/// Promise class: durable invariant.
+///
+/// MEASURED: in both lanes, the answers to a write of one octet, a write of
+/// none and a flush, on each of the three streams, with each output open for
+/// writing. CLAIMED: on standard input all three answer `Unsupported`. THE GAP:
+/// standard input is `/dev/null`; no host looks at it before it answers. That
+/// the outputs answer `Ok` is not the rule tested here: it shows that the
+/// program performs the three acts and can tell the answers apart.
+#[test]
+fn standard_input_answers_unsupported_to_a_write_and_to_a_flush() {
+    let null = || File::options().write(true).open("/dev/null").unwrap();
+    let three = ["x", "", "flush"];
+    let answers = [
+        acts("in", &three, |_| ()),
+        acts("stdout", &three, |command| {
+            command.stdout(null());
+        }),
+        acts("err", &three, |command| {
+            command.stderr(null());
+        }),
+    ];
+    assert_eq!(
+        answers,
+        [
+            both_say("unsupported\nunsupported\nunsupported"),
+            both_say("ok\nok\nok"),
+            both_say("ok\nok\nok"),
+        ]
+    );
 }
 
 /// A pipe whose two ends do not wait, filled to its last octet.
@@ -295,7 +353,7 @@ fn recover(
     pipe.reader.read_exact(&mut vec![0; room]).unwrap();
     let target = pipe.writer.try_clone().unwrap();
     command
-        .args([stream, first, "", "y\n"])
+        .args([stream, first, "flush", "y\n"])
         .stdin(Stdio::piped());
     match stream {
         "stdout" => command.stdout(target).stderr(Stdio::piped()),

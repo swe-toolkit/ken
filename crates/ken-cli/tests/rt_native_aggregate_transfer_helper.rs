@@ -17,10 +17,58 @@
 //! the fixture's own arms. That the build defines at least one transfer
 //! helper is the reach witness: forcing the inline path (AC-3) leaves the
 //! behavior unchanged and makes that assertion fail.
+//!
+//! RT-NATIVE-IDENTICAL-TRANSFER-HELPERS AC-1: `BRACKETS`, five resource
+//! brackets one after another, requests the same helper code many times.
+//! **MEASURED:** each requested helper's finished body as text, with the
+//! Functions it calls. **CLAIMED:** the program holds each transfer helper once.
+//! **GAP:** Cranelift gets equal code from equal bodies, so this row does not
+//! read the machine code. Durable invariant: it pins no count.
 
 #![cfg(target_os = "linux")]
 
+use ken_runtime::boundary_resource_profile::{
+    starter_smoke_profile, BoundaryRegionLimitsV1, BoundaryResourceProfileV3,
+};
+
 const ROOT: &str = include_str!("fixtures/rt_escape_buffer_then_readat.ken");
+
+/// What opens before the brackets of `BRACKETS`; `brackets` adds them.
+const BRACKETS: &str = r#"program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_pure, host_console)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBracketResult,
+    withBuffer)
+
+const Body : Type = ResourceBodyResult Int Int
+
+const Out : Type = Result ResourceError (ResourceBracketResult Int Int)
+
+const Written : Type = Result IOError Unit
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  match caps { ProgramCaps.MkProgramCaps _ ↦ "#;
+
+/// `count` brackets one after another, then `end` on stdout and exit code 7.
+fn brackets(count: usize) -> String {
+    let end = "(host_bind AFull Written ExitCode (host_console AFull Written \
+               (write ConsoleStream.Stdout (bytes_encode \"end\\n\"))) \
+               (λ_. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (7 : Int)))))";
+    let main = (1..=count).rev().fold(end.to_owned(), |rest, index| {
+        format!(
+            "(host_bind AFull Out ExitCode (withBuffer AFull Int Int (8 : Int) \
+             (λ_. host_pure AFull Body (ResourceBodyOk Int Int (1 : Int)))) (λo{index}. {rest}))"
+        )
+    });
+    format!("{BRACKETS}{main} }}\n")
+}
 
 /// The native build and both executors run on this thread. Measured on this
 /// test at the candidate: it passes at a stated 2 MiB stack. The 8 MiB
@@ -40,6 +88,7 @@ struct Paired {
 }
 
 fn run_paired(
+    source: &str,
     compiled: &ken_elaborator::compiler_driver::NativeProgramBuildOutput,
     held: bool,
 ) -> Paired {
@@ -59,7 +108,7 @@ fn run_paired(
     .expect("the linked artifact runs");
     let mut host = ken_interp::PosixHost::new_at(root.path());
     let interpreted = ken_cli::run_program_effect_observation(
-        ROOT,
+        source,
         ken_cli::SourceFormat::Ken,
         &roots(),
         &[b"native-program".to_vec()],
@@ -85,6 +134,30 @@ fn assert_lanes_agree(label: &str, paired: &Paired, status: i32) {
     );
 }
 
+/// Builds `source` into `directory`. Also returns a row for each transfer helper
+/// that the build requested.
+fn build(
+    source: &str,
+    directory: &std::path::Path,
+    profile: BoundaryResourceProfileV3,
+) -> (
+    ken_elaborator::compiler_driver::NativeProgramBuildOutput,
+    Vec<ken_runtime::TransferHelperObservation>,
+) {
+    let (compiled, helpers) = ken_runtime::with_transfer_helper_observations(|| {
+        ken_cli::build_native_program_with_roots(
+            source,
+            ken_cli::SourceFormat::Ken,
+            &roots(),
+            "native-program",
+            directory,
+            profile,
+        )
+    });
+    let compiled = compiled.unwrap_or_else(|error| panic!("native build: {error:?}"));
+    (compiled, helpers)
+}
+
 #[test]
 fn run_time_selected_host_results_cross_transfer_helpers_in_both_outcomes() {
     std::thread::Builder::new()
@@ -92,25 +165,15 @@ fn run_time_selected_host_results_cross_transfer_helpers_in_both_outcomes() {
         .stack_size(ROW_STACK_BYTES)
         .spawn(|| {
             let build = tempfile::tempdir().unwrap();
-            let (compiled, helpers) = ken_runtime::with_transfer_helper_observations(|| {
-                ken_cli::build_native_program_with_roots(
-                    ROOT,
-                    ken_cli::SourceFormat::Ken,
-                    &roots(),
-                    "native-program",
-                    build.path(),
-                    ken_runtime::boundary_resource_profile::starter_smoke_profile(),
-                )
-            });
-            let compiled = compiled.unwrap_or_else(|error| panic!("native build: {error:?}"));
+            let (compiled, helpers) = self::build(ROOT, build.path(), starter_smoke_profile());
             assert!(
-                !helpers.is_empty(),
+                helpers.iter().any(|helper| helper.template && !helper.shared),
                 "the bracket outcomes must reach an out-of-line transfer helper"
             );
 
-            let ok = run_paired(&compiled, true);
+            let ok = run_paired(ROOT, &compiled, true);
             assert_lanes_agree("Ok outcome", &ok, 0);
-            let err = run_paired(&compiled, false);
+            let err = run_paired(ROOT, &compiled, false);
             assert_lanes_agree("Err outcome", &err, 81);
             let [event] = err.native.effect_trace.as_slice() else {
                 panic!("the Err outcome performs exactly the failed FsOpen: {:?}", err.native.effect_trace);
@@ -130,6 +193,56 @@ fn run_time_selected_host_results_cross_transfer_helpers_in_both_outcomes() {
                 "the FsOpen failure carries the IOError alternative NotFound: {:?}",
                 event.outcome
             );
+        })
+        .expect("spawn stated-stack row")
+        .join()
+        .expect("row thread");
+}
+
+/// RT-NATIVE-IDENTICAL-TRANSFER-HELPERS AC-1.
+#[test]
+fn a_program_defines_each_transfer_helper_once() {
+    std::thread::Builder::new()
+        .name("rt-identical-helper-row".to_string())
+        .stack_size(ROW_STACK_BYTES)
+        .spawn(|| {
+            let directory = tempfile::tempdir().unwrap();
+            let source = brackets(5);
+            // Five outcomes need more nodes than the smoke profile holds.
+            let profile = BoundaryResourceProfileV3 {
+                invocation: BoundaryRegionLimitsV1 {
+                    nodes: 4096,
+                    words: 16384,
+                    data_bytes: 16384,
+                    native_int_limbs: 4096,
+                },
+                ..starter_smoke_profile()
+            };
+            let (compiled, helpers) = build(&source, directory.path(), profile);
+            for template in [true, false] {
+                let kind = if template { "template" } else { "residual decode" };
+                assert!(
+                    helpers.iter().any(|helper| helper.template == template),
+                    "the program requests no {kind} helper"
+                );
+            }
+            let mut defined = std::collections::BTreeMap::new();
+            for (index, helper) in helpers.iter().enumerate() {
+                let first = *defined.entry(&helper.body).or_insert(index);
+                assert_eq!(
+                    helper.shared,
+                    first != index,
+                    "request {index} from {} has the body of request {first}",
+                    helper.seat
+                );
+            }
+            assert!(
+                defined.len() < helpers.len(),
+                "{} helpers are defined for {} requests",
+                defined.len(),
+                helpers.len()
+            );
+            assert_lanes_agree("five brackets", &run_paired(&source, &compiled, false), 7);
         })
         .expect("spawn stated-stack row")
         .join()

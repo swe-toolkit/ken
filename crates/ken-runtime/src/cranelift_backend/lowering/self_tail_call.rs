@@ -146,8 +146,8 @@ impl TailCallFacts {
         self.loop_release = Some(id);
     }
 
-    pub(super) fn record_transfer_helpers(&mut self, ids: &[FuncId]) {
-        self.writers.transfer_helpers.extend(ids);
+    pub(super) fn record_transfer_helper(&mut self, id: FuncId) {
+        self.writers.transfer_helpers.insert(id);
     }
 
     pub(super) fn record_frame(&mut self, callee: FuncId, layout: UnitFrameLayout) {

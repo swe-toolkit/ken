@@ -1,6 +1,8 @@
 //! I-2 CA2 Console floor: exact host-seam and ordinary-package acceptance.
 
-use ken_interp::{CaptureHost, ConsoleIds, ConsoleStream, ConsoleTrace, EvalStore, EvalVal};
+use ken_interp::{
+    CaptureHost, ConsoleIds, ConsoleStream, ConsoleTrace, EvalStore, EvalVal, HostHandler,
+};
 use ken_kernel::{GlobalId, Term};
 
 #[path = "support/catalog_roots.rs"]
@@ -238,6 +240,35 @@ fn broken_pipe_is_the_named_ioerror_value() {
         result_payload(&result, env.ids.err_id),
         EvalVal::Ctor { id, .. } if *id == env.ids.brokenpipe_id
     ));
+}
+
+/// Promise class: durable invariant (spec 36 section 2.1).
+///
+/// MEASURED: a write of one octet, a write of none and a flush, on each stream
+/// open and closed. CLAIMED: the scripted host answers standard input as the
+/// hosts of the two lanes do. THE GAP: the lanes themselves have their own row,
+/// in `rt_console_write_lost_unfinished_line`.
+#[test]
+fn standard_input_takes_no_write_and_no_flush() {
+    use std::io::ErrorKind::{BrokenPipe, Unsupported};
+    for (stream, open, closed) in [
+        (ConsoleStream::Stdin, Err(Unsupported), Err(Unsupported)),
+        (ConsoleStream::Stdout, Ok(()), Err(BrokenPipe)),
+        (ConsoleStream::Stderr, Ok(()), Err(BrokenPipe)),
+    ] {
+        let mut host = CaptureHost::new(Vec::new());
+        let mut answers = || {
+            let answers = [
+                host.console_write(stream, b"x"),
+                host.console_write(stream, b""),
+                host.console_flush(stream),
+            ];
+            host.close(stream);
+            answers.map(|found| found.map_err(|error| error.kind()))
+        };
+        assert_eq!(answers(), [open; 3], "{stream:?}, open");
+        assert_eq!(answers(), [closed; 3], "{stream:?}, closed");
+    }
 }
 
 #[test]
