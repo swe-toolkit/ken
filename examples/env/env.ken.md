@@ -762,11 +762,14 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
 - **A script without `#!`.** The C library's `execvp` runs a file the kernel
   refuses with ENOEXEC through `/bin/sh`. The spawn plan does not, so the
   tool prints `env: NAME: Exec format error` and exits 126.
-- **Environment names the spawn refuses.** GNU passes an assignment with an
-  empty name, such as `=x`, on to COMMAND. The spawn plan refuses an empty
-  name, or one holding NUL, with `IOError.InvalidInput`, so with a COMMAND
-  the tool prints `env: NAME: Invalid argument` and exits 126. Without one,
-  it prints `=x` as GNU does.
+- **Environment names the spawn refuses.** GNU passes an entry with an empty
+  name, such as `=x`, on to COMMAND, whether it is an assignment or in the
+  starting environment. The spawn plan refuses an empty name, or one holding
+  NUL, with `IOError.InvalidInput`, so with a COMMAND the tool prints `env:
+  NAME: Invalid argument` and exits 126. Without one, it prints `=x` as GNU
+  does.
+- **An entry without `=`** in the starting environment does not reach the tool.
+  GNU prints it, and passes it on to COMMAND.
 - **An entry named `KEN_CLI_WORKER_CHILD_FAULT_FD`** does not reach the tool
   under `ken run`, which uses that name for its own worker process. GNU has no
   such name.

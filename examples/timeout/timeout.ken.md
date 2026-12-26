@@ -907,6 +907,9 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
   core` when COMMAND dumps core, as `timeout 5 sh -c 'kill -SEGV $$'`
   does where core dumps are enabled. `ChildExit` does not say whether a
   core was dumped, so this tool prints nothing. Both exit 139 there.
+- **An entry with an empty name in the environment,** such as `=x`. GNU passes
+  it on to COMMAND. The spawn plan refuses an empty name, so this tool prints
+  `timeout: failed to run command 'COMMAND': Invalid argument` and exits 126.
 - **A child that cannot be watched or waited for.** If the readiness set
   cannot be opened, the child cannot be registered, or a wait fails, the
   tool prints `timeout: cannot wait for 'COMMAND'` and exits 125. GNU has

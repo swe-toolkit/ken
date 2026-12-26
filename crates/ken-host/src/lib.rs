@@ -32,6 +32,7 @@ mod account_db_v1;
 pub mod capability;
 mod effect_v1;
 mod effect_wire;
+mod environment_v1;
 #[cfg(target_os = "linux")]
 mod facility_v1;
 #[cfg(target_os = "linux")]
@@ -74,6 +75,7 @@ pub use resolve_v1::{
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub use process_v1::{ChildExitV1, ChildProcessV1, ChildStdioV1, SpawnPlanV1};
 pub use effect_wire::*;
+pub use environment_v1::environment_pairs_v1;
 pub use revocation_v1::RevocationDomain;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
