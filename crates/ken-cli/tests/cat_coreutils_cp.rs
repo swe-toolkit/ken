@@ -56,7 +56,7 @@ fn tool() -> PathBuf {
 
 /// The files of every row: a name, the mode, and the text. A name that ends in a
 /// slash is a folder. `n` and `no` are never there.
-const FILES: [(&str, u32, &str); 30] = [
+const FILES: [(&str, u32, &str); 34] = [
     ("a", 0o644, "A\n"),
     ("b", 0o644, "B\n"),
     ("x", 0o755, "X\n"),
@@ -87,10 +87,14 @@ const FILES: [(&str, u32, &str); 30] = [
     ("y/i/", 0o755, ""),
     ("t", 0o600, "T\n"),
     ("g/", 0o755, ""),
+    ("c/", 0o755, ""),
+    ("c/i", 0o644, "C\n"),
+    ("c/s/", 0o755, ""),
+    ("c/s/j", 0o644, "J\n"),
 ];
 
 /// What each link leads to, and its name.
-const LINKS: [(&str, &str); 12] = [
+const LINKS: [(&str, &str); 16] = [
     ("a", "l"),
     ("none", "dl"),
     ("d", "ld"),
@@ -103,6 +107,10 @@ const LINKS: [(&str, &str); 12] = [
     ("../d", "g/d"),
     ("o", "lo"),
     ("y/i", "li"),
+    ("../y", "c/up"),
+    ("s", "c/in"),
+    ("../d", "g/lz"),
+    ("../c", "g/c"),
 ];
 
 /// Fills the folder of a row. `h` and `g/a` are other names of `a`, and `ff` is a
@@ -1104,6 +1112,26 @@ fn repeated_sources_match_gnu() {
             &["will not create hard link './.' to directory './d'"],
             &[],
         ),
+        // The same folder under two names, of which `./d` is itself.
+        (
+            "-rn g/lz/ d .",
+            "",
+            &["will not create hard link './d' to directory './lz'"],
+            &["lz 755/", "lz/i 644 I\n", "lz/s 700/", "lz/s/j 644 J\n"],
+        ),
+        (
+            "-r g/lz/ d .",
+            "",
+            &["'d' and './d' are the same file"],
+            &["lz 755/", "lz/i 644 I\n", "lz/s 700/", "lz/s/j 644 J\n"],
+        ),
+        (
+            "-rn d g/lz/ .",
+            "",
+            &["will not create hard link './lz' to directory './d'"],
+            &[],
+        ),
+        ("-rn d .", "", &[], &[]),
         (
             "-rnv d d/s .",
             "'d/s' -> './s'\n'd/s/j' -> './s/j'\n",
@@ -1125,6 +1153,19 @@ fn repeated_sources_match_gnu() {
 #[test]
 fn refusals_match_gnu() {
     let table: &[Case] = &[
+        // The way goes through the source and ends nowhere.
+        (
+            "-r c c/no/n",
+            "",
+            &["cannot create directory 'c/no/n': No such file or directory"],
+            &[],
+        ),
+        (
+            "-r c c/in/no/n",
+            "",
+            &["cannot create directory 'c/in/no/n': No such file or directory"],
+            &[],
+        ),
         (
             "a no/n",
             "",
@@ -1504,6 +1545,18 @@ fn refusals_match_gnu() {
 #[test]
 fn trees_are_copied_as_by_gnu() {
     let table: &[Case] = &[
+        // `li` leads to `y/i`, and one folder of `u` may not be read.
+        (
+            "-r u li",
+            "",
+            &[
+                "cannot access 'u/z': Permission denied",
+                "cannot open 'u/k' for reading: Permission denied",
+            ],
+            &["y/i/u 755/", "y/i/u/v 644 U\n", "y/i/u/z 0/"],
+        ),
+        // `c/up` leads to `y`.
+        ("-r c/s c/up", "", &[], &["y/s 755/", "y/s/j 644 J\n"]),
         (
             "-R d e",
             "",
@@ -2048,17 +2101,38 @@ fn each_divergence_is_as_stated() {
         of("-rn d d", &[&inside("d", "d/d")], &[]),
         of("-r . e", &[&inside(".", "e/.")], &[]),
         of("-r . d/n", &[&inside(".", "d/n")], &[]),
-        // As GNU, since the link hides where the copy goes.
+        // The same through a link: `lds` leads to `d/s`, `c/in` to `c/s`, and `c/up`
+        // to `y`.
+        of("-r d lds", &[&inside("d", "lds/d")], &[]),
+        of("-r d g/lz/s", &[&inside("d", "g/lz/s/d")], &[]),
+        of("-r c c/s", &[&inside("c", "c/s/c")], &[]),
+        of("-r c c/in", &[&inside("c", "c/in/c")], &[]),
+        of("-r y c/up", &[&inside("y", "c/up/y")], &[]),
+        of("-r . lds", &[&inside(".", "lds/.")], &[]),
+        of("-r . c/up", &[&inside(".", "c/up/.")], &[]),
+        // GNU copies a part and says `will not create hard link 'c/in/n/s/n' to
+        // directory 'c/in/n'`.
+        of("-r c c/in/n", &[&inside("c", "c/in/n")], &[]),
+        // The way leaves the source by a link. GNU makes the two links as well, and
+        // says nothing about them.
         of(
-            "-r d lds",
-            &[&inside("d", "lds/d")],
-            &[
-                "d/s/d 755/",
-                "d/s/d/i 644 I\n",
-                "d/s/d/s 700/",
-                "d/s/d/s/j 644 J\n",
-            ],
+            "-r c c/up",
+            &[&link("c/in"), &link("c/up")],
+            &["y/c 755/", "y/c/i 644 C\n", "y/c/s 755/", "y/c/s/j 644 J\n"],
         ),
+        of(
+            "-r c c/up/n",
+            &[&link("c/in"), &link("c/up")],
+            &["y/n 755/", "y/n/i 644 C\n", "y/n/s 755/", "y/n/s/j 644 J\n"],
+        ),
+        // Two links are on the way: `g/c` leads to `c`, and `up` out of it. The last
+        // one counts.
+        of(
+            "-r c g/c/up/n",
+            &[&link("c/in"), &link("c/up")],
+            &["y/n 755/", "y/n/i 644 C\n", "y/n/s 755/", "y/n/s/j 644 J\n"],
+        ),
+        of("-r y g/c/up/n", &[&inside("y", "g/c/up/n")], &[]),
         // GNU follows them.
         of("/dev/null n", &[&denied("/dev/null")], &[]),
         of("a /n", &["cannot stat '/n': Capability denied"], &[]),
@@ -2428,6 +2502,50 @@ fn an_old_copy_that_goes_away_is_made_again() {
         );
         assert_eq!(about.file_type().is_fifo(), mode.is_none(), "{args:?}");
     }
+}
+
+/// Promise class: durable invariant (a copy in its own source ends).
+///
+/// MEASURED: a run in which `up` stops leading to `y` and leads to `d/s` right after
+/// the tool has looked through `d`. CLAIMED: the copying stops at the copy itself. THE
+/// GAP: the walk through `d` before that, which the rows of
+/// `each_divergence_is_as_stated` need.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_copy_that_comes_to_lie_in_its_source_ends() {
+    let looked_through = r#"
+        static int done;
+        if (call == SYS_openat && (flags & O_DIRECTORY) && !(flags & O_PATH) &&
+            strcmp(path, "s") == 0 && !done++)
+          swap("up", "z");"#;
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    for folder in ["d", "d/s", "y"] {
+        std::fs::create_dir(root.join(folder)).unwrap();
+        std::fs::set_permissions(root.join(folder), PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(root.join("d/i"), "I\n").unwrap();
+    std::fs::set_permissions(root.join("d/i"), PermissionsExt::from_mode(0o644)).unwrap();
+    symlink("y", root.join("up")).unwrap();
+    symlink("d/s", root.join("z")).unwrap();
+    let before = left(root);
+    let library = name_swap::functions("", looked_through);
+    let ran = ken_run(root, &["-r", "d", "up"], Some(&library), "");
+    assert_eq!(
+        (ran.code, ran.stderr.as_str()),
+        (
+            Some(1),
+            "cp: cannot copy a directory, 'd', into itself, 'up/d'\n"
+        )
+    );
+    let made = [
+        "d/s/d 755/",
+        "d/s/d/i 644 I\n",
+        "d/s/d/s 755/",
+        "up -> d/s",
+        "z -> y",
+    ];
+    assert_eq!(changes(&before, &left(root)), made);
 }
 
 /// Fails the call of `name` at the offset of the second piece with `errno`.

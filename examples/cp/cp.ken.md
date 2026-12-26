@@ -1958,7 +1958,7 @@ fn directory_problem
       match same_file (entry_identity entry) (entry_identity existing) {
         True ↦
           match keeps tools {
-            True ↦ Skip;
+            True ↦ walk_problem tree entry name progress Skip;
             False ↦ Refuse (are_same source name)
           };
         False ↦
@@ -2180,13 +2180,29 @@ proc cp_children
 
 ## A directory in itself
 
-`cp -r d d/n` would copy `d/n` into itself for ever. Before anything is made, the
-tool looks at each directory on the way to the copy. If one of them is the source,
-the operand is refused.
+`cp -r d d/n` would copy `d/n` into itself for ever. So before anything is made,
+the tool asks whether the copy would end up in its source, and then refuses the
+operand.
 
-A link on the way can hide that: if `lds` leads to `d/s`, then `cp -r d lds` puts
-its copy into `d/s`, but only `lds` can be seen on the way. So the walk also stops
-at the copy itself when it comes across it, by its identity.
+The names on the way to the copy do not tell that alone, since each of them can be a
+link. If `d/up` leads to `y`, then `cp -r d d/up` makes `y/d`, which is not in `d`.
+And if `lds` leads to `d/s`, then `cp -r d lds` would make `d/s/d`. What counts is
+the way after the last link:
+
+- If the source is on it, the copy is in the source. The place that the last link
+  leads to belongs to that way.
+- If it is not, and there was a link, the tool walks through the source and looks for
+  the directory that the last link leads to. It does not follow links there.
+- If there was no link, the copy is not in the source.
+
+For this the tool looks at every entry of the source until it has found that
+directory. With 300 files it took a tenth of the time that copying them takes. A
+directory that cannot be read is passed over. The copying cannot read it either,
+so it ends even if the copy is in there. The bound on the depth is that of the
+copying. Nothing deeper is found, and then the copying reports the depth.
+
+Another process can change a link after that. So the copying also stops at the copy
+itself when it comes across it, by its identity.
 
 A directory that was an operand is not copied a second time under another name.
 GNU would make a hard link there, and says that it will not.
@@ -2205,43 +2221,156 @@ proc unless_inside
   match tree {
     Below _ _ _ ↦ otherwise;
     AsOperand ↦
-      match tools {
-        MkTools cap _ _ _ ↦
-          host_bind
-            AFull
-            Bool
-            Progress
-            (leads_through cap (entry_identity entry) (Cons Bytes b"." (ways_to name)))
-            (λinside_it.
-              match inside_it {
-                False ↦ otherwise;
-                True ↦
-                  fail (into_itself source name) (with_taken tree source entry name progress)
-              })
-      }
+      host_bind
+        AFull
+        Bool
+        Progress
+        (ends_in tools source (entry_identity entry) name)
+        (λinside_it.
+          match inside_it {
+            False ↦ otherwise;
+            True ↦ fail (into_itself source name) (with_taken tree source entry name progress)
+          })
   }
 
-proc leads_through
-      (cap : Cap AFull) (identity : Identity) (paths : List Bytes)
+-- Whether a copy with that name would be in the source.
+proc ends_in
+      (tools : Tools) (source : Bytes) (identity : Identity) (name : Bytes)
     : HostIO AFull Bool
     visits [FS] =
+  match tools {
+    MkTools cap _ _ limit ↦
+      host_bind
+        AFull
+        Way
+        Bool
+        (way_to cap identity (Cons Bytes b"." (ways_to name)) Elsewhere)
+        (λway.
+          match way {
+            Elsewhere ↦ host_pure AFull Bool False;
+            ThroughSource ↦ host_pure AFull Bool True;
+            Behind folder ↦ holds cap limit limit limit source folder
+          })
+  }
+
+-- The way to the copy after the last link: it goes through the source, or it does
+-- not. Then it starts at the directory that the link leads to, if there was one.
+data Way = Elsewhere | ThroughSource | Behind Identity
+
+-- A name that is not there leads nowhere. The copy cannot be made, and says why.
+proc way_to
+      (cap : Cap AFull) (identity : Identity) (paths : List Bytes) (way : Way)
+    : HostIO AFull Way
+    visits [FS] =
   match paths {
-    Nil ↦ host_pure AFull Bool False;
+    Nil ↦ host_pure AFull Way way;
     Cons path rest ↦
       host_bind
         AFull
         (Result IOError Entry)
-        Bool
-        (resolve cap path)
+        Way
+        (look cap path)
         (λfound.
           match found {
-            Err _ ↦ leads_through cap identity rest;
+            Err _ ↦ host_pure AFull Way Elsewhere;
             Ok entry ↦
-              match same_file identity (entry_identity entry) {
-                True ↦ host_pure AFull Bool True;
-                False ↦ leads_through cap identity rest
+              match entry_kind entry {
+                Link ↦
+                  host_bind
+                    AFull
+                    (Result IOError Entry)
+                    Way
+                    (follow cap path)
+                    (λled.
+                      match led {
+                        Err _ ↦ host_pure AFull Way Elsewhere;
+                        Ok folder ↦
+                          way_to
+                            cap
+                            identity
+                            rest
+                            (after identity folder (Behind (entry_identity folder)))
+                      });
+                Directory ↦ way_to cap identity rest (after identity entry way);
+                Regular ↦ way_to cap identity rest way;
+                Special ↦ way_to cap identity rest way
               }
           })
+  }
+
+fn after (identity : Identity) (entry : Entry) (otherwise : Way) : Way =
+  match same_file identity (entry_identity entry) {
+    True ↦ ThroughSource;
+    False ↦ otherwise
+  }
+
+-- Whether that directory is somewhere below the path.
+proc holds
+      (cap : Cap AFull)
+      (limit : Nat)
+      (rounds : Nat)
+      (levels : Nat)
+      (path : Bytes)
+      (folder : Identity)
+    : HostIO AFull Bool
+    visits [FS] =
+  host_bind
+    AFull
+    Listing
+    Bool
+    (children cap path)
+    (λlisting.
+      match listing {
+        Unread _ ↦ host_pure AFull Bool False;
+        Children entries ↦
+          match levels {
+            Suc fewer ↦ one_holds cap limit rounds fewer path entries folder;
+            Zero ↦
+              match rounds {
+                Suc left ↦ one_holds cap limit left limit path entries folder;
+                Zero ↦ host_pure AFull Bool False
+              }
+          }
+      })
+
+proc one_holds
+      (cap : Cap AFull)
+      (limit : Nat)
+      (rounds : Nat)
+      (levels : Nat)
+      (path : Bytes)
+      (entries : List Child)
+      (folder : Identity)
+    : HostIO AFull Bool
+    visits [FS] =
+  match entries {
+    Nil ↦ host_pure AFull Bool False;
+    Cons first rest ↦
+      match first {
+        MkChild child found ↦
+          match found {
+            Err _ ↦ one_holds cap limit rounds levels path rest folder;
+            Ok entry ↦
+              match is_directory (entry_kind entry) {
+                False ↦ one_holds cap limit rounds levels path rest folder;
+                True ↦
+                  match same_file folder (entry_identity entry) {
+                    True ↦ host_pure AFull Bool True;
+                    False ↦
+                      host_bind
+                        AFull
+                        Bool
+                        Bool
+                        (holds cap limit rounds levels (inside path child) folder)
+                        (λheld.
+                          match held {
+                            True ↦ host_pure AFull Bool True;
+                            False ↦ one_holds cap limit rounds levels path rest folder
+                          })
+                  }
+              }
+          }
+      }
   }
 
 fn walk_problem
@@ -2723,7 +2852,9 @@ it says otherwise:
 - **Special files without `-r`** are not read and not written to. GNU does both,
   and waits for the other end of a pipe.
 - **A directory in itself.** `cp -r d d/n` copies nothing. GNU copies a part first
-  and then gives the same message.
+  and then gives the same message. If a link is on the way to the source or to the
+  copy, GNU's message can be another one: that it will not make a hard link. It is
+  for `cp -r d lds/n`.
 - **The mode of a new file** goes by reading where GNU goes by executing. So a
   mask that treats the two differently gives another mode: with mask 111, `cp x n`
   makes `n` 755, and GNU 644. With mask 400 it is 255, and GNU's 355.
