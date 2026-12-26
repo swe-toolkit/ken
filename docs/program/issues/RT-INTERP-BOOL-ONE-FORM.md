@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-BOOL-ONE-FORM
 title: "A computed Bool and a written one are two values in ken run, so a checked program whose type depends on a comparison stops with an open hole. A primitive that answers a Bool hands over the constructor"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1

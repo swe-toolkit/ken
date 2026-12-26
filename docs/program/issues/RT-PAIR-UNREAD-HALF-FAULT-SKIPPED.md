@@ -1,7 +1,7 @@
 ---
 id: RT-PAIR-UNREAD-HALF-FAULT-SKIPPED
 title: "Taking one half of a written pair skips a fault in the other half. ken run does it for a constant and for a pair in place, the native build for a pair in place. Spec 42 makes such a pair strict"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1

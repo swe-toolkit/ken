@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-MUTUAL-RECURSION-ONE-ORIENTED-MEMBER
 title: "Two procedures that call each other are refused natively with an internal error when only one of them matches on a host answer. Establish recursion-group membership from the group, not from plan rows that erasure leaves out"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T1

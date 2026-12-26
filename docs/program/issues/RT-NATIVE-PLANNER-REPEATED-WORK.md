@@ -46,6 +46,12 @@ time like that of the other tools. Object files do not change.
   `/workspaces/ken/tmp/adversary-scratch/dead-arm-scan-cost/`.
 - **`wc`'s remainder is not located.** The same index cut its visits, but its
   plan still took 35 to 39 s.
+- **`tree_mirror`, one of the four exit programs, needs this** (research,
+  2026-12-26, `evt_7p7sjr0sttchs`). With one place written around, the whole
+  program builds, in 4,146 s on a machine with two to three times more work
+  than cores. The copy is
+  `/workspaces/ken/tmp/research-defcase.z8bH/t2.ken`. Where its time goes is
+  not measured.
 - **The package check** is the third item, and `RT-CHECKED-PACKAGE-VALIDATE-ONCE`
   already frames it. Build both on one branch, with one Decision.
 - Counters, scripts and notes: `/workspaces/ken/tmp/language-wc-build/`.
@@ -57,8 +63,8 @@ stop and report the mismatch; do not build around it.
 
 1. The three tables derived once per plan and read by every caller. For the
    third, that is the set of constructors that the program constructs.
-2. What `wc`'s remaining planning time is spent on, and its repair if it is
-   also a table derived more than once.
+2. What `tree_mirror`'s and `wc`'s remaining build time is spent on, and its
+   repair if it is also a table derived more than once.
 
 ## Acceptance
 
@@ -70,7 +76,8 @@ stop and report the mismatch; do not build around it.
   build natively, named in the handoff, and of `k111.ken` and `k124.ken`, are
   byte-identical before and after.
 - **AC-3.** The handoff gives the build times of `echo`, `wc`, `mv` and `k124.ken`
-  before and after, taken in turn on the same machine. CI is green.
+  before and after, taken in turn on the same machine, and the processor time
+  of `tree_mirror`. CI is green.
 
 ## Stop
 

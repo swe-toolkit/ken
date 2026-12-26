@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CHMOD-TWO-DIFFERENCES
 title: "chmod -c and -v report a mode that the file does not have when the system drops a set-ID bit, and clauses such as +t are refused although the umask cannot change them"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

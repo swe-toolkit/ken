@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-ENVIRONMENT-ENTRY-SHAPES
 title: "A native program stops before it starts, without a message, when one environment entry has no equals sign, and the two lanes split an entry that begins with one differently"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

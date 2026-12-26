@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LIST-HEAD-FROM-CARRIED-LIST
 title: "A native build refuses list_to_bytes and list_char_to_string on a list that the program builds from an element of another run-time list, so tree_mirror and every tool with a one-byte helper cannot build. Accept such an element"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T1

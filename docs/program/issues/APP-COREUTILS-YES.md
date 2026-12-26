@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-YES
 title: "The yes client: write its operands, or y, until the reader goes, as GNU yes 9.7 does"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

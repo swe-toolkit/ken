@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL
 title: "Inside a recursive function, a host_bind whose first half calls the function's own parameter is refused by native-build, because the call is not recognised as one that performs its I/O"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1

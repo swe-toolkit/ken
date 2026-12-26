@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-SECOND-NONBLOCKING-ACCEPT-TRAPS
 title: "Two socket brackets one after another inside a listener's body build natively without a diagnostic and then stop. ken run answers. The planner's list of returned effects omits what the enclosing bind returns"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T1

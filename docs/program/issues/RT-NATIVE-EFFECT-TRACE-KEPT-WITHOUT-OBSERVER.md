@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-EFFECT-TRACE-KEPT-WITHOUT-OBSERVER
 title: "A native program keeps a copy of every host request and answer until it exits, although nobody asked for the record. Keep the record only when an observation was asked for"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

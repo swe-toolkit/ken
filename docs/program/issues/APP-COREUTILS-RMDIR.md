@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-RMDIR
 title: "The rmdir client: remove empty directories, and with -p their parents, as GNU rmdir 9.7 does"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2
