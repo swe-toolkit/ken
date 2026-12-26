@@ -1801,5 +1801,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
   `chmod 600 l` cannot work at all. A program declares one of the two for all it
   does. An operation on an open file, or one that leaves a link alone, would close
   the gap that [the walk](#walking-a-tree) describes.
+- **The native build.** `ken native-build` was stopped after 20 minutes, with no
+  program and no refusal, as with `examples/head` and `examples/wc`. The cause is
+  not known. The tool runs under `ken run` and makes no native claim.
 - **Reading a directory is written here again.** `du`, `ls` and `rm` have the same
   loop.
