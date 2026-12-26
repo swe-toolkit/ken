@@ -2248,7 +2248,7 @@ impl PerformedScrutinee<'_> {
         branch: &'a checked_core::CheckedCoreMatchBranchView,
     ) -> Result<Option<&'a CheckedCoreBodyTerm>, ErasureError> {
         let ctor = &branch.constructor;
-        let full = ctor.argument_count + ctor.recursive_positions.len();
+        let full = ctor.argument_count + ctor.ih_binder_count();
         let peeled = peel_match_branch_method(&branch.method, full, self.root, &ctor.symbol);
         // Only a branch this peel refuses can be a nested split; every branch it
         // accepts keeps its D0 reading.
@@ -2280,7 +2280,7 @@ impl PerformedScrutinee<'_> {
                 let inside = |branch: &checked_core::CheckedCoreMatchBranchView| {
                     depth
                         + branch.constructor.argument_count
-                        + branch.constructor.recursive_positions.len()
+                        + branch.constructor.ih_binder_count()
                         + usize::from(view.convoy_erased_proof_binder)
                 };
                 if computational {
