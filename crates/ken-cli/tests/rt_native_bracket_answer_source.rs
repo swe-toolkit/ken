@@ -19,8 +19,8 @@
 //! CLAIMED: a join has its own let slot as its source when its arms build
 //! literals, primitive results, call results, variables with a source, or
 //! constructors of these, also when the arms return different variables. A
-//! record expression is not among them. No callable reaches the boundary
-//! through that slot.
+//! field read counts as the value it reads. A record expression is not among
+//! them. No callable reaches the boundary through that slot.
 //! THE GAP: the rows do not observe which slot was read. The planner unit test
 //! `bracket_let_join_judges_each_constructor_field` pins the coordinate.
 
