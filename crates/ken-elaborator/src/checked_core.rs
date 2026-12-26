@@ -1557,9 +1557,22 @@ pub fn emit_checked_core_package(
     Ok(package)
 }
 
+#[cfg(test)]
+thread_local! {
+    static PACKAGE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this thread has checked a package.
+#[cfg(test)]
+pub(crate) fn package_checks_for_test() -> usize {
+    PACKAGE_CHECKS.with(std::cell::Cell::get)
+}
+
 pub fn validate_checked_core_package(
     package: &CheckedCorePackage,
 ) -> Result<(), CheckedCorePackageError> {
+    #[cfg(test)]
+    PACKAGE_CHECKS.with(|checks| checks.set(checks.get() + 1));
     validate_header(&package.header)?;
     validate_semantic_contract(&package.artifact.semantic)?;
     validate_dependency_hash_lane_coherence(package)?;

@@ -2016,6 +2016,22 @@ struct ComputationalIHTemplateCollector<'a> {
     collapsed_sigmas: std::collections::BTreeSet<u32>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many binders of computational methods this thread has prepared, and
+    /// how often it normalized a method's type for them.
+    static METHOD_BINDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static METHOD_TYPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The normal form of a computational method's whole type. It unfolds the
+/// family's arguments, which for a host computation is every host operation.
+fn normal_method_type(env: &GlobalEnv, context: &Context, method_type: &Term) -> Term {
+    #[cfg(test)]
+    METHOD_TYPES.with(|types| types.set(types.get() + 1));
+    ken_kernel::normalize(env, context, method_type)
+}
+
 fn raw_pair_fields(term: &Term, field_count: usize) -> Option<(Vec<&Term>, &Term)> {
     let mut fields = Vec::with_capacity(field_count);
     let mut cursor = term;
@@ -2154,7 +2170,15 @@ impl ComputationalIHTemplateCollector<'_> {
         let slots = view.computational_slots(branch_ordinal, owner);
         let mut method = method;
         let mut checked_method = checked_method;
-        let mut method_type = method_type.clone();
+        // One normal form serves the whole telescope: its domains and codomains
+        // are normal too, so nothing below normalizes them again.
+        let mut method_type = if total_binders == 0 {
+            method_type.clone()
+        } else {
+            normal_method_type(self.env, context, method_type)
+        };
+        #[cfg(test)]
+        METHOD_BINDERS.with(|binders| binders.set(binders.get() + total_binders));
         let mut context = context.clone();
         let mut bindings = bindings.to_vec();
         for binder_ordinal in 0..total_binders {
@@ -2173,8 +2197,7 @@ impl ComputationalIHTemplateCollector<'_> {
                     "checked computational IH runtime method telescope",
                 ));
             };
-            let normalized_type = ken_kernel::normalize(self.env, &context, &method_type);
-            let Term::Pi(expected_domain, codomain) = normalized_type else {
+            let Term::Pi(expected_domain, codomain) = method_type else {
                 return Err(CompilerDriverError::MissingClosureMetadata {
                     section: "checked computational IH method type telescope",
                     symbol: owner.clone(),
@@ -2188,7 +2211,6 @@ impl ComputationalIHTemplateCollector<'_> {
                     .next_slot_template_id
                     .checked_add(1)
                     .expect("compiler-private computational IH slot identity exhausted");
-                let ih_type = ken_kernel::normalize(self.env, &context, &expected_domain);
                 self.slots
                     .push(crate::erasure::CheckedComputationalIHSlotSeed {
                         slot_template_id,
@@ -2203,7 +2225,7 @@ impl ComputationalIHTemplateCollector<'_> {
                             .checked_telescope(&context, b"computational-ih-local-telescope")?,
                         ih_interface: checked_answer_interface_from_term(
                             b"computational-ih-type",
-                            &ih_type,
+                            &expected_domain,
                             self.symbol_table,
                         )?,
                     });
@@ -2279,7 +2301,8 @@ impl ComputationalIHTemplateCollector<'_> {
                         }
                     })?;
                     let mut arity = 0usize;
-                    let mut cursor = ken_kernel::normalize(self.env, context, &head_type);
+                    // `prepare_method` entered this binder with a normal type.
+                    let mut cursor = head_type;
                     while let Term::Pi(_, codomain) = cursor {
                         arity += 1;
                         cursor = *codomain;
@@ -2582,6 +2605,18 @@ fn checked_computational_ih_templates(
         node_ids: std::collections::HashMap::new(),
         collapsed_sigmas: std::collections::BTreeSet::new(),
     };
+    let body_view_error = |owner: &StableSymbol, error| CompilerDriverError::CheckedCoreBodyView {
+        section: "checked computational IH authoritative runtime body",
+        symbol: owner.clone(),
+        error,
+    };
+    let Some(first_owner) = bodies.keys().next() else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    // The package does not change during the walk, so one check covers every
+    // body read below.
+    let validated = validated_checked_core_package(checked_package)
+        .map_err(|error| body_view_error(first_owner, CheckedCoreBodyViewError::InvalidPackage(error)))?;
     for (owner, body) in bodies {
         collector.node_ids = checked_body_preorder_node_ids(body).ok_or_else(|| {
             ComputationalIHTemplateCollector::runtime_shape_mismatch(
@@ -2597,12 +2632,8 @@ fn checked_computational_ih_templates(
             .map(|plan| plan.collapsed_sigmas.clone())
             .unwrap_or_default();
         let mut runtime_body =
-            checked_core_declaration_body_view(checked_package, body_view_selection, owner)
-                .map_err(|error| CompilerDriverError::CheckedCoreBodyView {
-                    section: "checked computational IH authoritative runtime body",
-                    symbol: owner.clone(),
-                    error,
-                })?;
+            validated_declaration_body_view(validated, body_view_selection, owner)
+                .map_err(|error| body_view_error(owner, error))?;
         crate::checked_core::project_lifted_ih_uses(&mut runtime_body.body, &checked_package.artifact.semantic)
             .map_err(|_| ComputationalIHTemplateCollector::runtime_shape_mismatch(owner, "nested_lifted_ih_use"))?;
         let census = crate::checked_core::checked_runtime_match_census(&runtime_body.body)
@@ -7615,6 +7646,32 @@ mod tests {
             .into_iter()
             .chain([type_family, omega_family, sort_alias]);
         assert_eq!(folds, expected.collect());
+    }
+
+    /// SOURCE: docs/program/issues/RT-NATIVE-PLANNER-REPEATED-WORK.md, AC-1 and
+    /// deliverable 2. No spec section states a compiler's cost.
+    /// Durable invariant. MEASURED: preparing a program with matches over host
+    /// computations normalizes fewer method types than the methods have
+    /// binders. CLAIMED: a binder costs no normalization of the rest
+    /// of its method's type. GAP: that the domains taken out of the one normal
+    /// form are the ones each binder had before is shown by equal object files,
+    /// not here.
+    #[test]
+    fn a_method_type_is_normalized_once_for_all_its_binders() {
+        let source = include_str!(
+            "../../ken-cli/tests/fixtures/native_closure_argument_nested_bracket/direct_console_write.ken"
+        );
+        let counts = || (METHOD_BINDERS.with(std::cell::Cell::get), METHOD_TYPES.with(std::cell::Cell::get));
+        let before = counts();
+        prepare_native_program_sources(
+            "method-types",
+            vec![CompilerSource::new("src/main.ken", source).with_roots(native_fixture_roots())],
+        )
+        .expect("the program prepares");
+        let after = counts();
+        let (binders, types) = (after.0 - before.0, after.1 - before.1);
+        assert!(types > 0, "a computational method is prepared on this thread");
+        assert!(types < binders, "{binders} binders of methods, {types} normal types");
     }
 
     /// Durable invariant. MEASURED: the checked body of `first` carries `f a`

@@ -102,7 +102,9 @@ fn erase_checked_package_with_host_root(
     host_root: Option<(&StableSymbol, &CheckedHostSpineV1)>,
     mut native_plans: Option<&mut NativeLoweringPlanCollector>,
 ) -> Result<RuntimeProgram, ErasureError> {
-    validate_checked_core_package(package)?;
+    // Erasure only reads the package, so this one check covers every body that
+    // the lowering below reads from it.
+    let validated = checked_core::validated_checked_core_package(package)?;
     // `D1b-role-c1` — integrity before the role record is trusted as authority.
     validate_semantic_integrity(package)?;
     let requested_targets = targets.clone();
@@ -110,13 +112,13 @@ fn erase_checked_package_with_host_root(
     if let Some((root, spine)) = host_root {
         if let Some(plans) = native_plans.as_deref_mut() {
             plans.host_answer_family = Some(spine.host_io.clone());
-            plans.host_thunk_spine = Some(host_thunk_convention(package, &requested_targets, root, spine)?);
+            plans.host_thunk_spine = Some(host_thunk_convention(validated, &requested_targets, root, spine)?);
         }
         // Classify using the same lowering without an authority, then discard
         // the trial's plans before lowering any caller for real.
         let mut trial = native_plans.as_deref().cloned();
         let (_, trial_executable, performing) =
-            lower_host_closure(package, &requested_targets, root, spine, trial.as_mut())?;
+            lower_host_closure(validated, &requested_targets, root, spine, trial.as_mut())?;
         if let Some(plans) = native_plans.as_deref_mut() {
             plans.performed_members = Some(PerformedMemberAuthority {
                 members: performing.clone(),
@@ -124,7 +126,7 @@ fn erase_checked_package_with_host_root(
             });
         }
         let (lowered, executable, lowered_performing) = lower_host_closure(
-            package,
+            validated,
             &requested_targets,
             root,
             spine,
@@ -165,7 +167,7 @@ fn erase_checked_package_with_host_root(
                 "a planned ordinary target has no compiler-owned plan collector",
             )
         })?;
-        let root_declaration = lower_symbol_with_plans(package, &targets, root, plans)?;
+        let root_declaration = lower_symbol_with_plans(validated, &targets, root, plans)?;
         let mut executable = BTreeSet::from([root.clone()]);
         let mut queue = runtime_declaration_refs_in_kind(&root_declaration.kind)
             .into_iter()
@@ -181,7 +183,7 @@ fn erase_checked_package_with_host_root(
             if !executable.insert(symbol.clone()) {
                 continue;
             }
-            let declaration = lower_symbol_with_plans(package, &targets, &symbol, plans)?;
+            let declaration = lower_symbol_with_plans(validated, &targets, &symbol, plans)?;
             queue.extend(
                 runtime_declaration_refs_in_kind(&declaration.kind)
                     .into_iter()
@@ -231,9 +233,9 @@ fn erase_checked_package_with_host_root(
                 metadata: metadata_for_symbol(package, target),
             });
         } else if let Some(plans) = native_plans.as_deref_mut() {
-            declarations.push(lower_symbol_with_plans(package, &targets, target, plans)?);
+            declarations.push(lower_symbol_with_plans(validated, &targets, target, plans)?);
         } else {
-            declarations.push(lower_symbol(package, &targets, target)?);
+            declarations.push(lower_symbol(validated, &targets, target)?);
         }
     }
     if let Some(plans) = native_plans.as_deref_mut() {
@@ -265,12 +267,13 @@ fn erase_checked_package_with_host_root(
 }
 
 fn lower_checked_host_declaration(
-    package: &CheckedCorePackage,
+    validated: checked_core::ValidatedCheckedCorePackage<'_>,
     target_closure: &[StableSymbol],
     symbol: &StableSymbol,
     spine: &CheckedHostSpineV1,
     native_plans: Option<&mut NativeLoweringPlanCollector>,
 ) -> Result<RuntimeDeclaration, ErasureError> {
+    let package = validated.package();
     let semantic = &package.artifact.semantic;
     let reachable_declarations = checked_host_body_view_symbols(semantic, target_closure);
     let selection = CheckedCoreBodyViewSelection {
@@ -282,7 +285,7 @@ fn lower_checked_host_declaration(
         external_symbols: external_declaration_symbols(semantic),
         dependency_semantic_hashes: semantic.dependency_semantic_hashes.clone(),
     };
-    let declarations = checked_host_declaration_closure(package, &selection, symbol)?;
+    let declarations = checked_host_declaration_closure(validated, &selection, symbol)?;
     let declaration = declarations.get(symbol).ok_or_else(|| {
         expression_lowering_error(
             symbol,
@@ -374,11 +377,11 @@ fn lower_checked_host_declaration(
 }
 
 fn checked_host_declaration_closure(
-    package: &CheckedCorePackage,
+    validated: checked_core::ValidatedCheckedCorePackage<'_>,
     selection: &CheckedCoreBodyViewSelection,
     root: &StableSymbol,
 ) -> Result<BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>, ErasureError> {
-    let semantic = &package.artifact.semantic;
+    let semantic = &validated.package().artifact.semantic;
     let mut declarations = BTreeMap::new();
     let mut queue = vec![root.clone()];
     while let Some(symbol) = queue.pop() {
@@ -396,8 +399,8 @@ fn checked_host_declaration_closure(
         }
         let mut declaration_selection = selection.clone();
         declaration_selection.target_symbol = symbol.clone();
-        let mut declaration = checked_core::checked_core_declaration_body_view(
-            package,
+        let mut declaration = checked_core::validated_declaration_body_view(
+            validated,
             &declaration_selection,
             &symbol,
         )
@@ -1365,11 +1368,12 @@ fn refuse_thunk_formal_escapes(
 /// Decode the root's executable declaration closure once and compute the live
 /// thunk positions of the admitted members in it.
 fn host_thunk_convention(
-    package: &CheckedCorePackage,
+    validated: checked_core::ValidatedCheckedCorePackage<'_>,
     target_closure: &[StableSymbol],
     root: &StableSymbol,
     spine: &CheckedHostSpineV1,
 ) -> Result<HostThunkConvention, ErasureError> {
+    let package = validated.package();
     let semantic = &package.artifact.semantic;
     let selection = CheckedCoreBodyViewSelection {
         package_identity: package.header.package_identity.clone(),
@@ -1380,7 +1384,7 @@ fn host_thunk_convention(
         external_symbols: external_declaration_symbols(semantic),
         dependency_semantic_hashes: semantic.dependency_semantic_hashes.clone(),
     };
-    let declarations = checked_host_declaration_closure(package, &selection, root)?;
+    let declarations = checked_host_declaration_closure(validated, &selection, root)?;
     Ok(HostThunkConvention {
         spine: spine.clone(),
         live: live_thunk_positions(semantic, &declarations, spine),
@@ -2818,7 +2822,7 @@ fn refuse_performed_call_scrutinees(
 /// Lower the host root and the admitted recursive members it reaches, in the
 /// order its references queue them. The performing set is the classification.
 fn lower_host_closure(
-    package: &CheckedCorePackage,
+    validated: checked_core::ValidatedCheckedCorePackage<'_>,
     requested_targets: &[StableSymbol],
     root: &StableSymbol,
     spine: &CheckedHostSpineV1,
@@ -2831,8 +2835,9 @@ fn lower_host_closure(
     ),
     ErasureError,
 > {
+    let package = validated.package();
     let root_kind = lower_checked_host_root(
-        package,
+        validated,
         requested_targets,
         root,
         spine,
@@ -2883,7 +2888,7 @@ fn lower_host_closure(
         // the fallback lowers the member against the untouched plans.
         let mut trial = native_plans.as_deref().cloned();
         let declaration = match lower_checked_host_declaration(
-            package,
+            validated,
             requested_targets,
             &symbol,
             spine,
@@ -2908,9 +2913,9 @@ fn lower_host_closure(
                 // body is lowered, after that check.
                 match native_plans.as_deref_mut() {
                     Some(plans) if plans.owner_has_computational_ih(&symbol) => {
-                        lower_symbol_with_plans(package, requested_targets, &symbol, plans)?
+                        lower_symbol_with_plans(validated, requested_targets, &symbol, plans)?
                     }
-                    _ => lower_symbol(package, requested_targets, &symbol)?,
+                    _ => lower_symbol(validated, requested_targets, &symbol)?,
                 }
             }
             Err(error) => return Err(error),
@@ -5618,12 +5623,13 @@ fn collect_oriented_runtime_marker_child(
 }
 
 fn lower_checked_host_root(
-    package: &CheckedCorePackage,
+    validated: checked_core::ValidatedCheckedCorePackage<'_>,
     target_closure: &[StableSymbol],
     root: &StableSymbol,
     spine: &CheckedHostSpineV1,
     mut native_plans: Option<&mut NativeLoweringPlanCollector>,
 ) -> Result<RuntimeDeclarationKind, ErasureError> {
+    let package = validated.package();
     let semantic = &package.artifact.semantic;
     // Decode exactly the finite executable declaration closure. Recursive
     // edges remain declaration references; they are never unfolded while the
@@ -5638,7 +5644,7 @@ fn lower_checked_host_root(
         external_symbols: external_declaration_symbols(semantic),
         dependency_semantic_hashes: semantic.dependency_semantic_hashes.clone(),
     };
-    let declarations = checked_host_declaration_closure(package, &selection, root)?;
+    let declarations = checked_host_declaration_closure(validated, &selection, root)?;
     let declaration = declarations.get(root).ok_or_else(|| {
         expression_lowering_error(
             root,
@@ -8726,10 +8732,11 @@ fn reject_reachable_unsupported(
 }
 
 fn lower_symbol(
-    package: &CheckedCorePackage,
+    validated: checked_core::ValidatedCheckedCorePackage<'_>,
     target_closure: &[StableSymbol],
     symbol: &StableSymbol,
 ) -> Result<RuntimeDeclaration, ErasureError> {
+    let package = validated.package();
     let semantic = &package.artifact.semantic;
     let kind = if let Some(meta) = semantic.primitive_metadata.get(symbol) {
         lower_primitive(symbol, meta)?
@@ -8744,7 +8751,7 @@ fn lower_symbol(
     } else if let Some(meta) = semantic.class_instance_metadata.get(symbol) {
         lower_class_instance(symbol, meta)?
     } else if semantic.declarations.contains_key(symbol) {
-        lower_transparent_declaration(package, target_closure, symbol)?
+        lower_transparent_declaration(validated, target_closure, symbol)?
     } else {
         return Err(ErasureError::MissingRuntimeMetadata {
             symbol: symbol.clone(),
@@ -8760,11 +8767,12 @@ fn lower_symbol(
 }
 
 fn lower_symbol_with_plans(
-    package: &CheckedCorePackage,
+    validated: checked_core::ValidatedCheckedCorePackage<'_>,
     target_closure: &[StableSymbol],
     symbol: &StableSymbol,
     native_plans: &mut NativeLoweringPlanCollector,
 ) -> Result<RuntimeDeclaration, ErasureError> {
+    let package = validated.package();
     let semantic = &package.artifact.semantic;
     let kind = if let Some(meta) = semantic.primitive_metadata.get(symbol) {
         lower_primitive(symbol, meta)?
@@ -8779,7 +8787,7 @@ fn lower_symbol_with_plans(
     } else if let Some(meta) = semantic.class_instance_metadata.get(symbol) {
         lower_class_instance(symbol, meta)?
     } else if semantic.declarations.contains_key(symbol) {
-        lower_transparent_declaration_with_plans(package, target_closure, symbol, native_plans)?
+        lower_transparent_declaration_with_plans(validated, target_closure, symbol, native_plans)?
     } else {
         return Err(ErasureError::MissingRuntimeMetadata {
             symbol: symbol.clone(),
@@ -8795,10 +8803,11 @@ fn lower_symbol_with_plans(
 }
 
 fn lower_transparent_declaration(
-    package: &CheckedCorePackage,
+    validated: checked_core::ValidatedCheckedCorePackage<'_>,
     target_closure: &[StableSymbol],
     symbol: &StableSymbol,
 ) -> Result<RuntimeDeclarationKind, ErasureError> {
+    let package = validated.package();
     let semantic = &package.artifact.semantic;
     let reachable_declarations = target_closure
         .iter()
@@ -8817,7 +8826,7 @@ fn lower_transparent_declaration(
         external_symbols: external_declaration_symbols(&package.artifact.semantic),
         dependency_semantic_hashes: package.artifact.semantic.dependency_semantic_hashes.clone(),
     };
-    let declarations = checked_host_declaration_closure(package, &selection, symbol)?;
+    let declarations = checked_host_declaration_closure(validated, &selection, symbol)?;
     let declaration = declarations.get(symbol).ok_or_else(|| {
         expression_lowering_error(
             symbol,
@@ -8890,11 +8899,12 @@ fn lower_top_level_body(
 }
 
 fn lower_transparent_declaration_with_plans(
-    package: &CheckedCorePackage,
+    validated: checked_core::ValidatedCheckedCorePackage<'_>,
     target_closure: &[StableSymbol],
     symbol: &StableSymbol,
     native_plans: &mut NativeLoweringPlanCollector,
 ) -> Result<RuntimeDeclarationKind, ErasureError> {
+    let package = validated.package();
     let semantic = &package.artifact.semantic;
     let reachable_declarations = target_closure
         .iter()
@@ -8913,7 +8923,7 @@ fn lower_transparent_declaration_with_plans(
         external_symbols: external_declaration_symbols(&package.artifact.semantic),
         dependency_semantic_hashes: package.artifact.semantic.dependency_semantic_hashes.clone(),
     };
-    let declarations = checked_host_declaration_closure(package, &selection, symbol)?;
+    let declarations = checked_host_declaration_closure(validated, &selection, symbol)?;
     let declaration = declarations.get(symbol).ok_or_else(|| {
         expression_lowering_error(
             symbol,
@@ -12519,6 +12529,10 @@ mod performed_call_scrutinee_tests;
 #[cfg(test)]
 #[path = "erasure/host_thunk_tests.rs"]
 mod host_thunk_tests;
+
+#[cfg(test)]
+#[path = "erasure/package_check_tests.rs"]
+mod package_check_tests;
 
 #[cfg(test)]
 mod performing_argument_flow_tests {
