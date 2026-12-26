@@ -9,14 +9,16 @@
 //! identifies a marker's call from the Runtime program alone: its callee,
 //! and the de Bruijn index of its argument.
 //!
-//! `repro_c_binds_and_reaches_closure_emission`. Promise class: transition
-//! sentinel, retired when native emission learns to carry a runtime closure.
-//! MEASURED: the Adversary's repro c prepares, so binding no longer refuses
-//! `checked_recursive_invocation_mismatch`, and `native-build` then refuses
-//! in object emission because a closure has no durable lane. CLAIMED: that
-//! object-emission refusal is the first one the program reaches. THE GAP:
-//! the closure refusal is not a binding property; when it lifts, this row
-//! goes red and its new first refusal is to be pinned.
+//! `repro_c_binds_and_is_refused_as_kept_data`. Promise class: transition
+//! sentinel, retired when native code can keep a HostIO computation as data.
+//! MEASURED: the `ping` of the Adversary's repro c prepares beside a `pong`
+//! that owns an oriented frame, and every marker carries the template stamped
+//! for its callee. Repro c itself, whose `pong` owns none, is then refused by
+//! `native-build` because `f (pong m)` keeps a performing call as data, not
+//! by `checked_recursive_invocation_mismatch`. CLAIMED: binding is not the
+//! first refusal of either program. THE GAP: the refusal as data is not a
+//! binding property; when it lifts, this row goes red and its new first
+//! refusal is to be pinned.
 //!
 //! `same_callee_twin_binds_each_occurrence_to_its_node_template`. Promise
 //! class: durable invariant. MEASURED: `g (ping m) (ping k)`, with `g` a
@@ -25,9 +27,12 @@
 //! binding passes every callee, group, SCC and arity check. The marker
 //! wrapping `ping m` (the outer binder, the larger index) carries the
 //! template stamped at the earlier preorder node, and `ping k` the later
-//! one. CLAIMED: binding follows the checked node in every arm. THE GAP: one
-//! arm (generic application) and one route (the host computation) are
-//! exercised here; the constructor row covers the index-order arm.
+//! one. `pong` has a frame, so it returns its computation as data, as `ping`
+//! does. The plain `pong` performs, and the guard refuses its call in
+//! `ping`'s `Zero` arm. CLAIMED: binding follows the checked node in every
+//! arm. THE GAP: one arm (generic application) and one route (the host
+//! computation) are exercised here; the constructor row covers the
+//! index-order arm.
 //!
 //! `constructor_operands_bind_their_own_callee_templates`. Promise class:
 //! durable invariant. MEASURED: `MkTwo (ping m) (pong k)` prepares, and every
@@ -260,12 +265,15 @@ fn invoke(command: &str, source: &Path, rest: &[&Path]) -> Output {
 }
 
 #[test]
-fn repro_c_binds_and_reaches_closure_emission() {
-    let source = program(REPRO_C_PING, PLAIN_PONG);
-    let prepared = prepare("reproc", source.clone(), |_| false);
+fn repro_c_binds_and_is_refused_as_kept_data() {
+    let prepared = prepare("reproc", program(REPRO_C_PING, PONG_WITH_FRAME), |_| false);
     let markers = prepared
         .result
         .expect("repro c binds every recursive call it consumes");
+    assert!(
+        markers.iter().any(|marker| marker.callee == "decl:reproc::pong"),
+        "the operand `pong m` carries a marker: {markers:?}"
+    );
     for marker in &markers {
         let node = prepared
             .nodes
@@ -275,6 +283,7 @@ fn repro_c_binds_and_reaches_closure_emission() {
         assert_eq!(node.callee.as_deref(), Some(marker.callee.as_str()));
     }
 
+    let source = program(REPRO_C_PING, PLAIN_PONG);
     // Isolated sources find their catalog root by ancestor discovery, so the
     // fixture lives under this checkout's target directory.
     let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
@@ -289,21 +298,21 @@ fn repro_c_binds_and_reaches_closure_emission() {
     std::fs::write(&profile, RESOURCE_PROFILE).expect("write native profile");
     let build = invoke("native-build", &source_path, &[&artifact, &profile]);
     let stderr = String::from_utf8_lossy(&build.stderr);
-    assert_ne!(build.status.code(), Some(0), "the closure refusal is the pinned boundary");
+    assert_ne!(build.status.code(), Some(0), "the refusal as data is the pinned boundary");
     assert!(
         !stderr.contains("checked_recursive_invocation"),
         "binding must not refuse: {stderr}"
     );
     assert!(
-        stderr.contains("ObjectEmission/checked_process_object")
-            && stderr.contains("unsupported runtime-IR lowering: Closure"),
-        "the first refusal is closure emission: {stderr}"
+        stderr.contains("::ping [host_computation_as_data]")
+            && stderr.contains("the call at checked path [14, 20, 1, 16] performs"),
+        "the first refusal is the operand `pong m`: {stderr}"
     );
 }
 
 #[test]
 fn same_callee_twin_binds_each_occurrence_to_its_node_template() {
-    let prepared = prepare("twin", program(TWIN_PING, PLAIN_PONG), |_| false);
+    let prepared = prepare("twin", program(TWIN_PING, PONG_WITH_FRAME), |_| false);
     let markers = prepared
         .result
         .expect("the twin binds both calls");
@@ -355,12 +364,12 @@ fn constructor_operands_bind_their_own_callee_templates() {
 
 #[test]
 fn withholding_one_node_seed_refuses_missing_at_that_node() {
-    let nodes = prepare("twin", program(TWIN_PING, PLAIN_PONG), |_| false).nodes;
+    let nodes = prepare("twin", program(TWIN_PING, PONG_WITH_FRAME), |_| false).nodes;
     let [_, withheld] = stamped(&nodes, "twin", "ping", "ping")[..] else {
         panic!("ping stamps two ping-callee templates: {nodes:?}")
     };
     let (owner, node_id) = (withheld.owner.clone(), withheld.checked_node_id);
-    let prepared = prepare("twin", program(TWIN_PING, PLAIN_PONG), move |node| {
+    let prepared = prepare("twin", program(TWIN_PING, PONG_WITH_FRAME), move |node| {
         node.family == CheckedTemplateFamilyV1::RecursiveInvocation
             && node.owner == owner
             && node.checked_node_id == node_id
