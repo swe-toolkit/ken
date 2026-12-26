@@ -12,8 +12,7 @@
 //! `enabled` from a host response, so it reaches the seat carried. The
 //! option-chain and stream-only InvocationReturn fixtures exercise a carried
 //! `HostIO` continuation selected by a match on a computed value.
-//! The original `px11_option_readback.ken` still meets the distinct typed
-//! refusal for disagreeing recursive body units pinned below.
+//! The original `px11_option_readback.ken` runs natively as well.
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -319,6 +318,7 @@ static CARRIED_ENABLED_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static OPTION_INVOCATION_RETURN_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static STREAM_INVOCATION_RETURN_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static REUSE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static READBACK_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 
 /// Runs `name` natively and on the interpreter with `selector` and a Unix
 /// path named `leaf`, each lane in a fresh root. Asserts the two lanes agree
@@ -659,33 +659,25 @@ fn px11_option_reusable_listener_lane_rows_share_one_native_build() {
     ]);
 }
 
-/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2; native re-entry boundary.
-/// Promise class: transition sentinel; replace with a run row when native
-/// lowering can reconcile these different recursive body units. MEASURED:
-/// the readback build exits 1 with typed N0003, empty stdout and no artifact.
-/// CLAIMED: re-entry retains the supported-fragment boundary instead of an
-/// invariant failure. THE GAP: the diagnostic's origin ordinals are incidental.
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1 R1 and R4).
+/// Promise class: durable invariant. MEASURED: the readback program, built
+/// natively once, exits 0 on both lanes over IPv4 and over IPv6, with a
+/// literal and with a computed True, and on a Unix stream, whose listener's
+/// path exists on both. CLAIMED: the whole program, each option cycled on
+/// both streams with the rest of the check passed on as an argument, does
+/// natively what it does interpreted. THE GAP: every selector ends in exit 0,
+/// so only the program's own checks separate its paths; the straight-line
+/// rows above exercise single steps.
 #[test]
-fn px11_option_readback_refuses_disagreeing_recursive_body_units() {
-    let work = tempfile::tempdir().unwrap();
-    let (output, build_dir) = native_build("px11_option_readback.ken", work.path());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
-    let refusal = stderr
-        .lines()
-        .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("no diagnostic: {stderr}"));
-    assert!(
-        refusal.starts_with(concat!(
-            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
-            "unsupported runtime-IR lowering: ComputationalMatch: plain Match branches ",
-            "declare different recursive body units: "
-        )),
-        "expected the typed recursive-body refusal: {refusal}"
-    );
-    assert!(output.stdout.is_empty(), "{}", describe(&output));
-    let produced = std::fs::read_dir(&build_dir)
-        .map(|entries| entries.count())
-        .unwrap_or(0);
-    assert_eq!(produced, 0, "a refused build emits no artifact");
+fn px11_option_readback_agrees_on_both_lanes() {
+    for selector in ["4", "6", "4c", "6c", "unix"] {
+        let bound = assert_lane_parity(
+            "px11_option_readback.ken",
+            &READBACK_ARTIFACT,
+            "listener.sock",
+            selector,
+            0,
+        );
+        assert_eq!(bound, selector == "unix", "{selector}: the listener's path");
+    }
 }
