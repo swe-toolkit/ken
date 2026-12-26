@@ -76,6 +76,16 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
     )
 }
 
+/// A native build runs on a thread with this stack, whatever stack libtest or
+/// `RUST_MIN_STACK` gives. Measured with `ken native-build` on every program of
+/// this file, by lowering its worker's stack until one no longer built: all of
+/// them build with 1,664 KiB in a build without optimization, and with 384 KiB
+/// at level 2, as in CI. The larger number is the peak; 6,528 KiB of headroom
+/// make 8 MiB. The size is a provision, not a claim about depth.
+const BUILD_STACK_MEASURED_PEAK_BYTES: usize = 1_664 * 1024;
+const BUILD_STACK_HEADROOM_BYTES: usize = 6_528 * 1024;
+const BUILD_STACK_BYTES: usize = BUILD_STACK_MEASURED_PEAK_BYTES + BUILD_STACK_HEADROOM_BYTES;
+
 struct Program {
     directory: tempfile::TempDir,
     source: PathBuf,
@@ -107,9 +117,8 @@ impl Program {
         }
         let output = directory.path().join("artifact");
         let text = text.to_owned();
-        // The CLI worker's stack, so that the build does not depend on libtest's.
         let built = std::thread::Builder::new()
-            .stack_size(256 * 1024 * 1024)
+            .stack_size(BUILD_STACK_BYTES)
             .spawn(move || {
                 ken_cli::build_native_program_with_roots(
                     &text,
