@@ -1121,9 +1121,10 @@ refusal is reported under `-f` too.
   input is not a terminal.
 - **Other options.** `-i`, `-I` and every long option, `--help` included, are
   refused in the words GNU has for an option that it does not know.
-- **A pipe whose reader has gone.** Both remove everything. GNU is then ended by
-  SIGPIPE, without a word. `ken` ignores that signal, so the tool reports
-  `write error: Broken pipe` and exits 1, as GNU does where SIGPIPE is ignored.
+- **A pipe whose reader has gone.** `ken` ignores SIGPIPE. So the tool removes
+  every FILE, reports `write error: Broken pipe` and exits 1, as GNU does where
+  that signal is ignored. Where it is not, it ends GNU at its next message or when
+  enough `-v` lines have been written, and the later files stay.
 - **A closed standard output** takes every `-v` line, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
 

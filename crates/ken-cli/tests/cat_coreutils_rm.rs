@@ -1270,11 +1270,20 @@ fn each_divergence_is_as_stated() {
             .at_a_terminal()
             .removes(&["f"])
             .prints(&["removed 'f'"]),
-        // GNU is ended by SIGPIPE, or says this where the signal is ignored.
+        // GNU is ended by SIGPIPE at its next message, or at the end, and keeps
+        // `g` in the second row. Where the signal is ignored, it does and says
+        // what the tool does.
         row(&["-v", "f", "g"])
             .into(Gone)
             .removes(&["f", "g"])
             .fails(&["write error: Broken pipe"]),
+        row(&["-v", "f", "no", "g"])
+            .into(Gone)
+            .removes(&["f", "g"])
+            .fails(&[
+                "cannot remove 'no': No such file or directory",
+                "write error: Broken pipe",
+            ]),
     ];
     // Paths that the host refuses. GNU finds nothing at the first and was not
     // asked about the second. It removes the next two, and refuses the last two
