@@ -15,9 +15,10 @@
 //! `ken run`, as `cat_coreutils_mv.rs` does. The last tests go through `ken run`
 //! itself.
 //!
-//! Some rows change the tree while the tool works. The kernel stops the child at
-//! the system call that the row names, and the test makes the change before it
-//! lets the call go on. So no row depends on time.
+//! Some rows change the tree while the tool works. A seccomp filter holds the
+//! child at the system call that the row names, and the test makes the change
+//! before it lets the call go on. So no row depends on time. It uses no `ptrace`,
+//! because CI runs the tests under `strace`, and a process has only one tracer.
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
@@ -382,7 +383,13 @@ fn pair(terminal: bool) -> std::io::Result<(OwnedFd, OwnedFd)> {
 
 /// Runs `main` of the checked program for `row` in this forked child, whose
 /// standard streams and working directory it replaces.
-fn run_row(program: Program, row: &Row, root: &Path, out: &Path) -> Result<i32, String> {
+fn run_row(
+    program: Program,
+    row: &Row,
+    root: &Path,
+    out: &Path,
+    test: OwnedFd,
+) -> Result<i32, String> {
     let (env, results) = program;
     let text = |error: std::io::Error| error.to_string();
     let (_keyboard, screen) = pair(true).map_err(text)?;
@@ -416,8 +423,9 @@ fn run_row(program: Program, row: &Row, root: &Path, out: &Path) -> Result<i32, 
     }
     let arguments: Vec<Vec<u8>> = row.args.iter().map(|arg| arg.clone().into()).collect();
     if row.change.is_some() {
-        stop_at_calls().map_err(text)?;
+        stop_at_calls(&test).map_err(text)?;
     }
+    drop(test);
     let seen = ken_cli::run_elaborated_program_effect_observation(
         env,
         results,
@@ -435,9 +443,9 @@ fn run_row(program: Program, row: &Row, root: &Path, out: &Path) -> Result<i32, 
     Ok(seen.exit_status)
 }
 
-/// Has this process stopped, for its parent, at each system call that `Call` may
-/// be about.
-fn stop_at_calls() -> std::io::Result<()> {
+/// Holds this process at each system call that `Call` may be about, until `test`,
+/// which gets the listener of the filter, lets the call go on.
+fn stop_at_calls(test: &OwnedFd) -> std::io::Result<()> {
     let step = |code: u32, k: u32, jt: u8| libc::sock_filter {
         code: code as u16,
         jt,
@@ -455,46 +463,90 @@ fn stop_at_calls() -> std::io::Result<()> {
         equal(libc::SYS_getdents64, 2),
         equal(libc::SYS_unlinkat, 1),
         step(answer, libc::SECCOMP_RET_ALLOW, 0),
-        step(answer, libc::SECCOMP_RET_TRACE, 0),
+        step(answer, libc::SECCOMP_RET_USER_NOTIF, 0),
     ];
     let program = libc::sock_fprog {
         len: filter.len() as u16,
         filter: filter.as_mut_ptr(),
     };
     let (none, one): (libc::c_ulong, libc::c_ulong) = (0, 1);
-    let mode = libc::c_ulong::from(libc::SECCOMP_MODE_FILTER);
-    // SAFETY: the parent waits for this process and lets it go on from the stop.
-    // The kernel copies the filter, which outlives the call.
-    let made = unsafe {
-        libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) == 0
-            && libc::raise(libc::SIGSTOP) == 0
-            && libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, none, none, none) == 0
-            && libc::prctl(libc::PR_SET_SECCOMP, mode, &raw const program) == 0
+    // SAFETY: the kernel copies the filter, which outlives the call, and gives a
+    // new descriptor, which nothing else owns.
+    let listener = unsafe {
+        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, none, none, none) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let listener = libc::syscall(
+            libc::SYS_seccomp,
+            libc::SECCOMP_SET_MODE_FILTER,
+            libc::SECCOMP_FILTER_FLAG_NEW_LISTENER,
+            &raw const program,
+        );
+        if listener < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        OwnedFd::from_raw_fd(listener as i32)
     };
-    made.then_some(()).ok_or_else(std::io::Error::last_os_error)
+    // This process keeps no copy. When the test has gone, a held call fails then,
+    // and nothing waits for ever.
+    pass_descriptor(test, Some(&listener)).map(drop)
 }
 
-/// Which call on `CHANGED` the child has stopped at, if it is one.
-fn call_at_stop(child: libc::pid_t) -> Option<Call> {
-    // SAFETY: the structure is plain data, and the kernel writes at most the
-    // size that it is given.
-    let info = unsafe {
-        let mut info: libc::ptrace_syscall_info = std::mem::zeroed();
-        let size = std::mem::size_of_val(&info);
-        let got = libc::ptrace(libc::PTRACE_GET_SYSCALL_INFO, child, size, &raw mut info);
-        assert!(got > 0, "ptrace: {}", std::io::Error::last_os_error());
-        assert_eq!(info.op, libc::PTRACE_SYSCALL_INFO_SECCOMP);
-        info.u.seccomp
+/// Sends a descriptor over a socket, or takes one from it without waiting.
+fn pass_descriptor(socket: &OwnedFd, sent: Option<&OwnedFd>) -> std::io::Result<Option<OwnedFd>> {
+    const SIZE: u32 = std::mem::size_of::<libc::c_int>() as u32;
+    let mut octet = [0u8];
+    let mut part = libc::iovec {
+        iov_base: octet.as_mut_ptr().cast(),
+        iov_len: 1,
     };
+    // Room for the one control message, aligned as its header must be.
+    let mut control = [0u64; 8];
+    // SAFETY: zeros are a valid `msghdr`. Its pointers are to live values of the
+    // lengths given. The header that `CMSG_FIRSTHDR` finds lies in `control`, which
+    // has room for a header and one descriptor. A descriptor received is new.
+    unsafe {
+        let mut message: libc::msghdr = std::mem::zeroed();
+        message.msg_iov = &raw mut part;
+        message.msg_iovlen = 1;
+        message.msg_control = control.as_mut_ptr().cast();
+        message.msg_controllen = libc::CMSG_SPACE(SIZE) as _;
+        let Some(sent) = sent else {
+            if libc::recvmsg(socket.as_raw_fd(), &raw mut message, libc::MSG_DONTWAIT) < 0 {
+                let error = std::io::Error::last_os_error();
+                let nothing_yet = error.kind() == std::io::ErrorKind::WouldBlock;
+                return if nothing_yet { Ok(None) } else { Err(error) };
+            }
+            let header = libc::CMSG_FIRSTHDR(&raw const message);
+            let received = !header.is_null() && (*header).cmsg_type == libc::SCM_RIGHTS;
+            return Ok(received.then(|| {
+                OwnedFd::from_raw_fd(libc::CMSG_DATA(header).cast::<i32>().read_unaligned())
+            }));
+        };
+        let header = libc::CMSG_FIRSTHDR(&raw const message);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(SIZE) as _;
+        let place = libc::CMSG_DATA(header).cast::<i32>();
+        place.write_unaligned(sent.as_raw_fd());
+        if libc::sendmsg(socket.as_raw_fd(), &raw const message, 0) < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(None)
+}
+
+/// Which call on `CHANGED` the child is held at, if it is one.
+fn held_call(child: libc::pid_t, held: &libc::seccomp_data) -> Option<Call> {
     let name = Path::new(CHANGED).file_name().unwrap();
     let names_it = || {
         let mut text = vec![0; name.len() + 1];
         let memory = File::open(format!("/proc/{child}/mem")).unwrap();
-        let read = memory.read_exact_at(&mut text, info.args[1]);
+        let read = memory.read_exact_at(&mut text, held.args[1]);
         read.is_ok() && text.strip_suffix(b"\0") == Some(name.as_bytes())
     };
-    let flags = info.args[2] as libc::c_int;
-    match info.nr as libc::c_long {
+    let flags = held.args[2] as libc::c_int;
+    match libc::c_long::from(held.nr) {
         libc::SYS_openat => {
             let call = if flags & libc::O_PATH != 0 {
                 Call::LookUp
@@ -504,7 +556,7 @@ fn call_at_stop(child: libc::pid_t) -> Option<Call> {
             names_it().then_some(call)
         }
         libc::SYS_getdents64 => {
-            let opened = format!("/proc/{child}/fd/{}", info.args[0]);
+            let opened = format!("/proc/{child}/fd/{}", held.args[0]);
             std::fs::read_link(opened)
                 .unwrap()
                 .ends_with(CHANGED)
@@ -514,24 +566,41 @@ fn call_at_stop(child: libc::pid_t) -> Option<Call> {
     }
 }
 
-/// Lets a stopped child go on, after `at_call` if it stopped at such a call.
-fn go_on(child: libc::pid_t, status: libc::c_int, at_call: &mut impl FnMut(Call)) {
-    let mut signal = libc::WSTOPSIG(status);
-    if status >> 8 == libc::SIGTRAP | libc::PTRACE_EVENT_SECCOMP << 8 {
-        signal = 0;
-        if let Some(call) = call_at_stop(child) {
+/// Waits a moment for the child to be held at a call. Lets it go on then, after
+/// `at_call` if the call is one on `CHANGED`.
+fn go_on(child: libc::pid_t, listener: &OwnedFd, at_call: &mut impl FnMut(Call)) {
+    const TAKE: libc::Ioctl = libc::_IOWR::<libc::seccomp_notif>(b'!' as u32, 0);
+    const GIVE: libc::Ioctl = libc::_IOWR::<libc::seccomp_notif_resp>(b'!' as u32, 1);
+    let mut ready = libc::pollfd {
+        fd: listener.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `ready` is one valid structure.
+    if unsafe { libc::poll(&raw mut ready, 1, 5) } < 1 || ready.revents & libc::POLLIN == 0 {
+        return;
+    }
+    // SAFETY: both structures are plain data, for which zeros are valid, and the
+    // requests carry their sizes.
+    unsafe {
+        let mut held: libc::seccomp_notif = std::mem::zeroed();
+        if libc::ioctl(listener.as_raw_fd(), TAKE, &raw mut held) != 0 {
+            // The child was killed meanwhile.
+            return;
+        }
+        if let Some(call) = held_call(child, &held.data) {
             at_call(call);
         }
-    } else if signal == libc::SIGSTOP {
-        signal = 0;
-        let options = libc::PTRACE_O_TRACESECCOMP | libc::PTRACE_O_EXITKILL;
-        // SAFETY: the child is stopped, and this thread traces it.
-        let set = unsafe { libc::ptrace(libc::PTRACE_SETOPTIONS, child, 0, options) };
-        assert_eq!(set, 0, "ptrace: {}", std::io::Error::last_os_error());
+        let mut answer: libc::seccomp_notif_resp = std::mem::zeroed();
+        answer.id = held.id;
+        answer.flags = libc::SECCOMP_USER_NOTIF_FLAG_CONTINUE as u32;
+        let gone = libc::ioctl(listener.as_raw_fd(), GIVE, &raw mut answer) != 0;
+        let error = std::io::Error::last_os_error();
+        assert!(
+            !gone || error.raw_os_error() == Some(libc::ENOENT),
+            "{error}"
+        );
     }
-    // SAFETY: as above.
-    let went = unsafe { libc::ptrace(libc::PTRACE_CONT, child, 0, signal) };
-    assert_eq!(went, 0, "ptrace: {}", std::io::Error::last_os_error());
 }
 
 /// Checks the tool once, runs every row in its own child process, and fails
@@ -582,11 +651,12 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         // and takes no lock of the harness's but the two held here. It leaves
         // through `_exit`, so it never returns into the harness. glibc keeps
         // the allocator usable in a forked child.
+        let (here, there) = std::os::unix::net::UnixDatagram::pair().unwrap();
         let child = unsafe { libc::fork() };
         assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
         if child == 0 {
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_row(program, row, &root, out.path())
+                run_row(program, row, &root, out.path(), there.into())
             }));
             let (name, text) = match ran {
                 Ok(Ok(code)) => ("code", code.to_string()),
@@ -598,7 +668,7 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
             unsafe { libc::_exit(0) };
         }
         drop((stdout, stderr));
-        let ended = wait_for(child, |call| {
+        let ended = wait_for(child, &here.into(), |call| {
             if call == Call::LookUp && !std::mem::replace(&mut looked, true) {
                 return;
             }
@@ -658,18 +728,16 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
 }
 
 /// The child's exit code, or None if it was killed, by this watchdog or
-/// otherwise. A child that called `stop_at_calls` stands still during `at_call`.
-fn wait_for(child: libc::pid_t, mut at_call: impl FnMut(Call)) -> Option<i32> {
+/// otherwise. A child that called `stop_at_calls`, with the other end of `socket`,
+/// stands still during `at_call`.
+fn wait_for(child: libc::pid_t, socket: &OwnedFd, mut at_call: impl FnMut(Call)) -> Option<i32> {
     let started = Instant::now();
+    let mut listener = None;
     let mut status: libc::c_int = 0;
     loop {
         // SAFETY: `child` is this process's own child and is waited for only
         // here; `status` is a valid out-pointer.
         let waited = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
-        if waited == child && libc::WIFSTOPPED(status) {
-            go_on(child, status, &mut at_call);
-            continue;
-        }
         if waited == child {
             return libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status));
         }
@@ -682,7 +750,13 @@ fn wait_for(child: libc::pid_t, mut at_call: impl FnMut(Call)) -> Option<i32> {
             // SAFETY: the child has not been reaped, so the id is still its own.
             unsafe { libc::kill(child, libc::SIGKILL) };
         }
-        std::thread::sleep(Duration::from_millis(5));
+        match &listener {
+            Some(listener) => go_on(child, listener, &mut at_call),
+            None => {
+                listener = pass_descriptor(socket, None).unwrap();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 }
 
