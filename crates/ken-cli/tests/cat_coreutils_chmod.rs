@@ -853,22 +853,45 @@ fn a_second_look_that_fails_is_reported_as_gnu_does() {
     );
 }
 
-/// The first row is GNU's answer. The second is the tool's own: the host drops the
-/// `/.`, so it must say of `d/.` what the first row says of `d/`. GNU cannot look at
-/// `d/.` again, prints `getting new attributes of 'd/.': Permission denied` and says
-/// `retained`; the mode and the exit code are the same. Promise class: normative
-/// compatibility vector for the first row, transition sentinel for the second. It
-/// retires when the host keeps a last `/.`.
+/// RT-FS-CHANGE-MODE-OF-THE-ENTRY AC-4. Promise class: normative compatibility
+/// vector. `d/.` looks into `d`, so the look at it fails if `d` may not be searched,
+/// and nothing is changed; the second look fails if the change closes `d`. `d/` is
+/// the entry `d`, which needs neither.
 #[test]
-fn a_dot_below_a_directory_that_closes_is_the_directory_itself() {
-    let closes = |name: &str| {
-        row(&format!("-v 1600 {name}"))
-            .sets(&[("d", 0o1600)])
-            .prints(&[&format!(
-                "mode of '{name}' changed from 0755 (rwxr-xr-x) to 1600 (rw------T)"
-            )])
-    };
-    check_rows("a last dot", vec![closes("d/"), closes("d/.")]);
+fn a_last_dot_needs_a_directory_that_may_be_searched() {
+    let changed = |name: &str, change: &str| format!("mode of '{name}' changed from {change}");
+    let closes = "0755 (rwxr-xr-x) to 1600 (rw------T)";
+    let unseen = "getting new attributes of 'd/.': Permission denied";
+    let refused = "cannot access 'd/.': Permission denied";
+    check_rows(
+        "a last dot",
+        vec![
+            row("-v 1600 d/")
+                .sets(&[("d", 0o1600)])
+                .prints(&[&changed("d/", closes)]),
+            row("-v 1600 d/.")
+                .sets(&[("d", 0o1600)])
+                .prints(&["mode of 'd/.' retained as 1600 (rw------T)"])
+                .warns(unseen),
+            row("-c 1600 d/.").sets(&[("d", 0o1600)]).warns(unseen),
+            row("1600 d/.").sets(&[("d", 0o1600)]),
+            row("700 d/.").closed(0, 0o755).fails(&[refused]),
+            row("-R 755 d/.").closed(0, 0o755).fails(&[refused]),
+            row("-v 700 d/.")
+                .closed(0o600, 0o755)
+                .prints(&["'d/.' could not be accessed"])
+                .fails(&[refused]),
+            row("-f 700 d/.").closed(0, 0o755).fails(&[]),
+            row("700 ld/.")
+                .closed(0, 0o755)
+                .given(&[Link("d", "ld")])
+                .fails(&["cannot access 'ld/.': Permission denied"]),
+            row("-v 700 d/")
+                .closed(0, 0o755)
+                .sets(&[("d", 0o700)])
+                .prints(&[&changed("d/", "0000 (---------) to 0700 (rwx------)")]),
+        ],
+    );
 }
 
 /// APP-COREUTILS-CHMOD-TWO-DIFFERENCES AC-2. Promise class: normative compatibility

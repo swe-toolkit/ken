@@ -64,8 +64,8 @@ pub use net_v1::{
     DATAGRAM_PAYLOAD_MAX_V1,
 };
 pub use path_walk_v1::{
-    HeldTreeV1, LastLinkV1, LinkTreeV1, LinkV1, MAX_LINKS_V1, ResolvedV1, may_follow_link_v1,
-    walk_scoped_v1,
+    HeldTreeV1, LastLinkV1, LeafSuffixV1, LinkTreeV1, LinkV1, MAX_LINKS_V1, ResolvedV1,
+    may_follow_link_v1, walk_scoped_v1,
 };
 #[cfg(target_os = "linux")]
 pub use resolve_v1::{
@@ -434,6 +434,18 @@ mod linux {
             Mode::from_raw_mode(0o666),
         )
         .map(drop)
+        .map_err(io::Error::from)
+    }
+
+    /// `.` looked up in a held directory, held as well.
+    pub(super) fn hold_own_entry(directory: &Handle) -> io::Result<Handle> {
+        fs::openat(
+            &*directory.0,
+            c".",
+            open_flags(OpenRequest::MetadataDirectory),
+            Mode::empty(),
+        )
+        .map(Handle::from)
         .map_err(io::Error::from)
     }
 
@@ -1218,6 +1230,24 @@ pub fn probe_directory_at(parent: &RootedHandle, leaf: &PathComponent) -> HostRe
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (parent, leaf);
+        unsupported()
+    }
+}
+
+/// Hold the directory that `.` names in `directory`, which is `directory`
+/// itself. The kernel answers `EACCES` if the directory may not be searched, as
+/// it does for a path that ends in `/.`. No link is followed.
+pub fn hold_own_entry_v1(directory: &RootedHandle) -> HostResult<RootedHandle> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::hold_own_entry(&directory.inner)
+            .map(|inner| RootedHandle { inner })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = directory;
         unsupported()
     }
 }

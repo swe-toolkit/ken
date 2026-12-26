@@ -1110,12 +1110,12 @@ refusal is reported under `-f` too.
   `ld` leads to. The tool prints this for every link with a slash. GNU gives
   another reason without `-r` if the link leads to a directory, and says nothing
   under `-f` in most cases.
-- **`d/.` and `d/..` for a directory `d` with restricted permissions.** GNU looks
-  through `d`, and prints `Permission denied` if `d` may not be searched. The tool
-  looks at `d` itself, so `rm -r d/.` prints `refusing to remove`, and `rm d/.`
-  prints `Is a directory`. If `d` may be searched but not read, `rm -d d/.` prints
-  `Permission denied`, and GNU `refusing to remove`. Both exit 1 and remove
-  nothing.
+- **`d/..` for a directory `d` that may not be searched.** GNU looks through `d`, and
+  prints `Permission denied`. The tool looks at `d` itself, so `rm -r d/..` prints
+  `refusing to remove`, and `rm d/..` prints `Is a directory`.
+- **`rm -d d/.` for a directory `d` that may be searched but not read.** The tool
+  prints `Permission denied`, and GNU `refusing to remove`. Here, and for `d/..`,
+  both exit 1 and remove nothing.
 - **No question.** At a terminal GNU asks before it removes a write-protected
   file. The tool never asks. It removes the file, as GNU does when standard
   input is not a terminal.

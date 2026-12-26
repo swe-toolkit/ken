@@ -4784,7 +4784,7 @@ impl HostHandler for PosixHost {
                 &ken_host::HeldTreeV1,
                 root.clone(),
                 &target.components,
-                target.directory_leaf(),
+                target.suffix,
                 last,
                 symlink,
             )
@@ -5473,6 +5473,11 @@ impl ken_host::LinkTreeV1 for CaptureHost {
             None => refused(ken_host::IoErrorIdentityV1::NotFound),
         }
     }
+
+    fn own_entry(&self, directory: &VfsNodeId) -> Result<VfsNodeId, ken_host::FileErrorCauseV1> {
+        // Permission bits do not restrict this model.
+        Ok(*directory)
+    }
 }
 
 impl HostHandler for CaptureHost {
@@ -5619,7 +5624,7 @@ impl HostHandler for CaptureHost {
             &*self,
             *root,
             &target.components,
-            target.directory_leaf(),
+            target.suffix,
             last,
             symlink,
         )
@@ -6267,20 +6272,7 @@ pub fn check_fs_capability<'a>(
     ken_host::capability::check_fs_capability(cap, op, required)
 }
 
-/// What a scoped target's spelling ends in after its last named component.
-///
-/// A trailing `/` and a final `.` both require the leaf to be a directory.
-/// Only a final `.` names the leaf's own self entry rather than its entry
-/// in the parent, so the operations that create, remove or move the entry
-/// a path names refuse it. A final `.` followed by slashes (`x/./`) is
-/// still `Dot`, as the kernel takes the last component of `x/./` to be `.`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FsLeafSuffix {
-    #[default]
-    None,
-    Slash,
-    Dot,
-}
+pub use ken_host::LeafSuffixV1 as FsLeafSuffix;
 
 /// A scoped path target split into its named components.
 ///
@@ -6575,7 +6567,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
             &ken_host::HeldTreeV1,
             root.clone(),
             &target.components,
-            target.directory_leaf(),
+            target.suffix,
             last,
             scope.symlink,
         )? {

@@ -15,8 +15,8 @@ use crate::{
     AUTH_FULL, AUTH_NONE, AUTH_PARTIAL, CanonicalOutcomeV1, CanonicalReplyV1, CanonicalRequestV1,
     Cap, CapabilityGrantV1, CapabilityTableV1, CapabilityTokenV1, ConsoleStreamV1, CreatePolicyV1,
     EffectEvent, FileErrorCauseV1, FsHandle, FsRootSpec, HostEffectBackendV1, HostOpV1,
-    HeldTreeV1, IoErrorIdentityV1, LastLinkV1, OpenRequest, PathComponent, ResolvedV1, RootPath,
-    RootedHandle, SymlinkPolicy, dispatch_host_op_v1,
+    HeldTreeV1, IoErrorIdentityV1, LastLinkV1, LeafSuffixV1, OpenRequest, PathComponent,
+    ResolvedV1, RootPath, RootedHandle, SymlinkPolicy, dispatch_host_op_v1,
 };
 
 #[cfg(target_os = "linux")]
@@ -655,17 +655,6 @@ struct ProcessContext {
 
 struct ProcessHost;
 
-/// What a scoped target's spelling ends in after its last named component.
-/// A trailing `/` and a final `.` both require the leaf to be a directory,
-/// but only a final `.` names the leaf's own self entry rather than its
-/// entry in the parent, so the entry-naming operations refuse it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LeafSuffix {
-    None,
-    Slash,
-    Dot,
-}
-
 /// A resolved scoped target: the opened parent, the leaf name, and whether
 /// the target's spelling required the leaf to be a directory.
 struct ScopedLeaf {
@@ -679,7 +668,8 @@ enum ScopedTarget {
     /// The grant's root: the path names no component (empty, `.`, `./`), or
     /// a followed link led back to it. Both answer alike.
     Root(RootedHandle),
-    /// A directory below the root that a followed link led back to.
+    /// A directory below the root that the walk holds: a followed link led
+    /// back to it, or the path ended in `/.`.
     Held(RootedHandle),
     Leaf(ScopedLeaf),
 }
@@ -695,23 +685,23 @@ impl ProcessHost {
     /// `Slash`. The leaf open and the entry operations act on it without
     /// re-reading the spelling. A target with no named component (empty,
     /// `.`, `./`) yields no components: it names the grant's root.
-    fn components<'a>(path: &'a [u8]) -> Result<(Vec<&'a [u8]>, LeafSuffix), FileErrorCauseV1> {
+    fn components<'a>(path: &'a [u8]) -> Result<(Vec<&'a [u8]>, LeafSuffixV1), FileErrorCauseV1> {
         if path.starts_with(b"/") || path.contains(&0) {
             return Err(FileErrorCauseV1::Capability(
                 crate::CapabilityDeniedV1::ScopeEscape,
             ));
         }
         let mut out = Vec::new();
-        let mut suffix = LeafSuffix::None;
+        let mut suffix = LeafSuffixV1::None;
         for component in path.split(|byte| *byte == b'/') {
             if component.is_empty() {
-                if suffix == LeafSuffix::None {
-                    suffix = LeafSuffix::Slash;
+                if suffix == LeafSuffixV1::None {
+                    suffix = LeafSuffixV1::Slash;
                 }
                 continue;
             }
             if component == b"." {
-                suffix = LeafSuffix::Dot;
+                suffix = LeafSuffixV1::Dot;
                 continue;
             }
             if component == b".." {
@@ -719,7 +709,7 @@ impl ProcessHost {
                     crate::CapabilityDeniedV1::ScopeEscape,
                 ));
             }
-            suffix = LeafSuffix::None;
+            suffix = LeafSuffixV1::None;
             out.push(component);
         }
         Ok((out, suffix))
@@ -748,9 +738,7 @@ impl ProcessHost {
             return Ok(ScopedTarget::Root(root));
         }
         let policy = grant.capability.scope().symlink;
-        let directory = suffix != LeafSuffix::None;
-        let resolved =
-            crate::walk_scoped_v1(&HeldTreeV1, root, &components, directory, last, policy)?;
+        let resolved = crate::walk_scoped_v1(&HeldTreeV1, root, &components, suffix, last, policy)?;
         #[cfg(test)]
         if let Some(change) = AFTER_WALK_V1.with(|slot| slot.borrow_mut().take()) {
             change();
@@ -800,7 +788,7 @@ impl ProcessHost {
     /// which no such operation can act on, so it is `InvalidInput` here,
     /// before any host call; `x/` still names the entry `x`.
     fn entry(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ScopedLeaf, FileErrorCauseV1> {
-        if Self::components(path)?.1 == LeafSuffix::Dot {
+        if Self::components(path)?.1 == LeafSuffixV1::Dot {
             return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
         }
         Self::leaf(grant, path, LastLinkV1::Entry)

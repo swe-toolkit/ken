@@ -98,7 +98,8 @@ enum Call {
     /// Look it up, by an open that only holds it. The tool does so once to see
     /// what it is, and again on its way to `Open`.
     LookUp,
-    /// Open it, to read its entries.
+    /// Open it, to read its entries. For `w/x/.` the host does so through the
+    /// directory that it holds.
     Open,
     Read,
     Remove,
@@ -539,29 +540,27 @@ fn pass_descriptor(socket: &OwnedFd, sent: Option<&OwnedFd>) -> std::io::Result<
 /// Which call on `CHANGED` the child is held at, if it is one.
 fn held_call(child: libc::pid_t, held: &libc::seccomp_data) -> Option<Call> {
     let name = Path::new(CHANGED).file_name().unwrap();
-    let names_it = || {
-        let mut text = vec![0; name.len() + 1];
+    let path_is = |path: &[u8]| {
+        let mut text = vec![0; path.len() + 1];
         let memory = File::open(format!("/proc/{child}/mem")).unwrap();
         let read = memory.read_exact_at(&mut text, held.args[1]);
-        read.is_ok() && text.strip_suffix(b"\0") == Some(name.as_bytes())
+        read.is_ok() && text.strip_suffix(b"\0") == Some(path)
+    };
+    let names_it = || path_is(name.as_bytes());
+    let descriptor_is_it = || {
+        let opened = format!("/proc/{child}/fd/{}", held.args[0] as libc::c_int);
+        std::fs::read_link(opened).is_ok_and(|path| path.ends_with(CHANGED))
     };
     let flags = held.args[2] as libc::c_int;
     match libc::c_long::from(held.nr) {
         libc::SYS_openat => {
-            let call = if flags & libc::O_PATH != 0 {
-                Call::LookUp
+            if flags & libc::O_PATH != 0 {
+                names_it().then_some(Call::LookUp)
             } else {
-                Call::Open
-            };
-            names_it().then_some(call)
+                (names_it() || path_is(b".") && descriptor_is_it()).then_some(Call::Open)
+            }
         }
-        libc::SYS_getdents64 => {
-            let opened = format!("/proc/{child}/fd/{}", held.args[0]);
-            std::fs::read_link(opened)
-                .unwrap()
-                .ends_with(CHANGED)
-                .then_some(Call::Read)
-        }
+        libc::SYS_getdents64 => descriptor_is_it().then_some(Call::Read),
         _ => (flags & libc::AT_REMOVEDIR != 0 && names_it()).then_some(Call::Remove),
     }
 }
@@ -938,6 +937,20 @@ fn dot_operands_match_gnu() {
             .removes(&["e"])
             .fails(&["refusing to remove '.' or '..' directory: skipping 'd/..'"]),
     ];
+    // The name goes through `d`, which may not be searched here.
+    for (option, mode) in [
+        ("-r", 0o000),
+        ("-rf", 0o000),
+        ("-v", 0o000),
+        ("-r", 0o444),
+        ("-d", 0o444),
+    ] {
+        rows.push(
+            row(&[option, "d/."])
+                .given(&[Mode("d", mode)])
+                .fails(&["cannot remove 'd/.': Permission denied"]),
+        );
+    }
     for name in [".", "./", "..", "../", "d/.", "d/./", "d/sub/..", "e/."] {
         let message = format!("refusing to remove '.' or '..' directory: skipping '{name}'");
         rows.push(row(&["-rf", name]).fails(&[&message]));
@@ -1319,22 +1332,13 @@ fn each_divergence_is_as_stated() {
         row(&["-d", "ld/"]).fails(&["cannot remove 'ld/': Not a directory"]),
         row(&["-f", "l/"]).fails(&["cannot remove 'l/': Not a directory"]),
         // GNU looks through `d`, and removes nothing either. It says `Permission
-        // denied` for the first five, and `refusing to remove` for the last.
-        row(&["-r", "d/."])
-            .given(&[Mode("d", 0o000)])
-            .fails(&[&skipping("d/.")]),
+        // denied` for the first two, and `refusing to remove` for the last.
         row(&["-rf", "d/.."])
             .given(&[Mode("d", 0o000)])
             .fails(&[&skipping("d/..")]),
-        row(&["d/."])
+        row(&["d/.."])
             .given(&[Mode("d", 0o000)])
-            .fails(&["cannot remove 'd/.': Is a directory"]),
-        row(&["-r", "d/."])
-            .given(&[Mode("d", 0o444)])
-            .fails(&[&skipping("d/.")]),
-        row(&["-d", "d/."])
-            .given(&[Mode("d", 0o444)])
-            .fails(&["cannot remove 'd/.': Directory not empty"]),
+            .fails(&["cannot remove 'd/..': Is a directory"]),
         row(&["-d", "d/."])
             .given(&[Mode("d", 0o111)])
             .fails(&["cannot remove 'd/.': Permission denied"]),
