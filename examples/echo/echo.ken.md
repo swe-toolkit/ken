@@ -37,6 +37,8 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.ErrorText (io_error_text)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Text.BackslashEscape
   (EchoEscapes,
     EscapeResult,
@@ -71,11 +73,11 @@ data Settings = MkSettings Bool Bool
 
 fn output (settings : Settings) (argv : List Bytes) : Bytes =
   match argv {
-    Nil ↦ all_of (pieces settings (t "") argv);
+    Nil ↦ bytes_join (pieces settings (t "") argv);
     Cons first rest ↦
       match as_option settings first {
         Some changed ↦ output changed rest;
-        None ↦ all_of (pieces settings (t "") argv)
+        None ↦ bytes_join (pieces settings (t "") argv)
       }
   }
 
@@ -171,46 +173,6 @@ fn written_form (escapes : Bool) (operand : Bytes) : EscapeResult =
 fn t (text : String) : Bytes = bytes_encode text
 ```
 
-Putting each piece in front of the text already joined would copy every octet
-again for each STRING before it. `joined` puts neighbours together in pairs
-instead, round after round, so an octet is copied once in each round, and
-each round halves the number of pieces. `all_of` uses `parts` only once,
-because a native program would build the list again for a second use.
-
-```ken
-fn all_of (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ t "";
-    Cons first more ↦ joined more (Cons Bytes first more)
-  }
-
--- `rounds` only bounds the recursion. It has one element fewer than `parts`,
--- which is never too few.
-fn joined (rounds : List Bytes) (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ t "";
-    Cons first more ↦
-      match more {
-        Nil ↦ first;
-        Cons _ _ ↦
-          match rounds {
-            Nil ↦ first;
-            Cons _ fewer ↦ joined fewer (paired parts)
-          }
-      }
-  }
-
-fn paired (parts : List Bytes) : List Bytes =
-  match parts {
-    Nil ↦ Nil Bytes;
-    Cons first more ↦
-      match more {
-        Nil ↦ parts;
-        Cons second rest ↦ Cons Bytes (bytes_concat first second) (paired rest)
-      }
-  }
-```
-
 ## Writing
 
 The whole output goes to one write. The reason in the message is
@@ -263,7 +225,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **A closed standard output** takes every write, and the exit is 0. GNU
   prints `echo: write error: Bad file descriptor` and exits 1.
 - **Many arguments in the native program.** Built with the resource profile of
-  this tool's test, the program wrote 20,163 STRINGs, and 10,485 with `-e`. With
+  this tool's test, the program wrote 20,158 STRINGs, and 10,485 with `-e`. With
   one more it runs out of memory and exits 1 without a message. From about 22,600
   STRINGs without `-e` it overflows the usual 8 MiB stack and dies of SIGSEGV.
 - **Memory of the native program.** The resource profile given to
@@ -273,9 +235,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 ## Authoring findings
 
-- **A second use of a parameter can repeat the work.** `all_of` was first
-  `joined parts parts`. The native program then ran out of memory at half as
-  many decoded octets. The output was the same.
 - **The checking dominates.** A run took about 12 s of processor time in the
   debug build, nearly all of it before `main` starts. `-e` added about 0.4 ms
   for each octet decoded.

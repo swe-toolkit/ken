@@ -1,0 +1,2 @@
+crates/ken-cli/tests/cat_data_binary_bytes_join.rs	catalog/packages/	ken-cli::cat_data_binary_bytes_join
+crates/ken-elaborator/tests/cat_data_binary_bytes_join.rs	catalog/packages/	ken-elaborator::cat_data_binary_bytes_join

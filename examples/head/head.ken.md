@@ -94,6 +94,8 @@ import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Core.Logic.Transport (cong, sym, trans)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Collections.Derived (filter, list_append)
 
 import Data.Sums.Combinators (is_some)
@@ -494,7 +496,7 @@ fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
   }
 
 const help_text : Bytes =
-  joined
+  bytes_join
     (Cons Bytes b"usage: head [OPTION]... [FILE]...\n"
     (Cons
       Bytes
@@ -517,12 +519,6 @@ const help_text : Bytes =
       Bytes
       b"N may end in b (512), K (1024), KB (1000), M, MB, and so on for G T P E Z Y R Q.\n"
     (Nil Bytes))))))))))))))
-
-fn joined (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ b"";
-    Cons first more ↦ bytes_concat first (joined more)
-  }
 ```
 
 ## Numbers

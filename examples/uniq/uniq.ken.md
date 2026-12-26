@@ -94,6 +94,8 @@ import Capability.System.Resource
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Collections.Derived (filter)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
@@ -741,7 +743,7 @@ fn method_starts_with (start : Bytes) (entry : MethodName) : Bool =
 
 fn bad_method (what : Bytes) (name : Bytes) (choice : Choice) (value : Bytes) : Ending =
   misuse
-    (joined
+    (bytes_join
       (Cons Bytes what
       (Cons Bytes b" argument "
       (Cons Bytes (quote_operand_bytes value)
@@ -761,7 +763,7 @@ fn method_list (names : List MethodName) : Bytes =
   }
 
 const help_text : Bytes =
-  joined
+  bytes_join
     (Cons Bytes b"usage: uniq [OPTION]... [INPUT [OUTPUT]]\n"
     (Cons Bytes b"Print the first line of each group of adjacent equal lines.\n"
     (Cons Bytes b"INPUT is standard input and OUTPUT standard output, unless named.\n"
@@ -783,12 +785,6 @@ const help_text : Bytes =
     (Cons Bytes b"      --help                   print this text\n"
     (Cons Bytes b"      --version                print the tool's name\n"
     (Nil Bytes)))))))))))))))))))
-
-fn joined (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ b"";
-    Cons first more ↦ bytes_concat first (joined more)
-  }
 ```
 
 ## What is compared

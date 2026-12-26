@@ -70,6 +70,8 @@ import Capability.System.ErrorText
 
 import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Collections.Derived (filter, reverse)
 
 import Data.Sums.Combinators (is_some)
@@ -372,7 +374,7 @@ fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
   }
 
 const help_text : Bytes =
-  joined
+  bytes_join
     (Cons Bytes b"usage: mv [OPTION]... SOURCE DEST\n"
     (Cons Bytes b"       mv [OPTION]... SOURCE... DIRECTORY\n"
     (Cons Bytes b"       mv [OPTION]... -t DIRECTORY SOURCE...\n"
@@ -386,12 +388,6 @@ const help_text : Bytes =
     (Cons Bytes b"      --help                  print this text\n"
     (Cons Bytes b"      --version               print the tool's name\n"
     (Nil Bytes)))))))))))))
-
-fn joined (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ b"";
-    Cons first more ↦ bytes_concat first (joined more)
-  }
 ```
 
 ## Where the sources go

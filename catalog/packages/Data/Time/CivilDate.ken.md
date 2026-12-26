@@ -19,6 +19,8 @@ The calendar ordinal starts at 0000-01-01.
 ```ken
 import Capability.Parsing.Numeric (render_decimal)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Collections.Derived (length, list_append, nth)
 
 import Core.Classes.LawfulClasses (IsTrue, bool_and, leq_nat)
@@ -118,7 +120,7 @@ pub fn render_utc_default (utc : UtcDateTime) : Bytes =
   let d : CivilDay =
     utc_date utc
   in
-    join_text
+    bytes_join
       (Cons Bytes (weekday_abbrev (utc_weekday utc))
       (Cons Bytes (b" ")
       (Cons Bytes (month_abbrev d)
@@ -131,7 +133,7 @@ pub fn render_utc_default (utc : UtcDateTime) : Bytes =
       (Nil Bytes))))))))))
 
 pub fn render_utc_iso_seconds (utc : UtcDateTime) : Bytes =
-  join_text
+  bytes_join
     (Cons Bytes (utc_date_text (utc_date utc))
     (Cons Bytes (b"T")
     (Cons Bytes (utc_clock_text (utc_clock utc))
@@ -142,7 +144,7 @@ pub fn render_utc_rfc_email (utc : UtcDateTime) : Bytes =
   let d : CivilDay =
     utc_date utc
   in
-    join_text
+    bytes_join
       (Cons Bytes (weekday_abbrev (utc_weekday utc))
       (Cons Bytes (b", ")
       (Cons Bytes (pad2 (nat_to_int (civil_month_day d)))
@@ -171,7 +173,7 @@ pub fn utc_weekday (utc : UtcDateTime) : Weekday =
   }
 
 pub fn utc_date_text (date : CivilDay) : Bytes =
-  join_text
+  bytes_join
     (Cons Bytes (pad4 (civil_year date))
     (Cons Bytes (b"-")
     (Cons Bytes (pad2 (nat_to_int (civil_month date)))
@@ -180,7 +182,7 @@ pub fn utc_date_text (date : CivilDay) : Bytes =
     (Nil Bytes))))))
 
 pub fn utc_clock_text (clock : CivilClock) : Bytes =
-  join_text
+  bytes_join
     (Cons Bytes (pad2 (bin_to_int (civil_hour clock)))
     (Cons Bytes (b":")
     (Cons Bytes (pad2 (bin_to_int (civil_minute clock)))
@@ -2361,12 +2363,6 @@ fn space_day (n : Int) : Bytes =
       True ↦ bytes_concat b" " s;
       False ↦ s
     }
-
-fn join_text (xs : List Bytes) : Bytes =
-  match xs {
-    Nil ↦ b"";
-    Cons x rest ↦ bytes_concat x (join_text rest)
-  }
 
 fn month_abbrev (date : CivilDay) : Bytes =
   match nth Bytes (civil_month_offset date) month_names {
