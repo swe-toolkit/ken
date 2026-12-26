@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ken_kernel::inductive::{iota_reduct_in, peel_app, recursive_shapes};
-use ken_kernel::subst::{shift, subst0, subst_levels, subst_outer, subst_tel, weaken};
+use ken_kernel::subst::{shift, subst0, subst_levels, subst_outer, subst_tel, subst_var, weaken};
 use ken_kernel::{
     infer, whnf, ConstructorDecl, Context, Decl, GlobalEnv, GlobalId, InductiveDecl, KernelError,
     Level, PrimReduction, Term,
@@ -24,6 +24,12 @@ fn infer_node(env: &GlobalEnv, ctx: &Context, t: &Term) -> Result<Term, KernelEr
         }
         other => other,
     }
+}
+
+/// Whether the kernel refused only because it infers no type for a bare
+/// introduction form.
+fn is_uninferable_introduction(error: &KernelError) -> bool {
+    matches!(error, KernelError::Msg(reason) if reason.contains("cannot infer an introduction form"))
 }
 
 /// `inductive::method_type_in` infers the motive when it builds a nested
@@ -106,12 +112,20 @@ fn reascribe_motives(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Ter
                 body: Box::new(body2?),
             }
         }
-        Term::App(function, argument) => {
-            Term::app(rebuild(function, ctx)?, rebuild(argument, ctx)?)
-        }
+        Term::App(function, argument) => match peel_app(t) {
+            (head @ (Term::Lam(..) | Term::Let { .. }), args) => {
+                rebuild(&redex_as_let(&head, &args), ctx)?
+            }
+            _ => Term::app(rebuild(function, ctx)?, rebuild(argument, ctx)?),
+        },
         Term::Pair(first, second) => Term::pair(rebuild(first, ctx)?, rebuild(second, ctx)?),
-        Term::Proj1(pair) => Term::proj1(rebuild(pair, ctx)?),
-        Term::Proj2(pair) => Term::proj2(rebuild(pair, ctx)?),
+        Term::Proj1(pair) | Term::Proj2(pair) => match (t, &**pair) {
+            (Term::Proj1(_), Term::Pair(side, _)) | (Term::Proj2(_), Term::Pair(_, side)) => {
+                rebuild(side, ctx)?
+            }
+            (Term::Proj1(_), _) => Term::proj1(rebuild(pair, ctx)?),
+            _ => Term::proj2(rebuild(pair, ctx)?),
+        },
         Term::Ascript(term, ty) => {
             Term::Ascript(Box::new(rebuild(term, ctx)?), Box::new(rebuild(ty, ctx)?))
         }
@@ -191,6 +205,29 @@ fn reascribe_motives(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Ter
             }
         }
     })
+}
+
+/// `head args`, with a λ or `let` at its head applied as a `let`. Substitution
+/// leaves such redexes in a normalized term. The kernel infers no type for a
+/// bare λ, and a `let` does not copy the argument.
+fn redex_as_let(head: &Term, args: &[Term]) -> Term {
+    let under = |body: &Term, args: &[Term]| {
+        let args: Vec<_> = args.iter().map(|arg| weaken(arg, 1)).collect();
+        Box::new(redex_as_let(body, &args))
+    };
+    match (head, args) {
+        (Term::Lam(domain, body), [first, rest @ ..]) => Term::Let {
+            ty: domain.clone(),
+            val: Box::new(first.clone()),
+            body: under(body, rest),
+        },
+        (Term::Let { ty, val, body }, [_, ..]) => Term::Let {
+            ty: ty.clone(),
+            val: val.clone(),
+            body: under(body, args),
+        },
+        _ => args.iter().cloned().fold(head.clone(), Term::app),
+    }
 }
 
 // Contract only β-redexes in an already-checked type.
@@ -498,6 +535,22 @@ impl ClassifyMemo {
         result
     }
 
+    fn under_scope<T>(
+        &mut self,
+        scope: &mut Scope,
+        enter: impl FnOnce(&mut Scope),
+        f: impl FnOnce(&mut Scope, &mut Self) -> T,
+    ) -> T {
+        enter(scope);
+        self.scoped.push(HashMap::new());
+        self.scoped_levels.push(HashMap::new());
+        let result = f(scope, self);
+        self.scoped_levels.pop();
+        self.scoped.pop();
+        scope.pop();
+        result
+    }
+
     fn under_binding<T>(
         &mut self,
         ctx: &mut Context,
@@ -537,7 +590,7 @@ pub(crate) struct Reach {
 }
 
 /// The work normalization may not move or copy freely. The default, with both
-/// sets empty, makes normalization exactly the kernel's.
+/// sets empty and `once` off, makes normalization exactly the kernel's.
 #[derive(Default)]
 pub(crate) struct KeptWork {
     /// Work that can fault: it stays where the interpreter runs it.
@@ -553,6 +606,10 @@ pub(crate) struct KeptWork {
     /// The host computation tree. A value of this type is performed, not
     /// computed, so binding it would not run it once.
     host_tree: Option<GlobalId>,
+    /// Whether an argument that still computes after reduction is bound when it
+    /// is used more than once, whatever work it does (`42 §2`: a bound result is
+    /// evaluated once and reused).
+    once: bool,
 }
 
 impl KeptWork {
@@ -563,7 +620,7 @@ impl KeptWork {
         folds: &BTreeSet<GlobalId>,
         host_tree: GlobalId,
     ) -> Self {
-        let faults = Reach::of(env, barrier, bodies, folds);
+        let faults = Reach::of(env, barrier, bodies, folds, host_tree);
         let calls = Reach {
             types: type_valued(env),
             unknown_calls: true,
@@ -585,6 +642,7 @@ impl KeptWork {
             calls,
             callees,
             host_tree: Some(host_tree),
+            once: true,
         }
     }
 
@@ -643,6 +701,7 @@ impl Reach {
         barrier: &GlobalEnv,
         bodies: &[(GlobalId, &Term)],
         folds: &BTreeSet<GlobalId>,
+        host_tree: GlobalId,
     ) -> Self {
         let partial: BTreeSet<GlobalId> = env
             .decls()
@@ -678,6 +737,8 @@ impl Reach {
             faults: start(true)
                 .close(env, &BTreeMap::new())
                 .count_arguments(env, &BTreeMap::new()),
+            host_tree: Some(host_tree),
+            once: true,
             ..KeptWork::default()
         };
         let mut memo = ClassifyMemo::new();
@@ -1018,6 +1079,19 @@ fn leading_lambdas(mut t: &Term) -> usize {
     count
 }
 
+/// Whether `method` reads the argument it takes after `earlier` others. One that
+/// is not written as a function that far counts as reading it.
+fn reads_argument(method: &Term, earlier: usize) -> bool {
+    let mut body = method;
+    for _ in 0..=earlier {
+        let Term::Lam(_, inner) = body else {
+            return true;
+        };
+        body = inner;
+    }
+    runtime_uses(body, 0) > 0
+}
+
 fn application_head(mut t: &Term) -> &Term {
     while let Term::App(f, _) = t {
         t = f;
@@ -1056,11 +1130,70 @@ fn is_nonzero_literal(env: &GlobalEnv, t: &Term) -> bool {
     }
 }
 
+/// The scope of a term being normalized, in two views. A kept binding is a
+/// definition where a term is typed: its body was admitted with the value in
+/// place of the variable, and one type may spell the value where another names
+/// it. It is an assumption where a term is reduced, because reducing the
+/// variable would undo the binding. As a [`Context`] it is the typing view.
+struct Scope {
+    types: Context,
+    run: Context,
+}
+
+impl std::ops::Deref for Scope {
+    type Target = Context;
+
+    fn deref(&self) -> &Context {
+        &self.types
+    }
+}
+
+impl Scope {
+    fn of(ctx: &Context) -> Self {
+        Self {
+            types: ctx.clone(),
+            run: ctx.clone(),
+        }
+    }
+
+    fn push(&mut self, ty: Term) {
+        self.run.push(ty.clone());
+        self.types.push(ty);
+    }
+
+    /// Enter the body of `let _ : ty = val`. A value that the kernel does not
+    /// accept at `ty` stays an assumption in both views, so that typing can
+    /// refuse a term and never admits one.
+    fn bind(&mut self, env: &GlobalEnv, ty: &Term, val: &Term) {
+        self.run.push(ty.clone());
+        let defined = self.types.define(env, ty.clone(), val.clone()).or_else(|_| {
+            // The value's motives lost their ascriptions, as in `infer_node`.
+            let hinted = reascribe_motives(env, &mut self.types.clone(), val)?;
+            self.types.define(env, ty.clone(), hinted)
+        });
+        if let Err(error) = defined {
+            debug_assert!(false, "a kept value does not have its type: {error}");
+            self.types.push(ty.clone());
+        }
+    }
+
+    fn pop(&mut self) {
+        self.run.pop();
+        self.types.pop();
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.run.truncate(len);
+        self.types.truncate(len);
+    }
+}
+
 /// Weak-head reduction in the reference evaluator's order (`42 §3`): the same
 /// reductions as the kernel's, except that a computation which can fault is
 /// bound where it runs instead of being substituted away or postponed, and a
 /// repeated call that leads back to the definition being normalized is bound
-/// once instead of being copied to each use.
+/// once instead of being copied to each use. With `once`, so is every other
+/// repeated argument that still computes.
 struct StrictHead<'a> {
     env: &'a GlobalEnv,
     /// Where the body was admitted. Every question about a type is asked here:
@@ -1068,20 +1201,28 @@ struct StrictHead<'a> {
     /// have no answer. Terms are reduced in `env` only.
     checked: &'a GlobalEnv,
     work: &'a KeptWork,
+    /// [`KeptWork::once`], or off where no binding may stand.
+    once: bool,
 }
 
 /// A kept binding: its type and value, each scoped under the ones before it.
-type Kept = (Term, Term);
+struct Kept {
+    ty: Term,
+    val: Term,
+    /// Kept only so that the value is not copied. It cannot fault, so it may
+    /// also run later, or not at all.
+    only_once: bool,
+}
 
 impl StrictHead<'_> {
     /// Reduce `t`. Leaves `ctx` extended by the returned bindings, which scope
     /// the returned head.
-    fn head(&self, ctx: &mut Context, t: &Term) -> (Vec<Kept>, Term) {
+    fn head(&self, ctx: &mut Scope, t: &Term) -> (Vec<Kept>, Term) {
         let env = self.env;
         let mut kept = Vec::new();
         let mut cur = t.clone();
         loop {
-            if !self.work.mentions(env, &cur) {
+            if !self.once && !self.work.mentions(env, &cur) {
                 return (kept, whnf_admitted(env, self.checked, ctx, &cur));
             }
             match cur {
@@ -1106,6 +1247,7 @@ impl StrictHead<'_> {
                     }
                     cur = apply(f, &mut args);
                     cur = self.settle_functions(ctx, &mut kept, cur);
+                    cur = self.share_among_arms(ctx, &mut kept, cur);
                     if self.work.faults.mentions(env, &cur) {
                         return (kept, cur);
                     }
@@ -1235,7 +1377,7 @@ impl StrictHead<'_> {
         }
     }
 
-    fn reduce(&self, ctx: &mut Context, kept: &mut Vec<Kept>, t: &Term) -> Term {
+    fn reduce(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, t: &Term) -> Term {
         let (more, head) = self.head(ctx, t);
         kept.extend(more);
         head
@@ -1244,7 +1386,7 @@ impl StrictHead<'_> {
     /// Reduce `body` with its variable 0 bound to `val : ty`.
     fn enter(
         &self,
-        ctx: &mut Context,
+        ctx: &mut Scope,
         mut kept: Vec<Kept>,
         val: Term,
         ty: Term,
@@ -1252,7 +1394,8 @@ impl StrictHead<'_> {
     ) -> (Vec<Kept>, Term) {
         let runs = self.must_run(ctx, &val, &ty);
         let shares = path_uses(self.env, &body, 0, 0) > 1 && self.shareable(ctx, &val, &ty);
-        if !runs && !shares {
+        let once = self.once && runtime_uses(&body, 0) > 1 && self.bindable(ctx, &ty);
+        if !runs && !shares && !once {
             let head = self.reduce(ctx, &mut kept, &subst0(&body, &val));
             return (kept, head);
         }
@@ -1268,11 +1411,15 @@ impl StrictHead<'_> {
         let body = shift(&body, by, 1);
         let ty = weaken(&ty, by);
         let faults = self.work.faults.evaluation_reaches(self.env, &v);
-        if !faults && !(shares && self.shareable(ctx, &v, &ty) && !builds_value(self.env, &v)) {
+        let shares = shares && self.shareable(ctx, &v, &ty) && !builds_value(self.env, &v);
+        let once = once && computed(self.env, &v);
+        if !faults && !shares && !once {
             let head = self.reduce(ctx, &mut kept, &subst0(&body, &v));
             return (kept, head);
         }
-        ctx.push(ty.clone());
+        let only_once = !faults && !shares;
+        let at = ctx.len();
+        ctx.bind(self.checked, &ty, &v);
         let (more, head) = self.head(ctx, &body);
         // The first and only thing the body runs is this value: running it in
         // place keeps the order, and lets a computation of host type stay
@@ -1281,7 +1428,33 @@ impl StrictHead<'_> {
             ctx.pop();
             return (kept, subst0(&head, &v));
         }
-        kept.push((ty, v));
+        // Reducing the body can leave one use, or none. Nothing is copied then.
+        let last = more.len();
+        let left = more
+            .iter()
+            .enumerate()
+            .map(|(i, later)| runtime_uses(&later.val, i))
+            .sum::<usize>()
+            + runtime_uses(&head, last);
+        if only_once && left <= 1 {
+            ctx.truncate(at);
+            let put_back = |t: &Term, i: usize| subst_var(t, i, &weaken(&v, i as i64));
+            for (i, later) in more.into_iter().enumerate() {
+                let later = Kept {
+                    ty: put_back(&later.ty, i),
+                    val: put_back(&later.val, i),
+                    ..later
+                };
+                ctx.bind(self.checked, &later.ty, &later.val);
+                kept.push(later);
+            }
+            return (kept, put_back(&head, last));
+        }
+        kept.push(Kept {
+            ty,
+            val: v,
+            only_once,
+        });
         kept.extend(more);
         (kept, head)
     }
@@ -1292,7 +1465,7 @@ impl StrictHead<'_> {
     /// answer, decided by a bound value. Any other term is returned as it is.
     fn settle(
         &self,
-        ctx: &mut Context,
+        ctx: &mut Scope,
         kept: &mut Vec<Kept>,
         v: Term,
         ty: Option<Term>,
@@ -1335,7 +1508,7 @@ impl StrictHead<'_> {
     /// still reaches `set`, in order.
     fn settle_arguments(
         &self,
-        ctx: &mut Context,
+        ctx: &mut Scope,
         kept: &mut Vec<Kept>,
         call: &Term,
         count: usize,
@@ -1362,7 +1535,7 @@ impl StrictHead<'_> {
     /// Native lowering takes a function argument only as a written lambda. If
     /// evaluating one can fault, bind that work before the call, and bind the
     /// arguments before it too, so that the first fault stays the first.
-    fn settle_functions(&self, ctx: &mut Context, kept: &mut Vec<Kept>, call: Term) -> Term {
+    fn settle_functions(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, call: Term) -> Term {
         let faults = &self.work.faults;
         if !faults.mentions(self.env, &call) {
             return call;
@@ -1378,9 +1551,59 @@ impl StrictHead<'_> {
         }
     }
 
+    /// `apply_in_arms` writes the arguments of a stuck match into each arm. Bind
+    /// one that still computes and that more than one arm reads, so that it is
+    /// not copied. One that can fault stays where it is: an arm's own work may
+    /// have to run first. An argument that is a function is still copied into
+    /// every arm, because native code cannot keep one in a binding.
+    fn share_among_arms(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, call: Term) -> Term {
+        let (head, args) = peel_app(&call);
+        let Term::Elim { fam, methods, .. } = &head else {
+            return call;
+        };
+        if !self.once || apply_in_arms(self.env, self.checked, ctx, self.work, &call).is_none() {
+            return call;
+        }
+        let Some(binders) = known_method_binders(self.env, *fam, methods) else {
+            return call;
+        };
+        let runs_free = |a: &Term| !self.work.faults.evaluation_reaches(self.env, a);
+        let depth = ctx.len();
+        let mut given = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let mut a = weaken(a, (ctx.len() - depth) as i64);
+            let arms = methods.iter().zip(&binders);
+            let readers = arms.filter(|(method, binders)| reads_argument(method, **binders + i));
+            if readers.count() > 1 && runs_free(&a) {
+                let ty = infer_node(self.checked, ctx, &a).ok();
+                if let Some(ty) = ty.filter(|ty| self.bindable(ctx, ty)) {
+                    let at = ctx.len();
+                    a = self.reduce(ctx, kept, &a);
+                    if computed(self.env, &a) && runs_free(&a) {
+                        let ty = weaken(&ty, (ctx.len() - at) as i64);
+                        ctx.bind(self.checked, &ty, &a);
+                        kept.push(Kept {
+                            ty,
+                            val: a,
+                            only_once: true,
+                        });
+                        a = Term::var(0);
+                    }
+                }
+            }
+            given.push((a, ctx.len()));
+        }
+        let end = ctx.len();
+        given
+            .into_iter()
+            .fold(weaken(&head, (end - depth) as i64), |f, (a, at)| {
+                Term::app(f, weaken(&a, (end - at) as i64))
+            })
+    }
+
     /// Reduce each arm of a stuck match that can fault, so that a division its
     /// body only reaches later no longer counts as running now.
-    fn open_arms(&self, ctx: &mut Context, v: Term) -> Term {
+    fn open_arms(&self, ctx: &mut Scope, v: Term) -> Term {
         match v {
             Term::App(f, a) => Term::app(self.open_arms(ctx, *f), *a),
             Term::Elim {
@@ -1414,7 +1637,7 @@ impl StrictHead<'_> {
         }
     }
 
-    fn open_arm(&self, ctx: &mut Context, method: Term, binders: usize) -> Term {
+    fn open_arm(&self, ctx: &mut Scope, method: Term, binders: usize) -> Term {
         if leading_lambdas(&method) < binders || !self.arm_faults(&method, binders) {
             return method;
         }
@@ -1435,9 +1658,9 @@ impl StrictHead<'_> {
         let body = kept
             .into_iter()
             .rev()
-            .fold(head, |body, (ty, val)| Term::Let {
-                ty: Box::new(ty),
-                val: Box::new(val),
+            .fold(head, |body, kept| Term::Let {
+                ty: Box::new(kept.ty),
+                val: Box::new(kept.val),
                 body: Box::new(body),
             });
         domains
@@ -1457,7 +1680,7 @@ impl StrictHead<'_> {
 
     /// Whether a value of type `ty` is a function or a host computation, which
     /// native code cannot keep in a binding.
-    fn unstorable(&self, ctx: &Context, ty: &Term) -> bool {
+    fn unstorable(&self, ctx: &Scope, ty: &Term) -> bool {
         match application_head(&whnf(self.checked, ctx, ty)) {
             Term::Pi(..) => true,
             Term::IndFormer { id, .. } => Some(*id) == self.work.host_tree,
@@ -1470,7 +1693,7 @@ impl StrictHead<'_> {
     /// where its answer is used. A match with an arm that can itself fault is
     /// returned as it is: that arm runs between the two. A bind is a match on a
     /// host computation, which is performed and never bound.
-    fn settle_choice(&self, ctx: &mut Context, kept: &mut Vec<Kept>, v: Term) -> Term {
+    fn settle_choice(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, v: Term) -> Term {
         let (head, args) = peel_app(&v);
         let Term::Elim {
             fam,
@@ -1518,7 +1741,7 @@ impl StrictHead<'_> {
 
     /// The first half of a bind. It is performed where it stands, so it is not
     /// bound itself; what chooses it still is.
-    fn settle_performed(&self, ctx: &mut Context, kept: &mut Vec<Kept>, first: &Term) -> Term {
+    fn settle_performed(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, first: &Term) -> Term {
         let Ok(ty) = infer_node(self.checked, ctx, first) else {
             return first.clone();
         };
@@ -1530,7 +1753,7 @@ impl StrictHead<'_> {
 
     fn field(
         &self,
-        ctx: &mut Context,
+        ctx: &mut Scope,
         kept: &mut Vec<Kept>,
         a: &Term,
         ty: Option<Term>,
@@ -1543,7 +1766,7 @@ impl StrictHead<'_> {
             return a.clone();
         };
         let sharing = std::ptr::eq(set, &self.work.calls);
-        let wanted = |ctx: &Context, a: &Term, ty: &Term| {
+        let wanted = |ctx: &Scope, a: &Term, ty: &Term| {
             if sharing {
                 self.shareable(ctx, a, ty)
             } else {
@@ -1561,23 +1784,30 @@ impl StrictHead<'_> {
         if !set.evaluation_reaches(self.env, &v) || (sharing && builds_value(self.env, &v)) {
             return v;
         }
-        ctx.push(ty.clone());
-        kept.push((ty, v));
+        ctx.bind(self.checked, &ty, &v);
+        kept.push(Kept {
+            ty,
+            val: v,
+            only_once: false,
+        });
         Term::var(0)
     }
 
     /// Proofs are erased, so they never run.
-    fn must_run(&self, ctx: &Context, val: &Term, ty: &Term) -> bool {
+    fn must_run(&self, ctx: &Scope, val: &Term, ty: &Term) -> bool {
         self.work.faults.evaluation_reaches(self.env, val)
             && !is_omega_classified(self.checked, ctx, ty).unwrap_or(false)
     }
 
     /// Whether running `val` twice would repeat a call whose result can be
     /// bound: not a proof, a type, a function or a host computation.
-    fn shareable(&self, ctx: &Context, val: &Term, ty: &Term) -> bool {
-        if !self.work.calls.evaluation_reaches(self.env, val) {
-            return false;
-        }
+    fn shareable(&self, ctx: &Scope, val: &Term, ty: &Term) -> bool {
+        self.work.calls.evaluation_reaches(self.env, val) && self.bindable(ctx, ty)
+    }
+
+    /// Whether a value of type `ty` is data: not a proof, a type, a function or
+    /// a host computation.
+    fn bindable(&self, ctx: &Scope, ty: &Term) -> bool {
         let shape = whnf(self.checked, ctx, ty);
         match application_head(&shape) {
             Term::Pi(..) | Term::Type(_) | Term::Omega(_) => false,
@@ -1594,6 +1824,16 @@ fn builds_value(env: &GlobalEnv, t: &Term) -> bool {
         Term::Lam(..) | Term::Pair(..) => true,
         Term::Ascript(x, _) => builds_value(env, x),
         _ => application_arguments(env, t).1,
+    }
+}
+
+/// Whether a reduced term still computes: not a variable, literal, bare
+/// constant, function, pair, constructor application or partial application.
+fn computed(env: &GlobalEnv, t: &Term) -> bool {
+    match t {
+        Term::Var(_) | Term::IntLit(_) | Term::Const { .. } => false,
+        Term::Ascript(x, _) => computed(env, x),
+        _ => !builds_value(env, t),
     }
 }
 
@@ -1723,30 +1963,52 @@ fn runtime_uses(t: &Term, i: usize) -> usize {
     }
 }
 
+/// `let k* in λdom. body` as `λdom'. let k* in body`, where `dom'` spells the
+/// bound values out.
+fn under_parameter(bindings: &[Kept], dom: &Term, body: &Term) -> Term {
+    let count = bindings.len();
+    let dom = bindings
+        .iter()
+        .rev()
+        .fold(dom.clone(), |dom, kept| subst0(&dom, &kept.val));
+    // The parameter goes from innermost to outermost.
+    let inner = subst0(&shift(body, 1, count + 1), &Term::var(count));
+    let body = bindings
+        .iter()
+        .enumerate()
+        .rev()
+        .fold(inner, |body, (i, kept)| Term::Let {
+            ty: Box::new(shift(&kept.ty, 1, i)),
+            val: Box::new(shift(&kept.val, 1, i)),
+            body: Box::new(body),
+        });
+    Term::lam(dom, body)
+}
+
 fn keep_bindings(
     env: &GlobalEnv,
     checked: &GlobalEnv,
-    ctx: &mut Context,
+    ctx: &mut Scope,
     mut bindings: std::collections::VecDeque<Kept>,
     head: &Term,
     folds: &BTreeSet<GlobalId>,
     work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
-    let Some((ty, val)) = bindings.pop_front() else {
+    let Some(Kept { ty, val, .. }) = bindings.pop_front() else {
         return normalize_components(env, checked, ctx, head.clone(), folds, work, memo);
     };
-    let val = normalize_components(env, checked, ctx, val, folds, work, memo);
-    let body = memo
-        .under_binding(ctx, ty.clone(), |ctx, memo| {
-            Ok(keep_bindings(
-                env, checked, ctx, bindings, head, folds, work, memo,
-            ))
-        })
-        .unwrap_or_else(|_| unreachable!("the binding body is infallible"));
+    let normal = normalize_components(env, checked, ctx, val.clone(), folds, work, memo);
+    // The body's types spell the value as it was. After `apply_in_arms` the
+    // kernel no longer equates the two.
+    let body = memo.under_scope(
+        ctx,
+        |ctx| ctx.bind(checked, &ty, &val),
+        |ctx, memo| keep_bindings(env, checked, ctx, bindings, head, folds, work, memo),
+    );
     Term::Let {
         ty: Box::new(ty),
-        val: Box::new(val),
+        val: Box::new(normal),
         body: Box::new(body),
     }
 }
@@ -1766,10 +2028,10 @@ fn step_stuck_j(checked: &GlobalEnv, ctx: &Context, h: &Term) -> Option<Term> {
 
 /// Weak-head reduction in the view `env`, taking each stuck `J` step in the
 /// environment `checked`, where the body was admitted.
-fn whnf_admitted(env: &GlobalEnv, checked: &GlobalEnv, ctx: &Context, t: &Term) -> Term {
-    let mut h = whnf(env, ctx, t);
+fn whnf_admitted(env: &GlobalEnv, checked: &GlobalEnv, ctx: &Scope, t: &Term) -> Term {
+    let mut h = whnf(env, &ctx.run, t);
     while let Some(next) = step_stuck_j(checked, ctx, &h) {
-        h = whnf(env, ctx, &next);
+        h = whnf(env, &ctx.run, &next);
     }
     h
 }
@@ -1788,8 +2050,8 @@ fn whnf_admitted(env: &GlobalEnv, checked: &GlobalEnv, ctx: &Context, t: &Term) 
 /// match no longer fits a value changed this way. The step is therefore taken
 /// only where the term runs and native code could not carry it as it is.
 /// J subtrees keep the kernel's folding treatment, including recorded endpoints.
-/// `env` decides what unfolds; `checked`, where the body was admitted, decides
-/// whether a stuck `J` is well typed.
+/// `env` decides what unfolds; `checked`, where the body was admitted, answers
+/// every question about a type.
 pub(crate) fn normalize_runtime_body(
     env: &GlobalEnv,
     checked: &GlobalEnv,
@@ -1799,32 +2061,79 @@ pub(crate) fn normalize_runtime_body(
     work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
-    let ty = infer_node(env, ctx, t);
-    // A type is not run.
-    let is_type = matches!(&ty, Ok(ty) if matches!(whnf(env, ctx, ty), Term::Type(_)));
+    normalize_in(env, checked, &mut Scope::of(ctx), t, folds, work, memo)
+}
+
+fn normalize_in(
+    env: &GlobalEnv,
+    checked: &GlobalEnv,
+    ctx: &mut Scope,
+    t: &Term,
+    folds: &BTreeSet<GlobalId>,
+    work: &KeptWork,
+    memo: &mut ClassifyMemo,
+) -> Term {
+    let ty = infer_node(checked, ctx, t);
+    // A term without a type would be taken for data that runs. The kernel infers
+    // none for a bare λ, pair or `refl`, and those compute nothing themselves.
+    debug_assert!(
+        !work.once || !matches!(&ty, Err(error) if !is_uninferable_introduction(error)),
+        "a term being normalized is ill typed: {ty:?}"
+    );
+    // A type, or a function that returns one, does not run.
+    let is_type = ty
+        .as_ref()
+        .is_ok_and(|ty| memo.type_level(checked, &mut ctx.types, ty) != TypeLevel::Value);
+    let is_function = ty
+        .as_ref()
+        .is_ok_and(|ty| matches!(whnf(checked, ctx, ty), Term::Pi(..)));
     let is_proof = ty
-        .and_then(|ty| memo.classify(env, ctx, &ty))
+        .and_then(|ty| memo.classify(checked, ctx, &ty))
         .unwrap_or(false);
     if is_proof {
         return t.clone();
     }
-    // A type is not run, so nothing in it needs the form native code can carry.
+    // Nothing in a type needs the form native code can carry.
     if is_type && !memo.in_type {
         memo.in_type = true;
-        let normal = normalize_runtime_body(env, checked, ctx, t, folds, work, memo);
+        let normal = normalize_in(env, checked, ctx, t, folds, work, memo);
         memo.in_type = false;
         return normal;
     }
-    if !is_type && work.mentions(env, t) {
+    let head = |ctx: &mut Scope, once: bool| {
         let depth = ctx.len();
-        let (bindings, head) = StrictHead { env, checked, work }.head(ctx, t);
+        let reduced = StrictHead {
+            env,
+            checked,
+            work,
+            once,
+        }
+        .head(ctx, t);
         ctx.truncate(depth);
+        reduced
+    };
+    if !is_type && (work.once || work.mentions(env, t)) {
+        let (mut bindings, mut reduced) = head(ctx, work.once);
+        // Native lowering accepts no binding in front of a function. One that
+        // only avoids a copy moves under the parameter, where it runs once per
+        // call. If another kind stands there too, the function is reduced again
+        // without the first kind.
+        let is_function = is_function || matches!(reduced, Term::Lam(..));
+        if is_function && bindings.iter().any(|kept| kept.only_once) {
+            match &reduced {
+                Term::Lam(dom, body) if bindings.iter().all(|kept| kept.only_once) => {
+                    reduced = under_parameter(&bindings, dom, body);
+                    bindings.clear();
+                }
+                _ => (bindings, reduced) = head(ctx, false),
+            }
+        }
         return keep_bindings(
             env,
             checked,
             ctx,
             bindings.into(),
-            &head,
+            &reduced,
             folds,
             work,
             memo,
@@ -1835,7 +2144,7 @@ pub(crate) fn normalize_runtime_body(
         return args.into_iter().fold(head.clone(), |f, a| {
             Term::app(
                 f,
-                normalize_runtime_body(env, checked, ctx, a, folds, work, memo),
+                normalize_in(env, checked, ctx, a, folds, work, memo),
             )
         });
     }
@@ -1854,7 +2163,7 @@ pub(crate) fn normalize_runtime_body(
 fn apply_in_arms(
     env: &GlobalEnv,
     checked: &GlobalEnv,
-    ctx: &mut Context,
+    ctx: &mut Scope,
     work: &KeptWork,
     t: &Term,
 ) -> Option<Term> {
@@ -1933,7 +2242,7 @@ fn apply_in_arms(
 /// it has `args`, and that answer reduced. Leaves `ctx` extended by the binders.
 fn apply_motive_body(
     env: &GlobalEnv,
-    ctx: &mut Context,
+    ctx: &mut Scope,
     motive: &Term,
     binders: usize,
     args: &[Term],
@@ -1974,7 +2283,7 @@ fn under_lambdas(domains: Vec<Term>, body: Term) -> Term {
 fn erasure_applies(
     env: &GlobalEnv,
     checked: &GlobalEnv,
-    ctx: &mut Context,
+    ctx: &mut Scope,
     methods: &[Term],
     binders: &[usize],
     args: &[Term],
@@ -2007,7 +2316,7 @@ fn erasure_applies(
 
 /// Whether erasure turns `a` into an expression that it copies freely
 /// (`runtime_arg_is_duplicable`).
-fn copyable(env: &GlobalEnv, checked: &GlobalEnv, ctx: &Context, a: &Term) -> bool {
+fn copyable(env: &GlobalEnv, checked: &GlobalEnv, ctx: &Scope, a: &Term) -> bool {
     let copyable = |a: &Term| copyable(env, checked, ctx, a);
     match whnf_admitted(env, checked, ctx, a) {
         Term::Var(_) | Term::IntLit(_) | Term::Const { .. } | Term::Constructor { .. } => true,
@@ -2025,7 +2334,7 @@ fn copyable(env: &GlobalEnv, checked: &GlobalEnv, ctx: &Context, a: &Term) -> bo
 fn normalize_components(
     env: &GlobalEnv,
     checked: &GlobalEnv,
-    ctx: &mut Context,
+    ctx: &mut Scope,
     h: Term,
     folds: &BTreeSet<GlobalId>,
     work: &KeptWork,
@@ -2036,10 +2345,10 @@ fn normalize_components(
             return normalize_components(env, checked, ctx, applied, folds, work, memo);
         }
     }
-    let n = |ctx: &mut Context, memo: &mut ClassifyMemo, s: &Term| {
-        normalize_runtime_body(env, checked, ctx, s, folds, work, memo)
+    let n = |ctx: &mut Scope, memo: &mut ClassifyMemo, s: &Term| {
+        normalize_in(env, checked, ctx, s, folds, work, memo)
     };
-    let in_type = |ctx: &mut Context, memo: &mut ClassifyMemo, s: &Term| {
+    let in_type = |ctx: &mut Scope, memo: &mut ClassifyMemo, s: &Term| {
         let outer = std::mem::replace(&mut memo.in_type, true);
         let normal = n(ctx, memo, s);
         memo.in_type = outer;
@@ -2048,21 +2357,18 @@ fn normalize_components(
     fn under(
         env: &GlobalEnv,
         checked: &GlobalEnv,
-        ctx: &mut Context,
+        ctx: &mut Scope,
         folds: &BTreeSet<GlobalId>,
         work: &KeptWork,
         memo: &mut ClassifyMemo,
         domain: &Term,
         body: &Term,
     ) -> Term {
-        match memo.under_binding(ctx, domain.clone(), |ctx, memo| {
-            Ok(normalize_runtime_body(
-                env, checked, ctx, body, folds, work, memo,
-            ))
-        }) {
-            Ok(term) => term,
-            Err(_) => unreachable!("the binding body is infallible"),
-        }
+        memo.under_scope(
+            ctx,
+            |ctx| ctx.push(domain.clone()),
+            |ctx, memo| normalize_in(env, checked, ctx, body, folds, work, memo),
+        )
     }
     match &h {
         Term::Pi(a, b) => {
@@ -2115,7 +2421,7 @@ fn normalize_components(
             Box::new(n(ctx, memo, e)),
             Box::new(n(ctx, memo, x)),
         ),
-        Term::J(..) => ken_kernel::normalize_folding(env, ctx, &h, folds),
+        Term::J(..) => ken_kernel::normalize_folding(env, &ctx.run, &h, folds),
         Term::Quot(a, r, e) => Term::Quot(
             Box::new(n(ctx, memo, a)),
             Box::new(n(ctx, memo, r)),
