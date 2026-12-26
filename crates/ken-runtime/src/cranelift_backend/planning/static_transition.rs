@@ -1153,12 +1153,12 @@ fn inline_synthesized_seat_emission_owners(
                 true
             } else {
                 match row.sub_case() {
-                    DeferredResponseSubCase::UnconsumedTransportCaller => match k_body {
+                    DeferredResponseSubCase::UnconsumedTransportCaller
+                    | DeferredResponseSubCase::ContinuationBodyTail => match k_body {
                         Some(body) => occurrence_subtree_contains(plan, body, seat)?,
                         None => false,
                     },
                     DeferredResponseSubCase::NoContinuationUnit
-                    | DeferredResponseSubCase::ContinuationBodyTail
                     | DeferredResponseSubCase::EscapedCheckedIhCaller => false,
                 }
             };
