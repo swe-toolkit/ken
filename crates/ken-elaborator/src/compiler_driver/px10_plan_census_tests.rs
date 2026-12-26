@@ -646,8 +646,9 @@ fn px10_argv_below_process_gate_emits_binder_field_artifacts() {
 
 #[test]
 fn px10_g_erasure_argv_returns_through_host_binder_fields() {
-    // KERNEL-UINT8: +4 planned nodes, as above (was 1704/1710).
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1708, 1714);
+    // LANG-NATIVE-ARGUMENT-EVALUATED-ONCE: -20 planned nodes ahead of the site,
+    // a repeated argument that is no longer copied (was 1708/1714).
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1688, 1694);
 }
 
 #[test]

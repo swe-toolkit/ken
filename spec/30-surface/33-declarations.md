@@ -550,7 +550,8 @@ is a **surface error** (`24`) — it never reaches the kernel:
   `ReadProgress.ReadEof`, `WriteProgress.Wrote`,
   `ResourceOpenMode.ResourceRead`,
   `ResourceOpenMode.ResourceMetadata`,
-  `ResourceOpenMode.ResourceWriteCreate`, `MappingProt.ReadOnly`,
+  `ResourceOpenMode.ResourceWriteCreate`,
+  `ResourceOpenMode.ResourceWriteExisting`, `MappingProt.ReadOnly`,
   `MappingProt.ReadWrite`, `ChildExit.Exited` and
   `ChildExit.Signaled`, with no bare constructor reservation.
   `Nonblocking` likewise exposes only `Nonblocking.Completed` and

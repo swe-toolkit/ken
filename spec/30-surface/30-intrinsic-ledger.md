@@ -93,7 +93,7 @@ constructor still has the same checked parent and `GlobalId`.
 | `DirectoryHandle` (floor) | Yes | `PrivateDirectoryHandle` and its raw resource projection are private; no bare leaf is reserved. |
 | `DirectoryProgress` (floor) | Yes | `DirectoryProgress.DirectoryEntries` and `DirectoryProgress.DirectoryEnd` are the complete checked batch-result family; neither leaf is bare-reserved. |
 | `WriteProgress` (floor) | Yes | `WriteProgress.Wrote` is the checked write-result case; `Wrote` is not bare-reserved. |
-| `ResourceOpenMode` (floor) | Yes | `ResourceOpenMode.ResourceRead`, `ResourceOpenMode.ResourceMetadata` and `ResourceOpenMode.ResourceWriteCreate` select FS acquisition modes; their leaves are not bare-reserved. |
+| `ResourceOpenMode` (floor) | Yes | `ResourceOpenMode.ResourceRead`, `ResourceOpenMode.ResourceMetadata`, `ResourceOpenMode.ResourceWriteCreate` and `ResourceOpenMode.ResourceWriteExisting` select FS acquisition modes; their leaves are not bare-reserved. |
 | `MappingProt` (floor) | Yes | `MappingProt.ReadOnly` and `MappingProt.ReadWrite` select mapping protection; neither leaf is bare-reserved. |
 | `ChildExit` (floor) | Yes | `ChildExit.Exited` and `ChildExit.Signaled` are the complete checked wait-result family; neither leaf is bare-reserved. |
 | `ReadResult` (floor) | Yes | `ReadResult.Chunk` and `ReadResult.Eof` are the complete checked Console-read reply family; bare leaves are not reserved. |
@@ -279,6 +279,7 @@ alone reserves a name.
 | `ResourceRead` (qualified floor constructor) | Checked read mode, source `ResourceOpenMode.ResourceRead`, not bare. |
 | `ResourceMetadata` (qualified floor constructor) | Checked metadata mode, source `ResourceOpenMode.ResourceMetadata`, not bare. |
 | `ResourceWriteCreate` (qualified floor constructor) | Checked write mode carrying `CreatePolicy`, source `ResourceOpenMode.ResourceWriteCreate`, not bare. |
+| `ResourceWriteExisting` (qualified floor constructor) | Checked write mode without creation or a policy field, source `ResourceOpenMode.ResourceWriteExisting`, not bare. |
 | `MappingProt` (floor, scoped) | Native mapping acquisition uses this exact checked protection family (`38 §1.9`); source names it for `withMapping`. |
 | `ReadOnly` (qualified floor constructor) | Checked mapping protection, source `MappingProt.ReadOnly`, not bare. |
 | `ReadWrite` (qualified floor constructor) | Checked mapping protection, source `MappingProt.ReadWrite`, not bare. |

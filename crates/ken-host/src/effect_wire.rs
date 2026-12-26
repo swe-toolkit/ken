@@ -244,6 +244,7 @@ fn put_request(
                     FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew) => 2,
                     FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate) => 3,
                     FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep) => 4,
+                    FsOpenModeV1::WriteExisting => 5,
                 },
             );
         }
@@ -684,6 +685,7 @@ fn fs_operation_tag(operation: FsCapabilityOperationV1) -> u8 {
         FsCapabilityOperationV1::SetLength => 12,
         FsCapabilityOperationV1::Sync => 13,
         FsCapabilityOperationV1::Spawn => 17,
+        FsCapabilityOperationV1::WriteExisting => 18,
     }
 }
 
@@ -1092,6 +1094,7 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
                 2 => FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew),
                 3 => FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate),
                 4 => FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep),
+                5 => FsOpenModeV1::WriteExisting,
                 _ => return Err(EffectTraceWireError),
             },
         },
@@ -1521,6 +1524,8 @@ fn get_fs_operation(
         10 => Ok(FsCapabilityOperationV1::ChangeMode),
         12 => Ok(FsCapabilityOperationV1::SetLength),
         13 => Ok(FsCapabilityOperationV1::Sync),
+        17 => Ok(FsCapabilityOperationV1::Spawn),
+        18 => Ok(FsCapabilityOperationV1::WriteExisting),
         _ => Err(EffectTraceWireError),
     }
 }
@@ -2538,7 +2543,12 @@ mod tests {
         assert_eq!(get_reply(&mut cursor), Err(EffectTraceWireError));
         let mut cursor = Cursor { bytes: &[0, 11, 0x55], position: 0 };
         assert_eq!(get_denial(&mut cursor), Err(EffectTraceWireError));
-        for (tag, operation) in [(12, FsCapabilityOperationV1::SetLength), (13, FsCapabilityOperationV1::Sync)] {
+        for (tag, operation) in [
+            (12, FsCapabilityOperationV1::SetLength),
+            (13, FsCapabilityOperationV1::Sync),
+            (17, FsCapabilityOperationV1::Spawn),
+            (18, FsCapabilityOperationV1::WriteExisting),
+        ] {
             let denial = CapabilityDeniedV1::RightNotHeld { operation, held_rights: 0x55 };
             let mut encoded = Vec::new();
             put_denial(&mut encoded, &denial);
@@ -2547,6 +2557,42 @@ mod tests {
             assert_eq!(get_denial(&mut cursor).unwrap(), denial);
             assert_eq!(cursor.position, encoded.len());
         }
+    }
+
+    /// Promise class: normative compatibility vector. MEASURED: every open mode
+    /// has its own wire tag and comes back as the same mode, and the first tag
+    /// that no mode has is rejected. CLAIMED: an observed open keeps its mode
+    /// at the canonical wire boundary. THE GAP: the codec alone does not
+    /// establish how a mode opens a file.
+    #[test]
+    fn open_modes_round_trip_distinct_and_fail_closed() {
+        let mut encoded = Vec::new();
+        for (mode, tag) in [
+            (FsOpenModeV1::Read, 0),
+            (FsOpenModeV1::Metadata, 1),
+            (FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew), 2),
+            (
+                FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate),
+                3,
+            ),
+            (FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep), 4),
+            (FsOpenModeV1::WriteExisting, 5),
+        ] {
+            let request = CanonicalRequestV1::FsOpen {
+                path: b"f".to_vec(),
+                mode,
+            };
+            encoded.clear();
+            put_request(&mut encoded, &request).expect("an open encodes");
+            assert_eq!(encoded.last(), Some(&tag), "{mode:?}");
+            assert_eq!(encode_roundtrip(&encoded), request);
+        }
+        *encoded.last_mut().unwrap() = 6;
+        let mut cursor = Cursor {
+            bytes: &encoded,
+            position: 0,
+        };
+        assert!(get_request(&mut cursor).is_err());
     }
 
     /// Promise class: normative compatibility vector. MEASURED: full and data

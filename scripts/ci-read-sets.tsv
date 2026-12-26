@@ -178,6 +178,7 @@ crates/ken-cli/tests/rt_exactint_carried_observe.rs	catalog/packages/	ken-cli::r
 crates/ken-cli/tests/rt_ignored_response_occurrence_native.rs	catalog/packages/	ken-cli::rt_ignored_response_occurrence_native
 crates/ken-cli/tests/rt_mapping_multiop_dispatch.rs	catalog/packages/	ken-cli::rt_mapping_multiop_dispatch
 crates/ken-cli/tests/rt_native_aggregate_transfer_helper.rs	catalog/packages/	ken-cli::rt_native_aggregate_transfer_helper
+crates/ken-cli/tests/rt_native_argument_evaluated_once.rs	catalog/packages/	ken-cli::rt_native_argument_evaluated_once
 crates/ken-cli/tests/rt_native_borrowed_lane_checked_type.rs	catalog/packages/	ken-cli::rt_native_borrowed_lane_checked_type
 crates/ken-cli/tests/rt_native_bracket_body_once.rs	catalog/packages/	ken-cli::rt_native_bracket_body_once
 crates/ken-cli/tests/rt_native_bytes_to_list.rs	catalog/packages/	ken-cli::rt_native_bytes_to_list

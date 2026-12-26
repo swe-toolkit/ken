@@ -109,7 +109,7 @@ Neither arm is a catch-all (`64 §1`).
 | **`ReadProgress`** | internal provision: public bounded-read progress result (`38 §1.7.2`) | checked family; `ReadProgress.ReadSome` and `ReadProgress.ReadEof` are scoped. |
 | **`WriteProgress`** | internal provision: public bounded-write progress result (`38 §1.7.2`) | checked family; `WriteProgress.Wrote` is scoped. |
 | **`Nonblocking`** | internal provision: the five Inc A Net operation results share one checked outcome family (`38 §1.13.4`) | exact checked `data Nonblocking a = Completed a | WouldBlock`; both Stream and Datagram re-export this same type and its scoped constructors. |
-| **`ResourceOpenMode`** | internal provision: public resource acquisition mode (`38 §1.7`) | checked family; all three `ResourceOpenMode.C` paths are scoped. |
+| **`ResourceOpenMode`** | internal provision: public resource acquisition mode (`38 §1.7`) | checked family; all four `ResourceOpenMode.C` paths are scoped. |
 | **`MappingProt`** | internal provision: public mapping protection (`38 §1.9`) | checked family; `MappingProt.ReadOnly` and `MappingProt.ReadWrite` are scoped. |
 | **`ChildExit`** | internal provision: public child wait result (`38 §1.11`) | checked family; `ChildExit.Exited` and `ChildExit.Signaled` are scoped. |
 | **`run_state`** | internal provision: source-required State handler (`36 §4.2`, §4.5) | exact checked total fold identity; no new trusted primitive. |
@@ -254,7 +254,8 @@ possession.
   `ReadProgress.ReadEof`, `WriteProgress.Wrote`,
   `Nonblocking.Completed`, `Nonblocking.WouldBlock`,
   `ResourceOpenMode.ResourceRead`, `ResourceOpenMode.ResourceMetadata`,
-  `ResourceOpenMode.ResourceWriteCreate`, `MappingProt.ReadOnly`,
+  `ResourceOpenMode.ResourceWriteCreate`,
+  `ResourceOpenMode.ResourceWriteExisting`, `MappingProt.ReadOnly`,
   `MappingProt.ReadWrite`, `ChildExit.Exited`, `ChildExit.Signaled`,
   `ReadResult.Chunk`, `ReadResult.Eof`, `FileMetadata.MkFileMetadata`,
   `FileKind.KFile`, `FileKind.KDirectory`, `FileKind.KSymlink`,

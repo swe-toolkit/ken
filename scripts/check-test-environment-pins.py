@@ -54,7 +54,7 @@ ALLOWED: tuple[tuple[str, str, str, str], ...] = (
     # The floor and H-family counts are specified inventories, not prelude ID ordinals.
     ("crates/ken-elaborator/tests/lang_prelude_nonhome_families_home.rs", "55", "spec-anchored count", "spec 30 section 4 H operations and scalar families excluding ClockIO"),
     # These populations belong to the fixture or local enum, not the prelude.
-    ("crates/ken-cli/tests/rt_parity_native.rs", "14", "subject-owned count", "fixture-owned capture entries"),
+    ("crates/ken-cli/tests/rt_parity_native.rs", "15", "subject-owned count", "fixture-owned capture entries"),
     ("crates/ken-cli/tests/rt_parity_native.rs", "13", "subject-owned count", "fixture-owned materializations"),
     ("crates/ken-elaborator/src/r_layer_tests/cat_tier_e_decoder_import.rs", "28", "subject-owned count", "schema module's own public surface"),
     ("crates/ken-runtime/src/cranelift_backend/planning/static_transition/closure.rs", "25", "subject-owned count", "fixture-built disposition rows"),

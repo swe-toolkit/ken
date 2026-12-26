@@ -16999,6 +16999,10 @@ impl<'a> Lowering<'a> {
         let source_origin = source_origin_at.static_origin;
         let source = self.retained_body_occurrence(source_origin)?;
         let RuntimeExpr::Construct { constructor, args } = source.expr else {
+            // A `Let` ends the search. `pending_source_leaves` in the planner
+            // ends there too, and the two must agree on which arms they read:
+            // arms that declare different units are refused below unless the
+            // planner has prepared them.
             if let RuntimeExpr::Match { cases, .. } = source.expr {
                 #[cfg(any(test, feature = "px8-ds-test-support"))]
                 if BRANCHED_SCRUTINEE_UNIT_BODY_SKIP_MATCH_BRANCH_ENTRY.with(std::cell::Cell::get) {

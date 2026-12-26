@@ -5558,6 +5558,7 @@ fn verify_pending_vis_finished_body(
     successors: &[SuccessorEffect],
     relays: &[RelayEffect],
     region: PendingVisFrameRegion,
+    call_obligations: &[PendingCallResultObligation],
 ) -> Result<(), CraneliftBackendError> {
     use cranelift_codegen::ir::{InstructionData, Opcode, ValueDef};
     let error = |reason: &str| {
@@ -5728,21 +5729,31 @@ fn verify_pending_vis_finished_body(
                 "a selected K was called before its host effect validation",
             ));
         }
-        let guards = positions
+        // The call's own status and Trap branches, by name. A further branch
+        // may follow the read: the copy-up of a pending record has one. What
+        // the two branches test is proved from the same obligation by
+        // `verify_call_result_obligation`, once the bodies are staged.
+        let checked = call_obligations
             .iter()
-            .filter(|(inst, _)| {
-                func.dfg.insts[**inst].opcode() == Opcode::Brif
-                    && dom.dominates(selected.call, **inst, &func.layout)
-                    && dom.dominates(**inst, edge.inst, &func.layout)
-            })
-            .map(|(inst, _)| *inst)
+            .filter(|obligation| obligation.call == selected.call)
             .collect::<Vec<_>>();
-        if guards.len() < 2 {
-            if selected.row == initial.id() {
+        let checked = match checked.as_slice() {
+            [obligation]
+                if dom.dominates(selected.call, obligation.status_branch, &func.layout)
+                    && dom.dominates(
+                        obligation.status_branch,
+                        obligation.trap_branch,
+                        &func.layout,
+                    )
+                    && dom.dominates(obligation.trap_branch, edge.inst, &func.layout) =>
+            {
+                *obligation
+            }
+            _ if selected.row == initial.id() => {
                 return Err(response_k_missing_status_trap_refusal());
             }
-            return Err(error("a selected K result lacks status then Trap branches"));
-        }
+            _ => return Err(error("a selected K result lacks status then Trap branches")),
+        };
         let jumps = func.dfg.insts[edge.inst].branch_destination(&func.dfg.jump_tables);
         let Some(destination) = jumps.first() else {
             return Err(error("a K result predecessor has no join destination"));
@@ -5761,10 +5772,15 @@ fn verify_pending_vis_finished_body(
         let ValueDef::Result(word_load, _) = func.dfg.value_def(word) else {
             return Err(error("a K result was not read from its callee frame"));
         };
+        if !matches!(func.dfg.value_def(checked.result_word),
+            ValueDef::Result(load, _) if load == word_load)
+        {
+            return Err(error(
+                "a K result is not the answer its call was checked for",
+            ));
+        }
         if func.dfg.insts[word_load].opcode() != Opcode::StackLoad
-            || !guards
-                .iter()
-                .all(|guard| dom.dominates(*guard, word_load, &func.layout))
+            || !dom.dominates(checked.trap_branch, word_load, &func.layout)
         {
             return Err(error(
                 "a K ResultWord was read before the status/Trap checks",
@@ -7619,6 +7635,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
                     &emission.successors,
                     &emission.relays,
                     region,
+                    &compiler.function_local.pending_call_result_obligations,
                 )?;
             } else {
                 let ret_only = finished_body.as_ref().ok_or_else(|| {

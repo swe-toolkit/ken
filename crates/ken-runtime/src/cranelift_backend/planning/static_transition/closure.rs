@@ -2747,6 +2747,7 @@ mod tests {
     use super::super::tests::{
         D2G_DECLARATION, b2o_retained_closure, b2o_transparent_declaration, b2o_two_closure_fixture,
         census, contspec_complete_environment_fixture, contspec_open_tail, contspec_required_tail_fixture,
+        contspec_two_source_tail,
         contsrc_d2_ih_and_argument_case_fixture, d2g_declaration, d2g_entry, d2g_oriented_plan,
         equal_shaped_atom_fixture, equal_shaped_child_fixture, fixture_witness,
         nested_resource_bracket, nodes_of_shape, substrate_case, substrate_constructor, trap, unit,
@@ -7067,14 +7068,12 @@ mod tests {
             AbiRootIngress::Process,
             false,
         );
-        // `AMBIG2[let-value:If]` — an `If` whose branches name two DISTINCT
-        // exact sources, which the walk refuses to collapse to one ordinal.
-        let ambiguous_tail = RuntimeExpr::If {
-            scrutinee: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(true))),
-            then_expr: Box::new(RuntimeExpr::Var(0)),
-            else_expr: Box::new(RuntimeExpr::Var(1)),
-        };
-        let ambiguous = Box::leak(Box::new(contspec_required_tail_fixture(ambiguous_tail)));
+        // `AMBIG2[let-value:ComputationalMatch]` — a fold whose arms name two
+        // DISTINCT exact sources, which the walk refuses to collapse to one
+        // ordinal.
+        let ambiguous = Box::leak(Box::new(contspec_required_tail_fixture(
+            contspec_two_source_tail(),
+        )));
         let _ = plan_static_transition_graph_with_symbols(
             &*ambiguous,
             &BTreeMap::new(),

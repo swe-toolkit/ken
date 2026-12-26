@@ -3711,6 +3711,29 @@ mod tests {
         }
     }
 
+    /// A tail with two sources: a fold whose arms return different variables. A
+    /// `let` gives a match or an `if` of data its own slot, but not a fold.
+    pub(super) fn contspec_two_source_tail() -> RuntimeExpr {
+        let case = |constructor: &str, variable| RuntimeComputationalMatchCase {
+            constructor: constructor.to_string(),
+            argument_binders: 0,
+            recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
+            body: RuntimeExpr::Var(variable),
+        };
+        RuntimeExpr::ComputationalMatch {
+            scrutinee: Box::new(RuntimeExpr::Construct {
+                constructor: "ctor:fixture::Contspec::Leaf".to_string(),
+                args: Vec::new(),
+            }),
+            cases: vec![
+                case("ctor:fixture::Contspec::Leaf", 0),
+                case("ctor:fixture::Contspec::Node", 1),
+            ],
+            default: trap("two source tail"),
+        }
+    }
+
     pub(super) fn contspec_required_tail_fixture(tail: RuntimeExpr) -> RuntimeExpr {
         RuntimeExpr::Let {
             value: Box::new(tail),

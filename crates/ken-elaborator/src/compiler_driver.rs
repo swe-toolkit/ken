@@ -10799,7 +10799,7 @@ mod d1b_role_c1_roster_identity {
         // both the wrong id and its symbol are otherwise valid. None of these
         // roles occupies a checked-runtime record field, so their projection
         // is checked against the pre-source global identity instead.
-        let entry_abi_roles: [(&str, &str, GlobalId); 19] = [
+        let entry_abi_roles: [(&str, &str, GlobalId); 20] = [
             (
                 "process_input_type",
                 "ProcessInput",
@@ -10841,6 +10841,11 @@ mod d1b_role_c1_roster_identity {
                 "resource_open_write_create",
                 "ResourceOpenMode.ResourceWriteCreate",
                 roles.resource_open_write_create,
+            ),
+            (
+                "resource_open_write_existing",
+                "ResourceOpenMode.ResourceWriteExisting",
+                roles.resource_open_write_existing,
             ),
             (
                 "mapping_read_only",

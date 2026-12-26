@@ -347,8 +347,8 @@ fn other (xs : List Unit) : Out =
     assert_lanes_agree(&program, |depth| depth);
 }
 
-/// `count` recurs, but never into `walk_list`, so using its result twice costs
-/// a constant factor at each level. Preparation still substitutes it.
+/// `count` recurs, but never into `walk_list`, so copying its result would cost
+/// a constant factor at each level. It is bound all the same.
 const OUTSIDE_THE_CYCLE: &str = "fn count (xs : List Unit) (o : Out) : Out =
   match xs { Nil ↦ o; Cons _ rest ↦ count rest o }
 
@@ -394,14 +394,19 @@ fn bound_values(program: &RuntimeProgram, name: &str) -> usize {
 }
 
 /// Durable invariant. MEASURED: the values bound in one prepared body.
-/// CLAIMED: a repeated call that does not lead back into the definition is not
-/// bound, so its code keeps its shape. The first assertion is the control: the
-/// same reader finds a binding where one is needed. GAP: two programs; a fold
-/// is bound too, and `an_argument_used_inside_a_fold` covers that.
+/// CLAIMED: a call used more than once is bound once, whether or not it leads
+/// back into the definition (`42 §2`), and a call used once is not bound. Uses
+/// in two arms of one match count as two. The
+/// last assertion is the control: the same reader finds no binding there. GAP:
+/// three programs; `rt_native_argument_evaluated_once` reads what is built.
 #[test]
-fn a_call_that_does_not_lead_back_is_not_bound() {
-    let repeated = prepared(&walk("keep x (walk rest)"));
-    assert_eq!(bound_values(&repeated, "walk"), 1);
-    let outside = prepared(OUTSIDE_THE_CYCLE);
-    assert_eq!(bound_values(&outside, "walk_list"), 0);
+fn a_repeated_call_is_bound_wherever_it_leads() {
+    for (program, name, bound) in [
+        (walk("keep x (walk rest)"), "walk", 1),
+        // `step` reads both its second and its third argument in several arms.
+        (OUTSIDE_THE_CYCLE.to_string(), "walk_list", 2),
+        (walk("MkOut (Cons Unit x (first (walk rest))) (Nil Unit)"), "walk", 0),
+    ] {
+        assert_eq!(bound_values(&prepared(&program), name), bound, "{program}");
+    }
 }

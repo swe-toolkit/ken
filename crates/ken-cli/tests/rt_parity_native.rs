@@ -2627,6 +2627,9 @@ fn checked_ih_direct_application_pairs_one_declared_call_result() {
         // CLAIMED: specialization structure remains fixed for this checked
         // fixture. THE GAP: shape alone cannot distinguish two source constructs
         // whose origins are swapped consistently throughout the entire key.
+        // A repeated argument that still computes is bound once
+        // (LANG-NATIVE-ARGUMENT-EVALUATED-ONCE), and code that used to hold a
+        // copy of it captures it.
         assert_eq!(key_shape_without_origin_ordinals(&census.interned_keys.join("\n")),
             key_shape_without_origin_ordinals(include_str!(
                 "rt_per_emitter_read_keys.private_bracket_release.txt")));
@@ -2660,27 +2663,27 @@ fn checked_ih_direct_application_pairs_one_declared_call_result() {
             });
         assert_eq!(counts_by_owner,
             [
-                ("Predeclared(PredeclaredFunctionId(4))", (30usize, 0usize)),
+                ("Predeclared(PredeclaredFunctionId(4))", (34usize, 0usize)),
                 ("Predeclared(PredeclaredFunctionId(5))", (9, 0)),
-                ("Specialization(ContinuationSpecializationId(2))", (41, 7)),
+                ("Specialization(ContinuationSpecializationId(2))", (45, 7)),
             ].into());
         let destinations = census.materializations.iter().filter(|point| {
             point.kind == "CheckedIhTransportDestination"
-                && point.captures.len() == 14
+                && point.captures.len() == 15
                 && point.captures.iter().any(|capture| capture.run == "Worker")
         }).collect::<Vec<_>>();
         assert_eq!(destinations.len(), 1,
-            "the checked source has one 14-capture IH transport destination");
+            "the checked source has one 15-capture IH transport destination");
         let destination = destinations[0];
         assert!(matches!(destination.owner_id,
             ken_runtime::PerEmitterOwnerDiagnostic::Specialization(_)),
             "the transport destination belongs to a checked specialization");
-        assert_eq!(destination.captures.len(), 14);
-        assert_eq!(destination.captures.iter().filter(|capture| capture.run == "Worker").count(), 8);
+        assert_eq!(destination.captures.len(), 15);
+        assert_eq!(destination.captures.iter().filter(|capture| capture.run == "Worker").count(), 9);
         assert_eq!(destination.captures.iter().filter(|capture| capture.run == "Context").count(), 6);
         for (index, capture) in destination.captures.iter().enumerate() {
-            assert_eq!(capture.run, if index < 8 { "Worker" } else { "Context" });
-            assert_eq!(capture.ordinal, if index < 8 { index as u32 } else { (index - 8) as u32 });
+            assert_eq!(capture.run, if index < 9 { "Worker" } else { "Context" });
+            assert_eq!(capture.ordinal, if index < 9 { index as u32 } else { (index - 9) as u32 });
             assert!(capture.result.starts_with("FinalizedTransport("),
                 "the checked destination receives its own finalized W/C transport claim: {capture:?}");
             assert_eq!(capture.unfinalizable_owner, None,
@@ -4325,7 +4328,7 @@ fn assert_execute_then_resume_rekey_child() {
             *segments.last_mut().expect("segment zero exists").entry(role).or_default() += 1;
         }
         assert_eq!(arrival_sources.len(), 3, "three distinct constructor sites produce arrivals");
-        assert_eq!(route_sources.len(), 4, "four distinct checked source sites produce routes");
+        assert_eq!(route_sources.len(), 5, "five distinct checked source sites produce routes");
         assert!(arrival_sources.keys().all(|origin| *origin != consumed_origin
             && !route_sources.contains_key(origin)),
             "residual, route and settled sources remain distinct");
@@ -4346,23 +4349,30 @@ fn assert_execute_then_resume_rekey_child() {
         // lowered seven times. The distinct events did not change. The second
         // copies of Arrival(2) and Route(3) stood in the `Vis` case of a match
         // over a `Ret` just built, which is not lowered. Again no distinct
-        // event is gone: three arrival and four route sources, as above.
+        // event is gone: three arrival sources and the four route sources of
+        // that time.
+        // A fifth route source came with LANG-NATIVE-ARGUMENT-EVALUATED-ONCE:
+        // `offset + 1` is bound once, and the search for the recursive unit
+        // body ends at that `let`, where it used to reach the `Vis` behind it.
+        // The other events kept their partners one by one.
         assert_eq!(segments.len(), 2, "one authenticated capsule Tail consumption");
         assert_eq!(segments[0], BTreeMap::from([
-            (Role::Route(0), 2), (Role::Arrival(0), 1), (Role::Route(1), 1),
+            (Role::Route(0), 2), (Role::Route(1), 1),
+            (Role::Arrival(0), 1), (Role::Route(2), 1),
         ]), "what is lowered before the capsule Tail changed");
         assert_eq!(segments[1], BTreeMap::from([
-            (Role::Consumed, 1), (Role::Arrival(1), 1), (Role::Route(2), 1),
-            (Role::Arrival(2), 1), (Role::Route(3), 1),
+            (Role::Consumed, 1), (Role::Arrival(1), 1), (Role::Route(3), 1),
+            (Role::Arrival(2), 1), (Role::Route(4), 1),
         ]), "the capsule Tail's segment changed from its full measured multiset");
         // F is the whole measured counterfactual delta, not only site A.
-        for footprint in [Role::Arrival(1), Role::Route(2)] {
+        for footprint in [Role::Arrival(1), Role::Route(3)] {
             assert_eq!(non_consumed.remove(&footprint), Some(1),
                 "capsule measured footprint member changed: {footprint:?}");
         }
         let ordinary = BTreeMap::from([
             (Role::Arrival(2), 1), (Role::Arrival(0), 1),
-            (Role::Route(0), 2), (Role::Route(1), 1), (Role::Route(3), 1),
+            (Role::Route(0), 2), (Role::Route(1), 1), (Role::Route(2), 1),
+            (Role::Route(4), 1),
         ]);
         assert_eq!(non_consumed, ordinary,
             "all non-footprint capsule entries must equal the complete ordinary population");

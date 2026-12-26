@@ -29,6 +29,9 @@ use ken_elaborator::{ElabEnv, ElabResult};
 #[path = "support/name_swap.rs"]
 mod name_swap;
 
+#[path = "support/open_refusals.rs"]
+mod open_refusals;
+
 // One run of `ken run`, checking included. The watchdog leaves room for a shared
 // CI runner.
 const RUN: Duration = Duration::from_secs(300);
@@ -53,7 +56,7 @@ fn tool() -> PathBuf {
 
 /// The files of every row: a name, the mode, and the text. A name that ends in a
 /// slash is a folder. `n` and `no` are never there.
-const FILES: [(&str, u32, &str); 30] = [
+const FILES: [(&str, u32, &str); 34] = [
     ("a", 0o644, "A\n"),
     ("b", 0o644, "B\n"),
     ("x", 0o755, "X\n"),
@@ -84,10 +87,14 @@ const FILES: [(&str, u32, &str); 30] = [
     ("y/i/", 0o755, ""),
     ("t", 0o600, "T\n"),
     ("g/", 0o755, ""),
+    ("c/", 0o755, ""),
+    ("c/i", 0o644, "C\n"),
+    ("c/s/", 0o755, ""),
+    ("c/s/j", 0o644, "J\n"),
 ];
 
 /// What each link leads to, and its name.
-const LINKS: [(&str, &str); 12] = [
+const LINKS: [(&str, &str); 16] = [
     ("a", "l"),
     ("none", "dl"),
     ("d", "ld"),
@@ -100,6 +107,10 @@ const LINKS: [(&str, &str); 12] = [
     ("../d", "g/d"),
     ("o", "lo"),
     ("y/i", "li"),
+    ("../y", "c/up"),
+    ("s", "c/in"),
+    ("../d", "g/lz"),
+    ("../c", "g/c"),
 ];
 
 /// Fills the folder of a row. `h` and `g/a` are other names of `a`, and `ff` is a
@@ -191,6 +202,10 @@ struct Row {
     mask: libc::mode_t,
     posix: bool,
     stdout_is: Stdout,
+    /// Every open that may create a file is refused.
+    refuses_to_create: bool,
+    /// Another process holds a lease on `b`.
+    b_is_leased: bool,
     code: i32,
     /// The lines on stdout and stderr, in any order. The order of a folder's
     /// entries has a test of its own.
@@ -214,6 +229,8 @@ fn row(args: &[&str], stdout: &str, messages: &[&str], changes: &[&str]) -> Row 
         mask: 0o022,
         posix: false,
         stdout_is: Stdout::Kept,
+        refuses_to_create: false,
+        b_is_leased: false,
         code: (failures.count() > 0).into(),
         stdout: sorted(stdout.lines()),
         stderr: {
@@ -284,6 +301,9 @@ fn run_row(program: Program, row: &Row, dir: &Path, streams: [File; 3]) -> Resul
     std::env::set_current_dir(dir).map_err(|error| error.to_string())?;
     // SAFETY: `umask` only sets the mask of this process.
     unsafe { libc::umask(row.mask) };
+    if row.refuses_to_create {
+        open_refusals::refuse_to_create().map_err(|error| error.to_string())?;
+    }
     let mut environment: Vec<(Vec<u8>, Vec<u8>)> = vec![(b"LC_ALL".into(), b"C".into())];
     if row.posix {
         environment.push((b"POSIXLY_CORRECT".into(), Vec::new()));
@@ -329,7 +349,14 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         let out = tempfile::tempdir_in("/tmp").unwrap();
         fill(dir.path());
         let before = left(dir.path());
+        let lease = row
+            .b_is_leased
+            .then(|| open_refusals::lease(&dir.path().join("b")));
         let at = |name: &str| out.path().join(name);
+        // The child may not be able to create its answer.
+        for name in ["code", "error"] {
+            File::create(at(name)).unwrap();
+        }
         let stdout = match row.stdout_is {
             Stdout::Kept => File::create(at("stdout")).unwrap(),
             Stdout::Full => File::options().write(true).open("/dev/full").unwrap(),
@@ -363,12 +390,14 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
             // The mask of the row may not keep the harness from reading this.
             // SAFETY: `umask` only sets the mask of this process.
             unsafe { libc::umask(0o022) };
-            let _ = std::fs::write(at(name), text);
+            let answer = File::options().write(true).open(at(name));
+            let _ = answer.and_then(|mut file| file.write_all(text.as_bytes()));
             // SAFETY: `_exit` ends the child at once, without unwinding.
             unsafe { libc::_exit(0) };
         }
         drop((stdout, stderr));
         let ended = wait_for(child);
+        drop(lease);
         longest = longest.max(begun.elapsed());
         let read = |name: &str| std::fs::read_to_string(at(name)).unwrap_or_default();
         let args = &row.args;
@@ -1083,6 +1112,26 @@ fn repeated_sources_match_gnu() {
             &["will not create hard link './.' to directory './d'"],
             &[],
         ),
+        // The same folder under two names, of which `./d` is itself.
+        (
+            "-rn g/lz/ d .",
+            "",
+            &["will not create hard link './d' to directory './lz'"],
+            &["lz 755/", "lz/i 644 I\n", "lz/s 700/", "lz/s/j 644 J\n"],
+        ),
+        (
+            "-r g/lz/ d .",
+            "",
+            &["'d' and './d' are the same file"],
+            &["lz 755/", "lz/i 644 I\n", "lz/s 700/", "lz/s/j 644 J\n"],
+        ),
+        (
+            "-rn d g/lz/ .",
+            "",
+            &["will not create hard link './lz' to directory './d'"],
+            &[],
+        ),
+        ("-rn d .", "", &[], &[]),
         (
             "-rnv d d/s .",
             "'d/s' -> './s'\n'd/s/j' -> './s/j'\n",
@@ -1104,6 +1153,19 @@ fn repeated_sources_match_gnu() {
 #[test]
 fn refusals_match_gnu() {
     let table: &[Case] = &[
+        // The way goes through the source and ends nowhere.
+        (
+            "-r c c/no/n",
+            "",
+            &["cannot create directory 'c/no/n': No such file or directory"],
+            &[],
+        ),
+        (
+            "-r c c/in/no/n",
+            "",
+            &["cannot create directory 'c/in/no/n': No such file or directory"],
+            &[],
+        ),
         (
             "a no/n",
             "",
@@ -1483,6 +1545,18 @@ fn refusals_match_gnu() {
 #[test]
 fn trees_are_copied_as_by_gnu() {
     let table: &[Case] = &[
+        // `li` leads to `y/i`, and one folder of `u` may not be read.
+        (
+            "-r u li",
+            "",
+            &[
+                "cannot access 'u/z': Permission denied",
+                "cannot open 'u/k' for reading: Permission denied",
+            ],
+            &["y/i/u 755/", "y/i/u/v 644 U\n", "y/i/u/z 0/"],
+        ),
+        // `c/up` leads to `y`.
+        ("-r c/s c/up", "", &[], &["y/s 755/", "y/s/j 644 J\n"]),
         (
             "-R d e",
             "",
@@ -2027,17 +2101,38 @@ fn each_divergence_is_as_stated() {
         of("-rn d d", &[&inside("d", "d/d")], &[]),
         of("-r . e", &[&inside(".", "e/.")], &[]),
         of("-r . d/n", &[&inside(".", "d/n")], &[]),
-        // As GNU, since the link hides where the copy goes.
+        // The same through a link: `lds` leads to `d/s`, `c/in` to `c/s`, and `c/up`
+        // to `y`.
+        of("-r d lds", &[&inside("d", "lds/d")], &[]),
+        of("-r d g/lz/s", &[&inside("d", "g/lz/s/d")], &[]),
+        of("-r c c/s", &[&inside("c", "c/s/c")], &[]),
+        of("-r c c/in", &[&inside("c", "c/in/c")], &[]),
+        of("-r y c/up", &[&inside("y", "c/up/y")], &[]),
+        of("-r . lds", &[&inside(".", "lds/.")], &[]),
+        of("-r . c/up", &[&inside(".", "c/up/.")], &[]),
+        // GNU copies a part and says `will not create hard link 'c/in/n/s/n' to
+        // directory 'c/in/n'`.
+        of("-r c c/in/n", &[&inside("c", "c/in/n")], &[]),
+        // The way leaves the source by a link. GNU makes the two links as well, and
+        // says nothing about them.
         of(
-            "-r d lds",
-            &[&inside("d", "lds/d")],
-            &[
-                "d/s/d 755/",
-                "d/s/d/i 644 I\n",
-                "d/s/d/s 700/",
-                "d/s/d/s/j 644 J\n",
-            ],
+            "-r c c/up",
+            &[&link("c/in"), &link("c/up")],
+            &["y/c 755/", "y/c/i 644 C\n", "y/c/s 755/", "y/c/s/j 644 J\n"],
         ),
+        of(
+            "-r c c/up/n",
+            &[&link("c/in"), &link("c/up")],
+            &["y/n 755/", "y/n/i 644 C\n", "y/n/s 755/", "y/n/s/j 644 J\n"],
+        ),
+        // Two links are on the way: `g/c` leads to `c`, and `up` out of it. The last
+        // one counts.
+        of(
+            "-r c g/c/up/n",
+            &[&link("c/in"), &link("c/up")],
+            &["y/n 755/", "y/n/i 644 C\n", "y/n/s 755/", "y/n/s/j 644 J\n"],
+        ),
+        of("-r y g/c/up/n", &[&inside("y", "g/c/up/n")], &[]),
         // GNU follows them.
         of("/dev/null n", &[&denied("/dev/null")], &[]),
         of("a /n", &["cannot stat '/n': Capability denied"], &[]),
@@ -2322,6 +2417,135 @@ fn a_file_that_was_replaced_is_not_read_or_written() {
             ran.stderr
         );
     }
+}
+
+/// RT-FS-OPEN-AN-EXISTING-FILE-TO-WRITE AC-4. Promise class: normative
+/// compatibility vector for the first rows (GNU writes into the file), and
+/// durable invariant for the lease.
+///
+/// MEASURED: the messages and all files where every open that may create is
+/// refused, and where another process holds a lease on the copy. `h` and `g/a`
+/// are other names of `a`, so they change with it only if the tool writes into
+/// the same file. CLAIMED: an existing file is written where Linux lets it be
+/// written, `-f` removes nothing then, and it does not remove a file that is only
+/// in use. The row for a new file shows that the refusal is there. THE GAP: the
+/// refusal is a filter on `openat` and not a real folder of
+/// `fs.protected_regular`, which takes a second user.
+#[test]
+fn an_existing_file_is_written_where_none_may_be_created() {
+    let into_a = ["a 644 B\n", "g/a 644 B\n", "h 644 B\n"];
+    let none_new = "cannot create regular file 'n': Permission denied";
+    let in_use = "cannot create regular file 'b': Resource temporarily unavailable";
+    let mut rows = Vec::new();
+    for (args, stdout, why, changes) in [
+        ("b a", "", &[][..], &into_a[..]),
+        ("-f b a", "", &[], &into_a),
+        ("-fv b a", "'b' -> 'a'\n", &[], &into_a),
+        ("a n", "", &[none_new], &[]),
+    ] {
+        rows.push(Row {
+            refuses_to_create: true,
+            ..row(&words(args), stdout, why, changes)
+        });
+    }
+    for args in ["a b", "-f a b"] {
+        rows.push(Row {
+            b_is_leased: true,
+            ..row(&words(args), "", &[in_use], &[])
+        });
+    }
+    check_rows(
+        "an_existing_file_is_written_where_none_may_be_created",
+        rows,
+    );
+}
+
+/// RT-FS-OPEN-AN-EXISTING-FILE-TO-WRITE AC-4. Promise class: durable invariant.
+///
+/// MEASURED: the exit code, the message and what has the name of the copy when
+/// the old copy goes away, or a pipe that nobody reads takes its place, right
+/// before the tool opens it. CLAIMED: a file that has gone is made again, with
+/// `-f` and without, and a pipe is not waited for and not removed. THE GAP: the
+/// host's answer decides, so another reason with the same number would be taken
+/// the same way.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn an_old_copy_that_goes_away_is_made_again() {
+    let gone = r#"if (opens("old", O_WRONLY)) syscall(SYS_unlinkat, AT_FDCWD, "old", 0);"#;
+    let piped = r#"if (opens("old", O_WRONLY)) swap("old", "pipe");"#;
+    let no_reader = "cp: cannot create regular file 'old': No such device or address\n";
+    for (before, args, code, message, mode) in [
+        (gone, &["s", "old"][..], 0, "", Some(0o600)),
+        (gone, &["-f", "s", "old"], 0, "", Some(0o600)),
+        (piped, &["-f", "s", "old"], 1, no_reader, None),
+    ] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        for (name, mode, text) in [("s", 0o600, "S"), ("old", 0o644, "O")] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(mode)).unwrap();
+        }
+        let made = Command::new("mkfifo").arg(dir.path().join("pipe")).status();
+        assert!(made.unwrap().success(), "mkfifo");
+        let library = name_swap::functions(before, "");
+        let ran = ken_run(dir.path(), args, Some(&library), "");
+        let old = dir.path().join("old");
+        let about = std::fs::symlink_metadata(&old).unwrap();
+        let file = about.file_type().is_file().then(|| {
+            assert_eq!(std::fs::read_to_string(&old).unwrap(), "S", "{args:?}");
+            about.mode() & 0o7777
+        });
+        assert_eq!(
+            (ran.code, ran.stderr.as_str(), file),
+            (Some(code), message, mode),
+            "{args:?} {before}"
+        );
+        assert_eq!(about.file_type().is_fifo(), mode.is_none(), "{args:?}");
+    }
+}
+
+/// Promise class: durable invariant (a copy in its own source ends).
+///
+/// MEASURED: a run in which `up` stops leading to `y` and leads to `d/s` right after
+/// the tool has looked through `d`. CLAIMED: the copying stops at the copy itself. THE
+/// GAP: the walk through `d` before that, which the rows of
+/// `each_divergence_is_as_stated` need.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_copy_that_comes_to_lie_in_its_source_ends() {
+    let looked_through = r#"
+        static int done;
+        if (call == SYS_openat && (flags & O_DIRECTORY) && !(flags & O_PATH) &&
+            strcmp(path, "s") == 0 && !done++)
+          swap("up", "z");"#;
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    for folder in ["d", "d/s", "y"] {
+        std::fs::create_dir(root.join(folder)).unwrap();
+        std::fs::set_permissions(root.join(folder), PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(root.join("d/i"), "I\n").unwrap();
+    std::fs::set_permissions(root.join("d/i"), PermissionsExt::from_mode(0o644)).unwrap();
+    symlink("y", root.join("up")).unwrap();
+    symlink("d/s", root.join("z")).unwrap();
+    let before = left(root);
+    let library = name_swap::functions("", looked_through);
+    let ran = ken_run(root, &["-r", "d", "up"], Some(&library), "");
+    assert_eq!(
+        (ran.code, ran.stderr.as_str()),
+        (
+            Some(1),
+            "cp: cannot copy a directory, 'd', into itself, 'up/d'\n"
+        )
+    );
+    let made = [
+        "d/s/d 755/",
+        "d/s/d/i 644 I\n",
+        "d/s/d/s 755/",
+        "up -> d/s",
+        "z -> y",
+    ];
+    assert_eq!(changes(&before, &left(root)), made);
 }
 
 /// Fails the call of `name` at the offset of the second piece with `errno`.

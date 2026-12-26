@@ -1,0 +1,44 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk)
+
+import Capability.Filesystem.Authority (withDirectory)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Outcome : Type = Result FileError (ResourceBracketResult Unit Unit)
+
+const Said : Type = Result IOError Unit
+
+proc say (text : String) : HostIO AFull Said visits [FS, Console] =
+  host_console AFull Said (write ConsoleStream.Stdout (bytes_encode text))
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+fn stop (code : UInt8) : HostIO AFull ExitCode = host_pure AFull ExitCode (ExitCode.Failure code)
+
+proc said_body (text : String) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Said Body (say text) (λ_. next)
+
+proc given (input : ProcessInput) (none : HostIO AFull Body) (some : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+  match input { MkProcessInput args _ _ ↦ match args { Nil ↦ none; Cons _ _ ↦ some } }
+
+proc turns (cap : Cap AFull) (left : Nat) (input : ProcessInput) : HostIO AFull ExitCode visits [FS, Console] =
+  match left {
+    Zero ↦ host_pure AFull ExitCode ExitCode.Success;
+    Suc rest ↦ host_bind AFull Outcome ExitCode (withDirectory AFull Unit Unit cap (bytes_encode "d") (λ_. said_body "b" passed)) (λseen. host_bind AFull Said ExitCode (say "w\n") (λ_. turns cap rest input))
+  }
+
+proc run (cap : Cap AFull) (input : ProcessInput) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Said ExitCode (say "one\n") (λdone. match done { Err _ ↦ stop (4 : UInt8); Ok _ ↦ host_bind AFull Said ExitCode (say "two\n") (λ_. host_bind AFull Said ExitCode (say "three\n") (λ_. turns cap (Suc (Suc (Suc Zero))) input)) })
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  match caps { ProgramCaps.MkProgramCaps cap ↦ host_bind AFull ExitCode ExitCode (run cap input) (λanswer. host_pure AFull ExitCode answer) }

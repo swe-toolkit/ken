@@ -1171,7 +1171,7 @@ fn runtime_free_var_at_or_above(expr: &RuntimeExpr, limit: u32, cutoff: u32) -> 
                 cases.iter().find_map(|case| {
                     under(
                         &case.body,
-                        (case.argument_binders + case.recursive_positions.len()) as u32,
+                        (case.argument_binders + case.ih_binder_count()) as u32,
                     )
                 })
             })
@@ -2248,7 +2248,7 @@ impl PerformedScrutinee<'_> {
         branch: &'a checked_core::CheckedCoreMatchBranchView,
     ) -> Result<Option<&'a CheckedCoreBodyTerm>, ErasureError> {
         let ctor = &branch.constructor;
-        let full = ctor.argument_count + ctor.recursive_positions.len();
+        let full = ctor.argument_count + ctor.ih_binder_count();
         let peeled = peel_match_branch_method(&branch.method, full, self.root, &ctor.symbol);
         // Only a branch this peel refuses can be a nested split; every branch it
         // accepts keeps its D0 reading.
@@ -2280,7 +2280,7 @@ impl PerformedScrutinee<'_> {
                 let inside = |branch: &checked_core::CheckedCoreMatchBranchView| {
                     depth
                         + branch.constructor.argument_count
-                        + branch.constructor.recursive_positions.len()
+                        + branch.constructor.ih_binder_count()
                         + usize::from(view.convoy_erased_proof_binder)
                 };
                 if computational {
@@ -3817,14 +3817,28 @@ impl NativeLoweringPlanCollector {
 
     fn validate_total_computational_ih_seed_consumption(&self) -> Result<(), ErasureError> {
         if self.computational_ih_slots.len() != self.consumed_computational_ih_slots.len() {
-            let seed = self
-                .computational_ih_slots
-                .values()
-                .find(|seed| {
+            let unconsumed = || {
+                self.computational_ih_slots.values().filter(|seed| {
                     !self
                         .consumed_computational_ih_slots
                         .contains(&seed.slot_template_id)
                 })
+            };
+            // Native lowering refuses every lifted-host slot, consumed or not,
+            // so a program with one could not build anyway.
+            let lifted = unconsumed().find(|seed| {
+                matches!(seed.target, ken_runtime::CheckedComputationalIHSlotTarget::LiftedHost { .. })
+            });
+            if let Some(seed) = lifted {
+                return Err(expression_lowering_error(
+                    &seed.owner,
+                    "checked_computational_ih_slot_unconsumed",
+                    "the program reads a recursive result taken through a field of a nested type; \
+                     native lifted-host seating is not enabled (LiftedHostReentry)",
+                ));
+            }
+            let seed = unconsumed()
+                .next()
                 .or_else(|| self.computational_ih_slots.values().next())
                 .expect("a slot-count mismatch has at least one supplied slot");
             return Err(expression_lowering_error(
@@ -9948,7 +9962,7 @@ fn shift_runtime_vars(expr: RuntimeExpr, by: u32, cutoff: u32) -> RuntimeExpr {
             cases: cases
                 .into_iter()
                 .map(|case| {
-                    let binders = case.argument_binders + case.recursive_positions.len();
+                    let binders = case.argument_binders + case.ih_binder_count();
                     RuntimeComputationalMatchCase {
                         constructor: case.constructor,
                         argument_binders: case.argument_binders,

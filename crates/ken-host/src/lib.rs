@@ -388,12 +388,9 @@ mod linux {
         }
     }
 
-    pub(super) fn open_at(
-        parent: &Handle,
-        leaf: &PathComponent,
-        request: OpenRequest,
-    ) -> io::Result<Handle> {
-        let flags = match request {
+    /// The flags of every leaf open.
+    fn open_flags(request: OpenRequest) -> OFlags {
+        match request {
             OpenRequest::Read => OFlags::RDONLY | OFlags::NOFOLLOW,
             OpenRequest::ReadDirectory => OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
             OpenRequest::Metadata => OFlags::PATH | OFlags::NOFOLLOW,
@@ -406,14 +403,23 @@ mod linux {
                 OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW
             }
             OpenRequest::CreateOrKeep => OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW,
+            OpenRequest::WriteExisting => OFlags::WRONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW,
             OpenRequest::AppendOrCreate => {
                 OFlags::WRONLY | OFlags::CREATE | OFlags::APPEND | OFlags::NOFOLLOW
             }
-        } | OFlags::CLOEXEC;
+        }
+        .union(OFlags::CLOEXEC)
+    }
+
+    pub(super) fn open_at(
+        parent: &Handle,
+        leaf: &PathComponent,
+        request: OpenRequest,
+    ) -> io::Result<Handle> {
         fs::openat(
             &*parent.0,
             leaf.as_bytes(),
-            flags,
+            open_flags(request),
             Mode::from_raw_mode(0o666),
         )
         .map(Handle::from)
@@ -447,27 +453,10 @@ mod linux {
         leaf: &PathComponent,
         request: OpenRequest,
     ) -> io::Result<ResourceHandle> {
-        let flags = match request {
-            OpenRequest::Read => OFlags::RDONLY | OFlags::NOFOLLOW,
-            OpenRequest::ReadDirectory => OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
-            OpenRequest::Metadata => OFlags::PATH | OFlags::NOFOLLOW,
-            OpenRequest::MetadataDirectory => OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW,
-            OpenRequest::ReadWrite => OFlags::RDWR | OFlags::NOFOLLOW,
-            OpenRequest::CreateNew => {
-                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW
-            }
-            OpenRequest::CreateOrTruncate => {
-                OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW
-            }
-            OpenRequest::CreateOrKeep => OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW,
-            OpenRequest::AppendOrCreate => {
-                OFlags::WRONLY | OFlags::CREATE | OFlags::APPEND | OFlags::NOFOLLOW
-            }
-        } | OFlags::CLOEXEC;
         fs::openat(
             &*parent.0,
             leaf.as_bytes(),
-            flags,
+            open_flags(request),
             Mode::from_raw_mode(0o666),
         )
         .map(|fd| ResourceHandle(fd.into()))
@@ -927,6 +916,10 @@ pub enum OpenRequest {
     CreateNew,
     CreateOrTruncate,
     CreateOrKeep,
+    /// Write the file that is there, and never create one. The open does not
+    /// wait: a FIFO without a reader is `ENXIO`, and a file on which another
+    /// process holds a lease is `EAGAIN`.
+    WriteExisting,
     AppendOrCreate,
 }
 
@@ -1696,7 +1689,10 @@ mod tests {
         let dir = TempRoot(dir);
         let path = dir.0.join("entry");
         match request {
-            OpenRequest::Read | OpenRequest::ReadWrite | OpenRequest::Metadata => {
+            OpenRequest::Read
+            | OpenRequest::ReadWrite
+            | OpenRequest::Metadata
+            | OpenRequest::WriteExisting => {
                 std::fs::write(&path, b"fixture").expect("create file fixture");
             }
             OpenRequest::ReadDirectory | OpenRequest::MetadataDirectory => {
@@ -1737,6 +1733,7 @@ mod tests {
         resource_open_cloexec_create_new => CreateNew,
         resource_open_cloexec_create_or_truncate => CreateOrTruncate,
         resource_open_cloexec_create_or_keep => CreateOrKeep,
+        resource_open_cloexec_write_existing => WriteExisting,
         resource_open_cloexec_append_or_create => AppendOrCreate,
     }
 
@@ -1946,7 +1943,7 @@ mod tests {
         // trips `parse_probe`'s "duplicate probe fact". Those pre-existing gates
         // are the real first line for duplicates; this anchor is not, and does
         // not claim to be.
-        const EXPECTED_ABI_FACT_NAMES: [&str; 44] = [
+        const EXPECTED_ABI_FACT_NAMES: [&str; 45] = [
             "POINTER_WIDTH",
             "POINTER_ALIGNMENT",
             "C_CHAR_WIDTH",
@@ -1970,6 +1967,7 @@ mod tests {
             "O_CREAT",
             "O_EXCL",
             "O_TRUNC",
+            "O_NONBLOCK",
             "O_DIRECTORY",
             "O_NOFOLLOW",
             "O_PATH",

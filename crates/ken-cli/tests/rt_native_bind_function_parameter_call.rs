@@ -17,9 +17,12 @@
 //! **MEASURED:** the status, standard output and standard error of both lanes,
 //! with a one-byte and with a two-byte argument. **CLAIMED:** a bind reads the
 //! answer of such a call wherever the call stands in its first half: alone, in
-//! an arm or a `let` at any depth of binders, or before another bind. **GAP:** a
-//! parameter of two or three arguments only where the call stands alone; one
-//! that changes from turn to turn belongs to
+//! an arm or a `let` at any depth of binders, or before another bind; and the
+//! arms may belong to a type that holds itself in a list or an option, with every
+//! field of the arm read as the interpreter reads it
+//! (LANG-NATIVE-BIND-MATCH-ON-LISTED-CHILDREN). **GAP:** a parameter of two or
+//! three arguments only where the call stands alone; one that changes from turn
+//! to turn belongs to
 //! `RT-NATIVE-CLOSURE-ARGUMENT-FLOW-CURRIED-APPLICATION`.
 
 #![cfg(target_os = "linux")]
@@ -285,6 +288,106 @@ fn a_step_under_two_arms() {
     );
     let program = looping(&last, ON_TO_THE_END, PLAIN_STEP);
     assert_lanes_agree(&program, [(6, "x"), (2, "")]);
+}
+
+/// A tree `T` whose `Node` has these fields, in front of `rest`. `mk 1` is
+/// `Leaf 4`; `mk n` is the given node for any other `n`.
+fn with_tree(fields: &str, node: &str, rest: &str) -> String {
+    format!(
+        "
+data T = Node {fields} | Leaf Int
+
+fn mk (n : Int) : T = match eq_int n (1 : Int) {{ True ↦ Leaf (4 : Int); False ↦ {node} }}
+{rest}"
+    )
+}
+
+/// `first` is bound to the exit after two turns.
+fn on_a_tree(fields: &str, node: &str, first: &str) -> String {
+    with_tree(
+        fields,
+        node,
+        &looping(&exit_with(first), ON_TO_THE_END, PLAIN_STEP),
+    )
+}
+
+const STEP_IN_BOTH_ARMS: &str =
+    "match mk n { Node k r ↦ step k; Leaf k ↦ step (add_int k (30 : Int)) }";
+
+/// The control for the two rows after it: a field that is the type itself.
+#[test]
+fn a_step_chosen_by_a_match_on_a_tree() {
+    let program = on_a_tree("Int T", "Node n (Leaf n)", STEP_IN_BOTH_ARMS);
+    assert_lanes_agree(&program, [(35, "x"), (3, "x")]);
+}
+
+/// An arm binds a result for a field that holds the type inside a list too. A
+/// bind that does not count it takes the arm for a function, not for a call.
+#[test]
+fn a_step_chosen_by_a_match_on_a_tree_with_a_list_of_children() {
+    let program = on_a_tree("Int (List T)", "Node n (Nil T)", STEP_IN_BOTH_ARMS);
+    assert_lanes_agree(&program, [(35, "x"), (3, "x")]);
+}
+
+#[test]
+fn a_step_chosen_by_a_match_on_a_tree_with_an_optional_child() {
+    let program = on_a_tree("Int (Option T)", "Node n (None T)", STEP_IN_BOTH_ARMS);
+    assert_lanes_agree(&program, [(35, "x"), (3, "x")]);
+}
+
+/// The arms call a recursive function, and the loop takes no function at all.
+/// First the control, then a list of children.
+#[test]
+fn a_loop_chosen_by_a_match_on_a_tree() {
+    let rest = format!(
+        "
+proc loop (turns : Nat) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  match turns {{
+    Zero ↦ {};
+    Suc less ↦ loop less n
+  }}
+{}",
+        exit_with("match mk n { Node k r ↦ many (Suc (Suc Zero)) k; Leaf k ↦ many (Suc Zero) k }"),
+        main("loop (Suc (Suc Zero)) (bytes_length argument)")
+    );
+    for (fields, node) in [
+        ("Int T", "Node n (Leaf n)"),
+        ("Int (List T)", "Node n (Nil T)"),
+    ] {
+        assert_lanes_agree(&with_tree(fields, node, &rest), [(5, "r"), (4, "rr")]);
+    }
+}
+
+/// The arm reads every field: the number before the list, the first child, and
+/// the number after the list. With one name too few or too many between them,
+/// it would read a neighbour.
+#[test]
+fn a_step_reads_the_fields_around_a_list_of_children() {
+    let program = on_a_tree(
+        "Int (List T) Int",
+        "Node n (Cons T (Leaf (5 : Int)) (Nil T)) (mul_int n (10 : Int))",
+        "match mk (add_int n (1 : Int)) {
+        Node k cs j ↦ match cs {
+          Cons c _ ↦ match c { Leaf l ↦ step (add_int j (add_int k l)); Node _ _ _ ↦ step k };
+          Nil ↦ step j };
+        Leaf k ↦ step k }",
+    );
+    assert_lanes_agree(&program, [(28, "x"), (39, "x")]);
+}
+
+/// Two fields hold the type in a container, and one is the type itself.
+#[test]
+fn a_step_reads_the_fields_around_two_containers_and_a_child() {
+    let program = on_a_tree(
+        "Int (List T) Int (Option T) T Int",
+        "Node n (Nil T) (mul_int n (10 : Int)) (Some T (Leaf n)) (Leaf (7 : Int)) (mul_int n (20 : Int))",
+        "match mk (add_int n (1 : Int)) {
+        Node a cs b o t c ↦ match t {
+          Leaf l ↦ step (add_int (add_int a (add_int b c)) l);
+          Node _ _ _ _ _ _ ↦ step b };
+        Leaf k ↦ step k }",
+    );
+    assert_lanes_agree(&program, [(70, "x"), (101, "x")]);
 }
 
 #[test]

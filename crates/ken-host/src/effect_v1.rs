@@ -1409,6 +1409,7 @@ pub enum FsOpenModeV1 {
     Read,
     Metadata,
     WriteCreate(CreatePolicyV1),
+    WriteExisting,
 }
 
 /// Typed durability scope for synchronizing a held filesystem resource.
@@ -1424,6 +1425,7 @@ impl FsOpenModeV1 {
             Self::Read => crate::RightSet::READ,
             Self::Metadata => crate::RightSet::METADATA,
             Self::WriteCreate(_) => crate::RightSet::WRITE.union(crate::RightSet::CREATE),
+            Self::WriteExisting => crate::RightSet::WRITE,
         }
     }
 
@@ -1441,6 +1443,7 @@ impl FsOpenModeV1 {
             Self::Read => crate::FsCapabilityOperation::Read,
             Self::Metadata => crate::FsCapabilityOperation::Metadata,
             Self::WriteCreate(_) => crate::FsCapabilityOperation::Write,
+            Self::WriteExisting => crate::FsCapabilityOperation::WriteExisting,
         }
     }
 }
@@ -3762,10 +3765,9 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             };
             Some((
                 mode.capability_operation(),
-                if matches!(mode, FsOpenModeV1::WriteCreate(_)) {
-                    crate::AUTH_FULL
-                } else {
-                    crate::AUTH_PARTIAL
+                match mode {
+                    FsOpenModeV1::Read | FsOpenModeV1::Metadata => crate::AUTH_PARTIAL,
+                    FsOpenModeV1::WriteCreate(_) | FsOpenModeV1::WriteExisting => crate::AUTH_FULL,
                 },
             ))
         }
@@ -5230,6 +5232,9 @@ fn map_capability_denial(error: crate::CapabilityDenied) -> CapabilityDeniedV1 {
                     crate::FsCapabilityOperation::SetLength => FsCapabilityOperationV1::SetLength,
                     crate::FsCapabilityOperation::Sync => FsCapabilityOperationV1::Sync,
                     crate::FsCapabilityOperation::Spawn => FsCapabilityOperationV1::Spawn,
+                    crate::FsCapabilityOperation::WriteExisting => {
+                        FsCapabilityOperationV1::WriteExisting
+                    }
                 },
                 held_rights,
             }
@@ -5512,6 +5517,7 @@ pub enum FsCapabilityOperationV1 {
     SetLength,
     Sync,
     Spawn,
+    WriteExisting,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -10338,6 +10344,7 @@ mod tests {
         std::fs::write(root.join("held.bin"), b"held-resource").unwrap();
         let read = FsOpenModeV1::Read;
         let write = FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep);
+        let existing = FsOpenModeV1::WriteExisting;
         let metadata = CanonicalRequestV1::FsHandleMetadata;
         let set_length = CanonicalRequestV1::FsSetLength { length: 0 };
         let read_at = CanonicalRequestV1::FsReadAt {
@@ -10354,6 +10361,9 @@ mod tests {
             (full, RightSet::ALL, write, &metadata, Ok(13)),
             (full, RightSet::ALL, read, &set_length, Err((2, 33))),
             (full, RightSet::ALL, write, &read_at, Err((1, 38))),
+            (full, RightSet::ALL, existing, &metadata, Ok(13)),
+            (full, RightSet::WRITE, existing, &metadata, Err((32, 2))),
+            (full, RightSet::ALL, existing, &read_at, Err((1, 34))),
         ] {
             let rooted = crate::open_root(&crate::RootPath::new(&root).unwrap()).unwrap();
             let identity = crate::metadata(&rooted).unwrap().identity;
@@ -10804,6 +10814,7 @@ mod tests {
                 FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep) => {
                     crate::OpenRequest::CreateOrKeep
                 }
+                FsOpenModeV1::WriteExisting => crate::OpenRequest::WriteExisting,
             };
             crate::open_resource_at_v1(&self.root, &leaf, request)
                 .map_err(|error| FileErrorCauseV1::Io(io_error_identity_v1(&error.into_io_error())))
@@ -10823,6 +10834,89 @@ mod tests {
             crate::resource_write_at_v1(handle, offset, &bytes[..limit])
                 .map_err(|error| io_error_identity_v1(&error.into_io_error()))
         }
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.3.1).
+    ///
+    /// MEASURED: for a grant and a write mode, whether an existing file opens
+    /// or the capability is refused, through the dispatcher and a real open.
+    /// CLAIMED: opening an existing file for writing needs full authority and
+    /// the write right, and not the create right, which a write that may
+    /// create needs too. THE GAP: the refusal's own numbers are not compared.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn writing_an_existing_file_needs_no_right_to_create() {
+        use crate::RightSet;
+        let root = std::env::temp_dir().join(format!("ken-write-existing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("held.bin"), b"held").unwrap();
+        let existing = FsOpenModeV1::WriteExisting;
+        let creating = FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep);
+        let (partial, full) = (crate::AUTH_PARTIAL, crate::AUTH_FULL);
+        let both = RightSet::WRITE.union(RightSet::CREATE);
+        for (authority, granted, mode, opens) in [
+            (full, RightSet::WRITE, existing, true),
+            (full, RightSet::WRITE, creating, false),
+            (full, both, creating, true),
+            (full, RightSet::CREATE, existing, false),
+            (partial, both, existing, false),
+        ] {
+            let rooted = crate::open_root(&crate::RootPath::new(&root).unwrap()).unwrap();
+            let identity = crate::metadata(&rooted).unwrap().identity;
+            let cap = crate::Cap::mint_scoped(
+                authority,
+                "FS",
+                crate::FsScope::root(
+                    granted,
+                    crate::FsHandle::Posix(rooted.clone()),
+                    crate::FsIdentity::Posix {
+                        device: identity.device,
+                        inode: identity.inode,
+                    },
+                    crate::SymlinkPolicy::NoFollow,
+                ),
+            );
+            let mut revocation = RevocationDomain::default();
+            let mut capabilities = CapabilityTableV1::default();
+            let capability = capabilities.insert(CapabilityGrantV1::mint_root(
+                crate::program_caps_fs_trace_identity_v1(),
+                cap,
+                &mut revocation,
+            ));
+            let reply = dispatch_host_op_v1(
+                &mut PositionedBackend {
+                    root: rooted,
+                    write_limit: None,
+                    write_calls: 0,
+                },
+                &capabilities,
+                &revocation,
+                &mut ResourceTableV1::default(),
+                HostOpV1::FsOpen,
+                Some(capability),
+                ResourceInputsV1::None,
+                &CanonicalRequestV1::FsOpen {
+                    path: b"held.bin".to_vec(),
+                    mode,
+                },
+            )
+            .unwrap();
+            let refused = matches!(
+                reply.outcome,
+                CanonicalOutcomeV1::Error(SemanticErrorV1::File(FileErrorIdentityV1 {
+                    cause: FileErrorCauseV1::Capability(_),
+                    ..
+                }))
+            );
+            assert_eq!(
+                (reply.resource_token.is_some(), refused),
+                (opens, !opens),
+                "{authority:?} {granted:?} {mode:?}: {:?}",
+                reply.outcome
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Promise class: durable discriminator. MEASURED: two otherwise-identical
