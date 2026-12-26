@@ -52,7 +52,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 With `-L`, GNU prints `PWD` if it starts with `/`, has no component `.` or `..`, and
 names the working directory. The tool decides from the text alone:
 
-1. `PWD` fails one of the first two tests: print the directory, as GNU does.
+1. `PWD` fails one of the first two tests, or has 4,096 octets or more: print the
+   directory, as GNU does.
 2. `PWD` is the directory's own text, apart from repeated or final slashes: print
    `PWD` as it is written, as GNU does.
 3. Otherwise the tool cannot know. It says so on stderr, prints nothing on stdout,
@@ -61,6 +62,8 @@ names the working directory. The tool decides from the text alone:
 ## Accepted divergences, each with its own row
 
 - The refusal above.
+- Where a directory above may not be searched, GNU prints the directory for a `PWD`
+  that differs from it in slashes; the tool prints `PWD`. Both name one directory.
 - Long options are refused as unknown ones are, with exit 1.
 - In a removed directory `ken run` stops before the program starts, with its own
   message and exit 1. GNU also exits 1, with another message.

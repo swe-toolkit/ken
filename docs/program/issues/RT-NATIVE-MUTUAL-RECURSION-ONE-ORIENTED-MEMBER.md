@@ -2,7 +2,7 @@
 id: RT-NATIVE-MUTUAL-RECURSION-ONE-ORIENTED-MEMBER
 title: "Two procedures that call each other are refused natively with an internal error when only one of them matches on a host answer. Establish recursion-group membership from the group, not from plan rows that erasure leaves out"
 status: ready
-owner: language
+owner: verify
 size: S
 tier: T1
 gate: architect
@@ -41,8 +41,9 @@ them match on a host operation's answer.
 ## Deliverable
 
 The check takes membership from a source that lists every member of the
-recursion group. The Architect rules which one before code. The check keeps
-its purpose: a callee outside the group is still refused.
+recursion group: the program's own `recursion_metadata` (Architect,
+`evt_6q8r9n9w5az4a`). The check keeps its purpose: a callee outside the group is
+still refused.
 
 ## Acceptance
 

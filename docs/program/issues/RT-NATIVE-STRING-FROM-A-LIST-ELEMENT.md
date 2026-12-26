@@ -16,9 +16,9 @@ origin: "runtime-implementer, datagram_probe's next refusal after the relay repa
 
 ## Objective
 
-A `String` that a program takes out of a list can be given to every operation
-that takes a `String`, natively as in `ken run`. `datagram_probe` gets past this
-refusal.
+A `String` that a program takes out of a list can be given to
+`string_to_list_char` and `bytes_encode`, natively as in `ken run`.
+`datagram_probe` gets past this refusal.
 
 ## Fixed inputs
 
@@ -50,16 +50,26 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0, before building.** Name the value that arrives, and list every
-  operation on a `String` in native lowering, with what each does with it. The
-  Architect rules on one reader for all of them.
-- **AC-1.** Rows compare `ken run` and native for each operation of that list on
-  an element of a written list and of a list made at run time, with an empty
-  text, ASCII, and a text with characters of two, three and four octets.
+- **AC-0: ruled** in `evt_15e51cbransbj`. The refused code can never run: process
+  input holds no `String`. A match on a list or pair whose type cannot come from
+  process input leaves the input lane, by a rule in erasure. `byte_length` and
+  `char_length` at run time are refused for another cause and are out.
+- **AC-1.** Rows compare `ken run` and native for `string_to_list_char` and
+  `bytes_encode` on an element of a written list and of a list made at run time,
+  with an empty text, ASCII, and characters of two, three and four octets; also
+  for an alias of `String` and for a pair that holds one. The unit rows of the
+  ruling say which types leave the lane and which keep it.
 - **AC-2.** `join_words` as it stands in `datagram_probe` builds in a small
   program and agrees. The handoff quotes the next refusal of `datagram_probe`,
   or says it builds.
-- **AC-3.** A mutation that drops the new arm is red in AC-1. CI is green.
+- **AC-3.** The five mutations of the ruling, each red at the row it names. The
+  rows over `argv` and `env` stay green. CI is green.
+- **AC-4.** All 739 programs against the base: none is newly refused or runs
+  differently. The handoff names those that were not compared.
+- **AC-5.** Programs A, B and `br_dir` of
+  `RT-NATIVE-PRIMITIVE-ELEMENT-LIST-BORROWED-LANE` build and equal `ken run`; that
+  package then closes with this one. If one still stops, the handoff gives its
+  next refusal, and that package stays open for the rest.
 
 ## Stop
 
