@@ -699,6 +699,7 @@ the eight `Data.Numeric.FixedWidth` names.
   | H name | Owner |
   |---|---|
   | `append_file` | `Capability.Filesystem.Authority` |
+  | `change_entry_mode` | `Capability.Filesystem.Authority` |
   | `change_mode` | `Capability.Filesystem.Authority` |
   | `create_directory` | `Capability.Filesystem.Authority` |
   | `file_metadata` | `Capability.Filesystem.Authority` |
