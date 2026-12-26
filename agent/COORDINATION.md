@@ -516,6 +516,14 @@ Violating this OOMs the machine and stalls everyone. Configuration:
   `--test-threads=2` at most. The limit is for the seat, so two scripts side
   by side share it. All seats share eight cores, and each extra process
   slows the queued builds that every seat waits for.
+- **A generated command that changes files stays inside the test's own folder**
+  (operator, 2026-12-26). This covers every script that makes up operands and
+  passes them to a real system tool such as `chmod`, `rm`, `mv` or `cp`, or to
+  Ken's version of it. Before each such command, the script resolves every
+  operand, following links and `..`, and runs the command only if each one lies
+  inside the folder that the test created. Otherwise it skips the command and
+  says so. One generated `chmod` without this check changed the modes of 9,768
+  entries in `/tmp` and `/var/tmp` (2026-12-25).
 - **`source scripts/ken-env.sh`** at session start for the shared `sccache` +
   `CARGO_HOME`.
 - **Idle = paused.** A ring that is blocked or waiting (including on CI, ADR
