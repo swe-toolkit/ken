@@ -1,0 +1,25 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+
+fn total (entries : List (Prod Bytes String)) : Int =
+  match entries {
+    Nil ↦ (0 : Int);
+    Cons entry rest ↦
+      match entry {
+        MkProd key text ↦
+          add_int (add_int (bytes_length key) (bytes_length (bytes_encode text))) (total rest)
+      }
+  }
+
+fn paired (keys : List Bytes) : List (Prod Bytes String) =
+  match keys {
+    Nil ↦ Nil (Prod Bytes String);
+    Cons key rest ↦ Cons (Prod Bytes String) (MkProd Bytes String key "é€") (paired rest)
+  }
+
+fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+  match input {
+    MkProcessInput arguments _ directory ↦
+      host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (total (paired arguments))))
+  }

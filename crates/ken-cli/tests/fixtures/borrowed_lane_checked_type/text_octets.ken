@@ -1,0 +1,40 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+
+fn mix (seen : Int) (x : Int) : Int = mod_int (add_int (mul_int seen (31 : Int)) x) (251 : Int)
+
+fn octets (bs : List UInt8) (seen : Int) : Int =
+  match bs {
+    Nil ↦ seen;
+    Cons b rest ↦ octets rest (mix seen (uint8_to_int b))
+  }
+
+fn decoded (arguments : List Bytes) : List String =
+  match arguments {
+    Nil ↦ Nil String;
+    Cons a rest ↦
+      match bytes_decode a {
+        Ok text ↦ Cons String text (decoded rest);
+        Err _ ↦ Cons String "?" (decoded rest)
+      }
+  }
+
+const written : List String =
+  Cons String "" (Cons String "xy" (Cons String "é" (Cons String "€" (Cons String "𝄞" (Nil String)))))
+
+-- The 7 marks the end of a text.
+fn digest (texts : List String) (seen : Int) : Int =
+  match texts {
+    Nil ↦ seen;
+    Cons text rest ↦ digest rest (mix (octets (bytes_to_list (bytes_encode text)) seen) (7 : Int))
+  }
+
+fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (match arguments {
+        Nil ↦ digest written (1 : Int);
+        Cons _ _ ↦ digest (decoded arguments) (1 : Int)
+      })))
+  }

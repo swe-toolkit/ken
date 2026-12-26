@@ -1,0 +1,51 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+
+import Core.Classes.LawfulClasses (charToInt)
+
+import Data.Collections.Derived (list_append)
+
+fn mix (seen : Int) (x : Int) : Int = mod_int (add_int (mul_int seen (31 : Int)) x) (251 : Int)
+
+fn chars (cs : List Char) (seen : Int) : Int =
+  match cs {
+    Nil ↦ seen;
+    Cons c rest ↦ chars rest (mix seen (charToInt c))
+  }
+
+fn decoded (arguments : List Bytes) : List String =
+  match arguments {
+    Nil ↦ Nil String;
+    Cons a rest ↦
+      match bytes_decode a {
+        Ok text ↦ Cons String text (decoded rest);
+        Err _ ↦ Cons String "?" (decoded rest)
+      }
+  }
+
+const written : List String =
+  Cons String "" (Cons String "xy" (Cons String "é" (Cons String "€" (Cons String "𝄞" (Nil String)))))
+
+fn append_text (a : String) (b : String) : String =
+  list_char_to_string (list_append Char (string_to_list_char a) (string_to_list_char b))
+
+-- As in examples/datagram_probe.
+fn join_words (words : List String) : String =
+  match words {
+    Nil ↦ "";
+    Cons word rest ↦
+      match rest {
+        Nil ↦ word;
+        Cons _ _ ↦ append_text word (append_text " " (join_words rest))
+      }
+  }
+
+fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (match arguments {
+        Nil ↦ chars (string_to_list_char (join_words written)) (1 : Int);
+        Cons _ _ ↦ chars (string_to_list_char (join_words (decoded arguments))) (1 : Int)
+      })))
+  }
