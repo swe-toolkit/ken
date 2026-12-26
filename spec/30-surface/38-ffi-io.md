@@ -205,15 +205,22 @@ The checked public `withResource` acquisition selects its mode with
 the existing pre-source `ResourceOpenMode` family:
 
 ```ken
-data ResourceOpenMode = ResourceRead | ResourceMetadata | ResourceWriteCreate CreatePolicy
+data ResourceOpenMode = ResourceRead | ResourceMetadata | ResourceWriteCreate CreatePolicy | ResourceWriteExisting
 ```
 
 The family is scoped: callers use `ResourceOpenMode.ResourceRead` for
-reading, `ResourceOpenMode.ResourceMetadata` for metadata and
+reading, `ResourceOpenMode.ResourceMetadata` for metadata,
 `ResourceOpenMode.ResourceWriteCreate policy` for a write with the
-existing `CreatePolicy` value. None of these leaves is bare-reserved;
+existing `CreatePolicy` value, and `ResourceOpenMode.ResourceWriteExisting`
+for a write without creation. None of these leaves is bare-reserved;
 their exact checked IDs, not same-shaped local modes, drive the FS
 acquisition. This does not change the `readFile` or `writeFile` types.
+
+`ResourceOpenMode.ResourceWriteExisting` opens an existing file for writing.
+It requires full authority and the write right, but not the create right.
+It never creates a file and preserves its contents. A missing file gives
+`NotFound`. The open does not wait: a FIFO without a reader is refused with
+the host's error, as is a file for which the host would have to wait.
 
 A handle opened to read or to write can also be described with
 `resourceMetadata` if the capability holds the metadata right; otherwise the
@@ -614,12 +621,13 @@ that explicitly threads `fileOffset + transferred`. There is no seek
 primitive or relative file I/O, and PX8 adds no vectored I/O.
 
 `setLength` and `sync` are explicit imports from `Capability.System.IO`.
-Both operate on a live `ResourceWriteCreate` handle (any creation policy),
-require `WRITE`, and report host I/O failures as `ResourceHostIO` in
-`ResourceError`. Other handle modes are refused with `RightNotHeld` before
-backend access. `setLength` rejects a negative or host-width-unrepresentable
-length with `InvalidOffset` before dispatch. It sets the extent to `length`,
-preserving the retained prefix and zero-filling any extension.
+Both operate on a live `ResourceWriteCreate` handle (any creation policy)
+or a live `ResourceWriteExisting` handle, require `WRITE`, and report host
+I/O failures as `ResourceHostIO` in `ResourceError`. Other handle modes are
+refused with `RightNotHeld` before backend access. `setLength` rejects a
+negative or host-width-unrepresentable length with `InvalidOffset` before
+dispatch. It sets the extent to `length`, preserving the retained prefix and
+zero-filling any extension.
 
 sync asks the host to flush the file's data and metadata (fsync(2)) and
 returns the host's outcome. Durability after machine failure is the kernel
@@ -2626,9 +2634,10 @@ skips the body; success passes the wrapped handle to the body and uses the
 existing resource bracket settlement and release rules. Copies refer to the
 same acquisition and do not survive settlement as live handles.
 
-`ResourceOpenMode`, its three constructors and the ordinary `FsOpen` ABI
-are unchanged. No public mode or other public selector opens a directory
-through generic `withResource`. There is no new `ResourceKind`.
+Directory acquisition does not change `ResourceOpenMode`, its four
+constructors, or the ordinary `FsOpen` ABI. No public mode or other public
+selector opens a directory through generic `withResource`. There is no new
+`ResourceKind`.
 
 The distinct `FsOpenDirectory` host operation requires `Enumerate` at
 `AUTH_PARTIAL`, and opens the directory under the existing path resolution

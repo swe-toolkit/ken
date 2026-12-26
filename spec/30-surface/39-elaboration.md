@@ -168,7 +168,8 @@ The loader proceeds as follows:
    families expose `ReadProgress.ReadSome`, `ReadProgress.ReadEof`,
    `WriteProgress.Wrote`, `ResourceOpenMode.ResourceRead`,
    `ResourceOpenMode.ResourceMetadata`,
-   `ResourceOpenMode.ResourceWriteCreate`, `MappingProt.ReadOnly`,
+   `ResourceOpenMode.ResourceWriteCreate`,
+   `ResourceOpenMode.ResourceWriteExisting`, `MappingProt.ReadOnly`,
    `MappingProt.ReadWrite`, `ChildExit.Exited` and
    `ChildExit.Signaled`. `Nonblocking` exposes only the exact checked
    `Nonblocking.Completed` and `Nonblocking.WouldBlock` paths (§38 §1.13.4).

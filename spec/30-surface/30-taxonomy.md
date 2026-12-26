@@ -452,7 +452,8 @@ visibility, with no bare reservation or newly public qualified path.
 The earlier scoped families expose `ReadProgress.ReadSome`,
 `ReadProgress.ReadEof`, `WriteProgress.Wrote`,
 `ResourceOpenMode.ResourceRead`, `ResourceOpenMode.ResourceMetadata`,
-`ResourceOpenMode.ResourceWriteCreate`, `MappingProt.ReadOnly`,
+`ResourceOpenMode.ResourceWriteCreate`,
+`ResourceOpenMode.ResourceWriteExisting`, `MappingProt.ReadOnly`,
 `MappingProt.ReadWrite`, `ChildExit.Exited` and `ChildExit.Signaled`
 at their exact checked constructor IDs; none reserves a bare leaf.
 `Nonblocking.Completed` and `Nonblocking.WouldBlock` likewise resolve
