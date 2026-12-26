@@ -333,6 +333,15 @@ fn run_row(
     Ok((exit, with_record - HELD.load(Relaxed)))
 }
 
+/// The memory of one run, as octets asked of the allocator.
+#[derive(Debug)]
+struct Memory {
+    /// How much the run held at most, beyond what the checked tool takes and without
+    /// the record.
+    most: usize,
+    record: usize,
+}
+
 /// What came of one run.
 #[derive(Debug)]
 struct Seen {
@@ -341,11 +350,8 @@ struct Seen {
     errors: Vec<u8>,
     /// Why there is no exit code of the program's, if that is so.
     failure: String,
-    /// How many octets the run held at most, beyond what the checked tool takes and
-    /// without the record.
-    most: usize,
-    /// How many octets of the record.
-    record: usize,
+    /// What the child measured, if it did.
+    memory: Option<Memory>,
 }
 
 /// Calls `body` on a thread with the stack of `ken run`.
@@ -429,28 +435,38 @@ fn run_in_child(program: &mut Option<Program>, row: &Row, dir: &Path) -> Seen {
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run_row(program, row, dir, streams)
         }));
-        let (name, text, record) = match ran {
-            Ok(Ok((code, record))) => ("code", code.to_string(), record),
-            Ok(Err(error)) => ("failure", error, 0),
-            Err(_) => ("failure", "panic".to_owned(), 0),
+        let most = MOST.load(Relaxed);
+        let (name, text) = match ran {
+            Ok(Ok((code, record))) => {
+                if let Some(most) = most.checked_sub(held + record) {
+                    let _ = std::fs::write(at("memory"), format!("{most} {record}"));
+                }
+                ("code", code.to_string())
+            }
+            Ok(Err(error)) => ("failure", error),
+            Err(_) => ("failure", "panic".to_owned()),
         };
         let _ = std::fs::write(at(name), text);
-        let _ = std::fs::write(at("most"), (MOST.load(Relaxed) - held - record).to_string());
-        let _ = std::fs::write(at("record"), record.to_string());
         // SAFETY: `_exit` ends the child at once, without unwinding.
         unsafe { libc::_exit(0) };
     }
     drop((out_lock, err_lock, streams));
     wait_for(child);
     let read = |name: &str| std::fs::read(at(name)).unwrap_or_default();
-    let number = |name: &str| String::from_utf8(read(name)).unwrap().parse().unwrap_or(0);
+    let memory = || {
+        let text = String::from_utf8(read("memory")).ok()?;
+        let (most, record) = text.split_once(' ')?;
+        Some(Memory {
+            most: most.parse().ok()?,
+            record: record.parse().ok()?,
+        })
+    };
     Seen {
         exit: String::from_utf8(read("code")).unwrap().parse().ok(),
         output: read("stdout"),
         errors: read("stderr"),
         failure: String::from_utf8_lossy(&read("failure")).into_owned(),
-        most: number("most"),
-        record: number("record"),
+        memory: memory(),
     }
 }
 
@@ -614,11 +630,13 @@ fn the_file_is_not_held() {
             let seen = run_in_child(&mut program, &row, dir.path());
             let why = difference(&row, &seen);
             assert!(why.is_none(), "{}", why.unwrap_or_default());
-            eprintln!(
-                "{kib} KiB: at most {}, and a record of {}",
-                seen.most, seen.record
-            );
-            seen.most
+            let memory = seen.memory.expect("the run measured its memory");
+            eprintln!("{kib} KiB: {memory:?}");
+            // The run holds a chunk at least, and the record holds all that was read.
+            // A count below that was not taken.
+            assert!(memory.most >= 8 * 1024, "{memory:?}");
+            assert!(memory.record >= kib * 1024, "{memory:?}");
+            memory.most
         })
     });
     eprintln!("most for 8 and 40 KiB: {most:?}");
@@ -773,8 +791,7 @@ fn ken_run(dir: &Path, args: &[&str], entries: &[(&str, &str)], stdin: Stdio) ->
         output: std::fs::read(&out).unwrap(),
         errors: std::fs::read(&err).unwrap(),
         failure: String::new(),
-        most: 0,
-        record: 0,
+        memory: None,
     }
 }
 
