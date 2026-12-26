@@ -34,6 +34,8 @@ mod effect_v1;
 mod effect_wire;
 #[cfg(target_os = "linux")]
 mod facility_v1;
+#[cfg(target_os = "linux")]
+mod look_v1;
 mod mapping_v1;
 #[cfg(target_os = "linux")]
 mod net_v1;
@@ -315,8 +317,9 @@ pub fn file_metadata_from_statx(status: &rustix::fs::Statx) -> io::Result<FileMe
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
+    use crate::look_v1::{looked, reported_kind, Look};
     use rustix::fd::OwnedFd;
-    use rustix::fs::{self, AtFlags, Mode, OFlags};
+    use rustix::fs::{self, AtFlags, FileType, Mode, OFlags};
 
     /// A held entry. The descriptor is kept as a `File`, whose operations take
     /// `&File`, so none of them duplicates it: a duplicate can be refused
@@ -511,37 +514,54 @@ mod linux {
 
     /// The link at `leaf`: its text, its owner, and the mode and owner of the
     /// directory that holds it. Text and owner come from one held descriptor,
-    /// so both describe the same link. `None` if there is no link, or if it
-    /// cannot be examined.
+    /// so both describe the same link.
     ///
-    /// The one error is `EACCES` for the text of a link that is held, because
-    /// no later step would report it. A refusal to hold the entry is `None`:
-    /// the operation's own open meets it again and answers with it.
+    /// `None` means that there is no entry, or that it is no link. Every
+    /// failure to find out is an error. The held entry itself says whether it
+    /// is a link, because the error of a text read does not: `ENOENT` is the
+    /// answer for an entry that is no link, and also for the `cwd` of an ended
+    /// process in `/proc`, which is one.
     pub(super) fn held_link_at(
         parent: &Handle,
         leaf: &PathComponent,
     ) -> io::Result<Option<HeldLink>> {
-        let Ok(held) = open_at(parent, leaf, OpenRequest::Metadata) else {
+        let held = match looked(Look::Hold, open_at(parent, leaf, OpenRequest::Metadata)) {
+            Ok(held) => held,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !looked(Look::Kind, held.0.metadata())?.is_symlink() {
             return Ok(None);
-        };
-        let text = match fs::readlinkat(&*held.0, "", Vec::new()) {
-            Ok(text) => text.into_bytes(),
-            Err(error) if error == rustix::io::Errno::ACCESS => return Err(error.into()),
-            Err(_) => return Ok(None),
-        };
-        let status = |handle: &Handle, mask| {
-            statx_checked(&*handle.0, "", AtFlags::EMPTY_PATH, mask)
-                .ok()
-                .filter(|status| fs::StatxFlags::from_bits_retain(status.stx_mask).contains(mask))
-        };
-        let link = status(&held, fs::StatxFlags::UID);
-        let directory = status(parent, fs::StatxFlags::UID | fs::StatxFlags::MODE);
-        Ok(link.zip(directory).map(|(link, directory)| HeldLink {
+        }
+        let text = fs::readlinkat(&*held.0, "", Vec::new()).map_err(io::Error::from);
+        let text = looked(Look::Text, text)?.into_bytes();
+        let link = looked(Look::Owner, statx_supplied(&held, fs::StatxFlags::UID))?;
+        let directory = statx_supplied(parent, fs::StatxFlags::UID | fs::StatxFlags::MODE);
+        let directory = looked(Look::Directory, directory)?;
+        Ok(Some(HeldLink {
             text,
             link_owner: link.stx_uid,
             directory_mode: u32::from(directory.stx_mode),
             directory_owner: directory.stx_uid,
         }))
+    }
+
+    /// The status of a held object, with every field of `mask` in it.
+    fn statx_supplied(handle: &Handle, mask: fs::StatxFlags) -> io::Result<fs::Statx> {
+        let status = statx_checked(&*handle.0, "", AtFlags::EMPTY_PATH, mask)?;
+        require_supplied(&status, mask)?;
+        Ok(status)
+    }
+
+    pub(super) fn require_supplied(status: &fs::Statx, mask: fs::StatxFlags) -> io::Result<()> {
+        if fs::StatxFlags::from_bits_retain(status.stx_mask).contains(mask) {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "statx did not supply what was asked for",
+            ))
+        }
     }
 
     pub(super) fn metadata(handle: &Handle) -> io::Result<Metadata> {
@@ -688,9 +708,13 @@ mod linux {
         .map_err(io::Error::from)
     }
 
+    /// Linux answers `ENOENT` to a read of a directory that has been removed.
+    /// A directory is empty when it is removed, so that is the end. In `/proc`
+    /// a directory of an ended process answers the same, and has no entries
+    /// left either. A FUSE or network server could send `ENOENT` for another
+    /// reason; the C library takes that for the end as well.
     pub(super) fn read_directory_batch(handle: &ResourceHandle) -> io::Result<DirectoryBatch> {
         use std::mem::MaybeUninit;
-        use rustix::fs::FileType;
 
         let mut buffer = [MaybeUninit::uninit(); DIRECTORY_BATCH_BYTES];
         let mut dir = fs::RawDir::new(&handle.0, &mut buffer);
@@ -699,37 +723,55 @@ mod linux {
             let Some(entry) = dir.next() else {
                 return Ok(DirectoryBatch::End);
             };
-            let entry = entry?;
-            let name = entry.file_name();
-            if !matches!(name.to_bytes(), b"." | b"..") {
-                let kind = match entry.file_type() {
-                    FileType::Unknown => {
-                        let status = statx_checked(
-                            &handle.0,
-                            name,
-                            AtFlags::SYMLINK_NOFOLLOW,
-                            fs::StatxFlags::TYPE,
-                        )?;
-                        if !fs::StatxFlags::from_bits_retain(status.stx_mask)
-                            .contains(fs::StatxFlags::TYPE)
-                        {
-                            return Err(io::ErrorKind::Unsupported.into());
-                        }
-                        FileType::from_raw_mode(status.stx_mode.into())
-                    },
-                    kind => kind,
-                };
-                entries.push(DirEntryV1 {
-                    name: name.to_bytes().to_vec(),
-                    kind: node_kind_from_file_type(kind),
-                });
+            let entry = match looked(Look::Read, entry.map_err(io::Error::from)) {
+                Err(error) if is_no_entry(&error) => return Ok(DirectoryBatch::End),
+                entry => entry?,
+            };
+            let name = entry.file_name().to_bytes();
+            if !matches!(name, b"." | b"..") {
+                // An entry that is gone by now is left out. The check below
+                // still has to run for it.
+                if let Some(kind) = entry_kind(handle, &entry)? {
+                    entries.push(DirEntryV1 {
+                        name: name.to_vec(),
+                        kind: node_kind_from_file_type(kind),
+                    });
+                }
             }
-            // Don't let next() refill after a nonempty batch. A fill with
-            // only dot entries is skipped within this call, not exposed.
+            // Don't let next() refill after a nonempty batch. A fill of which
+            // no entry is left is skipped within this call, not exposed.
             if dir.is_buffer_empty() && !entries.is_empty() {
                 return Ok(DirectoryBatch::Entries(entries));
             }
         }
+    }
+
+    /// The kind of an entry that a read of `directory` gave, or `None` if the
+    /// read gave no kind and the entry is gone when asked for it.
+    fn entry_kind(
+        directory: &ResourceHandle,
+        entry: &fs::RawDirEntry<'_>,
+    ) -> io::Result<Option<FileType>> {
+        let kind = reported_kind(entry);
+        if kind != FileType::Unknown {
+            return Ok(Some(kind));
+        }
+        let status = statx_checked(
+            &directory.0,
+            entry.file_name(),
+            AtFlags::SYMLINK_NOFOLLOW,
+            fs::StatxFlags::TYPE,
+        );
+        let status = match looked(Look::EntryKind, status) {
+            Err(error) if is_no_entry(&error) => return Ok(None),
+            status => status?,
+        };
+        require_supplied(&status, fs::StatxFlags::TYPE)?;
+        Ok(Some(FileType::from_raw_mode(status.stx_mode.into())))
+    }
+
+    fn is_no_entry(error: &io::Error) -> bool {
+        error.raw_os_error() == Some(rustix::io::Errno::NOENT.raw_os_error())
     }
 
     pub(super) fn create_directory(parent: &Handle, leaf: &PathComponent) -> io::Result<()> {
@@ -750,15 +792,13 @@ mod linux {
     }
 
     /// `remove_dir_all` unlinks a link it is given and reports success, so
-    /// the entry is looked at first. Only `ENOTDIR` refuses here; every other
-    /// answer is the removal's own.
+    /// the entry is looked at first. If the look fails, for whatever reason,
+    /// its error is the answer and nothing is removed. The look needs no
+    /// permission on the entry.
     pub(super) fn remove_directory_tree(parent: &Handle, leaf: &PathComponent) -> io::Result<()> {
         use std::os::unix::ffi::OsStrExt;
-        if let Err(error) = probe_directory_at(parent, leaf) {
-            if error.kind() == io::ErrorKind::NotADirectory {
-                return Err(error);
-            }
-        }
+        let look = probe_directory_at(parent, leaf);
+        looked(Look::Removal, look)?;
         let mut target = PathBuf::from(crate::facility_v1::proc_self_fd_path(&*parent.0)?);
         target.push(std::ffi::OsStr::from_bytes(leaf.as_bytes()));
         std::fs::remove_dir_all(target)
@@ -1232,8 +1272,7 @@ pub fn open_resource_at_v1(
 
 /// `held`, or `PermissionDenied` if it is itself a symbolic link. For an open
 /// that is to describe what a path leads to: the walk follows every link that
-/// it can examine, so a link held here is one that it could not, or one that
-/// was put there after the walk.
+/// it finds, so a link held here was put there after the walk.
 pub fn refuse_held_link_v1(held: ResourceHandleV1) -> HostResult<ResourceHandleV1> {
     #[cfg(target_os = "linux")]
     {
@@ -1441,8 +1480,8 @@ pub(crate) struct HeldLink {
     pub(crate) directory_owner: u32,
 }
 
-/// Read the link at `leaf` for the path walk. `None` if there is no link, or if
-/// it cannot be examined. A refusal to read the text of one is an error.
+/// Read the link at `leaf` for the path walk. `None` if there is no entry, or if
+/// it is no link. Every failure to find out is an error.
 pub(crate) fn held_link_at(
     parent: &RootedHandle,
     leaf: &PathComponent,
@@ -2204,6 +2243,214 @@ mod tests {
             );
         }
         assert_eq!(PathComponent::new(&[0xff]).unwrap().as_bytes(), &[0xff]);
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: `remove_directory_tree` of a link to a directory, and of a
+    /// directory, when the look at the entry fails; and of a directory with
+    /// mode 000, empty and full, beside `remove_dir_all` of its twin. CLAIMED:
+    /// an entry that could not be looked at is not removed, and a look needs no
+    /// permission on the entry, so it refuses no directory that could be
+    /// removed. THE GAP: the failure is scripted. A link that takes the
+    /// directory's name after the look is not covered.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tree_that_could_not_be_looked_at_is_not_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        const EIO: i32 = 5;
+        let directory =
+            std::env::temp_dir().join(format!("ken-tree-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(directory.join("d")).unwrap();
+        std::fs::write(directory.join("d/x"), b"x").unwrap();
+        std::os::unix::fs::symlink("d", directory.join("ld")).unwrap();
+        let root = open_root(&RootPath::new(&directory).unwrap()).unwrap();
+        let remove = |name: &str| {
+            remove_directory_tree(&root, &PathComponent::new(name.as_bytes()).unwrap())
+                .map_err(|error| error.into_io_error().raw_os_error())
+        };
+        let looked = ["ld", "d"].map(|name| {
+            crate::look_v1::with_failing_look(crate::look_v1::Look::Removal, EIO, || remove(name))
+        });
+        let kept = std::fs::symlink_metadata(directory.join("ld")).is_ok()
+            && directory.join("d/x").is_file();
+
+        let sealed = ["empty", "full"].map(|name| {
+            let twin = format!("{name}-twin");
+            for made in [name, &twin] {
+                let made = directory.join(made);
+                std::fs::create_dir(&made).unwrap();
+                if name == "full" {
+                    std::fs::write(made.join("x"), b"x").unwrap();
+                }
+                std::fs::set_permissions(&made, std::fs::Permissions::from_mode(0)).unwrap();
+            }
+            let twin_removed = std::fs::remove_dir_all(directory.join(&twin))
+                .map_err(|error| error.raw_os_error());
+            (name, remove(name), twin_removed)
+        });
+        for name in ["empty", "full", "empty-twin", "full-twin"] {
+            let _ = std::fs::set_permissions(
+                directory.join(name),
+                std::fs::Permissions::from_mode(0o700),
+            );
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
+
+        assert_eq!(looked, [Err(Some(EIO)), Err(Some(EIO))]);
+        assert!(kept, "something was removed");
+        for (name, removed, twin_removed) in sealed {
+            eprintln!("mode 000, {name}: {removed:?}");
+            assert_eq!(removed, twin_removed, "mode 000, {name}");
+        }
+    }
+
+    /// A new directory under the temporary one, removed again at the end.
+    #[cfg(target_os = "linux")]
+    struct Listed(PathBuf);
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Listed {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Listed {
+        /// With `files` files whose names have 200 octets, so that a read of
+        /// 32768 octets of records takes fewer than 150 of them.
+        fn new(name: &str, files: usize) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("ken-host-listed-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir(&path).unwrap();
+            for i in 0..files {
+                std::fs::write(path.join(format!("{i:0200}")), b"").unwrap();
+            }
+            Listed(path)
+        }
+
+        fn open(&self) -> ResourceHandleV1 {
+            let parent = RootPath::new(self.0.parent().unwrap()).unwrap();
+            let name = self.0.file_name().unwrap().as_encoded_bytes();
+            open_resource_at_v1(
+                &open_root(&parent).unwrap(),
+                &PathComponent::new(name).unwrap(),
+                OpenRequest::ReadDirectory,
+            )
+            .unwrap()
+        }
+
+        /// The batches of a new handle, up to the end.
+        fn batches(&self) -> Vec<Vec<DirEntryV1>> {
+            let handle = self.open();
+            std::iter::from_fn(|| match read_directory_batch(&handle).unwrap() {
+                DirectoryBatch::Entries(entries) => Some(entries),
+                DirectoryBatch::End => None,
+            })
+            .collect()
+        }
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.14.2).
+    ///
+    /// MEASURED: the batches of a real directory of 400 files, a directory and
+    /// a link, when its reads give no kinds and some entries of the first read
+    /// are removed before their kind is asked for: none, a middle one, the last
+    /// one and all of them; and a directory whose only entry goes like that.
+    /// CLAIMED: an entry that has gone is left out and nothing else changes,
+    /// not even where one batch ends and the next begins. THE GAP: the missing
+    /// kinds are scripted, since the usual file systems give them; the
+    /// removals and what the host answers to them are real.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_entry_that_has_gone_is_left_out_of_its_batch() {
+        let directory = Listed::new("gone", 400);
+        std::fs::create_dir(directory.0.join("d")).unwrap();
+        std::os::unix::fs::symlink("d", directory.0.join("l")).unwrap();
+        let removing = |directory: &Listed, gone: Vec<Vec<u8>>| {
+            let path = directory.0.clone();
+            crate::look_v1::with_no_kinds(
+                move |name| {
+                    if gone.iter().any(|gone| gone == name) {
+                        let path = path.join(std::str::from_utf8(name).unwrap());
+                        std::fs::remove_file(&path)
+                            .or_else(|_| std::fs::remove_dir(&path))
+                            .unwrap();
+                    }
+                },
+                || directory.batches(),
+            )
+        };
+        let whole = directory.batches();
+        assert!(whole.len() > 2, "precondition: more than two reads");
+        assert_eq!(removing(&directory, vec![]), whole, "asked for each kind");
+
+        type Chosen = fn(usize) -> std::ops::Range<usize>;
+        let cases: [(&str, Chosen); 3] = [
+            ("a middle one", |count| count / 2..count / 2 + 1),
+            ("the last one", |count| count - 1..count),
+            ("all", |count| 0..count),
+        ];
+        for (which, chosen) in cases {
+            let mut expected = directory.batches();
+            let chosen = chosen(expected[0].len());
+            let gone = expected[0].drain(chosen);
+            let gone: Vec<Vec<u8>> = gone.map(|entry| entry.name).collect();
+            expected.retain(|batch| !batch.is_empty());
+            assert!(!expected.is_empty(), "precondition: {which} leaves entries");
+            assert_eq!(removing(&directory, gone), expected, "{which} gone");
+        }
+
+        let single = Listed::new("single", 1);
+        let only = single.batches()[0][0].name.clone();
+        assert!(removing(&single, vec![only]).is_empty(), "the only one gone");
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.14.2).
+    ///
+    /// MEASURED: two reads of a real directory that was removed after it was
+    /// opened, and of one removed after its first batch; and the answer when
+    /// the read, or the question for one entry's kind, fails with EIO.
+    /// CLAIMED: a removed directory is at its end, and any other failure is an
+    /// error. THE GAP: EIO is scripted, and stands for the other errors.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_removed_directory_is_at_its_end_and_a_failed_read_is_not() {
+        use crate::look_v1::{with_failing_look, with_no_kinds, Look};
+        const EIO: i32 = 5;
+        for (files, batches) in [(0, 0), (3, 0), (400, 1)] {
+            let directory = Listed::new("removed", files);
+            let handle = directory.open();
+            for _ in 0..batches {
+                let Ok(DirectoryBatch::Entries(entries)) = read_directory_batch(&handle) else {
+                    panic!("precondition: the first read has entries");
+                };
+                assert!(entries.len() < files, "precondition: and not all of them");
+            }
+            std::fs::remove_dir_all(&directory.0).unwrap();
+            for read in 1..=2 {
+                let found = read_directory_batch(&handle);
+                assert!(
+                    matches!(found, Ok(DirectoryBatch::End)),
+                    "{files} files, {batches} batches, read {read}: {found:?}"
+                );
+            }
+        }
+
+        let directory = Listed::new("failing", 3);
+        let failed = |look| {
+            let handle = directory.open();
+            let found = with_no_kinds(
+                |_| {},
+                || with_failing_look(look, EIO, || read_directory_batch(&handle)),
+            );
+            found.map(|_| ()).map_err(|error| error.raw_os_error())
+        };
+        assert_eq!(failed(Look::Read), Err(Some(EIO)));
+        assert_eq!(failed(Look::EntryKind), Err(Some(EIO)));
     }
 
     #[cfg(target_os = "linux")]

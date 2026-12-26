@@ -1,0 +1,129 @@
+program capabilities FS APartial
+
+-- Prints `ready` and waits for its input. Then it opens the directory named by
+-- the first argument, reads it twice, and prints one word for each read. The
+-- program that started it can so remove the directory before the reads.
+import Capability.Console.Text (read, write)
+
+import Capability.Filesystem.Authority (withDirectory)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.IO (readDirectoryBatch)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult)
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match argv {
+            Nil ↦ stop 2;
+            Cons path _ ↦
+              host_bind
+                APartial
+                (Result IOError Unit)
+                ExitCode
+                (say (bytes_encode "ready"))
+                (λ_.
+                  host_bind
+                    APartial
+                    (Result IOError ReadResult)
+                    ExitCode
+                    (host_console
+                      APartial
+                      (Result IOError ReadResult)
+                      (read ConsoleStream.Stdin (1 : Int)))
+                    (λ_. read_twice cap path))
+          }
+      }
+  }
+
+proc read_twice
+      (cap : Cap APartial) (path : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Bytes))
+    ExitCode
+    (withDirectory
+      APartial
+      Unit
+      Bytes
+      cap
+      path
+      (λdir. reads (Suc (Suc Zero)) dir (bytes_encode "opened")))
+    (λopened.
+      match opened {
+        Err (MkFileError _ _ IOError.NotFound) ↦ finish (bytes_encode "refused NotFound");
+        Err _ ↦ stop 4;
+        Ok bracket ↦
+          match bracket {
+            ResourceBracketOk text ↦ finish text;
+            ResourceBracketBodyError _ ↦ stop 5;
+            ResourceBracketReleaseError _ ↦ stop 6;
+            ResourceBracketBodyAndReleaseError _ _ ↦ stop 7
+          }
+      })
+
+-- The text so far, and a word for each of the reads that are left.
+proc reads
+      (left : Nat) (dir : DirectoryHandle) (text : Bytes)
+    : HostIO APartial (ResourceBodyResult Unit Bytes)
+    visits [FS] =
+  match left {
+    Zero ↦ host_pure APartial (ResourceBodyResult Unit Bytes) (ResourceBodyOk Unit Bytes text);
+    Suc rest ↦
+      host_bind
+        APartial
+        (Result ResourceError DirectoryProgress)
+        (ResourceBodyResult Unit Bytes)
+        (readDirectoryBatch APartial dir)
+        (λanswer. reads rest dir (bytes_concat text (word answer)))
+  }
+
+fn word (answer : Result ResourceError DirectoryProgress) : Bytes =
+  match answer {
+    Err _ ↦ bytes_encode "; failed";
+    Ok progress ↦
+      match progress {
+        DirectoryProgress.DirectoryEntries _ ↦ bytes_encode "; entries";
+        DirectoryProgress.DirectoryEnd ↦ bytes_encode "; end"
+      }
+  }
+
+proc finish (text : Bytes) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (say text)
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ ExitCode.Success
+        }))
+
+proc say (line : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+  host_console
+    APartial
+    (Result IOError Unit)
+    (write ConsoleStream.Stdout (bytes_concat line (bytes_encode "\n")))
+
+fn stop (code : UInt8) : HostIO APartial ExitCode =
+  host_pure APartial ExitCode (ExitCode.Failure code)

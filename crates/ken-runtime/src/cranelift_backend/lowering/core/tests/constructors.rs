@@ -295,6 +295,8 @@ fn run_dynamic_constructor_dispatch_fixture(
     };
     let mut compiler = Lowering {
         scalar_operand_refused: false,
+        arms_with_suffix: Default::default(),
+        forced_carrier_joins: Default::default(),
         refused_scalar_join: None,
         grafted_spine_builder: None,
         grafted_spine_graph: None,
@@ -2383,6 +2385,8 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
 ) -> Lowering<'src> {
     Lowering {
         scalar_operand_refused: false,
+        arms_with_suffix: Default::default(),
+        forced_carrier_joins: Default::default(),
         refused_scalar_join: None,
         grafted_spine_builder: None,
         grafted_spine_graph: None,

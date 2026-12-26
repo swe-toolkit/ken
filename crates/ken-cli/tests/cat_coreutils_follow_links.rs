@@ -522,7 +522,7 @@ const READING: &[Row] = &[
         "away",
         2,
         "",
-        "ls: cannot open directory 'away': Capability denied\n",
+        "ls: cannot access 'away': Capability denied\n",
         &[],
     ),
     ("ls", "ld", 0, "f\ns\n", "", &[]),
@@ -532,7 +532,7 @@ const READING: &[Row] = &[
         "awayd",
         2,
         "",
-        "ls: cannot open directory 'awayd': Capability denied\n",
+        "ls: cannot access 'awayd': Capability denied\n",
         &[],
     ),
     (
@@ -541,6 +541,39 @@ const READING: &[Row] = &[
         2,
         "",
         "ls: cannot access 'dl/': No such file or directory\n",
+        &[],
+    ),
+    // A link that leads through a file, and a link to such a link.
+    (
+        "ls",
+        "lk",
+        2,
+        "",
+        "ls: cannot access 'lk': Not a directory\n",
+        &[],
+    ),
+    (
+        "ls",
+        "lx",
+        2,
+        "",
+        "ls: cannot access 'lx': Not a directory\n",
+        &[],
+    ),
+    (
+        "ls",
+        "llk",
+        2,
+        "",
+        "ls: cannot access 'llk': Not a directory\n",
+        &[],
+    ),
+    (
+        "ls",
+        "lx f lk ld dl loop",
+        2,
+        "dl\nf\nloop\n\nld:\nf\ns\n",
+        "ls: cannot access 'lx': Not a directory\nls: cannot access 'lk': Not a directory\n",
         &[],
     ),
     (
@@ -781,7 +814,7 @@ const WRITING: &[Row] = &[
 ];
 
 /// What each link leads to, and its name.
-const LINKS: [(&str, &str); 14] = [
+const LINKS: [(&str, &str); 17] = [
     ("f", "l"),
     ("f", "laa"),
     ("f", "l0"),
@@ -796,6 +829,9 @@ const LINKS: [(&str, &str); 14] = [
     ("../out/f", "away0"),
     ("d", "ld"),
     ("../out", "awayd"),
+    ("f/", "lk"),
+    ("f/x", "lx"),
+    ("lk", "llk"),
 ];
 
 /// Makes `base/in`, the working directory of a row, and `base/out` beside it.
@@ -1073,7 +1109,8 @@ fn column_tools_follow_links() {
 }
 
 /// AC-1. Promise class: as for `encoders_and_sums_follow_links`. GNU `ls` prints
-/// the name of a link that leads nowhere or to itself.
+/// the name of a link that leads nowhere or to itself, and reports one that leads
+/// through a file (APP-COREUTILS-LS-HEAD-SPLIT-DIFFERENCES AC-1).
 #[test]
 fn sorted_inputs_and_folders_follow_links() {
     check(&[

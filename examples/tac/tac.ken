@@ -86,8 +86,8 @@ proc tac_files
         (λoutcome.
           match outcome {
             FileUnopenable cause ↦ report cap (cannot_open path cause) rest;
-            FileUnreadable why ↦ report cap (read_error path why) rest;
-            FileExceeded ↦
+            FileUnreadable _ why ↦ report cap (read_error path why) rest;
+            FileExceeded _ ↦
               report cap (bytes_concat (t "file exceeds the requested range: ") path) rest;
             FileFolded contents ↦ emit cap status (reverse (List UInt8) (lines contents)) rest
           })

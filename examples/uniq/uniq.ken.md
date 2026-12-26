@@ -55,34 +55,44 @@ If `_POSIX2_VERSION` is a number from 200112 to 200808, `+N` is a file name.
 ```ken
 program capabilities FS AFull FollowWithinScope
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze)
+import Capability.System.Buffer (BufferHandle)
 
-import Capability.System.ErrorText (io_error_text, resource_io_error)
+import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
-import Capability.System.IO (readAt, writeBytesAt)
+import Capability.System.IO
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readFileChunk,
+    readStdinChunk,
+    repeat_turns,
+    writeBytesAt)
 
 import Capability.System.Resource
-  (ResourceBodyErr,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
-    ResourceBracketResult,
+  (ResourceBracketResult,
+    ResourceEnd,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
+    resource_as_error,
+    resource_bracket_end,
     withBuffer,
     withResource)
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Data.Collections.Derived (filter)
-
-import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -909,9 +919,9 @@ data Group = NoGroup | MkGroup Bytes Bytes Int
 data Seen = MkSeen Bool Group
 
 -- What is seen now, and what to print, newest first.
-data Turn = MkTurn Seen (List Bytes)
+data Printed = MkPrinted Seen (List Bytes)
 
-fn after_line (plan : Plan) (seen : Seen) (line : Bytes) (out : List Bytes) : Turn =
+fn after_line (plan : Plan) (seen : Seen) (line : Bytes) (out : List Bytes) : Printed =
   match plan {
     MkPlan report compared nul ↦
       match seen {
@@ -938,13 +948,14 @@ fn first_line
       (line : Bytes)
       (key : Bytes)
       (out : List Bytes)
-    : Turn =
+    : Printed =
   match report {
-    Firsts ↦ MkTurn (MkSeen spaced (MkGroup line key 1)) (Cons Bytes (with_end nul line) out);
-    Chosen _ _ _ ↦ MkTurn (MkSeen spaced (MkGroup line key 1)) out;
-    Repeats _ _ ↦ MkTurn (MkSeen spaced (MkGroup line key 1)) out;
+    Firsts ↦
+      MkPrinted (MkSeen spaced (MkGroup line key 1)) (Cons Bytes (with_end nul line) out);
+    Chosen _ _ _ ↦ MkPrinted (MkSeen spaced (MkGroup line key 1)) out;
+    Repeats _ _ ↦ MkPrinted (MkSeen spaced (MkGroup line key 1)) out;
     Groups method ↦
-      MkTurn
+      MkPrinted
         (MkSeen True (MkGroup line key 1))
         (Cons Bytes (with_end nul line) (gap method nul spaced out))
   }
@@ -956,18 +967,18 @@ fn next_line
       (group : Group)
       (line : Bytes)
       (out : List Bytes)
-    : Turn =
+    : Printed =
   match group {
-    NoGroup ↦ MkTurn (MkSeen spaced group) out;
+    NoGroup ↦ MkPrinted (MkSeen spaced group) out;
     MkGroup held key count ↦
       let more : Int =
         add_int count 1
       in
         match report {
-          Firsts ↦ MkTurn (MkSeen spaced group) out;
-          Chosen _ _ _ ↦ MkTurn (MkSeen spaced (MkGroup held key more)) out;
+          Firsts ↦ MkPrinted (MkSeen spaced group) out;
+          Chosen _ _ _ ↦ MkPrinted (MkSeen spaced (MkGroup held key more)) out;
           Repeats method _ ↦
-            MkTurn
+            MkPrinted
               (MkSeen True (MkGroup line key more))
               (Cons
                 Bytes
@@ -976,7 +987,7 @@ fn next_line
                   1 ↦ gap method nul spaced out;
                   _ ↦ out
                 }));
-          Groups _ ↦ MkTurn (MkSeen spaced group) (Cons Bytes (with_end nul line) out)
+          Groups _ ↦ MkPrinted (MkSeen spaced group) (Cons Bytes (with_end nul line) out)
         }
   }
 
@@ -1097,7 +1108,7 @@ fn take_lines
           match after_line plan seen
             (bytes_concat text (part chunk start (sub_int at start)))
             out {
-            MkTurn next more ↦
+            MkPrinted next more ↦
               take_lines plan next b"" chunk (add_int at 1) (add_int at 1) rest more
           }
       }
@@ -1132,14 +1143,14 @@ fn at_end (plan : Plan) (carry : Carry) : Bytes =
   match carry {
     MkCarry seen text ↦
       match eq_int (bytes_length text) 0 {
-        True ↦ last_output plan (MkTurn seen (Nil Bytes));
+        True ↦ last_output plan (MkPrinted seen (Nil Bytes));
         False ↦ last_output plan (after_line plan seen text (Nil Bytes))
       }
   }
 
-fn last_output (plan : Plan) (turn : Turn) : Bytes =
+fn last_output (plan : Plan) (turn : Printed) : Bytes =
   match turn {
-    MkTurn (MkSeen spaced group) out ↦
+    MkPrinted (MkSeen spaced group) out ↦
       match plan {
         MkPlan report _ nul ↦
           in_order (group_ended report nul group out) (last_gap report nul spaced)
@@ -1184,17 +1195,13 @@ fn last_gap (report : Report) (nul : Bool) (spaced : Bool) : Bytes =
 
 ## Copying
 
-`copy` reads a chunk, writes what it causes to be printed, and goes on. It is
+`copy_chunk` reads a chunk, writes what it causes to be printed, and goes on. It is
 given the reading and the writing as functions, so files and standard streams
-share one loop. The loop is structural recursion on a closed depth, as in
-`Capability.System.IO.readRange`: each level runs the level below it twice, so
-54 levels make at most 2^54 reads.
+share one loop, `repeat_turns` from `Capability.System.IO`.
 
 ```ken
-data Chunk = Octets Bytes | EndOfInput | ReadFailed Bytes
-
 -- The chunk at an offset.
-const Source : Type = Int → HostIO AFull Chunk
+const Source : Type = Int → HostIO AFull InputChunk
 
 -- Writes at an offset. None if all was written, or else the reason.
 const Writer : Type = Int → Bytes → HostIO AFull (Option Bytes)
@@ -1204,84 +1211,94 @@ data Place = MkPlace Int Int Carry
 
 data Outcome = Copied | Unreadable Bytes | Unwritable Bytes
 
-proc copy
-      (plan : Plan)
-      (source : Source)
-      (writer : Writer)
-      (depth : Nat)
-      (place : Place)
-      (next : Place → HostIO AFull Outcome)
+proc copy_all
+      (plan : Plan) (source : Source) (writer : Writer)
     : HostIO AFull Outcome
     visits [FS, Console] =
-  match depth {
-    Suc half ↦
-      copy plan source writer half place (λreached. copy plan source writer half reached next);
-    Zero ↦
-      match place {
-        MkPlace offset written carry ↦
-          host_bind
-            AFull
-            Chunk
-            Outcome
-            (source offset)
-            (λchunk.
-              match chunk {
-                EndOfInput ↦
-                  send writer written (at_end plan carry) (host_pure AFull Outcome Copied);
-                ReadFailed why ↦
+  host_bind
+    AFull
+    (Turn Place Outcome)
+    Outcome
+    (repeat_turns
+      AFull
+      Place
+      Outcome
+      (copy_chunk plan source writer)
+      loop_doublings
+      (MkPlace 0 0 nothing_seen))
+    (λturn.
+      host_pure
+        AFull
+        Outcome
+        (match turn {
+          Done outcome ↦ outcome;
+          Again _ ↦ Unreadable file_too_large
+        }))
+
+proc copy_chunk
+      (plan : Plan) (source : Source) (writer : Writer) (place : Place)
+    : HostIO AFull (Turn Place Outcome)
+    visits [FS, Console] =
+  match place {
+    MkPlace offset written carry ↦
+      host_bind
+        AFull
+        InputChunk
+        (Turn Place Outcome)
+        (source offset)
+        (λchunk.
+          match chunk {
+            InputEnd ↦ send writer written (at_end plan carry) (Done Place Outcome Copied);
+            InputFailed e ↦
+              send
+                writer
+                written
+                (at_failure plan carry)
+                (Done Place Outcome (Unreadable (resource_reason e)));
+            InputOctets octets ↦
+              match take_chunk plan carry octets {
+                MkTaken carried out ↦
                   send
                     writer
                     written
-                    (at_failure plan carry)
-                    (host_pure AFull Outcome (Unreadable why));
-                Octets octets ↦
-                  match take_chunk plan carry octets {
-                    MkTaken carried out ↦
-                      send
-                        writer
-                        written
-                        out
-                        (next
-                          (MkPlace
-                            (add_int offset (bytes_length octets))
-                            (add_int written (bytes_length out))
-                            carried))
-                  }
-              })
-      }
+                    out
+                    (Again
+                      Place
+                      Outcome
+                      (MkPlace
+                        (add_int offset (bytes_length octets))
+                        (add_int written (bytes_length out))
+                        carried))
+              }
+          })
   }
 
--- Goes on with `later` once `text` is written.
+-- Goes on with `turn` once `text` is written.
 proc send
-      (writer : Writer) (offset : Int) (text : Bytes) (later : HostIO AFull Outcome)
-    : HostIO AFull Outcome
+      (writer : Writer) (offset : Int) (text : Bytes) (turn : Turn Place Outcome)
+    : HostIO AFull (Turn Place Outcome)
     visits [FS, Console] =
   match eq_int (bytes_length text) 0 {
-    True ↦ later;
+    True ↦ host_pure AFull (Turn Place Outcome) turn;
     False ↦
       host_bind
         AFull
         (Option Bytes)
-        Outcome
+        (Turn Place Outcome)
         (writer offset text)
         (λfailed.
-          match failed {
-            None ↦ later;
-            Some why ↦ host_pure AFull Outcome (Unwritable why)
-          })
+          host_pure
+            AFull
+            (Turn Place Outcome)
+            (match failed {
+              None ↦ turn;
+              Some why ↦ Done Place Outcome (Unwritable why)
+            }))
   }
 
--- Reached only after 2^54 reads.
-fn too_long (_place : Place) : HostIO AFull Outcome =
-  host_pure AFull Outcome (Unreadable too_large)
+const file_too_large : Bytes = errno_text 27
 
-const too_large : Bytes = b"File too large"
-
-const doublings : Nat = mul six (Suc (Suc (Suc six)))
-
-const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
-
--- The octets asked for in one read, and the size of the buffer.
+-- The size of the buffer, and so the most octets that a read gives.
 const chunk_capacity : Int = 4096
 ```
 
@@ -1296,7 +1313,7 @@ tool answers for one itself.
 One buffer serves the reads and the writes, because a chunk leaves it as `Bytes`
 before it is used again. A `withResource` or `withBuffer` whose release fails
 keeps the body's error but not its value, so every body here returns its result
-as an error.
+as an error, with `resource_as_error` from `Capability.System.Resource`.
 
 ```ken
 proc with_buffer
@@ -1312,21 +1329,19 @@ proc with_buffer
       ExitCode
       ExitCode
       chunk_capacity
-      (λbuffer. as_error ExitCode (body buffer)))
+      (λbuffer. resource_as_error AFull ExitCode (body buffer)))
     (λdone.
       match done {
         Err e ↦ complain (resource_reason e);
         Ok bracket ↦
-          match bracket_end ExitCode bracket {
-            MkEnd code _ ↦
-              host_pure
-                AFull
-                ExitCode
-                (match code {
-                  None ↦ ExitCode.Failure 1;
-                  Some given ↦ given
-                })
-          }
+          host_pure
+            AFull
+            ExitCode
+            (match resource_bracket_end ExitCode bracket {
+              ResourceReleased code ↦ code;
+              ResourceUnreleased code _ ↦ code;
+              ResourceNoValue _ ↦ ExitCode.Failure 1
+            })
       })
 
 proc uniq_job
@@ -1336,7 +1351,7 @@ proc uniq_job
   match job {
     MkJob plan input output ↦
       match input {
-        b"-" ↦ to_output cap plan input output buffer (λoffset. stdin_chunk offset);
+        b"-" ↦ to_output cap plan input output buffer (λ_. readStdinChunk AFull);
         b"" ↦ complain (about input (io_error_text IOError.NotFound));
         _ ↦
           host_bind
@@ -1351,26 +1366,18 @@ proc uniq_job
               input
               ResourceOpenMode.ResourceRead
               (λfile.
-                as_error
+                resource_as_error
+                  AFull
                   ExitCode
-                  (to_output cap plan input output buffer (file_chunk file buffer))))
+                  (to_output cap plan input output buffer (readFileChunk AFull file buffer))))
             (λdone.
               match done {
                 Err (MkFileError _ _ cause) ↦ complain (about input (io_error_text cause));
                 Ok bracket ↦
-                  match bracket_end ExitCode bracket {
-                    MkEnd code unreleased ↦
-                      match unreleased {
-                        Some e ↦ complain (read_error input (resource_reason e));
-                        None ↦
-                          host_pure
-                            AFull
-                            ExitCode
-                            (match code {
-                              None ↦ ExitCode.Failure 1;
-                              Some given ↦ given
-                            })
-                      }
+                  match resource_bracket_end ExitCode bracket {
+                    ResourceReleased code ↦ host_pure AFull ExitCode code;
+                    ResourceUnreleased _ e ↦ complain (read_error input (resource_reason e));
+                    ResourceNoValue e ↦ complain (read_error input (resource_reason e))
                   }
               })
       }
@@ -1406,37 +1413,25 @@ proc to_output
           cap
           output
           (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
-          (λfile. as_error Outcome (copy_all plan source (write_file file buffer))))
+          (λfile.
+            resource_as_error AFull Outcome (copy_all plan source (write_file file buffer))))
         (λdone.
           match done {
             Err (MkFileError _ _ cause) ↦ complain (about output (io_error_text cause));
-            Ok bracket ↦ finish input (closed_output (bracket_end Outcome bracket))
+            Ok bracket ↦ finish input (closed_output (resource_bracket_end Outcome bracket))
           })
   }
 
-proc copy_all
-      (plan : Plan) (source : Source) (writer : Writer)
-    : HostIO AFull Outcome
-    visits [FS, Console] =
-  copy plan source writer doublings (MkPlace 0 0 nothing_seen) (λplace. too_long place)
-
 -- A failed close is a failed write, unless something failed before it.
-fn closed_output (ended : End Outcome) : Outcome =
+fn closed_output (ended : ResourceEnd Outcome) : Outcome =
   match ended {
-    MkEnd outcome unreleased ↦
+    ResourceReleased outcome ↦ outcome;
+    ResourceNoValue e ↦ Unwritable (resource_reason e);
+    ResourceUnreleased outcome e ↦
       match outcome {
-        Some (Unreadable why) ↦ Unreadable why;
-        Some (Unwritable why) ↦ Unwritable why;
-        Some Copied ↦
-          match unreleased {
-            None ↦ Copied;
-            Some e ↦ Unwritable (resource_reason e)
-          };
-        None ↦
-          match unreleased {
-            None ↦ Unwritable b"Unrecognized error";
-            Some e ↦ Unwritable (resource_reason e)
-          }
+        Copied ↦ Unwritable (resource_reason e);
+        Unreadable why ↦ Unreadable why;
+        Unwritable why ↦ Unwritable why
       }
   }
 
@@ -1446,83 +1441,15 @@ proc finish (input : Bytes) (outcome : Outcome) : HostIO AFull ExitCode visits [
     Unreadable why ↦ complain (read_error input why);
     Unwritable why ↦ complain (bytes_concat b"write error: " why)
   }
-
--- The value a body returned, and the error of a failed release.
-data End r = MkEnd (Option r) (Option ResourceError)
-
-fn bracket_end (r : Type) (bracket : ResourceBracketResult r r) : End r =
-  match bracket {
-    ResourceBracketOk value ↦ MkEnd r (Some r value) (None ResourceError);
-    ResourceBracketBodyError value ↦ MkEnd r (Some r value) (None ResourceError);
-    ResourceBracketReleaseError e ↦ MkEnd r (None r) (Some ResourceError e);
-    ResourceBracketBodyAndReleaseError value e ↦ MkEnd r (Some r value) (Some ResourceError e)
-  }
-
-proc as_error
-      (r : Type) (action : HostIO AFull r)
-    : HostIO AFull (ResourceBodyResult r r)
-    visits [FS, Console] =
-  host_bind
-    AFull
-    r
-    (ResourceBodyResult r r)
-    action
-    (λvalue. host_pure AFull (ResourceBodyResult r r) (ResourceBodyErr r r value))
-```
-
-Standard input has no offset, so its source ignores the one it is given.
-
-```ken
-proc stdin_chunk (_offset : Int) : HostIO AFull Chunk visits [Console] =
-  host_bind
-    AFull
-    (Result IOError ReadResult)
-    Chunk
-    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin chunk_capacity))
-    (λobserved.
-      host_pure
-        AFull
-        Chunk
-        (match observed {
-          Err cause ↦ ReadFailed (io_error_text cause);
-          Ok ReadResult.Eof ↦ EndOfInput;
-          Ok (ReadResult.Chunk octets) ↦ Octets octets
-        }))
-
-proc file_chunk
-      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (offset : Int)
-    : HostIO AFull Chunk
-    visits [FS] =
-  host_bind
-    AFull
-    (Result ResourceError ReadProgress)
-    Chunk
-    (readAt AFull file offset buffer (MkBufferWindow 0 chunk_capacity))
-    (λobserved.
-      match observed {
-        Err e ↦ host_pure AFull Chunk (ReadFailed (resource_reason e));
-        Ok ReadProgress.ReadEof ↦ host_pure AFull Chunk EndOfInput;
-        Ok (ReadProgress.ReadSome span _) ↦
-          host_bind
-            AFull
-            (Result ResourceError Bytes)
-            Chunk
-            (freeze AFull buffer span)
-            (λfrozen.
-              host_pure
-                AFull
-                Chunk
-                (match frozen {
-                  Err e ↦ ReadFailed (resource_reason e);
-                  Ok octets ↦ Octets octets
-                }))
-      })
 ```
 
 `writeBytesAt` takes at most what the buffer holds. A long line makes a longer
-text, so `write_file` cuts it into pieces, with the same kind of loop.
+text, so `write_file` cuts it into pieces and repeats `write_piece`.
 
 ```ken
+-- Where the next piece goes, and what is still to be written.
+data Unwritten = MkUnwritten Int Bytes
+
 proc write_file
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
@@ -1530,67 +1457,68 @@ proc write_file
       (text : Bytes)
     : HostIO AFull (Option Bytes)
     visits [FS] =
-  write_pieces
-    file
-    buffer
-    doublings
-    offset
-    text
-    (λ_ _. host_pure AFull (Option Bytes) (Some Bytes too_large))
-
-proc write_pieces
-      (file : Resource ResourceKind.FsHandle)
-      (buffer : BufferHandle)
-      (depth : Nat)
-      (offset : Int)
-      (text : Bytes)
-      (next : Int → Bytes → HostIO AFull (Option Bytes))
-    : HostIO AFull (Option Bytes)
-    visits [FS] =
-  match depth {
-    Suc half ↦
-      write_pieces
-        file
-        buffer
-        half
-        offset
-        text
-        (λreached left. write_pieces file buffer half reached left next);
-    Zero ↦
-      let left : Int =
-        sub_int (bytes_length text) chunk_capacity
-      in
-        match leq_int left 0 {
-          True ↦
-            write_piece file buffer offset text (host_pure AFull (Option Bytes) (None Bytes));
-          False ↦
-            write_piece
-              file
-              buffer
-              offset
-              (part text 0 chunk_capacity)
-              (next (add_int offset chunk_capacity) (part text chunk_capacity left))
-        }
-  }
-
-proc write_piece
-      (file : Resource ResourceKind.FsHandle)
-      (buffer : BufferHandle)
-      (offset : Int)
-      (piece : Bytes)
-      (later : HostIO AFull (Option Bytes))
-    : HostIO AFull (Option Bytes)
-    visits [FS] =
   host_bind
     AFull
-    (Result ResourceError Unit)
+    (Turn Unwritten (Option Bytes))
     (Option Bytes)
-    (writeBytesAt AFull file offset buffer piece)
-    (λwritten.
-      match written {
-        Err e ↦ host_pure AFull (Option Bytes) (Some Bytes (resource_reason e));
-        Ok _ ↦ later
-      })
+    (repeat_turns
+      AFull
+      Unwritten
+      (Option Bytes)
+      (write_piece file buffer)
+      loop_doublings
+      (MkUnwritten offset text))
+    (λturn.
+      host_pure
+        AFull
+        (Option Bytes)
+        (match turn {
+          Done failed ↦ failed;
+          Again _ ↦ Some Bytes file_too_large
+        }))
+
+proc write_piece
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (unwritten : Unwritten)
+    : HostIO AFull (Turn Unwritten (Option Bytes))
+    visits [FS] =
+  match unwritten {
+    MkUnwritten offset text ↦
+      let
+        left : Int = sub_int (bytes_length text) chunk_capacity;
+        last : Bool = leq_int left 0
+      in
+        host_bind
+          AFull
+          (Result ResourceError Unit)
+          (Turn Unwritten (Option Bytes))
+          (writeBytesAt
+            AFull
+            file
+            offset
+            buffer
+            (match last {
+              True ↦ text;
+              False ↦ part text 0 chunk_capacity
+            }))
+          (λwritten.
+            host_pure
+              AFull
+              (Turn Unwritten (Option Bytes))
+              (match written {
+                Err e ↦ Done Unwritten (Option Bytes) (Some Bytes (resource_reason e));
+                Ok _ ↦
+                  match last {
+                    True ↦ Done Unwritten (Option Bytes) (None Bytes);
+                    False ↦
+                      Again
+                        Unwritten
+                        (Option Bytes)
+                        (MkUnwritten
+                          (add_int offset chunk_capacity)
+                          (part text chunk_capacity left))
+                  }
+              }))
+  }
 
 proc put (text : Bytes) : HostIO AFull (Option Bytes) visits [Console] =
   host_bind
@@ -1690,8 +1618,11 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.
 
-One limit has no row. An input that takes 2^54 reads or more prints
-`File too large`.
+One limit has no row. An input that takes more than 2^54 reads prints
+`File too large`, with exit 1. No real run gets there. Under `ken run` a read of a
+single octet took 0.05 seconds of processor time, so the limit is over 20 million
+years away. A text is written to a file in at most 2^54 pieces of 4096 octets, and
+no memory holds one that is longer.
 
 ## What is proved elsewhere
 
@@ -1734,11 +1665,9 @@ that this file replaces took 954 MiB and 78 s for 64 KiB.
 
 ## Authoring findings
 
-- **The native build gave no answer.** `ken native-build` was stopped after 40
-  minutes, with no program and no diagnostic. The same happened with
-  `examples/wc` and `examples/mv`. Whether the cause is the same is not known.
-  The tool runs in the interpreter and makes no native claim.
-- **Copied code.** The option loop follows `examples/wc`, `with_buffer`,
-  `bracket_end` and `as_error` follow `examples/split`, and the loop over chunks
-  follows `examples/unexpand`. No catalog package holds an option parser, a loop
-  over standard input or a write of more octets than a buffer holds.
+- **The native build is refused.** `ken native-build` ends after about eight minutes
+  with `E0079`, `performed_call_scrutinee_not_direct`. `examples/tee` is refused
+  in the same words. The tool runs in the interpreter and makes no native claim.
+- **Copied code.** The option loop follows `examples/wc`, and `with_buffer` follows
+  `examples/split`. No catalog package holds an option parser, or a write of more
+  octets than a buffer holds.

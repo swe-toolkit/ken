@@ -49,11 +49,11 @@ environment, even empty, the first operand ends the options.
 ```ken
 program capabilities FS APartial FollowWithinScope
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze)
+import Capability.System.Buffer (BufferHandle)
 
 import Capability.System.ErrorText
   (LostOutput,
@@ -65,16 +65,26 @@ import Capability.System.ErrorText
     resource_io_error,
     write_error_text)
 
-import Capability.System.IO (readAt)
+import Capability.System.IO
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readFileChunk,
+    readStdinChunk,
+    repeat_turns)
 
 import Capability.System.Resource
-  (ResourceBodyErr,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
-    ResourceBracketResult,
+  (ResourceBracketResult,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
+    resource_as_error,
+    resource_bracket_end,
     withBuffer,
     withResource)
 
@@ -83,8 +93,6 @@ import Core.Classes.LawfulClasses (bytes_deceq_eq)
 import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Collections.Derived (filter, list_append)
-
-import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -531,7 +539,8 @@ fn joined (parts : List Bytes) : Bytes =
 N is decimal digits, after a `-` for all but the last N. As in GNU, blanks and
 one `+` may come before the digits. N may end in a unit, and a unit with nothing
 before it means one of it: `b` is 512, a letter is a power of 1024, also written
-with `iB`, and a letter with `B` is a power of 1000. `K` and `M` may be small.
+with `iB`, and a letter with `B` or `D` is a power of 1000. `K` and `M` may be
+small.
 
 Numbers are `Int`, which has no largest value.
 
@@ -620,6 +629,7 @@ fn in_units (number : Int) (letter : UInt8) (ending : Bytes) : Option Int =
         b"" ↦ scaled number 1024 letter unit_letters;
         b"iB" ↦ scaled number 1024 letter unit_letters;
         b"B" ↦ scaled number 1000 letter unit_letters;
+        b"D" ↦ scaled number 1000 letter unit_letters;
         _ ↦ None Int
       }
   }
@@ -677,6 +687,12 @@ them.
   of N whole items before it is not among the last N, so that one is written. The
   others are held. At the end of the input the held items are the last ones, and
   they are dropped.
+
+GNU does not read at all for all but the last N from N = 2^64 - 1 on, whatever N
+counts. No input has more items than that, so nothing is owed, and
+`all_but_items` says so. It shows only where a read would fail: `head -n -16E d`
+of a directory `d` prints nothing and exits 0, and `head -n -15E d` reports `Is a
+directory`. The first N are read however large N is.
 
 So the tool holds at most N whole items and one that has not ended, and never the
 whole input unless N asks for that. The number itself is only compared and
@@ -754,8 +770,15 @@ fn first_items (count : Int) : Owed =
 fn all_but_items (count : Int) : Owed =
   match leq_int count 0 {
     True ↦ Everything;
-    False ↦ AllBut count (MkQueue 0 (Nil (List UInt8)) (Nil (List UInt8))) (Nil UInt8)
+    False ↦
+      match leq_int unreachable count {
+        True ↦ Nothing;
+        False ↦ AllBut count (MkQueue 0 (Nil (List UInt8)) (Nil (List UInt8))) (Nil UInt8)
+      }
   }
+
+-- 2^64 - 1. No input has more items.
+const unreachable : Int = 18446744073709551615
 
 -- The octet joins the current item, and the item the queue if it ends here.
 fn hold
@@ -1014,7 +1037,8 @@ A file that cannot be opened is reported and has no header. One that opens and
 cannot be read, such as a directory, has a header and a message. The run goes on
 after both. The first header has no empty line before it.
 
-If nothing is owed from the start, as with `-n 0`, a file is opened and not read.
+If nothing is owed from the start, as with `-n 0` or `-n -16E`, a file is opened
+and not read.
 
 ```ken
 -- The item, what is owed at the start of each operand, and whether to write
@@ -1081,26 +1105,18 @@ proc head_buffered
       ExitCode
       chunk_capacity
       (λbuffer.
-        as_error
+        resource_as_error
+          APartial
           ExitCode
           (head_each cap plan buffer (MkProgress False True nothing_written b"") names)))
     (λdone.
       match done {
         Err e ↦ complain (resource_reason e);
         Ok bracket ↦
-          match bracket_end ExitCode bracket {
-            MkEnd code unreleased ↦
-              match unreleased {
-                Some e ↦ complain (resource_reason e);
-                None ↦
-                  host_pure
-                    APartial
-                    ExitCode
-                    (match code {
-                      None ↦ ExitCode.Failure 1;
-                      Some given ↦ given
-                    })
-              }
+          match resource_bracket_end ExitCode bracket {
+            ResourceReleased code ↦ host_pure APartial ExitCode code;
+            ResourceUnreleased _ e ↦ complain (resource_reason e);
+            ResourceNoValue e ↦ complain (resource_reason e)
           }
       })
 
@@ -1146,7 +1162,7 @@ proc head_operand
         MkProgress headed fine output unused ↦
           head_source
             plan
-            (λ_. stdin_chunk)
+            (λ_. readStdinChunk APartial)
             b"standard input"
             unused
             (MkProgress headed fine output b"")
@@ -1164,17 +1180,19 @@ proc head_operand
           cap
           name
           ResourceOpenMode.ResourceRead
-          (λfile. as_error Went (head_file plan name progress (file_chunk file buffer))))
+          (λfile.
+            resource_as_error
+              APartial
+              Went
+              (head_file plan name progress (readFileChunk APartial file buffer))))
         (λdone.
           match done {
             Err (MkFileError _ _ cause) ↦ failed (cannot_open name cause) progress;
             Ok bracket ↦
-              match bracket_end Went bracket {
-                MkEnd went unreleased ↦
-                  match went {
-                    Some known ↦ closed name unreleased known;
-                    None ↦ closed name unreleased (GoneOn progress)
-                  }
+              match resource_bracket_end Went bracket {
+                ResourceReleased went ↦ host_pure APartial Went went;
+                ResourceUnreleased went e ↦ not_closed name e went;
+                ResourceNoValue e ↦ not_closed name e (GoneOn progress)
               }
           })
   }
@@ -1203,17 +1221,13 @@ proc head_file
   }
 
 -- Failing to close a file is reported as failing to read it.
-proc closed
-      (name : Bytes) (unreleased : Option ResourceError) (went : Went)
+proc not_closed
+      (name : Bytes) (e : ResourceError) (went : Went)
     : HostIO APartial Went
     visits [Console] =
-  match unreleased {
-    None ↦ host_pure APartial Went went;
-    Some e ↦
-      match went {
-        Halted halt ↦ host_pure APartial Went (Halted halt);
-        GoneOn progress ↦ failed (cannot_read name (resource_reason e)) progress
-      }
+  match went {
+    Halted halt ↦ host_pure APartial Went (Halted halt);
+    GoneOn progress ↦ failed (cannot_read name (resource_reason e)) progress
   }
 
 -- Writes the header and then what is owed of one source. `held` was read before
@@ -1242,12 +1256,7 @@ proc head_source
                     APartial
                     Copied
                     Went
-                    (copy
-                      item
-                      source
-                      endless
-                      (MkCopying owed held 0 ready)
-                      (λreached. host_pure APartial Copied (too_long reached)))
+                    (copy item source (MkCopying owed held 0 ready))
                     (λcopied.
                       match copied {
                         CopyHalted halt ↦ host_pure APartial Went (Halted halt);
@@ -1305,19 +1314,15 @@ an input that never ends does end.
 If the last octet that is owed is not the last of its chunk, the rest of the chunk
 is kept, and a second `-` starts with it, as GNU does for a regular file.
 
-`copy` is structural recursion on a closed depth, as in
-`Capability.System.IO.readRange`: each level runs the level below it twice, so 54
-levels allow `2^54` reads. A `withResource` or `withBuffer` whose release fails
-keeps the body's error but not its value, so every body here returns its result
-as an error.
+`copy` is `repeat_turns` from `Capability.System.IO`, with its bound of 2^54 reads.
+A `withResource` or `withBuffer` whose release fails keeps the body's error but not
+its value, so every body here returns its result with `resource_as_error`.
 
 ```ken
 const chunk_capacity : Int = 4096
 
-data Chunk = EndOfInput | Read Bytes | NotRead Bytes
-
 -- Reads the chunk at an offset. Standard input ignores the offset.
-const Source : Type = Int → HostIO APartial Chunk
+const Source : Type = Int → HostIO APartial InputChunk
 
 -- What is owed, octets that were read and not used yet, the offset of the next
 -- read, and the record of standard output.
@@ -1328,66 +1333,81 @@ data Copying = MkCopying Owed Bytes Int Output
 data Copied = MkCopied Output Bytes (Option Bytes) | CopyHalted Halt
 
 proc copy
-      (item : Item)
-      (source : Source)
-      (depth : Nat)
-      (copying : Copying)
-      (next : Copying → HostIO APartial Copied)
+      (item : Item) (source : Source) (copying : Copying)
     : HostIO APartial Copied
     visits [FS, Console] =
-  match depth {
-    Suc half ↦ copy item source half copying (λreached. copy item source half reached next);
-    Zero ↦
-      match copying {
-        MkCopying owed held offset output ↦
-          match owed {
-            Nothing ↦ host_pure APartial Copied (MkCopied output held (None Bytes));
-            Everything ↦ copy_chunk item source copying next;
-            First _ ↦ copy_chunk item source copying next;
-            AllBut _ _ _ ↦ copy_chunk item source copying next
-          }
+  host_bind
+    APartial
+    (Turn Copying Copied)
+    Copied
+    (repeat_turns APartial Copying Copied (copy_turn item source) loop_doublings copying)
+    (λturn.
+      host_pure
+        APartial
+        Copied
+        (match turn {
+          Done copied ↦ copied;
+          Again reached ↦ too_long reached
+        }))
+
+proc copy_turn
+      (item : Item) (source : Source) (copying : Copying)
+    : HostIO APartial (Turn Copying Copied)
+    visits [FS, Console] =
+  match copying {
+    MkCopying owed held offset output ↦
+      match owed {
+        Nothing ↦ copied (MkCopied output held (None Bytes));
+        Everything ↦ copy_chunk item source copying;
+        First _ ↦ copy_chunk item source copying;
+        AllBut _ _ _ ↦ copy_chunk item source copying
       }
   }
 
+fn copied (value : Copied) : HostIO APartial (Turn Copying Copied) =
+  host_pure APartial (Turn Copying Copied) (Done Copying Copied value)
+
 proc copy_chunk
-      (item : Item)
-      (source : Source)
-      (copying : Copying)
-      (next : Copying → HostIO APartial Copied)
-    : HostIO APartial Copied
+      (item : Item) (source : Source) (copying : Copying)
+    : HostIO APartial (Turn Copying Copied)
     visits [FS, Console] =
   match copying {
     MkCopying owed held offset output ↦
       host_bind
         APartial
-        Chunk
-        Copied
+        InputChunk
+        (Turn Copying Copied)
         (match held {
           b"" ↦ source offset;
-          _ ↦ host_pure APartial Chunk (Read held)
+          _ ↦ host_pure APartial InputChunk (InputOctets held)
         })
         (λobserved.
           match observed {
-            EndOfInput ↦ host_pure APartial Copied (MkCopied output b"" (None Bytes));
-            NotRead why ↦ host_pure APartial Copied (MkCopied output b"" (Some Bytes why));
-            Read chunk ↦
+            InputEnd ↦ copied (MkCopied output b"" (None Bytes));
+            InputFailed e ↦ copied (MkCopied output b"" (Some Bytes (resource_reason e)));
+            InputOctets chunk ↦
               match select item owed chunk {
                 MkSelected text still ↦
                   host_bind
                     APartial
                     (Result Halt Output)
-                    Copied
+                    (Turn Copying Copied)
                     (put text output)
                     (λsent.
                       match sent {
-                        Err halt ↦ host_pure APartial Copied (CopyHalted halt);
+                        Err halt ↦ copied (CopyHalted halt);
                         Ok last ↦
-                          next
-                            (MkCopying
-                              still
-                              (unused_part still chunk (bytes_length text))
-                              (add_int offset (bytes_length chunk))
-                              last)
+                          host_pure
+                            APartial
+                            (Turn Copying Copied)
+                            (Again
+                              Copying
+                              Copied
+                              (MkCopying
+                                still
+                                (unused_part still chunk (bytes_length text))
+                                (add_int offset (bytes_length chunk))
+                                last))
                       })
               }
           })
@@ -1410,80 +1430,6 @@ fn too_long (reached : Copying) : Copied =
   match reached {
     MkCopying _ held _ output ↦ MkCopied output held (Some Bytes b"File too large")
   }
-
-const endless : Nat = mul six (Suc (Suc (Suc six)))
-
-const six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
-
-proc stdin_chunk : HostIO APartial Chunk visits [Console] =
-  host_bind
-    APartial
-    (Result IOError ReadResult)
-    Chunk
-    (host_console
-      APartial
-      (Result IOError ReadResult)
-      (read ConsoleStream.Stdin chunk_capacity))
-    (λobserved.
-      host_pure
-        APartial
-        Chunk
-        (match observed {
-          Err cause ↦ NotRead (io_error_text cause);
-          Ok ReadResult.Eof ↦ EndOfInput;
-          Ok (ReadResult.Chunk octets) ↦ Read octets
-        }))
-
-proc file_chunk
-      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (offset : Int)
-    : HostIO APartial Chunk
-    visits [FS] =
-  host_bind
-    APartial
-    (Result ResourceError ReadProgress)
-    Chunk
-    (readAt APartial file offset buffer (MkBufferWindow 0 chunk_capacity))
-    (λobserved.
-      match observed {
-        Err e ↦ host_pure APartial Chunk (NotRead (resource_reason e));
-        Ok ReadProgress.ReadEof ↦ host_pure APartial Chunk EndOfInput;
-        Ok (ReadProgress.ReadSome span _) ↦
-          host_bind
-            APartial
-            (Result ResourceError Bytes)
-            Chunk
-            (freeze APartial buffer span)
-            (λfrozen.
-              host_pure
-                APartial
-                Chunk
-                (match frozen {
-                  Err e ↦ NotRead (resource_reason e);
-                  Ok octets ↦ Read octets
-                }))
-      })
-
--- The value a body returned, and the error of a failed release.
-data End r = MkEnd (Option r) (Option ResourceError)
-
-fn bracket_end (r : Type) (bracket : ResourceBracketResult r r) : End r =
-  match bracket {
-    ResourceBracketOk value ↦ MkEnd r (Some r value) (None ResourceError);
-    ResourceBracketBodyError value ↦ MkEnd r (Some r value) (None ResourceError);
-    ResourceBracketReleaseError e ↦ MkEnd r (None r) (Some ResourceError e);
-    ResourceBracketBodyAndReleaseError value e ↦ MkEnd r (Some r value) (Some ResourceError e)
-  }
-
-proc as_error
-      (r : Type) (action : HostIO APartial r)
-    : HostIO APartial (ResourceBodyResult r r)
-    visits [FS, Console] =
-  host_bind
-    APartial
-    r
-    (ResourceBodyResult r r)
-    action
-    (λvalue. host_pure APartial (ResourceBodyResult r r) (ResourceBodyErr r r value))
 ```
 
 ## Output and messages
@@ -1712,6 +1658,5 @@ cost for a list cell and a few calls.
   the host's operation of that name. Nothing said that the name was in use.
 - **`Data.Collections.Derived.reverse` is quadratic.** It appends each item at the
   end. `turned` takes one step for each item.
-- **Copied code.** The option loop follows `examples/wc`, the numbers and the
-  chunks `examples/split`. No catalog package holds an option parser, a loop over
-  standard input or a lookup in an environment.
+- **Copied code.** The option loop follows `examples/wc` and the numbers
+  `examples/split`. No catalog package holds an option parser.

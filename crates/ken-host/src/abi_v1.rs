@@ -66,8 +66,8 @@ pub fn admit_root_execution(
 /// This is runtime-trusted and target-validated evidence, never a Ken proof.
 pub fn observe_effective_uid_v1() -> Result<EffectiveUidSnapshotV1, ()> {
     #[cfg(test)]
-    if let Some(raw) = SCRIPTED_EFFECTIVE_UID_V1.with(std::cell::Cell::get) {
-        return Ok(EffectiveUidSnapshotV1::scripted(raw));
+    if let Some(scripted) = SCRIPTED_EFFECTIVE_UID_V1.with(std::cell::Cell::get) {
+        return scripted.map(EffectiveUidSnapshotV1::scripted);
     }
     #[cfg(target_os = "linux")]
     {
@@ -81,15 +81,24 @@ pub fn observe_effective_uid_v1() -> Result<EffectiveUidSnapshotV1, ()> {
 
 #[cfg(test)]
 thread_local! {
-    static SCRIPTED_EFFECTIVE_UID_V1: std::cell::Cell<Option<u32>> = const {
+    static SCRIPTED_EFFECTIVE_UID_V1: std::cell::Cell<Option<Result<u32, ()>>> = const {
         std::cell::Cell::new(None)
     };
 }
 
 #[cfg(test)]
 pub(crate) fn with_scripted_effective_uid_v1<T>(raw: u32, run: impl FnOnce() -> T) -> T {
+    with_observed_effective_uid_v1(Ok(raw), run)
+}
+
+/// As `with_scripted_effective_uid_v1`; `Err` is a user that is not known.
+#[cfg(test)]
+pub(crate) fn with_observed_effective_uid_v1<T>(
+    observed: Result<u32, ()>,
+    run: impl FnOnce() -> T,
+) -> T {
     SCRIPTED_EFFECTIVE_UID_V1.with(|slot| {
-        let previous = slot.replace(Some(raw));
+        let previous = slot.replace(Some(observed));
         let result = run();
         slot.set(previous);
         result

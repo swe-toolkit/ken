@@ -3736,6 +3736,12 @@ struct Lowering<'a> {
     static_transition_plan: StaticTransitionPlan<'a>,
     /// The sole scalar-admission refusal flag; reset for each scalar operand.
     scalar_operand_refused: bool,
+    /// The run-time branches whose arms are being lowered with the code after
+    /// them, outermost first. `finish_planned_join` takes a branch off.
+    arms_with_suffix: std::cell::RefCell<Vec<StaticOriginId>>,
+    /// The joins an earlier attempt refused; the plan has them as
+    /// `CarrierWord`.
+    forced_carrier_joins: BTreeSet<StaticOriginId>,
     /// Present on every module compile; direct inert test fixtures use None.
     refused_scalar_join: Option<&'a std::cell::RefCell<joins::ScalarJoinRefusals>>,
     pending_vis_record_protocol: Option<PendingVisRecordProtocol>,

@@ -39,7 +39,7 @@ const STACK: usize = 256 * 1024 * 1024;
 
 const HELP: &str = "Try 'wc --help' for more information.\n";
 
-/// What `foldFile` and the tool's own loop ask the host for at a time.
+/// What `foldFile` and `foldStdin` ask the host for at a time.
 const CHUNK: usize = 4096;
 
 /// The files in the folder of every row, besides the folder `d`. `no` is never
@@ -908,10 +908,14 @@ fn ken_run_counts_nothing_when_a_list_in_a_file_fails() {
     assert_eq!(ran, (Some(1), String::new(), message.into()));
 }
 
-/// AC-1. Promise class: normative compatibility vector (GNU's answer for this
-/// list). The first read gives both names, and the second one fails. The row
-/// shows that the tool still counts nothing after a later read. It does not show
-/// what GNU does with a list of more than 10 MiB: GNU counts the names it had.
+/// The host's read after the first `CHUNK` octets of a file fails. A smaller file
+/// is read to its end.
+const SECOND_CHUNK_FAILS: &str =
+    "if (offset == 4096) { errno = EIO; return -1; }\nreturn next(fd, buf, count, offset);";
+
+/// Promise class: normative compatibility vector (GNU's answer for this list).
+/// The first read gives both names, and the second one fails. The row shows
+/// that the tool counts nothing after a later read of a small list either.
 #[test]
 fn ken_run_counts_nothing_when_a_later_read_of_a_list_fails() {
     let failing =
@@ -922,17 +926,53 @@ fn ken_run_counts_nothing_when_a_later_read_of_a_list_fails() {
     assert_eq!(ran, (Some(1), String::new(), message.into()));
 }
 
-/// A divergence. Promise class: normative compatibility vector for the tool's
-/// own answer. The second read of a file fails. GNU prints what it had counted
-/// before that, here `   1 4096 f`, and the same message. The tool prints zeros.
+/// The most octets of a list that GNU reads whole before it counts: 10 MiB.
+const READ_WHOLE: usize = 10_485_760;
+
+/// Runs the tool on a list of `size` octets whose second read fails. The first
+/// chunk holds `a` and the start of a second name, which is a long spelling of
+/// `b` as far as it was read. Gives that name too.
+fn a_list_that_fails(size: usize) -> (String, (Option<i32>, String, String)) {
+    let name = [".//", &"./".repeat((CHUNK - 6) / 2), "b"].concat();
+    let mut list = format!("a\0{name}").into_bytes();
+    assert_eq!(list.len(), CHUNK);
+    list.resize(size, b'z');
+    let ran = with_reads(SECOND_CHUNK_FAILS, &["--files0-from=f"], &list);
+    (name, ran)
+}
+
+/// Promise class: normative compatibility vector (GNU 9.7's answer for this
+/// list, whose second read `strace` made fail). Nothing of the first chunk is
+/// counted. This is the largest list for which that holds: with one octet more
+/// the row below applies.
 #[test]
-fn ken_run_prints_zeros_for_a_file_that_fails_part_way() {
+fn ken_run_counts_nothing_when_the_largest_whole_list_fails() {
+    let (_, ran) = a_list_that_fails(READ_WHOLE);
+    let message = "wc: cannot read file names from 'f'\n";
+    assert_eq!(ran, (Some(1), String::new(), message.into()));
+}
+
+/// Promise class: normative compatibility vector (GNU 9.7's answer for this
+/// list, whose second read `strace` made fail). The list is one octet longer
+/// than the one above, and both names are counted. The size alone decides.
+#[test]
+fn ken_run_counts_the_names_before_a_failure_in_a_large_list() {
+    let (name, (code, stdout, stderr)) = a_list_that_fails(READ_WHOLE + 1);
+    assert_eq!(stderr, "wc: f: read error: Input/output error\n");
+    assert_eq!(stdout, format!("2 3 14 a\n1 3 7 {name}\n3 6 21 total\n"));
+    assert_eq!(code, Some(1));
+}
+
+/// Promise class: normative compatibility vector (GNU's answer, whose second
+/// read was made to fail as well). What was counted before the failure is
+/// printed and is part of the total.
+#[test]
+fn ken_run_counts_what_it_read_of_a_file_that_fails_part_way() {
     let input = [vec![b'x'; CHUNK - 1], b"\nmore".to_vec()].concat();
-    let failing =
-        "if (offset > 0) { errno = EIO; return -1; }\nreturn next(fd, buf, count, offset);";
-    let ran = with_reads(failing, &["-lc", "f"], &input);
+    let ran = with_reads(SECOND_CHUNK_FAILS, &["f", "a"], &input);
     let message = "wc: f: Input/output error\n";
-    assert_eq!(ran, (Some(1), "   0    0 f\n".into(), message.into()));
+    let counts = "   1    1 4096 f\n   2    3   14 a\n   3    4 4110 total\n";
+    assert_eq!(ran, (Some(1), counts.into(), message.into()));
 }
 
 /// A divergence. Promise class: normative compatibility vector for the tool's

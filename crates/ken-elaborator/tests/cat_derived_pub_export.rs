@@ -1,8 +1,9 @@
 //! CAT-DERIVED-PUB-EXPORT acceptance controls.
 //!
 //! Promise class: durable invariants. The structural collection operations
-//! retain their checked identities: length comes from `Data.Collections.List`
-//! through Derived's re-export; the remaining operations are Derived-owned.
+//! retain their checked identities: length and foldl come from
+//! `Data.Collections.List` through Derived's re-export; the remaining
+//! operations are Derived-owned.
 //! The two `nth` bound
 //! proofs, five `list_append` attached proofs (the three monoid laws,
 //! `list_append::length`, and `list_append::count`), the `map::{id, fusion, append}`
@@ -349,7 +350,8 @@ fn top_level_publication_queries() -> Vec<PublicationQuery> {
 /// including attached proofs via their imported subjects; the successful set is
 /// compared with an independent literal contract set. CLAIMED: Derived's
 /// complete loader-visible export surface is exactly the authorized
-/// collection operations (including list_concat and list_all), two `nth`
+/// collection operations (including list_concat, list_all and the re-exported
+/// foldl), two `nth`
 /// bound proofs, five `list_append` attached
 /// proofs, three `map` proofs, `reverse::involutive`, `reverse::perm`,
 /// the `reverse_length` theorem and the `concat_map_append` theorem,
@@ -431,6 +433,7 @@ fn derived_loader_publishes_exactly_its_authorized_export_surface() {
             "filter::empty_if_none".to_owned(),
             "filter_sorted".to_owned(),
             "filter_starts_after".to_owned(),
+            "foldl".to_owned(),
             "length".to_owned(),
             "list_append".to_owned(),
             "list_concat".to_owned(),

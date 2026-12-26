@@ -34,7 +34,9 @@ entry. Exactly-once settlement and liveness remain delegated runtime
 properties.
 
 ```ken
-import Capability.Process.Exit (host_bind, host_pure)
+import Capability.Console.Text (read)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer
   (BufferHandle,
@@ -49,13 +51,14 @@ import Capability.System.Buffer
 
 import Capability.System.Resource
   (ResourceBodyErr,
-    ResourceBodyOk,
     ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
     ResourceBracketResult,
+    ResourceEnd,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
+    resource_as_error,
+    resource_bracket_end,
     withBuffer,
     withResource)
 
@@ -75,48 +78,40 @@ export write_all_exact_prefix_prop,
   ReadRangeShort,
   ReadRangeFailed,
   ReadRangeStepFailed,
+  Turn,
+  Again,
+  Done,
+  repeat_turns,
+  repeat_turns_on,
+  loop_doublings,
+  turns,
+  turns_on,
+  pure_turn,
+  turn_answers,
+  turn_onward,
+  InputChunk,
+  InputEnd,
+  InputOctets,
+  InputFailed,
+  readStdinChunk,
+  readFileChunk,
   FileFold,
   FileFolded,
   FileUnopenable,
   FileUnreadable,
   FileExceeded,
   foldFile,
-  file_fold_opened,
-  file_fold_ended,
-  file_fold_bracket,
-  file_fold_body_result,
-  file_fold_eof_folds,
-  file_fold_complete_exceeds,
-  file_fold_short_exceeds,
-  file_fold_open_failed_unopenable,
-  file_fold_failed_unreadable,
-  file_fold_step_failed_unreadable,
-  file_fold_body_error_unreadable,
-  file_fold_release_error_unreadable,
-  file_fold_body_and_release_error_unreadable,
-  file_fold_unreadable_fails_body,
-  file_fold_folded_completes_body,
-  file_fold_unopenable_completes_body,
-  file_fold_exceeded_completes_body,
+  foldStdin,
+  MkFoldReached,
   DirectoryListing,
   DirectoryListed,
   DirectoryUnreadable,
   DirectoryExceeded,
-  readDirectoryEntries,
-  DirectoryScan,
-  DirectoryScanning,
-  DirectoryScanned,
-  directory_scan_reply,
-  directory_scan_listing,
-  directory_joined,
-  directory_before,
-  directory_scan_replies,
-  directory_batch_replies,
-  directory_listed_in_order,
-  directory_unreadable_in_order,
-  directory_exceeded_in_order
+  readDirectoryEntries
 
 import Core.Logic.Transport (cong, sym, trans)
+
+import Data.Collections.List (foldl)
 
 import Data.Numeric.Nat.Arithmetic (add, mul)
 
@@ -425,56 +420,300 @@ pub proc writeBytesAt
   }
 ```
 
-## Folding a whole file
+## Repeating a step
 
-`foldFile` opens a named file for reading under a capability and reads it
-from offset 0 to end of file. It acquires the file with `withResource`, a
-4096-octet client buffer with `withBuffer`, and reads through `readRange`.
-Each chunk is frozen with `spanBytes` and handed to `fold` with the state so
-far. `fold` is called once per chunk, in offset order, and the file and the
-buffer are both settled before the result returns.
+A loop over an input takes a step, looks at what came of it, and goes on or stops.
+`repeat_turns` is that loop. `step` gets the state so far and answers with a
+`Turn`: `Again state` to go on, or `Done value` to stop. The step may read, write
+or do nothing at all, so one loop serves a fold, a copy and a search that stops
+early.
 
-The result fails closed. `FileFolded acc` arises only from `ReadRangeEof`:
-the host reported end of file, and `acc` is the fold over every octet before
-it. `ReadRangeComplete` and `ReadRangeShort` both give `FileExceeded`; the
-range is 2^53 octets, so either means the file is at least that long, and
-neither is reachable below that size. An open error `MkFileError _ _ cause`
-gives `FileUnopenable cause`; the operation and the name it drops are
-foldFile's open and the caller's own `path`. Every other failure gives
-`FileUnreadable reason`, where `reason` is the `ResourceError` that caused
-it: a buffer error, a read or step error, or a bracket error. When both the
-body and the release fail, the body's error is the reason. Both bodies end
-in `file_fold_body_result`, which returns `FileUnreadable reason` to its
-bracket as `ResourceBodyErr reason` and every other outcome as
-`ResourceBodyOk`. A bracket whose body succeeded and whose release failed
-keeps only the release error, so a read error returned as `ResourceBodyOk`
-would be lost there.
+The loop makes at most 2 to the power `doublings` turns, by structural recursion:
+each level runs the level below it twice. `Again state` as the result means that
+the bound ran out, and `state` is the state reached. `loop_doublings` is 54, for a
+loop that should end only when its input does: 2^54 turns are about 1.8 x 10^16.
 
-The two arms let a client word an open failure and a read failure differently,
-as GNU tac does. A client renders the reason itself; this package does not
-turn an `IOError` into text.
+The loop returns its `Turn` to the level above. A loop that is handed the rest of
+the work as a function would do the same, but the native build refuses it.
 
-The first nine laws below state each arm of `file_fold_opened`,
-`file_fold_ended` and `file_fold_bracket`, with the exact reason each failure
-carries, and close by computation. The five over `file_fold_ended` exhaust
-`ReadRangeEnd` and `ReadRangeError`, so together they state that `FileFolded`
-comes only from `ReadRangeEof`. The next four state `file_fold_body_result` on
-each `FileFold` constructor. How a bracket combines the body's result with its
-release is a private prelude step, which no law here can name.
+```ken
+pub data Turn s r = Again s | Done r
 
-A fold keeps only its state, so a file need not fit in memory to be counted
-or summarized. A `Bytes` fold that appends each chunk with `bytes_concat`
-copies what it holds on every chunk, which is quadratic in the file's length.
-For a file's whole contents as one `Bytes`, `readFile` reads it in one
-scoped open and read to end.
+pub fn repeat_turns
+      (a : Auth)
+      (s : Type)
+      (r : Type)
+      (step : s → HostIO a (Turn s r))
+      (doublings : Nat)
+      (state : s)
+    : HostIO a (Turn s r) =
+  match doublings {
+    Zero ↦ step state;
+    Suc half ↦
+      host_bind
+        a
+        (Turn s r)
+        (Turn s r)
+        (repeat_turns a s r step half state)
+        (repeat_turns_on a s r step half)
+  }
+
+pub fn repeat_turns_on
+      (a : Auth)
+      (s : Type)
+      (r : Type)
+      (step : s → HostIO a (Turn s r))
+      (doublings : Nat)
+      (turn : Turn s r)
+    : HostIO a (Turn s r) =
+  match turn {
+    Done value ↦ host_pure a (Turn s r) (Done s r value);
+    Again reached ↦ repeat_turns a s r step doublings reached
+  }
+
+pub const loop_doublings : Nat =
+  let six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero))))) in mul six (Suc (Suc (Suc six)))
+```
+
+Three laws state the loop for any step. With no doublings it is one step
+(`repeat_turns_once`). One doubling more is the loop, and then the loop again from
+the state reached, unless it is done (`repeat_turns_twice`). For a step that is a
+function without effects, the loop is `turns`, the same recursion without effects
+(`repeat_turns_pure`).
+
+```ken
+pub fn turns
+      (s : Type) (r : Type) (next : s → Turn s r) (doublings : Nat) (state : s)
+    : Turn s r =
+  match doublings {
+    Zero ↦ next state;
+    Suc half ↦ turns_on s r next half (turns s r next half state)
+  }
+
+pub fn turns_on
+      (s : Type) (r : Type) (next : s → Turn s r) (doublings : Nat) (turn : Turn s r)
+    : Turn s r =
+  match turn {
+    Done value ↦ Done s r value;
+    Again reached ↦ turns s r next doublings reached
+  }
+
+pub fn pure_turn
+      (a : Auth) (s : Type) (r : Type) (next : s → Turn s r) (state : s)
+    : HostIO a (Turn s r) =
+  host_pure a (Turn s r) (next state)
+
+pub theorem repeat_turns_once
+      (a : Auth) (s : Type) (r : Type) (step : s → HostIO a (Turn s r)) (state : s)
+    : Equal (HostIO a (Turn s r)) (repeat_turns a s r step Zero state) (step state) =
+  Refl
+
+pub theorem repeat_turns_twice
+      (a : Auth) (s : Type) (r : Type) (step : s → HostIO a (Turn s r)) (half : Nat) (state : s)
+    : Equal
+        (HostIO a (Turn s r))
+        (repeat_turns a s r step (Suc half) state)
+        (host_bind
+          a
+          (Turn s r)
+          (Turn s r)
+          (repeat_turns a s r step half state)
+          (repeat_turns_on a s r step half)) =
+  Refl
+
+pub theorem repeat_turns_pure
+      (a : Auth) (s : Type) (r : Type) (next : s → Turn s r) (doublings : Nat) (state : s)
+    : Equal
+        (HostIO a (Turn s r))
+        (repeat_turns a s r (pure_turn a s r next) doublings state)
+        (host_pure a (Turn s r) (turns s r next doublings state)) =
+  match doublings {
+    Zero ↦ Refl;
+    Suc half ↦
+      let
+        first : HostIO a (Turn s r) = repeat_turns a s r (pure_turn a s r next) half state;
+        reached : Turn s r = turns s r next half state
+      in
+        trans
+          (HostIO a (Turn s r))
+          (host_bind
+            a
+            (Turn s r)
+            (Turn s r)
+            first
+            (repeat_turns_on a s r (pure_turn a s r next) half))
+          (repeat_turns_on a s r (pure_turn a s r next) half reached)
+          (host_pure a (Turn s r) (turns_on s r next half reached))
+          (cong
+            (HostIO a (Turn s r))
+            (HostIO a (Turn s r))
+            first
+            (host_pure a (Turn s r) reached)
+            (λgiven.
+              host_bind
+                a
+                (Turn s r)
+                (Turn s r)
+                given
+                (repeat_turns_on a s r (pure_turn a s r next) half))
+            (repeat_turns_pure a s r next half state))
+          (repeat_turns_pure_on a s r next half reached)
+  }
+
+theorem repeat_turns_pure_on
+      (a : Auth) (s : Type) (r : Type) (next : s → Turn s r) (half : Nat) (turn : Turn s r)
+    : Equal
+        (HostIO a (Turn s r))
+        (repeat_turns_on a s r (pure_turn a s r next) half turn)
+        (host_pure a (Turn s r) (turns_on s r next half turn)) =
+  match turn {
+    Done value ↦ Refl;
+    Again reached ↦ repeat_turns_pure a s r next half reached
+  }
+```
+
+Most steps here ask the host one question and then decide by its answer alone.
+`turn_answers` is what a list of answers comes to when each is taken in turn and
+the first `Done` ends it. The laws of the folds and of `readDirectoryEntries` are
+stated with it, for any list of answers. No law can say that the loop asks the
+host once for each answer, because the operations behind the reads are private.
+Tests that answer each read by hand cover that.
+
+```ken
+pub fn turn_answers
+      (s : Type)
+      (r : Type)
+      (t : Type)
+      (answer : s → t → Turn s r)
+      (answers : List t)
+      (state : s)
+    : Turn s r =
+  match answers {
+    Nil ↦ Again s r state;
+    Cons first rest ↦ turn_onward s r t answer rest (answer state first)
+  }
+
+pub fn turn_onward
+      (s : Type)
+      (r : Type)
+      (t : Type)
+      (answer : s → t → Turn s r)
+      (rest : List t)
+      (turn : Turn s r)
+    : Turn s r =
+  match turn {
+    Done value ↦ Done s r value;
+    Again reached ↦ turn_answers s r t answer rest reached
+  }
+```
+
+## Reading a chunk
+
+`readStdinChunk` and `readFileChunk` each read once and answer alike:
+`InputOctets` with at least one octet, `InputEnd`, or `InputFailed` with the
+reason. A console error is given as `ResourceError.ResourceHostIO`, so a
+program can take its input from either and need not know which.
+
+`readStdinChunk` asks for 4096 octets. `readFileChunk` reads at the offset it is
+given and asks for as many as `buffer` holds. It copies them out before it returns,
+so the buffer can be used again at once. A read may give fewer octets than were
+asked for. That is not the end of the input.
+
+```ken
+pub data InputChunk = InputEnd | InputOctets Bytes | InputFailed ResourceError
+
+pub proc readStdinChunk (a : Auth) : HostIO a InputChunk visits [Console] =
+  host_bind
+    a
+    (Result IOError ReadResult)
+    InputChunk
+    (host_console a (Result IOError ReadResult) (read ConsoleStream.Stdin chunk_capacity))
+    (λobserved.
+      host_pure
+        a
+        InputChunk
+        (match observed {
+          Err cause ↦ InputFailed (ResourceError.ResourceHostIO cause);
+          Ok ReadResult.Eof ↦ InputEnd;
+          Ok (ReadResult.Chunk octets) ↦ InputOctets octets
+        }))
+
+pub proc readFileChunk
+      (a : Auth) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (offset : Int)
+    : HostIO a InputChunk
+    visits [FS] =
+  host_bind
+    a
+    (Result ResourceError ReadProgress)
+    InputChunk
+    (readAt a file offset buffer (MkBufferWindow (0 : Int) beyond_any_buffer))
+    (λobserved.
+      match observed {
+        Err error ↦ host_pure a InputChunk (InputFailed error);
+        Ok ReadProgress.ReadEof ↦ host_pure a InputChunk InputEnd;
+        Ok (ReadProgress.ReadSome span _) ↦
+          host_bind
+            a
+            (Result ResourceError Bytes)
+            InputChunk
+            (spanBytes a buffer span)
+            (λfrozen.
+              host_pure
+                a
+                InputChunk
+                (match frozen {
+                  Err error ↦ InputFailed error;
+                  Ok octets ↦ InputOctets octets
+                }))
+      })
+
+const chunk_capacity : Int = 4096
+
+-- A window longer than the buffer is cut to it.
+const beyond_any_buffer : Int = 9007199254740992
+```
+
+## Folding a whole input
+
+`foldFile` opens a named file for reading under a capability and reads it from
+offset 0 to its end, through a buffer of its own. `foldStdin` reads standard input
+to its end. Each chunk is handed to `fold` with the state so far, once and in
+order. A fold keeps only its state, so an input need not fit in memory to be
+counted or summarized.
+
+The result fails closed, and it keeps the state reached:
+
+- `FileFolded state` arises only from the end of the input. `state` is the fold
+  over every octet before it.
+- `FileUnopenable cause` means that the file could not be opened. The operation
+  and the name that the error carried are foldFile's open and the caller's own
+  `path`. `foldStdin` never gives it.
+- `FileUnreadable state reason` is every other failure: `state` is the fold over
+  what was read before it, and `initial` if nothing was. When a read and a release
+  both fail, `reason` is the read's. When only a release fails, the input was read
+  as far as `state` says, and `reason` is the release's.
+- `FileExceeded state` means that the loop's bound of 2^54 reads ran out.
+
+A client renders the reason itself; this package does not turn an `IOError` into
+text.
+
+A `Bytes` fold that appends each chunk with `bytes_concat` copies what it holds on
+every chunk, which is quadratic in the input's length. For a file's whole contents
+as one `Bytes`, `readFile` reads it in one scoped open and read to end.
 
 ```ken
 pub data FileFold (state : Type) : Type where {
   FileFolded : state → FileFold state;
   FileUnopenable : IOError → FileFold state;
-  FileUnreadable : ResourceError → FileFold state;
-  FileExceeded : FileFold state
+  FileUnreadable : state → ResourceError → FileFold state;
+  FileExceeded : state → FileFold state
 }
+
+pub proc foldStdin
+      (a : Auth) (state : Type) (initial : state) (fold : state → Bytes → state)
+    : HostIO a (FileFold state)
+    visits [Console] =
+  fold_source a state (λ_. readStdinChunk a) initial fold
 
 pub proc foldFile
       (a : Auth)
@@ -487,286 +726,341 @@ pub proc foldFile
     visits [FS] =
   host_bind
     a
-    (Result FileError (ResourceBracketResult ResourceError (FileFold state)))
+    (Result FileError (ResourceBracketResult (FileFold state) (FileFold state)))
     (FileFold state)
     (withResource
       a
-      ResourceError
+      (FileFold state)
       (FileFold state)
       cap
       path
       ResourceOpenMode.ResourceRead
-      (file_fold_open a state initial fold))
-    (λopened. host_pure a (FileFold state) (file_fold_opened state opened))
+      (λfile. resource_as_error a (FileFold state) (fold_opened a state initial fold file)))
+    (λopened.
+      host_pure
+        a
+        (FileFold state)
+        (match opened {
+          Err (MkFileError _ _ cause) ↦ FileUnopenable state cause;
+          Ok bracket ↦
+            file_fold_released state initial (resource_bracket_end (FileFold state) bracket)
+        }))
 
-proc file_fold_open
+proc fold_opened
       (a : Auth)
       (state : Type)
       (initial : state)
       (fold : state → Bytes → state)
       (file : Resource ResourceKind.FsHandle)
-    : HostIO a (ResourceBodyResult ResourceError (FileFold state))
+    : HostIO a (FileFold state)
     visits [FS] =
   host_bind
     a
-    (Result ResourceError (ResourceBracketResult ResourceError (FileFold state)))
-    (ResourceBodyResult ResourceError (FileFold state))
+    (Result ResourceError (ResourceBracketResult (FileFold state) (FileFold state)))
+    (FileFold state)
     (withBuffer
       a
-      ResourceError
       (FileFold state)
-      file_fold_chunk_capacity
-      (file_fold_body a state initial fold file))
+      (FileFold state)
+      chunk_capacity
+      (λbuffer.
+        resource_as_error
+          a
+          (FileFold state)
+          (fold_source a state (readFileChunk a file buffer) initial fold)))
     (λbuffered.
       host_pure
         a
-        (ResourceBodyResult ResourceError (FileFold state))
-        (file_fold_body_result
-          state
-          (match buffered {
-            Err e ↦ FileUnreadable state e;
-            Ok bracket ↦ file_fold_bracket state bracket
-          })))
+        (FileFold state)
+        (match buffered {
+          Err error ↦ FileUnreadable state initial error;
+          Ok bracket ↦
+            file_fold_released state initial (resource_bracket_end (FileFold state) bracket)
+        }))
+```
 
-proc file_fold_body
+Both folds are `fold_source` over a function that reads the chunk at an offset.
+Standard input has no offset and ignores it. `file_fold_chunk` is all that is done
+with a chunk: it is the only place where the offset moves and where `fold` is
+called.
+
+```ken
+fn fold_source
       (a : Auth)
       (state : Type)
+      (source : Int → HostIO a InputChunk)
       (initial : state)
       (fold : state → Bytes → state)
-      (file : Resource ResourceKind.FsHandle)
-      (buffer : BufferHandle)
-    : HostIO a (ResourceBodyResult ResourceError (FileFold state))
-    visits [FS] =
+    : HostIO a (FileFold state) =
   host_bind
     a
-    (Result (ReadRangeError state ResourceError) (ReadRangeEnd state))
-    (ResourceBodyResult ResourceError (FileFold state))
-    (readRange
+    (Turn (FoldReached state) (FileFold state))
+    (FileFold state)
+    (repeat_turns
       a
-      ResourceError
-      state
-      file
-      buffer
-      (0 : Int)
-      file_fold_range_length
-      initial
-      (file_fold_step a state fold buffer))
-    (λended.
-      host_pure
-        a
-        (ResourceBodyResult ResourceError (FileFold state))
-        (file_fold_body_result state (file_fold_ended state ended)))
+      (FoldReached state)
+      (FileFold state)
+      (fold_source_step a state source fold)
+      loop_doublings
+      (MkFoldReached state (0 : Int) initial))
+    (λturn. host_pure a (FileFold state) (file_fold_ended state turn))
 
-proc file_fold_step
+fn fold_source_step
       (a : Auth)
       (state : Type)
+      (source : Int → HostIO a InputChunk)
       (fold : state → Bytes → state)
-      (buffer : BufferHandle)
-      (offset : Int)
-      (seen : state)
-      (span : BufferSpan)
-    : HostIO a (Result ResourceError state)
-    visits [FS] =
-  host_bind
-    a
-    (Result ResourceError Bytes)
-    (Result ResourceError state)
-    (spanBytes a buffer span)
-    (λfrozen.
-      host_pure
+      (reached : FoldReached state)
+    : HostIO a (Turn (FoldReached state) (FileFold state)) =
+  match reached {
+    MkFoldReached offset seen ↦
+      host_bind
         a
-        (Result ResourceError state)
-        (match frozen {
-          Err e ↦ Err ResourceError state e;
-          Ok octets ↦ Ok ResourceError state (fold seen octets)
-        }))
+        InputChunk
+        (Turn (FoldReached state) (FileFold state))
+        (source offset)
+        (λchunk.
+          host_pure
+            a
+            (Turn (FoldReached state) (FileFold state))
+            (file_fold_chunk state fold (MkFoldReached state offset seen) chunk))
+  }
 
-pub fn file_fold_opened
+-- The offset of the next chunk, and the fold over those before it.
+
+pub data FoldReached state = MkFoldReached Int state
+
+pub fn file_fold_chunk
       (state : Type)
-      (opened : Result FileError (ResourceBracketResult ResourceError (FileFold state)))
-    : FileFold state =
-  match opened {
-    Err (MkFileError _ _ cause) ↦ FileUnopenable state cause;
-    Ok bracket ↦ file_fold_bracket state bracket
+      (fold : state → Bytes → state)
+      (reached : FoldReached state)
+      (chunk : InputChunk)
+    : Turn (FoldReached state) (FileFold state) =
+  match reached {
+    MkFoldReached offset seen ↦
+      match chunk {
+        InputEnd ↦ Done (FoldReached state) (FileFold state) (FileFolded state seen);
+        InputFailed error ↦
+          Done (FoldReached state) (FileFold state) (FileUnreadable state seen error);
+        InputOctets octets ↦
+          Again
+            (FoldReached state)
+            (FileFold state)
+            (MkFoldReached state (add_int offset (bytes_length octets)) (fold seen octets))
+      }
   }
 
 pub fn file_fold_ended
-      (state : Type) (ended : Result (ReadRangeError state ResourceError) (ReadRangeEnd state))
+      (state : Type) (turn : Turn (FoldReached state) (FileFold state))
+    : FileFold state =
+  match turn {
+    Done outcome ↦ outcome;
+    Again reached ↦
+      match reached {
+        MkFoldReached _ seen ↦ FileExceeded state seen
+      }
+  }
+```
+
+Three laws state what a fold comes to, for any chunks. `file_fold_chunks` is what
+the loop makes of `chunks` followed by `last`, from the start of the input.
+
+- The chunks and then the end give `FileFolded` of the fold over the chunks
+  (`file_fold_to_the_end`).
+- The chunks and then a failed read give `FileUnreadable` of the same state, with
+  the read's reason (`file_fold_to_a_failure`).
+- The chunks alone, when the bound runs out, give `FileExceeded` of the same state
+  (`file_fold_to_the_bound`).
+
+Each is proved by induction on the chunks, for any offset and state to start from.
+
+```ken
+pub fn file_fold_chunks
+      (state : Type)
+      (fold : state → Bytes → state)
+      (reached : FoldReached state)
+      (chunks : List Bytes)
+      (last : List InputChunk)
+    : FileFold state =
+  file_fold_ended
+    state
+    (turn_answers
+      (FoldReached state)
+      (FileFold state)
+      InputChunk
+      (file_fold_chunk state fold)
+      (input_chunks chunks last)
+      reached)
+
+pub fn input_chunks (chunks : List Bytes) (last : List InputChunk) : List InputChunk =
+  match chunks {
+    Nil ↦ last;
+    Cons octets rest ↦ Cons InputChunk (InputOctets octets) (input_chunks rest last)
+  }
+
+pub theorem file_fold_to_the_end
+      (state : Type)
+      (fold : state → Bytes → state)
+      (offset : Int)
+      (seen : state)
+      (chunks : List Bytes)
+    : Equal
+        (FileFold state)
+        (file_fold_chunks
+          state
+          fold
+          (MkFoldReached state offset seen)
+          chunks
+          (Cons InputChunk InputEnd (Nil InputChunk)))
+        (FileFolded state (foldl Bytes state fold seen chunks)) =
+  match chunks {
+    Nil ↦ Refl;
+    Cons octets rest ↦
+      file_fold_to_the_end
+        state
+        fold
+        (add_int offset (bytes_length octets))
+        (fold seen octets)
+        rest
+  }
+
+pub theorem file_fold_to_a_failure
+      (state : Type)
+      (fold : state → Bytes → state)
+      (offset : Int)
+      (seen : state)
+      (chunks : List Bytes)
+      (error : ResourceError)
+    : Equal
+        (FileFold state)
+        (file_fold_chunks
+          state
+          fold
+          (MkFoldReached state offset seen)
+          chunks
+          (Cons InputChunk (InputFailed error) (Nil InputChunk)))
+        (FileUnreadable state (foldl Bytes state fold seen chunks) error) =
+  match chunks {
+    Nil ↦ Refl;
+    Cons octets rest ↦
+      file_fold_to_a_failure
+        state
+        fold
+        (add_int offset (bytes_length octets))
+        (fold seen octets)
+        rest
+        error
+  }
+
+pub theorem file_fold_to_the_bound
+      (state : Type)
+      (fold : state → Bytes → state)
+      (offset : Int)
+      (seen : state)
+      (chunks : List Bytes)
+    : Equal
+        (FileFold state)
+        (file_fold_chunks state fold (MkFoldReached state offset seen) chunks (Nil InputChunk))
+        (FileExceeded state (foldl Bytes state fold seen chunks)) =
+  match chunks {
+    Nil ↦ Refl;
+    Cons octets rest ↦
+      file_fold_to_the_bound
+        state
+        fold
+        (add_int offset (bytes_length octets))
+        (fold seen octets)
+        rest
+  }
+```
+
+A file has two brackets around the loop, for the file and for the buffer.
+`file_fold_released` says what a fold is after such a bracket has ended. If the
+release failed, a complete fold and a fold that met the bound become
+`FileUnreadable` with their state, and an earlier failure stays as it is. A bracket
+that lost its body's value gives `FileUnreadable` of `initial`. That arm is not
+reached here, because each body hands over its fold through `resource_as_error`.
+There is one law for each arm.
+
+```ken
+pub fn file_fold_released
+      (state : Type) (initial : state) (ended : ResourceEnd (FileFold state))
     : FileFold state =
   match ended {
-    Ok (ReadRangeEof _ acc) ↦ FileFolded state acc;
-    Ok (ReadRangeComplete _) ↦ FileExceeded state;
-    Ok (ReadRangeShort _ _) ↦ FileExceeded state;
-    Err (ReadRangeFailed _ _ e) ↦ FileUnreadable state e;
-    Err (ReadRangeStepFailed e) ↦ FileUnreadable state e
+    ResourceReleased outcome ↦ outcome;
+    ResourceNoValue error ↦ FileUnreadable state initial error;
+    ResourceUnreleased outcome error ↦
+      match outcome {
+        FileFolded seen ↦ FileUnreadable state seen error;
+        FileExceeded seen ↦ FileUnreadable state seen error;
+        FileUnreadable seen earlier ↦ FileUnreadable state seen earlier;
+        FileUnopenable cause ↦ FileUnopenable state cause
+      }
   }
 
-pub fn file_fold_bracket
-      (state : Type) (bracket : ResourceBracketResult ResourceError (FileFold state))
-    : FileFold state =
-  match bracket {
-    ResourceBracketOk outcome ↦ outcome;
-    ResourceBracketBodyError e ↦ FileUnreadable state e;
-    ResourceBracketReleaseError e ↦ FileUnreadable state e;
-    ResourceBracketBodyAndReleaseError body _ ↦ FileUnreadable state body
-  }
-
-pub fn file_fold_body_result
-      (state : Type) (outcome : FileFold state)
-    : ResourceBodyResult ResourceError (FileFold state) =
-  match outcome {
-    FileUnreadable reason ↦ ResourceBodyErr ResourceError (FileFold state) reason;
-    FileFolded acc ↦ ResourceBodyOk ResourceError (FileFold state) (FileFolded state acc);
-    FileUnopenable cause ↦
-      ResourceBodyOk ResourceError (FileFold state) (FileUnopenable state cause);
-    FileExceeded ↦ ResourceBodyOk ResourceError (FileFold state) (FileExceeded state)
-  }
-
-pub theorem file_fold_eof_folds
-      (state : Type) (reached : Int) (acc : state)
+pub theorem file_fold_released_keeps
+      (state : Type) (initial : state) (outcome : FileFold state)
     : Equal
         (FileFold state)
-        (file_fold_ended
-          state
-          (Ok
-            (ReadRangeError state ResourceError)
-            (ReadRangeEnd state)
-            (ReadRangeEof state reached acc)))
-        (FileFolded state acc) =
+        (file_fold_released state initial (ResourceReleased (FileFold state) outcome))
+        outcome =
   Refl
 
-pub theorem file_fold_complete_exceeds
-      (state : Type) (acc : state)
+pub theorem file_fold_no_value
+      (state : Type) (initial : state) (error : ResourceError)
     : Equal
         (FileFold state)
-        (file_fold_ended
-          state
-          (Ok
-            (ReadRangeError state ResourceError)
-            (ReadRangeEnd state)
-            (ReadRangeComplete state acc)))
-        (FileExceeded state) =
-  Proved
+        (file_fold_released state initial (ResourceNoValue (FileFold state) error))
+        (FileUnreadable state initial error) =
+  Refl
 
-pub theorem file_fold_short_exceeds
-      (state : Type) (reached : Int) (acc : state)
+pub theorem file_fold_unreleased_folded
+      (state : Type) (initial : state) (seen : state) (error : ResourceError)
     : Equal
         (FileFold state)
-        (file_fold_ended
+        (file_fold_released
           state
-          (Ok
-            (ReadRangeError state ResourceError)
-            (ReadRangeEnd state)
-            (ReadRangeShort state reached acc)))
-        (FileExceeded state) =
-  Proved
+          initial
+          (ResourceUnreleased (FileFold state) (FileFolded state seen) error))
+        (FileUnreadable state seen error) =
+  Refl
 
-pub theorem file_fold_open_failed_unopenable
-      (state : Type) (operation : FileOperation) (name : Option Bytes) (cause : IOError)
+pub theorem file_fold_unreleased_exceeded
+      (state : Type) (initial : state) (seen : state) (error : ResourceError)
     : Equal
         (FileFold state)
-        (file_fold_opened
+        (file_fold_released
           state
-          (Err
-            FileError
-            (ResourceBracketResult ResourceError (FileFold state))
-            (MkFileError operation name cause)))
+          initial
+          (ResourceUnreleased (FileFold state) (FileExceeded state seen) error))
+        (FileUnreadable state seen error) =
+  Refl
+
+pub theorem file_fold_unreleased_unreadable
+      (state : Type)
+      (initial : state)
+      (seen : state)
+      (earlier : ResourceError)
+      (error : ResourceError)
+    : Equal
+        (FileFold state)
+        (file_fold_released
+          state
+          initial
+          (ResourceUnreleased (FileFold state) (FileUnreadable state seen earlier) error))
+        (FileUnreadable state seen earlier) =
+  Refl
+
+pub theorem file_fold_unreleased_unopenable
+      (state : Type) (initial : state) (cause : IOError) (error : ResourceError)
+    : Equal
+        (FileFold state)
+        (file_fold_released
+          state
+          initial
+          (ResourceUnreleased (FileFold state) (FileUnopenable state cause) error))
         (FileUnopenable state cause) =
   Refl
-
-pub theorem file_fold_failed_unreadable
-      (state : Type) (reached : Int) (acc : state) (error : ResourceError)
-    : Equal
-        (FileFold state)
-        (file_fold_ended
-          state
-          (Err
-            (ReadRangeError state ResourceError)
-            (ReadRangeEnd state)
-            (ReadRangeFailed state ResourceError reached acc error)))
-        (FileUnreadable state error) =
-  Refl
-
-pub theorem file_fold_step_failed_unreadable
-      (state : Type) (error : ResourceError)
-    : Equal
-        (FileFold state)
-        (file_fold_ended
-          state
-          (Err
-            (ReadRangeError state ResourceError)
-            (ReadRangeEnd state)
-            (ReadRangeStepFailed state ResourceError error)))
-        (FileUnreadable state error) =
-  Refl
-
-pub theorem file_fold_body_error_unreadable
-      (state : Type) (error : ResourceError)
-    : Equal
-        (FileFold state)
-        (file_fold_bracket
-          state
-          (ResourceBracketBodyError ResourceError (FileFold state) error))
-        (FileUnreadable state error) =
-  Refl
-
-pub theorem file_fold_release_error_unreadable
-      (state : Type) (error : ResourceError)
-    : Equal
-        (FileFold state)
-        (file_fold_bracket
-          state
-          (ResourceBracketReleaseError ResourceError (FileFold state) error))
-        (FileUnreadable state error) =
-  Refl
-
-pub theorem file_fold_body_and_release_error_unreadable
-      (state : Type) (body : ResourceError) (error : ResourceError)
-    : Equal
-        (FileFold state)
-        (file_fold_bracket
-          state
-          (ResourceBracketBodyAndReleaseError ResourceError (FileFold state) body error))
-        (FileUnreadable state body) =
-  Refl
-
-pub theorem file_fold_unreadable_fails_body
-      (state : Type) (reason : ResourceError)
-    : Equal
-        (ResourceBodyResult ResourceError (FileFold state))
-        (file_fold_body_result state (FileUnreadable state reason))
-        (ResourceBodyErr ResourceError (FileFold state) reason) =
-  Refl
-
-pub theorem file_fold_folded_completes_body
-      (state : Type) (acc : state)
-    : Equal
-        (ResourceBodyResult ResourceError (FileFold state))
-        (file_fold_body_result state (FileFolded state acc))
-        (ResourceBodyOk ResourceError (FileFold state) (FileFolded state acc)) =
-  Refl
-
-pub theorem file_fold_unopenable_completes_body
-      (state : Type) (cause : IOError)
-    : Equal
-        (ResourceBodyResult ResourceError (FileFold state))
-        (file_fold_body_result state (FileUnopenable state cause))
-        (ResourceBodyOk ResourceError (FileFold state) (FileUnopenable state cause)) =
-  Refl
-
-pub theorem file_fold_exceeded_completes_body
-      (state : Type)
-    : Equal
-        (ResourceBodyResult ResourceError (FileFold state))
-        (file_fold_body_result state (FileExceeded state))
-        (ResourceBodyOk ResourceError (FileFold state) (FileExceeded state)) =
-  Proved
-
--- The client buffer's capacity in octets.
-const file_fold_chunk_capacity : Int = 4096
-
--- 2^53, below readRange's bound of 2^54 reads. A longer file is FileExceeded.
-const file_fold_range_length : Int = 9007199254740992
 ```
 
 ## Reading a directory
@@ -786,11 +1080,10 @@ The three results cannot be taken for one another:
 - `DirectoryExceeded entries` means that the bound was reached first. `entries`
   are those read so far, and there may be more.
 
-The caller chooses the bound, as a number of doublings: the loop makes at most
-2 to the power `doublings` reads. The read that reports the end is one of them,
-so a directory of `n` batches needs `n + 1`. As in `readRange`, each level runs
-the level below it twice. A bound of 65536 reads is then the number 16, and not
-a unary number of 65536 constructors.
+The caller chooses the bound, as a number of doublings: the loop is `repeat_turns`
+and makes at most 2 to the power `doublings` reads. The read that reports the end
+is one of them, so a directory of `n` batches needs `n + 1`. A bound of 65536 reads
+is then the number 16, and not a unary number of 65536 constructors.
 
 The entries are held until the end is reached. A caller that must act on each
 batch, or that cannot hold them all, loops over `readDirectoryBatch` itself.
@@ -807,71 +1100,62 @@ pub proc readDirectoryEntries
     visits [FS] =
   host_bind
     a
-    DirectoryScan
+    (Turn (List DirEntry) DirectoryListing)
     DirectoryListing
-    (directory_scan_doubling a dir doublings (Nil DirEntry))
-    (λscan. host_pure a DirectoryListing (directory_scan_listing scan))
+    (repeat_turns
+      a
+      (List DirEntry)
+      DirectoryListing
+      (read_directory_step a dir)
+      doublings
+      (Nil DirEntry))
+    (λturn. host_pure a DirectoryListing (directory_listing turn))
 
-proc directory_scan_doubling
-      (a : Auth) (dir : DirectoryHandle) (doublings : Nat) (newest : List DirEntry)
-    : HostIO a DirectoryScan
+proc read_directory_step
+      (a : Auth) (dir : DirectoryHandle) (newest : List DirEntry)
+    : HostIO a (Turn (List DirEntry) DirectoryListing)
     visits [FS] =
-  match doublings {
-    Zero ↦
-      host_bind
-        a
-        (Result ResourceError DirectoryProgress)
-        DirectoryScan
-        (readDirectoryBatch a dir)
-        (λreply.
-          host_pure a DirectoryScan (directory_scan_reply (DirectoryScanning newest) reply));
-    Suc half ↦
-      host_bind
-        a
-        DirectoryScan
-        DirectoryScan
-        (directory_scan_doubling a dir half newest)
-        (λscan.
-          match scan {
-            DirectoryScanned listing ↦ host_pure a DirectoryScan (DirectoryScanned listing);
-            DirectoryScanning updated ↦ directory_scan_doubling a dir half updated
-          })
-  }
+  host_bind
+    a
+    (Result ResourceError DirectoryProgress)
+    (Turn (List DirEntry) DirectoryListing)
+    (readDirectoryBatch a dir)
+    (λreply.
+      host_pure a (Turn (List DirEntry) DirectoryListing) (directory_answer newest reply))
 ```
 
-A scan is either still reading, with the entries so far held newest first, or
-finished. `directory_scan_reply` is the whole of what the loop does with one
-answer from the host, and `directory_scan_listing` is what it returns when no
-more reads are made. `directory_onto` puts one list in front of another in
-reverse, one entry at a time. It adds a batch to the entries so far, and at the
-end it turns them round.
+The loop's state is the entries so far, newest first. `directory_answer` is the
+whole of what the loop does with one answer from the host, and
+`directory_listing` is what the loop's result comes to. `directory_onto` puts one
+list in front of another in reverse, one entry at a time. It adds a batch to the
+entries so far, and at the end it turns them round.
 
 ```ken
-pub data DirectoryScan = DirectoryScanning (List DirEntry) | DirectoryScanned DirectoryListing
-
-pub fn directory_scan_reply
-      (scan : DirectoryScan) (reply : Result ResourceError DirectoryProgress)
-    : DirectoryScan =
-  match scan {
-    DirectoryScanned listing ↦ DirectoryScanned listing;
-    DirectoryScanning newest ↦
-      match reply {
-        Err error ↦
-          DirectoryScanned (DirectoryUnreadable (directory_onto newest (Nil DirEntry)) error);
-        Ok progress ↦
-          match progress {
-            DirectoryProgress.DirectoryEnd ↦
-              DirectoryScanned (DirectoryListed (directory_onto newest (Nil DirEntry)));
-            DirectoryProgress.DirectoryEntries entries ↦
-              DirectoryScanning (directory_onto entries newest)
-          }
+pub fn directory_answer
+      (newest : List DirEntry) (reply : Result ResourceError DirectoryProgress)
+    : Turn (List DirEntry) DirectoryListing =
+  match reply {
+    Err error ↦
+      Done
+        (List DirEntry)
+        DirectoryListing
+        (DirectoryUnreadable (directory_onto newest (Nil DirEntry)) error);
+    Ok progress ↦
+      match progress {
+        DirectoryProgress.DirectoryEnd ↦
+          Done
+            (List DirEntry)
+            DirectoryListing
+            (DirectoryListed (directory_onto newest (Nil DirEntry)));
+        DirectoryProgress.DirectoryEntries entries ↦
+          Again (List DirEntry) DirectoryListing (directory_onto entries newest)
       }
   }
 
-pub fn directory_scan_listing (scan : DirectoryScan) : DirectoryListing =
-  match scan {
-    DirectoryScanned listing ↦ listing;
-    DirectoryScanning newest ↦ DirectoryExceeded (directory_onto newest (Nil DirEntry))
+pub fn directory_listing (turn : Turn (List DirEntry) DirectoryListing) : DirectoryListing =
+  match turn {
+    Done listing ↦ listing;
+    Again newest ↦ DirectoryExceeded (directory_onto newest (Nil DirEntry))
   }
 
 fn directory_onto (entries : List DirEntry) (later : List DirEntry) : List DirEntry =
@@ -881,20 +1165,14 @@ fn directory_onto (entries : List DirEntry) (later : List DirEntry) : List DirEn
   }
 ```
 
-The laws say what a sequence of answers comes to. `directory_scan_replies` is the
-scan after each of `replies` in turn. `directory_batch_replies` is one reply for
-each batch and then those in `last`, and `directory_joined` is the entries of the
-batches, one batch after the other. For any list of batches,
-`directory_listed_in_order` states that when the host answers with those
-batches and then the end, the result is `DirectoryListed` of the batches joined
-in order. No entry is dropped, repeated or moved. `directory_unreadable_in_order`
-and `directory_exceeded_in_order` state the same of the entries that come before
-a failed read, and before the bound.
-
-They are laws of `directory_scan_reply` and `directory_scan_listing`, which the
-loop calls. That the loop makes one read for each answer, and makes no more than
-its bound, cannot be stated here: the operation behind `readDirectoryBatch` is
-private to the prelude. Tests that answer each read by hand cover it.
+The laws say what a list of answers comes to. `directory_answers` is what the loop
+makes of one reply for each batch and then those in `last`, and `directory_joined`
+is the entries of the batches, one batch after the other. For any list of batches,
+`directory_listed_in_order` states that when the host answers with those batches
+and then the end, the result is `DirectoryListed` of the batches joined in order.
+No entry is dropped, repeated or moved. `directory_unreadable_in_order` and
+`directory_exceeded_in_order` state the same of the entries that come before a
+failed read, and before the bound.
 
 ```ken
 pub fn directory_joined (batches : List (List DirEntry)) : List DirEntry =
@@ -909,14 +1187,6 @@ pub fn directory_before (entries : List DirEntry) (later : List DirEntry) : List
     Cons entry rest ↦ Cons DirEntry entry (directory_before rest later)
   }
 
-pub fn directory_scan_replies
-      (replies : List (Result ResourceError DirectoryProgress)) (scan : DirectoryScan)
-    : DirectoryScan =
-  match replies {
-    Nil ↦ scan;
-    Cons reply rest ↦ directory_scan_replies rest (directory_scan_reply scan reply)
-  }
-
 pub fn directory_batch_replies
       (batches : List (List DirEntry)) (last : List (Result ResourceError DirectoryProgress))
     : List (Result ResourceError DirectoryProgress) =
@@ -929,20 +1199,32 @@ pub fn directory_batch_replies
         (directory_batch_replies rest last)
   }
 
+pub fn directory_answers
+      (batches : List (List DirEntry))
+      (last : List (Result ResourceError DirectoryProgress))
+      (newest : List DirEntry)
+    : DirectoryListing =
+  directory_listing
+    (turn_answers
+      (List DirEntry)
+      DirectoryListing
+      (Result ResourceError DirectoryProgress)
+      directory_answer
+      (directory_batch_replies batches last)
+      newest)
+
 pub theorem directory_listed_in_order
       (batches : List (List DirEntry))
     : Equal DirectoryListing
-        (directory_scan_listing
-          (directory_scan_replies
-            (directory_batch_replies
-              batches
-              (Cons
-                (Result ResourceError DirectoryProgress)
-                (Ok ResourceError DirectoryProgress DirectoryProgress.DirectoryEnd)
-                (Nil (Result ResourceError DirectoryProgress))))
-            (DirectoryScanning (Nil DirEntry))))
+        (directory_answers
+          batches
+          (Cons
+            (Result ResourceError DirectoryProgress)
+            (Ok ResourceError DirectoryProgress DirectoryProgress.DirectoryEnd)
+            (Nil (Result ResourceError DirectoryProgress)))
+          (Nil DirEntry))
         (DirectoryListed (directory_joined batches)) =
-  directory_scan_batches
+  directory_batches_answered
     batches
     (Cons
       (Result ResourceError DirectoryProgress)
@@ -950,21 +1232,20 @@ pub theorem directory_listed_in_order
       (Nil (Result ResourceError DirectoryProgress)))
     (λentries. DirectoryListed entries)
     (λnewest. Refl)
+    (Nil DirEntry)
 
 pub theorem directory_unreadable_in_order
       (batches : List (List DirEntry)) (error : ResourceError)
     : Equal DirectoryListing
-        (directory_scan_listing
-          (directory_scan_replies
-            (directory_batch_replies
-              batches
-              (Cons
-                (Result ResourceError DirectoryProgress)
-                (Err ResourceError DirectoryProgress error)
-                (Nil (Result ResourceError DirectoryProgress))))
-            (DirectoryScanning (Nil DirEntry))))
+        (directory_answers
+          batches
+          (Cons
+            (Result ResourceError DirectoryProgress)
+            (Err ResourceError DirectoryProgress error)
+            (Nil (Result ResourceError DirectoryProgress)))
+          (Nil DirEntry))
         (DirectoryUnreadable (directory_joined batches) error) =
-  directory_scan_batches
+  directory_batches_answered
     batches
     (Cons
       (Result ResourceError DirectoryProgress)
@@ -972,113 +1253,62 @@ pub theorem directory_unreadable_in_order
       (Nil (Result ResourceError DirectoryProgress)))
     (λentries. DirectoryUnreadable entries error)
     (λnewest. Refl)
+    (Nil DirEntry)
 
 pub theorem directory_exceeded_in_order
       (batches : List (List DirEntry))
     : Equal DirectoryListing
-        (directory_scan_listing
-          (directory_scan_replies
-            (directory_batch_replies batches (Nil (Result ResourceError DirectoryProgress)))
-            (DirectoryScanning (Nil DirEntry))))
+        (directory_answers
+          batches
+          (Nil (Result ResourceError DirectoryProgress))
+          (Nil DirEntry))
         (DirectoryExceeded (directory_joined batches)) =
-  directory_scan_batches
+  directory_batches_answered
     batches
     (Nil (Result ResourceError DirectoryProgress))
     (λentries. DirectoryExceeded entries)
     (λnewest. Refl)
+    (Nil DirEntry)
 ```
 
-All three come from `directory_scan_batches`, which holds for any `last` whose
-listing is built from the entries so far, turned round. The step under it is
-`directory_onto_onto`: putting a batch in front of the entries so far, and then
-turning everything round, leaves the batch in order after them.
+All three come from `directory_batches_answered`, by induction on the batches. It
+holds for any `last` whose listing is built from the entries so far, turned round.
+The step under it is `directory_onto_onto`: putting a batch in front of the entries
+so far, and then turning everything round, leaves the batch in order after them.
 
 ```ken
-theorem directory_scan_batches
+theorem directory_batches_answered
       (batches : List (List DirEntry))
       (last : List (Result ResourceError DirectoryProgress))
       (listing : List DirEntry → DirectoryListing)
       (ends : (newest : List DirEntry)
         → Equal
         DirectoryListing
-        (directory_scan_listing (directory_scan_replies last (DirectoryScanning newest)))
+        (directory_answers (Nil (List DirEntry)) last newest)
         (listing (directory_onto newest (Nil DirEntry))))
-    : Equal DirectoryListing
-        (directory_scan_listing
-          (directory_scan_replies
-            (directory_batch_replies batches last)
-            (DirectoryScanning (Nil DirEntry))))
-        (listing (directory_joined batches)) =
-  let
-    newest : List DirEntry = directory_batches_onto batches (Nil DirEntry);
-    after_batches : DirectoryScan =
-      directory_scan_replies
-        (directory_batch_replies batches last)
-        (DirectoryScanning (Nil DirEntry));
-    after_last : DirectoryScan = directory_scan_replies last (DirectoryScanning newest);
-    in_order : List DirEntry = directory_onto newest (Nil DirEntry)
-  in
-    trans
-      DirectoryListing
-      (directory_scan_listing after_batches)
-      (directory_scan_listing after_last)
-      (listing (directory_joined batches))
-      (cong
-        DirectoryScan
-        DirectoryListing
-        after_batches
-        after_last
-        directory_scan_listing
-        (directory_scan_batches_step batches last (Nil DirEntry)))
-      (trans
-        DirectoryListing
-        (directory_scan_listing after_last)
-        (listing in_order)
-        (listing (directory_joined batches))
-        (ends newest)
-        (cong
-          (List DirEntry)
-          DirectoryListing
-          in_order
-          (directory_joined batches)
-          listing
-          (directory_batches_in_order batches (Nil DirEntry))))
-
-theorem directory_scan_batches_step
-      (batches : List (List DirEntry))
-      (last : List (Result ResourceError DirectoryProgress))
       (newest : List DirEntry)
-    : Equal DirectoryScan
-        (directory_scan_replies
-          (directory_batch_replies batches last)
-          (DirectoryScanning newest))
-        (directory_scan_replies
-          last
-          (DirectoryScanning (directory_batches_onto batches newest))) =
+    : Equal DirectoryListing
+        (directory_answers batches last newest)
+        (listing (directory_onto newest (directory_joined batches))) =
   match batches {
-    Nil ↦ Refl;
-    Cons batch rest ↦ directory_scan_batches_step rest last (directory_onto batch newest)
-  }
-
-theorem directory_batches_in_order
-      (batches : List (List DirEntry)) (newest : List DirEntry)
-    : Equal
-        (List DirEntry)
-        (directory_onto (directory_batches_onto batches newest) (Nil DirEntry))
-        (directory_onto newest (directory_joined batches)) =
-  match batches {
-    Nil ↦ Refl;
+    Nil ↦ ends newest;
     Cons batch rest ↦
       let with_batch : List DirEntry =
         directory_onto batch newest
       in
         trans
-          (List DirEntry)
-          (directory_onto (directory_batches_onto rest with_batch) (Nil DirEntry))
-          (directory_onto with_batch (directory_joined rest))
-          (directory_onto newest (directory_before batch (directory_joined rest)))
-          (directory_batches_in_order rest with_batch)
-          (directory_onto_onto batch newest (directory_joined rest))
+          DirectoryListing
+          (directory_answers rest last with_batch)
+          (listing (directory_onto with_batch (directory_joined rest)))
+          (listing (directory_onto newest (directory_before batch (directory_joined rest))))
+          (directory_batches_answered rest last listing ends with_batch)
+          (cong
+            (List DirEntry)
+            DirectoryListing
+            (directory_onto with_batch (directory_joined rest))
+            (directory_onto newest (directory_before batch (directory_joined rest)))
+            listing
+            (directory_onto_onto batch newest (directory_joined rest)))
   }
 
 theorem directory_onto_onto
@@ -1090,15 +1320,6 @@ theorem directory_onto_onto
   match entries {
     Nil ↦ Refl;
     Cons entry rest ↦ directory_onto_onto rest (Cons DirEntry entry newest) later
-  }
-
--- `newest` after each of `batches` has been put in front of it.
-fn directory_batches_onto
-      (batches : List (List DirEntry)) (newest : List DirEntry)
-    : List DirEntry =
-  match batches {
-    Nil ↦ newest;
-    Cons batch rest ↦ directory_batches_onto rest (directory_onto batch newest)
   }
 ```
 
@@ -1123,7 +1344,7 @@ range can continue from it. A failure the step returns is
 `readAt` as a request with invalid bounds and fails closed there.
 
 The bound depends on neither the range nor the buffer. The loop is structural
-recursion on a closed depth, `read_range_doublings`, which is 54: each level
+recursion on a closed depth, `loop_doublings`, which is 54: each level
 runs the level below it twice, so the loop makes at most 2^54 reads (about
 1.8 x 10^16) and holds at most 54 pending continuations, whatever `length` is.
 That termination is proved by structure and needs no premise about the host.
@@ -1184,7 +1405,7 @@ pub proc readRange
         buffer
         step
         (add_int offset length)
-        read_range_doublings
+        loop_doublings
         offset
         initial
         (λreached updated.
@@ -1332,13 +1553,6 @@ proc read_range_spent
           (ReadRangeShort state offset acc))
   }
 
--- 2^54 leaves: the first power of two at least 10^16.
-const read_range_doublings : Nat = mul nat_six nat_nine
-
-const nat_six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
-
-const nat_nine : Nat = Suc (Suc (Suc nat_six))
-
 -- A type cannot spell an `Int` literal, and the kernel leaves `eq_int`
 -- neutral, so the law takes the zero comparison as its premise.
 const no_octets : Int = (0 : Int)
@@ -1388,7 +1602,7 @@ pub theorem read_range_zero_length
             buffer
             step
             (add_int offset length)
-            read_range_doublings
+            loop_doublings
             offset
             initial
             (λreached updated.

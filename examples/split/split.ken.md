@@ -53,7 +53,7 @@ first piece.
 ```ken
 program capabilities FS AFull FollowWithinScope, Process
 
-import Capability.Console.Text (read, write)
+import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (file_metadata)
 
@@ -78,21 +78,35 @@ import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.Process.Signal (signal_name_table)
 
-import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze, thaw, transfer_count_int)
+import Capability.System.Buffer (BufferHandle, thaw, transfer_count_int)
 
 import Capability.System.ErrorText (errno_text, io_error_text)
 
-import Capability.System.IO (readAt, writeBytesAt)
+import Capability.System.IO
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readFileChunk,
+    readStdinChunk,
+    repeat_turns,
+    writeBytesAt)
 
 import Capability.System.Resource
   (ResourceBodyErr,
     ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
     ResourceBracketResult,
+    ResourceEnd,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
     resourceMetadata,
+    resource_as_error,
+    resource_bracket_end,
     withBuffer,
     withResource)
 
@@ -506,7 +520,7 @@ fn possibilities (names : List LongName) : Bytes =
 A number is decimal digits. As in GNU, blanks and one `+` may come before them.
 A SIZE may end in a unit, and a unit with nothing before it means one of it: `b`
 is 512, a letter is a power of 1024, also written with `iB`, and a letter with
-`B` is a power of 1000. `K` and `M` may be small.
+`B` or `D` is a power of 1000. `K` and `M` may be small.
 
 Numbers are `Int`, which has no largest value, so a large count or size needs no
 limit. Only the suffix length becomes a list. It is compared with
@@ -592,6 +606,7 @@ fn in_units (number : Int) (letter : UInt8) (ending : Bytes) : Option Int =
         b"" ↦ scaled number 1024 letter unit_letters;
         b"iB" ↦ scaled number 1024 letter unit_letters;
         b"B" ↦ scaled number 1000 letter unit_letters;
+        b"D" ↦ scaled number 1000 letter unit_letters;
         _ ↦ None Int
       }
   }
@@ -741,10 +756,8 @@ is.
 ```ken
 const chunk_capacity : Int = 4096
 
-data Chunk = EndOfInput | Octets Bytes | ReadFailed Bytes
-
 -- Reads the chunk at an offset. Standard input ignores the offset.
-const Source : Type = Int → HostIO AFull Chunk
+const Source : Type = Int → HostIO AFull InputChunk
 
 -- Octets that were read and are not used yet, and the offset of the next read.
 data Supply = MkSupply Bytes Int
@@ -758,7 +771,7 @@ proc pull (source : Source) (supply : Supply) : HostIO AFull Pull visits [FS, Co
         b"" ↦
           host_bind
             AFull
-            Chunk
+            InputChunk
             Pull
             (source offset)
             (λobserved.
@@ -766,64 +779,19 @@ proc pull (source : Source) (supply : Supply) : HostIO AFull Pull visits [FS, Co
                 AFull
                 Pull
                 (match observed {
-                  EndOfInput ↦ Drained;
-                  ReadFailed why ↦ PullFailed why;
-                  Octets octets ↦ Pulled octets (add_int offset (bytes_length octets))
+                  InputEnd ↦ Drained;
+                  InputFailed e ↦ PullFailed (resource_reason e);
+                  InputOctets octets ↦ Pulled octets (add_int offset (bytes_length octets))
                 }));
         _ ↦ host_pure AFull Pull (Pulled held offset)
       }
   }
-
-proc stdin_chunk (_offset : Int) : HostIO AFull Chunk visits [Console] =
-  host_bind
-    AFull
-    (Result IOError ReadResult)
-    Chunk
-    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin chunk_capacity))
-    (λobserved.
-      host_pure
-        AFull
-        Chunk
-        (match observed {
-          Err cause ↦ ReadFailed (io_error_text cause);
-          Ok ReadResult.Eof ↦ EndOfInput;
-          Ok (ReadResult.Chunk octets) ↦ Octets octets
-        }))
-
-proc file_chunk
-      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (offset : Int)
-    : HostIO AFull Chunk
-    visits [FS] =
-  host_bind
-    AFull
-    (Result ResourceError ReadProgress)
-    Chunk
-    (readAt AFull file offset buffer (MkBufferWindow 0 chunk_capacity))
-    (λobserved.
-      match observed {
-        Err e ↦ host_pure AFull Chunk (ReadFailed (resource_reason e));
-        Ok ReadProgress.ReadEof ↦ host_pure AFull Chunk EndOfInput;
-        Ok (ReadProgress.ReadSome span _) ↦
-          host_bind
-            AFull
-            (Result ResourceError Bytes)
-            Chunk
-            (freeze AFull buffer span)
-            (λfrozen.
-              host_pure
-                AFull
-                Chunk
-                (match frozen {
-                  Err e ↦ ReadFailed (resource_reason e);
-                  Ok octets ↦ Octets octets
-                }))
-      })
 ```
 
 One buffer serves every read and every write, because a chunk leaves it as
 `Bytes` before it is used again. A `withResource` or `withBuffer` whose release
 fails keeps the body's error but not its value, so every body here returns its
-result as an error.
+result with `resource_as_error`.
 
 GNU opens a directory and fails when it reads it, so that message has no
 `cannot open`. The host refuses an empty name differently from GNU, so the tool
@@ -843,18 +811,19 @@ proc with_buffer
       ExitCode
       ExitCode
       chunk_capacity
-      (λbuffer. as_error ExitCode (body buffer)))
+      (λbuffer. resource_as_error AFull ExitCode (body buffer)))
     (λdone.
       match done {
         Err e ↦ complain (message (resource_reason e)) (ExitCode.Failure 1);
         Ok bracket ↦
-          match bracket_end ExitCode bracket {
-            MkEnd code _ ↦
-              match code {
-                None ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
-                Some given ↦ host_pure AFull ExitCode given
-              }
-          }
+          host_pure
+            AFull
+            ExitCode
+            (match resource_bracket_end ExitCode bracket {
+              ResourceReleased code ↦ code;
+              ResourceUnreleased code _ ↦ code;
+              ResourceNoValue _ ↦ ExitCode.Failure 1
+            })
       })
 
 proc split_input
@@ -864,7 +833,7 @@ proc split_input
   match job {
     MkJob _ _ _ _ _ file ↦
       match file {
-        b"-" ↦ split_source cap env job buffer (λoffset. stdin_chunk offset) (None FileKey);
+        b"-" ↦ split_source cap env job buffer (λ_. readStdinChunk AFull) (None FileKey);
         b"" ↦ complain (cannot_open file IOError.NotFound) (ExitCode.Failure 1);
         _ ↦
           host_bind
@@ -878,33 +847,25 @@ proc split_input
               cap
               file
               ResourceOpenMode.ResourceRead
-              (λopened. as_error ExitCode (split_file cap env job file buffer opened)))
+              (λopened.
+                resource_as_error AFull ExitCode (split_file cap env job file buffer opened)))
             (λdone.
               match done {
                 Err (MkFileError _ _ cause) ↦
                   complain (cannot_open file cause) (ExitCode.Failure 1);
-                Ok bracket ↦ input_closed file (bracket_end ExitCode bracket)
+                Ok bracket ↦ input_closed file (resource_bracket_end ExitCode bracket)
               })
       }
   }
 
 proc input_closed
-      (file : Bytes) (ended : End ExitCode)
+      (file : Bytes) (ended : ResourceEnd ExitCode)
     : HostIO AFull ExitCode
     visits [Console] =
   match ended {
-    MkEnd code unreleased ↦
-      match unreleased {
-        None ↦
-          host_pure
-            AFull
-            ExitCode
-            (match code {
-              None ↦ ExitCode.Failure 1;
-              Some given ↦ given
-            });
-        Some e ↦ complain (about file (resource_reason e)) (ExitCode.Failure 1)
-      }
+    ResourceReleased code ↦ host_pure AFull ExitCode code;
+    ResourceUnreleased _ e ↦ complain (about file (resource_reason e)) (ExitCode.Failure 1);
+    ResourceNoValue e ↦ complain (about file (resource_reason e)) (ExitCode.Failure 1)
   }
 
 proc split_file
@@ -924,30 +885,9 @@ proc split_file
     (λidentified.
       match identified {
         Err cause ↦ complain (about name (io_error_text cause)) (ExitCode.Failure 1);
-        Ok key ↦ split_source cap env job buffer (file_chunk file buffer) (Some FileKey key)
+        Ok key ↦
+          split_source cap env job buffer (readFileChunk AFull file buffer) (Some FileKey key)
       })
-
--- The value a body returned, and the error of a failed release.
-data End r = MkEnd (Option r) (Option ResourceError)
-
-fn bracket_end (r : Type) (bracket : ResourceBracketResult r r) : End r =
-  match bracket {
-    ResourceBracketOk value ↦ MkEnd r (Some r value) (None ResourceError);
-    ResourceBracketBodyError value ↦ MkEnd r (Some r value) (None ResourceError);
-    ResourceBracketReleaseError e ↦ MkEnd r (None r) (Some ResourceError e);
-    ResourceBracketBodyAndReleaseError value e ↦ MkEnd r (Some r value) (Some ResourceError e)
-  }
-
-proc as_error
-      (r : Type) (action : HostIO AFull r)
-    : HostIO AFull (ResourceBodyResult r r)
-    visits [FS, Process, Console] =
-  host_bind
-    AFull
-    r
-    (ResourceBodyResult r r)
-    action
-    (λvalue. host_pure AFull (ResourceBodyResult r r) (ResourceBodyErr r r value))
 ```
 
 ## Cutting
@@ -1021,7 +961,7 @@ proc feed
     Feeding
     Feed
     (feed_chunk input name source writer)
-    endless
+    loop_doublings
     (MkFeeding left 0 True supply)
     (λ_. host_pure AFull Feed (FeedFailed (about input (errno_text 27))))
 
@@ -1142,7 +1082,7 @@ proc split_source
               None ↦ piece_to_file cap buffer origin file source measure name supply;
               Some text ↦ piece_to_command cap env buffer text file source measure name supply
             }))
-        endless
+        loop_doublings
         (MkSplitting (Some Names names) (MkSupply b"" 0))
         (λ_. complain (about file (errno_text 27)) (ExitCode.Failure 1))
   }
@@ -1288,15 +1228,18 @@ proc key_of_target
         (match done_with {
           Err (MkFileError _ _ cause) ↦ Err IOError FileKey cause;
           Ok bracket ↦
-            match bracket_end (Option FileMetadata) bracket {
-              MkEnd found _ ↦
-                match found {
-                  Some (Some metadata) ↦ file_key metadata;
-                  Some None ↦ Err IOError FileKey (IOError.Other 5);
-                  None ↦ Err IOError FileKey (IOError.Other 5)
-                }
+            match resource_bracket_end (Option FileMetadata) bracket {
+              ResourceReleased found ↦ described_key found;
+              ResourceUnreleased found _ ↦ described_key found;
+              ResourceNoValue _ ↦ Err IOError FileKey (IOError.Other 5)
             }
         }))
+
+fn described_key (found : Option FileMetadata) : Result IOError FileKey =
+  match found {
+    Some metadata ↦ file_key metadata;
+    None ↦ Err IOError FileKey (IOError.Other 5)
+  }
 
 proc described
       (file : Resource ResourceKind.FsHandle)
@@ -1406,27 +1349,27 @@ proc write_piece
       name
       (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
       (λfile.
-        as_error Feed (feed input name source (write_file_part buffer file) measure supply)))
+        resource_as_error
+          AFull
+          Feed
+          (feed input name source (write_file_part buffer file) measure supply)))
     (λdone_with.
       host_pure
         AFull
         Piece
         (match done_with {
           Err (MkFileError _ _ cause) ↦ failed (about name (io_error_text cause));
-          Ok bracket ↦ file_piece name (bracket_end Feed bracket)
+          Ok bracket ↦ file_piece name (resource_bracket_end Feed bracket)
         }))
 
-fn file_piece (name : Bytes) (ended : End Feed) : Piece =
+fn file_piece (name : Bytes) (ended : ResourceEnd Feed) : Piece =
   match ended {
-    MkEnd fed unreleased ↦
-      match unreleased {
-        Some e ↦ failed (about name (resource_reason e));
-        None ↦
-          match fed {
-            None ↦ failed (about name (errno_text 5));
-            Some (Fed supply) ↦ PieceDone supply;
-            Some (FeedFailed refusal) ↦ failed refusal
-          }
+    ResourceUnreleased _ e ↦ failed (about name (resource_reason e));
+    ResourceNoValue e ↦ failed (about name (resource_reason e));
+    ResourceReleased fed ↦
+      match fed {
+        Fed supply ↦ PieceDone supply;
+        FeedFailed refusal ↦ failed refusal
       }
   }
 
@@ -1496,7 +1439,10 @@ proc piece_to_command
         cap
         (shell_plan shell command (with_file name env))
         (λchild.
-          as_error Piece (feed_command buffer command input source measure name supply child)))
+          resource_as_error
+            AFull
+            Piece
+            (feed_command buffer command input source measure name supply child)))
       (λspawned.
         host_pure
           AFull
@@ -1509,16 +1455,10 @@ proc piece_to_command
                     (around b"failed to run command: \"" shell b" -c ")
                     (around command b"\": " (resource_reason e))));
             Ok bracket ↦
-              match bracket_end Piece bracket {
-                MkEnd piece unreleased ↦
-                  match unreleased {
-                    Some e ↦ failed (about name (resource_reason e));
-                    None ↦
-                      match piece {
-                        None ↦ failed (about name (errno_text 5));
-                        Some given ↦ given
-                      }
-                  }
+              match resource_bracket_end Piece bracket {
+                ResourceReleased piece ↦ piece;
+                ResourceUnreleased _ e ↦ failed (about name (resource_reason e));
+                ResourceNoValue e ↦ failed (about name (resource_reason e))
               }
           }))
 
@@ -1799,50 +1739,40 @@ fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_de
 ## Loops
 
 The pieces, the chunks of a piece and the writes of a chunk have no known
-number. `repeat` runs a step until it says `Done`. It is structural recursion on
-a depth, as in `Capability.System.IO.readRange`: each level runs the level below
-it twice, so 54 levels allow `2^54` steps. Every step but the last uses at least
-one octet, so an input shorter than `2^54` octets never gets there.
+number. `repeat` runs a step until it says `Done`, with `repeat_turns` from
+`Capability.System.IO`, and says what to do when the bound runs out. The bound is
+2^54 steps. Every step but the last uses at least one octet, so an input shorter
+than 2^54 octets never gets there.
 
 ```ken
-data Turn s r = Again s | Done r
-
 proc repeat
       (s : Type)
       (r : Type)
       (step : s → HostIO AFull (Turn s r))
-      (depth : Nat)
+      (doublings : Nat)
       (state : s)
-      (next : s → HostIO AFull r)
+      (otherwise : s → HostIO AFull r)
     : HostIO AFull r
     visits [FS, Process, Console] =
-  match depth {
-    Suc half ↦ repeat s r step half state (λreached. repeat s r step half reached next);
-    Zero ↦
-      host_bind
-        AFull
-        (Turn s r)
-        r
-        (step state)
-        (λturn.
-          match turn {
-            Done value ↦ host_pure AFull r value;
-            Again reached ↦ next reached
-          })
-  }
+  host_bind
+    AFull
+    (Turn s r)
+    r
+    (repeat_turns AFull s r step doublings state)
+    (λturn.
+      match turn {
+        Done value ↦ host_pure AFull r value;
+        Again reached ↦ otherwise reached
+      })
 
 fn done (s : Type) (r : Type) (value : r) : HostIO AFull (Turn s r) =
   host_pure AFull (Turn s r) (Done s r value)
-
-const endless : Nat = mul six nine
 
 const twelve : Nat = mul six two
 
 const two : Nat = Suc (Suc Zero)
 
 const six : Nat = Suc (Suc four)
-
-const nine : Nat = Suc (Suc (Suc six))
 ```
 
 ## Messages
@@ -1986,14 +1916,14 @@ suffix length, have test rows:
   `resourceMetadata` needs the metadata right, and `ResourceRead` does not give
   it: the answer is `RightNotHeld`. So the input's inode is looked up by its
   name.
-- **There is no native program.** `ken native-build` checks the tool and then
-  refuses `repeat`, which takes its step as an argument:
+- **There is no native program.** `ken native-build` checks the tool, and after
+  about 12 minutes it refuses `main`:
 
   ```text
   error[E0079]: ken native-build: unsupported checked-core expression lowering
-  for decl:native-program::main [host_answer_member_not_performed]:
-  decl:native-program::repeat requires a host-lowered closure at formal
-  parameter 3
+  for decl:native-program::main [performed_call_scrutinee_not_direct]: a
+  performed call is a computational match's scrutinee that B1a direct-style
+  lowering did not consume
   ```
 
 - **What it costs in `ken run`.** With a debug build, on a busy machine, an
@@ -2007,7 +1937,5 @@ suffix length, have test rows:
 - **`signal_name_table` starts at the wrong end for one name.** It lists `IO`
   before `POLL` for 29, so a program that wants GNU's name has to know that.
   It has no real-time signals.
-- **Copied code.** The option loop follows `examples/cat`, `resource_reason` and
-  `as_error` follow `examples/tee`, and `lookup` is the one in `examples/env`.
-  No catalog package holds an option parser, a loop over standard input or a
-  lookup in an environment.
+- **Copied code.** The option loop follows `examples/cat`, and `lookup` is the one
+  in `examples/env`. No catalog package holds an option parser.

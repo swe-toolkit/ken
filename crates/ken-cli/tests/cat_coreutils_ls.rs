@@ -5,15 +5,14 @@
 //! (`A`, `b`, `.h` and a directory `d` holding `x`) and an empty directory
 //! `e`. The stdout and stderr constants are recorded from GNU coreutils 9.7
 //! `ls` with `LC_ALL=C`, stdout not a terminal, on the same fixture and
-//! argv, not computed from the tool, with two exceptions, each the tool's
-//! own and a divergence `ls.ken.md` states. Options exit 2 with the usage
-//! line, where GNU accepts them. An operand that cannot be examined
-//! prints `cannot open directory`, where GNU prints `cannot access`. The
-//! multi-batch listing is built in Rust; it is the sorted names, as GNU
-//! prints them.
+//! argv, not computed from the tool, with two exceptions, both divergences
+//! that `ls.ken.md` states: options exit 2 with the usage line, where GNU
+//! accepts them, and `x/.` is treated as `x`. The multi-batch listing is built
+//! in Rust; it is the sorted names, as GNU prints them.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -85,6 +84,12 @@ fn run_in(args: &[&str], setup: impl Fn(&Path), full_stdout: bool) -> Ran {
         std::thread::sleep(Duration::from_millis(20));
     };
     eprintln!("ls {args:?}: {:?} (watchdog {RUN:?})", started.elapsed());
+    for closed in ["sl", "shut", "blind"].map(|name| root.join(name)) {
+        if closed.exists() {
+            // So that the fixture can be removed.
+            std::fs::set_permissions(&closed, PermissionsExt::from_mode(0o700)).unwrap();
+        }
+    }
     Ran {
         code: status.code().expect("the tool exited with a code"),
         stdout: if full_stdout {
@@ -269,25 +274,65 @@ fn missing_name_with_a_newline_writes_a_dollar_run() {
     missing("a\nb", b"'a'$'\\n''b'");
 }
 
-/// The tool's own row, since GNU follows a link that leaves the working
-/// directory (`ls.ken.md`, divergences). It shows that the `cannot open directory` message quotes
-/// with the same rule as `cannot access`: `sl` is a name `sha256sum` would
-/// print bare. Promise class: durable invariant; the reason text is the
-/// tool's, the quoting GNU's.
+/// `sl` may not be read, and nothing below `shut` may be looked at. The operand
+/// that cannot be reached is reported first, and the directory that cannot be
+/// opened in its place among the listings. `cannot open directory` quotes with
+/// the same rule as `cannot access`: `sl` is a name `sha256sum` would print bare.
+/// Promise class: normative compatibility vector (GNU coreutils 9.7).
 #[test]
-fn an_unopenable_directory_name_is_quoted_the_same_way() {
-    let args = ["sl"];
+fn a_closed_directory_differs_from_one_that_cannot_be_reached() {
+    let args = ["sl", "shut/x", "lsd/d", "lsd/b"];
     let ran = run_in(
         &args,
-        |root| std::os::unix::fs::symlink("/", root.join("sl")).unwrap(),
+        |root| {
+            for (name, mode) in [("sl", 0o300), ("shut", 0o600)] {
+                std::fs::create_dir(root.join(name)).unwrap();
+                File::create(root.join(name).join("x")).unwrap();
+                std::fs::set_permissions(root.join(name), PermissionsExt::from_mode(mode)).unwrap();
+            }
+        },
         false,
     );
     check(
         &ran,
         &args,
         2,
-        b"",
-        b"ls: cannot open directory 'sl': Capability denied\n",
+        b"lsd/b\n\nlsd/d:\nx\n",
+        b"ls: cannot access 'shut/x': Permission denied\n\
+          ls: cannot open directory 'sl': Permission denied\n",
+    );
+}
+
+/// `shut` may be read and not searched, and `blind` neither. The first run is what
+/// GNU coreutils 9.7 prints. The second is the tool's own: the host drops the
+/// `/.`, so each name is treated as in the first run, where GNU prints `ls: cannot
+/// access 'shut/.': Permission denied`, the same for `blind/.`, and nothing else.
+/// Promise class: normative compatibility vector for the first run, transition
+/// sentinel for the second. It retires when the host keeps a last `/.`.
+#[test]
+fn a_dot_below_a_closed_directory_is_the_directory_itself() {
+    let setup = |root: &Path| {
+        for (name, mode) in [("shut", 0o600), ("blind", 0o200)] {
+            std::fs::create_dir(root.join(name)).unwrap();
+            File::create(root.join(name).join("x")).unwrap();
+            std::fs::set_permissions(root.join(name), PermissionsExt::from_mode(mode)).unwrap();
+        }
+    };
+    let args = ["shut", "blind"];
+    check(
+        &run_in(&args, setup, false),
+        &args,
+        2,
+        b"shut:\nx\n",
+        b"ls: cannot open directory 'blind': Permission denied\n",
+    );
+    let args = ["shut/.", "blind/."];
+    check(
+        &run_in(&args, setup, false),
+        &args,
+        2,
+        b"shut/.:\nx\n",
+        b"ls: cannot open directory 'blind/.': Permission denied\n",
     );
 }
 
@@ -361,8 +406,7 @@ fn a_failed_write_exits_2() {
     );
 }
 
-/// Promise class: normative compatibility vector for the reason and the exit
-/// code, which are GNU's; `cannot open directory` is the tool's own. A name of
+/// Promise class: normative compatibility vector (GNU coreutils 9.7). A name of
 /// 256 octets gives ENAMETOOLONG, which `IOError` does not name, so a tool
 /// with its own table of the named causes has no text for it.
 #[test]
@@ -373,6 +417,6 @@ fn an_errno_without_a_name_has_the_c_librarys_reason() {
         &[&long],
         2,
         b"",
-        format!("ls: cannot open directory '{long}': File name too long\n").as_bytes(),
+        format!("ls: cannot access '{long}': File name too long\n").as_bytes(),
     );
 }

@@ -172,6 +172,14 @@ impl Fold {
             other => panic!("expected {name}: {other:?}"),
         };
         let reason = payload(outcome, "Capability.System.IO.FileUnreadable");
+        let EvalVal::Ctor { args, .. } = outcome else {
+            unreachable!()
+        };
+        // The one read gives no octets, so the state is still the initial one.
+        assert!(
+            matches!(&args[args.len() - 2], EvalVal::Bytes(state) if state == b"operand"),
+            "the state before the failure: {outcome:?}"
+        );
         let cause = payload(&reason, "ResourceError.ResourceHostIO");
         let named = [READ_ERROR, RELEASE_ERROR]
             .into_iter()

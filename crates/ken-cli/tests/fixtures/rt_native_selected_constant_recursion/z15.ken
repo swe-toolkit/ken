@@ -1,0 +1,7 @@
+program capabilities FS APartial
+import Capability.Process.Exit (host_pure)
+fn pick (g : Bool) (l : List Int) (d : Int) : Int = match l { Nil ↦ d; Cons h r ↦ match g { True ↦ h; False ↦ pick g r h } }
+fn build (n : Nat) (x : Int) : List Int = match n { Zero ↦ Nil Int; Suc m ↦ Cons Int x (build m (add_int x 1)) }
+fn len (l : List Bytes) : Nat = match l { Nil ↦ Zero; Cons _ r ↦ Suc (len r) }
+fn main (input : ProcessInput) (_c : ProgramCaps APartial) : HostIO APartial ExitCode =
+  host_pure APartial ExitCode (match input { MkProcessInput args _ _ ↦ match eq_int (pick (match input { MkProcessInput args _ _ ↦ match args { Nil ↦ True; Cons _ m ↦ match m { Nil ↦ True; Cons _ _ ↦ False } } }) (build (len args) 40000000000000000000000) 7) 40000000000000000000000 { True ↦ ExitCode.Failure (31 : UInt8); False ↦ ExitCode.Failure (32 : UInt8) } })

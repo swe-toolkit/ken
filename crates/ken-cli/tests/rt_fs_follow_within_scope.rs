@@ -32,8 +32,15 @@ const SHARED: &str = r#"
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-fn other_text (loops : Bool) : String =
-  match loops { True |-> "ELOOP"; False |-> "Other" }
+fn other_text (loops : Bool) (too_long : Bool) (io : Bool) : String =
+  match loops {
+    True |-> "ELOOP";
+    False |->
+      match too_long {
+        True |-> "ENAMETOOLONG";
+        False |-> match io { True |-> "EIO"; False |-> "Other" }
+      }
+  }
 
 fn cause_text (error : IOError) : String =
   match error {
@@ -49,7 +56,8 @@ fn cause_text (error : IOError) : String =
     IOError.NotEmpty |-> "NotEmpty";
     IOError.Unsupported |-> "Unsupported";
     IOError.Revoked |-> "Revoked";
-    IOError.Other code |-> other_text (eq_int code (40 : Int))
+    IOError.Other code |->
+      other_text (eq_int code (40 : Int)) (eq_int code (36 : Int)) (eq_int code (5 : Int))
   }
 
 fn error_text (error : FileError) : Bytes =
@@ -509,10 +517,9 @@ const BELOW: &str = "1/cwd/ken-row-names-nothing";
 
 /// One program: its name, its header, the text after `SHARED`, and the answer
 /// for each path.
-type InProc = (&'static str, &'static str, String, Vec<(&'static str, &'static str)>);
+type InProc<'a> = (&'a str, &'a str, String, Vec<(&'a str, &'a str)>);
 
-/// Builds each program and runs it on its paths in both lanes, with `/proc` as
-/// the working directory.
+/// `check_at` with `/proc` as the working directory.
 ///
 /// NEEDS: an ordinary user, and a process 1 that belongs to another user, so
 /// that its links can be seen and not read. An ordinary file system has no
@@ -530,6 +537,12 @@ fn check_in_proc(programs: &[InProc]) {
              Reading it gave {read:?}"
         );
     }
+    check_at(proc, programs);
+}
+
+/// Builds each program and runs it on its paths in both lanes, with `root` as
+/// the working directory.
+fn check_at(root: &Path, programs: &[InProc]) {
     let wrong = Mutex::new(Vec::new());
     std::thread::scope(|threads| {
         let wrong = &wrong;
@@ -539,7 +552,7 @@ fn check_in_proc(programs: &[InProc]) {
                 for (path, expected) in rows {
                     for lane in ["interpreted", "native"] {
                         let (command, limit) = built.command(lane, path);
-                        let found = answer(command, proc, limit);
+                        let found = answer(command, root, limit);
                         if found != *expected {
                             wrong
                                 .lock()
@@ -607,7 +620,32 @@ fn an_open_for_metadata_refuses_a_link_that_cannot_be_read() {
 #[test]
 fn a_refused_link_read_is_the_answer_of_every_operation() {
     const DENIED: &str = "PermissionDenied";
-    let acts = r#"
+    let changed = "PermissionDenied PermissionDenied PermissionDenied ";
+    let programs = [
+        (ASKS, ["read", "open", "change"]),
+        (
+            DOES_NOT_ASK,
+            ["read-unasked", "open-unasked", "change-unasked"],
+        ),
+    ]
+    .map(|(header, [read_name, open_name, change_name])| {
+        [
+            (
+                read_name,
+                header,
+                read(),
+                vec![("1/exe", DENIED), (BELOW, DENIED)],
+            ),
+            (open_name, header, open_describe(), vec![(BELOW, DENIED)]),
+            (change_name, header, change(), vec![(BELOW, changed)]),
+        ]
+    });
+    check_in_proc(&programs.concat());
+}
+
+/// Prints the answers of a truncating write, an append and a removal.
+fn change() -> String {
+    r#"
 import Capability.Filesystem.Authority (append_file, remove_file, write_file)
 
 fn shown (answer : Result FileError Unit) : Bytes =
@@ -627,8 +665,133 @@ proc perform (cap : Cap AFull) (path : Bytes)
         (host_fs AFull (Result FileError Unit) (remove_file AFull cap path))
         (\removed. say
           (bytes_concat (shown written) (bytes_concat (shown appended) (shown removed))))))
-"#;
-    let changed = "PermissionDenied PermissionDenied PermissionDenied ";
+"#
+    .to_owned()
+}
+
+/// A process of this test. It is ended and waited for when dropped.
+struct Process(std::process::Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Process {
+    /// Its directory in `/proc`, where `cwd` is a link to its working directory.
+    fn in_proc(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/{}", self.0.id()))
+    }
+}
+
+/// A process whose working directory is below the folder of the test, by a path
+/// longer than the 4,096 bytes that Linux gives for the text of a link. The
+/// directory holds the file `x`.
+///
+/// Two chains of directories make it, and one is moved to the end of the other
+/// when the process runs. No call of the test then uses a directory whose path
+/// is too long: the read audit of CI could not name it either. When dropped,
+/// the chain is moved back, so that the folder can be removed in the same way.
+struct FarDown {
+    process: Process,
+    /// Where the second chain was made, and where it is now.
+    moved: [PathBuf; 2],
+}
+
+impl FarDown {
+    fn new(top: &Path) -> Self {
+        let chain = |name: &str| {
+            let mut end = top.join(name);
+            for _ in 0..11 {
+                end.push("a".repeat(200));
+            }
+            std::fs::create_dir_all(&end).unwrap();
+            end
+        };
+        let (first, second) = (chain("first"), chain("second"));
+        std::fs::write(second.join("x"), "").unwrap();
+        let mut command = Command::new("sleep");
+        command
+            .arg("3600")
+            .current_dir(&second)
+            .stdin(Stdio::null());
+        let process = Process(command.spawn().expect("a process far down"));
+        let moved = [top.join("second"), first.join("second")];
+        std::fs::rename(&moved[0], &moved[1]).unwrap();
+        Self { process, moved }
+    }
+}
+
+impl Drop for FarDown {
+    fn drop(&mut self) {
+        let back = std::fs::rename(&self.moved[1], &self.moved[0]);
+        assert!(back.is_ok() || std::thread::panicking(), "{back:?}");
+    }
+}
+
+/// A process that has ended and is not yet waited for, so it is still in
+/// `/proc`, where its `cwd` is a link that leads nowhere.
+fn ended() -> Process {
+    let process = Process(Command::new("true").spawn().expect("a process that ends"));
+    // SAFETY: a zeroed `siginfo_t` is valid, and the call writes only to it.
+    // `WNOWAIT` leaves the process to be waited for.
+    let waited = unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        libc::waitid(
+            libc::P_PID,
+            process.0.id(),
+            &mut info,
+            libc::WEXITED | libc::WNOWAIT,
+        )
+    };
+    assert_eq!(waited, 0, "{}", std::io::Error::last_os_error());
+    process
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
+///
+/// MEASURED: in both lanes, and whether or not the program asks to follow, the
+/// answers of a read, a truncating write, an append, a removal and an open for
+/// metadata through two links whose text the host cannot give: one that is too
+/// long, and the one of an ended process, for which Linux answers as for an
+/// entry that is no link. CLAIMED: whatever the error is, it is the answer, so
+/// no program takes the link for something that is not a directory. THE GAP:
+/// `an_injected_error_of_a_link_look_is_the_answer` has the errors that no
+/// link in `/proc` gives.
+#[test]
+fn any_failed_link_read_is_the_answer_of_every_operation() {
+    let top = tempfile::tempdir().unwrap();
+    let far = FarDown::new(top.path());
+    let gone = ended();
+    let kept = far.process.in_proc().join("cwd/x");
+    let look = |process: &Process, errno| {
+        let link = process.in_proc().join("cwd");
+        let seen = std::fs::symlink_metadata(&link).is_ok_and(|entry| entry.is_symlink());
+        let read = std::fs::read_link(&link).map_err(|error| error.raw_os_error());
+        assert!(
+            seen && read == Err(Some(errno)),
+            "precondition: {link:?} is a link whose text gives errno {errno}, not {read:?}"
+        );
+    };
+    look(&far.process, libc::ENAMETOOLONG);
+    look(&gone, libc::ENOENT);
+    assert!(kept.is_file(), "precondition: the kernel follows {kept:?}");
+
+    let proc = Path::new("/proc");
+    let below = |process: &Process| format!("{}/cwd/x", process.0.id());
+    let (below_far, below_gone) = (below(&far.process), below(&gone));
+    let answers = |once: &str, times| [once, " "].concat().repeat(times);
+    let (far_changed, gone_changed) = (answers("ENAMETOOLONG", 3), answers("NotFound", 3));
+    let once = vec![
+        (below_far.as_str(), "ENAMETOOLONG"),
+        (below_gone.as_str(), "NotFound"),
+    ];
+    let changed = vec![
+        (below_far.as_str(), far_changed.as_str()),
+        (below_gone.as_str(), gone_changed.as_str()),
+    ];
     let programs = [
         (ASKS, ["read", "open", "change"]),
         (
@@ -638,17 +801,171 @@ proc perform (cap : Cap AFull) (path : Bytes)
     ]
     .map(|(header, [read_name, open_name, change_name])| {
         [
-            (
-                read_name,
-                header,
-                read(),
-                vec![("1/exe", DENIED), (BELOW, DENIED)],
-            ),
-            (open_name, header, open_describe(), vec![(BELOW, DENIED)]),
-            (change_name, header, acts.to_owned(), vec![(BELOW, changed)]),
+            (read_name, header, read(), once.clone()),
+            (open_name, header, open_describe(), once.clone()),
+            (change_name, header, change(), changed.clone()),
         ]
     });
-    check_in_proc(&programs.concat());
+    check_at(proc, &programs.concat());
+    assert!(kept.is_file(), "a removal went through the link");
+}
+
+/// A system call that looks at a link on the way, told by its number and one
+/// argument, and the error that the kernel answers in its place.
+#[derive(Clone, Copy)]
+struct FailingLook {
+    call: libc::c_long,
+    argument: usize,
+    value: u32,
+    /// Whether the call is the look when the argument is `value`, or when it
+    /// is not.
+    when_equal: bool,
+    errno: i32,
+}
+
+impl FailingLook {
+    /// The read of a held link's text. The standard library reads links by
+    /// path, from `AT_FDCWD`.
+    fn text(errno: i32) -> Self {
+        Self {
+            call: libc::SYS_readlinkat,
+            argument: 0,
+            value: libc::AT_FDCWD as u32,
+            when_equal: false,
+            errno,
+        }
+    }
+
+    /// The question for a held link's owner, the only `statx` that asks for
+    /// nothing else.
+    fn owner(errno: i32) -> Self {
+        Self {
+            call: libc::SYS_statx,
+            argument: 3,
+            value: libc::STATX_UID as u32,
+            when_equal: true,
+            errno,
+        }
+    }
+
+    /// Makes the look fail in the program that `command` runs.
+    fn in_program(self, mut command: Command) -> Command {
+        let step = |code: u32, k: u32, jt: u8, jf: u8| libc::sock_filter {
+            code: code as u16,
+            jt,
+            jf,
+            k,
+        };
+        let load = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
+        let equal = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
+        let answer = libc::BPF_RET | libc::BPF_K;
+        let number = std::mem::offset_of!(libc::seccomp_data, nr);
+        let argument = std::mem::offset_of!(libc::seccomp_data, args) + 8 * self.argument;
+        let (if_equal, if_not) = if self.when_equal { (0, 1) } else { (1, 0) };
+        // The low half of an argument comes first on a little-endian machine.
+        let mut filter = [
+            step(load, number as u32, 0, 0),
+            step(equal, self.call as u32, 0, 3),
+            step(load, argument as u32, 0, 0),
+            step(equal, self.value, if_equal, if_not),
+            step(answer, libc::SECCOMP_RET_ERRNO | self.errno as u32, 0, 0),
+            step(answer, libc::SECCOMP_RET_ALLOW, 0, 0),
+        ];
+        // SAFETY: between fork and exec the child makes only these two system
+        // calls. The kernel copies the filter, which the closure owns.
+        unsafe {
+            command.pre_exec(move || {
+                let program = libc::sock_fprog {
+                    len: filter.len() as u16,
+                    filter: filter.as_mut_ptr(),
+                };
+                let (none, one): (libc::c_ulong, libc::c_ulong) = (0, 1);
+                let mode = libc::c_ulong::from(libc::SECCOMP_MODE_FILTER);
+                let program = &raw const program;
+                if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, none, none, none) == 0
+                    && libc::prctl(libc::PR_SET_SECCOMP, mode, program) == 0
+                {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::last_os_error())
+                }
+            });
+        }
+        command
+    }
+}
+
+/// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
+///
+/// MEASURED: in both lanes, and whether or not the program asks to follow, the
+/// answers of a read, a truncating write, an append, a removal and an open for
+/// metadata below a link when the kernel answers `EIO` or `ENOENT` for its
+/// text, or `EIO` for its owner; the file behind the link afterwards; and the
+/// same programs without a link on the way or without the failure. CLAIMED:
+/// the error is the answer, and nothing happens behind the link. THE GAP: the
+/// failures are injected, and `path_walk_v1` in `ken-host` has the other looks.
+#[test]
+fn an_injected_error_of_a_link_look_is_the_answer() {
+    let failures = [
+        ("text EIO", FailingLook::text(libc::EIO), "EIO"),
+        ("text ENOENT", FailingLook::text(libc::ENOENT), "NotFound"),
+        ("owner EIO", FailingLook::owner(libc::EIO), "EIO"),
+    ];
+    let headers = [(ASKS, None), (DOES_NOT_ASK, Some("CapabilityDenied"))];
+    let programs = headers.map(|(header, refused)| {
+        [
+            (header, "read", read(), 1, "x", refused),
+            (header, "open", open_describe(), 1, "KFile", refused),
+            (header, "change", change(), 3, "done", refused),
+        ]
+    });
+    let wrong = Mutex::new(Vec::new());
+    std::thread::scope(|threads| {
+        for (header, name, program, times, answered, refused) in programs.concat() {
+            let (wrong, failures) = (&wrong, &failures);
+            threads.spawn(move || {
+                let shown = |text: &str| match times {
+                    1 => text.to_owned(),
+                    _ => [text, " "].concat().repeat(times),
+                };
+                let built = build(name, header, &program);
+                let check = |case: &str, look: Option<FailingLook>, path, expected: &str| {
+                    for lane in ["interpreted", "native"] {
+                        let tree = tempfile::tempdir().unwrap();
+                        let file = tree.path().join("d/x");
+                        std::fs::create_dir(tree.path().join("d")).unwrap();
+                        std::fs::write(&file, "x").unwrap();
+                        symlink("d", tree.path().join("ld")).unwrap();
+                        let (command, limit) = built.command(lane, path);
+                        let command = match look {
+                            Some(look) => look.in_program(command),
+                            None => command,
+                        };
+                        let found = answer(command, tree.path(), limit);
+                        let left = std::fs::read_to_string(&file).ok();
+                        // The program that changes the file removes it last.
+                        let removed = expected == "done done done ";
+                        if found != expected || left.as_deref() != (!removed).then_some("x") {
+                            wrong.lock().unwrap().push(format!(
+                                "{lane} {name} {path}, {case}, follows: {}: {found}, \
+                                 not {expected}, leaving {left:?}",
+                                refused.is_none()
+                            ));
+                        }
+                    }
+                };
+                for (case, look, error) in failures {
+                    check(case, Some(*look), "ld/x", &shown(error));
+                    check(case, Some(*look), "d/x", &shown(answered));
+                }
+                let unhindered = shown(refused.unwrap_or(answered));
+                check("no failure", None, "ld/x", &unhindered);
+            });
+        }
+    });
+    let mut wrong = wrong.into_inner().unwrap();
+    wrong.sort();
+    assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");
 }
 
 /// How deep the deep tree is, and how many descriptors its rows may use.

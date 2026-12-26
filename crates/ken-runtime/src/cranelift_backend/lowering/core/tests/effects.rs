@@ -48,6 +48,8 @@ fn run_checked_bounded_nat_fixture(
     let seed_env = NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
     let mut compiler = Lowering {
         scalar_operand_refused: false,
+        arms_with_suffix: Default::default(),
+        forced_carrier_joins: Default::default(),
         refused_scalar_join: None,
         grafted_spine_builder: None,
         grafted_spine_graph: None,

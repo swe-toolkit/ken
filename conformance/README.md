@@ -241,6 +241,12 @@ claim with no conformance case is a claim no one can rely on
   empty and multi-batch results, sticky `DirectoryEnd`, exactly-once names for
   an unmodified directory without an order promise, and `NotDirectory` under
   `FileOperation.OpReadDirectory` when a regular file is opened as a directory.
+- `surface/ffi-io/seed-directory-stream-enoent.md` —
+  SPEC-REMOVED-DIRECTORY-END `38 §1.14.2`: ENOENT from a removed held
+  directory yields sticky End in both lanes; per-entry status ENOENT omits
+  only that record, including the middle, fill-end, and sole-entry positions.
+  Other read and status errors remain errors; batches stay nonempty and within
+  one 32768-byte fill.
 - `surface/ffi-io/seed-clock-entropy.md` — RT-CLOCK `38 §1.15`: Strict
   package-home import pairs, the two scoped clock floor families, process-local
   monotonic readings, deadline domain and same-clock behavior, exact entropy
@@ -256,6 +262,12 @@ claim with no conformance case is a claim no one can rely on
 - `surface/ffi-io/seed-filesystem-unreadable-link.md` —
   RT-FS-LINK-READ-REFUSAL-LOST `38 §1.12`: `PermissionDenied` for unreadable
   symlink text under either policy, with final-link metadata behavior retained.
+- `surface/ffi-io/seed-filesystem-link-inspection-errors.md` —
+  SPEC-LINK-READ-ERROR `38 §1.12`:
+  injected `EIO` during component inspection and `ENOENT` from an identified
+  link-text read preserve their exact `FileError` causes under both policies;
+  the latter is distinguished from ordinary missing-entry lookup by the
+  fixture's failure-site witness.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.

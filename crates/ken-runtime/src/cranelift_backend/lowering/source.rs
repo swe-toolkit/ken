@@ -2297,6 +2297,25 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
             )?
         };
         match edge.target.join_plan.representation {
+            // The scalar lanes take only the immediate form of an exit status.
+            // A carried word may be an `ExitCode` constructor instead. It may
+            // also be no exit status at all: a join that ends an inner
+            // recursion has the root's kind when nothing nearer names one.
+            JoinResultRepresentation::NativeScalarPair
+                if edge.target.required_kind == ScalarMergeKind::ExitCode
+                    && matches!(value, LoweringOperand::Carried(_)) =>
+            {
+                let refusal = unsupported(LoweringCause::Fragment,
+                    "NativeJoinPlanV1",
+                    "a carried word cannot enter a join planned for the exit status",
+                );
+                self.stand_in_for_refused_arm(
+                    builder,
+                    edge.target.block,
+                    edge.target.join_plan.as_ref(),
+                    refusal,
+                )?;
+            }
             JoinResultRepresentation::NativeScalarPair => {
                 let (value, actual_kind) = match self.merge_planned_scalar_branch(
                     builder,
@@ -6395,10 +6414,7 @@ recursive_position={:?} returned[{}] still_installed_top={:?}",
                         worker,
                     } = base
                     else {
-                        return Err(unsupported(LoweringCause::Fragment,
-                            "ComputationalMatch",
-                            "recursive constructor field is not a closure",
-                        ));
+                        return Err(self.refuse_constructor_in_recursive_field());
                     };
                     Self::refuse_unrouted_boundary_environment(boundary_environment.is_some())?;
                     Self::refuse_unrouted_closure_worker(worker)?;

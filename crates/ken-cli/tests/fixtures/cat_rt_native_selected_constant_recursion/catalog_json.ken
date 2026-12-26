@@ -1,0 +1,10 @@
+program capabilities FS APartial
+import Capability.Process.Exit (host_pure)
+import Data.Serialization.Json (Json, JsonNull, JsonArray, JsonBool, JsonNumber, JsonString, JsonObject)
+fn items (j : Json) : Nat = match j { JsonNull ↦ Zero; JsonBool _ ↦ Zero; JsonNumber _ ↦ Zero; JsonString _ ↦ Zero; JsonArray l ↦ match l { Nil ↦ Zero; Cons _ r ↦ Suc (recursive result for r) }; JsonObject _ ↦ Zero }
+fn status (n : Nat) : ExitCode =
+  match n { Zero ↦ ExitCode.Success; Suc m ↦ match m { Zero ↦ ExitCode.Failure (1 : UInt8); Suc _ ↦ ExitCode.Failure (2 : UInt8) } }
+fn pick (input : ProcessInput) : Json =
+  match input { MkProcessInput args _ _ ↦ match args { Nil ↦ JsonNull; Cons _ _ ↦ JsonArray (Cons Json JsonNull (Nil Json)) } }
+fn main (input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
+  host_pure APartial ExitCode (status (items (pick input)))

@@ -65,9 +65,9 @@ pub struct LinkV1 {
 pub trait LinkTreeV1 {
     type Dir: Clone;
 
-    /// The link at `name`, or `None` if it is no link or cannot be examined.
-    /// An error ends the walk with that answer. It is for a link that the user
-    /// may not read, which no later step would report as such.
+    /// The link at `name`, or `None` if there is no entry or it is no link.
+    /// Every failure to find out is an error, and it ends the walk with that
+    /// answer, because no later step would report it as such.
     ///
     /// The open that follows never follows a link, so `None` opens nothing
     /// outside the root. But an open for metadata can hold a link, and it must
@@ -256,12 +256,14 @@ impl LinkTreeV1 for HeldTreeV1 {
         directory: &RootedHandle,
         name: &[u8],
     ) -> Result<Option<LinkV1>, FileErrorCauseV1> {
-        let (Ok(name), Ok(user)) = (PathComponent::new(name), crate::observe_effective_uid_v1())
-        else {
+        let name = PathComponent::new(name).map_err(host_cause)?;
+        let Some(found) = crate::held_link_at(directory, &name).map_err(host_cause)? else {
             return Ok(None);
         };
-        let found = crate::held_link_at(directory, &name).map_err(host_cause)?;
-        Ok(found.map(|found| LinkV1 {
+        // Only a link's answer depends on the user.
+        let user = crate::observe_effective_uid_v1()
+            .map_err(|()| FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))?;
+        Ok(Some(LinkV1 {
             may_follow: may_follow_link_v1(
                 found.directory_mode,
                 found.directory_owner,
@@ -651,5 +653,100 @@ mod tests {
             };
             assert_eq!(found, Ok(Some(expected)), "effective user {user}");
         }
+    }
+
+    /// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
+    ///
+    /// MEASURED: `HeldTreeV1`'s verdict on a real link when one look at it
+    /// fails, for each look; the walk's answer below that link when the hold or
+    /// the text read fails, for a read, an entry operation and an open for
+    /// metadata under each policy; and the verdict for entries that are no link.
+    /// CLAIMED: only a missing entry and an entry that is no link are "no
+    /// link", and what the tree could not find out is the walk's answer. THE
+    /// GAP: the failures are scripted; `rt_fs_follow_within_scope` in `ken-cli`
+    /// has real ones, in both lanes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_look_at_a_link_is_never_no_link() {
+        use crate::look_v1::{with_failing_look, Look};
+        use std::os::unix::fs::PermissionsExt;
+        const EIO: i32 = 5;
+        const ENOENT: i32 = 2;
+        let io = |identity| Err(FileErrorCauseV1::Io(identity));
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let directory = Scratch(
+            std::env::temp_dir().join(format!("ken-failed-link-look-{}", std::process::id())),
+        );
+        let _ = std::fs::remove_dir_all(&directory.0);
+        let at = |name: &str| directory.0.join(name);
+        std::fs::create_dir_all(at("d")).unwrap();
+        std::fs::write(at("d/x"), b"x").unwrap();
+        std::fs::write(at("f"), b"f").unwrap();
+        std::fs::write(at("sealed"), b"sealed").unwrap();
+        std::fs::set_permissions(at("sealed"), std::fs::Permissions::from_mode(0)).unwrap();
+        std::os::unix::fs::symlink("d", at("ld")).unwrap();
+        let root = crate::open_root(&crate::RootPath::new(&directory.0).unwrap()).unwrap();
+        let link = |name: &[u8]| HeldTreeV1.link(&root, name);
+
+        for look in [Look::Hold, Look::Kind, Look::Text, Look::Owner, Look::Directory] {
+            assert_eq!(
+                with_failing_look(look, EIO, || link(b"ld")),
+                io(IoErrorIdentityV1::Other(EIO)),
+                "{look:?}"
+            );
+        }
+        // The one failure that says there is no entry, and the same error from
+        // the text of a link that is held.
+        assert_eq!(with_failing_look(Look::Hold, ENOENT, || link(b"ld")), Ok(None));
+        assert_eq!(
+            with_failing_look(Look::Text, ENOENT, || link(b"ld")),
+            io(IoErrorIdentityV1::NotFound)
+        );
+        for look in [Look::Hold, Look::Text] {
+            for last in [LastLinkV1::Open, LastLinkV1::Entry, LastLinkV1::OpenDescribe] {
+                for policy in [SymlinkPolicy::NoFollow, SymlinkPolicy::FollowWithinScope] {
+                    let found = with_failing_look(look, EIO, || {
+                        walk_scoped_v1(&HeldTreeV1, root.clone(), &["ld", "x"], false, last, policy)
+                    });
+                    assert_eq!(
+                        found.map(drop),
+                        Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Other(EIO))),
+                        "{look:?} {last:?} {policy:?}"
+                    );
+                }
+            }
+        }
+        crate::abi_v1::with_observed_effective_uid_v1(Err(()), || {
+            for name in ["d", "f", "sealed", "gone"] {
+                assert_eq!(link(name.as_bytes()), Ok(None), "{name}, user unknown");
+            }
+            assert_eq!(link(b"ld"), io(IoErrorIdentityV1::Unsupported), "user unknown");
+        });
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: the check on a real status that has an owner, and on the same
+    /// one marked as without. CLAIMED: an owner that the file system does not
+    /// supply is an error and never the user 0 of an empty field. THE GAP: the
+    /// mark is scripted.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_owner_that_is_not_supplied_is_an_error() {
+        use rustix::fs::{AtFlags, StatxFlags, CWD};
+        let mut status =
+            rustix::fs::statx(CWD, "/", AtFlags::empty(), StatxFlags::UID).unwrap();
+        let checked = |status: &_| crate::linux::require_supplied(status, StatxFlags::UID);
+        assert!(checked(&status).is_ok());
+        status.stx_mask = 0;
+        assert_eq!(
+            checked(&status).unwrap_err().kind(),
+            std::io::ErrorKind::Unsupported
+        );
     }
 }

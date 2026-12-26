@@ -84,8 +84,8 @@ fn nonblocking(listener: &OwnedFd) {
 /// yields Unsupported through handle metadata; the same file works without
 /// the fault. CLAIMED: the statx seat refuses before querying metadata.
 /// THE GAP: The unknown-type arm of FsReadDirectoryBatch reaches statx only
-/// through statx_checked, the seat the metadata rows drive; the test
-/// filesystems report d_type, so no row drives that arm.
+/// through statx_checked, the seat the metadata rows drive; no row drives
+/// that arm without the facility.
 #[test]
 fn statx_absent_refuses_handle_metadata_and_present_succeeds() {
     let (_fixture, root) = Fixture::new("statx");

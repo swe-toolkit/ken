@@ -67,7 +67,7 @@ static COUNTING: Counting = Counting;
 const RUN: Duration = Duration::from_secs(300);
 
 // One row in a forked child, without the checking, on a few octets or on a file
-// of up to 64 KiB. After a row that is killed the later ones do not run.
+// of up to 80 KiB. After a row that is killed the later ones do not run.
 const ROW: Duration = Duration::from_secs(60);
 const LONG_ROW: Duration = Duration::from_secs(600);
 
@@ -527,6 +527,11 @@ fn output_matches_gnu() {
         ("-n -1 e", ""),
         ("-n 99999999999999999999999 g", "a\nb\nc"),
         ("-n -99999999999999999999999 g", ""),
+        // From 2^64 - 1 on nothing is read, so that `d` is a folder does not show.
+        ("-n -18446744073709551615 d", ""),
+        ("-c -18446744073709551615 d", ""),
+        ("-n -16E d g", "==> d <==\n\n==> g <==\n"),
+        ("-c -18446744073709551616 g d", "==> g <==\n\n==> d <==\n"),
         ("-n 1 -n 0 g", ""),
         ("-c 3 f", "1\n2"),
         ("-c3 f", "1\n2"),
@@ -553,6 +558,8 @@ fn output_matches_gnu() {
         ("-c 1Q g", "a\nb\nc"),
         ("-c 1m g", "a\nb\nc"),
         ("-c 1KB g", "a\nb\nc"),
+        ("-c 1kD g", "a\nb\nc"),
+        ("-c 1MD g", "a\nb\nc"),
         ("-c K g", "a\nb\nc"),
         ("-c -1K g", ""),
         ("-c -1Q g", ""),
@@ -650,8 +657,11 @@ fn output_matches_gnu() {
         ("-c 1b n", octets(512)),
         ("-c 2K n", octets(2048)),
         ("-c 2kB n", octets(2000)),
+        ("-c 1KD n", octets(1000)),
+        ("-c 2kD n", octets(2000)),
         ("-n 1K n", lines(1024)),
         ("-n 1KB n", lines(1000)),
+        ("-n 1KD n", lines(1000)),
         ("-n -1K n", lines(976)),
     ] {
         rows.push(of(args, out).with_file("n", &huge));
@@ -698,6 +708,27 @@ fn refusals_match_gnu() {
             &["cannot open 'no' for reading: No such file or directory"],
         ),
         ("-n -1 d", "", &["error reading 'd': Is a directory"]),
+        (
+            "-n -18446744073709551614 d",
+            "",
+            &["error reading 'd': Is a directory"],
+        ),
+        (
+            "-c -18446744073709551614 d g",
+            "==> d <==\n\n==> g <==\n",
+            &["error reading 'd': Is a directory"],
+        ),
+        (
+            "-n 18446744073709551615 d",
+            "",
+            &["error reading 'd': Is a directory"],
+        ),
+        ("-c 16E d", "", &["error reading 'd': Is a directory"]),
+        (
+            "-n -16E no",
+            "",
+            &["cannot open 'no' for reading: No such file or directory"],
+        ),
         ("-n x f", "", &["invalid number of lines: 'x'"]),
         ("-n 1x f", "", &["invalid number of lines: '1x'"]),
         ("-n -x f", "", &["invalid number of lines: 'x'"]),
@@ -714,6 +745,9 @@ fn refusals_match_gnu() {
         ("-c 1B g", "", &["invalid number of bytes: '1B'"]),
         ("-c 1c g", "", &["invalid number of bytes: '1c'"]),
         ("-c 1w g", "", &["invalid number of bytes: '1w'"]),
+        ("-c 1D g", "", &["invalid number of bytes: '1D'"]),
+        ("-c 1bD g", "", &["invalid number of bytes: '1bD'"]),
+        ("-c 1KiD g", "", &["invalid number of bytes: '1KiD'"]),
         (
             "-- -1",
             "",
@@ -762,6 +796,7 @@ fn refusals_match_gnu() {
         ("-n 1KK g", "", &["invalid number of lines: '1KK'"]),
         ("-n 1bB g", "", &["invalid number of lines: '1bB'"]),
         ("-n 1qB g", "", &["invalid number of lines: '1qB'"]),
+        ("-n 1D g", "", &["invalid number of lines: '1D'"]),
         ("-n +K g", "", &["invalid number of lines: '+K'"]),
         ("-n -", "", &["invalid number of lines: ''"]),
         ("-n +", "", &["invalid number of lines: '+'"]),
@@ -1021,18 +1056,23 @@ fn reading_stops_when_nothing_is_owed() {
 
 /// AC-3. Promise class: durable invariant.
 ///
-/// MEASURED: the most memory that `-n -2` takes at a time on 16 KiB and on 64 KiB
+/// MEASURED: the most memory that `-n -2` takes at a time on 24 KiB and on 80 KiB
 /// of lines, as octets asked of the allocator. CLAIMED: the tool holds what may
 /// still be dropped, and not the file. A run that keeps every octet takes at least
-/// 48 KiB more for the longer file, and in the most compact form it took 78 KiB.
-/// The tool took 33 KiB more. That is a step and not a rate: from 8 to 32 KiB, from
-/// 16 to 64 and from 32 to 128 it was the same. THE GAP: a tool that keeps less than
-/// 15 KiB of the 48 would pass.
+/// 56 KiB more for the longer file. The tool took 45 KiB more. THE GAP: a tool that
+/// keeps less than 11 KiB of the 56 would pass.
+///
+/// The 45 KiB are not a rate. The reading loop, `repeat_turns`, doubles, and a level
+/// that has yet to run its second half keeps the state in which it began. So the
+/// loop holds one more old state from the turns 5, 21 and 85 on, in binary 101,
+/// 10101 and 1010101: once each time that the file is four times as long. Both
+/// sizes lie between the first two of these. What is left is about 15 KiB for each
+/// further level of the loop.
 #[test]
 fn the_negative_forms_do_not_hold_the_file() {
     let out = tempfile::tempdir_in("/tmp").unwrap();
     let line = b"a line of thirty-two octets, ok\n";
-    let sizes = [16, 64];
+    let sizes = [24, 80];
     let at = |kib: usize| out.path().join(kib.to_string());
     let rows = sizes.map(|kib| {
         let whole = line.repeat(kib * 1024 / line.len());

@@ -1734,8 +1734,9 @@ or `/.`, the result must be a directory.
   symlink in a sticky, world-writable directory is followed only if the
   effective user or that directory's owner owns it; otherwise the answer is
   `PermissionDenied`.
-- Under either policy, a symlink whose text the effective user may not read
-  gives `PermissionDenied`.
+- Under either policy, if the host cannot tell whether an entry on the way is
+  a symlink, or cannot read a symlink's text or owner, the operation answers
+  with that error.
 
 The operand `.` and a followed link that resolves to the FS root name the
 same directory. Once the usual authority and access checks pass, opening it
@@ -2665,8 +2666,15 @@ Both lanes use the same host primitive on the held descriptor. Each
 kernel `getdents64` fill, of at most 32768 bytes of kernel records. The bound
 is on the records in a fill, not the directory's size or an entry count.
 The operation omits `.` and `..` and skips fills with no entries left after
-filtering. Thus a batch has at least one entry. A zero-byte fill yields
-`DirectoryEnd`, not an empty entries batch. End is sticky: once
+filtering. An `ENOENT` when looking up the kind of an entry omits only that
+entry. The end-of-fill check still runs after the omission: if the fill is
+exhausted and has any retained entries, return that batch before reading
+another fill.
+
+Thus a batch has at least one entry. A zero-byte fill yields `DirectoryEnd`,
+not an empty entries batch. So does `ENOENT` from reading the directory
+itself, as on Linux when the directory has been removed. Other read or
+entry-status errors remain errors. End is sticky: once
 `readDirectoryBatch` returns `DirectoryEnd`, every later admitted call on
 that live handle returns `DirectoryEnd` without consulting the filesystem.
 An error is not sticky: it does not mark the stream ended, and a later
