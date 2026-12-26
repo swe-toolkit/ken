@@ -1,0 +1,82 @@
+program capabilities FS AFull, Net Loopback, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Net.Stream
+  (socket_ipv4,
+    Nonblocking,
+    with_socket_listener,
+    socket_local_address,
+    ListeningSocket,
+    with_socket_connection,
+    with_socket_accept,
+    with_socket_accept_nonblocking)
+
+import Capability.Process.Exit (host_bind, host_pure, host_console)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withResource,
+    withBuffer)
+
+import Capability.Filesystem.Authority (FS)
+
+import Data.Vector.Vector (VNil, VCons)
+
+const address : SocketAddress =
+  socket_ipv4
+    (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
+    (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
+    (VCons UInt8 (Suc Zero) (0 : UInt8)
+    (VCons UInt8 Zero (1 : UInt8)
+    (VNil UInt8)))))
+    (0 : UInt16)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Bracket : Type = ResourceBracketResult Unit Unit
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+proc say (text : String) (next : HostIO AFull Body) : HostIO AFull Body visits [Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    Body
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode text)))
+    (λ_. next)
+
+fn word (a : Result ResourceError (Nonblocking Bracket)) : String = match a { Ok Nonblocking.WouldBlock ↦ "idle "; Ok (Nonblocking.Completed (ResourceBracketOk _)) ↦ "served "; Ok (Nonblocking.Completed _) ↦ "broken "; Err _ ↦ "refused " }
+proc note (text : String) : HostIO AFull Unit visits [Console] =
+  host_bind AFull (Result IOError Unit) Unit (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode text))) (λ_. host_pure AFull Unit MkUnit)
+
+fn plain (a : Result ResourceError Bracket) : String = match a { Ok (ResourceBracketOk _) ↦ "served "; Ok _ ↦ "broken "; Err _ ↦ "refused " }
+fn fplain (a : Result FileError Bracket) : String = match a { Ok (ResourceBracketOk _) ↦ "served "; Ok _ ↦ "broken "; Err _ ↦ "refused " }
+fn nplain (a : Result ResourceError (Nonblocking Bracket)) : String = word a
+proc accept_one (cap : Cap AFull) (listener : Resource ResourceKind.SocketListener) : HostIO AFull Body visits [FS, Net, Console] =
+  host_bind AFull (Result FileError Bracket) Body (withResource AFull Unit Unit cap (bytes_encode "in.txt") ResourceOpenMode.ResourceRead (λ_. passed)) (λa0. host_bind AFull (Result ResourceError Bracket) Body (withBuffer AFull Unit Unit (8 : Int) (λ_. passed)) (λa1. host_bind AFull Unit Body (note (fplain a0)) (λ_. host_bind AFull Unit Body (note (plain a1)) (λ_. say "end" passed))))
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result ResourceError Bracket)
+        ExitCode
+        (with_socket_listener AFull Unit Unit cap address (accept_one cap))
+        (λsettled.
+          match settled {
+            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (19 : UInt8));
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (20 : UInt8))
+          })
+  }

@@ -305,6 +305,45 @@ fn an_argument_match_around_a_followed_bracket_agrees() {
     );
 }
 
+/// Each turn of a recursive function opens a bracket, whose arm opens another,
+/// and writes when the outer one has ended. The function that settles the outer
+/// bracket is not `main`.
+#[test]
+fn a_bracket_and_a_write_on_every_turn_agree() {
+    let turns = r#"proc finish (text : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result IOError Unit) ExitCode
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)) (λ_. host_pure AFull ExitCode code)
+
+proc turns (left : List UInt8) (input : ProcessInput) : HostIO AFull ExitCode visits [FS, Console] =
+  match left {
+    Nil ↦ finish (t "e") (ExitCode.Failure (7 : UInt8));
+    Cons _ rest ↦
+      host_bind AFull Bracket ExitCode
+        (ACTION)
+        (λobserved.
+          match observed {
+            Ok (ResourceBracketOk _) ↦
+              host_bind AFull (Result IOError Unit) ExitCode
+                (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (t "w")))
+                (λ_. turns rest input);
+            Ok _ ↦ finish (t "x") (ExitCode.Failure (7 : UInt8));
+            Err _ ↦ finish (t "y") (ExitCode.Failure (7 : UInt8))
+          })
+  }
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  turns (bytes_to_list b"123") input
+"#;
+    let inner = format!("then_z ({})", bracket("passed"));
+    let outer = bracket(&on_arguments("passed", &format!("say a ({inner})")));
+    let (prelude, _) = PROGRAM.split_once("proc main").unwrap();
+    let source = format!("{prelude}{turns}")
+        .replace("HELPERS", THEN_Z)
+        .replace("ACTION", &outer);
+    agrees(&source, [(7, "wwwe"), (7, "azwazwazwe")]);
+}
+
 // Four programs that built and agreed before the repair.
 
 #[test]
