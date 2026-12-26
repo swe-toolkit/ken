@@ -562,3 +562,33 @@ fn neighbour_that_reads_a_file_in_pieces() {
         }
     });
 }
+
+/// The bracket is a directory instead of a buffer. Without the directory the
+/// bracket's body does not run, so only the write after it is left.
+#[test]
+fn answer_with_a_directory_on_each_turn() {
+    let source = include_str!("fixtures/rt_native_loop_bracket_after_preparation/directory.ken");
+    in_both_lanes(source, |lane, command| {
+        for (present, turns) in [(true, "bw\nbw\nbw\n"), (false, "w\nw\nw\n")] {
+            let directory = tempfile::tempdir().expect("isolated directory");
+            if present {
+                std::fs::create_dir(directory.path().join("d")).expect("make the folder");
+            }
+            let done = Command::new(command.get_program())
+                .args(command.get_args())
+                .current_dir(directory.path())
+                .stdin(Stdio::null())
+                .output()
+                .expect("the program runs");
+            assert_eq!(
+                (
+                    String::from_utf8_lossy(&done.stdout).as_ref(),
+                    String::from_utf8_lossy(&done.stderr).as_ref(),
+                    done.status.code()
+                ),
+                (after_preparation(turns).as_str(), "", Some(0)),
+                "{lane}, the directory is there: {present}"
+            );
+        }
+    });
+}
