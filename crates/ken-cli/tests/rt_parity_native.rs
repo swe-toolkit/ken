@@ -4328,7 +4328,7 @@ fn assert_execute_then_resume_rekey_child() {
             *segments.last_mut().expect("segment zero exists").entry(role).or_default() += 1;
         }
         assert_eq!(arrival_sources.len(), 3, "three distinct constructor sites produce arrivals");
-        assert_eq!(route_sources.len(), 4, "four distinct checked source sites produce routes");
+        assert_eq!(route_sources.len(), 5, "five distinct checked source sites produce routes");
         assert!(arrival_sources.keys().all(|origin| *origin != consumed_origin
             && !route_sources.contains_key(origin)),
             "residual, route and settled sources remain distinct");
@@ -4349,23 +4349,30 @@ fn assert_execute_then_resume_rekey_child() {
         // lowered seven times. The distinct events did not change. The second
         // copies of Arrival(2) and Route(3) stood in the `Vis` case of a match
         // over a `Ret` just built, which is not lowered. Again no distinct
-        // event is gone: three arrival and four route sources, as above.
+        // event is gone: three arrival sources and the four route sources of
+        // that time.
+        // A fifth route source came with LANG-NATIVE-ARGUMENT-EVALUATED-ONCE:
+        // `offset + 1` is bound once, and the search for the recursive unit
+        // body ends at that `let`, where it used to reach the `Vis` behind it.
+        // The other events kept their partners one by one.
         assert_eq!(segments.len(), 2, "one authenticated capsule Tail consumption");
         assert_eq!(segments[0], BTreeMap::from([
-            (Role::Route(0), 2), (Role::Arrival(0), 1), (Role::Route(1), 1),
+            (Role::Route(0), 2), (Role::Route(1), 1),
+            (Role::Arrival(0), 1), (Role::Route(2), 1),
         ]), "what is lowered before the capsule Tail changed");
         assert_eq!(segments[1], BTreeMap::from([
-            (Role::Consumed, 1), (Role::Arrival(1), 1), (Role::Route(2), 1),
-            (Role::Arrival(2), 1), (Role::Route(3), 1),
+            (Role::Consumed, 1), (Role::Arrival(1), 1), (Role::Route(3), 1),
+            (Role::Arrival(2), 1), (Role::Route(4), 1),
         ]), "the capsule Tail's segment changed from its full measured multiset");
         // F is the whole measured counterfactual delta, not only site A.
-        for footprint in [Role::Arrival(1), Role::Route(2)] {
+        for footprint in [Role::Arrival(1), Role::Route(3)] {
             assert_eq!(non_consumed.remove(&footprint), Some(1),
                 "capsule measured footprint member changed: {footprint:?}");
         }
         let ordinary = BTreeMap::from([
             (Role::Arrival(2), 1), (Role::Arrival(0), 1),
-            (Role::Route(0), 2), (Role::Route(1), 1), (Role::Route(3), 1),
+            (Role::Route(0), 2), (Role::Route(1), 1), (Role::Route(2), 1),
+            (Role::Route(4), 1),
         ]);
         assert_eq!(non_consumed, ordinary,
             "all non-footprint capsule entries must equal the complete ordinary population");
