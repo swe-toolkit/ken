@@ -12,7 +12,7 @@ use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{GlobalId, Term};
 
 const MODES: [&str; 3] = ["strict-roots", "legacy-roots", "legacy-file"];
-const PACKAGED: [(&str, &str); 112] = [
+const PACKAGED: [(&str, &str); 113] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -37,6 +37,7 @@ const PACKAGED: [(&str, &str); 112] = [
     ("Capability.Filesystem.Authority", "write_file"),
     ("Capability.Filesystem.Authority", "append_file"),
     ("Capability.Filesystem.Authority", "change_mode"),
+    ("Capability.Filesystem.Authority", "change_entry_mode"),
     ("Capability.Filesystem.Authority", "create_directory"),
     ("Capability.Filesystem.Authority", "withDirectory"),
     ("Capability.System.IO", "readDirectoryBatch"),

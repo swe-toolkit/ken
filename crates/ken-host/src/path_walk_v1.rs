@@ -46,6 +46,8 @@ pub enum LastLinkV1 {
     /// The operation acts on the entry in its directory: create-new,
     /// create-directory, remove and rename. It never follows.
     Entry,
+    /// `change_entry_mode`: it holds the entry itself and never follows.
+    HoldEntry,
     /// The operation describes the entry: `file_metadata`. It follows only
     /// when the path asks for a directory (`x/`, `x/.`).
     Describe,
@@ -60,10 +62,31 @@ impl LastLinkV1 {
     /// being the entry the operation wants.
     fn asks_policy(self, directory: bool, policy: SymlinkPolicy) -> bool {
         match self {
-            Self::Entry => false,
+            Self::Entry | Self::HoldEntry => false,
             Self::Describe => directory,
             Self::OpenDescribe => directory || policy == SymlinkPolicy::FollowWithinScope,
             Self::Open => true,
+        }
+    }
+
+    /// The rule of a mode change: `change_entry_mode` if `entry` is set, and
+    /// otherwise `change_mode`.
+    pub fn of_mode_change(entry: bool) -> Self {
+        if entry {
+            Self::HoldEntry
+        } else {
+            Self::Open
+        }
+    }
+
+    /// What a mode change answers for a link that it holds. `HoldEntry` gives
+    /// the kernel's own answer, since Linux keeps no mode for a link.
+    pub fn held_link_refusal(self) -> FileErrorCauseV1 {
+        match self {
+            Self::HoldEntry => FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported),
+            Self::Entry | Self::Describe | Self::OpenDescribe | Self::Open => {
+                FileErrorCauseV1::Capability(CapabilityDeniedV1::SymlinkDenied)
+            }
         }
     }
 
@@ -536,12 +559,12 @@ mod tests {
     ///
     /// MEASURED: for a link in the last place, each rule under each policy,
     /// with and without a trailing `/`. CLAIMED: the operation decides
-    /// whether the last component is put to the policy, and `Entry` answers
-    /// the same under both. THE GAP: which operation uses which rule is
+    /// whether the last component is put to the policy, and `Entry` and
+    /// `HoldEntry` answer the same under both. THE GAP: which operation uses which rule is
     /// pinned where the operations are driven.
     #[test]
     fn the_operation_decides_what_a_final_link_means() {
-        use LastLinkV1::{Describe, Entry, Open, OpenDescribe};
+        use LastLinkV1::{Describe, Entry, HoldEntry, Open, OpenDescribe};
         use SymlinkPolicy::{FollowWithinScope, NoFollow};
         let itself = |directory| Ok(named("", "link", directory));
         let refused = || Err(FileErrorCauseV1::Capability(CapabilityDeniedV1::SymlinkDenied));
@@ -549,6 +572,8 @@ mod tests {
         for (last, policy, plain, slash) in [
             (Entry, NoFollow, itself(false), itself(true)),
             (Entry, FollowWithinScope, itself(false), itself(true)),
+            (HoldEntry, NoFollow, itself(false), itself(true)),
+            (HoldEntry, FollowWithinScope, itself(false), itself(true)),
             (Describe, NoFollow, itself(false), refused()),
             (Describe, FollowWithinScope, itself(false), target(true)),
             (OpenDescribe, NoFollow, itself(false), refused()),
@@ -680,13 +705,15 @@ mod tests {
     /// `rt_fs_follow_within_scope` has real ones.
     #[test]
     fn a_refused_link_read_is_the_walks_answer() {
-        use LastLinkV1::{Describe, Entry, Open, OpenDescribe};
+        use LastLinkV1::{Describe, Entry, HoldEntry, Open, OpenDescribe};
         use SymlinkPolicy::{FollowWithinScope, NoFollow};
         let refused = || Err(FileErrorCauseV1::Io(IoErrorIdentityV1::PermissionDenied));
         let itself = || Ok(named("", "sealed", false));
         for (last, policy, in_last_place) in [
             (Entry, NoFollow, itself()),
             (Entry, FollowWithinScope, itself()),
+            (HoldEntry, NoFollow, itself()),
+            (HoldEntry, FollowWithinScope, itself()),
             (Describe, NoFollow, itself()),
             (Describe, FollowWithinScope, itself()),
             (OpenDescribe, NoFollow, itself()),

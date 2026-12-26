@@ -18,6 +18,7 @@ struct FsEnv {
     write_file: ken_kernel::GlobalId,
     append_file: ken_kernel::GlobalId,
     change_mode: ken_kernel::GlobalId,
+    change_entry_mode: ken_kernel::GlobalId,
     file_metadata: ken_kernel::GlobalId,
     afull: ken_kernel::GlobalId,
     create_or_truncate: ken_kernel::GlobalId,
@@ -37,6 +38,7 @@ fn fs_env() -> FsEnv {
         write_file: get("write_file"),
         append_file: get("append_file"),
         change_mode: get("change_mode"),
+        change_entry_mode: get("change_entry_mode"),
         file_metadata: get("file_metadata"),
         afull: get("AFull"),
         create_or_truncate: get("CreatePolicy.CreateOrTruncate"),
@@ -53,6 +55,7 @@ enum DriverOp<'a> {
     Write(&'a [u8]),
     Append(&'a [u8]),
     ChangeMode(i64),
+    ChangeEntryMode(i64),
     Metadata,
 }
 
@@ -69,6 +72,7 @@ fn drive(
         DriverOp::Write(_) => env.write_file,
         DriverOp::Append(_) => env.append_file,
         DriverOp::ChangeMode(_) => env.change_mode,
+        DriverOp::ChangeEntryMode(_) => env.change_entry_mode,
         DriverOp::Metadata => env.file_metadata,
     };
     let mut tree = ken_interp::eval(
@@ -113,7 +117,7 @@ fn drive(
     } else if let DriverOp::Append(bytes) = op {
         let bytes = EvalVal::Bytes(bytes.to_vec());
         tree = ken_interp::apply(tree, bytes, &env.elab.env, &mut store);
-    } else if let DriverOp::ChangeMode(mode) = op {
+    } else if let DriverOp::ChangeMode(mode) | DriverOp::ChangeEntryMode(mode) = op {
         tree = ken_interp::apply(tree, EvalVal::Int(mode), &env.elab.env, &mut store);
     }
     ken_interp::run_io(
@@ -814,6 +818,44 @@ fn change_mode_is_distinct_handle_bound_and_validated_before_dispatch() {
         Some(ken_interp::FsTrace::ChangeMode { path, mode })
             if path == b"dir1/other/file" && *mode == 0o600
     ));
+}
+
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: on the in-memory host and under both policies, the answer of
+/// `change_entry_mode` for a file and a link to it, the file's mode and the number of
+/// changes that reached the host. CLAIMED: this host refuses a link as the real one
+/// does. THE GAP: the real hosts have their rows in `rt_fs_change_mode_of_the_entry`.
+#[test]
+fn a_mode_change_of_the_entry_refuses_a_link_in_the_model() {
+    let env = fs_env();
+    for policy in [SymlinkPolicy::NoFollow, SymlinkPolicy::FollowWithinScope] {
+        let mut host = CaptureHost::new(Vec::new());
+        host.insert_file(b"dir/file".to_vec(), b"old".to_vec());
+        host.insert_symlink(b"dir/link".to_vec(), b"file".to_vec());
+        let cap = host
+            .mint_scoped_fs_cap(AUTH_FULL, b"dir", RightSet::CHANGE_MODE, policy)
+            .unwrap();
+        let change = DriverOp::ChangeEntryMode(0o600);
+        let refused = drive(&env, &mut host, &cap, b"link", change);
+        assert_err(&env, &refused);
+        let EvalVal::Ctor { args, .. } = &refused else {
+            panic!("a result: {refused:?}")
+        };
+        let Some(EvalVal::Ctor { args: error, .. }) = args.last() else {
+            panic!("a file error: {refused:?}")
+        };
+        assert!(
+            matches!(error.last(), Some(EvalVal::Ctor { id, .. })
+                if *id == env.console.unsupported_id),
+            "{policy:?}: {refused:?}"
+        );
+        assert_eq!(host.fs_mode(b"dir/file"), Some(0o644), "{policy:?}");
+        assert!(host.fs_trace().is_empty(), "{policy:?}");
+        let change = DriverOp::ChangeEntryMode(0o600);
+        assert_ok(&env, &drive(&env, &mut host, &cap, b"file", change));
+        assert_eq!(host.fs_mode(b"dir/file"), Some(0o600), "{policy:?}");
+    }
 }
 
 #[cfg(unix)]

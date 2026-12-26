@@ -561,7 +561,7 @@ fn assert_staged_publication(observed: &EffectObservation, expected: &Snapshot) 
             .iter()
             .position(|event| {
                 succeeded(event, Op::FsChangeMode)
-                    && matches!(&event.request, Request::FsChangeMode { path, mode }
+                    && matches!(&event.request, Request::FsChangeMode { path, mode, entry: false }
                         if path == source && u32::from(*mode) == *expected_mode)
             })
             .unwrap_or_else(|| {

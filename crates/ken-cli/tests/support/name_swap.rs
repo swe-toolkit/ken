@@ -5,7 +5,8 @@
 
 /// The C text, with `before` and `after` as the statements at those points. They
 /// have `call`, `path` and `flags`, the conditions `opens` and `gives_mode`, and
-/// `swap`, which exchanges two names in the working directory.
+/// `swap`, which exchanges two names in the working directory. If `before` sets
+/// `answer` to an errno, the program gets that and the call is not made.
 pub fn functions(before: &str, after: &str) -> String {
     FUNCTIONS.replace("BEFORE", before).replace("AFTER", after)
 }
@@ -33,6 +34,8 @@ static void swap(const char *one, const char *other) {
    strcmp(path, name) == 0)
 #define gives_mode (call == SYS_fchmodat)
 
+static int answer;
+
 static void before(long call, const char *path, int flags) { BEFORE }
 static void after(long call, const char *path, int flags) { AFTER }
 
@@ -42,10 +45,14 @@ static void on_call(int signal, siginfo_t *info, void *context) {
   long call = info->si_syscall;
   const char *path = (const char *)registers[REG_RSI];
   int flags = call == SYS_openat ? registers[REG_RDX] : 0;
+  answer = 0;
   before(call, path, flags);
-  long result = syscall(call, registers[REG_RDI], path, registers[REG_RDX],
-                        registers[REG_R10], 0L, (long)OURS);
-  if (result < 0) result = -errno;
+  long result = -answer;
+  if (!answer) {
+    result = syscall(call, registers[REG_RDI], path, registers[REG_RDX],
+                     registers[REG_R10], 0L, (long)OURS);
+    if (result < 0) result = -errno;
+  }
   after(call, path, flags);
   registers[REG_RAX] = result;
   errno = saved;

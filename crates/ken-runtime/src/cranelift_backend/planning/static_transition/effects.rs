@@ -796,6 +796,8 @@ fn host_effect_seat_contract(
         | (Op::FsOpen, 0) => Some(bytes),
         // The `recursive` flag. A carried `Bool` has no constructor identity.
         (Op::FsRemoveDirectory, 0) => Some(carried_bool),
+        // The `entry` flag, a `Bool` as well.
+        (Op::FsChangeMode, 2) => Some(carried_bool),
         (Op::FsRemoveDirectory, 1) => Some(bytes),
         (Op::FsWriteFile, 1) | (Op::FsOpen, 1) => Some(tag),
         // RT-EXACTINT-CARRIED-ENTROPY-COUNT: a bracket body reaches the mode

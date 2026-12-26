@@ -23,7 +23,7 @@ struct FsAppendFileRequestV1 { uint64_t capability; struct SliceV1 path; struct 
 struct FsPathRequestV1 { uint64_t capability; struct SliceV1 path; };
 struct FsRecursivePathRequestV1 { uint64_t capability; uint64_t recursive; struct SliceV1 path; };
 struct FsRenameRequestV1 { uint64_t capability; struct SliceV1 source; struct SliceV1 destination; };
-struct FsChangeModeRequestV1 { uint64_t capability; struct SliceV1 path; uint16_t mode; };
+struct FsChangeModeRequestV1 { uint64_t capability; struct SliceV1 path; uint16_t mode; uint64_t entry; };
 struct FsOpenRequestV1 { uint64_t capability; struct SliceV1 path; uint64_t mode; };
 struct ResourceRequestV1 { uint64_t resource; };
 struct FsPositionedRequestV1 {
@@ -159,7 +159,7 @@ int main(void) {
     FACT_SIZE(FsPathRequestV1); FACT_ALIGN(FsPathRequestV1); FACT_OFFSET(FsPathRequestV1, capability); FACT_OFFSET(FsPathRequestV1, path);
     FACT_SIZE(FsRecursivePathRequestV1); FACT_ALIGN(FsRecursivePathRequestV1); FACT_OFFSET(FsRecursivePathRequestV1, capability); FACT_OFFSET(FsRecursivePathRequestV1, recursive); FACT_OFFSET(FsRecursivePathRequestV1, path);
     FACT_SIZE(FsRenameRequestV1); FACT_ALIGN(FsRenameRequestV1); FACT_OFFSET(FsRenameRequestV1, capability); FACT_OFFSET(FsRenameRequestV1, source); FACT_OFFSET(FsRenameRequestV1, destination);
-    FACT_SIZE(FsChangeModeRequestV1); FACT_ALIGN(FsChangeModeRequestV1); FACT_OFFSET(FsChangeModeRequestV1, capability); FACT_OFFSET(FsChangeModeRequestV1, path); FACT_OFFSET(FsChangeModeRequestV1, mode);
+    FACT_SIZE(FsChangeModeRequestV1); FACT_ALIGN(FsChangeModeRequestV1); FACT_OFFSET(FsChangeModeRequestV1, capability); FACT_OFFSET(FsChangeModeRequestV1, path); FACT_OFFSET(FsChangeModeRequestV1, mode); FACT_OFFSET(FsChangeModeRequestV1, entry);
     FACT_SIZE(FsOpenRequestV1); FACT_ALIGN(FsOpenRequestV1); FACT_OFFSET(FsOpenRequestV1, capability); FACT_OFFSET(FsOpenRequestV1, path); FACT_OFFSET(FsOpenRequestV1, mode);
     FACT_SIZE(ResourceRequestV1); FACT_ALIGN(ResourceRequestV1); FACT_OFFSET(ResourceRequestV1, resource);
     FACT_SIZE(FsPositionedRequestV1); FACT_ALIGN(FsPositionedRequestV1); FACT_OFFSET(FsPositionedRequestV1, file); FACT_OFFSET(FsPositionedRequestV1, buffer); FACT_OFFSET(FsPositionedRequestV1, file_offset); FACT_OFFSET(FsPositionedRequestV1, buffer_start); FACT_OFFSET(FsPositionedRequestV1, length);

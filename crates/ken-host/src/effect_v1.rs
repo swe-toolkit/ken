@@ -856,6 +856,7 @@ pub fn host_effect_wire_layout_v1(
                 path[0],
                 path[1],
                 checked_u32(field("mode")?)?,
+                checked_u32(field("entry")?)?,
             ]
         }
         HostOpV1::FsOpen => {
@@ -3206,11 +3207,14 @@ pub trait HostEffectBackendV1 {
     ) -> Result<(), FileErrorCauseV1> {
         Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
     }
+    /// Under `entry` the mode of the entry that `path` names is changed, and a
+    /// link there is `Unsupported`; otherwise a final link is put to the policy.
     fn fs_change_mode(
         &mut self,
         _grant: &CapabilityGrantV1,
         _path: &[u8],
         _mode: u16,
+        _entry: bool,
     ) -> Result<(), FileErrorCauseV1> {
         Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
     }
@@ -4231,8 +4235,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             .fs_rename(grant.expect("validated FS capability"), source, destination)
             .map(|()| CanonicalReplyV1::Unit)
             .map_err(|cause| file_error(operation, source, cause)),
-        (HostOpV1::FsChangeMode, CanonicalRequestV1::FsChangeMode { path, mode }) => backend
-            .fs_change_mode(grant.expect("validated FS capability"), path, *mode)
+        (HostOpV1::FsChangeMode, CanonicalRequestV1::FsChangeMode { path, mode, entry }) => backend
+            .fs_change_mode(grant.expect("validated FS capability"), path, *mode, *entry)
             .map(|()| CanonicalReplyV1::Unit)
             .map_err(|cause| file_error(operation, path, cause)),
         (HostOpV1::FsOpen, CanonicalRequestV1::FsOpen { path, mode }) => backend
@@ -5405,6 +5409,7 @@ pub enum CanonicalRequestV1 {
     FsChangeMode {
         path: Vec<u8>,
         mode: u16,
+        entry: bool,
     },
     FsOpen {
         path: Vec<u8>,
@@ -6433,6 +6438,7 @@ mod tests {
             _: &CapabilityGrantV1,
             _: &[u8],
             _: u16,
+            _: bool,
         ) -> Result<(), FileErrorCauseV1> {
             self.0.push(HostOpV1::FsChangeMode);
             Ok(())
@@ -7022,6 +7028,7 @@ mod tests {
                 CanonicalRequestV1::FsChangeMode {
                     path: b"a".to_vec(),
                     mode: 0o640,
+                    entry: false,
                 },
             ),
             (
@@ -8249,7 +8256,7 @@ mod tests {
         for needle in [
             "ConsoleWrite|0102|native|ConsoleWriteRequestV1|2|HostReplyV1|1",
             "FsRename|0309|native|FsRenameRequestV1|3|HostReplyV1|1",
-            "FsChangeMode|030a|native|FsChangeModeRequestV1|3|HostReplyV1|1",
+            "FsChangeMode|030a|native|FsChangeModeRequestV1|4|HostReplyV1|1",
             "FsOpen|030b|native|FsOpenRequestV1|3|HostReplyV1|1",
             "FsHandleMetadata|030c|native|ResourceRequestV1|1|HostReplyV1|1",
             "FsReadAt|030d|native|FsPositionedRequestV1|5|HostReplyV1|1",
@@ -8270,6 +8277,7 @@ mod tests {
             "limit=buffer.invocation_max_live_capacity|16777216",
             "limit=mapping.per_mapping_max_capacity|1048576",
             "layout=OFFSET_FsChangeModeRequestV1_mode|24",
+            "layout=OFFSET_FsChangeModeRequestV1_entry|32",
             "layout=OFFSET_ResourceRequestV1_resource|0",
             "layout=SIZE_HostReplyV1|",
             "layout=SIZE_ResourceErrorReplyV1|64",

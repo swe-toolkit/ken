@@ -4859,15 +4859,15 @@ impl HostHandler for PosixHost {
                 (false, false) => HostOpenRequest::Read,
             };
             let handle = openat_handle(&parent, &name, request)?;
-            // The hold succeeds on a link that appeared after the walk. A
-            // mode change never acts on one.
+            // The hold succeeds on a link that the walk left alone or that
+            // appeared after it. A mode change never acts on one.
             if op == FsOpKind::ChangeMode
                 && ken_host::metadata(&handle)
                     .map_err(|error| ResolveError::Io(error.into_io_error()))?
                     .kind
                     == ken_host::FileKind::Symlink
             {
-                return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
+                return Err(resolve_error(last.held_link_refusal()));
             }
             Ok(Resolution::Existing(handle))
         }
@@ -5667,6 +5667,9 @@ impl HostHandler for CaptureHost {
             }
             (Some(_), Some(_)) if directory_leaf && writes_leaf => {
                 refused(io::ErrorKind::IsADirectory)
+            }
+            (Some(_), Some(VirtualFsNode::Symlink(_))) if op == FsOpKind::ChangeMode => {
+                Err(resolve_error(last.held_link_refusal()))
             }
             // Only a create-new write arrives here with a link, which it must
             // find in its place.
@@ -7029,8 +7032,10 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         grant: &ken_host::CapabilityGrantV1,
         path: &[u8],
         mode: u16,
+        entry: bool,
     ) -> Result<(), ken_host::FileErrorCauseV1> {
-        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::ChangeMode, ken_host::LastLinkV1::Open)? else {
+        let last = ken_host::LastLinkV1::of_mode_change(entry);
+        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::ChangeMode, last)? else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
             ));
@@ -7450,9 +7455,12 @@ fn fs_dispatch<H: HostHandler>(
             let error = file_error_value(fs.op_change_mode_id, &path, cause, fs, globals, store);
             return Some(Ok(make_result(false, error, reply_slots, ids, store)));
         };
+        let Some(entry) = args.get(4).and_then(|value| decode_bool(value, ids)) else {
+            return Some(Err(()));
+        };
         (
             ken_host::HostOpV1::FsChangeMode,
-            ken_host::CanonicalRequestV1::FsChangeMode { path, mode },
+            ken_host::CanonicalRequestV1::FsChangeMode { path, mode, entry },
             fs.op_change_mode_id,
         )
     } else if op_id == fs.private_fs_open_directory_id {
@@ -13731,6 +13739,7 @@ mod trailing_slash_directory_leaf_tests {
                 ken_host::CanonicalRequestV1::FsChangeMode {
                     path: path.to_vec(),
                     mode,
+                    entry: false,
                 },
             )
         };
@@ -14095,6 +14104,7 @@ mod trailing_slash_directory_leaf_tests {
                 CanonicalRequestV1::FsChangeMode {
                     path: path.to_vec(),
                     mode: 0o700,
+                    entry: false,
                 },
             ));
             rows.push((

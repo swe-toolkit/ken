@@ -2609,7 +2609,9 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![cap_a(), bytes_t.clone()]),
                 named(vec![cap_a(), bool_t.clone(), bytes_t.clone()]),
                 named(vec![cap_a(), bytes_t.clone(), bytes_t.clone()]),
-                named(vec![cap_a(), bytes_t.clone(), int_t.clone()]),
+                // `ChangeMode`: the last argument says that a final link is not
+                // followed.
+                named(vec![cap_a(), bytes_t.clone(), int_t.clone(), bool_t.clone()]),
                 named(vec![cap_a(), bytes_t.clone(), resource_open_mode_t]),
                 named(vec![cap_a(), bytes_t.clone()]),
                 named(vec![resource_fs_handle_t.clone()]),
@@ -2973,7 +2975,7 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            RemoveFile cap path |-> Result FileError Unit; \
            RemoveDirectory cap recursive path |-> Result FileError Unit; \
            Rename cap from to |-> Result FileError Unit; \
-           ChangeMode cap path mode |-> Result FileError Unit; \
+           ChangeMode cap path mode entry |-> Result FileError Unit; \
            PrivateFsOpen cap path mode |-> Result FileError (Resource ResourceKind.FsHandle); \
            PrivateFsOpenDirectory cap path |-> Result FileError (Resource ResourceKind.FsHandle); \
            PrivateFsReadDirectoryBatch file |-> Result ResourceError DirectoryProgress; \
@@ -3116,10 +3118,17 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
     .map_err(|e| ElabError::Internal(format!("prelude rename_file failed: {}", e)))?;
     elab.elaborate_decl(
         "proc change_mode (a : Auth) (cap : Cap a) (path : Bytes) (mode : Int) : FS a (Result FileError Unit) visits [FS] = \
-         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (ChangeMode a cap path mode) \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (ChangeMode a cap path mode False) \
            (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude change_mode failed: {}", e)))?;
+    // `change_mode` for the entry itself: a final link is refused, not followed.
+    elab.elaborate_decl(
+        "proc change_entry_mode (a : Auth) (cap : Cap a) (path : Bytes) (mode : Int) : FS a (Result FileError Unit) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (ChangeMode a cap path mode True) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude change_entry_mode failed: {}", e)))?;
 
     // The resource bracket is a HostIO surface rather than a nested FS tree:
     // the delayed body may compose ambient effects while the private resource

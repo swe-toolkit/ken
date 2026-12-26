@@ -50,7 +50,8 @@ program capabilities FS AFull FollowWithinScope
 
 import Capability.Console.Text (write)
 
-import Capability.Filesystem.Authority (change_mode, file_metadata, withDirectory)
+import Capability.Filesystem.Authority
+  (change_entry_mode, change_mode, file_metadata, withDirectory)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
@@ -987,7 +988,7 @@ proc change_operand
                 Ok entry ↦
                   match entry {
                     File directory mode ↦
-                      change_entry job limit limit name False directory mode status;
+                      change_entry job limit limit name Asked directory mode status;
                     Link ↦
                       host_bind
                         AFull
@@ -1006,7 +1007,7 @@ proc change_target
     visits [FS, Console] =
   match led {
     Err reason ↦
-      match is_missing reason {
+      match has_errno 2 reason {
         True ↦
           fail
             job
@@ -1022,15 +1023,16 @@ proc change_target
         Link ↦ inaccessible job name input_output status;
         File directory mode ↦
           match job {
-            MkJob _ _ _ limit ↦ change_entry job limit limit name True directory mode status
+            MkJob _ _ _ limit ↦
+              change_entry job limit limit name AskedLink directory mode status
           }
       }
   }
 
-fn is_missing (reason : IOError) : Bool =
+fn has_errno (number : Int) (reason : IOError) : Bool =
   match io_error_errno reason {
     None ↦ False;
-    Some errno ↦ eq_int errno 2
+    Some errno ↦ eq_int errno number
   }
 
 const input_output : IOError = IOError.Other 5
@@ -1200,13 +1202,18 @@ link, in a tree or where a file was an operand, the second look counts as failed
 with `Too many levels of symbolic links`. GNU looks at what the link leads to.
 
 ```ken
--- `led` says that the name is a link and the change is to what it leads to.
+-- Where a name comes from: it is an operand that is no link, or a link whose
+-- target is changed, or an entry of a tree.
+data Place = Asked | AskedLink | InTree
+
+data Change = Changed | NotChanged IOError | IsLink
+
 proc change_entry
       (job : Job)
       (rounds : Nat)
       (levels : Nat)
       (name : Bytes)
-      (led : Bool)
+      (place : Place)
       (directory : Bool)
       (before : ModeBits)
       (status : Status)
@@ -1216,46 +1223,159 @@ proc change_entry
     MkJob cap options actions _ ↦
       let
         after : ModeBits = changed_mode directory actions before;
-        number : Int = mode_number after;
-        same : Bool = eq_int number (mode_number before)
-      in
-        host_bind
-          AFull
-          Status
-          Status
-          (host_bind
-            AFull
-            (Result FileError Unit)
-            Status
-            (host_fs AFull (Result FileError Unit) (change_mode AFull cap name number))
-            (λdone.
-              match done {
-                Ok _ ↦
-                  match bool_and (reports options) (has_first_bits after) {
-                    False ↦ tell_change job name same before after status;
-                    True ↦
-                      host_bind
-                        AFull
-                        (Result IOError Entry)
-                        Status
-                        (match led {
-                          False ↦ look cap name;
-                          True ↦ follow cap name
-                        })
-                        (λseen. tell_seen job name before after seen status)
-                  };
-                Err problem ↦
-                  match bool_and same (is_invalid (cause problem)) {
-                    True ↦ tell_change job name same before after status;
-                    False ↦ tell_failure job name before after (cause problem) status
-                  }
-              }))
-          (λnext.
+        walked : Status → HostIO AFull Status =
+          λnext.
             match bool_and directory (recursive options) {
               False ↦ host_pure AFull Status next;
               True ↦ walk job rounds levels name next
+            }
+      in
+        host_bind
+          AFull
+          Change
+          Status
+          (change cap place name after)
+          (λdone.
+            match done {
+              IsLink ↦ leave_link options name status;
+              Changed ↦
+                host_bind
+                  AFull
+                  Status
+                  Status
+                  (tell_done job place name before after status)
+                  walked;
+              NotChanged reason ↦
+                host_bind
+                  AFull
+                  Status
+                  Status
+                  (tell_not_done job name before after reason status)
+                  walked
             })
   }
+
+-- Changes an entry of a tree only if it is no link. The host says `Unsupported` for
+-- a link, but a file system without modes can say so too. So the tool looks again.
+proc change
+      (cap : Cap AFull) (place : Place) (name : Bytes) (mode : ModeBits)
+    : HostIO AFull Change
+    visits [FS] =
+  match place {
+    Asked ↦ change_followed cap name mode;
+    AskedLink ↦ change_followed cap name mode;
+    InTree ↦
+      host_bind
+        AFull
+        (Result FileError Unit)
+        Change
+        (host_fs
+          AFull
+          (Result FileError Unit)
+          (change_entry_mode AFull cap name (mode_number mode)))
+        (λdone.
+          match done {
+            Ok _ ↦ host_pure AFull Change Changed;
+            Err problem ↦
+              match has_errno 95 (cause problem) {
+                False ↦ host_pure AFull Change (NotChanged (cause problem));
+                True ↦
+                  host_bind
+                    AFull
+                    (Result IOError Entry)
+                    Change
+                    (look cap name)
+                    (λseen. host_pure AFull Change (refused_for (cause problem) seen))
+              }
+          })
+  }
+
+proc change_followed
+      (cap : Cap AFull) (name : Bytes) (mode : ModeBits)
+    : HostIO AFull Change
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError Unit)
+    Change
+    (host_fs AFull (Result FileError Unit) (change_mode AFull cap name (mode_number mode)))
+    (λdone.
+      host_pure
+        AFull
+        Change
+        (match done {
+          Ok _ ↦ Changed;
+          Err problem ↦ NotChanged (cause problem)
+        }))
+
+fn refused_for (reason : IOError) (seen : Result IOError Entry) : Change =
+  match seen {
+    Err _ ↦ NotChanged reason;
+    Ok entry ↦
+      match entry {
+        Link ↦ IsLink;
+        File _ _ ↦ NotChanged reason
+      }
+  }
+
+proc leave_link
+      (options : Options) (name : Bytes) (status : Status)
+    : HostIO AFull Status
+    visits [Console] =
+  match verbose options {
+    False ↦ host_pure AFull Status status;
+    True ↦
+      announce
+        (around
+          b"neither symbolic link "
+          (shell_escape_always_bytes name)
+          b" nor referent has been changed\n")
+        status
+  }
+
+proc tell_done
+      (job : Job)
+      (place : Place)
+      (name : Bytes)
+      (before : ModeBits)
+      (after : ModeBits)
+      (status : Status)
+    : HostIO AFull Status
+    visits [FS, Console] =
+  match job {
+    MkJob cap options _ _ ↦
+      match bool_and (reports options) (has_first_bits after) {
+        False ↦ tell_change job name (same_mode before after) before after status;
+        True ↦
+          host_bind
+            AFull
+            (Result IOError Entry)
+            Status
+            (match place {
+              Asked ↦ look cap name;
+              AskedLink ↦ follow cap name;
+              InTree ↦ look cap name
+            })
+            (λseen. tell_seen job name before after seen status)
+      }
+  }
+
+proc tell_not_done
+      (job : Job)
+      (name : Bytes)
+      (before : ModeBits)
+      (after : ModeBits)
+      (reason : IOError)
+      (status : Status)
+    : HostIO AFull Status
+    visits [Console] =
+  match bool_and (same_mode before after) (has_errno 22 reason) {
+    True ↦ tell_change job name True before after status;
+    False ↦ tell_failure job name before after reason status
+  }
+
+fn same_mode (one : ModeBits) (other : ModeBits) : Bool =
+  eq_int (mode_number one) (mode_number other)
 
 fn has_first_bits (mode : ModeBits) : Bool =
   match mode {
@@ -1276,14 +1396,7 @@ proc tell_seen
     Ok entry ↦
       match entry {
         Link ↦ tell_unseen job name before after (errno_text 40) status;
-        File _ found ↦
-          tell_change
-            job
-            name
-            (eq_int (mode_number found) (mode_number before))
-            before
-            after
-            status
+        File _ found ↦ tell_change job name (same_mode found before) before after status
       }
   }
 
@@ -1302,12 +1415,6 @@ proc tell_unseen
     Status
     (warn job (because b"getting new attributes of " name reason) status)
     (λnext. tell_change job name True before after next)
-
-fn is_invalid (reason : IOError) : Bool =
-  match io_error_errno reason {
-    None ↦ False;
-    Some errno ↦ eq_int errno 22
-  }
 ```
 
 ## Walking a tree
@@ -1318,12 +1425,18 @@ fn is_invalid (reason : IOError) : Bool =
   taken for what it leads to. It is left alone, and `-v` says so.
 - The host resolves every name from the working directory and never leaves it.
 
-**What another process can change.** The host has no operation that changes a mode
-only if the name is no link. If another process puts a link in the place of an
-entry after the tool has looked at it, the change goes to what the link leads to,
-inside the working directory. That takes the right to write to the directory of
-the entry. A tree that others may write to is therefore not safe to change with
-`-R` while they work in it.
+**An entry that becomes a link.** Another process can put a link in the place of an
+entry after the tool has looked at it. `change_entry_mode` does not follow it, and
+what it leads to keeps its mode. The tool then goes on as if it had found the link
+at first: it does not walk through it, and only `-v` says a word.
+
+**What another process can still redirect.** Every name goes from the working
+directory, through the directories above the entry. If one of those is replaced by a
+link, the names below it lead through the link, and so does the reading of a
+directory that is replaced after its change. The entries there are then changed. They
+are inside the working directory, since the host never leaves it. It takes the right
+to write to a directory of the tree. A tree that others may write to is therefore not
+safe to change with `-R` while they work in it.
 
 The walk is a recursion on a count of levels: 4096 times 4098 of them, or
 16,785,408. A deeper directory would be reported with `File name too long`, and
@@ -1407,18 +1520,8 @@ proc change_entries
                     Ok entry ↦
                       match entry {
                         File is_directory mode ↦
-                          change_entry job rounds levels name False is_directory mode status;
-                        Link ↦
-                          match verbose options {
-                            False ↦ host_pure AFull Status status;
-                            True ↦
-                              announce
-                                (around
-                                  b"neither symbolic link "
-                                  (shell_escape_always_bytes name)
-                                  b" nor referent has been changed\n")
-                                status
-                          }
+                          change_entry job rounds levels name InTree is_directory mode status;
+                        Link ↦ leave_link options name status
                       }
                   })
           })
@@ -1778,6 +1881,12 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
   are changed all the same. Run the tool one directory higher to change it.
 - **Only paths under the working directory.** An absolute operand, one with a `..`,
   and one that a link leads out of the directory fail with `Capability denied`.
+- **An entry that another process replaces by a link** during `-R`. Both leave the
+  link and what it leads to alone. If the entry was a directory, GNU also reports
+  `cannot read directory 'd/s': Not a directory` and exits 1.
+- **A file system without modes.** The tool reports `changing permissions of 'f':
+  Operation not supported` and exits 1. GNU takes the entry for a link, says nothing
+  without `-v`, and exits 0.
 - **Other options.** `-h`, `-H`, `-L`, `-P` and every long option, `--reference` and
   `--help` included, are refused in the words GNU has for an option that it does
   not know. `-H` is how `-R` works here and in GNU without it.
@@ -1796,11 +1905,11 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
 
 - **The umask is out of reach.** A tool that makes a file can learn it from the
   mode of that file, but `chmod` makes none.
-- **There is no way to change a mode without following a link.** `change_mode`
-  follows one under `FollowWithinScope`, and refuses it under `NoFollow`, where
-  `chmod 600 l` cannot work at all. A program declares one of the two for all it
-  does. An operation on an open file, or one that leaves a link alone, would close
-  the gap that [the walk](#walking-a-tree) describes.
+- **A directory cannot be opened without following a link.** `withDirectory` follows
+  one under `FollowWithinScope`, which `chmod 600 l` needs, and a program declares
+  one policy for all it does. An open that leaves a link alone, and names that go
+  from an open directory, would close the gap that [the walk](#walking-a-tree)
+  describes.
 - **The native build.** `ken native-build` was stopped after 20 minutes, with no
   program and no refusal, as with `examples/head` and `examples/wc`. The cause is
   not known. The tool runs under `ken run` and makes no native claim.
