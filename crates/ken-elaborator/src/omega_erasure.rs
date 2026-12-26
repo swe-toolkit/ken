@@ -700,8 +700,8 @@ pub(crate) struct KeptWork {
     /// computed, so binding it would not run it once.
     host_tree: Option<GlobalId>,
     /// Whether an argument that still computes after reduction is bound when it
-    /// is used more than once, whatever work it does (`42 §2`: a bound result is
-    /// evaluated once and reused).
+    /// is used more than once, or once where the use can run again, whatever work
+    /// it does (`42 §2`: a bound result is evaluated once and reused).
     once: bool,
 }
 
@@ -1451,9 +1451,12 @@ struct StrictHead<'a> {
 struct Kept {
     ty: Term,
     val: Term,
-    /// Kept only so that the value is not copied. It cannot fault, so it may
-    /// also run later, or not at all.
+    /// Kept only so that the value is not computed again. It cannot fault, so it
+    /// may also run later, or not at all.
     only_once: bool,
+    /// Kept for the arms of a stuck match. The match is given it later, so one
+    /// use here becomes one in each arm that reads it.
+    for_arms: bool,
 }
 
 impl StrictHead<'_> {
@@ -1489,6 +1492,7 @@ impl StrictHead<'_> {
                     }
                     cur = apply(f, &mut args);
                     cur = self.settle_functions(ctx, &mut kept, cur);
+                    cur = self.open_functions(ctx, &mut kept, cur);
                     cur = self.share_among_arms(ctx, &mut kept, cur);
                     if self.work.faults.mentions(env, ctx.len(), &cur) {
                         return (kept, cur);
@@ -1636,8 +1640,18 @@ impl StrictHead<'_> {
     ) -> (Vec<Kept>, Term) {
         let runs = self.must_run(ctx, &val, &ty);
         let shares = path_uses(self.env, &body, 0, 0) > 1 && self.shareable(ctx, &val, &ty);
-        let once = self.once && runtime_uses(&body, 0) > 1 && self.bindable(ctx, &ty);
+        let again = self.once && (runtime_uses(&body, 0) > 1 || self.repeats(&body, 0, 0));
+        let once = again && self.bindable(ctx, &ty);
         if !runs && !shares && !once {
+            // A function is written at each use, but what it was built from is
+            // computed once, here.
+            let (val, body) = if again && self.runs_when_applied(ctx, &ty) {
+                let depth = ctx.len();
+                let val = self.reduce(ctx, &mut kept, &val);
+                (val, shift(&body, (ctx.len() - depth) as i64, 1))
+            } else {
+                (val, body)
+            };
             let head = self.reduce(ctx, &mut kept, &subst0(&body, &val));
             return (kept, head);
         }
@@ -1670,15 +1684,10 @@ impl StrictHead<'_> {
             ctx.pop();
             return (kept, subst0(&head, &v));
         }
-        // Reducing the body can leave one use, or none. Nothing is copied then.
+        // Reducing the body can leave one use that runs once, or none. Nothing
+        // is computed twice then.
         let last = more.len();
-        let left = more
-            .iter()
-            .enumerate()
-            .map(|(i, later)| runtime_uses(&later.val, i))
-            .sum::<usize>()
-            + runtime_uses(&head, last);
-        if only_once && left <= 1 {
+        if only_once && !self.used_again(&more, &head) {
             ctx.truncate(at);
             let put_back = |t: &Term, i: usize| subst_var(t, i, &weaken(&v, i as i64));
             for (i, later) in more.into_iter().enumerate() {
@@ -1696,6 +1705,7 @@ impl StrictHead<'_> {
             ty,
             val: v,
             only_once,
+            for_arms: false,
         });
         kept.extend(more);
         (kept, head)
@@ -1793,6 +1803,45 @@ impl StrictHead<'_> {
         }
     }
 
+    /// A call can run a function it is given any number of times. Bind before the
+    /// call what building that function computes, so that it is computed once and
+    /// not again at each run: `keep (let c = v in λx. b) xs` becomes
+    /// `let c = v in keep (λx. b) xs`. A function whose building can fault is
+    /// left to `settle_functions`. A constructor runs nothing.
+    fn open_functions(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, call: Term) -> Term {
+        let (head, args) = peel_app(&call);
+        if !self.once || matches!(head, Term::Constructor { .. }) {
+            return call;
+        }
+        let depth = ctx.len();
+        let mut given = Vec::new();
+        for a in &args {
+            let mut a = weaken(a, (ctx.len() - depth) as i64);
+            let built = !matches!(a, Term::Lam(..) | Term::Var(_) | Term::Const { .. });
+            if built
+                && !self.work.faults.evaluation_reaches(self.env, ctx.len(), &a)
+                && infer_node(self.checked, ctx, &a)
+                    .is_ok_and(|ty| self.runs_when_applied(ctx, &ty))
+            {
+                let at = ctx.len();
+                let opened = self.reduce(ctx, kept, &a);
+                if ctx.len() > at {
+                    a = opened;
+                }
+            }
+            given.push((a, ctx.len()));
+        }
+        let end = ctx.len();
+        if end == depth {
+            return call;
+        }
+        given
+            .into_iter()
+            .fold(weaken(&head, (end - depth) as i64), |f, (a, at)| {
+                Term::app(f, weaken(&a, (end - at) as i64))
+            })
+    }
+
     /// `apply_in_arms` writes the arguments of a stuck match into each arm. Bind
     /// one that still computes and that more than one arm reads, so that it is
     /// not copied. One that can fault stays where it is: an arm's own work may
@@ -1830,6 +1879,7 @@ impl StrictHead<'_> {
                             ty,
                             val: a,
                             only_once: true,
+                            for_arms: true,
                         });
                         a = Term::var(0);
                     }
@@ -2053,6 +2103,7 @@ impl StrictHead<'_> {
             ty,
             val: v,
             only_once: false,
+            for_arms: false,
         });
         Term::var(0)
     }
@@ -2067,6 +2118,53 @@ impl StrictHead<'_> {
     /// bound: not a proof, a type, a function or a host computation.
     fn shareable(&self, ctx: &Scope, val: &Term, ty: &Term) -> bool {
         self.work.calls.evaluation_reaches(self.env, ctx.len(), val) && self.bindable(ctx, ty)
+    }
+
+    /// Whether a value of type `ty` is a function that runs once it is applied:
+    /// not one that answers a type or a proof.
+    fn runs_when_applied(&self, ctx: &Scope, ty: &Term) -> bool {
+        let shape = whnf(self.checked, ctx, ty);
+        let mut answer = &shape;
+        while let Term::Pi(_, codomain) = answer {
+            answer = codomain;
+        }
+        matches!(shape, Term::Pi(..))
+            && !matches!(answer, Term::Type(_) | Term::Omega(_))
+            && !is_omega_classified(self.checked, ctx, ty).unwrap_or(false)
+    }
+
+    /// [`repeats`] in this program.
+    fn repeats(&self, t: &Term, i: usize, args: usize) -> bool {
+        repeats(self.env, self.work.host_tree, t, i, args)
+    }
+
+    /// Whether the value bound just before `later`, which scope `head`, is
+    /// computed more than once if each use computes it.
+    fn used_again(&self, later: &[Kept], head: &Term) -> bool {
+        let terms = || later.iter().map(|kept| &kept.val).chain([head]).enumerate();
+        terms().map(|(i, t)| runtime_uses(t, i)).sum::<usize>() > 1
+            || terms().any(|(i, t)| self.repeats(t, i, 0))
+    }
+
+    /// Put back each binding that only avoids a repetition and no longer does:
+    /// the function that repeated it has been applied since.
+    fn drop_single_uses(&self, bindings: Vec<Kept>, head: Term) -> (Vec<Kept>, Term) {
+        let mut kept: Vec<Kept> = Vec::new();
+        let mut head = head;
+        for first in bindings.into_iter().rev() {
+            // `kept` holds the later bindings, outermost first.
+            if first.only_once && !first.for_arms && !self.used_again(&kept, &head) {
+                let put_back = |t: &Term, i: usize| subst_var(t, i, &weaken(&first.val, i as i64));
+                head = put_back(&head, kept.len());
+                for (i, later) in kept.iter_mut().enumerate() {
+                    later.ty = put_back(&later.ty, i);
+                    later.val = put_back(&later.val, i);
+                }
+            } else {
+                kept.insert(0, first);
+            }
+        }
+        (kept, head)
     }
 
     /// Whether a value of type `ty` is data: not a proof, a type, a function or
@@ -2256,6 +2354,54 @@ fn path_uses(env: &GlobalEnv, t: &Term, i: usize, args: usize) -> usize {
     uses.min(2)
 }
 
+/// Whether one run of `t`, applied to `args` arguments, can evaluate a single
+/// use of variable `i` more than once: the use stands in a function that is not
+/// applied here, or in a method that recurs. What follows a host operation runs
+/// once per operation, so neither the function that receives its answer nor a
+/// bind counts.
+fn repeats(env: &GlobalEnv, host_tree: Option<GlobalId>, t: &Term, i: usize, args: usize) -> bool {
+    let within = |t: &Term, i: usize, args: usize| repeats(env, host_tree, t, i, args);
+    let of_host = |fam: GlobalId| Some(fam) == host_tree;
+    match t {
+        Term::Lam(_, x) if args > 0 => within(x, i + 1, args - 1),
+        Term::Lam(_, x) => runtime_uses(x, i + 1) > 0,
+        Term::App(f, a) => {
+            let performed = matches!(application_head(f), Term::Constructor { id, .. }
+                if env.constructor(*id).is_some_and(|(ind, _)| of_host(ind.id)));
+            within(f, i, args + 1) || within(a, i, usize::from(performed))
+        }
+        Term::Pair(a, b) => within(a, i, 0) || within(b, i, 0),
+        Term::Ascript(x, _) | Term::Cast(_, _, _, x) | Term::J(_, x, _) => within(x, i, args),
+        Term::Proj1(x) | Term::Proj2(x) | Term::QuotClass(x) | Term::TruncProj(x) => {
+            within(x, i, 0)
+        }
+        Term::Let { val, body, .. } => within(val, i, 0) || within(body, i + 1, args),
+        Term::Elim {
+            fam,
+            methods,
+            scrut,
+            ..
+        } => {
+            let recurs = !of_host(*fam) && uses_induction(env, *fam, methods);
+            let in_methods = if recurs {
+                methods.iter().any(|method| runtime_uses(method, i) > 0)
+            } else {
+                methods
+                    .iter()
+                    .zip(method_binders(env, *fam))
+                    .any(|(method, (fields, hypotheses))| {
+                        within(method, i, fields + hypotheses + args)
+                    })
+            };
+            in_methods || within(scrut, i, 0)
+        }
+        Term::QuotElim { method, scrut, .. } => {
+            within(scrut, i, 0) || within(method, i, args + 1)
+        }
+        _ => false,
+    }
+}
+
 /// Whether a head normal form is stuck on variable 0.
 fn stuck_on_newest(head: &Term) -> bool {
     match head {
@@ -2291,8 +2437,9 @@ fn runtime_uses(t: &Term, i: usize) -> usize {
 }
 
 /// `let k* in λdom. body` as `λdom'. let k* in body`, where `dom'` spells the
-/// bound values out.
-fn under_parameter(bindings: &[Kept], dom: &Term, body: &Term) -> Term {
+/// bound values out. A value that one run of the body computes once at most is
+/// written at its use.
+fn under_parameter(head: &StrictHead<'_>, bindings: &[Kept], dom: &Term, body: &Term) -> Term {
     let count = bindings.len();
     let dom = bindings
         .iter()
@@ -2304,10 +2451,16 @@ fn under_parameter(bindings: &[Kept], dom: &Term, body: &Term) -> Term {
         .iter()
         .enumerate()
         .rev()
-        .fold(inner, |body, (i, kept)| Term::Let {
-            ty: Box::new(shift(&kept.ty, 1, i)),
-            val: Box::new(shift(&kept.val, 1, i)),
-            body: Box::new(body),
+        .fold(inner, |body, (i, kept)| {
+            let val = shift(&kept.val, 1, i);
+            if !head.used_again(&[], &body) {
+                return subst0(&body, &val);
+            }
+            Term::Let {
+                ty: Box::new(shift(&kept.ty, 1, i)),
+                val: Box::new(val),
+                body: Box::new(body),
+            }
         });
     Term::lam(dom, body)
 }
@@ -2427,33 +2580,36 @@ fn normalize_in(
         memo.in_type = false;
         return normal;
     }
+    let strict = |once: bool| StrictHead {
+        env,
+        checked,
+        work,
+        once,
+    };
     let head = |ctx: &mut Scope, once: bool| {
         let depth = ctx.len();
-        let reduced = StrictHead {
-            env,
-            checked,
-            work,
-            once,
-        }
-        .head(ctx, t);
+        let reduced = strict(once).head(ctx, t);
         ctx.truncate(depth);
         reduced
     };
     if !is_type && (work.once || work.mentions(env, ctx, t)) {
         let (mut bindings, mut reduced) = head(ctx, work.once);
-        // Native lowering accepts no binding in front of a function. One that
-        // only avoids a copy moves under the parameter, where it runs once per
-        // call. If another kind stands there too, the function is reduced again
-        // without the first kind.
+        // Native lowering accepts no binding in front of a function. A function
+        // given to a call has its bindings before that call (`open_functions`).
+        // Here there is no call: a binding that only avoids a repetition moves
+        // under the parameter, where it runs once per call. If another kind
+        // stands there too, the function is reduced again without the first kind.
         let is_function = is_function || matches!(reduced, Term::Lam(..));
         if is_function && bindings.iter().any(|kept| kept.only_once) {
             match &reduced {
                 Term::Lam(dom, body) if bindings.iter().all(|kept| kept.only_once) => {
-                    reduced = under_parameter(&bindings, dom, body);
+                    reduced = under_parameter(&strict(true), &bindings, dom, body);
                     bindings.clear();
                 }
                 _ => (bindings, reduced) = head(ctx, false),
             }
+        } else {
+            (bindings, reduced) = strict(work.once).drop_single_uses(bindings, reduced);
         }
         return keep_bindings(
             env,
@@ -3931,6 +4087,49 @@ mod tests {
         let function = Term::lam(nat_ty(), Term::var(1));
         assert_eq!(uses(&function), 2);
         assert_eq!(uses(&Term::app(function, other)), 1);
+    }
+
+    /// Durable invariant. MEASURED: whether one use of a variable can run more
+    /// than once, in checked eliminators over `Nat`, with `Nat` as an ordinary
+    /// family and in the place of the host tree. CLAIMED: a use in a function
+    /// that is not applied, or in a method that recurs, can; one use in each arm,
+    /// or in a function applied in place, cannot; neither can one in the function
+    /// that receives a host operation's answer, or in a bind, since each runs once
+    /// per operation. GAP: the host tree itself is read by the rows of
+    /// `rt_native_function_built_once`.
+    #[test]
+    fn repeats_tells_a_use_that_can_run_again() {
+        let env = ElabEnv::new().expect("checked prelude");
+        let nat = env.globals["Nat"];
+        let nat_ty = || Term::indformer(nat, vec![]);
+        // The variable is 0 outside; a `Suc` method binds two more.
+        let split = |zero: Term, suc_body: Term| Term::Elim {
+            fam: nat,
+            level_args: vec![],
+            params: vec![],
+            motive: Box::new(Term::lam(nat_ty(), nat_ty())),
+            methods: vec![zero, Term::lam(nat_ty(), Term::lam(nat_ty(), suc_body))],
+            indices: vec![],
+            scrut: Box::new(Term::var(1)),
+        };
+        let pure = |t: &Term| repeats(&env.env, None, t, 0, 0);
+        let host = |t: &Term| repeats(&env.env, Some(nat), t, 0, 0);
+
+        let function = Term::lam(nat_ty(), Term::var(1));
+        assert!(pure(&function));
+        assert!(host(&function));
+        assert!(!pure(&Term::app(function.clone(), Term::var(1))));
+        assert!(!pure(&Term::lam(nat_ty(), Term::var(2))), "not a use");
+
+        assert!(!pure(&split(Term::var(0), Term::var(2))));
+        let recurring = split(Term::var(1), Term::pair(Term::var(0), Term::var(2)));
+        assert!(pure(&recurring));
+        assert!(!host(&recurring), "a bind runs once per operation");
+
+        let suc = Term::constructor(env.globals["Suc"], vec![]);
+        let performed = Term::app(suc, function);
+        assert!(pure(&performed));
+        assert!(!host(&performed), "an answer is received once");
     }
 
     /// Promise class: durable invariant (15 §4, 16 §8.2, 42 §3.2). `t` is
