@@ -126,6 +126,33 @@ fn first_octet_used_after_a_host_call_in_a_bracket_matches_interpreter() {
     );
 }
 
+// The same with a character. `Char` is a refinement of `Int`, not a primitive.
+#[test]
+fn first_character_used_after_a_host_call_in_a_bracket_matches_interpreter() {
+    parity_runs(
+        include_str!("fixtures/borrowed_lane_checked_type/character_first.ken"),
+        &runs([(&["3"], "x", 0), (&["4"], "x", 20)]),
+    );
+}
+
+// In the next two the element's type is a variable, so the match keeps its input
+// lane. The arm there hands the element on and must not read it.
+#[test]
+fn list_of_an_open_element_given_to_a_function_matches_interpreter() {
+    parity_runs(
+        include_str!("fixtures/borrowed_lane_checked_type/open_lane_list_function.ken"),
+        &runs([(&["abc"], "cba", 0), (&["xyz"], "zyx", 0)]),
+    );
+}
+
+#[test]
+fn list_of_an_open_element_read_by_a_class_method_matches_interpreter() {
+    parity_runs(
+        include_str!("fixtures/borrowed_lane_checked_type/open_lane_class_method.ken"),
+        &runs([(&["abc"], "yes", 0), (&["xyz"], "no", 0)]),
+    );
+}
+
 #[test]
 fn number_from_octets_used_after_a_host_call_in_a_bracket_matches_interpreter() {
     parity_runs(

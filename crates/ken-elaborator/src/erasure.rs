@@ -11002,6 +11002,8 @@ fn checked_match_borrowed_lane(
     semantic: &checked_core::CheckedCoreSemanticInputs,
     owner: &StableSymbol,
 ) -> Result<BorrowedLaneAdmission, ErasureError> {
+    use checked_core::RigidCheckedType::Former;
+
     let Some(package) = owner.components.first() else {
         return Ok(BorrowedLaneAdmission::ByCaseFamily);
     };
@@ -11025,18 +11027,17 @@ fn checked_match_borrowed_lane(
         })
     };
     for parameter in view.parameters.iter().take(parameter_count) {
-        let Some((head, fields)) = former(parameter)? else {
-            continue;
+        let fields = match former(parameter)? {
+            None => continue,
+            Some(Former(head, _)) if head == bytes => continue,
+            Some(Former(head, fields)) if view.family_symbol == list && head == prod => fields,
+            Some(_) => return Ok(BorrowedLaneAdmission::ExcludedByCheckedType),
         };
-        if head == bytes {
-            continue;
-        }
-        if view.family_symbol != list || head != prod {
-            return Ok(BorrowedLaneAdmission::ExcludedByCheckedType);
-        }
         for field in &fields {
-            if former(field)?.is_some_and(|(head, _)| head != bytes) {
-                return Ok(BorrowedLaneAdmission::ExcludedByCheckedType);
+            match former(field)? {
+                None => {}
+                Some(Former(head, _)) if head == bytes => {}
+                Some(_) => return Ok(BorrowedLaneAdmission::ExcludedByCheckedType),
             }
         }
     }
