@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LS
 title: "The coreutils ls tool does not exist. Build examples/ls over withDirectory and readDirectoryBatch so ls [FILE]... with non-terminal output matches GNU ls byte for byte"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

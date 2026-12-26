@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-SELECTED-CONSTANT-CONTAINER-RECURSION
 title: "A native build refuses a program that picks a value by matching its input and then recurses along a constant container inside that value. The refusal is new since RT-NATIVE-BRACKET-BODY-INPUT-MATCH-TRAP. When a Bool picks the value, the build was always refused"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

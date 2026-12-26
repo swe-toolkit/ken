@@ -1,7 +1,7 @@
 ---
 id: RT-FS-LINK-READ-IO-ERROR
 title: "A link whose text cannot be read because of an I/O error counts as no link, so rm -f says nothing and exits 0 while the file is still there"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1

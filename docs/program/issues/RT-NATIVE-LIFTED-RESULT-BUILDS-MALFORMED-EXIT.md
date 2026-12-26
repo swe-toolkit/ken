@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LIFTED-RESULT-BUILDS-MALFORMED-EXIT
 title: "A program that reads the recursive result of a value held inside a container builds natively and then stops with 'entrypoint returned a malformed ExitCode' for every input. ken run answers"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

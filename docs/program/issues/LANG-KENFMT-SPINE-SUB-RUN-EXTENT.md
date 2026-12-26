@@ -1,7 +1,7 @@
 ---
 id: LANG-KENFMT-SPINE-SUB-RUN-EXTENT
 title: "Formatter repair: a same-head spine that is not the whole printed unit (a type after `:` with a trailing `=`, an arrow codomain, a binder type, a let annotation, an infix operand) falls back to the ordinary application break instead of the spine layout"
-status: active
+status: merged
 owner: language
 size: M
 tier: T2

@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-FOLD
 title: "The coreutils fold tool does not exist. Build examples/fold over the proved byte folding so `fold -b [-s] [-w N] FILE` matches GNU byte for byte, reading in bounded chunks"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

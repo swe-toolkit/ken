@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-SHARED-INPUT-LOOP
 title: "sort, tee, numfmt, uniq and unexpand each keep their own loop over standard input and their own bracket helper. Move them onto the catalog's loop, sources and helper"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

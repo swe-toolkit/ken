@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CALL-IN-A-DEAD-BRANCH
 title: "native-build refuses a program whose only call of a loop stands in a branch that is settled while the program is elaborated, when the loop's bind starts with a match (E0079)"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
