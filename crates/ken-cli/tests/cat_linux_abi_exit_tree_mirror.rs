@@ -190,10 +190,12 @@ impl HostHandler for ScriptedHost {
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// Transition sentinel: retire or retarget when tree_mirror's first native
-/// refusal moves. It is now a pair with a half known only at run time, built in
-/// a function that native code keeps as a function: a record's field cannot
-/// take a carried word yet.
-/// RT-NATIVE-RECURSION-OVER-A-LIST-OF-PAIRS-OF-ITSELF lowers it.
+/// refusal moves. It is now a value that a step has just built around a field
+/// known only at run time, and that the step's caller matches at once.
+///
+/// Before RT-NATIVE-RECURSION-OVER-A-LIST-OF-PAIRS-OF-ITSELF the first refusal
+/// was a pair with a half known only at run time: "BoundaryCarrier: a record
+/// field's value is a specialized-only surface".
 ///
 /// Before LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL the first refusal was
 /// `host_computation_as_data` in the catalog's `readRange`, whose loop calls the
@@ -228,7 +230,7 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// not evidence of this boundary. This is a diagnostic transition sentinel, not
 /// a normative behavior vector.
 #[test]
-fn tree_mirror_native_refuses_a_pair_with_a_carried_half() {
+fn tree_mirror_native_refuses_a_built_value_matched_by_the_caller() {
     use ken_runtime::boundary_resource_profile::{
         BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
         RuntimeResourceLimitsV2,
@@ -273,9 +275,9 @@ fn tree_mirror_native_refuses_a_pair_with_a_carried_half() {
                     error.to_string(),
                     concat!(
                         "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
-                        "BoundaryCarrier: a record field's value is a specialized-only surface ",
-                        "and a carried boundary word has no compile-time template for it to read; ",
-                        "the carrier's ruled route is an emitted helper call"
+                        "BoundaryCarrier: a carried producer-call scrutinee reached an ordinary ",
+                        "eliminator carrying a deferred constructor case, whose fields are ",
+                        "selected from a compile-time shape the carrier does not have"
                     ),
                     "first native build refusal changed: {error:?}"
                 );
