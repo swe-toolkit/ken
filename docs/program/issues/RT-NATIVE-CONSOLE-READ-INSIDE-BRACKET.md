@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CONSOLE-READ-INSIDE-BRACKET
 title: "native-build refuses a read of standard input, or the removal of a directory, that stands directly in the body of a buffer or a mapping, although a write there works"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T1

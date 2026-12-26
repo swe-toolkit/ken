@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PRINT-THEN-THAW-LIST-OWNER
 title: "A bracket body that performs a host step and then reads bytes_to_list, in its own code or inside thaw, fails to build natively with an internal planner error. Give the list its owner"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1

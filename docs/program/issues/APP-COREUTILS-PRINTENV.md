@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-PRINTENV
 title: "The printenv client: print the environment, or the values of the names given, as GNU printenv 9.7 does; and ken run gives a program its environment unsorted and complete"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

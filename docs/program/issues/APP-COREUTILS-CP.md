@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP
 title: "The cp client: copy files, and with -r whole directory trees, as GNU cp 9.7 does, with the source's mode and without ever exposing more than the source did"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-TYPE-COMPARISON-FAULTS-AND-STOPS-SHORT
 title: "ken run stops with 'zero divisor' on a division that only a type mentions, where it answered before, and it refuses a list of pairs whose element type is written out instead of named. Repair both in the comparison of types"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-FOLLOW-LINKS
 title: "Twenty-four tools print 'Capability denied' for a file named through a symbolic link that stays in the directory. Ken can follow such a link now, and only wc and test ask for it. Let the others ask too"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

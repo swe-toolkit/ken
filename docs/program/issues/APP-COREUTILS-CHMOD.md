@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CHMOD
 title: "The chmod client: set the mode of files, and with -R of whole trees, by number or by clauses such as u+x,go-w, as GNU chmod 9.7 does"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

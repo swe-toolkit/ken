@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LEFT-NESTED-BIND-OVER-BRACKET
 title: "native-build refuses host_bind (host_bind bracket settle) next with N0001, so moving a bracket and its settlement into a helper, and then continuing after it, does not build"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

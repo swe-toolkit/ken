@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TRUNCATE
 title: "The truncate client: set, grow or shrink the length of files, by number, by a relative size or by the size of another file, as GNU truncate 9.7 does"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
