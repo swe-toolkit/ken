@@ -114,6 +114,8 @@ import Capability.Time.WallClock (wall_now)
 
 import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Filesystem.Metadata (metadata_modified)
 
 import Data.Sums.Combinators (is_some)
@@ -1204,7 +1206,7 @@ fn header_of (sheet : Sheet) (page : Int) : Bytes =
                 free : Int = sub_int (sub_int 72 taken) (bytes_length last);
                 left : Int = div_int free 2
               in
-                all_of
+                bytes_join
                   (Cons Bytes margin
                   (Cons Bytes b"\n\n"
                   (Cons Bytes margin
@@ -1223,12 +1225,6 @@ fn gap_of (columns_free : Int) : Bytes =
   match leq_int columns_free 1 {
     True ↦ b" ";
     False ↦ copies columns_free b" "
-  }
-
-fn all_of (texts : List Bytes) : Bytes =
-  match texts {
-    Nil ↦ b"";
-    Cons first more ↦ bytes_concat first (all_of more)
   }
 ```
 
@@ -1289,7 +1285,7 @@ fn time_text (posix : Bool) (time : Instant) : Option Bytes =
               True ↦
                 Some
                   Bytes
-                  (all_of
+                  (bytes_join
                     (Cons Bytes (month_name (part 5 2 date))
                     (Cons Bytes b" "
                     (Cons Bytes (day_text (part 8 2 date))
