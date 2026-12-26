@@ -70,6 +70,22 @@ impl Program {
         assert_eq!(run.status.code(), Some(status), "{argument}: interpreter");
     }
 
+    /// As `both_answer`, for any number of arguments.
+    #[track_caller]
+    fn exits(&self, answers: &[(&[&str], i32)]) {
+        for (arguments, status) in answers {
+            let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
+            interpreter.arg("run").arg(&self.source).arg("--");
+            for (lane, mut command) in [
+                ("interpreter", interpreter),
+                ("native", Command::new(self.executable())),
+            ] {
+                let run = command.args(*arguments).output().unwrap();
+                assert_eq!(run.status.code(), Some(*status), "{arguments:?}: {lane}");
+            }
+        }
+    }
+
     #[track_caller]
     fn both_answer(&self, answers: &[(&str, i32)]) {
         for (argument, status) in answers {
@@ -450,4 +466,80 @@ fn work (xs : List UInt8) : Int =
         run.status
     );
     built(&text("mul_int (3 : Int)"), &[("a", 7), ("aaa", 31)]);
+}
+
+/// A buffer and a number in a pair, from a list that a recursive function
+/// builds. `work` writes two octets at an offset that it takes from the pair's
+/// number, and the status is ten times that offset plus two. The code after the
+/// write reads the offset, which is bound before it.
+fn pairs(work: &str) -> String {
+    format!(
+        "program capabilities FS AFull
+import Capability.Process.Exit (host_bind, host_pure)
+import Capability.System.Buffer (BufferHandle, thaw, buffer_span_length)
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk,
+    ResourceBracketBodyError, withBuffer)
+
+fn held (xs : List Bytes) (b : BufferHandle) (k : Int) : List (Pair BufferHandle Int) =
+  match xs {{
+    Nil ↦ Nil (Pair BufferHandle Int);
+    Cons _ r ↦
+      Cons (Pair BufferHandle Int) (mk_pair BufferHandle Int b k) (held r b (add_int k (1 : Int)))
+  }}
+
+fn clip (k : Int) : Int = match leq_int k (3 : Int) {{ True ↦ k; False ↦ (9 : Int) }}
+
+fn number (p : Pair BufferHandle Int) : Int = pair_snd BufferHandle Int p
+
+fn end_with (code : UInt8) : HostIO AFull (ResourceBodyResult UInt8 Unit) =
+  host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
+
+proc put (p : Pair BufferHandle Int) (at : Int)
+  : HostIO AFull (ResourceBodyResult UInt8 Unit) visits [FS] =
+  host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult UInt8 Unit)
+    (thaw AFull (pair_fst BufferHandle Int p) at (bytes_encode \"hi\"))
+    (λanswer. match answer {{
+      Err _ ↦ end_with (99 : UInt8);
+      Ok span ↦
+        end_with (int_to_uint8_raw (add_int (buffer_span_length span) (mul_int at (10 : Int))))
+    }})
+
+proc body (xs : List Bytes) (buffer : BufferHandle)
+  : HostIO AFull (ResourceBodyResult UInt8 Unit) visits [FS] =
+  match held xs buffer (2 : Int) {{ Nil ↦ end_with (11 : UInt8); Cons p rest ↦ {work} }}
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+  match input {{ MkProcessInput arguments _ _ ↦
+    host_bind AFull (Result ResourceError (ResourceBracketResult UInt8 Unit)) ExitCode
+      (withBuffer AFull UInt8 Unit (16 : Int) (body arguments))
+      (λanswer. match answer {{
+        Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
+        _ ↦ host_pure AFull ExitCode (ExitCode.Failure (61 : UInt8))
+      }})
+  }}
+"
+    )
+}
+
+/// A `let` that holds a field of a pair, or a match with one in an arm, has a
+/// source for the code after a host call. Without the rule such a value is
+/// copied there and needs none. The program takes the number itself, a match on
+/// it with the number in one arm, and a match with a number in each arm.
+#[test]
+fn a_bound_field_is_read_after_a_host_call() {
+    for (work, one, two) in [
+        ("put p (number p)", 22, 22),
+        ("put p (clip (number p))", 22, 22),
+        (
+            "match rest { Nil ↦ put p (clip (number p)); Cons q _ ↦ put p (clip (add_int (number q) (1 : Int))) }",
+            22,
+            92,
+        ),
+        ("put p (match rest { Nil ↦ number p; Cons q _ ↦ number q })", 22, 32),
+    ] {
+        let program = Program::new(&pairs(work));
+        program.build().unwrap_or_else(|refusal| panic!("{work}: {refusal}"));
+        program.exits(&[(&[], 11), (&["x"], one), (&["x", "y"], two)]);
+    }
 }
