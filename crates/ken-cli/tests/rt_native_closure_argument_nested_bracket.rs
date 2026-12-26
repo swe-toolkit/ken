@@ -17,8 +17,8 @@
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 use ken_runtime::{
-    CheckedIhDirectApplicationMutation, StaticRunWordMutation as Mutation,
-    StaticRunWordObservations, StaticRunWordSite as Site,
+    CheckedIhDirectApplicationMutation, ResultContractLayerMutation,
+    StaticRunWordMutation as Mutation, StaticRunWordObservations, StaticRunWordSite as Site,
 };
 use std::path::{Path, PathBuf};
 
@@ -29,10 +29,25 @@ fn catalog_roots() -> [PathBuf; 1] {
     [Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")]
 }
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+/// The source text of a program.
+fn program(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/native_closure_argument_nested_bracket")
-        .join(name)
+        .join(name);
+    std::fs::read_to_string(path).expect("read the program")
+}
+
+/// The program with each read at an offset that is known only at run time, and
+/// is zero. A read at a literal offset may reduce to a bare host call, and then
+/// the build has no composed return for a captured word to be read at.
+fn at_a_run_time_offset(name: &str) -> String {
+    let literal = program(name);
+    let offset = "(sub_int (uint8_to_int acc) (uint8_to_int acc))";
+    let computed = literal
+        .replace("(0 : Int) b", &format!("{offset} b"))
+        .replace("(0 : Int)\n", &format!("{offset}\n"));
+    assert_ne!(computed, literal, "{name} reads at a literal offset");
+    computed
 }
 
 fn directory_with_payload() -> tempfile::TempDir {
@@ -41,12 +56,11 @@ fn directory_with_payload() -> tempfile::TempDir {
     dir
 }
 
-fn build(name: &str, output: &Path) -> Result<PathBuf, String> {
-    let source = std::fs::read_to_string(fixture(name)).expect("read the program");
+fn build(source: &str, output: &Path) -> Result<PathBuf, String> {
     let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
     profile.invocation.nodes = 4096;
     ken_cli::build_native_program_with_roots(
-        &source,
+        source,
         ken_cli::SourceFormat::Ken,
         &catalog_roots(),
         "native-program",
@@ -57,44 +71,70 @@ fn build(name: &str, output: &Path) -> Result<PathBuf, String> {
     .map_err(|error| error.to_string())
 }
 
-fn exit_status(mut command: std::process::Command, argument: Option<&str>) -> i32 {
+/// The exit status of a run that must print `stdout`.
+fn exit_status(mut command: std::process::Command, argument: Option<&str>, stdout: &str) -> i32 {
     let dir = directory_with_payload();
     let run = command
         .args(argument)
         .current_dir(dir.path())
         .output()
         .expect("the program runs");
-    assert!(run.stdout.is_empty() && run.stderr.is_empty(), "{run:?}");
+    assert!(
+        run.stdout == stdout.as_bytes() && run.stderr.is_empty(),
+        "{run:?}"
+    );
     run.status.code().expect("exit status")
 }
 
-fn reference(name: &str, argument: Option<&str>) -> i32 {
+fn reference(source: &str, argument: Option<&str>, stdout: &str) -> i32 {
+    // Inside the package, so that the interpreter finds the catalog.
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("source directory");
+    let path = dir.path().join("program.ken");
+    std::fs::write(&path, source).expect("write the program");
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_ken"));
-    command.arg("run").arg(fixture(name)).arg("--");
-    exit_status(command, argument)
+    command.arg("run").arg(path).arg("--");
+    exit_status(command, argument, stdout)
 }
 
 /// Each `(argument, status)` holds in the interpreter and in the artifact.
 /// Returns what the readers of captured words did during the build.
-fn assert_matches(name: &str, runs: &[(Option<&str>, i32)]) -> StaticRunWordObservations {
+fn assert_matches(source: &str, runs: &[(Option<&str>, i32)]) -> StaticRunWordObservations {
+    assert_matches_printing(source, "", runs)
+}
+
+/// As `assert_matches`, for a program that prints `stdout` in each run.
+fn assert_matches_printing(
+    source: &str,
+    stdout: &str,
+    runs: &[(Option<&str>, i32)],
+) -> StaticRunWordObservations {
     let output = tempfile::tempdir().expect("isolated artifact directory");
-    let (built, observed) =
-        ken_runtime::with_static_run_word_mutation(Mutation::Exact, || build(name, output.path()));
+    let (built, observed) = ken_runtime::with_static_run_word_mutation(Mutation::Exact, || {
+        build(source, output.path())
+    });
     let executable = built.expect("the program builds");
     for &(argument, status) in runs {
         assert_eq!(
-            reference(name, argument),
+            reference(source, argument, stdout),
             status,
             "interpreter, {argument:?}"
         );
         let command = std::process::Command::new(&executable);
         assert_eq!(
-            exit_status(command, argument),
+            exit_status(command, argument, stdout),
             status,
             "native, {argument:?}"
         );
     }
     observed
+}
+
+/// Compares the program as it stands, and again at a run-time offset, where
+/// the build reads captured words at a composed return and nowhere else.
+fn assert_matches_at_each_offset(name: &str, runs: &[(Option<&str>, i32)]) {
+    assert_matches(&program(name), runs);
+    let observed = assert_matches(&at_a_run_time_offset(name), runs);
+    assert_reads_only_at(&observed, Site::ComposedReturn);
 }
 
 /// The build reads captured words at `site` and nowhere else.
@@ -111,14 +151,14 @@ fn assert_reads_only_at(observed: &StaticRunWordObservations, site: Site) {
 
 /// Promise class: durable invariant, with the emitted site as a transition
 /// sentinel for the two routes the module comment names. MEASURED: the artifact
-/// exits as the interpreter does, and the build assembles the parameter's
+/// exits as the interpreter does, with the read at a literal offset and at a
+/// run-time one. At the run-time one the build assembles the parameter's
 /// captured words at a composed return. CLAIMED: the inner bracket's answer
 /// reaches the copy of the worker that the outer bracket enters. THE GAP: the
 /// composed return is emitted and not executed.
 #[test]
 fn the_answer_of_an_inner_bracket_returns_to_the_outer_one() {
-    let observed = assert_matches("answer_from_read.ken", &[(None, 16)]);
-    assert_reads_only_at(&observed, Site::ComposedReturn);
+    assert_matches_at_each_offset("answer_from_read.ken", &[(None, 16)]);
 }
 
 /// Promise class: durable invariant. MEASURED: as in the first row, but the
@@ -129,14 +169,13 @@ fn the_answer_of_an_inner_bracket_returns_to_the_outer_one() {
 /// left-nested bind around the nest and not inside it.
 #[test]
 fn a_nest_settled_in_an_inner_bind_reaches_the_outer_step() {
-    assert_matches("settled_in_an_inner_bind.ken", &[(None, 16)]);
+    assert_matches(&program("settled_in_an_inner_bind.ken"), &[(None, 16)]);
 }
 
 /// As above, for an inner body that performs a second read before it answers.
 #[test]
 fn an_inner_body_that_reads_twice_returns_to_the_outer_bracket() {
-    let observed = assert_matches("second_read.ken", &[(None, 16)]);
-    assert_reads_only_at(&observed, Site::ComposedReturn);
+    assert_matches_at_each_offset("second_read.ken", &[(None, 16)]);
 }
 
 /// Promise class: durable invariant. MEASURED: one program passes two different
@@ -146,8 +185,7 @@ fn an_inner_body_that_reads_twice_returns_to_the_outer_bracket() {
 /// one type.
 #[test]
 fn two_closures_each_keep_their_own_nest() {
-    let observed = assert_matches("two_functions.ken", &[(Some("x"), 16), (None, 9)]);
-    assert_reads_only_at(&observed, Site::ComposedReturn);
+    assert_matches_at_each_offset("two_functions.ken", &[(Some("x"), 16), (None, 9)]);
 }
 
 /// Promise class: durable invariant. MEASURED: the function captured two
@@ -158,9 +196,8 @@ fn two_closures_each_keep_their_own_nest() {
 /// the worker's own frame, not from the transported environment.
 #[test]
 fn the_parameter_is_applied_after_the_inner_bracket() {
-    let observed = assert_matches("two_captured_words.ken", &[(None, 72)]);
-    assert_reads_only_at(&observed, Site::ComposedReturn);
-    assert_matches("inner_bracket_cannot_open.ken", &[(None, 87)]);
+    assert_matches_at_each_offset("two_captured_words.ken", &[(None, 72)]);
+    assert_matches(&program("inner_bracket_cannot_open.ken"), &[(None, 87)]);
 }
 
 /// Promise class: durable invariant, with the emitted site as a transition
@@ -171,7 +208,7 @@ fn the_parameter_is_applied_after_the_inner_bracket() {
 /// GAP: the application is emitted and not executed.
 #[test]
 fn a_copy_through_a_buffer_in_two_open_files_builds() {
-    let observed = assert_matches("copy_through_buffer.ken", &[(None, 98)]);
+    let observed = assert_matches(&program("copy_through_buffer.ken"), &[(None, 98)]);
     assert_reads_only_at(&observed, Site::Application);
 }
 
@@ -181,7 +218,7 @@ fn a_copy_through_a_buffer_in_two_open_files_builds() {
 /// two workers of one specialization, which is refused by name.
 #[test]
 fn a_nest_inside_a_passed_closure_builds() {
-    assert_matches("nest_in_closure.ken", &[(None, 13)]);
+    assert_matches(&program("nest_in_closure.ken"), &[(None, 13)]);
 }
 
 /// Promise class: durable invariant. MEASURED: a recursive function opens one
@@ -192,13 +229,13 @@ fn a_nest_inside_a_passed_closure_builds() {
 /// entry inputs. THE GAP: two relays at a seat, each with its own worker.
 #[test]
 fn two_buffers_in_sequence_resume_in_their_own_specialization() {
-    assert_matches("two_buffers_in_sequence.ken", &[(None, 22)]);
+    assert_matches(&program("two_buffers_in_sequence.ken"), &[(None, 22)]);
     assert_matches(
-        "two_buffers_two_functions.ken",
+        &program("two_buffers_two_functions.ken"),
         &[(Some("abcd"), 22), (None, 9)],
     );
     assert_matches(
-        "two_buffers_two_functions_capture.ken",
+        &program("two_buffers_two_functions_capture.ken"),
         &[(Some("abcd"), 27), (None, 9)],
     );
 }
@@ -211,15 +248,59 @@ fn two_buffers_in_sequence_resume_in_their_own_specialization() {
 #[test]
 fn a_nest_inside_a_passed_closure_builds_for_two_functions() {
     assert_matches(
-        "nest_in_closure_two_functions.ken",
+        &program("nest_in_closure_two_functions.ken"),
         &[(Some("x"), 13), (None, 9)],
     );
 }
 
-fn refused_under(name: &str, mutation: Mutation) -> String {
+/// Promise class: durable invariant. MEASURED: the inner body makes one host
+/// call directly, with no choice around it, and answers: a console write, a
+/// clock read, and a write under two different closures. Each artifact prints
+/// and exits as the interpreter does. CLAIMED: the code after that call is
+/// compiled as a worker of the function's specialization, and the context that
+/// calls the worker returns the constructor that the worker proves. THE GAP: a
+/// worker that takes its answer from another call proves none.
+#[test]
+fn an_inner_body_with_one_direct_host_call_answers_the_outer_bracket() {
+    assert_matches_printing(&program("direct_console_write.ken"), "xx", &[(None, 16)]);
+    assert_matches(&program("direct_clock_read.ken"), &[(None, 16)]);
+    assert_matches_printing(
+        &program("direct_console_write_two_functions.ken"),
+        "xx",
+        &[(Some("x"), 16), (None, 10)],
+    );
+}
+
+/// Promise class: durable invariant. MEASURED: with the constructors that
+/// workers prove hidden from the closing check of the generated-Result proof
+/// graph, the programs of the row above are refused, and the refusal names the
+/// worker. CLAIMED: the check refuses a Result whose certificate is missing,
+/// and takes nothing on trust from the plan. THE GAP: the certificate is
+/// hidden, not wrong; the unit rows beside the check decide when a worker
+/// proves a constructor.
+#[test]
+fn a_result_without_its_workers_constructor_is_refused() {
+    for name in ["direct_console_write.ken", "direct_clock_read.ken"] {
+        let output = tempfile::tempdir().expect("isolated artifact directory");
+        let (built, hidden) = ken_runtime::with_result_contract_layer_mutation(
+            ResultContractLayerMutation::ForgetWorkerConstructor,
+            || build(&program(name), output.path()),
+        );
+        assert!(hidden > 0, "{name}: no worker's constructor was read");
+        let refusal = built.expect_err("a missing certificate must fail the build");
+        for text in [
+            "the finished generated-Result proof graph is not closed",
+            "called capturing workers=[(",
+        ] {
+            assert!(refusal.contains(text), "{name}: {refusal}");
+        }
+    }
+}
+
+fn refused_under(source: &str, mutation: Mutation) -> String {
     let output = tempfile::tempdir().expect("isolated artifact directory");
     let (built, observed) =
-        ken_runtime::with_static_run_word_mutation(mutation, || build(name, output.path()));
+        ken_runtime::with_static_run_word_mutation(mutation, || build(source, output.path()));
     assert!(observed.applied > 0, "{mutation:?} changed nothing");
     built.expect_err("a misplaced word must fail the build")
 }
@@ -232,8 +313,8 @@ fn refused_under(name: &str, mutation: Mutation) -> String {
 /// planned position, not on the emitted load.
 #[test]
 fn a_misplaced_captured_word_fails_the_build() {
-    let words = "two_captured_words.ken";
-    let copy = "copy_through_buffer.ken";
+    let words = &at_a_run_time_offset("two_captured_words.ken");
+    let copy = &program("copy_through_buffer.ken");
     const POSITION: &str =
         "a static argument run word disagrees with its captured environment's position";
     const SLOT: &str = "a transported static run word's entry slot is not that word's slot in \
@@ -259,7 +340,7 @@ fn exchanged_operands_of_an_application_fail_the_build() {
     let output = tempfile::tempdir().expect("isolated artifact directory");
     let (built, _, applications) = ken_runtime::with_checked_ih_direct_application_mutation(
         CheckedIhDirectApplicationMutation::PermuteCaptures,
-        || build("copy_through_buffer.ken", output.path()),
+        || build(&program("copy_through_buffer.ken"), output.path()),
     );
     assert!(applications > 0, "the control reached no application");
     let refusal = built.expect_err("exchanged operands must fail the build");

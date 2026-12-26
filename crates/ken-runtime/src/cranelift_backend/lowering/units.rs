@@ -1024,10 +1024,13 @@ pub enum StaticResponseCallerRetargetMutation {
 
 /// Test-only isolation of the generated-Result proof graph from the later
 /// selected-incoming-owner closeout. No obligations or certificates are changed.
+/// `ForgetWorkerConstructor` hides from that graph, and from nothing else, the
+/// constructors that capturing workers prove of their Results.
 #[cfg(any(test, feature = "px8-ds-test-support"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResultContractLayerMutation {
     SuppressMissingContractRefusal,
+    ForgetWorkerConstructor,
 }
 
 /// Population-side mutations at the specialized response-owner body seam.
@@ -1219,18 +1222,31 @@ pub fn result_contract_layer_mutation_is_exact() -> bool {
 
 #[cfg(any(test, feature = "px8-ds-test-support"))]
 fn suppress_missing_result_contract_refusal() -> bool {
-    RESULT_CONTRACT_LAYER_MUTATION.with(|slot| match slot.get() {
-        None => false,
-        Some(ResultContractLayerMutation::SuppressMissingContractRefusal) => {
-            RESULT_CONTRACT_LAYER_MUTATION_APPLICATIONS.with(|count| count.set(count.get() + 1));
-            true
-        }
-    })
+    result_contract_layer_mutated(ResultContractLayerMutation::SuppressMissingContractRefusal)
 }
 
 #[cfg(not(any(test, feature = "px8-ds-test-support")))]
 fn suppress_missing_result_contract_refusal() -> bool {
     false
+}
+
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+fn forget_worker_constructor() -> bool {
+    result_contract_layer_mutated(ResultContractLayerMutation::ForgetWorkerConstructor)
+}
+
+#[cfg(not(any(test, feature = "px8-ds-test-support")))]
+fn forget_worker_constructor() -> bool {
+    false
+}
+
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+fn result_contract_layer_mutated(mutation: ResultContractLayerMutation) -> bool {
+    let active = RESULT_CONTRACT_LAYER_MUTATION.with(std::cell::Cell::get) == Some(mutation);
+    if active {
+        RESULT_CONTRACT_LAYER_MUTATION_APPLICATIONS.with(|count| count.set(count.get() + 1));
+    }
+    active
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -2597,10 +2613,15 @@ pub(in crate::cranelift_backend) struct CapturingWorkerDemand {
     /// (RT-NATIVE-STAGED-RESULT-NON-STAGED-WORKER-REALIZATION, Architect
     /// evt_6mkqnbqm56qra).
     ///
-    /// Known limit: a worker whose Result comes from a call has no fact, even
-    /// when that call's own Result is realized. A staged body that needs such
-    /// a worker's Result is refused at the realization graph's close.
-    self_realized: BTreeMap<FuncId, Result<(), String>>,
+    /// The identity is the constructor that the same body proves of that
+    /// Result, again with no call's help, and the only constructor fact a call
+    /// of a worker can have
+    /// (RT-NATIVE-CLOSURE-NEST-WITH-A-DIRECT-HOST-CALL).
+    ///
+    /// Known limit: a worker whose Result comes from a call has neither fact,
+    /// even when that call's own Result has them. A staged body that needs such
+    /// a worker's Result is refused when its graph closes.
+    self_realized: BTreeMap<FuncId, Result<Option<ConstructorIdentity>, String>>,
     drain: CapturingWorkerDrain,
     /// Set after the D2 drain: from then on a reference to an undefined
     /// member of `C` refuses rather than being deferred.
@@ -2694,20 +2715,26 @@ impl CapturingWorkerDemand {
     }
 }
 
-/// Whether a finished body realizes its published Result by itself: the staged
-/// bodies' own predicate, with no call's result word realized. The verdict
-/// depends on no other Function, so it is a constant to the realization fixed
-/// point. A body that fails is not an error here; it has no fact, and the
-/// realization graph refuses if a staged body needs one.
+/// Whether a finished body realizes its published Result by itself, and which
+/// constructor it proves that Result to be: the staged bodies' own predicates,
+/// with no call's result word realized or certified and no edge cut. `ground`
+/// verifies a recorded constructor word against the finished code, as it does
+/// for a staged body. The verdict depends on no other Function, so it is a
+/// constant to both fixed points. A body that fails is not an error here; it
+/// has no fact, and the graph that a staged body needs one in refuses.
 fn self_realized_result(
     func: &Function,
     authorities: &BTreeMap<cranelift_codegen::ir::Value, GeneratedConstructorAuthority>,
     call_obligations: &[PendingCallResultObligation],
     publication: Option<FunctionResultPublication>,
-) -> Result<(), String> {
+    ground: impl Fn(
+        &IndexedFunction<'_>,
+        &GeneratedConstructorAuthority,
+    ) -> Result<(), CraneliftBackendError>,
+) -> Result<Option<ConstructorIdentity>, String> {
     let publication = publication.ok_or("it publishes no Result")?;
     let func = &IndexedFunction::new(func);
-    let prove = || -> Result<bool, CraneliftBackendError> {
+    let prove = || -> Result<Option<Option<ConstructorIdentity>>, CraneliftBackendError> {
         verify_publication_and_terminals(func, publication, true)?;
         let reachable = reachable_with_cuts(func, &BTreeSet::new())?;
         let (valid, grounded) = prove_realized_value(
@@ -2719,13 +2746,48 @@ fn self_realized_result(
             &BTreeSet::new(),
             publication.returned_word,
         )?;
-        Ok(valid && grounded)
+        if !(valid && grounded) {
+            return Ok(None);
+        }
+        for authority in authorities.values() {
+            let proof = prove_forwarded_value(
+                func,
+                func.cfg(),
+                &reachable,
+                &BTreeSet::new(),
+                authorities,
+                &BTreeMap::new(),
+                authority.identity,
+                publication.returned_word,
+            )?;
+            let grounded = proof.valid
+                && proof.grounded
+                && proof.sources.iter().all(|word| {
+                    authorities
+                        .get(word)
+                        .is_some_and(|source| ground(func, source).is_ok())
+                });
+            if grounded {
+                return Ok(Some(Some(authority.identity)));
+            }
+        }
+        Ok(Some(None))
     };
     match prove() {
-        Ok(true) => Ok(()),
-        Ok(false) => Err("its Result comes from a call".to_string()),
+        Ok(Some(constructor)) => Ok(constructor),
+        Ok(None) => Err("its Result comes from a call".to_string()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// The constructor that `target`'s own finished body proves of its Result, when
+/// `target` is a capturing worker that proves one.
+fn worker_constructor(
+    self_realized: &BTreeMap<FuncId, Result<Option<ConstructorIdentity>, String>>,
+    target: FuncId,
+) -> Option<ConstructorIdentity> {
+    let constructor = self_realized.get(&target)?.as_ref().ok().copied().flatten()?;
+    (!forget_worker_constructor()).then_some(constructor)
 }
 
 /// Open the demand ledger over `C` before any generated Function is defined.
@@ -13724,6 +13786,15 @@ fn define_unit_body<M: Module>(
             &compiler.function_local.generated_constructor_authorities,
             &compiler.function_local.pending_call_result_obligations,
             worker_publication,
+            |func, authority| {
+                verify_constructor_authority_ground(
+                    compiler.function_local.boundary_arena,
+                    func,
+                    authority,
+                    helpers.boundary_value_abi,
+                )
+                .map(drop)
+            },
         );
         compiler.worker_demand.self_realized.insert(id, verdict);
     }
@@ -14890,13 +14961,13 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
     // grounds every protocol-verified call of it, demanded or not: a staged
     // body's from the fixed point, a capturing worker's from its definition.
     // Both passes below read it here, so they cannot disagree about which call
-    // words are realized. A worker is never visible to `staged_unit`: it has
-    // no staged body that could prove a constructor identity.
+    // words are realized. A worker is never visible to `staged_unit`; what its
+    // own finished body proves about its Result was recorded at its definition.
     let self_realized = &compiler.worker_demand.self_realized;
     let callee_is_realized = |realizations: &[FinishedUnitResultRealization],
                               target: FuncId|
      -> Result<bool, CraneliftBackendError> {
-        if matches!(self_realized.get(&target), Some(Ok(()))) {
+        if matches!(self_realized.get(&target), Some(Ok(_))) {
             return Ok(true);
         }
         Ok(staged_unit(&staged, target)?.is_some_and(|target_unit| {
@@ -15126,9 +15197,14 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
                                 .to_string(),
                         ));
                     }
-                    if let Some(certificate) = certificate {
+                    // A call that leaves the staged set is certified only by
+                    // the constructor that its capturing worker proves alone.
+                    let certified = certificate.is_some()
+                        || (obligation.identity.is_none()
+                            && worker_constructor(self_realized, target) == Some(identity));
+                    if certified {
                         if call_seeds
-                            .insert(obligation.result_word, certificate.identity)
+                            .insert(obligation.result_word, identity)
                             .is_some()
                         {
                             return Err(backend_module(
@@ -15275,11 +15351,25 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
                     })
             })
             .collect::<Vec<_>>();
+        // A missing body that returns a worker's Result is refused for what
+        // that worker proves, which the graph itself does not hold.
+        let mut workers = Vec::new();
+        for (body, func) in staged.iter().zip(&indexed) {
+            if !missing.iter().any(|(target, _)| *target == body.target) {
+                continue;
+            }
+            for obligation in &body.call_obligations {
+                let target = Lowering::decode_direct_callee(func, obligation.call)?;
+                if let Some(fact) = self_realized.get(&target) {
+                    workers.push((body.target, obligation.result_word, target, fact));
+                }
+            }
+        }
         return Err(backend_module(
             LoweringCause::FinishedCode,
             format!(
                 "the finished generated-Result proof graph is not closed: \
-             missing={missing:?}, details={details:?}"
+             missing={missing:?}, details={details:?}, called capturing workers={workers:?}"
             ),
         ));
     }
@@ -15462,7 +15552,7 @@ fn derive_certified_cuts(
         .iter()
         .filter(|(_, authority)| authority.identity == identity)
         .map(|(word, authority)| {
-            verify_constructor_authority_ground(body, func, authority, helpers)
+            verify_constructor_authority_ground(body.boundary_arena, func, authority, helpers)
                 .map(|ground| (*word, ground))
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
@@ -17233,12 +17323,12 @@ fn verify_carrier_queries(
 }
 
 fn verify_constructor_authority_ground(
-    body: &StagedResultBody,
+    boundary_arena: Option<cranelift_codegen::ir::Value>,
     func: &IndexedFunction<'_>,
     authority: &GeneratedConstructorAuthority,
     helpers: &crate::boundary_value_clif::BoundaryLocalFuncs,
 ) -> Result<CarrierFactGround, CraneliftBackendError> {
-    let arena = body.boundary_arena.ok_or_else(|| {
+    let arena = boundary_arena.ok_or_else(|| {
         backend_module(
             LoweringCause::FinishedCode,
             "a generated constructor authority has no boundary arena".to_string(),
@@ -18396,14 +18486,43 @@ mod generated_result_protocol_verifier {
         OwnWord,
         CallWord,
         OwnOrCallWord,
+        OwnOrOtherOwnWord,
         NarrowStore,
         Nothing,
     }
 
+    /// Two different constructors of one inert plan.
+    fn two_constructors() -> [ConstructorIdentity; 2] {
+        let expr = crate::RuntimeExpr::Value(crate::RuntimeValue::Bool(true));
+        let plan = crate::cranelift_backend::planning::plan_static_transition_graph_with_symbols(
+            &expr,
+            &BTreeMap::new(),
+            &crate::NativeProcessSymbols::legacy_prelude(),
+            AbiRootIngress::Value,
+            true,
+        )
+        .expect("the inert expression plans");
+        [
+            SynthesizedFixedConstructorRole::Unit,
+            SynthesizedFixedConstructorRole::FileError,
+        ]
+        .map(|role| {
+            plan.synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(role))
+                .expect("the plan inventories the role")
+        })
+    }
+
     /// `self_realized_result` over a finished body with a capturing worker's
     /// shape: one protocol call, then a store of the Result word to the
-    /// caller's frame and a status-0 return.
-    fn worker_verdict(published: WorkerResult) -> Result<(), String> {
+    /// caller's frame and a status-0 return. `own` and `other` are the
+    /// constructors that lowering recorded for the body's own words, and
+    /// `ground` answers whether the finished code bears a record out.
+    fn worker_verdict_grounded_by(
+        ground: impl Fn(&GeneratedConstructorAuthority) -> bool,
+        published: WorkerResult,
+        own: Option<ConstructorIdentity>,
+        other: Option<ConstructorIdentity>,
+    ) -> Result<Option<ConstructorIdentity>, String> {
         let mut func = Function::new();
         func.signature.call_conv = CallConv::SystemV;
         func.signature
@@ -18419,7 +18538,7 @@ mod generated_result_protocol_verifier {
         let trap_read = builder.create_block();
         let result_read = builder.create_block();
         let failure = builder.create_block();
-        let own = builder.create_block();
+        let own_block = builder.create_block();
         let publish = builder.create_block();
         builder.append_block_params_for_function_params(entry);
         builder.append_block_param(publish, types::I64);
@@ -18444,16 +18563,22 @@ mod generated_result_protocol_verifier {
         builder.ins().return_(&[failed]);
         builder.switch_to_block(result_read);
         let result_word = builder.ins().stack_load(types::I64, payload, 8);
+        let other_word = builder.ins().iconst(types::I64, 43);
         match published {
             WorkerResult::CallWord => builder.ins().jump(publish, &[result_word.into()]),
+            WorkerResult::OwnOrOtherOwnWord => {
+                builder
+                    .ins()
+                    .brif(result_word, publish, &[other_word.into()], own_block, &[])
+            }
             WorkerResult::OwnOrCallWord => {
                 builder
                     .ins()
-                    .brif(result_word, publish, &[result_word.into()], own, &[])
+                    .brif(result_word, publish, &[result_word.into()], own_block, &[])
             }
-            _ => builder.ins().jump(own, &[]),
+            _ => builder.ins().jump(own_block, &[]),
         };
-        builder.switch_to_block(own);
+        builder.switch_to_block(own_block);
         let own_word = builder.ins().iconst(types::I64, 41);
         builder.ins().jump(publish, &[own_word.into()]);
         builder.switch_to_block(publish);
@@ -18496,12 +18621,31 @@ mod generated_result_protocol_verifier {
             trap_offset: 0,
             result_offset: 8,
         };
+        let authorities = [(own_word, own), (other_word, other)]
+            .into_iter()
+            .filter_map(|(word, identity)| {
+                identity.map(|identity| (word, GeneratedConstructorAuthority { identity, word }))
+            })
+            .collect();
         self_realized_result(
             &func,
-            &BTreeMap::new(),
+            &authorities,
             &[obligation],
             (!matches!(published, WorkerResult::Nothing)).then_some(publication),
+            |_, authority| {
+                ground(authority).then_some(()).ok_or_else(|| {
+                    backend_module(LoweringCause::FinishedCode, "no ground".to_string())
+                })
+            },
         )
+    }
+
+    fn worker_verdict(
+        published: WorkerResult,
+        own: Option<ConstructorIdentity>,
+        other: Option<ConstructorIdentity>,
+    ) -> Result<Option<ConstructorIdentity>, String> {
+        worker_verdict_grounded_by(|_| true, published, own, other)
     }
 
     /// Promise class: durable invariant (Architect evt_6mkqnbqm56qra).
@@ -18514,7 +18658,7 @@ mod generated_result_protocol_verifier {
     /// THE GAP: the own word is a constant, not a generated constructor's.
     #[test]
     fn a_worker_is_self_realized_only_when_no_call_supplies_its_result() {
-        assert_eq!(worker_verdict(WorkerResult::OwnWord), Ok(()));
+        assert_eq!(worker_verdict(WorkerResult::OwnWord, None, None), Ok(None));
         for (published, reason) in [
             (WorkerResult::CallWord, "its Result comes from a call"),
             (WorkerResult::OwnOrCallWord, "its Result comes from a call"),
@@ -18524,9 +18668,43 @@ mod generated_result_protocol_verifier {
             ),
             (WorkerResult::Nothing, "it publishes no Result"),
         ] {
-            let refusal = worker_verdict(published).expect_err("the worker has no fact");
+            let refusal = worker_verdict(published, None, None).expect_err("the worker has no fact");
             assert!(refusal.contains(reason), "{published:?}: {refusal}");
         }
+    }
+
+    /// Promise class: durable invariant. MEASURED: a worker-shaped body has a
+    /// constructor when every path publishes a word of that constructor. It has
+    /// none when two paths publish different ones, when one path's word has no
+    /// recorded constructor, or when the finished code does not bear out the
+    /// record of one path. When one path publishes a call's word it has no fact
+    /// at all, whatever its own word is.
+    /// CLAIMED: a staged body's Result is certified through a capturing worker
+    /// only for a constructor that the worker's own finished body proves.
+    /// THE GAP: the words are constants, so the check of a record against the
+    /// finished code is a stand-in here. The native rows run the real one.
+    #[test]
+    fn a_worker_proves_a_constructor_only_when_every_path_publishes_it() {
+        let [a, b] = two_constructors();
+        assert_ne!(a, b);
+        use WorkerResult::{OwnOrCallWord, OwnOrOtherOwnWord, OwnWord};
+        assert_eq!(worker_verdict(OwnWord, Some(a), None), Ok(Some(a)));
+        assert_eq!(worker_verdict(OwnWord, Some(b), Some(a)), Ok(Some(b)));
+        assert_eq!(worker_verdict(OwnOrOtherOwnWord, Some(a), Some(a)), Ok(Some(a)));
+        assert_eq!(worker_verdict(OwnOrOtherOwnWord, Some(a), Some(b)), Ok(None));
+        assert_eq!(worker_verdict(OwnOrOtherOwnWord, Some(a), None), Ok(None));
+        worker_verdict(OwnOrCallWord, Some(a), None)
+            .expect_err("a call's word leaves the worker without a fact");
+        assert_eq!(
+            worker_verdict_grounded_by(|_| false, OwnWord, Some(a), None),
+            Ok(None),
+        );
+        let seen = std::cell::Cell::new(0);
+        let first_only = |_: &GeneratedConstructorAuthority| seen.replace(seen.get() + 1) == 0;
+        assert_eq!(
+            worker_verdict_grounded_by(first_only, OwnOrOtherOwnWord, Some(a), Some(a)),
+            Ok(None),
+        );
     }
 
     fn certificate_refusal(result_form: StoreForm, trap_form: StoreForm) -> Option<String> {
