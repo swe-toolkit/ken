@@ -223,7 +223,7 @@ const CALL: u64 = 100_000;
 
 /// `left` uses its first argument twice in a function that `filter` calls.
 /// Nothing may stand in front of a function in native code, so the bound value
-/// moves under its parameter.
+/// stands before the call of `filter`.
 fn nest(depth: usize) -> String {
     format!(
         "program capabilities FS APartial
