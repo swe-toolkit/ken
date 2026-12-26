@@ -1171,7 +1171,7 @@ fn runtime_free_var_at_or_above(expr: &RuntimeExpr, limit: u32, cutoff: u32) -> 
                 cases.iter().find_map(|case| {
                     under(
                         &case.body,
-                        (case.argument_binders + case.recursive_positions.len()) as u32,
+                        (case.argument_binders + case.ih_binder_count()) as u32,
                     )
                 })
             })
@@ -9962,7 +9962,7 @@ fn shift_runtime_vars(expr: RuntimeExpr, by: u32, cutoff: u32) -> RuntimeExpr {
             cases: cases
                 .into_iter()
                 .map(|case| {
-                    let binders = case.argument_binders + case.recursive_positions.len();
+                    let binders = case.argument_binders + case.ih_binder_count();
                     RuntimeComputationalMatchCase {
                         constructor: case.constructor,
                         argument_binders: case.argument_binders,

@@ -890,3 +890,46 @@ fn r6_lift_free_variable_scan_respects_binders() {
     };
     assert_eq!(runtime_free_var_at_or_above(&matched, 2, 0), Some(2));
 }
+
+// SOURCE: spec/10-kernel/14-inductive.md §3.2 (a nested argument contributes a
+// lifted hypothesis to its method) and spec/30-surface/34-data-match.md §3.1.1.
+// Promise class: durable invariant. MEASURED: over a computational case with
+// two fields and one result for a container of children, a name past all three
+// binders is free, and one at or below them is not: the scan reports it by its
+// index outside the case, and the shift moves it and nothing the case binds.
+// CLAIMED: both walks count a container's result as the binder lowering makes
+// of it. THE GAP: no source program is known that reaches either walk with such
+// a case, so the case is built here.
+#[test]
+fn r6_a_containers_result_is_a_binder_of_its_case() {
+    let matched = |body: u32| RuntimeExpr::ComputationalMatch {
+        scrutinee: Box::new(RuntimeExpr::Var(0)),
+        cases: vec![RuntimeComputationalMatchCase {
+            constructor: "ctor:pkg::Tree::Node".into(),
+            argument_binders: 2,
+            recursive_positions: Vec::new(),
+            lifted_host_positions: vec![RuntimeLiftedHostPosition {
+                source_position: 1,
+                owner: "decl:pkg::walk".into(),
+                host_match_ordinal: 0,
+            }],
+            body: RuntimeExpr::Var(body),
+        }],
+        default: RuntimeTrap {
+            code: RuntimeTrapCode::PatternMatchFailure,
+            message: String::new(),
+        },
+    };
+    assert_eq!(runtime_free_var_at_or_above(&matched(4), 2, 0), None);
+    assert_eq!(runtime_free_var_at_or_above(&matched(5), 2, 0), Some(2));
+
+    let shifted = |body: u32| match shift_runtime_vars(matched(body), 1, 0) {
+        RuntimeExpr::ComputationalMatch { cases, .. } => match cases[0].body {
+            RuntimeExpr::Var(index) => index,
+            ref other => panic!("the shift changed the body: {other:?}"),
+        },
+        other => panic!("the shift changed the form: {other:?}"),
+    };
+    assert_eq!(shifted(2), 2, "the case binds this name");
+    assert_eq!(shifted(3), 4);
+}
