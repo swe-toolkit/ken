@@ -792,7 +792,8 @@ fn host_effect_seat_contract(
         | (Op::FsRename, 0)
         | (Op::FsChangeMode, 0)
         | (Op::FsOpen, 0) => Some(bytes),
-        (Op::FsRemoveDirectory, 0) => Some(tag),
+        // The `recursive` flag. A carried `Bool` has no constructor identity.
+        (Op::FsRemoveDirectory, 0) => Some(carried_bool),
         (Op::FsRemoveDirectory, 1) => Some(bytes),
         (Op::FsWriteFile, 1) | (Op::FsOpen, 1) => Some(tag),
         // RT-EXACTINT-CARRIED-ENTROPY-COUNT: a bracket body reaches the mode
@@ -1116,6 +1117,37 @@ fn carried_socket_dispatch_uses_checked_identities_without_source_spellings() {
     }
 }
 
+/// Durable invariant (Architect evt_2c3qs2kbstbvf). MEASURED: over every
+/// admitted operation and slot, the seats that have a constructor dispatcher
+/// are those that need a constructor tag and do not admit a carried word.
+/// CLAIMED: a new tag seat without a dispatcher is red here, and not a refusal
+/// of the first program that carries its operand. THE GAP: the constructors
+/// that a dispatcher lists are not compared with the operand's type.
+#[test]
+fn a_tag_seat_that_reads_no_carried_word_itself_has_a_constructor_dispatcher() {
+    use super::plan_static_transition_graph;
+    let value = RuntimeExpr::Value(crate::RuntimeValue::Bool(true));
+    let plan = plan_static_transition_graph(&value, &Default::default()).expect("plan unit");
+    for operation in CRANELIFT_HOST_EFFECT_CONSUMERS_V1 {
+        let slots = (0..16u32)
+            .map(EffectSeatSlot::Argument)
+            .chain(std::iter::once(EffectSeatSlot::Capability));
+        for slot in slots {
+            let needed = host_effect_seat_contract_of(operation, slot).is_some_and(
+                |(_, need, avail)| {
+                    need == EffectSeatNeed::ConstructorTag
+                        && !avail.admits(EffectSeatPhase::CarriedWord)
+                },
+            );
+            let present = plan
+                .host_effect_constructor_dispatch(operation, slot)
+                .expect("the dispatcher table resolves")
+                .is_some();
+            assert_eq!(present, needed, "{operation:?} {slot:?}");
+        }
+    }
+}
+
 #[cfg(test)]
 fn mutate_planned_effect_seat(mut record: PlannedEffectSeat) -> PlannedEffectSeat {
     let tag = (
@@ -1220,8 +1252,9 @@ impl<'src> StaticTransitionPlan<'src> {
 
     /// The finite artifact-static dispatcher for an exact constructor-tag seat.
     ///
-    /// `None` means the operation/slot is not a constructor-tag consumer. An
-    /// empty vector means it is such a consumer but this artifact interned no
+    /// `None` means the seat needs no dispatcher: it is no constructor-tag seat,
+    /// or its emitter reads a carried word itself. An empty vector means it
+    /// needs one but this artifact interned no
     /// matching constructor identity, so a carried value has no authority to
     /// enter the route. Every lookup is unique-or-error; there is no first-match
     /// or family fallback.
@@ -1319,7 +1352,7 @@ impl<'src> StaticTransitionPlan<'src> {
                 EffectSeatSlot::Argument(1),
             ) => roots(&[(Role::StreamOptionNoDelay, 0), (Role::StreamOptionKeepAlive, 1)])?,
             (
-                Op::ConsoleWrite | Op::ConsoleFlush | Op::ConsoleIsTerminal,
+                Op::ConsoleRead | Op::ConsoleWrite | Op::ConsoleFlush | Op::ConsoleIsTerminal,
                 EffectSeatSlot::Argument(0),
             ) => roots(&[
                 (Role::StreamStdin, 0),

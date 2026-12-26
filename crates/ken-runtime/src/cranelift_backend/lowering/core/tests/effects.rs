@@ -6559,8 +6559,9 @@ fn an_incomplete_duplicate_discarded_or_misobserved_visit_rejects() {
         .expect("the unmutated bracket compiles, so the rows below are not vacuous");
     // RT-COMPMATCH moved BufferFreeze's two exact-Int seats to either-phase.
     // This bracket no longer has a strict seat whose observed phase can be
-    // perturbed into a refusal. ConsoleRead's exact-Int count remains strict;
-    // use an independent checked process object for that one mutation.
+    // perturbed into a refusal. ConsoleRead's stream is strict once its
+    // constructor dispatcher is withdrawn; use an independent checked process
+    // object, without that dispatcher, for that one mutation.
     let strict_phase_fixture = || {
         let expr = RuntimeExpr::Let {
             value: Box::new(RuntimeExpr::Effect {
@@ -6584,7 +6585,10 @@ fn an_incomplete_duplicate_discarded_or_misobserved_visit_rejects() {
         emit_process_entrypoint_object_with_cranelift(&expr, "phase_count_strict_console_read")
             .map(|_| ())
     };
-    strict_phase_fixture().expect("the strict-phase witness compiles unchanged");
+    set_effect_seat_dispatch_mutation(EffectSeatDispatchMutation::RemoveCarriedConstructorDispatch);
+    let strict = strict_phase_fixture();
+    set_effect_seat_dispatch_mutation(EffectSeatDispatchMutation::Exact);
+    strict.expect("the strict-phase witness compiles without the dispatcher");
     for mutation in [
         EffectSeatVisitMutation::OmitComplementary,
         EffectSeatVisitMutation::DuplicateWithinVisit,
@@ -6593,7 +6597,12 @@ fn an_incomplete_duplicate_discarded_or_misobserved_visit_rejects() {
     ] {
         set_effect_seat_visit_mutation(mutation);
         let refusal = if mutation == EffectSeatVisitMutation::PerturbObservedPhase {
-            strict_phase_fixture().map(|_| ())
+            set_effect_seat_dispatch_mutation(
+                EffectSeatDispatchMutation::RemoveCarriedConstructorDispatch,
+            );
+            let refusal = strict_phase_fixture();
+            set_effect_seat_dispatch_mutation(EffectSeatDispatchMutation::Exact);
+            refusal
         } else {
             recursive_port_process_compiles(&expr)
         };
