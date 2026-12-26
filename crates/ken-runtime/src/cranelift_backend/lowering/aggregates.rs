@@ -5446,20 +5446,25 @@ pub(in crate::cranelift_backend::lowering) mod tests {
     fn each_governed_site_reaches_the_choke_and_cannot_bypass_it() {
         let symbols = crate::NativeProcessSymbols::legacy_prelude();
         let program = d7_governed_sites_program(&symbols);
+        // Neither match has a catch-all: a new site does not compile until it has
+        // a driver and a place in the walk below.
         let drive = |site| match site {
+            GovernedAllocationSite::SourceConstructor | GovernedAllocationSite::DynamicAlternative => {
+                d7_compile_governed_sites(&program)
+            }
             GovernedAllocationSite::SourceRecord => d7_transfer_a_carried_record(),
             GovernedAllocationSite::CarriedConstructor => d7_transfer_carried_constructor_operands(),
             GovernedAllocationSite::CarriedRecord => d7_transfer_carried_record_operands(),
-            _ => d7_compile_governed_sites(&program),
+        };
+        let after = |site: &GovernedAllocationSite| match site {
+            GovernedAllocationSite::SourceConstructor => Some(GovernedAllocationSite::SourceRecord),
+            GovernedAllocationSite::SourceRecord => Some(GovernedAllocationSite::DynamicAlternative),
+            GovernedAllocationSite::DynamicAlternative => Some(GovernedAllocationSite::CarriedConstructor),
+            GovernedAllocationSite::CarriedConstructor => Some(GovernedAllocationSite::CarriedRecord),
+            GovernedAllocationSite::CarriedRecord => None,
         };
 
-        for site in [
-            GovernedAllocationSite::SourceConstructor,
-            GovernedAllocationSite::SourceRecord,
-            GovernedAllocationSite::DynamicAlternative,
-            GovernedAllocationSite::CarriedConstructor,
-            GovernedAllocationSite::CarriedRecord,
-        ] {
+        for site in std::iter::successors(Some(GovernedAllocationSite::SourceConstructor), after) {
             drive(site).unwrap_or_else(|error| {
                 panic!("{site:?}: this row's driver must compile unmutated, got {error:?}")
             });

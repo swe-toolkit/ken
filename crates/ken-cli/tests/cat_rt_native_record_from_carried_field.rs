@@ -289,19 +289,32 @@ fn hit (ps : List (Pair Bytes Int)) : Bool =
     );
 }
 
+/// The type of the second half depends on the value of the first. Each pair
+/// counts ten times its first half less its second, so exchanged halves show:
+/// 10 * 1 - 7 and 10 * 3 - 8 for the first list.
 #[test]
 fn a_dependent_pair_read_by_position() {
     let tag = r#"
-fn tag (xs : List Bytes) (k : Int) : List ((r : Int) × Int) =
+data Held (r : Int) : Type where { MkHeld : Int → Held r }
+
+fn amount (r : Int) (h : Held r) : Int = match h { MkHeld v ↦ v }
+
+fn tag (xs : List Bytes) (k : Int) : List ((r : Int) × Held r) =
   match xs {
-    Nil ↦ Nil ((r : Int) × Int);
-    Cons x rest ↦ Cons ((r : Int) × Int) ((bytes_length x, k) : (r : Int) × Int) (tag rest (add_int k (1 : Int)))
+    Nil ↦ Nil ((r : Int) × Held r);
+    Cons x rest ↦
+      Cons ((r : Int) × Held r)
+        ((bytes_length x, MkHeld (bytes_length x) k) : (r : Int) × Held r)
+        (tag rest (add_int k (1 : Int)))
   }
 
-fn sums (ps : List ((r : Int) × Int)) (t : Int) : Int =
-  match ps { Nil ↦ t; Cons p r ↦ sums r (add_int t (mul_int p.1 p.2)) }
+fn sums (ps : List ((r : Int) × Held r)) (t : Int) : Int =
+  match ps {
+    Nil ↦ t;
+    Cons p r ↦ sums r (add_int t (sub_int (mul_int (10 : Int) p.1) (amount p.1 p.2)))
+  }
 "#;
-    let main = on_arguments("eq_int (sums (tag arguments (7 : Int)) (0 : Int)) (31 : Int)");
+    let main = on_arguments("eq_int (sums (tag arguments (7 : Int)) (0 : Int)) (25 : Int)");
     exits(&[EXIT, tag, &main], &[(TWO, 3), (SEVEN, 4), (NONE, 4)]);
 }
 
