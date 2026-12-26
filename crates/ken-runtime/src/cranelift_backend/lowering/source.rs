@@ -2362,7 +2362,6 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                     builder,
                     edge.target.result_origin,
                     value,
-                    Some(edge.target.required_kind),
                     "NativeJoinPlanV1",
                 )?;
                 builder
