@@ -98,9 +98,7 @@ import Capability.System.IO
     writeBytesAt)
 
 import Capability.System.Resource
-  (ResourceBodyErr,
-    ResourceBodyResult,
-    ResourceBracketResult,
+  (ResourceBracketResult,
     ResourceEnd,
     ResourceNoValue,
     ResourceReleased,
