@@ -78,7 +78,122 @@ fn ascribe_motive(env: &GlobalEnv, ctx: &mut Context, motive: Term) -> Result<Te
     Ok(Term::Ascript(Box::new(motive), Box::new(ty)))
 }
 
+/// Each form that holds another term is rebuilt in a function of its own. This
+/// recursion goes as deep as the term, and at opt-level 0 a function's frame
+/// holds the temporaries of all its arms at every level.
 fn reascribe_motives(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Term, KernelError> {
+    match t {
+        Term::Type(_)
+        | Term::Omega(_)
+        | Term::Var(_)
+        | Term::Const { .. }
+        | Term::IntLit(_)
+        | Term::IndFormer { .. }
+        | Term::Constructor { .. } => Ok(t.clone()),
+        Term::Lam(..) | Term::Pi(..) | Term::Sigma(..) => reascribe_binder(env, ctx, t),
+        Term::Let { .. } => reascribe_let(env, ctx, t),
+        Term::App(..) => reascribe_application(env, ctx, t),
+        Term::Proj1(..) | Term::Proj2(..) => reascribe_projection(env, ctx, t),
+        Term::Elim { .. } => reascribe_eliminator(env, ctx, t),
+        _ => reascribe_other(env, ctx, t),
+    }
+}
+
+#[inline(never)]
+fn reascribe_binder(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Term, KernelError> {
+    let (Term::Lam(domain, body) | Term::Pi(domain, body) | Term::Sigma(domain, body)) = t else {
+        unreachable!("the caller matched a binder");
+    };
+    let domain2 = reascribe_motives(env, ctx, domain)?;
+    ctx.push((**domain).clone());
+    let body2 = reascribe_motives(env, ctx, body);
+    ctx.pop();
+    let body2 = body2?;
+    Ok(match t {
+        Term::Lam(..) => Term::lam(domain2, body2),
+        Term::Pi(..) => Term::pi(domain2, body2),
+        _ => Term::sigma(domain2, body2),
+    })
+}
+
+#[inline(never)]
+fn reascribe_let(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Term, KernelError> {
+    let Term::Let { ty, val, body } = t else {
+        unreachable!("the caller matched a `let`");
+    };
+    let ty2 = reascribe_motives(env, ctx, ty)?;
+    let val2 = reascribe_motives(env, ctx, val)?;
+    ctx.define(env, ty2.clone(), val2.clone())?;
+    let body2 = reascribe_motives(env, ctx, body);
+    ctx.pop();
+    Ok(Term::Let {
+        ty: Box::new(ty2),
+        val: Box::new(val2),
+        body: Box::new(body2?),
+    })
+}
+
+#[inline(never)]
+fn reascribe_application(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Term, KernelError> {
+    if let Some(applied) = applied_as_let(t) {
+        return reascribe_motives(env, ctx, &applied);
+    }
+    let Term::App(function, argument) = t else {
+        unreachable!("the caller matched an application");
+    };
+    let function = reascribe_motives(env, ctx, function)?;
+    Ok(Term::app(function, reascribe_motives(env, ctx, argument)?))
+}
+
+/// An application of a λ or a `let`, as a `let`; see [`redex_as_let`].
+#[inline(never)]
+fn applied_as_let(t: &Term) -> Option<Term> {
+    let (head, args) = peel_app(t);
+    matches!(head, Term::Lam(..) | Term::Let { .. }).then(|| redex_as_let(&head, &args))
+}
+
+#[inline(never)]
+fn reascribe_projection(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Term, KernelError> {
+    let (Term::Proj1(pair) | Term::Proj2(pair)) = t else {
+        unreachable!("the caller matched a projection");
+    };
+    match (t, &**pair) {
+        (Term::Proj1(_), Term::Pair(side, _)) | (Term::Proj2(_), Term::Pair(_, side)) => {
+            reascribe_motives(env, ctx, side)
+        }
+        (Term::Proj1(_), _) => Ok(Term::proj1(reascribe_motives(env, ctx, pair)?)),
+        _ => Ok(Term::proj2(reascribe_motives(env, ctx, pair)?)),
+    }
+}
+
+#[inline(never)]
+fn reascribe_eliminator(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Term, KernelError> {
+    let Term::Elim { fam, level_args, params, motive, methods, indices, scrut } = t else {
+        unreachable!("the caller matched an eliminator");
+    };
+    let motive2 = reascribe_motives(env, ctx, motive)?;
+    Ok(Term::Elim {
+        fam: *fam,
+        level_args: level_args.clone(),
+        params: reascribe_each(env, ctx, params)?,
+        motive: Box::new(ascribe_motive(env, ctx, motive2)?),
+        methods: reascribe_each(env, ctx, methods)?,
+        indices: reascribe_each(env, ctx, indices)?,
+        scrut: Box::new(reascribe_motives(env, ctx, scrut)?),
+    })
+}
+
+#[inline(never)]
+fn reascribe_each(env: &GlobalEnv, ctx: &mut Context, terms: &[Term]) -> Result<Vec<Term>, KernelError> {
+    let mut rebuilt = Vec::with_capacity(terms.len());
+    for term in terms {
+        rebuilt.push(reascribe_motives(env, ctx, term)?);
+    }
+    Ok(rebuilt)
+}
+
+#[inline(never)]
+fn reascribe_other(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Term, KernelError> {
     let mut rebuild = |child: &Term, ctx: &mut Context| reascribe_motives(env, ctx, child);
     Ok(match t {
         Term::Type(_)
@@ -87,45 +202,16 @@ fn reascribe_motives(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Ter
         | Term::Const { .. }
         | Term::IntLit(_)
         | Term::IndFormer { .. }
-        | Term::Constructor { .. } => t.clone(),
-        Term::Lam(domain, body) | Term::Pi(domain, body) | Term::Sigma(domain, body) => {
-            let domain2 = rebuild(domain, ctx)?;
-            ctx.push((**domain).clone());
-            let body2 = rebuild(body, ctx);
-            ctx.pop();
-            let body2 = body2?;
-            match t {
-                Term::Lam(..) => Term::lam(domain2, body2),
-                Term::Pi(..) => Term::pi(domain2, body2),
-                _ => Term::sigma(domain2, body2),
-            }
-        }
-        Term::Let { ty, val, body } => {
-            let ty2 = rebuild(ty, ctx)?;
-            let val2 = rebuild(val, ctx)?;
-            ctx.define(env, ty2.clone(), val2.clone())?;
-            let body2 = rebuild(body, ctx);
-            ctx.pop();
-            Term::Let {
-                ty: Box::new(ty2),
-                val: Box::new(val2),
-                body: Box::new(body2?),
-            }
-        }
-        Term::App(function, argument) => match peel_app(t) {
-            (head @ (Term::Lam(..) | Term::Let { .. }), args) => {
-                rebuild(&redex_as_let(&head, &args), ctx)?
-            }
-            _ => Term::app(rebuild(function, ctx)?, rebuild(argument, ctx)?),
-        },
+        | Term::Constructor { .. }
+        | Term::Lam(..)
+        | Term::Pi(..)
+        | Term::Sigma(..)
+        | Term::Let { .. }
+        | Term::App(..)
+        | Term::Proj1(..)
+        | Term::Proj2(..)
+        | Term::Elim { .. } => unreachable!("the caller rebuilds this form elsewhere"),
         Term::Pair(first, second) => Term::pair(rebuild(first, ctx)?, rebuild(second, ctx)?),
-        Term::Proj1(pair) | Term::Proj2(pair) => match (t, &**pair) {
-            (Term::Proj1(_), Term::Pair(side, _)) | (Term::Proj2(_), Term::Pair(_, side)) => {
-                rebuild(side, ctx)?
-            }
-            (Term::Proj1(_), _) => Term::proj1(rebuild(pair, ctx)?),
-            _ => Term::proj2(rebuild(pair, ctx)?),
-        },
         Term::Ascript(term, ty) => {
             Term::Ascript(Box::new(rebuild(term, ctx)?), Box::new(rebuild(ty, ctx)?))
         }
@@ -175,35 +261,6 @@ fn reascribe_motives(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Ter
             Box::new(rebuild(motive, ctx)?),
             Box::new(rebuild(proof, ctx)?),
         ),
-        Term::Elim {
-            fam,
-            level_args,
-            params,
-            motive,
-            methods,
-            indices,
-            scrut,
-        } => {
-            let motive2 = rebuild(motive, ctx)?;
-            Term::Elim {
-                fam: *fam,
-                level_args: level_args.clone(),
-                params: params
-                    .iter()
-                    .map(|param| rebuild(param, ctx))
-                    .collect::<Result<_, _>>()?,
-                motive: Box::new(ascribe_motive(env, ctx, motive2)?),
-                methods: methods
-                    .iter()
-                    .map(|method| rebuild(method, ctx))
-                    .collect::<Result<_, _>>()?,
-                indices: indices
-                    .iter()
-                    .map(|index| rebuild(index, ctx))
-                    .collect::<Result<_, _>>()?,
-                scrut: Box::new(rebuild(scrut, ctx)?),
-            }
-        }
     })
 }
 
