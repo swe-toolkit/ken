@@ -182,6 +182,9 @@ in PX7.
 Authority to acquire is the existing domain capability: `FsOpen` checks the
 landed FS grant plus the rights required by its requested mode, and the resulting
 slot stores only the attenuated subset needed by later handle operations.
+That subset is the right of the requested mode, and the metadata right when the
+grant holds it. A grant with the metadata right could open the same path for
+metadata, so the handle tells it nothing more.
 Release needs possession of a live handle, not a new authority right.
 Consequently PX7 adds **no** `program capabilities Resource …` family (Resource
 is a lifetime class, not ambient authority) and spends **no** `RightSet` bit.

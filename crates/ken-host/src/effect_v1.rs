@@ -1427,6 +1427,15 @@ impl FsOpenModeV1 {
         }
     }
 
+    /// The rights that a handle opened in this mode holds, given the rights of
+    /// the grant that opened it: those the mode needs, and the metadata right
+    /// if the grant has it. Such a grant could open the same path for metadata,
+    /// so the handle says nothing that the grant could not ask.
+    pub const fn handle_rights(self, granted: crate::RightSet) -> crate::RightSet {
+        self.required_right()
+            .union(granted.intersect(crate::RightSet::METADATA))
+    }
+
     const fn capability_operation(self) -> crate::FsCapabilityOperation {
         match self {
             Self::Read => crate::FsCapabilityOperation::Read,
@@ -4227,10 +4236,11 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
         (HostOpV1::FsOpen, CanonicalRequestV1::FsOpen { path, mode }) => backend
             .fs_open_resource(grant.expect("validated FS capability"), path, *mode)
             .map(|owner| {
+                let grant = grant.expect("validated FS capability");
                 let (token, identity) = resources.insert_fs_handle(
                     owner,
-                    mode.required_right(),
-                    grant.expect("validated FS capability").revocation_node,
+                    mode.handle_rights(grant.capability.scope().rights),
+                    grant.revocation_node,
                 );
                 minted_resource = Some(token);
                 resource_bindings.push((ResourceBindingRole::Target, identity));
@@ -10079,12 +10089,22 @@ mod tests {
             panic!("the read-only resource remains live")
         };
         *provenance = None;
-        let insufficient = metadata_operation(&mut backend, &mut resources, read_only_resource);
+        let insufficient = dispatch_host_op_v1(
+            &mut backend,
+            &capabilities,
+            &revocation,
+            &mut resources,
+            HostOpV1::FsSetLength,
+            None,
+            ResourceInputsV1::Target(read_only_resource),
+            &CanonicalRequestV1::FsSetLength { length: 0 },
+        )
+        .unwrap();
         assert_eq!(
             insufficient.outcome,
             CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(ResourceErrorV1::RightNotHeld {
-                required: crate::RightSet::METADATA.bits(),
-                held: crate::RightSet::READ.bits(),
+                required: crate::RightSet::WRITE.bits(),
+                held: crate::RightSet::READ.union(crate::RightSet::METADATA).bits(),
             }))
         );
 
@@ -10299,90 +10319,133 @@ mod tests {
         assert!(backend.0.is_empty(), "denial precedes every host leaf");
     }
 
+    /// Promise class: durable invariant (ADR 0021, "Ken surface and authority";
+    /// spec 38 §1.3.1).
+    ///
+    /// MEASURED: for a grant and an open mode, the answer to one operation on
+    /// the handle, with both numbers of a refusal. CLAIMED: a handle holds the
+    /// right of its mode, the metadata right if and only if its grant has it,
+    /// and no other right of the grant. THE GAP: the backend here opens every
+    /// mode for reading; `rt_fs_metadata_of_an_open_file` has the real opens.
     #[cfg(target_os = "linux")]
     #[test]
-    fn fs_open_attenuates_the_live_handle_to_the_requested_mode() {
+    fn a_handle_holds_its_mode_right_and_the_metadata_right_of_its_grant() {
+        use crate::RightSet;
         let root =
-            std::env::temp_dir().join(format!("ken-px7r-attenuation-{}", std::process::id()));
+            std::env::temp_dir().join(format!("ken-handle-rights-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("held.bin"), b"held-resource").unwrap();
-        let rooted = crate::open_root(&crate::RootPath::new(&root).unwrap()).unwrap();
-        let metadata = crate::metadata(&rooted).unwrap();
-        let cap = crate::Cap::mint_scoped(
-            crate::AUTH_PARTIAL,
-            "FS",
-            crate::FsScope::root(
-                crate::RightSet::READ.union(crate::RightSet::METADATA),
-                crate::FsHandle::Posix(rooted.clone()),
-                crate::FsIdentity::Posix {
-                    device: metadata.identity.device,
-                    inode: metadata.identity.inode,
-                },
-                crate::SymlinkPolicy::NoFollow,
-            ),
-        );
-        let mut revocation = RevocationDomain::default();
-        let mut capabilities = CapabilityTableV1::default();
-        let capability = capabilities.insert(CapabilityGrantV1::mint_root(
-            crate::program_caps_fs_trace_identity_v1(),
-            cap,
-            &mut revocation,
-        ));
-        let mut resources = ResourceTableV1::default();
-        let mut backend = RealResourceBackend {
-            root: rooted,
-            metadata_calls: 0,
-            metadata_error: None,
+        let read = FsOpenModeV1::Read;
+        let write = FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep);
+        let metadata = CanonicalRequestV1::FsHandleMetadata;
+        let set_length = CanonicalRequestV1::FsSetLength { length: 0 };
+        let read_at = CanonicalRequestV1::FsReadAt {
+            file_offset: 0,
+            buffer_start: 0,
+            length: 4,
         };
-        let opened = dispatch_host_op_v1(
-            &mut backend,
-            &capabilities,
-            &revocation,
-            &mut resources,
-            HostOpV1::FsOpen,
-            Some(capability),
-            ResourceInputsV1::None,
-            &CanonicalRequestV1::FsOpen {
-                path: b"held.bin".to_vec(),
-                mode: FsOpenModeV1::Read,
-            },
-        )
-        .unwrap();
-        let token = opened.resource_token.unwrap();
-        let denied = dispatch_host_op_v1(
-            &mut backend,
-            &capabilities,
-            &revocation,
-            &mut resources,
-            HostOpV1::FsHandleMetadata,
-            None,
-            ResourceInputsV1::Target(token),
-            &CanonicalRequestV1::FsHandleMetadata,
-        )
-        .unwrap();
-        assert_eq!(
-            denied.outcome,
-            CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(ResourceErrorV1::RightNotHeld {
-                required: crate::RightSet::METADATA.bits(),
-                held: crate::RightSet::READ.bits(),
-            },))
-        );
-        let released = dispatch_host_op_v1(
-            &mut backend,
-            &capabilities,
-            &revocation,
-            &mut resources,
-            HostOpV1::ResourceRelease,
-            None,
-            ResourceInputsV1::Target(token),
-            &CanonicalRequestV1::ResourceRelease,
-        )
-        .unwrap();
-        assert!(matches!(
-            released.outcome,
-            CanonicalOutcomeV1::Success(CanonicalReplyV1::ResourceSettlement(_))
-        ));
+        let with_metadata = RightSet::READ.union(RightSet::METADATA);
+        let (partial, full) = (crate::AUTH_PARTIAL, crate::AUTH_FULL);
+        // The refusal, or the size in the record.
+        for (authority, granted, mode, request, expected) in [
+            (partial, RightSet::READ, read, &metadata, Err((32, 1))),
+            (partial, with_metadata, read, &metadata, Ok(13)),
+            (full, RightSet::ALL, write, &metadata, Ok(13)),
+            (full, RightSet::ALL, read, &set_length, Err((2, 33))),
+            (full, RightSet::ALL, write, &read_at, Err((1, 38))),
+        ] {
+            let rooted = crate::open_root(&crate::RootPath::new(&root).unwrap()).unwrap();
+            let identity = crate::metadata(&rooted).unwrap().identity;
+            let cap = crate::Cap::mint_scoped(
+                authority,
+                "FS",
+                crate::FsScope::root(
+                    granted,
+                    crate::FsHandle::Posix(rooted.clone()),
+                    crate::FsIdentity::Posix {
+                        device: identity.device,
+                        inode: identity.inode,
+                    },
+                    crate::SymlinkPolicy::NoFollow,
+                ),
+            );
+            let mut revocation = RevocationDomain::default();
+            let mut capabilities = CapabilityTableV1::default();
+            let capability = capabilities.insert(CapabilityGrantV1::mint_root(
+                crate::program_caps_fs_trace_identity_v1(),
+                cap,
+                &mut revocation,
+            ));
+            let mut resources = ResourceTableV1::default();
+            let mut backend = RealResourceBackend {
+                root: rooted,
+                metadata_calls: 0,
+                metadata_error: None,
+            };
+            let mut call = |operation, capability, resource, request: &CanonicalRequestV1| {
+                dispatch_host_op_v1(
+                    &mut backend,
+                    &capabilities,
+                    &revocation,
+                    &mut resources,
+                    operation,
+                    capability,
+                    resource,
+                    request,
+                )
+                .unwrap()
+            };
+            let path = b"held.bin".to_vec();
+            let file = call(
+                HostOpV1::FsOpen,
+                Some(capability),
+                ResourceInputsV1::None,
+                &CanonicalRequestV1::FsOpen { path, mode },
+            )
+            .resource_token
+            .expect("the file opens");
+            let (operation, resource) = match request {
+                CanonicalRequestV1::FsReadAt { .. } => {
+                    let buffer = call(
+                        HostOpV1::BufferAllocate,
+                        None,
+                        ResourceInputsV1::None,
+                        &CanonicalRequestV1::BufferAllocate { capacity: 4 },
+                    )
+                    .resource_token
+                    .expect("a buffer");
+                    (
+                        HostOpV1::FsReadAt,
+                        ResourceInputsV1::FileBuffer { file, buffer },
+                    )
+                }
+                CanonicalRequestV1::FsSetLength { .. } => {
+                    (HostOpV1::FsSetLength, ResourceInputsV1::Target(file))
+                }
+                _ => (HostOpV1::FsHandleMetadata, ResourceInputsV1::Target(file)),
+            };
+            let answer = match call(operation, None, resource, request).outcome {
+                CanonicalOutcomeV1::Success(CanonicalReplyV1::FileMetadata(record)) => {
+                    Ok(record.size)
+                }
+                CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(
+                    ResourceErrorV1::RightNotHeld { required, held },
+                )) => Err((required, held)),
+                other => panic!("{granted:?} {mode:?} {request:?}: {other:?}"),
+            };
+            assert_eq!(answer, expected, "{granted:?} {mode:?} {request:?}");
+            let released = call(
+                HostOpV1::ResourceRelease,
+                None,
+                ResourceInputsV1::Target(file),
+                &CanonicalRequestV1::ResourceRelease,
+            );
+            assert!(matches!(
+                released.outcome,
+                CanonicalOutcomeV1::Success(CanonicalReplyV1::ResourceSettlement(_))
+            ));
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 
