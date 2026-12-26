@@ -729,11 +729,73 @@ fn result_phase_environment_for_owner(
         .collect())
 }
 
+/// The source joins that choose the exit code a unit other than the process
+/// root answers. Only the root turns an exit code into the process status; any
+/// other unit hands the constructor over, which takes a carrier word. Lowering
+/// refuses the scalar lanes there (`merge_scalar_operand`), so planning the
+/// carrier word at once spares that attempt. This finds an exit code written in
+/// the arm, bare or in an `ITree.Ret`; the refusal covers any other.
+fn exit_code_answer_joins(
+    plan: &StaticTransitionPlan<'_>,
+) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
+    let root = AbiUnitDefinition::SchedulingEntry {
+        ingress: AbiSchedulingIngress::ProcessPair,
+    };
+    let units = &plan.abi.descriptors;
+    let mut joins = BTreeSet::new();
+    if !units.iter().any(|unit| unit.definition == root) {
+        return Ok(joins);
+    }
+    let symbols = &plan.process_symbols;
+    let is_exit_code = |expr: &RuntimeExpr| {
+        matches!(expr, RuntimeExpr::Construct { constructor, .. }
+            if *constructor == symbols.exit_success || *constructor == symbols.exit_failure)
+    };
+    for unit in units.iter().filter(|unit| unit.definition != root) {
+        // Each result position, with the innermost join that forwards it.
+        let mut pending = vec![(unit.body_occurrence, None)];
+        while let Some((origin, join)) = pending.pop() {
+            if plan.semantic.function_owner(origin)? != Some(unit.function) {
+                continue;
+            }
+            let expr = plan.planned_occurrence_expr(origin)?;
+            let results = match expr {
+                RuntimeExpr::CheckedBracketFinalizer { .. }
+                | RuntimeExpr::CheckedJoinSite { .. }
+                | RuntimeExpr::CheckedSubcontinuationFrame { .. }
+                | RuntimeExpr::CheckedComputationalIHSlots { .. } => 0..1,
+                RuntimeExpr::Let { .. } => 1..2,
+                RuntimeExpr::If { .. } => 1..3,
+                RuntimeExpr::Match { cases, .. } => 1..1 + cases.len(),
+                RuntimeExpr::ComputationalMatch { cases, .. } => 1..1 + cases.len(),
+                RuntimeExpr::Construct { constructor, args } => {
+                    let answers = is_exit_code(expr)
+                        || (*constructor == symbols.itree_ret
+                            && matches!(args.as_slice(), [code] if is_exit_code(code)));
+                    joins.extend(join.filter(|_| answers));
+                    continue;
+                }
+                _ => continue,
+            };
+            let join = if is_source_join(expr) { Some(origin) } else { join };
+            for position in results {
+                pending.push((plan.semantic.child_origin(origin, position)?, join));
+            }
+        }
+    }
+    Ok(joins)
+}
+
 pub(super) fn build_join_result_plan(
     plan: &StaticTransitionPlan<'_>,
     functionized_units: bool,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
 ) -> Result<Vec<Option<PlannedJoinResult>>, CraneliftBackendError> {
+    let mut carrier_joins = forced_carrier_joins.clone();
+    if functionized_units {
+        carrier_joins.extend(exit_code_answer_joins(plan)?);
+    }
+    let forced_carrier_joins = &carrier_joins;
     let mut joins = vec![None; plan.source_occurrences.len()];
     for descriptor in &plan.abi.descriptors {
         // The carried body occurrence, with NO root special case. This is

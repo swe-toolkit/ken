@@ -3308,13 +3308,14 @@ impl<'a> Lowering<'a> {
                 ));
             }
             let lowered = lowered.specialized_join_arm(construct)?;
-            // An exit code becomes the process status only where the root returns
-            // it. A status cannot be read back as the constructor: `Failure 0` and
-            // `Failure 1` have the same one. Anywhere else the scalar lanes refuse
-            // the code, and the join is planned again as a carrier word.
-            let terminal_join = join_origin.is_some_and(|origin| {
-                self.function_local.terminal_result_origins.contains(&origin)
-            });
+            // An exit code becomes the process status only in the root unit. A
+            // status cannot be read back as the constructor: `Failure 0` and
+            // `Failure 1` have the same one. In every other unit the scalar lanes
+            // refuse the code, and the join is planned again as a carrier word.
+            // The root of a checked program is one call of its entry and holds no
+            // join; only hand-built bodies have one there. Terminal result
+            // origins are selected for the root unit alone.
+            let in_root_unit = !self.function_local.terminal_result_origins.is_empty();
             if required_kind == Some(ScalarMergeKind::ExitCode) {
                 let lowered = self.unwrap_terminal_ret(lowered);
                 let zero_tag = builder.ins().iconst(types::I64, 0);
@@ -3338,7 +3339,7 @@ impl<'a> Lowering<'a> {
                         "checked ExitCode join is unavailable outside process-object lowering",
                     )),
                     lowered @ Lowered::Constructor { .. }
-                        if terminal_join && self.is_exit_code(&lowered) => Ok((
+                        if in_root_unit && self.is_exit_code(&lowered) => Ok((
                         NativeScalarPairV1 {
                             tag: zero_tag,
                             payload: self.emit_process_exit_status(builder, lowered)?,
@@ -3349,7 +3350,7 @@ impl<'a> Lowering<'a> {
                         self.scalar_operand_refused = true;
                         Err(unsupported(LoweringCause::Fragment,
                             construct,
-                            "an exit code reached a join whose value is not the root's answer",
+                            "an exit code reached a scalar join outside the root unit",
                         ))
                     }
                     // The encoder would answer a malformed status for anything
@@ -3387,7 +3388,9 @@ impl<'a> Lowering<'a> {
             };
             let exit_terminal_join = self.has_checked_root_exit_representation()
                 && ret_carries_exit
-                && terminal_join;
+                && join_origin.is_some_and(|origin| {
+                    self.function_local.terminal_result_origins.contains(&origin)
+                });
             let checked_root_exit_representation = self.has_checked_root_exit_representation();
             let lowered = if exit_terminal_join {
                 self.unwrap_terminal_ret(lowered)
@@ -3461,7 +3464,7 @@ impl<'a> Lowering<'a> {
                 )),
                 lowered
                     if checked_root_exit_representation
-                        && terminal_join
+                        && in_root_unit
                         && self.is_exit_code(&lowered) =>
                 {
                     Ok((
