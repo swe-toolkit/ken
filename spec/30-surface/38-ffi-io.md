@@ -215,6 +215,11 @@ existing `CreatePolicy` value. None of these leaves is bare-reserved;
 their exact checked IDs, not same-shaped local modes, drive the FS
 acquisition. This does not change the `readFile` or `writeFile` types.
 
+A handle opened to read or to write can also be described with
+`resourceMetadata` if the capability holds the metadata right; otherwise the
+answer is `RightNotHeld`. The record describes the file that the handle holds,
+also after its name has been given to another file.
+
 `readFile` wraps `read_bytes`; `writeFile` wraps `write_file`. The wrappers do
 not re-type or replace those raw producers. A read-and-write program calls
 `readFile fullCap path` directly: the read wrapper accepts the authority carried
@@ -2649,7 +2654,7 @@ host reports both the required and held rights:
 | Operation and handle | Exact host error |
 |---|---|
 | `FsReadAt` on a directory handle holding only `ENUMERATE` | `RightNotHeld { required: READ, held: ENUMERATE }` |
-| `FsReadDirectoryBatch` (the host operation behind `readDirectoryBatch`) on an ordinary `Read` handle holding only `READ` | `RightNotHeld { required: ENUMERATE, held: READ }` |
+| `FsReadDirectoryBatch` (the host operation behind `readDirectoryBatch`) on a `Read` handle opened with a capability that lacks the metadata right | `RightNotHeld { required: ENUMERATE, held: READ }` |
 
 No other source operation can advance or reset the directory stream position.
 
