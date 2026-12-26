@@ -856,6 +856,10 @@ pub(in crate::cranelift_backend) enum DeferredResponseSubCase {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::cranelift_backend) struct DeferredResponseRow {
     vis_origin: StaticOriginId,
+    /// The declaration specialization whose emission issued this row, or
+    /// `None` outside every one. A unit-less P1 has no emitted K call to read
+    /// it from and stays one row per source Vis.
+    scope: Option<ClosureArgumentSpecializationId>,
     /// The producer call origin this Deferred residual belongs to (P1: the
     /// route's producer edge; P2: the demand's). Retained for the
     /// closed diagnostic relation and suppression control.
@@ -874,17 +878,19 @@ pub(in crate::cranelift_backend) struct DeferredResponseRow {
     continuation_input_count: usize,
 }
 
-/// Record a demand as Deferred. A row describes its source Vis, so one row
-/// answers for every continuation worker that emits that Vis under the same
-/// sub-case. Emitters under different sub-cases keep separate rows, which
-/// `deferred_response_at_vis` refuses.
+/// Record a demand as Deferred. A row describes its source Vis in one scope, so
+/// one row answers for every continuation worker of that scope that emits the
+/// Vis under the same sub-case. Emitters under different sub-cases keep
+/// separate rows, which `deferred_response_at_vis` refuses.
 fn defer_response(
     deferred: &mut Vec<DeferredResponseRow>,
     demand: &StaticResponseContextDemand,
+    scope: Option<ClosureArgumentSpecializationId>,
     sub_case: DeferredResponseSubCase,
 ) {
     let row = DeferredResponseRow {
         vis_origin: demand.vis_origin,
+        scope,
         producer_call_origin: demand.producer_call_origin,
         operation_root_origin: demand.operation_root_origin,
         selected_operation_origin: demand.selected_operation_origin,
@@ -1740,7 +1746,9 @@ impl StaticTransitionPlan<'_> {
         >::new();
         for (&pair_key, pair) in &self.relay_drive_pairs {
             for call in &calls {
-                if call.producer_construct_origin() == pair.source {
+                if call.producer_construct_origin() == pair.source
+                    && self.shares_emission_scope(call.emission_owner(), pair.owner)?
+                {
                     pair_edges.entry(pair_key).or_default().insert(call.identity());
                 }
             }
@@ -1757,7 +1765,11 @@ impl StaticTransitionPlan<'_> {
             let identity = transport.source_call_identity();
             let call = calls.iter().find(|call| call.identity() == *identity)
                 .ok_or_else(|| planner_error("an admitted active transport has no issued call identity"))?;
-            self.refuse_closure_argument_rooted(identity.emission_owner(), super::closure_arguments::ClosureArgumentOwnerFamily::RelayRoutes)?;
+            // A transport within one scope is placed by lineage; a source of
+            // any other scope refuses by name.
+            if !self.shares_emission_scope(identity.emission_owner(), transport.destination_owner())? {
+                self.refuse_closure_argument_rooted(identity.emission_owner(), super::closure_arguments::ClosureArgumentOwnerFamily::RelayRoutes)?;
+            }
             let rebound = self.continuation_call_binding_for(
                 Some(call.emission_owner()),
                 call.producer_construct_origin(),
@@ -1797,9 +1809,12 @@ impl StaticTransitionPlan<'_> {
         }
         let mut routes = BTreeMap::new();
         for (&key, pair) in &self.relay_drive_pairs {
-            let source_rows = candidates.iter()
-                .filter(|row| row.vis_origin() == pair.source)
-                .collect::<Vec<_>>();
+            let mut source_rows = Vec::new();
+            for row in candidates.iter().filter(|row| row.vis_origin() == pair.source) {
+                if self.shares_emission_scope(row.base_owner(), pair.owner)? {
+                    source_rows.push(row);
+                }
+            }
             let [source_row] = source_rows.as_slice() else {
                 return Err(planner_error("an admitted relay pair has no unique source response row"));
             };
@@ -3675,6 +3690,7 @@ impl StaticTransitionPlan<'_> {
                 // operation root / effect fall through to main's pre-WP lowering.
                 deferred.push(DeferredResponseRow {
                     vis_origin,
+                    scope: None,
                     producer_call_origin: route.producer_call_origin,
                     operation_root_origin,
                     selected_operation_origin,
@@ -3981,7 +3997,7 @@ impl StaticTransitionPlan<'_> {
             target.context_inputs[0].coordinate = target.context_inputs[1].coordinate;
             target.context_inputs[1].coordinate = first;
         }
-        deferred.sort_by_key(|row| (row.vis_origin, row.operation_root_origin, row.operation));
+        deferred.sort_by_key(|row| (row.vis_origin, row.operation_root_origin, row.operation, row.scope));
         Ok(Ok((demands, marked_demands, deferred)))
     }
 
@@ -4236,9 +4252,11 @@ impl StaticTransitionPlan<'_> {
         let roles = super::brackets::BracketRoles::from(symbols);
         let static_regions = super::brackets::build_bracket_static_regions(self, &roles)?;
         let marked = self.marked_bracket_response_contexts(&static_regions)?;
-        self.bracket_settlements = super::brackets::bind_bracket_contexts(
+        let bracket_settlements = super::brackets::bind_bracket_contexts(
             roles, &static_regions, &marked,
+            &|parent, child| self.bracket_contexts_share_scope(parent, child),
         )?;
+        self.bracket_settlements = bracket_settlements;
         let (demands, marked_demands, deferred) = match self.static_response_context_demands_filtered(None, true)? {
             Ok(classified) => classified,
             Err(infeasible) => {
@@ -4298,7 +4316,7 @@ impl StaticTransitionPlan<'_> {
             true,
         )?;
         deferred.extend(phase_a.deferred);
-        deferred.sort_by_key(|row| (row.vis_origin, row.operation_root_origin, row.operation));
+        deferred.sort_by_key(|row| (row.vis_origin, row.operation_root_origin, row.operation, row.scope));
         let contexts = self.continuation_contexts.clone();
         let rows = self.resolve_static_response_context_demands(
             specialized,
@@ -4370,13 +4388,16 @@ impl StaticTransitionPlan<'_> {
                 }
                 for call in calls.iter().filter(|call| call.producer_construct_origin() == source) {
                     let identity = call.identity();
+                    if !self.shares_emission_scope(identity.emission_owner(), owner)? {
+                        continue;
+                    }
                     let Some(demand) = phase_a.demands.iter().find(|demand|
                         demand.vis_origin == source && demand.k_identity == identity
                     ) else { continue };
                     if !self.pre_schema_transport_sources.contains(&identity) {
                         continue;
                     }
-                    let Some(deferred) = candidate.deferred_response_at_vis(source)? else {
+                    let Some(deferred) = candidate.deferred_response_at_vis(source, identity.emission_owner())? else {
                         continue;
                     };
                     if deferred.sub_case() != DeferredResponseSubCase::UnconsumedTransportCaller
@@ -4394,7 +4415,26 @@ impl StaticTransitionPlan<'_> {
                             && !matches!(other.k_identity.emission_owner(),
                                 ContinuationEmissionOwner::Predeclared(_))
                     );
-                    if !exclusively_predeclared {
+                    // The per-specialization form of the same exclusivity: one
+                    // capturing worker emits every transported demand of this
+                    // stage. A demand of another scope is another
+                    // specialization's stage (Architect evt_1px780zs3hvq1, 4).
+                    let mut exclusively_one_worker = matches!(
+                        identity.emission_owner(), ContinuationEmissionOwner::ClosureArgument(_)
+                    );
+                    if exclusively_one_worker {
+                        for other in phase_a.demands.iter().filter(|other|
+                            other.producer_call_origin == demand.producer_call_origin
+                                && other.k_identity.producer_owner() == demand.k_identity.producer_owner()
+                                && other.k_identity.emission_owner() != identity.emission_owner()
+                                && self.pre_schema_transport_sources.contains(&other.k_identity)
+                        ) {
+                            let other = other.k_identity.emission_owner();
+                            exclusively_one_worker &= self.closure_argument_root_of(other)?.is_some()
+                                && !self.shares_emission_scope(other, identity.emission_owner())?;
+                        }
+                    }
+                    if !exclusively_predeclared && !exclusively_one_worker {
                         #[cfg(feature = "px8-ds-test-support")]
                         MIXED_RELAY_REFUSALS.with(|slot| {
                             if let Some(rows) = slot.borrow_mut().as_mut() {
@@ -4404,6 +4444,10 @@ impl StaticTransitionPlan<'_> {
                                 });
                             }
                         });
+                        self.refuse_closure_argument_rooted(
+                            identity.emission_owner(),
+                            super::closure_arguments::ClosureArgumentOwnerFamily::RelayRoutes,
+                        )?;
                         return Err(planner_error(format!(
                             "relay source {source:?} has a mixed-owner transport stage"
                         )));
@@ -4471,14 +4515,19 @@ impl StaticTransitionPlan<'_> {
         transport_sources: &BTreeSet<ContinuationCallIdentity>,
         units: &[super::continuations::ContinuationUnitView<'_>],
     ) -> Result<BTreeSet<ContinuationCallIdentity>, CraneliftBackendError> {
+        // Every specialization emits its own copy of one source result, so a
+        // result is named together with the scope that emits it.
+        let result_of = |identity: &ContinuationCallIdentity| -> Result<_, CraneliftBackendError> {
+            Ok((self.emission_scope_context(identity.emission_owner())?, identity.producer_result_origin()))
+        };
         let mut counts = BTreeMap::new();
         for demand in demands {
-            *counts.entry(demand.k_identity.producer_result_origin()).or_insert(0usize) += 1;
+            *counts.entry(result_of(&demand.k_identity)?).or_insert(0usize) += 1;
         }
         let mut closed = BTreeSet::new();
         for demand in demands {
             let identity = &demand.k_identity;
-            if counts.get(&identity.producer_result_origin()) == Some(&1)
+            if counts.get(&result_of(identity)?) == Some(&1)
                 && !transport_sources.contains(identity)
                 && super::aggregates::checked_ih_self_emitter_source(self, identity)?
             {
@@ -4486,8 +4535,7 @@ impl StaticTransitionPlan<'_> {
             }
         }
         loop {
-            let results = closed.iter().map(ContinuationCallIdentity::producer_result_origin)
-                .collect::<BTreeSet<_>>();
+            let results = closed.iter().map(&result_of).collect::<Result<BTreeSet<_>, _>>()?;
             let targets = closed.iter().map(ContinuationCallIdentity::target)
                 .collect::<BTreeSet<_>>();
             let before = closed.len();
@@ -4496,21 +4544,29 @@ impl StaticTransitionPlan<'_> {
                 let body = units.iter().find(|unit| unit.id() == identity.target())
                     .ok_or_else(|| planner_error("an escaped response caller has no target unit"))?
                     .worker_body_origin();
+                let (scope, result) = result_of(identity)?;
                 let emitted_in_affected = match identity.emission_owner() {
-                    ContinuationEmissionOwner::Specialization(owner) =>
-                        targets.contains(&owner) || self.continuation_contexts.iter().any(|context|
-                            context.enclosing_specialization == owner
-                                && demands.iter().any(|member|
-                                    closed.contains(&member.k_identity)
-                                        && member.k_body_origin == context.worker_body_origin)),
+                    ContinuationEmissionOwner::Specialization(owner) => {
+                        let mut affected = targets.contains(&owner);
+                        for context in self.continuation_contexts.iter()
+                            .filter(|context| context.enclosing_specialization == owner)
+                        {
+                            for member in demands {
+                                affected |= closed.contains(&member.k_identity)
+                                    && member.k_body_origin == context.worker_body_origin
+                                    && result_of(&member.k_identity)?.0 == scope;
+                            }
+                        }
+                        affected
+                    }
                     ContinuationEmissionOwner::Predeclared(_)
                     | ContinuationEmissionOwner::Fusion(_) => false,
                     // A closure-argument specialization stands in for its
                     // replaced declaration, not for a continuation worker.
                     ContinuationEmissionOwner::ClosureArgument(_) => false,
                 };
-                if results.contains(&body)
-                    || results.contains(&identity.producer_result_origin())
+                if results.contains(&(scope, body))
+                    || results.contains(&(scope, result))
                     || emitted_in_affected
                 {
                     closed.insert(identity.clone());
@@ -4586,8 +4642,9 @@ impl StaticTransitionPlan<'_> {
         let mut specialized = Vec::new();
         let mut deferred = Vec::new();
         for demand in demands {
+            let scope = self.emission_scope_context(demand.k_identity.emission_owner())?;
             if escaped.contains(&demand.k_identity) {
-                defer_response(&mut deferred, &demand, DeferredResponseSubCase::EscapedCheckedIhCaller);
+                defer_response(&mut deferred, &demand, scope, DeferredResponseSubCase::EscapedCheckedIhCaller);
                 continue;
             }
             // A construct returned as the emitting worker's body root has no
@@ -4613,7 +4670,7 @@ impl StaticTransitionPlan<'_> {
                 ContinuationEmissionOwner::ClosureArgument(_) => false,
             };
             if continuation_body_tail {
-                defer_response(&mut deferred, &demand, DeferredResponseSubCase::ContinuationBodyTail);
+                defer_response(&mut deferred, &demand, scope, DeferredResponseSubCase::ContinuationBodyTail);
                 continue;
             }
             #[cfg(feature = "px8-ds-test-support")]
@@ -4649,7 +4706,7 @@ impl StaticTransitionPlan<'_> {
             {
                 // Population-side mutation restores P2 for an otherwise eligible
                 // plane; open and single-stage planes remain lawful residuals.
-                defer_response(&mut deferred, &demand, DeferredResponseSubCase::UnconsumedTransportCaller);
+                defer_response(&mut deferred, &demand, scope, DeferredResponseSubCase::UnconsumedTransportCaller);
             } else if matches!(
                 self.k_call_placement(&demand.k_identity)?,
                 KCallPlacement::Transported { destination, .. }
@@ -4658,7 +4715,7 @@ impl StaticTransitionPlan<'_> {
                 // A self transport returns into its own emitting worker, so it never
                 // gets a static response owner (B invariant). Only a caller that would
                 // otherwise be specialized is re-routed; existing deferrals stand.
-                defer_response(&mut deferred, &demand, DeferredResponseSubCase::EscapedCheckedIhCaller);
+                defer_response(&mut deferred, &demand, scope, DeferredResponseSubCase::EscapedCheckedIhCaller);
             } else {
                 // Execute-then-resume makes a transport-source caller a real
                 // synchronous response-owner call. Its existing transport
@@ -4807,7 +4864,7 @@ impl StaticTransitionPlan<'_> {
         )?;
         expected_deferred.extend(p1_deferred);
         expected_deferred
-            .sort_by_key(|row| (row.vis_origin, row.operation_root_origin, row.operation));
+            .sort_by_key(|row| (row.vis_origin, row.operation_root_origin, row.operation, row.scope));
         let expected_rows = self.resolve_static_response_context_demands(
             specialized,
             &expected_contexts,
@@ -5188,15 +5245,18 @@ impl StaticTransitionPlan<'_> {
         let mut suffix = Vec::new();
         let mut visited = BTreeSet::new();
         while let Some(vis) = pending.pop() {
-            if self
-                .static_response_continuations
-                .iter()
-                .any(|candidate| candidate.vis_origin() == vis)
+            let mut specialized = false;
+            for candidate in self.static_response_continuations.iter()
+                .filter(|candidate| candidate.vis_origin() == vis)
+            {
+                specialized |= self.shares_emission_scope(response.base_owner(), candidate.base_owner())?;
+            }
+            if specialized
                 || self.is_marked_bracket_settlement(vis)
             {
                 continue;
             }
-            let Some(row) = self.deferred_response_at_vis(vis)? else {
+            let Some(row) = self.deferred_response_at_vis(vis, response.base_owner())? else {
                 return Ok(Vec::new());
             };
             match row.sub_case {
@@ -5265,6 +5325,9 @@ impl StaticTransitionPlan<'_> {
         }
         let mut owners = Vec::new();
         for response in &self.static_response_continuations {
+            if !self.deferred_row_reaches(row, response.base_owner())? {
+                continue;
+            }
             let suffix = self.bounded_deferred_response_suffix(response)?;
             if suffix
                 .iter()
@@ -5290,7 +5353,7 @@ impl StaticTransitionPlan<'_> {
         &self,
         row: &DeferredResponseRow,
     ) -> Result<Option<ContinuationEmissionOwner>, CraneliftBackendError> {
-        if let Some(witness) = self.selected_pending_response_at_vis(row.vis_origin())? {
+        if let Some(witness) = self.selected_pending_deferred_response(row)? {
             if witness.disposition() != Some(ResponseDisposition::Deferred) {
                 return Err(planner_error(
                     "an admitted pending response disagrees with its Deferred disposition",
@@ -5342,7 +5405,9 @@ impl StaticTransitionPlan<'_> {
         }
         let mut candidates = Vec::new();
         for response in &self.static_response_continuations {
-            if occurrence_subtree_contains(self, response.k_body_origin(), row.vis_origin)? {
+            if self.deferred_row_reaches(row, response.base_owner())?
+                && occurrence_subtree_contains(self, response.k_body_origin(), row.vis_origin)?
+            {
                 candidates.push(response);
             }
         }
@@ -5383,9 +5448,18 @@ impl StaticTransitionPlan<'_> {
                 }
                 Ok(contains_unitless.then(|| handler.base_owner()))
             }
-            _ => Err(planner_error(
-                "one Deferred response has more than one nearest static handler owner",
-            )),
+            _ => {
+                // These handlers share one K body, so they are copies of one
+                // source handler. A unit-less row names no scope, and a scoped
+                // row does not tell two copies in its own scope apart.
+                self.refuse_closure_argument_copies(
+                    nearest.iter().map(|handler| handler.base_owner()),
+                    super::closure_arguments::ClosureArgumentOwnerFamily::DeferredDriveUnits,
+                )?;
+                Err(planner_error(
+                    "one Deferred response has more than one nearest static handler owner",
+                ))
+            }
         }
     }
 
@@ -5487,12 +5561,16 @@ impl StaticTransitionPlan<'_> {
             return Ok(None);
         };
         let units = self.continuation_units()?;
-        let selecting = units.iter()
-            .filter(|unit| unit.worker_body_origin() == body
-                && unit.producer_construct_origin() == row.vis_origin())
-            .collect::<Vec<_>>();
-        // A Deferred row carries no emission owner, so per-S copies of its
-        // selecting unit are indistinguishable here.
+        let mut selecting = Vec::new();
+        for unit in units.iter().filter(|unit| unit.worker_body_origin() == body
+            && unit.producer_construct_origin() == row.vis_origin())
+        {
+            if self.deferred_row_reaches(row, unit.emission_owner())? {
+                selecting.push(unit);
+            }
+        }
+        // The row names a scope and not an emission owner, so two copies of its
+        // selecting unit in one scope are indistinguishable here.
         self.refuse_closure_argument_copies(
             selecting.iter().map(|unit| unit.emission_owner()),
             super::closure_arguments::ClosureArgumentOwnerFamily::DeferredDriveUnits,
@@ -5591,23 +5669,79 @@ impl StaticTransitionPlan<'_> {
         Ok(Some(self.semantic.child_origin(k_origin, 0)?))
     }
 
-    /// The one Deferred response row at an exact source `ITree::Vis`.
+    /// Whether `owner` emits the copy of the source Vis that `row` describes.
+    pub(in crate::cranelift_backend) fn deferred_row_reaches(
+        &self,
+        row: &DeferredResponseRow,
+        owner: ContinuationEmissionOwner,
+    ) -> Result<bool, CraneliftBackendError> {
+        Ok(row.sub_case == DeferredResponseSubCase::NoContinuationUnit
+            || row.scope == self.emission_scope_context(owner)?)
+    }
+
+    /// The one Deferred response row at an exact source `ITree::Vis`, in the
+    /// specialization `owner` emits.
     pub(in crate::cranelift_backend) fn deferred_response_at_vis(
         &self,
         vis_origin: StaticOriginId,
+        owner: ContinuationEmissionOwner,
     ) -> Result<Option<DeferredResponseRow>, CraneliftBackendError> {
-        let matching = self
-            .static_response_deferred
-            .iter()
-            .filter(|row| row.vis_origin == vis_origin)
-            .collect::<Vec<_>>();
+        let mut matching = Vec::new();
+        for row in self.static_response_deferred.iter().filter(|row| row.vis_origin == vis_origin) {
+            if self.deferred_row_reaches(row, owner)? {
+                matching.push(row);
+            }
+        }
         if matching.len() > 1 {
+            // The row names a scope and not an emission owner, so the rows that
+            // one scope issues at one source are indistinguishable.
+            self.refuse_closure_argument_copies(
+                self.continuation_calls()?.into_iter()
+                    .filter(|call| call.producer_construct_origin() == vis_origin)
+                    .map(|call| call.emission_owner()),
+                super::closure_arguments::ClosureArgumentOwnerFamily::DeferredDriveUnits,
+            )?;
             let sub_cases = matching.iter().map(|row| row.sub_case).collect::<Vec<_>>();
             return Err(planner_error(format!(
                 "one source Vis has more than one Deferred response row: {vis_origin:?} has {sub_cases:?}",
             )));
         }
         Ok(matching.first().map(|row| (*row).clone()))
+    }
+
+    /// The Deferred response row of the Vis that `owner` is lowering. A source
+    /// Vis with a row somewhere is never answered with a silent `None`: the
+    /// lowering scope has the row, or its own response row or settlement, or
+    /// the build is refused.
+    pub(in crate::cranelift_backend) fn deferred_response_lowered_by(
+        &self,
+        vis: StaticOriginId,
+        owner: Option<ContinuationEmissionOwner>,
+    ) -> Result<Option<DeferredResponseRow>, CraneliftBackendError> {
+        if !self.static_response_deferred.iter().any(|row| row.vis_origin == vis) {
+            return Ok(None);
+        }
+        let owner = owner.ok_or_else(|| {
+            planner_error("a Deferred response Vis is lowered outside every emission owner")
+        })?;
+        if let Some(row) = self.deferred_response_at_vis(vis, owner)? {
+            return Ok(Some(row));
+        }
+        for row in self.static_response_continuations.iter().filter(|row| row.vis_origin() == vis) {
+            if self.shares_emission_scope(row.base_owner(), owner)? {
+                return Ok(None);
+            }
+        }
+        if self.is_marked_bracket_settlement(vis) {
+            return Ok(None);
+        }
+        self.refuse_closure_argument_rooted(
+            owner,
+            super::closure_arguments::ClosureArgumentOwnerFamily::DeferredDriveUnits,
+        )?;
+        Err(planner_error(
+            "a source Vis has a Deferred response row, but none in the scope that lowers it",
+        ))
     }
 
     /// The one unit-less Deferred response Vis owned by a retained call body.
@@ -6516,9 +6650,10 @@ mod tests {
     }
 
     /// Promise class: durable invariant. MEASURED: the rows `defer_response`
-    /// records for two workers that emit one Vis. CLAIMED: under one sub-case
-    /// they share a row whose counts cover both; under two sub-cases they keep
-    /// a row each, which `deferred_response_at_vis` refuses. THE GAP: the
+    /// records for two workers that emit one Vis. CLAIMED: in one scope and
+    /// under one sub-case they share a row whose counts cover both; under two
+    /// sub-cases they keep a row each, which `deferred_response_at_vis`
+    /// refuses; in two specializations they keep a row each. THE GAP: the
     /// demands are written by hand, so nothing here says which programs have
     /// two workers at one Vis.
     #[test]
@@ -6527,8 +6662,8 @@ mod tests {
         let (first, second) = (deferred_demand(20, 3, 2), deferred_demand(30, 5, 4));
 
         let mut shared = Vec::new();
-        defer_response(&mut shared, &first, EscapedCheckedIhCaller);
-        defer_response(&mut shared, &second, EscapedCheckedIhCaller);
+        defer_response(&mut shared, &first, None, EscapedCheckedIhCaller);
+        defer_response(&mut shared, &second, None, EscapedCheckedIhCaller);
         let [row] = shared.as_slice() else {
             panic!("one response has one row: {shared:?}");
         };
@@ -6537,8 +6672,8 @@ mod tests {
         assert_eq!((row.capture_count, row.continuation_input_count), (8, 6));
 
         let mut mixed = Vec::new();
-        defer_response(&mut mixed, &first, EscapedCheckedIhCaller);
-        defer_response(&mut mixed, &second, ContinuationBodyTail);
+        defer_response(&mut mixed, &first, None, EscapedCheckedIhCaller);
+        defer_response(&mut mixed, &second, None, ContinuationBodyTail);
         let counts = mixed
             .iter()
             .map(|row| (row.sub_case, row.capture_count, row.continuation_input_count))
@@ -6547,6 +6682,16 @@ mod tests {
             counts,
             [(EscapedCheckedIhCaller, 3, 2), (ContinuationBodyTail, 5, 4)]
         );
+
+        let scopes = [0, 1].map(|id| Some(ClosureArgumentSpecializationId(id)));
+        let mut copies = Vec::new();
+        defer_response(&mut copies, &first, scopes[0], EscapedCheckedIhCaller);
+        defer_response(&mut copies, &second, scopes[1], EscapedCheckedIhCaller);
+        let counts = copies
+            .iter()
+            .map(|row| (row.scope, row.capture_count, row.continuation_input_count))
+            .collect::<Vec<_>>();
+        assert_eq!(counts, [(scopes[0], 3, 2), (scopes[1], 5, 4)]);
     }
 
     /// Promise class: durable invariant. MEASURED: a completed first caller

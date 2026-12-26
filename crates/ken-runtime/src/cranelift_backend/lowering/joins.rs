@@ -454,24 +454,22 @@ impl<'a> Lowering<'a> {
             match join_plan.representation {
                 JoinResultRepresentation::NativeScalarPair => {
                     if matches!(lowered, LoweringOperand::Carried(_)) {
-                        if let Some(cell) = self.refused_scalar_join {
-                            cell.set(Some(join_plan.origin));
-                        }
                         let planned = self.retained_body_occurrence(join_plan.origin)?;
-                        return Err(backend_module(LoweringCause::PlannerInvariant, format!(
+                        let refusal = backend_module(LoweringCause::PlannerInvariant, format!(
                             "{join} source join {:?} ({:?}) planned native scalar lanes but \
                              lowering produced a carried boundary word",
                             join_plan.origin, planned.expr
-                        )));
+                        ));
+                        return self.stand_in_for_refused_arm(builder, merge, join_plan, refusal);
                     }
                     let (value, kind) =
                         match self.merge_scalar_branch(builder, join_plan, lowered, join) {
                             Ok(merged) => merged,
                             Err(refusal) => {
                                 if std::mem::take(&mut self.scalar_operand_refused) {
-                                    if let Some(cell) = self.refused_scalar_join {
-                                        cell.set(Some(join_plan.origin));
-                                    }
+                                    return self.stand_in_for_refused_arm(
+                                        builder, merge, join_plan, refusal,
+                                    );
                                 }
                                 return Err(refusal);
                             }
@@ -490,6 +488,79 @@ impl<'a> Lowering<'a> {
         }
 }
 
+/// The source joins whose scalar lanes one attempt refused, and the first refusal.
+#[derive(Debug, Default)]
+pub(in crate::cranelift_backend) struct ScalarJoinRefusals {
+    origins: BTreeSet<StaticOriginId>,
+    first: Option<CraneliftBackendError>,
+}
+
+impl ScalarJoinRefusals {
+    pub(in crate::cranelift_backend) fn record(
+        &mut self,
+        origin: StaticOriginId,
+        refusal: CraneliftBackendError,
+    ) {
+        self.origins.insert(origin);
+        self.first.get_or_insert(refusal);
+    }
+
+    pub(in crate::cranelift_backend) fn contains(&self, origin: StaticOriginId) -> bool {
+        self.origins.contains(&origin)
+    }
+
+    pub(in crate::cranelift_backend) fn origins(&self) -> &BTreeSet<StaticOriginId> {
+        &self.origins
+    }
+
+    /// An attempt that refused a join is that refusal, whatever it returned
+    /// after its stand-ins. This is the only way out of an attempt.
+    pub(in crate::cranelift_backend) fn outcome<T>(
+        &self,
+        attempt: Result<T, CraneliftBackendError>,
+    ) -> Result<T, CraneliftBackendError> {
+        match &self.first {
+            Some(refusal) => Err(refusal.clone()),
+            None => attempt,
+        }
+    }
+}
+
+impl<'a> Lowering<'a> {
+        /// Record a refused scalar join and keep lowering, so that one attempt
+        /// finds every such join it can reach and not only the first.
+        ///
+        /// The attempt is already lost: `ScalarJoinRefusals::outcome` turns it
+        /// into the first refusal whatever it returns, so nothing emitted after
+        /// this point can reach an artifact. The arm jumps with two null lanes,
+        /// and `finish_planned_join` gives the join's result as a carried word,
+        /// which is what the next plan makes of it.
+        ///
+        /// Without a feedback driver there is no next attempt, and the refusal
+        /// is returned at once.
+        pub(super) fn stand_in_for_refused_arm(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            merge: cranelift_codegen::ir::Block,
+            join_plan: &JoinPlanToken,
+            refusal: CraneliftBackendError,
+        ) -> Result<(), CraneliftBackendError> {
+            let Some(refusals) = self.refused_scalar_join else {
+                return Err(refusal);
+            };
+            refusals.borrow_mut().record(join_plan.origin, refusal);
+            let null = builder.ins().iconst(types::I64, 0);
+            builder.ins().jump(merge, &[null.into(), null.into()]);
+            Ok(())
+        }
+
+        /// Whether this attempt has refused the join's scalar lanes.
+        pub(super) fn scalar_join_was_refused(&self, join_plan: &JoinPlanToken) -> bool {
+            self.refused_scalar_join
+                .is_some_and(|refusals| refusals.borrow().contains(join_plan.origin))
+        }
+}
+
 impl<'a> Lowering<'a> {
         /// Recover the typed result of a planned join after all continuing
         /// predecessors have been emitted.
@@ -503,6 +574,13 @@ impl<'a> Lowering<'a> {
         ) -> Result<LoweringOperand, CraneliftBackendError> {
             builder.switch_to_block(merge);
             match join_plan.representation {
+                JoinResultRepresentation::NativeScalarPair
+                    if self.scalar_join_was_refused(join_plan) =>
+                {
+                    Ok(LoweringOperand::Carried(CarriedBoundaryWord {
+                        word: builder.block_params(merge)[0],
+                    }))
+                }
                 JoinResultRepresentation::NativeScalarPair => {
                     let pair = NativeScalarPairV1 {
                         tag: builder.block_params(merge)[0],
@@ -1885,9 +1963,10 @@ impl<'a> Lowering<'a> {
                                 Ok(merged) => merged,
                                 Err(refusal) => {
                                     if std::mem::take(&mut self.scalar_operand_refused) {
-                                        if let Some(cell) = self.refused_scalar_join {
-                                            cell.set(Some(join_plan.origin));
-                                        }
+                                        self.stand_in_for_refused_arm(
+                                            builder, merge, &join_plan, refusal,
+                                        )?;
+                                        continue;
                                     }
                                     return Err(refusal);
                                 }
@@ -1911,6 +1990,13 @@ impl<'a> Lowering<'a> {
             };
             builder.switch_to_block(merge);
             match join_plan.representation {
+                JoinResultRepresentation::NativeScalarPair
+                    if self.scalar_join_was_refused(&join_plan) =>
+                {
+                    Ok(LoweringOperand::Carried(CarriedBoundaryWord {
+                        word: builder.block_params(merge)[0],
+                    }))
+                }
                 JoinResultRepresentation::NativeScalarPair => {
                     let pair = NativeScalarPairV1 {
                         tag: builder.block_params(merge)[0],

@@ -3737,7 +3737,7 @@ struct Lowering<'a> {
     /// The sole scalar-admission refusal flag; reset for each scalar operand.
     scalar_operand_refused: bool,
     /// Present on every module compile; direct inert test fixtures use None.
-    refused_scalar_join: Option<&'a std::cell::Cell<Option<StaticOriginId>>>,
+    refused_scalar_join: Option<&'a std::cell::RefCell<joins::ScalarJoinRefusals>>,
     pending_vis_record_protocol: Option<PendingVisRecordProtocol>,
     response_owner_settlements: BTreeMap<StaticResponseContinuationId, ResponseOwnerSettlement>,
     response_bracket_exits: BTreeMap<StaticResponseContinuationId, BTreeSet<BracketSettlementId>>,
@@ -8886,6 +8886,13 @@ impl<'a> Lowering<'a> {
                 origin,
                 owner: self.defining_emission_owner.expect("the mint gate checked this owner"),
             };
+            // The reader knows this effect by the member its producer minted,
+            // whose number and captures are in the record already.
+            if self.pending_vis_record_protocol.as_ref()
+                .is_some_and(|protocol| protocol.kept_members.contains(&key))
+            {
+                return Ok(());
+            }
             let relay = self.pending_vis_record_protocol.as_ref()
                 .and_then(|protocol| protocol.relays.get(&key))
                 .cloned().ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,

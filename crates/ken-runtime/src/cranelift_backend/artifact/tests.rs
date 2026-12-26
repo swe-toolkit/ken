@@ -110,10 +110,10 @@ mod define_size_capacity {
 }
 
 /// Promise: durable invariant. MEASURED: a non-admission failure with an
-/// untouched identity Cell leaves the driver at one attempt and no forced
+/// empty refusal record leaves the driver at one attempt and no forced
 /// origins. CLAIMED: only the lowerer's recorded scalar refusal retries.
 /// GAP: the separate RecursiveBackedge operand pin establishes that this
-/// particular lowerer error does not set the Cell.
+/// particular lowerer error records no refusal.
 #[test]
 fn scalar_join_feedback_does_not_retry_unmarked_recursive_backedge() {
     let mut entered = 0;
@@ -121,7 +121,7 @@ fn scalar_join_feedback_does_not_retry_unmarked_recursive_backedge() {
         compile_with_scalar_join_feedback(|forced, refused| {
             entered += 1;
             assert!(forced.is_empty());
-            assert_eq!(refused.get(), None);
+            assert!(refused.borrow().origins().is_empty());
             Err::<(), _>(crate::cranelift_backend::surface::unsupported(LoweringCause::PlannerInvariant,
                 "RecursiveBackedge",
                 "a carried word cannot mint a recursive-backedge control marker",

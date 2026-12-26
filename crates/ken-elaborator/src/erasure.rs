@@ -578,6 +578,178 @@ fn demanded_host_formals(
     Ok(demanded)
 }
 
+/// Whether `term` applies a formal of `owner`, an admitted recursive member,
+/// to all the arguments its type takes before `HostIO`. Such a formal is
+/// performed at the call and answers with its payload, as a performing member
+/// does. `depth` counts the binders between the owner's formals and `term`.
+fn host_formal_application(
+    term: &CheckedCoreBodyTerm,
+    owner: &StableSymbol,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    depth: usize,
+    host_io: &StableSymbol,
+) -> Result<bool, ErasureError> {
+    let (Some((index, arguments)), Some(declaration)) =
+        (variable_application(term), declarations.get(owner)) else { return Ok(false) };
+    if !admitted_recursive_member(semantic, owner) {
+        return Ok(false);
+    }
+    let (formals, _) = checked_host_formals(declaration)?;
+    Ok(host_answer_formal(semantic, owner, &formals, depth, index, arguments.len(), host_io)?.is_some())
+}
+
+/// A call that performs may be lowered only where its answer is read as the
+/// payload: by the host lowerer, or as the first half of a performed bind.
+/// Lowered as data it would run where it is built, and its payload would be
+/// read as a tree, or not at all. `nested` also looks inside `term`, for a term
+/// whose parts are not lowered with plans. The classification trial has no
+/// performing authority and is not checked; the lowering after it always is.
+///
+/// `ends_continuation` says that `term` ends the continuation of a host
+/// operation. A named member's call there runs when the continuation does, and
+/// the fold over the operation reads its answer as the payload, so it is
+/// lawful. A formal's call has no such reading and stays refused.
+#[allow(clippy::too_many_arguments)]
+fn refuse_host_call_as_data(
+    term: &CheckedCoreBodyTerm,
+    nested: bool,
+    ends_continuation: bool,
+    owner: &StableSymbol,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    root: &StableSymbol,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
+    native_plans: &NativeLoweringPlanCollector,
+) -> Result<(), ErasureError> {
+    let (Some(authority), Some(host_io)) =
+        (&native_plans.performed_members, &native_plans.host_answer_family)
+    else {
+        return Ok(());
+    };
+    let Some(depth) =
+        context_depth.checked_sub(branch_remap.map_or(0, |remap| remap.host_formal_base))
+    else {
+        return Err(expression_lowering_error(
+            root,
+            "host_answer_member_type",
+            "missing lexical context for HostIO member",
+        ));
+    };
+    let mut check = |term: &CheckedCoreBodyTerm, depth: usize| {
+        let performs = host_formal_application(term, owner, declarations, semantic, depth, host_io)?
+            || match declaration_application(term) {
+                Some((symbol, arity))
+                    if !ends_continuation && authority.members.contains(symbol) =>
+                {
+                    answers_host_io(
+                        symbol, arity, declarations, semantic, root, host_io, Some(&authority.ret),
+                    )?
+                }
+                _ => false,
+            };
+        if performs {
+            return Err(expression_lowering_error(
+                root,
+                "host_computation_as_data",
+                format!(
+                    "the call at checked path {path:?} performs a HostIO computation where it is \
+                     built; native code cannot keep the computation as data"
+                ),
+            ));
+        }
+        Ok(())
+    };
+    if nested {
+        try_walk_checked_body(term, depth, &mut check)
+    } else {
+        check(term, depth)
+    }
+}
+
+/// Lower data that needs no plans: a term with no form of its own in
+/// [`lower_body_term_with_plans`], or a host operation's selected operation,
+/// its capability or one of its arguments. `native_plans` only says which
+/// calls perform.
+#[allow(clippy::too_many_arguments)]
+fn lower_data_without_plans(
+    term: &CheckedCoreBodyTerm,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    stack: &mut Vec<StableSymbol>,
+    root: &StableSymbol,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
+    native_plans: Option<&NativeLoweringPlanCollector>,
+) -> Result<RuntimeExpr, ErasureError> {
+    if let Some(plans) = native_plans {
+        let owner = stack.last().expect("expression lowering stack always has an owner");
+        refuse_host_call_as_data(
+            term, true, false, owner, declarations, semantic, root, context_depth, branch_remap,
+            path, plans,
+        )?;
+    }
+    lower_body_term_inner(term, declarations, semantic, stack, root, context_depth, branch_remap)
+}
+
+/// The declaration `term` applies, with the number of arguments.
+fn declaration_application(term: &CheckedCoreBodyTerm) -> Option<(&StableSymbol, usize)> {
+    if let Some((call, args)) = recursive_application_spine(term) {
+        Some((&call.symbol, args.len()))
+    } else {
+        direct_application_spine(term).map(|(symbol, _, args)| (symbol, args.len()))
+    }
+}
+
+/// Whether `symbol` applied to `arity` arguments has a `HostIO` type. The
+/// codomain's head is resolved through transparent aliases by checked
+/// identity, keeping HostIO itself, so a member typed through a `const` alias
+/// is found too. The head is judged by [`is_host_io_type`].
+fn answers_host_io(
+    symbol: &StableSymbol,
+    arity: usize,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    root: &StableSymbol,
+    host_io: &StableSymbol,
+    ret: Option<&StableSymbol>,
+) -> Result<bool, ErasureError> {
+    let Some(declaration) = declarations.get(symbol) else { return Ok(false) };
+    let type_error = |reason| expression_lowering_error(root, "host_answer_member_type", reason);
+    let Some(answer) = checked_core::checked_pi_codomain_through_aliases(
+        semantic, &declaration.checked_type, arity, host_io,
+    )
+    .map_err(type_error)?
+    else {
+        return Ok(false);
+    };
+    is_host_io_type(&answer, semantic, root, host_io, ret)
+}
+
+/// Whether a checked type's head is `HostIO`, by checked identity and through
+/// transparent aliases. With `ret`, a constructor of the tree family `HostIO`
+/// unfolds to, that family counts too: a tree over one host effect is performed
+/// as well. An undecided or variable head declines: a computation reaches such a
+/// type only through a function, and [`refuse_performing_function`] checks the
+/// function where it is passed.
+fn is_host_io_type(
+    checked_type: &[u8],
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    root: &StableSymbol,
+    host_io: &StableSymbol,
+    ret: Option<&StableSymbol>,
+) -> Result<bool, ErasureError> {
+    let head = checked_core::checked_type_whnf_head(semantic, checked_type, host_io)
+        .map_err(|reason| expression_lowering_error(root, "host_answer_member_type", reason))?;
+    Ok(matches!(head, Some(checked_core::CheckedTypeWhnfHead::Symbol(head))
+        if head == *host_io
+            || ret.and_then(|ret| ret.components.split_last())
+                .is_some_and(|(_, tree)| tree == head.components)))
+}
+
 /// The formal a bare checked Variable names, `depth` binders inside its owner.
 /// A Variable bound inside the body gives a position past the last formal.
 fn named_formal(term: &CheckedCoreBodyTerm, depth: usize) -> Option<usize> {
@@ -1641,6 +1813,11 @@ fn lower_emitted_member_call(
         refuse_performing_argument(
             root, &argument, &child_path, native_plans.performed_members.as_ref(),
         )?;
+        if arity.is_none() {
+            refuse_performing_function(
+                root, &argument, &child_path, native_plans.performed_members.as_ref(),
+            )?;
+        }
         args.push(argument);
     }
     Ok(Some(RuntimeExpr::Call {
@@ -1716,13 +1893,7 @@ impl PerformedScrutinee<'_> {
         if self.thunk_scrutinee.is_some_and(|scrutinee| std::ptr::eq(scrutinee, term)) {
             return Ok(true);
         }
-        let (symbol, arity) = if let Some((call, args)) = recursive_application_spine(term) {
-            (&call.symbol, args.len())
-        } else if let Some((symbol, _, args)) = direct_application_spine(term) {
-            (symbol, args.len())
-        } else {
-            return Ok(false);
-        };
+        let Some((symbol, arity)) = declaration_application(term) else { return Ok(false) };
         if let Some(authority) = &self.plans.performed_members {
             return Ok(authority.members.contains(symbol));
         }
@@ -1732,29 +1903,11 @@ impl PerformedScrutinee<'_> {
         if !admitted_recursive_member(self.semantic, symbol) {
             return Ok(false);
         }
-        let Some(decl) = self.declarations.get(symbol) else {
-            return Ok(false);
-        };
-        let type_error = |reason| expression_lowering_error(self.root, "host_answer_member_type", reason);
-        // Resolve the codomain's head through transparent aliases by checked
-        // identity, keeping HostIO itself, so a member typed through a `const`
-        // alias classifies in this trial exactly as the real pass's authority
-        // does. An alias cycle or an undecided or variable head declines.
-        let Some(answer) = checked_core::checked_pi_codomain_through_aliases(
-            self.semantic,
-            &decl.checked_type,
-            arity,
-            &self.spine.host_io,
+        // The answer type classifies in this trial exactly as the real pass's
+        // authority does.
+        answers_host_io(
+            symbol, arity, self.declarations, self.semantic, self.root, &self.spine.host_io, None,
         )
-        .map_err(type_error)?
-        else {
-            return Ok(false);
-        };
-        Ok(matches!(
-            checked_core::checked_type_whnf_head(self.semantic, &answer, &self.spine.host_io)
-                .map_err(type_error)?,
-            Some(checked_core::CheckedTypeWhnfHead::Symbol(head)) if head == self.spine.host_io
-        ))
     }
 
     /// The static-Vis-arm admission is scoped to a self-recursive performing
@@ -2246,6 +2399,48 @@ fn refuse_performing_argument(
             format!(
                 "the call argument at checked path {path:?} performs a HostIO computation \
                  when the call is made; native code cannot defer it to where the callee uses it"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// A function that performs when it is applied may be passed only to a formal
+/// whose answer the callee reads as performed. Any other callee keeps the
+/// answer as data: natively the effect would run where the function is applied,
+/// and its payload would be read as the computation. The formal's type may not
+/// show this (`Int → a`, with `HostIO` for `a`), so the function is judged by
+/// what it does.
+///
+/// Open: a formal of the caller is only a variable here, and nothing in it shows
+/// that it performs. Handed on, bare or as `λv. step v`, to a recursive callee
+/// that keeps its answer, it is not refused and performs early
+/// (`LANG-NATIVE-HANDED-ON-STEP-PERFORMED-EARLY`).
+fn refuse_performing_function(
+    root: &StableSymbol,
+    argument: &RuntimeExpr,
+    path: &[u64],
+    authority: Option<&PerformedMemberAuthority>,
+) -> Result<(), ErasureError> {
+    /// More applications than any function takes, so that every closure the
+    /// argument can answer with is looked into.
+    const EVERY_APPLICATION: usize = usize::MAX / 2;
+    let Some(authority) = authority else {
+        return Ok(());
+    };
+    let performing = authority
+        .members
+        .iter()
+        .map(ToString::to_string)
+        .collect::<BTreeSet<_>>();
+    if runtime_expression_performs_applied(argument, EVERY_APPLICATION, &performing) {
+        return Err(expression_lowering_error(
+            root,
+            "host_computation_as_data",
+            format!(
+                "the function passed at checked path {path:?} performs a HostIO computation, but \
+                 the callee keeps its answer as data; native code cannot keep the computation as \
+                 data"
             ),
         ));
     }
@@ -2847,6 +3042,9 @@ struct PerformedMemberAuthority {
 #[derive(Clone)]
 struct NativeLoweringPlanCollector {
     performed_members: Option<PerformedMemberAuthority>,
+    /// Set for the one term lowered next, when it ends the continuation of a
+    /// host operation lowered as data. See [`refuse_host_call_as_data`].
+    ends_host_continuation: bool,
     host_scrutinee_spine: Option<CheckedHostSpineV1>,
     host_answer_family: Option<StableSymbol>,
     /// The host spine while a HostIO root is lowered. Arity-0 HostIO formals
@@ -3069,6 +3267,7 @@ impl NativeLoweringPlanCollector {
             .collect();
         Self {
             performed_members: None,
+            ends_host_continuation: false,
             host_scrutinee_spine: None,
             host_answer_family: None,
             host_thunk_spine: None,
@@ -3158,20 +3357,20 @@ impl NativeLoweringPlanCollector {
         Ok(self)
     }
 
-    /// True iff `scrutinee` holds a registered Finalizer for `owner` whose
-    /// region's Acquire node is not also in `scrutinee`: lowering it in
+    /// True iff `term` holds a registered Finalizer for `owner` whose
+    /// region's Acquire node is not also in `term`: lowering it in
     /// direct style would split that region, sending its release to the
     /// static Effect route while its acquire stays outside.
-    fn scrutinee_splits_region(
+    fn splits_region(
         &self,
         owner: &StableSymbol,
-        scrutinee: &CheckedCoreBodyTerm,
+        term: &CheckedCoreBodyTerm,
     ) -> bool {
         if self.bracket_acquire_of.is_empty() {
             return false;
         }
         let mut nodes = BTreeSet::new();
-        checked_subterm_any(scrutinee, &mut |subterm| {
+        checked_subterm_any(term, &mut |subterm| {
             if let CheckedCoreBodyTerm::ConstructorReference(constructor) = subterm {
                 if let Some(node_id) = constructor.checked_node_id {
                     nodes.insert((owner.clone(), node_id));
@@ -3184,6 +3383,44 @@ impl NativeLoweringPlanCollector {
                 .get(node)
                 .is_some_and(|acquire| !nodes.contains(acquire))
         })
+    }
+
+    /// True iff lowering the host computation `term` in direct style reaches
+    /// a registered Finalizer: the static Effect route refuses one. Follows
+    /// the places that lowering goes on to: a `let`'s body, a `Vis`'s
+    /// continuation and a match's arms. A match's own scrutinee is not such a
+    /// place; it chooses its route itself.
+    fn ends_in_a_release(
+        &self,
+        owner: &StableSymbol,
+        term: &CheckedCoreBodyTerm,
+        spine: &CheckedHostSpineV1,
+    ) -> bool {
+        match term {
+            CheckedCoreBodyTerm::Lambda { body, .. } | CheckedCoreBodyTerm::Let { body, .. } => {
+                self.ends_in_a_release(owner, body, spine)
+            }
+            CheckedCoreBodyTerm::Match(view) => view
+                .branches
+                .iter()
+                .any(|branch| self.ends_in_a_release(owner, &branch.method, spine)),
+            _ => {
+                let Some((constructor, args)) = constructor_application_spine(term) else {
+                    return false;
+                };
+                let (true, [.., operation, continuation]) =
+                    (constructor.symbol == spine.vis, args.as_slice())
+                else {
+                    return false;
+                };
+                checked_subterm_any(operation, &mut |subterm| {
+                    matches!(subterm, CheckedCoreBodyTerm::ConstructorReference(constructor)
+                        if constructor.checked_node_id.is_some_and(|node_id| {
+                            self.bracket_acquire_of.contains_key(&(owner.clone(), node_id))
+                        }))
+                }) || self.ends_in_a_release(owner, continuation, spine)
+            }
+        }
     }
 
     fn consume_bracket_constructor(
@@ -5368,6 +5605,11 @@ fn lower_body_term_with_plans(
         .last()
         .expect("expression lowering stack always has an owner")
         .clone();
+    let ends_continuation = std::mem::take(&mut native_plans.ends_host_continuation);
+    refuse_host_call_as_data(
+        term, false, ends_continuation, &owner, declarations, semantic, root, context_depth,
+        branch_remap, path, native_plans,
+    )?;
     if let Some((slot_template_id, ih_node_id, arguments)) =
         computational_ih_application_spine(term, branch_remap)
     {
@@ -5608,6 +5850,7 @@ fn lower_body_term_with_plans(
                 stack.push(symbol.clone());
                 let mut child_path = path.to_vec();
                 child_path.extend([12, ken_runtime::fnv1a_64(symbol.to_string().as_bytes())]);
+                native_plans.ends_host_continuation = ends_continuation;
                 let lowered = lower_body_term_with_plans(
                     body,
                     declarations,
@@ -5674,6 +5917,12 @@ fn lower_body_term_with_plans(
             }
             let mut child_path = path.to_vec();
             child_path.extend([13, index as u64]);
+            native_plans.ends_host_continuation = index + 1 == runtime_arguments.len()
+                && matches!(**argument, CheckedCoreBodyTerm::Lambda { .. })
+                && native_plans
+                    .host_scrutinee_spine
+                    .as_ref()
+                    .is_some_and(|spine| spine.vis == constructor.symbol);
             args.push(lower_body_term_with_plans(
                 argument,
                 declarations,
@@ -5716,6 +5965,7 @@ fn lower_body_term_with_plans(
                 .cloned()
                 .unwrap_or_default()
                 .enter_binding(*erased_parameter);
+            native_plans.ends_host_continuation = ends_continuation;
             Ok(RuntimeExpr::LexicalClosure {
                 captures: (0..runtime_depth)
                     .map(|index| RuntimeExpr::Var(index as u32))
@@ -5809,6 +6059,7 @@ fn lower_body_term_with_plans(
                 .cloned()
                 .unwrap_or_default()
                 .enter_binding(*erased_value);
+            native_plans.ends_host_continuation = ends_continuation;
             let lowered_body = lower_body_term_with_plans(
                 body,
                 declarations,
@@ -5918,6 +6169,7 @@ fn lower_body_term_with_plans(
                 if convoy_binders != 0 {
                     branch_path.push(14);
                 }
+                native_plans.ends_host_continuation = ends_continuation;
                 let body = lower_body_term_with_plans(
                     method,
                     declarations,
@@ -6051,6 +6303,7 @@ fn lower_body_term_with_plans(
                 if convoy_binders != 0 {
                     branch_path.push(14);
                 }
+                native_plans.ends_host_continuation = ends_continuation;
                 let body = lower_body_term_with_plans(
                     method,
                     declarations,
@@ -6131,7 +6384,7 @@ fn lower_body_term_with_plans(
                 }),
             )
         }
-        _ => lower_body_term_inner(
+        _ => lower_data_without_plans(
             term,
             declarations,
             semantic,
@@ -6139,6 +6392,8 @@ fn lower_body_term_with_plans(
             root,
             context_depth,
             branch_remap,
+            path,
+            Some(&*native_plans),
         ),
     }
 }
@@ -6257,14 +6512,27 @@ fn lower_checked_host_computation(
         return Ok(lower_unreachable(&owner));
     }
     // Normalization keeps a `let` only for a computation that can fault
-    // (`42 §2`): run it here, before the host computation it scopes.
+    // (`42 §2`): run it here, before the host computation it scopes. Binding a
+    // HostIO value does not perform it, but lowering one here would.
     if let CheckedCoreBodyTerm::Let {
+        value_type,
         value,
         body,
         erased_value: false,
-        ..
     } = term
     {
+        if native_plans.as_deref().is_some_and(|plans| plans.performed_members.is_some())
+            && is_host_io_type(value_type, semantic, root, &spine.host_io, Some(&spine.ret))?
+        {
+            return Err(expression_lowering_error(
+                root,
+                "host_computation_as_data",
+                format!(
+                    "the `let` at checked path {path:?} binds a HostIO computation; native code \
+                     would perform it there and cannot keep it as data"
+                ),
+            ));
+        }
         let mut value_path = path.to_vec();
         value_path.push(17);
         let mut body_path = path.to_vec();
@@ -6375,6 +6643,7 @@ fn lower_checked_host_computation(
                 parent_oriented_frame,
             )?;
             refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+            refuse_performing_function(root, &argument, &argument_path, authority.as_ref())?;
             args.push(argument);
         }
         let callee = RuntimeExpr::Var(u32::try_from(runtime_index).map_err(|_| {
@@ -6397,406 +6666,20 @@ fn lower_checked_host_computation(
         });
     }
     if let CheckedCoreBodyTerm::Match(view) = term {
-        reject_level_args_for_family(root, &view.level_args, semantic, &view.family_symbol)?;
-        let computational = match_uses_computational_recursive_hypothesis(view, root)?;
-        // Left-nested bind: lower the inner bind in direct style, so its bare
-        // recursive hypothesis takes the checked host Vis-continuation route
-        // instead of escaping as data, then bind the Ret payload. Only a
-        // scrutinee that is a match on the outer view's own family (checked
-        // identity) is a bind of a bind; a data case-split whose arms are host
-        // computations keeps main's selected-pending-call route. A scrutinee
-        // that holds a region's Finalizer but not its Acquire keeps the data
-        // route: in direct style that release would reach the static Effect
-        // route outside its acquire. A whole region in the scrutinee reroutes;
-        // its Acquire then takes the static acquire route.
-        let left_nested_ret = match native_plans.as_deref() {
-            Some(plans)
-                if computational
-                    && matches!(&*view.scrutinee,
-                        CheckedCoreBodyTerm::Match(inner) if inner.family_symbol == view.family_symbol) =>
-            {
-                left_nested_bind_ret_branch(view, spine)
-                    .filter(|_| !plans.scrutinee_splits_region(&owner, &view.scrutinee))
-            }
-            _ => None,
-        };
-        if let (Some(ret_branch), Some(plans)) = (left_nested_ret, native_plans.as_deref_mut()) {
-            // Retire first, so the per-owner match ordinals are unchanged.
-            plans.retire_performed_bind_match(&owner, view)?;
-            let mut scrutinee_path = path.to_vec();
-            scrutinee_path.push(0);
-            let call = lower_checked_host_computation(
-                &view.scrutinee,
-                declarations,
-                semantic,
-                stack,
-                root,
-                context_depth,
-                spine,
-                branch_remap,
-                &scrutinee_path,
-                native_plans.as_deref_mut(),
-                parent_oriented_frame,
-            )?;
-            let branch = &view.branches[ret_branch];
-            let method =
-                peel_match_branch_method(&branch.method, 1, root, &branch.constructor.symbol)?;
-            let remap =
-                branch_remap.cloned().unwrap_or_default().enter_match(1, 0, computational, Vec::new());
-            let mut body_path = path.to_vec();
-            body_path.extend([1, ret_branch as u64]);
-            let body = lower_checked_host_computation(
-                method,
-                declarations,
-                semantic,
-                stack,
-                root,
-                context_depth + 1,
-                spine,
-                Some(&remap),
-                &body_path,
-                native_plans.as_deref_mut(),
-                parent_oriented_frame,
-            )?;
-            return Ok(RuntimeExpr::Let { value: Box::new(call), body: Box::new(body) });
-        }
-        if let Some(plans) = native_plans.as_deref_mut() {
-            let mut scrutinee_path = path.to_vec();
-            scrutinee_path.push(0);
-            if let Some((call, ret_branch)) = performed_bind_call(
-                view,
-                computational,
-                declarations,
-                semantic,
-                stack,
-                root,
-                context_depth,
-                branch_remap,
-                &scrutinee_path,
-                plans,
-                parent_oriented_frame,
-                Some(spine),
-            )? {
-                let branch = &view.branches[ret_branch];
-                let method =
-                    peel_match_branch_method(&branch.method, 1, root, &branch.constructor.symbol)?;
-                let remap = branch_remap.cloned().unwrap_or_default().enter_match(
-                    1,
-                    0,
-                    computational,
-                    Vec::new(),
-                );
-                let body = lower_checked_host_computation(
-                    method,
-                    declarations,
-                    semantic,
-                    stack,
-                    root,
-                    context_depth + 1,
-                    spine,
-                    Some(&remap),
-                    &{
-                        let mut p = path.to_vec();
-                        p.extend([1, ret_branch as u64]);
-                        p
-                    },
-                    native_plans.as_deref_mut(),
-                    parent_oriented_frame,
-                )?;
-                return Ok(RuntimeExpr::Let {
-                    value: Box::new(call),
-                    body: Box::new(body),
-                });
-            }
-            // Rule two on the host route: the same shared gate as the body
-            // route, so a split bind reached through host lowering is consumed
-            // in direct style instead of falling to the data route.
-            let thunk_scrutinee = plans.host_thunk_spine.is_some()
-                && owner_thunk_formal(
-                    &view.scrutinee,
-                    &owner,
-                    declarations,
-                    semantic,
-                    context_depth,
-                    branch_remap,
-                    &spine.host_io,
-                )?
-                .is_some();
-            if let Some(ret_branch) = performed_split_bind_ret(
-                view,
-                computational,
-                declarations,
-                semantic,
-                &*plans,
-                spine,
-                &owner,
-                root,
-                RuleTwoRoute::Host,
-                thunk_scrutinee,
-            )? {
-                // Retire first, so the per-owner match ordinals are unchanged.
-                plans.retire_performed_bind_match(&owner, view)?;
-                let call = lower_checked_host_computation(
-                    &view.scrutinee,
-                    declarations,
-                    semantic,
-                    stack,
-                    root,
-                    context_depth,
-                    spine,
-                    branch_remap,
-                    &scrutinee_path,
-                    native_plans.as_deref_mut(),
-                    parent_oriented_frame,
-                )?;
-                let branch = &view.branches[ret_branch];
-                let method =
-                    peel_match_branch_method(&branch.method, 1, root, &branch.constructor.symbol)?;
-                let remap = branch_remap.cloned().unwrap_or_default().enter_match(
-                    1,
-                    0,
-                    computational,
-                    Vec::new(),
-                );
-                let mut body_path = path.to_vec();
-                body_path.extend([1, ret_branch as u64]);
-                let body = lower_checked_host_computation(
-                    method,
-                    declarations,
-                    semantic,
-                    stack,
-                    root,
-                    context_depth + 1,
-                    spine,
-                    Some(&remap),
-                    &body_path,
-                    native_plans.as_deref_mut(),
-                    parent_oriented_frame,
-                )?;
-                return Ok(RuntimeExpr::Let {
-                    value: Box::new(call),
-                    body: Box::new(body),
-                });
-            }
-        }
-        if let Some(plans) = native_plans.as_deref_mut() {
-            let case_owner = plans.plan_declaration(&owner).to_string();
-            plans
-                .oriented
-                .case_split_paths
-                .insert((case_owner, path.to_vec()));
-        }
-        let pending_oriented_frame = if computational {
-            native_plans
-                .as_deref_mut()
-                .map(|plans| {
-                    let plan_owner = plans.plan_declaration(&owner);
-                    plans
-                        .oriented
-                        .begin_match(&plan_owner, path, parent_oriented_frame, view)
-                })
-                .transpose()?
-                .flatten()
-        } else {
-            None
-        };
-        let nested_oriented_parent = pending_oriented_frame
-            .as_ref()
-            .map(|pending| pending.frame_id)
-            .or(parent_oriented_frame);
-        let branch_slot_templates = if let (Some(plans), Some(pending)) =
-            (native_plans.as_deref_mut(), pending_oriented_frame.as_ref())
-        {
-            plans.consume_computational_ih_slots(&owner, view, path, pending.frame_id)?
-        } else {
-            vec![Vec::new(); view.branches.len()]
-        };
-        let scrutinee = if let Some(plans) = native_plans.as_deref_mut() {
-            let mut scrutinee_path = path.to_vec();
-            scrutinee_path.push(0);
-            // Certify only while classifying. In the real pass, performed_bind_call
-            // consumes performing binds, and data calls here must stay uncertified.
-            let scrutinee_spine = plans.performed_members.is_none().then_some(spine);
-            let emitted_call = if computational {
-                lower_emitted_member_call(
-                    &view.scrutinee,
-                    declarations,
-                    semantic,
-                    stack,
-                    root,
-                    context_depth,
-                    branch_remap,
-                    &scrutinee_path,
-                    plans,
-                    nested_oriented_parent,
-                    scrutinee_spine,
-                )?
-            } else {
-                None
-            };
-            match emitted_call {
-                Some(call) => call,
-                None => {
-                    let saved = plans.host_scrutinee_spine.replace(spine.clone());
-                    let lowered = lower_body_term_with_plans(
-                        &view.scrutinee,
-                        declarations,
-                        semantic,
-                        stack,
-                        root,
-                        context_depth,
-                        branch_remap,
-                        &scrutinee_path,
-                        plans,
-                        nested_oriented_parent,
-                    );
-                    plans.host_scrutinee_spine = saved;
-                    lowered?
-                }
-            }
-        } else {
-            lower_body_term_inner(
-                &view.scrutinee,
-                declarations,
-                semantic,
-                stack,
-                root,
-                context_depth,
-                branch_remap,
-            )?
-        };
-        let mut cases = Vec::with_capacity(view.branches.len());
-        for (branch_index, branch) in view.branches.iter().enumerate() {
-            let constructor = view.runtime_constructor(branch_index);
-            reject_level_args_for_family(
-                root,
-                &constructor.level_args,
-                semantic,
-                &constructor.family_symbol,
-            )?;
-            require_expression_supported(
-                root,
-                &constructor.family_symbol,
-                &constructor.family_lowerability,
-                "data_lowerability_blocked",
-            )?;
-            require_expression_supported(
-                root,
-                &constructor.symbol,
-                &constructor.constructor_lowerability,
-                "constructor_lowerability_blocked",
-            )?;
-            let slot_markers = branch_slot_templates[branch_index].clone();
-            let slot_templates = slot_markers
-                .iter()
-                .map(|(slot_template_id, _)| *slot_template_id)
-                .collect::<Vec<_>>();
-            let checked_occurrence_paths = slot_markers
-                .into_iter()
-                .map(|(_, path)| path)
-                .collect::<Vec<_>>();
-            let (method, source_binders, remap) = enter_match_branch_with_lifted_positions(
-                &branch.method,
-                &branch.constructor,
-                constructor,
-                view.lifted_host_positions(branch_index),
-                computational,
-                slot_templates.clone(),
-                view.convoy_erased_proof_binder,
-                branch_remap,
-                root,
-            )?;
-            let body = lower_checked_host_computation(
-                method,
-                declarations,
-                semantic,
-                stack,
-                root,
-                context_depth + source_binders,
-                spine,
-                Some(&remap),
-                &{
-                    let mut p = path.to_vec();
-                    p.extend([1, branch_index as u64]);
-                    p
-                },
-                native_plans.as_deref_mut(),
-                nested_oriented_parent,
-            )?;
-            let body = if slot_templates.is_empty() {
-                body
-            } else {
-                RuntimeExpr::CheckedComputationalIHSlots {
-                    slot_template_ids: slot_templates,
-                    checked_occurrence_paths,
-                    body: Box::new(body),
-                }
-            };
-            let plan_owner = native_plans
-                .as_deref()
-                .map_or_else(|| owner.clone(), |plans| plans.plan_declaration(&owner));
-            cases.push((constructor, runtime_lifted_host_positions(view, branch_index, &plan_owner), body));
-        }
-        let default = RuntimeTrap {
-            code: RuntimeTrapCode::PatternMatchFailure,
-            message: "checked HostIO match had no constructor arm".to_string(),
-        };
-        let runtime = if computational {
-            RuntimeExpr::ComputationalMatch {
-                scrutinee: Box::new(scrutinee),
-                cases: cases
-                    .into_iter()
-                    .map(|(constructor, lifted_host_positions, body)| RuntimeComputationalMatchCase {
-                        constructor: constructor.symbol.to_string(),
-                        argument_binders: constructor.argument_count,
-                        recursive_positions: constructor.recursive_positions.clone(),
-                        lifted_host_positions,
-                        body,
-                    })
-                    .collect(),
-                default,
-            }
-        } else {
-            RuntimeExpr::Match {
-                scrutinee: Box::new(scrutinee),
-                cases: cases
-                    .into_iter()
-                    .map(|(constructor, _, body)| RuntimeMatchCase {
-                        constructor: constructor.symbol.to_string(),
-                        binders: constructor.argument_count,
-                        body,
-                    })
-                    .collect(),
-                default,
-                borrowed_lane: checked_match_borrowed_lane(view, root)?,
-            }
-        };
-        let join_site = native_plans
-            .as_deref_mut()
-            .and_then(|plans| plans.joins.as_mut())
-            .map(|joins| joins.record_match(root, path, view, &runtime, semantic))
-            .transpose()?
-            .flatten();
-        let runtime = if let Some(pending) = pending_oriented_frame {
-            let frame_id = native_plans
-                .as_deref_mut()
-                .expect("pending oriented frame has its collector")
-                .oriented
-                .finish_match(pending, &runtime)?;
-            RuntimeExpr::CheckedSubcontinuationFrame {
-                frame_id,
-                body: Box::new(runtime),
-            }
-        } else {
-            runtime
-        };
-        return Ok(match join_site {
-            Some(site_id) => RuntimeExpr::CheckedJoinSite {
-                site_id,
-                body: Box::new(runtime),
-            },
-            None => runtime,
-        });
+        return lower_checked_host_match(
+            view,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth,
+            spine,
+            branch_remap,
+            path,
+            native_plans,
+            parent_oriented_frame,
+            &[],
+        );
     }
     if let Some((symbol, level_args, arguments)) = direct_application_spine(term) {
         reject_level_args(root, level_args)?;
@@ -6857,6 +6740,9 @@ fn lower_checked_host_computation(
                         return Err(refuse_uncertified_host_argument(root, symbol, argument_index));
                     }
                     refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+                    if arity.is_none() {
+                        refuse_performing_function(root, &argument, &argument_path, authority.as_ref())?;
+                    }
                     values.push(argument);
                 }
                 let mut inner_remap = branch_remap.cloned().unwrap_or_default();
@@ -7124,7 +7010,7 @@ fn lower_checked_host_computation(
             let decoded = match select_checked_host_operation(operation_term, &entry, spine, root, true)? {
                 CheckedHostOperationSelection::Static(decoded) => decoded,
                 CheckedHostOperationSelection::RuntimeSelected => {
-                    let operation = lower_body_term_inner(
+                    let operation = lower_data_without_plans(
                         operation_term,
                         declarations,
                         semantic,
@@ -7132,6 +7018,8 @@ fn lower_checked_host_computation(
                         root,
                         context_depth,
                         branch_remap,
+                        path,
+                        native_plans.as_deref(),
                     )?;
                     return lower_runtime_selected_host_operation(
                         operation,
@@ -7179,7 +7067,7 @@ fn lower_checked_host_computation(
                             "FS operation is missing its live capability operand",
                         )
                     })?;
-                    let value = lower_body_term_inner(
+                    let value = lower_data_without_plans(
                         cap,
                         declarations,
                         semantic,
@@ -7187,6 +7075,8 @@ fn lower_checked_host_computation(
                         root,
                         context_depth,
                         branch_remap,
+                        path,
+                        native_plans.as_deref(),
                     )?;
                     (
                         Some(RuntimeCapabilityUse {
@@ -7216,7 +7106,7 @@ fn lower_checked_host_computation(
             let args = semantic_args
                 .iter()
                 .map(|argument| {
-                    lower_body_term_inner(
+                    lower_data_without_plans(
                         argument,
                         declarations,
                         semantic,
@@ -7224,6 +7114,8 @@ fn lower_checked_host_computation(
                         root,
                         context_depth,
                         branch_remap,
+                        path,
+                        native_plans.as_deref(),
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -7304,6 +7196,9 @@ fn lower_checked_host_computation(
                     return Err(refuse_uncertified_host_argument(root, &view.symbol, argument_index));
                 }
                 refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+                if arity.is_none() {
+                    refuse_performing_function(root, &argument, &argument_path, authority.as_ref())?;
+                }
                 Ok(argument)
             })
             .collect::<Result<Vec<_>, ErasureError>>()?;
@@ -7344,6 +7239,7 @@ fn lower_checked_host_computation(
                         branch_remap, &argument_path, native_plans.as_deref_mut(), parent_oriented_frame,
                     )?;
                     refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+                    refuse_performing_function(root, &argument, &argument_path, authority.as_ref())?;
                     callee = apply_runtime_callee(callee, vec![argument]);
                 }
                 return Ok(callee);
@@ -7355,6 +7251,567 @@ fn lower_checked_host_computation(
         "unrecognized_checked_host_computation",
         "normalized HostIO body is neither identity-checked Ret nor Vis",
     ))
+}
+
+/// The Ret branch of an outer bind that must run inside its scrutinee's Ret
+/// arm: `bind (bind m k1) k2` where `m` holds a region's Finalizer but not its
+/// Acquire. Keyed on checked shape and region identity only, so both erasure
+/// passes decide alike. Two kinds of step are excluded, because a release would
+/// take the static Effect route: a `k1` or `k2` that holds a release without
+/// its Acquire, and one that ends in a whole bracket no bind consumes.
+fn split_left_nested_bind_ret(
+    view: &checked_core::CheckedCoreMatchView,
+    computational: bool,
+    owner: &StableSymbol,
+    spine: &CheckedHostSpineV1,
+    plans: Option<&NativeLoweringPlanCollector>,
+    root: &StableSymbol,
+) -> Result<Option<usize>, ErasureError> {
+    let (true, Some(plans), CheckedCoreBodyTerm::Match(inner)) =
+        (computational, plans, &*view.scrutinee)
+    else {
+        return Ok(None);
+    };
+    if inner.family_symbol != view.family_symbol
+        || !match_uses_computational_recursive_hypothesis(inner, root)?
+    {
+        return Ok(None);
+    }
+    let (Some(outer_ret), Some(inner_ret)) = (
+        left_nested_bind_ret_branch(view, spine),
+        left_nested_bind_ret_branch(inner, spine),
+    ) else {
+        return Ok(None);
+    };
+    let runs_in_direct_style = |step: &CheckedCoreBodyTerm| {
+        !plans.splits_region(owner, step) && !plans.ends_in_a_release(owner, step, spine)
+    };
+    Ok((plans.splits_region(owner, &inner.scrutinee)
+        && runs_in_direct_style(&inner.branches[inner_ret].method)
+        && runs_in_direct_style(&view.branches[outer_ret].method))
+        .then_some(outer_ret))
+}
+
+/// The outer bind of a left-nested pair `bind (bind m k1) k2`, to be run after
+/// the Ret arm of the inner one. Its Ret method keeps the occurrence path and
+/// the binders of the place it was checked in.
+#[derive(Clone, Copy)]
+struct AfterRet<'a> {
+    view: &'a checked_core::CheckedCoreMatchView,
+    ret_branch: usize,
+    path: &'a [u64],
+    context_depth: usize,
+    branch_remap: Option<&'a BranchBinderRemap>,
+}
+
+/// These routes consume the match whole and have no Ret arm to continue in.
+fn refuse_dropped_after_ret(
+    root: &StableSymbol,
+    after: &[AfterRet<'_>],
+) -> Result<(), ErasureError> {
+    if after.is_empty() {
+        return Ok(());
+    }
+    Err(expression_lowering_error(
+        root,
+        "left_nested_bind_continuation_dropped",
+        "the outer step of a left-nested bind reached a route that does not run it",
+    ))
+}
+
+/// Lowers a match in host-computation position. `after` holds the outer binds
+/// that continue from this match's Ret arm, the outermost first; it is empty
+/// unless this match is the scrutinee of a left-nested bind.
+#[allow(clippy::too_many_arguments)]
+fn lower_checked_host_match(
+    view: &checked_core::CheckedCoreMatchView,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    stack: &mut Vec<StableSymbol>,
+    root: &StableSymbol,
+    context_depth: usize,
+    spine: &CheckedHostSpineV1,
+    branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
+    mut native_plans: Option<&mut NativeLoweringPlanCollector>,
+    parent_oriented_frame: Option<u64>,
+    after: &[AfterRet<'_>],
+) -> Result<RuntimeExpr, ErasureError> {
+    let owner = stack
+        .last()
+        .expect("expression lowering stack always has an owner")
+        .clone();
+    reject_level_args_for_family(root, &view.level_args, semantic, &view.family_symbol)?;
+    let computational = match_uses_computational_recursive_hypothesis(view, root)?;
+    // Left-nested bind: lower the inner bind in direct style, so its bare
+    // recursive hypothesis takes the checked host Vis-continuation route
+    // instead of escaping as data, then bind the Ret payload. Only a
+    // scrutinee that is a match on the outer view's own family (checked
+    // identity) is a bind of a bind; a data case-split whose arms are host
+    // computations keeps main's selected-pending-call route. A scrutinee
+    // that holds a region's Finalizer but not its Acquire is excluded here:
+    // in direct style that release would reach the static Effect route
+    // outside its acquire. A whole region in the scrutinee reroutes; its
+    // Acquire then takes the static acquire route.
+    let left_nested_ret = match native_plans.as_deref() {
+        Some(plans)
+            if computational
+                && matches!(&*view.scrutinee,
+                    CheckedCoreBodyTerm::Match(inner) if inner.family_symbol == view.family_symbol) =>
+        {
+            left_nested_bind_ret_branch(view, spine)
+                .filter(|_| !plans.splits_region(&owner, &view.scrutinee))
+        }
+        _ => None,
+    };
+    // A scrutinee that splits a region stays on the data route, which cannot
+    // resume the outer bind when the inner step returns without an effect. By
+    // associativity, `bind (bind m k1) k2` is `bind m (λx. bind (k1 x) k2)`:
+    // lower the inner match alone and run `k2` at the end of its Ret arm. The
+    // release stays in `m`, so it still precedes both steps.
+    if let (Some(ret_branch), CheckedCoreBodyTerm::Match(inner), Some(plans)) = (
+        split_left_nested_bind_ret(view, computational, &owner, spine, native_plans.as_deref(), root)?,
+        &*view.scrutinee,
+        native_plans.as_deref_mut(),
+    ) {
+        // Retire first, so the per-owner match ordinals are unchanged: the
+        // inner Vis arm that now follows `k2` holds no match.
+        plans.retire_performed_bind_match(&owner, view)?;
+        let mut scrutinee_path = path.to_vec();
+        scrutinee_path.push(0);
+        let mut after = after.to_vec();
+        after.push(AfterRet { view, ret_branch, path, context_depth, branch_remap });
+        return lower_checked_host_match(
+            inner,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth,
+            spine,
+            branch_remap,
+            &scrutinee_path,
+            native_plans,
+            parent_oriented_frame,
+            &after,
+        );
+    }
+    if let (Some(ret_branch), Some(plans)) = (left_nested_ret, native_plans.as_deref_mut()) {
+        refuse_dropped_after_ret(root, after)?;
+        // Retire first, so the per-owner match ordinals are unchanged.
+        plans.retire_performed_bind_match(&owner, view)?;
+        let mut scrutinee_path = path.to_vec();
+        scrutinee_path.push(0);
+        let call = lower_checked_host_computation(
+            &view.scrutinee,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth,
+            spine,
+            branch_remap,
+            &scrutinee_path,
+            native_plans.as_deref_mut(),
+            parent_oriented_frame,
+        )?;
+        let branch = &view.branches[ret_branch];
+        let method =
+            peel_match_branch_method(&branch.method, 1, root, &branch.constructor.symbol)?;
+        let remap =
+            branch_remap.cloned().unwrap_or_default().enter_match(1, 0, computational, Vec::new());
+        let mut body_path = path.to_vec();
+        body_path.extend([1, ret_branch as u64]);
+        let body = lower_checked_host_computation(
+            method,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth + 1,
+            spine,
+            Some(&remap),
+            &body_path,
+            native_plans.as_deref_mut(),
+            parent_oriented_frame,
+        )?;
+        return Ok(RuntimeExpr::Let { value: Box::new(call), body: Box::new(body) });
+    }
+    if let Some(plans) = native_plans.as_deref_mut() {
+        let mut scrutinee_path = path.to_vec();
+        scrutinee_path.push(0);
+        if let Some((call, ret_branch)) = performed_bind_call(
+            view,
+            computational,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth,
+            branch_remap,
+            &scrutinee_path,
+            plans,
+            parent_oriented_frame,
+            Some(spine),
+        )? {
+            refuse_dropped_after_ret(root, after)?;
+            let branch = &view.branches[ret_branch];
+            let method =
+                peel_match_branch_method(&branch.method, 1, root, &branch.constructor.symbol)?;
+            let remap = branch_remap.cloned().unwrap_or_default().enter_match(
+                1,
+                0,
+                computational,
+                Vec::new(),
+            );
+            let body = lower_checked_host_computation(
+                method,
+                declarations,
+                semantic,
+                stack,
+                root,
+                context_depth + 1,
+                spine,
+                Some(&remap),
+                &{
+                    let mut p = path.to_vec();
+                    p.extend([1, ret_branch as u64]);
+                    p
+                },
+                native_plans.as_deref_mut(),
+                parent_oriented_frame,
+            )?;
+            return Ok(RuntimeExpr::Let {
+                value: Box::new(call),
+                body: Box::new(body),
+            });
+        }
+        // Rule two on the host route: the same shared gate as the body
+        // route, so a split bind reached through host lowering is consumed
+        // in direct style instead of falling to the data route.
+        let thunk_scrutinee = plans.host_thunk_spine.is_some()
+            && owner_thunk_formal(
+                &view.scrutinee,
+                &owner,
+                declarations,
+                semantic,
+                context_depth,
+                branch_remap,
+                &spine.host_io,
+            )?
+            .is_some();
+        if let Some(ret_branch) = performed_split_bind_ret(
+            view,
+            computational,
+            declarations,
+            semantic,
+            &*plans,
+            spine,
+            &owner,
+            root,
+            RuleTwoRoute::Host,
+            thunk_scrutinee,
+        )? {
+            refuse_dropped_after_ret(root, after)?;
+            // Retire first, so the per-owner match ordinals are unchanged.
+            plans.retire_performed_bind_match(&owner, view)?;
+            let call = lower_checked_host_computation(
+                &view.scrutinee,
+                declarations,
+                semantic,
+                stack,
+                root,
+                context_depth,
+                spine,
+                branch_remap,
+                &scrutinee_path,
+                native_plans.as_deref_mut(),
+                parent_oriented_frame,
+            )?;
+            let branch = &view.branches[ret_branch];
+            let method =
+                peel_match_branch_method(&branch.method, 1, root, &branch.constructor.symbol)?;
+            let remap = branch_remap.cloned().unwrap_or_default().enter_match(
+                1,
+                0,
+                computational,
+                Vec::new(),
+            );
+            let mut body_path = path.to_vec();
+            body_path.extend([1, ret_branch as u64]);
+            let body = lower_checked_host_computation(
+                method,
+                declarations,
+                semantic,
+                stack,
+                root,
+                context_depth + 1,
+                spine,
+                Some(&remap),
+                &body_path,
+                native_plans.as_deref_mut(),
+                parent_oriented_frame,
+            )?;
+            return Ok(RuntimeExpr::Let {
+                value: Box::new(call),
+                body: Box::new(body),
+            });
+        }
+    }
+    if let Some(plans) = native_plans.as_deref_mut() {
+        let case_owner = plans.plan_declaration(&owner).to_string();
+        plans
+            .oriented
+            .case_split_paths
+            .insert((case_owner, path.to_vec()));
+    }
+    let pending_oriented_frame = if computational {
+        native_plans
+            .as_deref_mut()
+            .map(|plans| {
+                let plan_owner = plans.plan_declaration(&owner);
+                plans
+                    .oriented
+                    .begin_match(&plan_owner, path, parent_oriented_frame, view)
+            })
+            .transpose()?
+            .flatten()
+    } else {
+        None
+    };
+    let nested_oriented_parent = pending_oriented_frame
+        .as_ref()
+        .map(|pending| pending.frame_id)
+        .or(parent_oriented_frame);
+    let branch_slot_templates = if let (Some(plans), Some(pending)) =
+        (native_plans.as_deref_mut(), pending_oriented_frame.as_ref())
+    {
+        plans.consume_computational_ih_slots(&owner, view, path, pending.frame_id)?
+    } else {
+        vec![Vec::new(); view.branches.len()]
+    };
+    let scrutinee = if let Some(plans) = native_plans.as_deref_mut() {
+        let mut scrutinee_path = path.to_vec();
+        scrutinee_path.push(0);
+        // Certify only while classifying. In the real pass, performed_bind_call
+        // consumes performing binds, and data calls here must stay uncertified.
+        let scrutinee_spine = plans.performed_members.is_none().then_some(spine);
+        let emitted_call = if computational {
+            lower_emitted_member_call(
+                &view.scrutinee,
+                declarations,
+                semantic,
+                stack,
+                root,
+                context_depth,
+                branch_remap,
+                &scrutinee_path,
+                plans,
+                nested_oriented_parent,
+                scrutinee_spine,
+            )?
+        } else {
+            None
+        };
+        match emitted_call {
+            Some(call) => call,
+            None => {
+                let saved = plans.host_scrutinee_spine.replace(spine.clone());
+                let lowered = lower_body_term_with_plans(
+                    &view.scrutinee,
+                    declarations,
+                    semantic,
+                    stack,
+                    root,
+                    context_depth,
+                    branch_remap,
+                    &scrutinee_path,
+                    plans,
+                    nested_oriented_parent,
+                );
+                plans.host_scrutinee_spine = saved;
+                lowered?
+            }
+        }
+    } else {
+        lower_body_term_inner(
+            &view.scrutinee,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth,
+            branch_remap,
+        )?
+    };
+    let mut cases = Vec::with_capacity(view.branches.len());
+    for (branch_index, branch) in view.branches.iter().enumerate() {
+        let constructor = view.runtime_constructor(branch_index);
+        reject_level_args_for_family(
+            root,
+            &constructor.level_args,
+            semantic,
+            &constructor.family_symbol,
+        )?;
+        require_expression_supported(
+            root,
+            &constructor.family_symbol,
+            &constructor.family_lowerability,
+            "data_lowerability_blocked",
+        )?;
+        require_expression_supported(
+            root,
+            &constructor.symbol,
+            &constructor.constructor_lowerability,
+            "constructor_lowerability_blocked",
+        )?;
+        let slot_markers = branch_slot_templates[branch_index].clone();
+        let slot_templates = slot_markers
+            .iter()
+            .map(|(slot_template_id, _)| *slot_template_id)
+            .collect::<Vec<_>>();
+        let checked_occurrence_paths = slot_markers
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect::<Vec<_>>();
+        let (method, source_binders, remap) = enter_match_branch_with_lifted_positions(
+            &branch.method,
+            &branch.constructor,
+            constructor,
+            view.lifted_host_positions(branch_index),
+            computational,
+            slot_templates.clone(),
+            view.convoy_erased_proof_binder,
+            branch_remap,
+            root,
+        )?;
+        let body = lower_checked_host_computation(
+            method,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth + source_binders,
+            spine,
+            Some(&remap),
+            &{
+                let mut p = path.to_vec();
+                p.extend([1, branch_index as u64]);
+                p
+            },
+            native_plans.as_deref_mut(),
+            nested_oriented_parent,
+        )?;
+        let body = if constructor.symbol == spine.ret {
+            after.iter().rev().try_fold(body, |value, outer| {
+                let branch = &outer.view.branches[outer.ret_branch];
+                let method =
+                    peel_match_branch_method(&branch.method, 1, root, &branch.constructor.symbol)?;
+                // This arm's fields are in scope at run time, but the outer
+                // method was checked outside them.
+                let remap = outer
+                    .branch_remap
+                    .cloned()
+                    .unwrap_or_default()
+                    .enter_match_fields(0, source_binders, Vec::new(), Vec::new())
+                    .enter_match(1, 0, true, Vec::new());
+                let mut body_path = outer.path.to_vec();
+                body_path.extend([1, outer.ret_branch as u64]);
+                let body = lower_checked_host_computation(
+                    method,
+                    declarations,
+                    semantic,
+                    stack,
+                    root,
+                    outer.context_depth + 1,
+                    spine,
+                    Some(&remap),
+                    &body_path,
+                    native_plans.as_deref_mut(),
+                    nested_oriented_parent,
+                )?;
+                Ok::<_, ErasureError>(RuntimeExpr::Let {
+                    value: Box::new(value),
+                    body: Box::new(body),
+                })
+            })?
+        } else {
+            body
+        };
+        let body = if slot_templates.is_empty() {
+            body
+        } else {
+            RuntimeExpr::CheckedComputationalIHSlots {
+                slot_template_ids: slot_templates,
+                checked_occurrence_paths,
+                body: Box::new(body),
+            }
+        };
+        let plan_owner = native_plans
+            .as_deref()
+            .map_or_else(|| owner.clone(), |plans| plans.plan_declaration(&owner));
+        cases.push((constructor, runtime_lifted_host_positions(view, branch_index, &plan_owner), body));
+    }
+    let default = RuntimeTrap {
+        code: RuntimeTrapCode::PatternMatchFailure,
+        message: "checked HostIO match had no constructor arm".to_string(),
+    };
+    let runtime = if computational {
+        RuntimeExpr::ComputationalMatch {
+            scrutinee: Box::new(scrutinee),
+            cases: cases
+                .into_iter()
+                .map(|(constructor, lifted_host_positions, body)| RuntimeComputationalMatchCase {
+                    constructor: constructor.symbol.to_string(),
+                    argument_binders: constructor.argument_count,
+                    recursive_positions: constructor.recursive_positions.clone(),
+                    lifted_host_positions,
+                    body,
+                })
+                .collect(),
+            default,
+        }
+    } else {
+        RuntimeExpr::Match {
+            scrutinee: Box::new(scrutinee),
+            cases: cases
+                .into_iter()
+                .map(|(constructor, _, body)| RuntimeMatchCase {
+                    constructor: constructor.symbol.to_string(),
+                    binders: constructor.argument_count,
+                    body,
+                })
+                .collect(),
+            default,
+            borrowed_lane: checked_match_borrowed_lane(view, root)?,
+        }
+    };
+    let join_site = native_plans
+        .as_deref_mut()
+        .and_then(|plans| plans.joins.as_mut())
+        .map(|joins| joins.record_match(root, path, view, &runtime, semantic))
+        .transpose()?
+        .flatten();
+    let runtime = if let Some(pending) = pending_oriented_frame {
+        let frame_id = native_plans
+            .as_deref_mut()
+            .expect("pending oriented frame has its collector")
+            .oriented
+            .finish_match(pending, &runtime)?;
+        RuntimeExpr::CheckedSubcontinuationFrame {
+            frame_id,
+            body: Box::new(runtime),
+        }
+    } else {
+        runtime
+    };
+    Ok(match join_site {
+        Some(site_id) => RuntimeExpr::CheckedJoinSite {
+            site_id,
+            body: Box::new(runtime),
+        },
+        None => runtime,
+    })
 }
 
 /// Canonical ProcessTakePipe has a child and a pipe index. The checked stdin

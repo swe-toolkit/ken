@@ -5275,6 +5275,22 @@ impl StaticTransitionPlan<'_> {
             planner_error("a causal K call has no recorded emission placement"))
     }
 
+    /// Whether `identity`'s recorded placement is a transport into a unit
+    /// `emitter` is, or is emitted from inside of. The placed copy binds and
+    /// emits the call although another function planned it. `false` before the
+    /// placements are recorded.
+    pub(in crate::cranelift_backend::planning::static_transition) fn k_call_is_placed_under(
+        &self,
+        identity: &ContinuationCallIdentity,
+        emitter: Option<ContinuationEmissionOwner>,
+    ) -> Result<bool, CraneliftBackendError> {
+        match (self.k_call_placements.get(identity), emitter) {
+            (Some(KCallPlacement::Transported { destination_unit, .. }), Some(emitter)) =>
+                self.continuation_emission_chain_contains(emitter, *destination_unit),
+            _ => Ok(false),
+        }
+    }
+
     pub(in crate::cranelift_backend) fn checked_ih_environment_transport_source(
         &self,
         identity: &ContinuationCallIdentity,
@@ -5719,15 +5735,13 @@ impl StaticTransitionPlan<'_> {
         let planned = record
             .children
             .iter().take(capture_count)
-            .map(|child| {
-                child
-                    .origin
-                    .map(|origin| (child.position, origin))
-                    .ok_or_else(|| {
-                        planner_error(
-                            "a checked-IH environment field has no source occurrence in its positional run",
-                        )
-                    })
+            .map(|child| match child.origin {
+                Some(origin) => Ok((child.position, origin)),
+                // A static argument run word has no occurrence of its own; it
+                // stands at its static capture's, and refuses if the ruled run
+                // holds no such word at this position.
+                None => self.checked_ih_capture_run_coordinate(owner, seat, child.position)
+                    .map(|(_, _, _, origin)| (child.position, origin)),
             })
             .collect::<Result<Vec<_>, _>>()?;
         if planned != suffix {
@@ -6989,6 +7003,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
     // right one, is the defect this slice exists to remove, and the empty
     // children of the sibling population are why its hard-coded `Persistent`
     // agreed with a derivation run over no evidence.
+    let mut homed_relays = BTreeSet::new();
     for (key, (run, force_owners)) in checked_ih_force_emissions(plan)? {
         let seat = key.seat;
         // Refuse an arity the positional model cannot state, BEFORE building
@@ -7033,36 +7048,42 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
         // A resolved relay resumes outside the constructing activation. Its
         // continuation record must therefore own every entry input the K body
         // reads, in addition to the worker captures. The response row supplies
-        // their coordinate order, not their values.
-        let relay_inputs = plan.pending_vis_settlements.protocol.as_ref()
+        // their coordinate order, not their values. A relay names the owner that
+        // forces its environment, so each force owner reads its own relay only:
+        // two capturing workers at one seat resume with different inputs.
+        let relays_at_seat = plan.pending_vis_settlements.protocol.as_ref()
             .into_iter()
-            .flat_map(|protocol| protocol.relays.values())
-            .filter_map(|relay| match &relay.resume {
+            .flat_map(|protocol| protocol.relays.iter())
+            .filter_map(|(relay, record)| match &record.resume {
                 super::PendingVisRelayResume::Row { seat: target, row, .. }
-                    if *target == seat => Some(row.continuation_inputs()),
+                    if *target == seat => Some((*relay, row)),
                 _ => None,
             })
             .collect::<Vec<_>>();
-        if relay_inputs.windows(2).any(|pair| pair[0] != pair[1]) {
-            return Err(planner_error(
-                "two relay continuations at one checked-IH seat disagree on their entry inputs",
-            ));
-        }
-        // The relay protocol keys its resume row by seat alone, which does
-        // not name a capturing worker's ABI.
-        if key.capturing.is_some() && !relay_inputs.is_empty() {
-            let owner = force_owners.iter().next().copied().ok_or_else(|| planner_error(
-                "a checked-IH force run has no force owner",
-            ))?;
-            return Err(plan.capturing_worker_refusal(
-                owner,
-                super::closure_arguments::ClosureArgumentOwnerFamily::CheckedIhEnvironmentTransports,
-            ));
-        }
         for owner in force_owners {
             let mut owner_children = children.clone();
             let mut owner_declared = Cow::Borrowed(declared);
-            if let Some(inputs) = relay_inputs.first() {
+            let mut relay_inputs: Option<&[(u32, ContinuationSourceCoordinate, u32)]> = None;
+            for (relay, row) in relays_at_seat.iter().filter(|(relay, _)| relay.owner == owner) {
+                if row.k_capturing_worker() != key.capturing {
+                    return Err(plan.capturing_worker_refusal(
+                        owner,
+                        super::closure_arguments::ClosureArgumentOwnerFamily::CheckedIhEnvironmentTransports,
+                    ));
+                }
+                homed_relays.insert(*relay);
+                if relay_inputs.is_some_and(|inputs| inputs != row.continuation_inputs()) {
+                    plan.refuse_closure_argument_rooted(
+                        owner,
+                        super::closure_arguments::ClosureArgumentOwnerFamily::CheckedIhEnvironmentTransports,
+                    )?;
+                    return Err(planner_error(
+                        "two relay continuations at one checked-IH seat disagree on their entry inputs",
+                    ));
+                }
+                relay_inputs = Some(row.continuation_inputs());
+            }
+            if let Some(inputs) = relay_inputs {
                 let ContinuationEmissionOwner::Specialization(id) = owner else {
                     return Err(planner_error(
                         "a relay-resumable checked-IH environment cannot hold its continuation's entry input in this owner",
@@ -7145,6 +7166,24 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
                 allocation,
             });
         }
+    }
+    // A relay whose owner forces no environment at its seat would resume from a
+    // record without its entry inputs, and stop at run time.
+    for (relay, record) in plan.pending_vis_settlements.protocol.as_ref()
+        .into_iter()
+        .flat_map(|protocol| protocol.relays.iter())
+    {
+        let super::PendingVisRelayResume::Row { row, .. } = &record.resume else { continue };
+        if row.continuation_inputs().is_empty() || homed_relays.contains(relay) {
+            continue;
+        }
+        plan.refuse_closure_argument_rooted(
+            relay.owner,
+            super::closure_arguments::ClosureArgumentOwnerFamily::CheckedIhEnvironmentTransports,
+        )?;
+        return Err(planner_error(
+            "a relay resumes a checked-IH environment that its own owner does not force",
+        ));
     }
     // One governed private Record per wrapped parent field and emission owner.
     // The source parent's meet above already includes this record's possible
@@ -7384,7 +7423,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
         // Every per-S copy of a destination shares the origins the containment
         // geometry reads, so for a closure-argument-rooted source geometry only
         // says that a transport exists. The copy is the one that emitted this
-        // source: its emission-chain ancestor, by planner identity.
+        // source, by planner identity: its emission-chain ancestor, or, for a
+        // source a capturing worker emits, the unit that runs that worker's
+        // body (Architect evt_1px780zs3hvq1, 1).
         let closure_argument_rooted = matches!(
             plan.continuation_emission_root(source.emission_owner())?,
             ContinuationEmissionOwner::ClosureArgument(_)
@@ -7403,7 +7444,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
             {
                 if closure_argument_rooted {
                     geometric_hits += 1;
-                    if !plan.continuation_emission_chain_contains(source.emission_owner(), candidate.id())? {
+                    if !plan.continuation_emission_chain_contains(source.emission_owner(), candidate.id())?
+                        && plan.copied_emitting_worker(source.emission_owner(), candidate.id())?.is_none()
+                    {
                         continue;
                     }
                     lineage_hits += 1;
@@ -7437,8 +7480,8 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
             }
         }
         // A closure-argument-rooted source whose geometric destinations hold
-        // no copy, or several copies, on its own emission chain has no
-        // placement within its lineage, and refuses by name.
+        // no copy of its emitter, or several, has no placement within its
+        // lineage, and refuses by name.
         if closure_argument_rooted && geometric_hits > 0 && lineage_hits != 1 {
             plan.refuse_closure_argument_rooted(
                 source.emission_owner(),
@@ -7599,6 +7642,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
                 }
                 _ => None,
             };
+            // The capturing worker whose body the destination runs, when that
+            // worker is this source's emitter.
+            let copied_worker = plan.copied_emitting_worker(source.emission_owner(), destination.id())?;
             let mut continuation_input_morphism = Vec::new();
             let mut seen_indices = BTreeSet::new();
             for (position, input) in source.continuation_inputs()?.into_iter().enumerate() {
@@ -7628,8 +7674,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
                         CheckedIhTransportInputDestination::LexicalEnvironment(nearest_alias_index)
                     }
                     // A closure-argument-rooted source's own lexical claim: its
-                    // specialization is the source root's scope context, and
-                    // the destination is the copy placed within the source's
+                    // specialization is the source root's scope context, or the
+                    // worker whose body the destination runs, and the
+                    // destination is the copy placed within the source's
                     // lineage. It maps into the destination's lexical
                     // environment as the current-lexical claim does.
                     Some(ContinuationEnvironmentClaim::ClosureArgumentLexical {
@@ -7638,7 +7685,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
                         emission_origin,
                         lexical_environment_origin,
                         nearest_alias_index,
-                    }) if source_scope_context == Some(specialization) => {
+                    }) if source_scope_context == Some(specialization)
+                        || copied_worker == Some(specialization) =>
+                    {
                         if producer_result_origin != source.producer_result_origin()
                             || emission_origin != parent
                             || lexical_environment_origin != body
@@ -7648,6 +7697,18 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
                             ));
                         }
                         CheckedIhTransportInputDestination::LexicalEnvironment(nearest_alias_index)
+                    }
+                    // A static run word in the emitting worker's own frame,
+                    // which the destination holds at the same position.
+                    Some(ContinuationEnvironmentClaim::EntryFrame {
+                        frame: ContinuationFrameIdentity::ClosureArgument(specialization),
+                        declared_slot,
+                    }) if copied_worker == Some(specialization) => {
+                        #[cfg(feature = "px8-ds-test-support")]
+                        let declared_slot = super::closure_arguments::mutated_transport_entry_slot(declared_slot);
+                        CheckedIhTransportInputDestination::EntryFrame(plan.copied_worker_run_slot(
+                            specialization, destination.id(), input.coordinate, declared_slot,
+                        )?)
                     }
                     // Any other closure-argument claim is not owned by this
                     // transport; it refuses by name.

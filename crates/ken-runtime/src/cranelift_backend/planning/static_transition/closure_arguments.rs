@@ -43,7 +43,6 @@ pub(in crate::cranelift_backend) enum ClosureArgumentOwnerFamily {
     UnclassifiedMaterializations,
     SelectedPendingCalls,
     /// The pending returned-Vis settlement's frame owners.
-    PendingVisSettlements,
     /// A reader of the four-coordinate call selector that is not re-issued
     /// per specialization and met the per-replacement copies of one call.
     ContinuationCallSelector,
@@ -79,7 +78,6 @@ impl ClosureArgumentOwnerFamily {
             Self::PerEmitterMaterializations => "aggregates.per_emitter_materializations",
             Self::UnclassifiedMaterializations => "aggregates.unclassified_materializations",
             Self::SelectedPendingCalls => "pending.selected_pending_calls",
-            Self::PendingVisSettlements => "pending.vis_settlements",
             Self::ContinuationCallSelector => "continuations.call_selector",
             Self::ContinuationLowering => "lowering.closure_argument_continuations",
             Self::StaticClosureResponseArguments => "responses.static_closure_response_arguments",
@@ -322,6 +320,96 @@ pub fn with_closure_argument_response_row_observations<T>(
     let result = operation();
     let rows = RESPONSE_ROWS.with(|slot| slot.borrow_mut().take().expect("response row window"));
     (result, rows)
+}
+
+/// Where a transported environment's static argument run words are read.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StaticRunWordSite {
+    Application,
+    ComposedReturn,
+}
+
+/// One perturbation of a static argument run word on its way to a K call
+/// that a placement transported.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StaticRunWordMutation {
+    Exact,
+    /// Exchange the `(argument, word, slot)` of the first two static words in
+    /// the envelope this site reads.
+    SwapAt(StaticRunWordSite),
+    /// Move every transported entry slot of a static word by this many slots.
+    MoveTransportSlot(i32),
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct StaticRunWordObservations {
+    /// Each emission of a site that reads static words, and how many it reads.
+    pub reads: Vec<(StaticRunWordSite, usize)>,
+    /// How often the mutation changed something.
+    pub applied: usize,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static STATIC_RUN_WORDS: std::cell::RefCell<Option<(StaticRunWordMutation, StaticRunWordObservations)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `operation` under `mutation` and return what the static run word
+/// readers did inside it.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_static_run_word_mutation<T>(
+    mutation: StaticRunWordMutation,
+    operation: impl FnOnce() -> T,
+) -> (T, StaticRunWordObservations) {
+    STATIC_RUN_WORDS.with(|slot| {
+        assert!(slot.borrow().is_none(), "static run word windows cannot nest");
+        *slot.borrow_mut() = Some((mutation, StaticRunWordObservations::default()));
+    });
+    let result = operation();
+    let (_, observed) = STATIC_RUN_WORDS
+        .with(|slot| slot.borrow_mut().take().expect("static run word window"));
+    (result, observed)
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(in crate::cranelift_backend) fn observe_static_run_words(
+    site: StaticRunWordSite,
+    envelope: &mut [super::continuations::ContinuationOrdinaryEnvelopeRole],
+) {
+    use super::continuations::{ContinuationOrdinaryEnvelopeRole as Role, ContinuationWorkerCaptureSource as Source};
+    STATIC_RUN_WORDS.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some((mutation, observed)) = slot.as_mut() else { return };
+        let mut words = envelope.iter_mut().filter_map(|role| match role {
+            Role::WorkerCapture { source: source @ Source::StaticArgumentRun { .. }, .. } => Some(source),
+            _ => None,
+        }).collect::<Vec<_>>();
+        if words.is_empty() {
+            return;
+        }
+        observed.reads.push((site, words.len()));
+        if *mutation == StaticRunWordMutation::SwapAt(site) {
+            if let [first, second, ..] = words.as_mut_slice() {
+                std::mem::swap(*first, *second);
+                observed.applied += 1;
+            }
+        }
+    });
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn mutated_transport_entry_slot(declared_slot: u32) -> u32 {
+    STATIC_RUN_WORDS.with(|slot| match slot.borrow_mut().as_mut() {
+        Some((StaticRunWordMutation::MoveTransportSlot(by), observed)) => {
+            observed.applied += 1;
+            declared_slot.wrapping_add_signed(*by)
+        }
+        _ => declared_slot,
+    })
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -1639,6 +1727,80 @@ impl StaticTransitionPlan<'_> {
         })
     }
 
+    /// The scope context of `owner`'s emission root: the declaration
+    /// specialization whose static formals everything emitted under it sees.
+    /// `None` where the root is not a closure-argument specialization.
+    pub(in crate::cranelift_backend) fn emission_scope_context(
+        &self,
+        owner: ContinuationEmissionOwner,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        self.closure_argument_root_of(owner)?
+            .map(|root| Ok(self.closure_argument_specialization(root)?.scope_context()))
+            .transpose()
+    }
+
+    /// Whether two emission owners belong to one declaration specialization,
+    /// or neither belongs to any. A capturing worker and the declaration body
+    /// that constructs it are different roots of one scope, so a record that a
+    /// recorded placement moved from one to the other is still that scope's.
+    pub(in crate::cranelift_backend::planning) fn shares_emission_scope(
+        &self,
+        left: ContinuationEmissionOwner,
+        right: ContinuationEmissionOwner,
+    ) -> Result<bool, CraneliftBackendError> {
+        Ok(self.emission_scope_context(left)? == self.emission_scope_context(right)?)
+    }
+
+    /// The capturing worker `W` that emits `source`, when continuation unit
+    /// `destination` runs that same worker's body: the unit is the copy of the
+    /// emitting worker, under the same ABI. `None` when `source` is not emitted
+    /// by a worker directly, or the unit runs another body or another worker's.
+    pub(in crate::cranelift_backend::planning) fn copied_emitting_worker(
+        &self,
+        source: ContinuationEmissionOwner,
+        destination: super::continuations::ContinuationSpecializationId,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        let ContinuationEmissionOwner::ClosureArgument(worker) = source else { return Ok(None) };
+        let unit = self.continuation_specializations.get(destination.0 as usize)
+            .filter(|unit| unit.id == destination)
+            .ok_or_else(|| planner_error("a K-call destination names a specialization that was never interned"))?;
+        Ok((unit.key.worker.capturing_worker == Some(worker)).then_some(worker))
+    }
+
+    /// The entry slot at which `destination` holds the static run word that
+    /// worker `worker` holds at `declared_slot`. Both functions have the
+    /// worker's ABI in one order, so the position is the same; the worker's
+    /// frame calls it a capture and the destination context's a parameter.
+    /// Refuses unless `declared_slot` is the position `coordinate` names in the
+    /// worker's own frame and the destination's worker declares a static run
+    /// word there.
+    pub(in crate::cranelift_backend::planning) fn copied_worker_run_slot(
+        &self,
+        worker: ClosureArgumentSpecializationId,
+        destination: super::continuations::ContinuationSpecializationId,
+        coordinate: super::continuations::ContinuationSourceCoordinate,
+        declared_slot: u32,
+    ) -> Result<u32, CraneliftBackendError> {
+        let unit = self.continuation_specializations.get(destination.0 as usize)
+            .filter(|unit| unit.id == destination)
+            .ok_or_else(|| planner_error("a K-call destination names a specialization that was never interned"))?;
+        let named = matches!(coordinate,
+            super::continuations::ContinuationSourceCoordinate::EntryAbi {
+                source_owner, source_abi_position, ..
+            } if source_owner == self.closure_argument_function(worker)?
+                && source_abi_position == declared_slot);
+        let run_word = declared_slot.checked_sub(unit.key.worker.declared_arity)
+            .and_then(|ordinal| unit.key.worker.captures.iter().find(|capture| capture.ordinal == ordinal))
+            .is_some_and(|capture| matches!(capture.source,
+                super::continuations::ContinuationWorkerCaptureSource::StaticArgumentRun { .. }));
+        if !named || !run_word {
+            return Err(planner_error(
+                "a transported static run word's entry slot is not that word's slot in the destination's worker frame",
+            ));
+        }
+        Ok(declared_slot)
+    }
+
     /// Whether generated context `ancestor` is on `owner`'s emission chain:
     /// `owner` is `Specialization(ancestor)`, or is emitted, directly or through
     /// generated contexts, from inside it. Planner identity only; no origin.
@@ -1878,14 +2040,8 @@ impl StaticTransitionPlan<'_> {
         else {
             return Ok(None);
         };
+        let admitted = self.shares_emission_scope(record.source_owner(), record.destination_owner())?;
         let source_root = self.closure_argument_specialization(source_root)?;
-        let admitted = match self.continuation_emission_root(record.destination_owner())? {
-            ContinuationEmissionOwner::ClosureArgument(destination_root) => {
-                self.closure_argument_specialization(destination_root)?.scope_context()
-                    == source_root.scope_context()
-            }
-            _ => false,
-        };
         Ok(Some((!admitted).then_some(source_root.original_owner)))
     }
 

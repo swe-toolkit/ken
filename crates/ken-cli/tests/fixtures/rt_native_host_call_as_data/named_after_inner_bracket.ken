@@ -1,0 +1,76 @@
+-- The member's call stands after an inner buffer has closed and a write is done. It ends
+-- the continuation of that write, which native code keeps as data here.
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk, withBuffer)
+
+fn leave (n : Int) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+
+fn done (n : Int) : HostIO AFull (ResourceBodyResult Unit Int) =
+  host_pure AFull (ResourceBodyResult Unit Int) (ResourceBodyOk Unit Int n)
+
+proc say (text : Bytes) (next : HostIO AFull (ResourceBodyResult Unit Int)) : HostIO AFull (ResourceBodyResult Unit Int) visits [FS, Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    (ResourceBodyResult Unit Int)
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. next)
+
+proc act (k : Nat) (n : Int) : HostIO AFull (ResourceBodyResult Unit Int) visits [FS, Console] =
+  match k {
+    Zero ↦ say b"s\n" (done (add_int n 4));
+    Suc j ↦ act j n
+  }
+
+proc outer (n : Int) : HostIO AFull (ResourceBodyResult Unit Int) visits [FS, Console] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Int))
+    (ResourceBodyResult Unit Int)
+    (withBuffer AFull Unit Int (8 : Int) (λ_. done 1))
+    (λclosed.
+      match closed {
+        Ok (ResourceBracketOk v) ↦ say b"p\n" (act (Suc Zero) (add_int n (sub_int v 1)));
+        Ok _ ↦ done 60;
+        Err _ ↦ done 61
+      })
+
+proc loop
+      (turns : List UInt8) (n : Int)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match turns {
+    Nil ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Int))
+        ExitCode
+        (withBuffer AFull Unit Int (8 : Int) (λ_. outer n))
+        (λclosed.
+          match closed {
+            Ok (ResourceBracketOk v) ↦ leave v;
+            Ok _ ↦ leave 50;
+            Err _ ↦ leave 51
+          });
+    Cons _ rest ↦ loop rest n
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ leave 99;
+        Cons argument _ ↦
+          loop (bytes_to_list argument) (bytes_length argument)
+      }
+  }

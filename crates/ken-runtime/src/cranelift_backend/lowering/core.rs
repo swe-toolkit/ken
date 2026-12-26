@@ -2375,7 +2375,7 @@ pub(in crate::cranelift_backend) fn compile_expr_into_module<'a, M: Module>(
     let resolved = process_symbols
         .cloned()
         .unwrap_or_else(seed_only_legacy_authority);
-    let refused = std::cell::Cell::new(None);
+    let refused = Default::default();
     let mut source_exprs = BTreeMap::new();
     compile_expr_into_module_with_root_projection(
         module,
@@ -2422,7 +2422,7 @@ pub(in crate::cranelift_backend) fn compile_expr_into_object_module<'a, M: Modul
     let resolved = process_symbols
         .cloned()
         .unwrap_or_else(seed_only_legacy_authority);
-    let refused = std::cell::Cell::new(None);
+    let refused = Default::default();
     let mut source_exprs = BTreeMap::new();
     compile_expr_into_module_with_root_projection(
         module,
@@ -2475,7 +2475,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_module<'a, M: Modu
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
-    refused_scalar_join: &std::cell::Cell<Option<StaticOriginId>>,
+    refused_scalar_join: &std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
     compile_expr_into_module_with_root_projection(
@@ -2515,7 +2515,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
-    refused_scalar_join: &std::cell::Cell<Option<StaticOriginId>>,
+    refused_scalar_join: &std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
     compile_expr_into_module_with_root_projection(
@@ -2541,6 +2541,50 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
 
 #[allow(clippy::too_many_arguments)]
 fn compile_expr_into_module_with_root_projection<'a, M: Module>(
+    module: M,
+    function_name: &str,
+    linkage: Linkage,
+    expr: &'a RuntimeExpr,
+    seed_env: &'a NativeSeedEnvironment,
+    declarations: BTreeMap<&'a str, &'a RuntimeDeclaration>,
+    staged_process_input: Option<&RuntimeValue>,
+    process_mode: bool,
+    process_symbols: &crate::NativeProcessSymbols,
+    binder_ih_fields: &crate::CheckedBinderIhFields,
+    native_join_plan: Option<crate::NativeJoinPlanV1>,
+    oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
+    project_public_scalar_root: bool,
+    _root_trap_process_sentinel: bool,
+    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
+    source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
+) -> Result<CompiledModule<M>, CraneliftBackendError> {
+    let compiled = attempt_expr_into_module_with_root_projection(
+        module,
+        function_name,
+        linkage,
+        expr,
+        seed_env,
+        declarations,
+        staged_process_input,
+        process_mode,
+        process_symbols,
+        binder_ih_fields,
+        native_join_plan,
+        oriented_subcontinuation_plan,
+        project_public_scalar_root,
+        _root_trap_process_sentinel,
+        forced_carrier_joins,
+        refused_scalar_join,
+        source_exprs,
+    );
+    refused_scalar_join.borrow().outcome(compiled)
+}
+
+/// One attempt. Its result is not to be used before `ScalarJoinRefusals::outcome`
+/// has judged it: after a refused scalar join, the module holds stand-ins.
+#[allow(clippy::too_many_arguments)]
+fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     mut module: M,
     function_name: &str,
     linkage: Linkage,
@@ -2556,7 +2600,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     project_public_scalar_root: bool,
     _root_trap_process_sentinel: bool,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
-    refused_scalar_join: &'a std::cell::Cell<Option<StaticOriginId>>,
+    refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
     #[cfg(test)]
@@ -8066,7 +8110,7 @@ impl<'a> Lowering<'a> {
         let eliminator = eliminators[0];
         if let Some(row) = self
             .static_transition_plan
-            .deferred_response_at_vis(static_origin)?
+            .deferred_response_lowered_by(static_origin, self.defining_emission_owner)?
         {
             let current_owns_response = self
                 .static_transition_plan
@@ -10501,6 +10545,25 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
+    /// The source occurrence a static argument run word of a transported
+    /// environment stands at. The field is read by `ordinal`, so the word the
+    /// envelope names there must be the one the environment record holds there.
+    fn checked_ih_static_run_origin(
+        &self,
+        transport: &CheckedIhEnvironmentTransport,
+        ordinal: u32,
+        named: (u32, u32, u32),
+    ) -> Result<StaticOriginId, CraneliftBackendError> {
+        let (argument, word, slot, origin) = self.static_transition_plan
+            .checked_ih_capture_run_coordinate(transport.source_owner(), transport.seat(), ordinal)?;
+        if (argument, word, slot) != named {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                "a static argument run word disagrees with its captured environment's position",
+            ));
+        }
+        Ok(origin)
+    }
+
     /// Apply one carried Direct checked-IH environment through its exact
     /// planner-issued continuation call. The only runtime selector is the
     /// already-validated Direct route variant.
@@ -10630,26 +10693,31 @@ impl<'a> Lowering<'a> {
         let environment = self.checked_ih_transport_child(
             builder, environment.into_operand(), transport,
         )?;
+        #[cfg(feature = "px8-ds-test-support")]
+        let envelope = {
+            let mut envelope = envelope;
+            crate::cranelift_backend::planning::observe_static_run_words(
+                crate::cranelift_backend::planning::StaticRunWordSite::Application, &mut envelope);
+            envelope
+        };
         let mut captures = Vec::with_capacity(worker_capture_count);
         for role in &envelope {
             if let ContinuationOrdinaryEnvelopeRole::WorkerCapture {
                 ordinal, source, ..
             } = role
             {
-                if let ContinuationWorkerCaptureSource::StaticArgumentRun { .. } = source {
-                    return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
-                        "a checked-IH application names a closure-argument worker's static argument run word, which native lowering does not assemble",
-                    ));
-                }
-                let ContinuationWorkerCaptureSource::Lexical(origin) = source else {
-                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                let origin = match source {
+                    ContinuationWorkerCaptureSource::Lexical(origin) => *origin,
+                    ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot } =>
+                        self.checked_ih_static_run_origin(transport, *ordinal, (*argument, *word, *slot))?,
+                    ContinuationWorkerCaptureSource::Seed => return Err(unsupported(LoweringCause::PlannerInvariant,
                         "CheckedIhApplicationResult",
                         "a Direct worker capture has no lexical source occurrence",
-                    ));
+                    )),
                 };
                 let operand =
                     self.emit_carrier_field(builder, environment, *ordinal as usize)?;
-                captures.push((*ordinal, *origin, operand));
+                captures.push((*ordinal, origin, operand));
             }
         }
 
@@ -11341,7 +11409,15 @@ impl<'a> Lowering<'a> {
                 unit.worker_body_origin(),
             )
         };
+        #[cfg(feature = "px8-ds-test-support")]
+        let envelope = {
+            let mut envelope = envelope;
+            crate::cranelift_backend::planning::observe_static_run_words(
+                crate::cranelift_backend::planning::StaticRunWordSite::ComposedReturn, &mut envelope);
+            envelope
+        };
         let mut ordinary = Vec::with_capacity(envelope.len() + transport.continuation_input_count());
+        let mut suffix = Vec::new();
         for role in &envelope {
             match role {
                 ContinuationOrdinaryEnvelopeRole::NonrecursiveConstructorField { .. } => {
@@ -11354,17 +11430,16 @@ impl<'a> Lowering<'a> {
                     ordinary.push(LoweringOperand::Carried(field));
                 }
                 ContinuationOrdinaryEnvelopeRole::WorkerCapture { ordinal, source, .. } => {
-                    if let ContinuationWorkerCaptureSource::StaticArgumentRun { .. } = source {
-                        return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
-                            "a composed return names a closure-argument worker's static argument run word, which native lowering does not assemble",
-                        ));
-                    }
-                    let ContinuationWorkerCaptureSource::Lexical(_) = source else {
-                        return Err(unsupported(LoweringCause::PlannerInvariant,
+                    let origin = match source {
+                        ContinuationWorkerCaptureSource::Lexical(origin) => *origin,
+                        ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word, slot } =>
+                            self.checked_ih_static_run_origin(transport, *ordinal, (*argument, *word, *slot))?,
+                        ContinuationWorkerCaptureSource::Seed => return Err(unsupported(LoweringCause::PlannerInvariant,
                             "ComposedReturnRetKMatch",
                             "a continuation worker capture has no lexical source occurrence",
-                        ));
+                        )),
                     };
+                    suffix.push((*ordinal, origin));
                     // Means-(a): project the capture from the captured-environment
                     // carrier already present at the collapse — the same route the
                     // Direct application uses — never the InlineNoCall-absent worker.
@@ -11373,6 +11448,9 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
+        self.static_transition_plan.validate_checked_ih_capture_suffix(
+            transport.source_owner(), transport.seat(), &suffix,
+        )?;
         if inputs_view.len() != transport.continuation_input_count() {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "ComposedReturnRetKMatch",
@@ -20205,7 +20283,7 @@ impl<'a> Lowering<'a> {
         }
         if let Some(row) = self
             .static_transition_plan
-            .deferred_response_at_vis(static_origin)?
+            .deferred_response_lowered_by(static_origin, self.defining_emission_owner)?
         {
             if self
                 .static_transition_plan

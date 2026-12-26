@@ -97,7 +97,7 @@ fn reascribe_motives(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<Ter
         Term::Let { ty, val, body } => {
             let ty2 = rebuild(ty, ctx)?;
             let val2 = rebuild(val, ctx)?;
-            ctx.push((**ty).clone());
+            ctx.define(env, ty2.clone(), val2.clone())?;
             let body2 = rebuild(body, ctx);
             ctx.pop();
             Term::Let {
@@ -380,6 +380,31 @@ impl ClassifyMemo {
         let value = is_omega_classified(env, ctx, ty)?;
         table.insert(ty.clone(), value);
         Ok(value)
+    }
+
+    /// Enter a `let` body as the kernel's `Let` rules do, with the value: a
+    /// later type may spell the value where another names the variable.
+    fn under_definition<T>(
+        &mut self,
+        env: &GlobalEnv,
+        ctx: &mut Context,
+        ty: &Term,
+        val: &Term,
+        f: impl FnOnce(&mut Context, &mut Self) -> Result<T, KernelError>,
+    ) -> Result<T, KernelError> {
+        match ctx.define(env, ty.clone(), val.clone()) {
+            // The value's motives lost their ascriptions, as in `infer_node`.
+            Err(KernelError::Msg(reason)) if reason.contains("cannot infer an introduction form") => {
+                let hinted = reascribe_motives(env, &mut ctx.clone(), val)?;
+                ctx.define(env, ty.clone(), hinted)?;
+            }
+            other => other?,
+        }
+        self.scoped.push(HashMap::new());
+        let result = f(ctx, self);
+        self.scoped.pop();
+        ctx.pop();
+        result
     }
 
     fn under_binding<T>(
@@ -1359,7 +1384,8 @@ impl StrictHead<'_> {
     /// Bind what a stuck match is decided by, and then the arguments it is
     /// applied to. What is left cannot fault, so the choice can be repeated
     /// where its answer is used. A match with an arm that can itself fault is
-    /// returned as it is: that arm runs between the two.
+    /// returned as it is: that arm runs between the two. A bind is a match on a
+    /// host computation, which is performed and never bound.
     fn settle_choice(&self, ctx: &mut Context, kept: &mut Vec<Kept>, v: Term) -> Term {
         let (head, args) = peel_app(&v);
         let Term::Elim {
@@ -1385,7 +1411,11 @@ impl StrictHead<'_> {
         }
         let faults = &self.work.faults;
         let depth = ctx.len();
-        let scrut = self.field(ctx, kept, &scrut, None, faults);
+        let scrut = if Some(fam) == self.work.host_tree {
+            self.settle_performed(ctx, kept, &scrut)
+        } else {
+            self.field(ctx, kept, &scrut, None, faults)
+        };
         let by = (ctx.len() - depth) as i64;
         let w = |ts: &[Term]| ts.iter().map(|t| weaken(t, by)).collect::<Vec<_>>();
         let choice = Term::Elim {
@@ -1400,6 +1430,18 @@ impl StrictHead<'_> {
         let count = args.len();
         let call = w(&args).into_iter().fold(choice, Term::app);
         self.settle_arguments(ctx, kept, &call, count, faults)
+    }
+
+    /// The first half of a bind. It is performed where it stands, so it is not
+    /// bound itself; what chooses it still is.
+    fn settle_performed(&self, ctx: &mut Context, kept: &mut Vec<Kept>, first: &Term) -> Term {
+        let Ok(ty) = infer_node(self.checked, ctx, first) else {
+            return first.clone();
+        };
+        let depth = ctx.len();
+        let v = self.reduce(ctx, kept, first);
+        let ty = weaken(&ty, (ctx.len() - depth) as i64);
+        self.settle(ctx, kept, v, Some(ty), &self.work.faults)
     }
 
     fn field(
@@ -2199,7 +2241,7 @@ fn visit(
                 interpreter.as_deref_mut(),
             )?;
             let expected_body = inferred.as_deref().map(|t| weaken(t, 1));
-            memo.under_binding(ctx, (**ty).clone(), |ctx, memo| {
+            memo.under_definition(env, ctx, ty, val, |ctx, memo| {
                 visit(
                     env,
                     ctx,

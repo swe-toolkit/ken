@@ -17,9 +17,10 @@ mod tests;
 pub(super) mod api;
 
 use crate::cranelift_backend::surface::LoweringCause;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::cranelift_backend::lowering::joins::ScalarJoinRefusals;
 use crate::cranelift_backend::planning::StaticOriginId;
 
 #[cfg(any(test, feature = "px8-ds-test-support"))]
@@ -58,34 +59,36 @@ pub fn with_scalar_join_feedback_attempts<T>(
 }
 
 /// Lowering decides scalar admission, the planner decides representation, and
-/// a retry transfers only the refused join's identity to a fresh module.
+/// a retry transfers only the refused joins' identities to a fresh module.
 fn compile_with_scalar_join_feedback<T>(
     mut attempt: impl FnMut(
         &BTreeSet<StaticOriginId>,
-        &Cell<Option<StaticOriginId>>,
+        &RefCell<ScalarJoinRefusals>,
     ) -> Result<T, CraneliftBackendError>,
 ) -> Result<T, CraneliftBackendError> {
     let mut forced = BTreeSet::new();
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
     let mut attempts = 0;
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
     let mut refused_origins = Vec::new();
     loop {
-        attempts += 1;
-        let refused = Cell::new(None);
-        let outcome = attempt(&forced, &refused);
-        if let Err(error) = outcome {
-            if let Some(origin) = refused.get() {
-                refused_origins.push(origin.ticket_body_ordinal());
-                if forced.insert(origin) {
-                    continue;
-                }
-            }
-            #[cfg(any(test, feature = "px8-ds-test-support"))]
-            record_scalar_join_feedback(attempts, &forced, &refused_origins);
-            return Err(error);
+        let refusals = RefCell::new(ScalarJoinRefusals::default());
+        let outcome = attempt(&forced, &refusals);
+        let refusals = refusals.into_inner();
+        let known = forced.len();
+        forced.extend(refusals.origins().iter().copied());
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        {
+            attempts += 1;
+            refused_origins
+                .extend(refusals.origins().iter().map(|origin| origin.ticket_body_ordinal()));
+        }
+        if forced.len() > known {
+            continue;
         }
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_scalar_join_feedback(attempts, &forced, &refused_origins);
-        return outcome;
+        return refusals.outcome(outcome);
     }
 }
 

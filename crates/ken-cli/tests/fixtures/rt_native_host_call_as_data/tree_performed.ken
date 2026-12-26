@@ -1,0 +1,42 @@
+-- The same call, performed.
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+fn leave (n : Int) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+
+proc speak
+      (k : Nat) (n : Int)
+    : ITree ConsoleOp console_resp (Result IOError Unit)
+    visits [Console] =
+  match k {
+    Zero ↦ write ConsoleStream.Stdout b"s\n";
+    Suc j ↦ speak j n
+  }
+
+proc loop (turns : List UInt8) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  match turns {
+    Nil ↦
+      host_bind
+        AFull
+        (Result IOError Unit)
+        ExitCode
+        (host_console AFull (Result IOError Unit) (speak (Suc Zero) n))
+        (λ_. leave n);
+    Cons _ rest ↦ loop rest n
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ leave 99;
+        Cons argument _ ↦ loop (bytes_to_list argument) (bytes_length argument)
+      }
+  }

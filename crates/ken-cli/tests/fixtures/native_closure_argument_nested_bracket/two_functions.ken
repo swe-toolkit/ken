@@ -1,0 +1,114 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, BufferWindow, MkBufferWindow)
+
+import Capability.System.IO (readAt)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer,
+    withResource)
+
+const B : Type = ResourceBodyResult Unit UInt8
+
+const RP : Type = Result ResourceError ReadProgress
+
+fn ok (v : UInt8) : B = ResourceBodyOk Unit UInt8 v
+
+proc stage
+      (cap : Cap AFull) (n : Nat) (acc : UInt8) (f : UInt8 → UInt8)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match n {
+    Zero ↦ host_pure AFull ExitCode (ExitCode.Failure (f acc));
+    Suc m ↦
+      host_bind
+        AFull
+        (Result FileError (ResourceBracketResult Unit UInt8))
+        ExitCode
+        (withResource
+          AFull
+          Unit
+          UInt8
+          cap
+          (bytes_encode "payload")
+          ResourceOpenMode.ResourceRead
+          (λfile.
+            host_bind
+              AFull
+              (Result ResourceError (ResourceBracketResult Unit UInt8))
+              B
+              (withBuffer
+                AFull
+                Unit
+                UInt8
+                (16 : Int)
+                (λbuffer.
+                  host_bind
+                    AFull
+                    RP
+                    B
+                    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (5 : Int)))
+                    (λa.
+                      match a {
+                        Err _ ↦ host_pure AFull B (ok (90 : UInt8));
+                        Ok ReadProgress.ReadEof ↦ host_pure AFull B (ok (91 : UInt8));
+                        Ok (ReadProgress.ReadSome _ _) ↦
+                          host_bind
+                            AFull
+                            RP
+                            B
+                            (readAt
+                              AFull
+                              file
+                              (0 : Int)
+                              buffer
+                              (MkBufferWindow (0 : Int) (5 : Int)))
+                            (λb.
+                              match b {
+                                Err _ ↦ host_pure AFull B (ok (92 : UInt8));
+                                Ok _ ↦ host_pure AFull B (ok (f acc))
+                              })
+                      })))
+              (λo.
+                host_pure
+                  AFull
+                  B
+                  (match o {
+                    Ok (ResourceBracketOk v) ↦ ok v;
+                    Ok _ ↦ ok (60 : UInt8);
+                    Err _ ↦ ok (61 : UInt8)
+                  }))))
+        (λo.
+          match o {
+            Ok (ResourceBracketOk v) ↦ stage cap m v f;
+            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+          })
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput arguments _ _ ↦
+          match arguments {
+            Nil ↦ stage cap (Suc Zero) (9 : UInt8) (λv. v);
+            Cons _ _ ↦
+              stage
+                cap
+                (Suc (Suc Zero))
+                (7 : UInt8)
+                (λv. int_to_uint8_raw (add_int (uint8_to_int v) (3 : Int)))
+          }
+      }
+  }

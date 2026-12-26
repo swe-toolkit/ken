@@ -3771,6 +3771,8 @@ fn let_body_environment(
         producer_local_value(plan, kind, result_origin, 0, body, 0)?
     } else if matches!(plan.planned_occurrence_expr(bound)?,
         RuntimeExpr::Match { .. } | RuntimeExpr::If { .. } | RuntimeExpr::Let { .. }
+        | RuntimeExpr::PrimitiveCall { .. }
+        | RuntimeExpr::Construct { .. } | RuntimeExpr::Value(_)
         | RuntimeExpr::CheckedSubcontinuationFrame { .. })
         && match joined_result_paths(plan, bound, env)? {
             Some(true) => true,
@@ -4526,7 +4528,8 @@ pub(super) fn exact_continuation_source_environment(
     // always there: an `Open` value declines, and a position carrying more than
     // one exact source declines as ambiguous. Those two clauses are precisely
     // the census's three non-closed positions — `OPEN[ih-binder]`,
-    // `OPEN[let-value:Construct]`, `AMBIG2[let-value:If]`. So admitting `V` is
+    // `OPEN[let-value:Construct]` (a constructor that holds a function; one of
+    // data has its own slot), `AMBIG2[let-value:If]`. So admitting `V` is
     // *removing* a filter, never adding a selector.
     //
     // ⛔ No corpus, closure identity, planned-member status, first-`Open`
@@ -9035,22 +9038,22 @@ impl<'src> StaticTransitionPlan<'src> {
             }
             matched = true;
             let root = self.continuation_emission_root(call.token.emission_owner)?;
-            // A per-S copy binds only under its own root. Ordinary records are
+            // A per-S copy binds only under its own root, or inside the unit
+            // its recorded placement transports it into. Ordinary records are
             // never narrowed: dropping one would turn a binding into Ok(None),
             // which lowering reads as "take the ordinary path".
+            let identity = ContinuationCallIdentity {
+                token: call.token.clone(),
+                recursive_position: call.recursive_position,
+            };
             if matches!(root, ContinuationEmissionOwner::ClosureArgument(_))
                 && matches!(caller_root, Some(ContinuationEmissionOwner::ClosureArgument(_)))
                 && caller_root != Some(root)
+                && !self.k_call_is_placed_under(&identity, emitter)?
             {
                 continue;
             }
-            kept.push((
-                root,
-                ContinuationCallIdentity {
-                    token: call.token.clone(),
-                    recursive_position: call.recursive_position,
-                },
-            ));
+            kept.push((root, identity));
         }
         match kept.len() {
             0 if matched => Err(planner_error(
@@ -10305,6 +10308,74 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         }
     }
 
+    /// Durable invariant: a value that a `let` keeps is found at the slot of
+    /// that `let`. MEASURED: the source the walk gives the bound value, per
+    /// value. CLAIMED: a call has its own slot whatever it calls, and so have a
+    /// primitive, a literal and a constructor of data; a function written in the
+    /// `let`, alone or in a constructor's field, has none. THE GAP: the walk
+    /// cannot see that a call returns a function. Lowering refuses that.
+    #[test]
+    fn bracket_let_sources_a_kept_value_at_its_own_slot() {
+        let one = || RuntimeExpr::Value(RuntimeValue::Int(1.into()));
+        let call = |callee: RuntimeExpr| RuntimeExpr::Call {
+            callee: Box::new(callee),
+            args: vec![one()],
+        };
+        let add = RuntimeExpr::PrimitiveCall {
+            primitive: crate::RuntimePrimitive {
+                symbol: "add_int".into(),
+                partiality: crate::RuntimePartiality::Total,
+            },
+            args: vec![one(), one()],
+        };
+        // The second field decides, so reading only the first misses a closure.
+        let holder = |second: RuntimeExpr| RuntimeExpr::Construct {
+            constructor: "ctor:fixture::Data::Holder".to_owned(),
+            args: vec![one(), second],
+        };
+        // `Var(0)` is the outer let-bound closure.
+        let rows = [
+            ("call of a variable", call(RuntimeExpr::Var(0)), true),
+            ("call of a call", call(call(RuntimeExpr::Var(0))), true),
+            ("primitive", add, true),
+            ("literal", one(), true),
+            ("constructor of data", holder(one()), true),
+            ("constructor of a closure", holder(field_join_closure()), false),
+            ("closure", field_join_closure(), false),
+        ];
+        for (name, value, closes) in rows {
+            let expr = RuntimeExpr::Let {
+                value: Box::new(field_join_closure()),
+                body: Box::new(RuntimeExpr::Let {
+                    value: Box::new(value),
+                    body: Box::new(RuntimeExpr::Var(0)),
+                }),
+            };
+            let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
+                .unwrap_or_else(|error| panic!("{name} plans: {error}"));
+            let outer = plan.root_occurrence.unwrap();
+            let inner = plan.semantic.child_origin(outer, 1).unwrap();
+            let bound = plan.semantic.child_origin(inner, 0).unwrap();
+            let body = plan.semantic.child_origin(inner, 1).unwrap();
+            let reached = contsrc_d2_reached_environment(&plan, body);
+            assert_eq!(
+                reached[1],
+                ContinuationValueSourceAuthority::Open,
+                "{name}: the outer closure must be the open control"
+            );
+            if closes {
+                let (source, binding, locator) = contsrc_d2_local(&reached[0]);
+                assert_eq!(binding.binding_origin, bound, "{name}");
+                assert_eq!(locator.environment_origin, body, "{name}");
+                assert_eq!(locator.environment_index, 0, "{name}");
+                validate_continuation_source_slot(&plan, source)
+                    .unwrap_or_else(|error| panic!("{name} validates: {error}"));
+            } else {
+                assert_eq!(reached[0], ContinuationValueSourceAuthority::Open, "{name}");
+            }
+        }
+    }
+
     /// The environment the walk reaches at `target`, and that target's owner.
     fn contsrc_d2_reached_environment(
         plan: &StaticTransitionPlan<'_>,
@@ -11397,7 +11468,9 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
     /// MEASURED: placing an opaque value, or a join of two distinct parameter
     /// sources, at required surrounding-environment ordinal 2 leaves the
     /// enclosing source program valid while producing no dormant continuation
-    /// specialization. Ordinals 0 and 1 remain closed in both fixtures.
+    /// specialization. Ordinals 0 and 1 remain closed in both fixtures. The
+    /// opaque value is a constructor that holds a function; a constructor of
+    /// data at the same ordinal is admitted, with all three inputs.
     ///
     /// CLAIMED: D1 refuses open and ambiguous source provenance at the
     /// candidate boundary; it neither invents a descriptor slot nor rejects
@@ -11407,7 +11480,23 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
     #[test]
     fn contspec_open_and_ambiguous_sources_refuse_only_the_candidate() {
         let symbols = crate::NativeProcessSymbols::legacy_prelude();
-        let open = Box::leak(Box::new(contspec_required_tail_fixture(unit())));
+        let data = Box::leak(Box::new(contspec_required_tail_fixture(unit())));
+        let data_plan = plan_static_transition_graph_with_symbols(
+            &*data,
+            &BTreeMap::new(),
+            &symbols,
+            AbiRootIngress::Process,
+            false,
+        )
+        .expect("a kept constructor of data has a source");
+        assert_eq!(data_plan.continuation_specializations.len(), 1);
+        assert_eq!(
+            data_plan.continuation_specializations[0].key.continuation_inputs.len(),
+            3,
+            "the data tail is an input of the candidate, not discarded",
+        );
+
+        let open = Box::leak(Box::new(contspec_required_tail_fixture(contspec_open_tail())));
         let open_plan = plan_static_transition_graph_with_symbols(
             &*open,
             &BTreeMap::new(),

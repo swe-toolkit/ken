@@ -2308,9 +2308,13 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                     Ok(merged) => merged,
                     Err(refusal) => {
                         if std::mem::take(&mut self.scalar_operand_refused) {
-                            if let Some(cell) = self.refused_scalar_join {
-                                cell.set(Some(edge.target.join_plan.origin));
-                            }
+                            self.stand_in_for_refused_arm(
+                                builder,
+                                edge.target.block,
+                                edge.target.join_plan.as_ref(),
+                                refusal,
+                            )?;
+                            return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
                         }
                         return Err(refusal);
                     }

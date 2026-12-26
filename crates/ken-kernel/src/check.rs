@@ -328,6 +328,18 @@ fn open_let_group<'t>(
     Ok(group)
 }
 
+impl Context {
+    /// Extend with the local definition `x : ty := value`, both in the current
+    /// context, as the `Let` rules do: classify `ty` and check `value` at it
+    /// first. On an error the context is unchanged.
+    pub fn define(&mut self, env: &GlobalEnv, ty: Term, value: Term) -> KernelResult<()> {
+        classify(env, self, &ty)?;
+        check(env, self, &value, &ty)?;
+        self.push_definition(ty, value);
+        Ok(())
+    }
+}
+
 /// (Let-Inf), `18 §2`, for a whole group: only the body's result type is
 /// transported out, past one binding at a time, and it is never re-inferred.
 fn infer_let_group(env: &GlobalEnv, ctx: &Context, term: &Term) -> KernelResult<Term> {

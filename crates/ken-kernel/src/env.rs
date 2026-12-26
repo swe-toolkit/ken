@@ -33,9 +33,9 @@ struct ContextEntry {
 ///
 /// The newest entry is de Bruijn variable `0`. A type and its definition are
 /// one entry, so no truncation or pop can leave a definition attached to
-/// another variable. Outside the kernel every constructor and extension
-/// yields assumptions; only [`crate::check`]'s `Let` rules add a definition,
-/// after checking its value.
+/// another variable. A definition enters only with its value checked: by
+/// [`crate::check`]'s `Let` rules, or outside the kernel by
+/// [`Context::define`]. Every other extension yields an assumption.
 #[derive(Clone, Default)]
 pub struct Context {
     entries: Vec<ContextEntry>,
