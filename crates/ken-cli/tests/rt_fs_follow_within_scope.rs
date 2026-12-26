@@ -686,31 +686,49 @@ impl Process {
     }
 }
 
-/// A process whose working directory is below `top`, by a path longer than the
-/// 4,096 bytes that Linux gives for the text of a link. It holds the file `x`.
-fn far_down(top: &Path) -> Process {
-    let name = std::ffi::CString::new("a".repeat(200)).unwrap();
-    let mut command = Command::new("sleep");
-    command.arg("3600").current_dir(top).stdin(Stdio::null());
-    // SAFETY: between fork and exec the child makes only these system calls,
-    // on strings made before.
-    unsafe {
-        command.pre_exec(move || {
-            let made = (0..22).all(|_| {
-                libc::mkdir(name.as_ptr(), 0o777) == 0 && libc::chdir(name.as_ptr()) == 0
-            });
-            let file = if made {
-                libc::open(c"x".as_ptr(), libc::O_CREAT | libc::O_WRONLY, 0o666)
-            } else {
-                -1
-            };
-            if file < 0 || libc::close(file) != 0 {
-                return Err(std::io::Error::last_os_error());
+/// A process whose working directory is below the folder of the test, by a path
+/// longer than the 4,096 bytes that Linux gives for the text of a link. The
+/// directory holds the file `x`.
+///
+/// Two chains of directories make it, and one is moved to the end of the other
+/// when the process runs. No call of the test then uses a directory whose path
+/// is too long: the read audit of CI could not name it either. When dropped,
+/// the chain is moved back, so that the folder can be removed in the same way.
+struct FarDown {
+    process: Process,
+    /// Where the second chain was made, and where it is now.
+    moved: [PathBuf; 2],
+}
+
+impl FarDown {
+    fn new(top: &Path) -> Self {
+        let chain = |name: &str| {
+            let mut end = top.join(name);
+            for _ in 0..11 {
+                end.push("a".repeat(200));
             }
-            Ok(())
-        });
+            std::fs::create_dir_all(&end).unwrap();
+            end
+        };
+        let (first, second) = (chain("first"), chain("second"));
+        std::fs::write(second.join("x"), "").unwrap();
+        let mut command = Command::new("sleep");
+        command
+            .arg("3600")
+            .current_dir(&second)
+            .stdin(Stdio::null());
+        let process = Process(command.spawn().expect("a process far down"));
+        let moved = [top.join("second"), first.join("second")];
+        std::fs::rename(&moved[0], &moved[1]).unwrap();
+        Self { process, moved }
     }
-    Process(command.spawn().expect("a process far down"))
+}
+
+impl Drop for FarDown {
+    fn drop(&mut self) {
+        let back = std::fs::rename(&self.moved[1], &self.moved[0]);
+        assert!(back.is_ok() || std::thread::panicking(), "{back:?}");
+    }
 }
 
 /// A process that has ended and is not yet waited for, so it is still in
@@ -745,9 +763,9 @@ fn ended() -> Process {
 #[test]
 fn any_failed_link_read_is_the_answer_of_every_operation() {
     let top = tempfile::tempdir().unwrap();
-    let far = far_down(top.path());
+    let far = FarDown::new(top.path());
     let gone = ended();
-    let kept = far.in_proc().join("cwd/x");
+    let kept = far.process.in_proc().join("cwd/x");
     let look = |process: &Process, errno| {
         let link = process.in_proc().join("cwd");
         let seen = std::fs::symlink_metadata(&link).is_ok_and(|entry| entry.is_symlink());
@@ -757,13 +775,13 @@ fn any_failed_link_read_is_the_answer_of_every_operation() {
             "precondition: {link:?} is a link whose text gives errno {errno}, not {read:?}"
         );
     };
-    look(&far, libc::ENAMETOOLONG);
+    look(&far.process, libc::ENAMETOOLONG);
     look(&gone, libc::ENOENT);
     assert!(kept.is_file(), "precondition: the kernel follows {kept:?}");
 
     let proc = Path::new("/proc");
     let below = |process: &Process| format!("{}/cwd/x", process.0.id());
-    let (below_far, below_gone) = (below(&far), below(&gone));
+    let (below_far, below_gone) = (below(&far.process), below(&gone));
     let answers = |once: &str, times| [once, " "].concat().repeat(times);
     let (far_changed, gone_changed) = (answers("ENAMETOOLONG", 3), answers("NotFound", 3));
     let once = vec![
