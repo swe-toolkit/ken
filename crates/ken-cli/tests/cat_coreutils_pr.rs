@@ -280,7 +280,15 @@ fn checked_tool() -> Program {
 
 /// Runs `main` of the checked program in this forked child, in `dir`, with `streams`
 /// for its standard streams.
-fn run_row(program: Program, row: &Row, dir: &Path, streams: [File; 3]) -> Result<i32, String> {
+///
+/// Gives the exit code, and how much of what the run held was its record of every read
+/// and write. Only the function that runs a row here keeps one, not `ken run`.
+fn run_row(
+    program: Program,
+    row: &Row,
+    dir: &Path,
+    streams: [File; 3],
+) -> Result<(i32, usize), String> {
     let (env, results) = program;
     std::env::set_current_dir(dir).map_err(|error| error.to_string())?;
     for (file, stream) in streams.iter().zip(0..) {
@@ -315,12 +323,14 @@ fn run_row(program: Program, row: &Row, dir: &Path, streams: [File; 3]) -> Resul
         &mut ken_interp::PosixHost::new(),
     )
     .map_err(|error| format!("run error: {error:?}"))?;
-    if let Some(error) = seen.terminal_error {
+    if let Some(error) = &seen.terminal_error {
         return Err(format!("terminal error: {error:?}"));
     }
     // As the exit of `ken run` does.
     let _ = std::io::stdout().flush();
-    Ok(seen.exit_status)
+    let (exit, with_record) = (seen.exit_status, HELD.load(Relaxed));
+    drop(seen);
+    Ok((exit, with_record - HELD.load(Relaxed)))
 }
 
 /// What came of one run.
@@ -331,8 +341,11 @@ struct Seen {
     errors: Vec<u8>,
     /// Why there is no exit code of the program's, if that is so.
     failure: String,
-    /// How many octets the run held at most, beyond what the checked tool takes.
+    /// How many octets the run held at most, beyond what the checked tool takes and
+    /// without the record.
     most: usize,
+    /// How many octets of the record.
+    record: usize,
 }
 
 /// Calls `body` on a thread with the stack of `ken run`.
@@ -416,28 +429,28 @@ fn run_in_child(program: &mut Option<Program>, row: &Row, dir: &Path) -> Seen {
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run_row(program, row, dir, streams)
         }));
-        let (name, text) = match ran {
-            Ok(Ok(code)) => ("code", code.to_string()),
-            Ok(Err(error)) => ("failure", error),
-            Err(_) => ("failure", "panic".to_owned()),
+        let (name, text, record) = match ran {
+            Ok(Ok((code, record))) => ("code", code.to_string(), record),
+            Ok(Err(error)) => ("failure", error, 0),
+            Err(_) => ("failure", "panic".to_owned(), 0),
         };
         let _ = std::fs::write(at(name), text);
-        let _ = std::fs::write(at("most"), (MOST.load(Relaxed) - held).to_string());
+        let _ = std::fs::write(at("most"), (MOST.load(Relaxed) - held - record).to_string());
+        let _ = std::fs::write(at("record"), record.to_string());
         // SAFETY: `_exit` ends the child at once, without unwinding.
         unsafe { libc::_exit(0) };
     }
     drop((out_lock, err_lock, streams));
     wait_for(child);
     let read = |name: &str| std::fs::read(at(name)).unwrap_or_default();
+    let number = |name: &str| String::from_utf8(read(name)).unwrap().parse().unwrap_or(0);
     Seen {
         exit: String::from_utf8(read("code")).unwrap().parse().ok(),
         output: read("stdout"),
         errors: read("stderr"),
         failure: String::from_utf8_lossy(&read("failure")).into_owned(),
-        most: String::from_utf8(read("most"))
-            .unwrap()
-            .parse()
-            .unwrap_or(0),
+        most: number("most"),
+        record: number("record"),
     }
 }
 
@@ -578,12 +591,12 @@ fn where_a_read_ends_does_not_show() {
 /// AC-2. Promise class: durable invariant.
 ///
 /// MEASURED: the most memory that `-t -n` takes at a time on 8 KiB and on 40 KiB of
-/// lines, as octets asked of the allocator. CLAIMED: the tool holds a chunk or two of its
-/// input, and not the file. The longer file took 164 KiB more, about 5 octets for each
-/// further octet of input, and one of 64 KiB 201 KiB more. A run that keeps the octets it
-/// has read as lists took 10.4 MiB more. THE GAP: the function that runs a row keeps a
-/// record of every read and write, which is part of the 164 KiB. The bound is 256 KiB, so
-/// a tool that keeps 2 octets for each octet of input would pass.
+/// lines, as octets asked of the allocator. The function that runs a row keeps a record
+/// of every read and write, and `ken run` does not, so the record is taken off. CLAIMED:
+/// the tool does not keep its input, not even once. The longer file took 4 KiB less. A
+/// run that also keeps each chunk took 32 KiB more, as much as the files differ, and one
+/// that joins the chunks 125 KiB. THE GAP: a tool that keeps less than half of its input
+/// would pass, and resident memory is not measured here; the tool's text has it.
 ///
 /// Both files take more than one read. The second read alone adds 2 MiB, since the first
 /// chunk is still held then.
@@ -601,11 +614,16 @@ fn the_file_is_not_held() {
             let seen = run_in_child(&mut program, &row, dir.path());
             let why = difference(&row, &seen);
             assert!(why.is_none(), "{}", why.unwrap_or_default());
+            eprintln!(
+                "{kib} KiB: at most {}, and a record of {}",
+                seen.most, seen.record
+            );
             seen.most
         })
     });
     eprintln!("most for 8 and 40 KiB: {most:?}");
-    assert!(most[1] < most[0] + 8 * 32 * 1024, "{most:?}");
+    // Half of what the files differ by.
+    assert!(most[1] < most[0] + 32 * 1024 / 2, "{most:?}");
 }
 
 /// Promise class: normative compatibility vector; the tool's own answers, each a stated
@@ -756,6 +774,7 @@ fn ken_run(dir: &Path, args: &[&str], entries: &[(&str, &str)], stdin: Stdio) ->
         errors: std::fs::read(&err).unwrap(),
         failure: String::new(),
         most: 0,
+        record: 0,
     }
 }
 
