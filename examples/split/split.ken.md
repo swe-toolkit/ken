@@ -881,14 +881,24 @@ proc split_file
     visits [FS, Process, Console] =
   host_bind
     AFull
-    (Result IOError FileKey)
+    (Result ResourceError FileMetadata)
     ExitCode
-    (key_of cap name)
-    (λidentified.
-      match identified {
-        Err cause ↦ complain (about name (io_error_text cause)) (ExitCode.Failure 1);
-        Ok key ↦
-          split_source cap env job buffer (readFileChunk AFull file buffer) (Some FileKey key)
+    (resourceMetadata AFull file)
+    (λobserved.
+      match observed {
+        Err failure ↦ complain (about name (resource_reason failure)) (ExitCode.Failure 1);
+        Ok metadata ↦
+          match file_key metadata {
+            Err cause ↦ complain (about name (io_error_text cause)) (ExitCode.Failure 1);
+            Ok key ↦
+              split_source
+                cap
+                env
+                job
+                buffer
+                (readFileChunk AFull file buffer)
+                (Some FileKey key)
+          }
       })
 ```
 
@@ -1151,14 +1161,13 @@ stops if they are equal. It also stops if it cannot tell: only a name that does
 not exist yet is taken to be free without a comparison. A program cannot ask for
 the inode of its standard input, so there the check is left out.
 
-Both files are looked up by name: the input once, after it is opened, and the
-piece just before it is opened. A name that is a symbolic link stands for the
-file that it leads to: if `xaa` leads to `f`, then `split f` stops. The host has no operation that compares the open
-input with the file that is about to be emptied. So the check holds only while
-no other process changes these names. If one renames or links a file between the
-opening of the input and its lookup, or between the lookup of the piece and its
-opening, the piece's name can lead to the input without the tool noticing, and
-the input is emptied.
+The input is asked itself, after it is opened, so it does not matter if its name
+changes later. The piece is looked up by name just before it is opened. A name
+that is a symbolic link stands for the file that it leads to: if `xaa` leads to
+`f`, then `split f` stops. Opening the piece empties it in the same step, so the
+check holds only while no other process changes the piece's name. If one renames or
+links the input to that name between the lookup and the opening, the input is
+emptied.
 
 ```ken
 -- The inode, then the device major and minor.
@@ -1881,8 +1890,8 @@ suffix length, have test rows:
   has read it, because a program cannot ask which file its standard input is.
   GNU prints `'xaa' would overwrite input; aborting`.
 - **A name that another process changes during the run.** `split xaa` stops as
-  GNU does, but the tool compares names that it looked up, and then opens and
-  empties the piece in one step. The input is emptied if its file takes the
+  GNU does, but the tool looks the piece up by its name, and then opens and
+  empties it in one step. The input is emptied if its file takes the
   piece's name in between. GNU does not have this gap: it opens the piece
   without emptying it, compares the two open files, and only then empties it.
 - **FILE that is a pipe** fails with `Illegal seek`. GNU reads it. Standard
@@ -1906,10 +1915,10 @@ suffix length, have test rows:
   entries took about 9 s, and a normal environment did not finish. The same
   function with one pattern in each `match` takes no time that could be measured.
   The two mean the same.
-- **A handle opened for reading does not say which file it is.**
-  `resourceMetadata` needs the metadata right, and `ResourceRead` does not give
-  it: the answer is `RightNotHeld`. So the input's inode is looked up by its
-  name.
+- **The piece could be compared as GNU does it.** A file that is open to write
+  says which one it is. So the piece could be opened with `CreateOrKeep`, compared
+  with the input, and only then emptied with `setLength`. The tool does not do
+  this yet.
 - **There is no native program.** `ken native-build` checks the tool, and after
   about 12 minutes it refuses `main`:
 
