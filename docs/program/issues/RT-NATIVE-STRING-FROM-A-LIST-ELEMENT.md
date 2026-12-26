@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-STRING-FROM-A-LIST-ELEMENT
 title: "A native build refuses string_to_list_char and bytes_encode on a String that comes out of a list, so no program can join a list of texts, and datagram_probe cannot build. Accept it, as Bytes already is"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1

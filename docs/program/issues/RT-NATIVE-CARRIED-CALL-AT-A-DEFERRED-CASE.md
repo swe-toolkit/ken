@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CARRIED-CALL-AT-A-DEFERRED-CASE
 title: "A step that returns a value which a match has just built is refused natively when its caller matches that value at once. tree_mirror stops there next"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T1

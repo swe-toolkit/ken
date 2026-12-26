@@ -1,7 +1,7 @@
 ---
 id: RT-FS-METADATA-OF-AN-OPEN-FILE
 title: "A program cannot ask a file that it has open to read or write for its mode or identity: resourceMetadata answers RightNotHeld. cp and split look at the name again instead, and another process can change the name in between"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1
