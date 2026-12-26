@@ -40,6 +40,10 @@ uses it after a host call inside a bracket, builds and equals the interpreter.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
+**Carried by `RT-NATIVE-STRING-FROM-A-LIST-ELEMENT`** (Architect,
+`evt_15e51cbransbj`): one rule in erasure repairs both. Nobody builds this package
+unless a program of AC-1 still stops after that one.
+
 ## Order of work
 
 1. Reproduce A and B, and count the hits on the dead-block line for each.
