@@ -6,7 +6,7 @@ owner: foundation
 size: M
 tier: T1
 gate: architect
-depends_on: []
+depends_on: [RT-NATIVE-CLOSURE-NEST-WITH-A-DIRECT-HOST-CALL]
 blocks: []
 github: null
 origin: "Adversary evt_7g03bzrtq57x on 448705791; six rows reproduced by the Steward 2026-12-24. Verdict DEMOTE→derived in spec/10-kernel/18a-primitive-registry.md §5.4."

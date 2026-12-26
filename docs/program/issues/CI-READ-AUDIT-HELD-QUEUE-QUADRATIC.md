@@ -1,7 +1,7 @@
 ---
 id: CI-READ-AUDIT-HELD-QUEUE-QUADRATIC
-title: "One CI shard spends 30 minutes in the read audit after its tests have passed, because draining a long queue of held trace records takes quadratic time. Make it linear"
-status: ready
+title: "One CI shard spends 30 minutes in the read audit after its tests have passed, because each path comparison builds every parent folder. Compare paths as text, and drain held records in linear time"
+status: active
 owner: verify
 size: S
 tier: T2
@@ -12,7 +12,7 @@ github: null
 origin: "CI capacity on the Verify ring (operator 2026-12-13). Measured by the Steward on runs 51802365670, 51802512008 and 51814358246, 2026-12-25."
 ---
 
-# The read audit drains its held records in linear time
+# The read audit compares paths as text
 
 ## Objective
 
@@ -40,33 +40,42 @@ Today it alone sets the length of a full CI run.
 | 40,000 | 1.03 s | 0.34 s |
 | 80,000 | 3.43 s | 0.79 s |
 
-- **Not measured:** that the slow trace of shard 2 holds such a queue. CI does
-  not keep the traces.
+- **The larger cause** (`evt_1txv6xbdkd459`). The slow trace is that of
+  `rt_fs_follow_within_scope`, which walks 1,100 nested folders. The audit asks
+  `Path.is_relative_to` for each read, and since Python 3.12 that call builds every
+  parent folder of the path. The whole trace takes 2,084 s with Python 3.13 and the
+  linear queue, and 81 s with paths compared as text. Its longest queue holds 1,180
+  records, so the queue alone would not make CI faster.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Deliverable
 
-`queued` keeps its order and gives up its first entry in constant time. No
-finding, message or verdict of the audit changes.
+The audit asks whether a path lies in the checkout by comparing normalized text,
+in one function. `queued` keeps its order and gives up its first entry in constant
+time. No finding, message or verdict of the audit changes.
 
 ## Acceptance
 
 - **AC-1.** A row in `scripts/test-ci-read-audit.py` with a made trace of many
   records behind one unfinished `vfork`. It fails on the old code by a ratio of
-  times between two sizes, not by an absolute limit. The other rows of that file
-  pass unchanged.
+  times between two sizes, not by an absolute limit. A second row does the same for
+  two depths of a path on Python 3.12 or newer, and says so when it is skipped. The
+  other rows of that file pass unchanged.
 - **AC-2.** The handoff names the slow trace, or says that the cause is another
   one. A local run of the audit on one of the listed binaries is enough; no
   population run.
 - **AC-3.** In this package's own CI run the step takes under 180 s on every
   shard. If the run selects too few tests to show it, the next full run is read
   instead.
+- **AC-4.** One row with written answers shows that the new function agrees with
+  `is_relative_to`: the root, with and without a final `/`; a sibling whose name
+  starts with the root's name; a path that leaves through `..`, and one that comes
+  back; a relative path; the root `/`.
 
 ## Stop
 
-- The slow trace holds no long queue. Report what it does instead, with its
-  size.
+- A finding, message or verdict differs between old and new code on a real trace.
 
 Checks: 4 fired: the function was run as it is and with the change, on the same
 made traces; the records that came out are equal in number and in the first 50.
