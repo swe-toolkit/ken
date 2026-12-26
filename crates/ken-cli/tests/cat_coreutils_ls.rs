@@ -84,7 +84,7 @@ fn run_in(args: &[&str], setup: impl Fn(&Path), full_stdout: bool) -> Ran {
         std::thread::sleep(Duration::from_millis(20));
     };
     eprintln!("ls {args:?}: {:?} (watchdog {RUN:?})", started.elapsed());
-    for closed in ["sl", "shut", "blind"].map(|name| root.join(name)) {
+    for closed in ["sl", "shut", "shut2", "blind"].map(|name| root.join(name)) {
         if closed.exists() {
             // So that the fixture can be removed.
             std::fs::set_permissions(&closed, PermissionsExt::from_mode(0o700)).unwrap();
@@ -334,6 +334,56 @@ fn a_dot_below_a_closed_directory_is_the_directory_itself() {
         b"shut/.:\nx\n",
         b"ls: cannot open directory 'blind/.': Permission denied\n",
     );
+}
+
+/// Runs the tool beside a file `f`, a directory `dir` that holds `x`, and the
+/// directories `shut` and `shut2`, which may not be read. Exit 2.
+fn beside_closed_directories(args: &[&str], stdout: &[u8], stderr: &[&str]) {
+    let setup = |root: &Path| {
+        File::create(root.join("f")).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        File::create(root.join("dir/x")).unwrap();
+        for name in ["shut", "shut2"] {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(0o000)).unwrap();
+        }
+    };
+    let stderr: String = stderr.iter().map(|line| format!("ls: {line}\n")).collect();
+    check(
+        &run_in(args, setup, false),
+        args,
+        2,
+        stdout,
+        stderr.as_bytes(),
+    );
+}
+
+const SHUT: &str = "cannot open directory 'shut': Permission denied";
+const SHUT2: &str = "cannot open directory 'shut2': Permission denied";
+const NOPE: &str = "cannot access 'nope': No such file or directory";
+
+/// Promise class: normative compatibility vector. The blank line after the files comes
+/// if an operand is a directory, also if none of the directories can be opened.
+#[test]
+fn a_closed_directory_brings_the_blank_line_after_the_files() {
+    let row = beside_closed_directories;
+    row(&["f", "shut"], b"f\n\n", &[SHUT]);
+    row(&["shut", "f"], b"f\n\n", &[SHUT]);
+    row(&["f", "shut", "shut2"], b"f\n\n", &[SHUT, SHUT2]);
+    row(&["f", "shut", "dir"], b"f\n\ndir:\nx\n", &[SHUT]);
+    row(&["f", "nope"], b"f\n", &[NOPE]);
+}
+
+/// Promise class: normative compatibility vector. Without a file, a closed directory
+/// brings no blank line.
+#[test]
+fn a_closed_directory_brings_no_blank_line_without_files() {
+    let row = beside_closed_directories;
+    row(&["shut", "dir"], b"dir:\nx\n", &[SHUT]);
+    row(&["dir", "shut"], b"dir:\nx\n", &[SHUT]);
+    row(&["shut", "shut2"], b"", &[SHUT, SHUT2]);
+    row(&["nope", "shut"], b"", &[NOPE, SHUT]);
 }
 
 /// RT-FS-AUTHORITY-ROOT-OPEN AC-4 row 1: with no operand the tool lists
