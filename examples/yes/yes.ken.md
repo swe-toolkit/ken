@@ -10,8 +10,7 @@ ken run examples/yes/yes.ken.md -- [--] [STRING]...
 
 A run has no end of its own. It ends when the reader goes, as in `yes | head -n 3`,
 when a file or a device is full, or when somebody stops it. The tool works in the
-interpreter and as a native program, but a native run [should not be a long
-one](#time-and-memory).
+interpreter and as a native program.
 
 ## Contents
 
@@ -276,11 +275,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 Measured on a busy machine, with a debug build of `ken`:
 
-- **Memory under `ken run`** does not grow with the turns. The resident size was
-  81,128 KiB after 200 turns and after 800.
-- **Memory of a native run** grows by one block for each turn, because the host
-  keeps a copy of every write until the program ends. The resident size was
-  157,736 KiB after 2,000 turns and 404,732 KiB after 5,830, which took ten seconds.
+- **Memory** does not grow with the turns. Under `ken run` the resident size was
+  81,128 KiB after 200 turns and after 800. In a native run it was 28,812 KiB after
+  200 turns and after 6,513, which took ten seconds.
 - **A turn under `ken run`** took 0.04 s of processor time and about 0.1 s in all,
   for 64 KiB. With a block of 8 KiB a turn took as long, and wrote an eighth.
 - **Before the first write** `ken run` checks the tool, for about 12 s of processor
