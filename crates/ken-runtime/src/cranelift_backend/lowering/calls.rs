@@ -1843,9 +1843,8 @@ impl<'a> Lowering<'a> {
         /// Two authorities are joined on **one exact occurrence and one exact
         /// target**, and neither is derived from the other:
         ///
-        /// 1. **the checked-plan domain** validates the facts it actually owns —
-        ///    same-SCC identity, admission, application arity, and the canonical
-        ///    local telescope;
+        /// 1. **the checked-plan domain** validates the facts it actually owns: that
+        ///    the call has a checked template, and its application arity;
         /// 2. **the identity join** binds the consumed checked occurrence to the
         ///    planner-issued `DeclarationCall` reference: exact callee symbol,
         ///    exact application arity, exact resolved `CallableDeclaration` target.
@@ -1884,9 +1883,12 @@ impl<'a> Lowering<'a> {
         /// `caller_interface`; and `occurrence_binding_fingerprint` over **every**
         /// field of the template. `planning.rs` additionally reconciles the exact
         /// per-declaration marker locations, which is what binds `declaration` to
-        /// the body the marker actually sits in. Restating those here would put a
-        /// second copy of each law in a file where the two can disagree, and would
-        /// let a control mis-attribute an upstream refusal to `D5`.
+        /// the body the marker actually sits in. Where the plan is loaded,
+        /// `require_recursion_groups` compares with the program's own record the
+        /// callee's membership in its recursion group, and the group's index and
+        /// admission. Restating those here would put a second copy of each law in a
+        /// file where the two can disagree, and would let a control mis-attribute
+        /// an upstream refusal to `D5`.
         fn validate_declaration_unit_call(
             &self,
             reference: StaticOriginId,
@@ -2061,54 +2063,6 @@ impl<'a> Lowering<'a> {
             // `local_telescope` is the caller occurrence's whole kernel context,
             // not the callee's parameters; arity is joined above against `params`
             // and the telescope is bound by the occurrence fingerprint.
-            // ── Same-SCC identity and admission.
-            //
-            // ⭐ **What makes this call *same-SCC* is that its callee is itself a
-            // recursive member of the caller's group** — not that the template says
-            // so. The independent side is the rest of the plan: some template in
-            // this recursion group must be the callee's OWN call template, and the
-            // group must be internally consistent in `scc_index` and `admission`.
-            //
-            // ⚠ For a self-call the witness is this very template, so `recursion_
-            // group` alone is not discriminated by a single-declaration fixture;
-            // the mutual same-SCC fixture is what closes that. Stated rather than
-            // left to be discovered — the rule is identical either way, and there
-            // is deliberately no `caller == callee` shortcut.
-            let group = plan
-                .recursive_calls
-                .iter()
-                .filter(|other| other.recursion_group == call.recursion_group)
-                .collect::<Vec<_>>();
-            if !group.iter().any(|other| other.declaration == call.callee) {
-                return Err(unsupported(LoweringCause::PlannerInvariant,
-                    "OrientedSubcontinuationPlanV1",
-                    "checked recursive invocation's callee is not a recursive member of its own \
-                     recursion group",
-                ));
-            }
-            // ⚠ Split, so each axis gets its OWN first refusal. One composite
-            // predicate is discharged by either disagreement holding, so it could
-            // not tell the `scc_index` mutation from the `admission` one.
-            if group.iter().any(|other| other.scc_index != call.scc_index) {
-                return Err(unsupported(LoweringCause::PlannerInvariant,
-                    "OrientedSubcontinuationPlanV1",
-                    "checked recursion group disagrees about its scc index",
-                ));
-            }
-            if group.iter().any(|other| other.admission != call.admission) {
-                return Err(unsupported(LoweringCause::PlannerInvariant,
-                    "OrientedSubcontinuationPlanV1",
-                    "checked recursion group disagrees about its admission",
-                ));
-            }
-            if plan.recursive_calls.iter().any(|other| {
-                other.scc_index == call.scc_index && other.recursion_group != call.recursion_group
-            }) {
-                return Err(unsupported(LoweringCause::PlannerInvariant,
-                    "OrientedSubcontinuationPlanV1",
-                    "two checked recursion groups claim one scc index",
-                ));
-            }
             Ok(())
         }
 }
