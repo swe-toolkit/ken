@@ -8,7 +8,7 @@
 //! impls here read ancestor-private root state under the standing
 //! child-module pattern (item 4's `units.rs` precedent).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::semantic_ir::SemanticSourceKind;
 use super::{
@@ -270,30 +270,94 @@ pub(super) fn validate_occurrence_authority_plan(
 /// that stopped at the outermost value would miss a constructor buried in an
 /// argument, a record field, or a closure capture -- and missing one is the
 /// unsound direction for a deadness proof.
-fn runtime_value_constructs(value: &crate::RuntimeValue, constructor: &crate::RuntimeSymbol) -> bool {
-    match value {
-        crate::RuntimeValue::Constructor {
-            constructor: constructed,
-            args,
-        } => {
-            constructed == constructor
-                || args
-                    .iter()
-                    .any(|arg| runtime_value_constructs(arg, constructor))
+/// What the whole occurrence table says, for the readers that would otherwise
+/// scan it once per function unit or once per constructor. [`Self::of`] is the
+/// only writer, run once when scheduling is over and the owners are known.
+#[derive(Clone, Default)]
+pub(super) struct OccurrenceIndex {
+    /// The occurrences each function unit owns.
+    origins: BTreeMap<PredeclaredFunctionId, BTreeSet<StaticOriginId>>,
+    /// Every constructor that some occurrence constructs.
+    constructed: BTreeSet<crate::RuntimeSymbol>,
+    /// What each planned node was made from. The seeds themselves are kept in
+    /// the order of the walk, so a reader cannot look one up by its origin.
+    source_kinds: BTreeMap<StaticOriginId, SemanticSourceKind>,
+}
+
+impl OccurrenceIndex {
+    pub(super) fn of(plan: &StaticTransitionPlan<'_>) -> Result<Self, CraneliftBackendError> {
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        super::count_planning_work(|work| work.occurrence_indexes += 1);
+        let mut index = Self::default();
+        for seed in &plan.semantic_sources {
+            index.source_kinds.entry(seed.origin).or_insert(seed.source);
         }
-        crate::RuntimeValue::Record { fields } => fields
-            .iter()
-            .any(|(_, field)| runtime_value_constructs(field, constructor)),
-        crate::RuntimeValue::ClosureRef { captured, .. } => captured
-            .iter()
-            .any(|capture| runtime_value_constructs(capture, constructor)),
+        for occurrence in plan.source_occurrences.iter().flatten() {
+            if let Some(owner) = plan.semantic.function_owner(occurrence.static_origin)? {
+                index.origins.entry(owner).or_default().insert(occurrence.static_origin);
+            }
+            match occurrence.expr {
+                RuntimeExpr::Construct { constructor, .. } => {
+                    index.constructed.insert(constructor.clone());
+                }
+                // A constructor value does NOT only arise from `Construct`. It
+                // can be a LITERAL, and literals nest: a constructor's own
+                // arguments, a record's fields, and a closure reference's
+                // captured values are all `RuntimeValue`s that may carry one.
+                //
+                // Missing this class was a real defect in the first cut of this
+                // census, and it failed in the UNSOUND direction -- fewer
+                // constructions seen means more arms wrongly proven dead. It was
+                // caught by an existing lowering control whose fixture builds its
+                // scrutinee as a literal, which is exactly the shape a
+                // `Construct`-only walk cannot see.
+                RuntimeExpr::Value(value) => constructors_in_value(value, &mut index.constructed),
+                _ => {}
+            }
+        }
+        Ok(index)
+    }
+
+    pub(super) fn source_kind(&self, origin: StaticOriginId) -> Option<SemanticSourceKind> {
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        super::count_planning_work(|work| work.source_kind_reads += 1);
+        self.source_kinds.get(&origin).copied()
+    }
+
+    pub(super) fn origins_owned_by(&self, owner: PredeclaredFunctionId) -> BTreeSet<StaticOriginId> {
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        super::count_planning_work(|work| work.owner_reads += 1);
+        self.origins.get(&owner).cloned().unwrap_or_default()
+    }
+}
+
+/// The occurrences inside match arms that no run can enter, each with the body
+/// of the first such arm that holds it.
+#[derive(Clone)]
+pub(super) struct DeadArms {
+    runtime_producible: BTreeSet<crate::RuntimeSymbol>,
+    body_containing: BTreeMap<StaticOriginId, StaticOriginId>,
+}
+
+fn constructors_in_value(value: &crate::RuntimeValue, found: &mut BTreeSet<crate::RuntimeSymbol>) {
+    match value {
+        crate::RuntimeValue::Constructor { constructor, args } => {
+            found.insert(constructor.clone());
+            args.iter().for_each(|arg| constructors_in_value(arg, found));
+        }
+        crate::RuntimeValue::Record { fields } => {
+            fields.iter().for_each(|(_, field)| constructors_in_value(field, found));
+        }
+        crate::RuntimeValue::ClosureRef { captured, .. } => {
+            captured.iter().for_each(|capture| constructors_in_value(capture, found));
+        }
         crate::RuntimeValue::Bool(_)
         | crate::RuntimeValue::Int(_)
         | crate::RuntimeValue::Bytes(_)
         | crate::RuntimeValue::String(_)
         // An opaque value is one this census cannot see into. It is part of the
         // residual the consumer's TRAP covers, not something to read as absence.
-        | crate::RuntimeValue::Unknown => false,
+        | crate::RuntimeValue::Unknown => {}
     }
 }
 
@@ -322,10 +386,18 @@ pub(super) fn occurrence_authority<'plan>(
     plan: &'plan StaticTransitionPlan<'_>,
     origin: StaticOriginId,
 ) -> Result<&'plan PlannedOccurrenceAuthority, CraneliftBackendError> {
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
+    super::count_planning_work(|work| work.authority_reads += 1);
+    // The records are filed by origin: `build_occurrence_authority_plan` sorts
+    // them, and the plan is validated against it.
     plan.occurrence_authorities
-        .iter()
-        .find(|authority| authority.origin == origin)
-        .ok_or_else(|| planner_error("continuation input has no occurrence authority"))
+        .binary_search_by(|authority| {
+            #[cfg(any(test, feature = "px8-ds-test-support"))]
+            super::count_planning_work(|work| work.authority_visits += 1);
+            authority.origin.cmp(&origin)
+        })
+        .map(|found| &plan.occurrence_authorities[found])
+        .map_err(|_| planner_error("continuation input has no occurrence authority"))
 }
 
 impl<'src> Planner<'src> {
@@ -390,28 +462,7 @@ impl<'src> StaticTransitionPlan<'src> {
         &self,
         constructor: &crate::RuntimeSymbol,
     ) -> bool {
-        self.source_occurrences
-            .iter()
-            .flatten()
-            .any(|occurrence| match occurrence.expr {
-                RuntimeExpr::Construct {
-                    constructor: constructed,
-                    ..
-                } => constructed == constructor,
-                // A constructor value does NOT only arise from `Construct`. It
-                // can be a LITERAL, and literals nest: a constructor's own
-                // arguments, a record's fields, and a closure reference's
-                // captured values are all `RuntimeValue`s that may carry one.
-                //
-                // Missing this class was a real defect in the first cut of this
-                // census, and it failed in the UNSOUND direction -- fewer
-                // constructions seen means more arms wrongly proven dead. It was
-                // caught by an existing lowering control whose fixture builds its
-                // scrutinee as a literal, which is exactly the shape a
-                // `Construct`-only walk cannot see.
-                RuntimeExpr::Value(value) => runtime_value_constructs(value, constructor),
-                _ => false,
-            })
+        self.occurrence_index.constructed.contains(constructor)
     }
 
     /// **Is `needle` inside a match arm whose constructor is never constructed
@@ -451,9 +502,9 @@ impl<'src> StaticTransitionPlan<'src> {
     /// see is why the substitute at the consumer is a TRAP -- an arm wrongly
     /// reported dead HALTS rather than yielding a wrong result.
     ///
-    /// Walked on demand rather than cached. This runs only on a path that is
-    /// already failing today, so the cost is paid once per refusal and there is
-    /// no cached set that could go stale against the table it was derived from.
+    /// Asked for every effect that is lowered, so [`DeadArms`] is derived once
+    /// from the finished plan. It keeps the runtime's constructors it was
+    /// derived under, and a question under others is refused.
     pub(in crate::cranelift_backend) fn origin_is_in_provably_dead_arm(
         &self,
         needle: StaticOriginId,
@@ -482,6 +533,27 @@ impl<'src> StaticTransitionPlan<'src> {
         needle: StaticOriginId,
         runtime_producible: &BTreeSet<crate::RuntimeSymbol>,
     ) -> Result<Option<StaticOriginId>, CraneliftBackendError> {
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        super::count_planning_work(|work| work.dead_arm_reads += 1);
+        let dead = match self.dead_arms.get() {
+            Some(dead) => dead,
+            None => {
+                let dead = self.derive_dead_arms(runtime_producible);
+                self.dead_arms.get_or_init(|| dead)
+            }
+        };
+        if dead.runtime_producible != *runtime_producible {
+            return Err(planner_error(
+                "the dead arms of one plan are asked for under two sets of runtime constructors",
+            ));
+        }
+        Ok(dead.body_containing.get(&needle).copied())
+    }
+
+    fn derive_dead_arms(&self, runtime_producible: &BTreeSet<crate::RuntimeSymbol>) -> DeadArms {
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        super::count_planning_work(|work| work.dead_arm_tables += 1);
+        let mut body_containing = BTreeMap::new();
         for occurrence in self.source_occurrences.iter().flatten() {
             let cases = match occurrence.expr {
                 RuntimeExpr::Match { cases, .. } => cases
@@ -520,12 +592,21 @@ impl<'src> StaticTransitionPlan<'src> {
                 let Some(body) = children.get(1 + index).copied() else {
                     continue;
                 };
-                if occurrence_subtree_contains(self, body, needle)? {
-                    return Ok(Some(body));
+                // The first dead arm that holds an occurrence is its witness.
+                // An occurrence already filed has its subtree filed too.
+                let mut pending = vec![body];
+                while let Some(origin) = pending.pop() {
+                    if body_containing.contains_key(&origin) {
+                        continue;
+                    }
+                    body_containing.insert(origin, body);
+                    if let Ok(children) = self.semantic.child_origins(origin) {
+                        pending.extend(children.iter().copied());
+                    }
                 }
             }
         }
-        Ok(None)
+        DeadArms { runtime_producible: runtime_producible.clone(), body_containing }
     }
 
     /// Planner-private source lookup for pre-allocation derivations.
@@ -706,6 +787,7 @@ impl<'src> StaticTransitionPlan<'src> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use super::constructors_in_value;
     use super::super::tests::{
         b2ac_topology_fixtures, b2o_transparent_declaration, equal_shaped_atom_fixture,
         equal_shaped_child_fixture, fixture_witness, nested_resource_bracket, nodes_of_shape, substrate_case, substrate_constructor, trap,
@@ -720,6 +802,123 @@ mod tests {
             scrutinee: Box::new(unit()),
             then_expr: Box::new(unit()),
             else_expr: Box::new(unit()),
+        }
+    }
+
+    /// Match arms nested in a dead arm, beside a constructor that only a literal
+    /// builds.
+    fn nested_dead_arms() -> RuntimeExpr {
+        let case = |constructor: &str, body| crate::RuntimeMatchCase {
+            constructor: format!("ctor:fixture::Arms::{constructor}"),
+            binders: 0,
+            body,
+        };
+        let literal = |constructor: &str, args| RuntimeValue::Constructor {
+            constructor: format!("ctor:fixture::Arms::{constructor}"),
+            args,
+        };
+        let choice = |cases| RuntimeExpr::Match {
+            scrutinee: Box::new(RuntimeExpr::Var(0)),
+            cases,
+            default: trap("no arm"),
+            borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
+        };
+        RuntimeExpr::Let {
+            value: Box::new(RuntimeExpr::Value(literal("Outer", vec![literal("Inner", Vec::new())]))),
+            body: Box::new(choice(vec![
+                case("Outer", unit()),
+                case("Never", choice(vec![case("Inner", unit()), case("NorThis", unit())])),
+                case("Inner", choice(vec![case("NorThis", unit()), case("Outer", unit())])),
+            ])),
+        }
+    }
+
+    // SOURCE: docs/program/issues/RT-NATIVE-PLANNER-REPEATED-WORK.md, AC-2. The
+    // rule for a dead arm is RT-DEAD-ARM-EFFECT-LOWERING D1.
+    // Promise class: durable invariant. MEASURED: on two plans, the index names
+    // the occurrences of every function unit, the constructed constructors, and
+    // each occurrence's dead arm, as a scan of the whole table per question
+    // does. CLAIMED: a table derived once answers what the scans answered. THE
+    // GAP: the scans here restate the rules, so a rule that is wrong in both
+    // agrees; the lowering controls for dead arms test the rule itself.
+    #[test]
+    fn the_occurrence_index_answers_as_a_scan_per_question() {
+        let (nested_entry, nested_declarations) =
+            crate::cranelift_backend::test_objects::px8tr_nested_post_effect_planning_inputs();
+        let nested_symbols = crate::cranelift_backend::test_objects::px8tr_nested_post_effect_symbols();
+        let nested_declarations = nested_declarations
+            .iter()
+            .map(|declaration| (declaration.symbol.as_str(), declaration))
+            .collect::<BTreeMap<_, _>>();
+        let nested = super::super::plan_static_transition_graph_with_symbols(
+            &nested_entry,
+            &nested_declarations,
+            &nested_symbols,
+            super::super::abi::AbiRootIngress::Value,
+            true,
+        )
+        .expect("the nested effect fixture plans");
+        let arms = nested_dead_arms();
+        let arms = plan_static_transition_graph(&arms, &BTreeMap::new()).expect("the arms plan");
+
+        let mut dead_seen = BTreeSet::new();
+        for plan in [&nested, &arms] {
+            let table = || plan.source_occurrences.iter().flatten();
+            for function in &plan.semantic.functions {
+                let scanned = table()
+                    .map(|occurrence| occurrence.static_origin)
+                    .filter(|origin| {
+                        plan.semantic.function_owner(*origin).unwrap() == Some(function.id)
+                    })
+                    .collect::<BTreeSet<_>>();
+                assert_eq!(plan.occurrence_index.origins_owned_by(function.id), scanned);
+            }
+
+            let live = BTreeSet::from(["ctor:prelude::Result::Ok".to_string()]);
+            let arms = table()
+                .flat_map(|occurrence| {
+                    let constructors = match occurrence.expr {
+                        RuntimeExpr::Match { cases, .. } => {
+                            cases.iter().map(|case| &case.constructor).collect::<Vec<_>>()
+                        }
+                        RuntimeExpr::ComputationalMatch { cases, .. } => {
+                            cases.iter().map(|case| &case.constructor).collect::<Vec<_>>()
+                        }
+                        _ => Vec::new(),
+                    };
+                    let bodies = plan.semantic.child_origins(occurrence.static_origin).unwrap();
+                    constructors.into_iter().zip(bodies.iter().skip(1).copied()).collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            for (constructor, _) in &arms {
+                let mut in_values = BTreeSet::new();
+                let scanned = table().any(|occurrence| match occurrence.expr {
+                    RuntimeExpr::Construct { constructor: built, .. } => built == *constructor,
+                    RuntimeExpr::Value(value) => {
+                        constructors_in_value(value, &mut in_values);
+                        in_values.contains(*constructor)
+                    }
+                    _ => false,
+                });
+                assert_eq!(plan.constructor_is_ever_constructed(constructor), scanned, "{constructor}");
+            }
+            for occurrence in table() {
+                let needle = occurrence.static_origin;
+                let scanned = arms.iter().find_map(|(constructor, body)| {
+                    (!live.contains(*constructor)
+                        && !plan.constructor_is_ever_constructed(constructor)
+                        && occurrence_subtree_contains(plan, *body, needle).unwrap())
+                    .then_some(*body)
+                });
+                assert_eq!(plan.provably_dead_arm_body_containing(needle, &live).unwrap(), scanned);
+                dead_seen.extend(scanned);
+            }
+            plan.provably_dead_arm_body_containing(origin_of(StaticNodeId(0)), &BTreeSet::new())
+                .expect_err("one plan has one set of runtime constructors");
+        }
+        assert!(dead_seen.len() >= 3, "the fixtures hold nested dead arms: {dead_seen:?}");
+        for literal in ["Outer", "Inner"] {
+            assert!(arms.constructor_is_ever_constructed(&format!("ctor:fixture::Arms::{literal}")));
         }
     }
 

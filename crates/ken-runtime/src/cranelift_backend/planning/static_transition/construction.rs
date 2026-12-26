@@ -47,6 +47,7 @@ use super::aggregates::{
     SynthesizedAggregateStep,
 };
 use super::aggregate_table::AggregateOwnershipTable;
+use super::occurrences::OccurrenceIndex;
 #[allow(unused_imports)]
 use super::aggregates::{
     build_aggregate_ownership_plan, build_k_call_placement_plan,
@@ -302,6 +303,8 @@ impl<'src> Planner<'src> {
                 closure_arguments: super::closure_arguments::ClosureArgumentPlan::default(),
                 trap_catalog: Vec::new(),
                 source_occurrences: Vec::new(),
+                occurrence_index: OccurrenceIndex::default(),
+                dead_arms: std::cell::OnceCell::new(),
                 join_results: Vec::new(),
                 case_emissions: Vec::new(),
                 aggregate_ownership: AggregateOwnershipTable::default(),
@@ -1372,6 +1375,9 @@ impl<'src> Planner<'src> {
             .semantic
             .install_bool_constructor_inventory(bool_identities);
         self.plan.semantic.validate_bool_constructor_inventory()?;
+        // Scheduling is over and every occurrence has its owner: neither changes
+        // again, so the readers below share one index.
+        self.plan.occurrence_index = OccurrenceIndex::of(&self.plan)?;
         // Slice 0's substrate closes before ABI descriptors or any emitted
         // allocation can exist. The two populations are independently
         // re-derived and checked; their cross-population closure is a third,

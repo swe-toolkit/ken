@@ -1067,33 +1067,18 @@ impl<'src> StaticTransitionPlan<'src> {
             }
             _ => function,
         };
-        let base = self
-            .semantic
-            .functions
-            .iter()
-            .any(|candidate| candidate.id == source_owner);
+        let base = self.semantic.plans_function(source_owner);
         let workers = units
             .iter()
             .filter(|candidate| {
                 matches!(candidate.definition(), AbiUnitDefinition::ClosureBody { .. })
-                    &&
-                !self
-                    .semantic
-                    .functions
-                    .iter()
-                    .any(|base| base.id == candidate.function())
+                    && !self.semantic.plans_function(candidate.function())
             })
             .copied()
             .collect::<Vec<_>>();
 
         let mut owned = if base {
-            let mut owned = BTreeSet::new();
-            for occurrence in self.source_occurrences.iter().flatten() {
-                if self.semantic.function_owner(occurrence.static_origin)? == Some(source_owner) {
-                    owned.insert(occurrence.static_origin);
-                }
-            }
-            owned
+            self.occurrence_index.origins_owned_by(source_owner)
         } else {
             self.source_origins_in_owner_subtree(body_occurrence)?
         };

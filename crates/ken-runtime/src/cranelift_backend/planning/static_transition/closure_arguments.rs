@@ -14,6 +14,34 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::cranelift_backend) struct ClosureArgumentSpecializationId(pub(super) u32);
 
+/// Which overrides of a closure-argument specialization are templates and not
+/// callable workers, for every specialization; see
+/// [`StaticTransitionPlan::closure_argument_template_overrides`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(in crate::cranelift_backend) struct ClosureArgumentTemplateOverrides {
+    /// For each template-only body, the specializations under whose emission
+    /// root some continuation selects it.
+    selecting: BTreeMap<StaticOriginId, BTreeSet<ClosureArgumentSpecializationId>>,
+    scopes: BTreeMap<ClosureArgumentSpecializationId, ClosureArgumentSpecializationId>,
+}
+
+impl ClosureArgumentTemplateOverrides {
+    /// Whether `body`, one of the worker overrides of `specialization`, is a
+    /// template there.
+    pub(in crate::cranelift_backend) fn is_template(
+        &self,
+        specialization: ClosureArgumentSpecializationId,
+        body: StaticOriginId,
+    ) -> bool {
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        super::count_planning_work(|work| work.template_override_reads += 1);
+        self.selecting.get(&body).is_some_and(|roots| {
+            roots.contains(&specialization)
+                || self.scopes.get(&specialization).is_some_and(|scope| roots.contains(scope))
+        })
+    }
+}
+
 /// The plan family whose record raised a closure-argument owner refusal.
 /// Every family shares one refusal text, so the text alone cannot say which
 /// raised it; this identity is observable only through test support.
@@ -1935,6 +1963,7 @@ impl StaticTransitionPlan<'_> {
             return Ok(());
         }
         let dispositions = self.body_dispositions()?;
+        let template_overrides = self.template_overrides_under(&dispositions)?;
         let body_axis: BTreeMap<PredeclaredFunctionId, StaticOriginId> = self
             .emittable_units()?
             .into_iter()
@@ -1947,9 +1976,8 @@ impl StaticTransitionPlan<'_> {
             let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() else {
                 continue;
             };
-            let template_overrides = self.closure_argument_template_overrides(specialization)?;
             for (body_origin, worker) in self.closure_argument_worker_overrides(specialization)? {
-                if template_overrides.contains(&body_origin) {
+                if template_overrides.is_template(specialization, body_origin) {
                     continue;
                 }
                 let function = self.closure_argument_function(worker)?;
@@ -2953,10 +2981,10 @@ impl StaticTransitionPlan<'_> {
         Ok(overrides)
     }
 
-    /// Template-only overrides selected by a continuation specialization under
-    /// this emission root or its scope's. D5a closes the executable worker
-    /// routes into these bodies; the specialization supplies a template, not a
-    /// callable worker.
+    /// Per closure-argument specialization, the template-only overrides selected
+    /// by a continuation specialization under its emission root or its scope's.
+    /// D5a closes the executable worker routes into these bodies; the
+    /// specialization supplies a template, not a callable worker.
     ///
     /// A selecting continuation covers `id` when its emission root is
     /// `ClosureArgument(id)` itself or `ClosureArgument(scope_context(id))`:
@@ -2965,33 +2993,47 @@ impl StaticTransitionPlan<'_> {
     /// (Architect evt_1ex0p5wjccphz). The relation is one-way: a declaration
     /// copy's scope context is itself, so it gains no coverage from its
     /// capturing closures, and sibling copies never cover one another.
+    ///
+    /// One derivation answers for every specialization: the body dispositions
+    /// and the selecting roots are the same for all of them.
     pub(in crate::cranelift_backend) fn closure_argument_template_overrides(
         &self,
-        id: ClosureArgumentSpecializationId,
-    ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
-        let dispositions = self.body_dispositions()?;
-        let scope = self.closure_argument_specialization(id)?.scope_context();
-        let units = self.continuation_units()?;
-        let mut admitted = BTreeSet::new();
-        for body in self.closure_argument_worker_overrides(id)?.into_keys() {
+    ) -> Result<ClosureArgumentTemplateOverrides, CraneliftBackendError> {
+        if self.closure_arguments.specializations.is_empty() {
+            return Ok(ClosureArgumentTemplateOverrides::default());
+        }
+        self.template_overrides_under(&self.body_dispositions()?)
+    }
+
+    fn template_overrides_under(
+        &self,
+        dispositions: &BTreeMap<StaticOriginId, BodyEmissionDisposition>,
+    ) -> Result<ClosureArgumentTemplateOverrides, CraneliftBackendError> {
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        super::count_planning_work(|work| work.template_override_tables += 1);
+        let mut selecting: BTreeMap<StaticOriginId, BTreeSet<ClosureArgumentSpecializationId>> =
+            BTreeMap::new();
+        for unit in self.continuation_units()? {
+            let body = unit.worker_body_origin();
             if !matches!(
                 dispositions.get(&body),
                 Some(BodyEmissionDisposition::ContinuationTemplate)
             ) {
                 continue;
             }
-            for unit in units.iter().filter(|unit| unit.worker_body_origin() == body) {
-                if let ContinuationEmissionOwner::ClosureArgument(root) =
-                    self.continuation_emission_root(unit.emission_owner())?
-                {
-                    if root == id || root == scope {
-                        admitted.insert(body);
-                        break;
-                    }
-                }
+            if let ContinuationEmissionOwner::ClosureArgument(root) =
+                self.continuation_emission_root(unit.emission_owner())?
+            {
+                selecting.entry(body).or_default().insert(root);
             }
         }
-        Ok(admitted)
+        let scopes = self
+            .closure_arguments
+            .specializations
+            .iter()
+            .map(|record| (record.id, record.scope_context()))
+            .collect();
+        Ok(ClosureArgumentTemplateOverrides { selecting, scopes })
     }
 
     /// Whether the emission `function` constructs `closure_origin` as a

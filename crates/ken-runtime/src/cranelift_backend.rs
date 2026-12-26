@@ -50,6 +50,8 @@ mod lowering;
 #[cfg(any(test, feature = "px8-ds-test-support"))]
 pub use lowering::units::{with_template_only_override_observations, TemplateOnlyOverrideObservation};
 pub(crate) mod planning;
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub use planning::{with_planning_work, PlanningWork};
 
 #[cfg(feature = "px8-ds-test-support")]
 pub use planning::with_forced_carrier_match_joins;

@@ -3405,14 +3405,13 @@ fn producer_local_source(
             occurrence_authority(plan, binding.binding_origin)?.lifetime,
         ),
         ProducerLocalKind::CallResult | ProducerLocalKind::JoinedProducerResult => {
-            let seed = plan
-                .semantic_sources
-                .iter()
-                .find(|seed| seed.origin == binding.binding_origin)
+            let source = plan
+                .occurrence_index
+                .source_kind(binding.binding_origin)
                 .ok_or_else(|| {
                     planner_error("a let-bound producer result has no semantic seed")
                 })?;
-            let carrier = abi::result_carrier(seed.source)?;
+            let carrier = abi::result_carrier(source)?;
             slot_referent_affinity(carrier)?;
             (carrier, occurrence_authority(plan, binding.binding_origin)?.lifetime)
         }
@@ -3431,14 +3430,13 @@ fn producer_local_source(
             // carrier the scrutinee's result travels in, and `abi::result_carrier`
             // is the sole authority for that. ⛔ This replaces the blanket
             // `ValueWord` of `a5a6ce9b`, which was a `D2` invention.
-            let seed = plan
-                .semantic_sources
-                .iter()
-                .find(|seed| seed.origin == scrutinee.origin)
+            let source = plan
+                .occurrence_index
+                .source_kind(scrutinee.origin)
                 .ok_or_else(|| {
                     planner_error("a case argument binder's scrutinee has no semantic seed")
                 })?;
-            let carrier = abi::result_carrier(seed.source)?;
+            let carrier = abi::result_carrier(source)?;
             // ⛔ Admissibility, from the same authority that gates an entry
             // slot: a continuation source environment admits `ValueWord` and
             // `GroundValueCarrier` and refuses every convention carrier. A
