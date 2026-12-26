@@ -1,6 +1,6 @@
 ---
 id: RT-NATIVE-RECURSION-OVER-A-LIST-OF-PAIRS-OF-ITSELF
-title: "A function that recurs over a type which holds itself inside a list of pairs is refused natively: a record field's value is known only at run time. tree_mirror stops there next"
+title: "A recursive function that builds a pair from a value known only at run time is refused natively. tree_mirror stops there next"
 status: ready
 owner: verify
 size: M
@@ -12,7 +12,7 @@ github: null
 origin: "verify-implementer evt_77956j0vr18cz: tree_mirror's next refusal on a composition with BIND, LIST-HEAD, NESTED-PATTERN, CONSOLE-READ and MUTUAL-RECURSION. Steward-framed 2026-12-26."
 ---
 
-# Recursion over a type inside a list of pairs builds
+# A pair is built from run-time halves
 
 ## Objective
 
@@ -35,15 +35,18 @@ refusal.
 | `norec` | the same type and list walk; the insert does not recur | builds, equal |
 | `nopair` | `data Tree = MkTree Bool (List Tree)`, recursive in the same way | builds, equal |
 
-- **It takes both** the pair in the type and a function that recurs over the
-  type.
+- **The cause is wider than the type** (verify-implementer `evt_w57vha4z1e0w`).
+  `mk_pair` in the program makes the record. A half that is a parameter of a
+  function compiled as its own unit, or the answer of a call to one, is known
+  only at run time. `w_plain`, a recursion over a `Nat` that builds a
+  `List (Pair Int Int)`, is refused in the same way.
 - **Where:** `lower_record_expr`,
   `crates/ken-runtime/src/cranelift_backend/lowering/core.rs`. It asks for a
-  value known to the compiler for each field (`specialized_at("a record field's
-  value")`), and here one is known only at run time.
-- **Likely cause, read and not traced:** no program here writes a record.
-  Erasure makes records only from dependent pairs, so this one should come from
-  the recursion's results for a `Pair`.
+  value known to the compiler for each field. The path for constructors has
+  `transfer_constructor_operands` for run-time values; records have none.
+- **The repair is ruled** (`evt_4p2zy7bxrgt2n`): `transfer_record_operands`, a
+  twin for records, with an allocation site of its own. A `Residual` field stays
+  refused.
 - **Not caused by the MUTUAL-RECURSION package:** `own_empty` is refused with
   the same text by a compiler without it.
 - **Not proved:** that `tree_mirror` stops in this function and not in another
@@ -54,17 +57,17 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0, to the Architect before code.** Which expression makes the record,
-  which field is known only at run time and why, and the repair. Say whether a
-  pair written in the program itself, with a run-time half, reaches the same
-  code.
-- **AC-1.** `own`, `own_empty` and `catalog` are rows that build and equal `ken
-  run`, with a path of two names in one of them so that the recursion runs. The
-  two that build today still do.
+- **AC-0.** Answered; see the ruling.
+- **AC-1.** The rows of the ruling build and equal `ken run`: `own`, `own_empty`,
+  `catalog`, `own_find`, `catalog_two`, `w_plain`, `w_big`, `b_input`, `e_proof`,
+  `r_buffer`. `norec` and `nopair` build as before.
 - **AC-2.** A mutation that takes the repair out reddens the rows of `own` and
   `catalog`.
 - **AC-3.** Report the next refusal of `tree_mirror` on a composition with this
   repair, or that it builds. CI is green.
+
+**Out of scope:** a pair in the arm of a match, and `pair_snd` of a call with
+arguments, are refused earlier: `LANG-NATIVE-PAIR-FROM-A-MATCH-ARM`.
 
 ## Stop
 

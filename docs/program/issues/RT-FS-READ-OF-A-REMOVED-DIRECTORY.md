@@ -1,7 +1,7 @@
 ---
 id: RT-FS-READ-OF-A-REMOVED-DIRECTORY
 title: "Reading a directory that another process has just removed gives an error, where the C library gives the end of the directory. ls and du then fail where GNU succeeds"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1

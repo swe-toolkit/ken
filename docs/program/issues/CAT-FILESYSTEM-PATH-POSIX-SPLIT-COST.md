@@ -1,7 +1,7 @@
 ---
 id: CAT-FILESYSTEM-PATH-POSIX-SPLIT-COST
 title: "Path.Posix path_parse takes time exponential in the operand length because path_split evaluates both recursive branches at every byte. Make the split recurse once per byte, with the same result and laws"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2

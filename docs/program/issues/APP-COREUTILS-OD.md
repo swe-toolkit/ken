@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-OD
 title: "The coreutils od tool does not exist. Build examples/od over the proved byte dump so `od -t x1 [-A o|x|n] [-v] FILE` matches GNU byte for byte"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

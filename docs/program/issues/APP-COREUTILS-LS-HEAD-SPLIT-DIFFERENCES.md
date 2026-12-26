@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LS-HEAD-SPLIT-DIFFERENCES
 title: "ls lists a link that leads through a file and exits 0, head and split refuse the size suffix D, and head reads its input for a count that GNU does not read for"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

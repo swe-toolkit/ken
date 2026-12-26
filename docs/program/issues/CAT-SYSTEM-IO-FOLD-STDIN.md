@@ -1,7 +1,7 @@
 ---
 id: CAT-SYSTEM-IO-FOLD-STDIN
 title: "cat and wc each carry their own loop over standard input, and foldFile forgets what it had counted when a read fails. Give the catalog one fold over standard input, and return the state reached"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2
