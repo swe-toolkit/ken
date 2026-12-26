@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-RECURSION-OVER-A-LIST-OF-PAIRS-OF-ITSELF
 title: "A recursive function that builds a pair from a value known only at run time is refused natively. tree_mirror stops there next"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

@@ -40,6 +40,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   old order.
 - **AC-3.** The rows against GNU stay green, among them pieces that exist and are
   longer than the new one. The text drops the gap.
+- **AC-4, two other pages.** `pwd.ken.md` and `printenv.ken.md` say that their
+  native build is refused. RT-NATIVE-LIST-HEAD-FROM-CARRIED-LIST removed that
+  refusal, and both build (adversary, `evt_6ry2d0qnzhgyk`: 101 s and 172 s of processor time).
+  The findings say what holds now, after one build of each. `env.ken.md` quotes the
+  same refusal: one build with a limit of 30 minutes, and the page gives its result.
 
 ## Stop
 

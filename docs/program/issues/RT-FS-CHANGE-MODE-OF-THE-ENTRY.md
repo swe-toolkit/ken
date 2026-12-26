@@ -31,8 +31,9 @@ uses it for everything it finds in a tree.
   The change stays inside the working directory.
 - The host already opens the entry without following it and checks the held
   descriptor before it changes the mode (`fs_change_mode`, once in
-  `crates/ken-host/src/abi_v1.rs` and once in `crates/ken-interp/src/eval.rs`). `remove_file` and `rename_file` already act on
-  the entry itself (`LastLinkV1::Entry`).
+  `crates/ken-host/src/abi_v1.rs` and once in `crates/ken-interp/src/eval.rs`).
+  `remove_file` and `rename_file` already act on the entry itself
+  (`LastLinkV1::Entry`).
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
@@ -51,6 +52,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-3.** The text of `chmod` no longer states the limit. `chmod 644 l` still
   changes what `l` leads to. `cp` uses the new form for the files and directories it
   has made. CI is green.
+- **AC-4.** `chmod MODE d/.` and `chmod -R MODE d/.`, with a `d` that may not be
+  searched, do what GNU does: `cannot access 'd/.': Permission denied`, exit 1, and
+  the mode of `d` stays. Today the tool changes it and exits 0
+  (`/workspaces/ken/tmp/adversary-scratch/chmod-closed-dot/run.sh`). If the host
+  cannot tell `d/.` from `d`, the page states the difference with a row of its own.
 
 ## Stop
 
