@@ -1743,16 +1743,14 @@ impl ChildCensusSession {
     }
 }
 
-/// The bounded re-entry depth for continuing a composed suffix behind a carried
-/// ordinary elimination.
+/// How deep carried eliminations with work waiting behind them may stand inside
+/// one another before a match may no longer come back.
 ///
-/// A measured bound, not a termination argument: the remaining suffix does not
-/// shrink at every re-entry, so its length is not the measure. The deepest
-/// measured member is the two-deep carried Nat predecessor row, which reaches
-/// depth 7 with per-arm suffixes and 9 once ordinary-headed suffixes join once.
-/// The bound exists to make termination a property of the code rather than of
-/// an unexercised argument. If a real program reaches it, the refusal is the
-/// signal to measure that shape and raise the bound deliberately.
+/// Below this depth a match may stand on the way more than once. Past it, only
+/// a match that is not on the way yet may be entered. So a program is never
+/// refused for the number of its own matches, and a walk that goes round in a
+/// circle ends: no way down is longer than this number plus the number of
+/// planned origins, of which lowering makes none.
 const CARRIED_SUFFIX_REENTRY_LIMIT: usize = 16;
 
 /// `RT-CARRIED-ORDINARY-COMPOSITION` `D2` counters, on the chain's standing
@@ -3379,7 +3377,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         next_source_join: 0,
         next_source_predecessor: 0,
         live_source_continuations: 0,
-        carried_suffix_reentries: 0,
+        carried_suffix_origins: Vec::new(),
         source_control_root: None,
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
@@ -5010,6 +5008,25 @@ impl<'a> Lowering<'a> {
         lowered
     }
 
+    /// Notes that the carried elimination of the match at `origin` is about to be
+    /// lowered with work waiting behind it. The caller pops
+    /// `carried_suffix_origins` when that lowering is done, also when it failed.
+    /// Refuses, and notes nothing, when the match is already on the way and the
+    /// way is as deep as `CARRIED_SUFFIX_REENTRY_LIMIT`.
+    fn enter_carried_suffix(
+        &mut self,
+        origin: StaticOriginId,
+        refusal: &'static str,
+    ) -> Result<(), CraneliftBackendError> {
+        if self.carried_suffix_origins.len() >= CARRIED_SUFFIX_REENTRY_LIMIT
+            && self.carried_suffix_origins.contains(&origin)
+        {
+            return Err(unsupported(LoweringCause::Capacity, "BoundaryCarrier", refusal));
+        }
+        self.carried_suffix_origins.push(origin);
+        Ok(())
+    }
+
     pub(super) fn lower_computational_match_value_composed<'b>(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -5287,21 +5304,12 @@ impl<'a> Lowering<'a> {
                              silently dropped",
                         ));
                     }
-                    // ⇒ Fail closed past a bounded re-entry depth. See the field's
-                    // own comment for why the lexicographic measure is stated but
-                    // NOT relied on: every measured member has a suffix of length
-                    // one, so depth two is unexercised, and this node does not
-                    // ship a termination argument whose only witness is an
-                    // argument.
                     if !suffix.is_empty() {
-                        this.carried_suffix_reentries += 1;
-                        if this.carried_suffix_reentries > CARRIED_SUFFIX_REENTRY_LIMIT {
-                            this.carried_suffix_reentries -= 1;
-                            return Err(unsupported(LoweringCause::Capacity,
-                                "BoundaryCarrier",
-                                "a carried ordinary elimination's composed suffix exceeded the                                  bounded re-entry depth; the continuation is refused rather than                                  recursing without a measured bound",
-                            ));
-                        }
+                        this.enter_carried_suffix(
+                            frame.static_origin,
+                            "a carried ordinary elimination's composed suffix came back to a \
+                             match it is already inside, past the bounded re-entry depth",
+                        )?;
                     }
                     #[cfg(test)]
                     PRODUCER_MATCH_UNIT_PORTS.with(|calls| calls.set(calls.get() + 1));
@@ -5320,7 +5328,7 @@ impl<'a> Lowering<'a> {
                         COC_D2_SUFFIX_CONTINUATIONS.with(|count| count.set(count.get() + 1));
                     }
                     if !suffix.is_empty() {
-                        this.carried_suffix_reentries -= 1;
+                        this.carried_suffix_origins.pop();
                     }
                     eliminated.map(ProducerTrampolineStep::ordinary)
                 }
@@ -7772,21 +7780,18 @@ impl<'a> Lowering<'a> {
         let selected = self.lower_expr(builder, scrutinee, producer_env)?;
         let lower_carrier = |this: &mut Self, builder: &mut FunctionBuilder<'_>, word| {
             if !eliminators.is_empty() {
-                this.carried_suffix_reentries += 1;
-                if this.carried_suffix_reentries > CARRIED_SUFFIX_REENTRY_LIMIT {
-                    this.carried_suffix_reentries -= 1;
-                    return Err(unsupported(LoweringCause::Capacity,
-                        "BoundaryCarrier",
-                        "a carried producer match's pending eliminators exceeded the bounded re-entry depth",
-                    ));
-                }
+                this.enter_carried_suffix(
+                    parent.static_origin,
+                    "a carried producer match's pending eliminators came back to a match \
+                     they are already inside, past the bounded re-entry depth",
+                )?;
             }
             let eliminated = this.lower_carried_match(
                 builder, word, producer_cases, borrowed_lane, producer_default, parent, producer_env,
                 Some(eliminators),
             );
             if !eliminators.is_empty() {
-                this.carried_suffix_reentries -= 1;
+                this.carried_suffix_origins.pop();
             }
             return eliminated;
         };
