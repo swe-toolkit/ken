@@ -12,6 +12,8 @@ MkProcessInput arguments environment working_directory |-> bytes_length working_
 fn rt_negative_from (source : Int) : Int =
   sub_int (sub_int (0 : Int) source) (1 : Int)
 
+fn rt_zero_from (source : Int) : Int = sub_int source source
+
 fn rt_uint64_max_from (source : Int) : Int =
   add_int 18446744073709551615 (sub_int source source)
 
@@ -151,7 +153,7 @@ Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Un
 proc rt_write_body (rt_source : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-(readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
+(readAt AFull file (rt_zero_from rt_source) buffer (MkBufferWindow (0 : Int) (1 : Int)))
 (\outcome. rt_write_after_read rt_source file buffer outcome)
 
 proc rt_write_file (rt_source : Int) (file : Resource ResourceKind.FsHandle)
@@ -194,7 +196,7 @@ proc rt_write_pair_buffer
   (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-(readAt AFull source (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
+(readAt AFull source (rt_zero_from rt_source) buffer (MkBufferWindow (0 : Int) (1 : Int)))
 (\outcome. rt_write_pair_after rt_source sink buffer outcome)
 
 proc rt_write_pair_sink

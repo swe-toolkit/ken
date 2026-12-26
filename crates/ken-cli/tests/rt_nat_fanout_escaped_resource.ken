@@ -3,54 +3,57 @@ import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow, buffer_span_budget)
 import Capability.System.IO (readAt)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, withBuffer, withResource)
-proc second_read (file_closed : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+fn zero_from (input : ProcessInput) : Int =
+  match input { MkProcessInput arguments environment directory |-> sub_int (bytes_length directory) (bytes_length directory) }
+
+proc second_read (zero : Int) (file_closed : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file_closed (0 : Int) buffer (MkBufferWindow (0 : Int) (6 : Int)))
+    (readAt AFull file_closed zero buffer (MkBufferWindow (0 : Int) (6 : Int)))
     (\r2. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))
 
-proc after_read (file_closed : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+proc after_read (zero : Int) (file_closed : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   (outcome : Result ResourceError ReadProgress)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   match outcome {
     Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
     Ok progress |-> match progress {
-      ReadProgress.ReadEof |-> second_read file_closed buffer;
+      ReadProgress.ReadEof |-> second_read zero file_closed buffer;
       ReadProgress.ReadSome span count |->
         host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
           (match buffer_span_budget span {
             Zero |-> host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof);
             Suc m |-> host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof)
           })
-          (\_ignored. second_read file_closed buffer)
+          (\_ignored. second_read zero file_closed buffer)
     }
   }
 
-proc read_body (file_closed : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+proc read_body (zero : Int) (file_closed : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file_closed (0 : Int) buffer (MkBufferWindow (0 : Int) (6 : Int)))
-    (\outcome. after_read file_closed buffer outcome)
+    (readAt AFull file_closed zero buffer (MkBufferWindow (0 : Int) (6 : Int)))
+    (\outcome. after_read zero file_closed buffer outcome)
 
-proc after_file_escape (file_closed : Resource ResourceKind.FsHandle)
+proc after_file_escape (zero : Int) (file_closed : Resource ResourceKind.FsHandle)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-    (withBuffer AFull Unit Unit (6 : Int) (read_body file_closed))
+    (withBuffer AFull Unit Unit (6 : Int) (read_body zero file_closed))
     (\outcome. host_pure AFull ExitCode ExitCode.Success)
 
-proc handle_outer (outcome : Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle)))
+proc handle_outer (zero : Int) (outcome : Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle)))
   : HostIO AFull ExitCode visits [FS] =
   match outcome {
     Err open_error |-> host_pure AFull ExitCode (ExitCode.Failure 96);
     Ok bracket |-> match bracket {
-      ResourceBracketOk file_closed |-> after_file_escape file_closed;
+      ResourceBracketOk file_closed |-> after_file_escape zero file_closed;
       ResourceBracketBodyError error |-> host_pure AFull ExitCode (ExitCode.Failure 93);
       ResourceBracketReleaseError error |-> host_pure AFull ExitCode (ExitCode.Failure 94);
       ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure AFull ExitCode (ExitCode.Failure 95)
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   : HostIO AFull ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
@@ -59,5 +62,5 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
           cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead
           (\resource. host_pure AFull (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
             (ResourceBodyOk Unit (Resource ResourceKind.FsHandle) resource)))
-        (\outcome. handle_outer outcome)
+        (\outcome. handle_outer (zero_from input) outcome)
   }

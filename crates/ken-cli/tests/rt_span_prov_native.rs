@@ -188,6 +188,9 @@ import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze)
 import Capability.System.IO (readAt)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, withBuffer, withResource)
+fn zero_from (input : ProcessInput) : Int =
+  match input { MkProcessInput arguments environment directory |-> sub_int (bytes_length directory) (bytes_length directory) }
+
 fn ok_body (unit : Unit) : ResourceBodyResult Unit Unit = ResourceBodyOk Unit Unit MkUnit
 
 fn body_from_alloc (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
@@ -222,34 +225,34 @@ proc b_after_read (buffer_b : BufferHandle) (span_a : BufferSpan)
     }
   }
 
-proc b_body (file : Resource ResourceKind.FsHandle) (span_a : BufferSpan) (buffer_b : BufferHandle)
+proc b_body (zero : Int) (file : Resource ResourceKind.FsHandle) (span_a : BufferSpan) (buffer_b : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (4 : Int) buffer_b (MkBufferWindow (2 : Int) (4 : Int)))
+    (readAt AFull file (add_int zero (4 : Int)) buffer_b (MkBufferWindow (2 : Int) (4 : Int)))
     (\outcome. b_after_read buffer_b span_a outcome)
 
-proc a_after_read (file : Resource ResourceKind.FsHandle) (span_a : BufferSpan)
+proc a_after_read (zero : Int) (file : Resource ResourceKind.FsHandle) (span_a : BufferSpan)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (8 : Int) (b_body file span_a))
+    (withBuffer AFull Unit Unit (8 : Int) (b_body zero file span_a))
     (\outcome. host_pure AFull (ResourceBodyResult Unit Unit) (body_from_alloc outcome))
 
-proc a_body (file : Resource ResourceKind.FsHandle) (buffer_a : BufferHandle)
+proc a_body (zero : Int) (file : Resource ResourceKind.FsHandle) (buffer_a : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer_a (MkBufferWindow (2 : Int) (4 : Int)))
+    (readAt AFull file zero buffer_a (MkBufferWindow (2 : Int) (4 : Int)))
     (\outcome. match outcome {
       Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
       Ok progress |-> match progress {
         ReadProgress.ReadEof |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-        ReadProgress.ReadSome span_a count |-> a_after_read file span_a
+        ReadProgress.ReadSome span_a count |-> a_after_read zero file span_a
       }
     })
 
-proc file_body (file : Resource ResourceKind.FsHandle)
+proc file_body (zero : Int) (file : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (8 : Int) (a_body file))
+    (withBuffer AFull Unit Unit (8 : Int) (a_body zero file))
     (\outcome. host_pure AFull (ResourceBodyResult Unit Unit) (body_from_alloc outcome))
 
 fn finish (outcome : Result FileError (ResourceBracketResult Unit Unit)) : HostIO AFull ExitCode =
@@ -263,12 +266,12 @@ fn finish (outcome : Result FileError (ResourceBracketResult Unit Unit)) : HostI
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   : HostIO AFull ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-        (withResource AFull Unit Unit cap (bytes_encode "spanseed.bin") ResourceOpenMode.ResourceRead file_body)
+        (withResource AFull Unit Unit cap (bytes_encode "spanseed.bin") ResourceOpenMode.ResourceRead (file_body (zero_from input)))
         (\outcome. finish outcome)
   }
 "#;
