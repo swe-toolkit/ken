@@ -958,7 +958,8 @@ proc open_file (change : Change) (name : Bytes) : HostIO AFull (Option Bytes) vi
             AFull
             (Option Bytes)
             (match done {
-              Err failure ↦ not_opened existing_only name (opening_error (cause_of failure));
+              Err failure ↦
+                not_opened existing_only name (opening_error existing_only (cause_of failure));
               Ok bracket ↦
                 match bracket_end (Option Bytes) bracket {
                   MkEnd problem unclosed ↦
@@ -971,9 +972,10 @@ proc open_file (change : Change) (name : Bytes) : HostIO AFull (Option Bytes) vi
   }
 
 -- The host has no name to open for the working directory itself and answers
--- `InvalidInput`.
-fn opening_error (cause : IOError) : IOError =
-  match has_errno 22 cause {
+-- `InvalidInput`. Without `-c` the look has refused it before, and that error has
+-- another cause.
+fn opening_error (existing_only : Bool) (cause : IOError) : IOError =
+  match bool_and existing_only (has_errno 22 cause) {
     True ↦ IOError.IsDirectory;
     False ↦ cause
   }

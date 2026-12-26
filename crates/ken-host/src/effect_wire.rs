@@ -1524,6 +1524,7 @@ fn get_fs_operation(
         10 => Ok(FsCapabilityOperationV1::ChangeMode),
         12 => Ok(FsCapabilityOperationV1::SetLength),
         13 => Ok(FsCapabilityOperationV1::Sync),
+        17 => Ok(FsCapabilityOperationV1::Spawn),
         18 => Ok(FsCapabilityOperationV1::WriteExisting),
         _ => Err(EffectTraceWireError),
     }
@@ -2545,6 +2546,7 @@ mod tests {
         for (tag, operation) in [
             (12, FsCapabilityOperationV1::SetLength),
             (13, FsCapabilityOperationV1::Sync),
+            (17, FsCapabilityOperationV1::Spawn),
             (18, FsCapabilityOperationV1::WriteExisting),
         ] {
             let denial = CapabilityDeniedV1::RightNotHeld { operation, held_rights: 0x55 };
@@ -2557,12 +2559,11 @@ mod tests {
         }
     }
 
-    /// Promise class: normative compatibility vector. MEASURED: full and data
-    /// sync use distinct typed mode tags, round-trip without conflation, the
-    /// exact sync I/O cause survives, and unknown or absent
-    /// modes are rejected. CLAIMED: ABI-S1 D3 preserves the
-    /// fsync/fdatasync distinction at the canonical wire boundary. THE GAP:
-    /// the codec alone does not establish OS behavior.
+    /// Promise class: normative compatibility vector. MEASURED: every open mode
+    /// has its own wire tag and comes back as the same mode, and the first tag
+    /// that no mode has is rejected. CLAIMED: an observed open keeps its mode
+    /// at the canonical wire boundary. THE GAP: the codec alone does not
+    /// establish how a mode opens a file.
     #[test]
     fn open_modes_round_trip_distinct_and_fail_closed() {
         let mut encoded = Vec::new();
@@ -2594,6 +2595,12 @@ mod tests {
         assert!(get_request(&mut cursor).is_err());
     }
 
+    /// Promise class: normative compatibility vector. MEASURED: full and data
+    /// sync use distinct typed mode tags, round-trip without conflation, the
+    /// exact sync I/O cause survives, and unknown or absent
+    /// modes are rejected. CLAIMED: ABI-S1 D3 preserves the
+    /// fsync/fdatasync distinction at the canonical wire boundary. THE GAP:
+    /// the codec alone does not establish OS behavior.
     #[test]
     fn abi_s1_sync_modes_round_trip_distinct_and_fail_closed() {
         for (mode, bytes) in [
