@@ -3446,6 +3446,8 @@ struct ActiveCarriedComputationalElimination {
     checked_frame_id: Option<u64>,
     entry_pending: Vec<PendingFrameKey>,
     header: Block,
+    /// Some lowering beneath this match looked its header up to enter it again.
+    reentered: bool,
     ret_sink: Option<ActiveCarriedComputationalRetSink>,
     resume_sites: Option<Vec<CarriedResumeSite>>,
 }

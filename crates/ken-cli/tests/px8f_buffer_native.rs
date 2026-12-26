@@ -340,8 +340,10 @@ fn assert_retained_result_closure_population(stderr: &str, mode: &str) {
             RetainedResultClosureOwner::Specialization(owner) => Some((owner, row)),
         })
         .collect::<Vec<_>>();
-    assert_eq!(predeclared, 4, "{mode}: fixed fixture predeclared rows");
-    assert_eq!(specialized.len(), 2, "{mode}: fixed fixture nested rows");
+    // The read is at a literal offset, whose check reduces while compiling, so
+    // each of the fixture's three predeclared rows has one row nested in it.
+    assert_eq!(predeclared, 3, "{mode}: fixed fixture predeclared rows");
+    assert_eq!(specialized.len(), 3, "{mode}: fixed fixture nested rows");
     for (source_target, child) in specialized {
         let parents = rows
             .iter()
