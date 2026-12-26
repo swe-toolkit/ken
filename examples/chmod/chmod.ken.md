@@ -1778,6 +1778,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
   are changed all the same. Run the tool one directory higher to change it.
 - **Only paths under the working directory.** An absolute operand, one with a `..`,
   and one that a link leads out of the directory fail with `Capability denied`.
+- **`d/.` for a directory `d` that the change closes.** After `chmod -v 1600 d/.`
+  GNU cannot look at `d/.` again, prints `getting new attributes of 'd/.':
+  Permission denied` and says `retained`. The host drops the `/.`, so the tool does
+  what both do for `d`: it says `changed`. The mode and the exit code are the same.
 - **Other options.** `-h`, `-H`, `-L`, `-P` and every long option, `--reference` and
   `--help` included, are refused in the words GNU has for an option that it does
   not know. `-H` is how `-R` works here and in GNU without it.

@@ -853,6 +853,24 @@ fn a_second_look_that_fails_is_reported_as_gnu_does() {
     );
 }
 
+/// The first row is GNU's answer. The second is the tool's own: the host drops the
+/// `/.`, so it must say of `d/.` what the first row says of `d/`. GNU cannot look at
+/// `d/.` again, prints `getting new attributes of 'd/.': Permission denied` and says
+/// `retained`; the mode and the exit code are the same. Promise class: normative
+/// compatibility vector for the first row, transition sentinel for the second. It
+/// retires when the host keeps a last `/.`.
+#[test]
+fn a_dot_below_a_directory_that_closes_is_the_directory_itself() {
+    let closes = |name: &str| {
+        row(&format!("-v 1600 {name}"))
+            .sets(&[("d", 0o1600)])
+            .prints(&[&format!(
+                "mode of '{name}' changed from 0755 (rwxr-xr-x) to 1600 (rw------T)"
+            )])
+    };
+    check_rows("a last dot", vec![closes("d/"), closes("d/.")]);
+}
+
 /// APP-COREUTILS-CHMOD-TWO-DIFFERENCES AC-2. Promise class: normative compatibility
 /// vector. GNU gives these modes under each of the umasks 022, 077 and 777. `f` has
 /// 6755 before, and `d` 3755.
