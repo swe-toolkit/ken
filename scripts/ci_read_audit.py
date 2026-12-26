@@ -237,6 +237,20 @@ def absolute(path, dirfd, cwd):
     return os.path.normpath(os.path.join(base, path))
 
 
+def below(path, top):
+    """`path` relative to the directory `top`, "." for `top` itself, or None if it is not in there.
+
+    The answer of `Path.is_relative_to` with `Path.relative_to`, which reads the
+    two as text too. Since Python 3.12 the first builds every parent of `path`,
+    in a time that grows with the square of the depth.
+    """
+    path, top = str(Path(path)), str(top)
+    if path == top:
+        return "."
+    prefix = top if top.endswith("/") else top + "/"
+    return path[len(prefix):] if path.startswith(prefix) else None
+
+
 @dataclass(frozen=True)
 class Read:
     syscall: str
@@ -327,7 +341,9 @@ def trace_records(lines, *, require_closed=True):
     # before the parent's clone result names its TID. Emit fd invalidators at
     # entry too; ordinary unfinished reads still resolve at completion or EOF.
     pending = {}
-    queued = {}
+    # Taking the first entry out of a plain dict walks over every entry taken
+    # out before it, so a long queue would drain in quadratic time.
+    queued = collections.OrderedDict()
     creations = set()
     opaque = {}
     paired, terminal = set(), set()
@@ -922,11 +938,9 @@ class Policy:
         return self.prefixes[binary] | self.prefixes["@" + package] | self.inherited.get(binary, set())
 
     def input(self, path, package):
-        absolute_path = Path(path)
-        if (absolute_path.is_relative_to(self.target) or absolute_path.is_relative_to(self.build)
-                or not absolute_path.is_relative_to(self.root)):
+        rel = below(path, self.root)
+        if rel is None or below(path, self.target) is not None or below(path, self.build) is not None:
             return None
-        rel = absolute_path.relative_to(self.root).as_posix()
         if any(covers(d + "/", rel) for d in self.closures[package]) or self.global_input(rel):
             return None
         return rel
@@ -973,10 +987,9 @@ class Policy:
                 # the read-only handle admitted here.
                 or not read.flags <= READ_ONLY_FLAGS | {"O_LARGEFILE", "O_PATH"}):
             return False
-        p = Path(read.path)
-        if p == self.root or not p.is_relative_to(self.root):
+        relative = below(read.path, self.root)
+        if relative is None or relative == ".":
             return False
-        relative = p.relative_to(self.root).as_posix()
         return (relative in self.trees and any(prefix.startswith(relative + "/") and prefix != relative + "/"
                                               for prefix in self.read_prefixes(binary, package)))
 
@@ -1027,10 +1040,7 @@ class Policy:
                     or not (read.syscall == "fstat" or
                             read.syscall in {"statx", "newfstatat"} and read.empty_path and "AT_EMPTY_PATH" in read.flags)):
                 return False
-        target = Path(read.path)
-        if not target.is_relative_to(self.root):
-            return False
-        directory = target.relative_to(self.root).as_posix()
+        directory = below(read.path, self.root)
         return directory in self.trees and self.listing_covered(binary, package, directory)
 
     def structural(self, binary, package, syscall, path, result, *, held=False):
@@ -1041,10 +1051,7 @@ class Policy:
         # that result was. The gate only checks that a printed result is consistent.
         if result != "?" and not held and not re.match(r"(?:0|[1-9][0-9]*)(?:\s|$)|-1 EINVAL(?:\s|$)", result):
             return False
-        absolute_path = Path(path)
-        if not absolute_path.is_relative_to(self.root):
-            return False
-        relative = absolute_path.relative_to(self.root).as_posix()
+        relative = below(path, self.root)
         if relative not in self.trees:
             return False
         key = binary, relative
@@ -1276,10 +1283,9 @@ def audit_build(policy, profile_dir, listings=()):
             continue
         # The first dependency is rustc's root crate source; third-party
         # registry and Git dependencies are not workspace crates.
-        crate_source = Path(absolute(paths[0], None, str(policy.root)))
-        if not crate_source.is_relative_to(policy.root):
+        relative = below(absolute(paths[0], None, str(policy.root)), policy.root)
+        if relative is None:
             continue
-        relative = crate_source.relative_to(policy.root).as_posix()
         package = next((name for name, directory in policy.members.items()
                         if relative.startswith(directory + "/")), None)
         if package is None:

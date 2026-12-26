@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Barrier
+from time import process_time
 import unittest
 from unittest.mock import patch
 
@@ -22,8 +23,8 @@ from ci_audit_exclusions import INVENTORY as UNTRACED_INVENTORY
 from ci_group_selection import projection
 from ci_read_audit import (CONTEXT_AFTER, CONTEXT_BEFORE, CONTEXT_LAST, ERROR_TRACE_BYTES, AuditError,
                            OpaqueRecordError, Policy, Read, RuntimeFindings, audit_build, audit_runtime,
-                           audit_trace, dep_inputs, emit_findings, main, opaque_context, root_fd_probe,
-                           tracked_inputs, trace_events, trace_paths)
+                           audit_trace, below, dep_inputs, emit_findings, main, opaque_context, root_fd_probe,
+                           tracked_inputs, trace_events, trace_paths, trace_records)
 
 
 class SetupTests(unittest.TestCase):
@@ -112,6 +113,32 @@ class ParserTests(unittest.TestCase):
 2 openat(AT_FDCWD</checkout>, "examples/b", O_RDONLY) = 4
 1 <... openat resumed>) = 3
 '''), ["/checkout/examples/b", "/checkout/examples/a"])
+
+    # Promise class: durable invariant. MEASURED: the processor time between the
+    # end of one vfork and the last record held behind it, for two queue
+    # lengths. CLAIMED: the records drain in linear time. A ratio of 4 is
+    # linear, 16 quadratic. THE GAP: only the queue is timed, not the audit.
+    def test_records_held_behind_an_unfinished_creation_drain_in_linear_time(self):
+        def drain(held):
+            ended = None
+
+            def lines():
+                nonlocal ended
+                yield '1 vfork( <unfinished ...>'
+                for number in range(held):
+                    yield f'2 access("/checkout/{number}", R_OK) = 0'
+                ended = process_time()
+                yield '1 <... vfork resumed>) = 2'
+
+            records = list(trace_records(lines(), require_closed=False))
+            took = process_time() - ended
+            self.assertEqual([syscall for _, syscall, *_ in records], ['vfork'] + ['access'] * held)
+            self.assertEqual([args for _, _, args, *_ in records[1:]],
+                             [f'"/checkout/{number}", R_OK' for number in range(held)])
+            return took
+
+        short, long = (min(drain(held) for _ in range(5)) for held in (20_000, 80_000))
+        self.assertLess(long / short, 8, f'{short:.4f}s for 20,000 records, {long:.4f}s for 80,000')
 
     def test_unfinished_exec_keeps_path_and_unknown_syntax_fails_closed(self):
         pending = '1 execve("/snap/bin/sleep"  <unfinished ...>'
@@ -804,6 +831,68 @@ class PolicyTests(unittest.TestCase):
                      "/checkout/Cargo.lock"):
             self.assertIsNone(policy.input(path, "probe"), path)
         self.assertEqual(policy.input("/checkout/library/data", "probe"), "library/data")
+
+    # Promise class: durable invariant. MEASURED: `below` on each pair, against
+    # the value written here and against pathlib. CLAIMED: the audit places a
+    # path as pathlib does. A `..` is kept as it stands: `absolute` takes it out
+    # before the audit asks. THE GAP: these pairs, not every path.
+    def test_below_places_a_path_as_pathlib_does(self):
+        for path, top, expected in (
+            ("/w/ken", "/w/ken", "."),
+            ("/w/ken/", "/w/ken", "."),
+            ("/w/ken", "/w/ken/", "."),
+            ("/w/ken/a/b", "/w/ken", "a/b"),
+            ("/w/ken2/a", "/w/ken", None),
+            ("/w/ken2", "/w/ken", None),
+            ("/w", "/w/ken", None),
+            ("/w/ken/../other", "/w/ken", "../other"),
+            ("/w/ken/../ken/a", "/w/ken", "../ken/a"),
+            ("ken/a", "/w/ken", None),
+            ("w/ken/a", "/w/ken", None),
+            ("/a/b", "/", "a/b"),
+            ("/", "/", "."),
+            ("a/b", "/", None),
+        ):
+            with self.subTest(path=path, top=top):
+                self.assertEqual(below(path, Path(top)), expected)
+                inside = Path(path).is_relative_to(Path(top))
+                self.assertEqual(Path(path).relative_to(Path(top)).as_posix() if inside else None, expected)
+
+        policy = self.policy()
+        for path, expected in (("/checkout/../elsewhere/a", None), ("/checkout/../checkout/library/a", "library/a"),
+                               ("/checkout2/library/a", None)):
+            with self.subTest(path=path):
+                [found] = trace_paths([f'1 access("{path}", R_OK) = 0'], "/checkout", require_closed=False)
+                self.assertEqual(policy.input(found, "probe"), expected)
+
+    # Promise class: durable invariant. MEASURED: the processor time of one read
+    # at two depths, for each kind of read that takes its own way through the
+    # audit. CLAIMED: a read costs time in proportion to the length of its path.
+    # A ratio of 4 is linear; Path.is_relative_to, which builds every parent,
+    # gave 12. THE GAP: the parsing of the trace is not timed.
+    @unittest.skipIf(sys.version_info < (3, 12), "before Python 3.12 Path.is_relative_to is linear as well, "
+                     "so this row could not fail")
+    def test_a_read_costs_no_more_than_its_path_is_long(self):
+        policy = self.policy()
+
+        def cost(read, depth):
+            path = "/tmp/t" + "/a" * depth
+            best = float("inf")
+            for _ in range(5):
+                started = process_time()
+                for _ in range(20):
+                    self.assertIsNone(policy.runtime_input("probe", "probe", read(path)))
+                best = min(best, process_time() - started)
+            return best
+
+        for name, read in (
+            ("probe of a link", lambda path: Read("readlink", path, "-1 EINVAL (Invalid argument)")),
+            ("file", lambda path: Read("openat", path, "3", frozenset({"O_RDONLY"}), path, fd=3)),
+            ("directory", lambda path: Read("openat", path, "3", frozenset({"O_RDONLY", "O_DIRECTORY"}), path, fd=3)),
+        ):
+            with self.subTest(name):
+                short, long = cost(read, 1_000), cost(read, 4_000)
+                self.assertLess(long / short, 7, f"{short:.4f}s at 1,000 directories, {long:.4f}s at 4,000")
 
     def test_unmapped_root_and_uncovered_owner_fail(self):
         policy = self.policy()
