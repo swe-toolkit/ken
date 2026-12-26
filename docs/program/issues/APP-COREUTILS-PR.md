@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-PR
 title: "The pr client: split text files into headed pages of one column, as GNU pr 9.7 does"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

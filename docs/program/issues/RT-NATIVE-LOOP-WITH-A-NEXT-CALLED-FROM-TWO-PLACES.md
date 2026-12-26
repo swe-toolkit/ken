@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LOOP-WITH-A-NEXT-CALLED-FROM-TWO-PLACES
 title: "A loop that takes what comes next as a function, and is called from two places, is refused natively: the force of its bracket's body finds two continuation units and does not ask which of them it is in"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1

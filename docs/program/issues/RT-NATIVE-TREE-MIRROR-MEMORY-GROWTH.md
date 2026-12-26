@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-TREE-MIRROR-MEMORY-GROWTH
 title: "Native tree_mirror stops with exit 1 on a tree of 17 directories, where ken run mirrors it. The memory it needs grows with about the third power of the number of directories. Find what grows and bound it"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CARRIED-SUFFIX-DEPTH-REACHED
 title: "datagram_probe is refused because the work waiting behind its matches passes a fixed depth of 16. The depth was set from test programs that reach 9, and its text asks for a measurement when a real program arrives"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1

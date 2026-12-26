@@ -1,7 +1,7 @@
 ---
 id: RT-FS-OPEN-AN-EXISTING-FILE-TO-WRITE
 title: "A program cannot open a file for writing without permission to create it. In a shared sticky folder Linux then refuses a file that may be written, so cp fails where GNU writes, and truncate -c can create the file it must not create"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T1

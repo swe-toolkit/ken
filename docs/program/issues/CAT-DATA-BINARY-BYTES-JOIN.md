@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-BINARY-BYTES-JOIN
 title: "Twelve files each carry their own function that joins a list of byte strings into one. Give the catalog one, with its law"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T2

@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-LINK-OUT-OF-THE-SOURCE
 title: "cp -r refuses a copy whose target goes through the source and leaves it again by a link, and cp -rn says nothing where GNU reports a directory that was already copied"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

@@ -42,6 +42,14 @@ In each, `host_bind (match args { Nil ↦ ...; Cons a _ ↦ ... }) finish`:
 - `v_onlynil` and `l_both` give the same refusal on the language batch with
   `LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL`, which contains the repair this
   package depends on.
+- **The shape also comes from a procedure that takes what follows as a function**
+  (added 2026-12-26). In `m04`, an arm calls `once state next`, which opens a buffer,
+  writes in its body, and calls `next`; `next` writes. Programs in
+  `/workspaces/ken/tmp/stw-m04.YKHr`, built with the compiler of
+  RT-NATIVE-LOOP-WITH-A-NEXT-CALLED-FROM-TWO-PLACES. `m04` and `onecall`, where only
+  one arm calls `once`, are refused with this text. `samenext` (`next` does no I/O),
+  `purebody` (the bracket's body does none) and `nobr` (no bracket) build and equal
+  `ken run`. So the three conditions are the same.
 - The refusal was put there on purpose, by point (c) of
   `RT-NESTED-RELAY-PERFORMING-ROUTE`.
 - It is a refusal, never a wrong answer. The Architect has it on `5ae3c283a` too.
@@ -54,8 +62,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   is there, and the repair. Say whether a function has a pending record only because
   it holds a copy of a relay (`RT-NATIVE-RELAY-COPIES-CARRY-EVERY-ARM`), and which of
   the two packages comes first.
-- **AC-1.** Rows for `x_noouter`, `v_onlynil`, `w_cons_body_say` and `l_both` build and
-  equal `ken run`, with and without an argument. The rows that build today still do.
+- **AC-1.** Rows for `x_noouter`, `v_onlynil`, `w_cons_body_say`, `l_both` and `m04`
+  build and equal `ken run`, with and without an argument. The rows that build today
+  still do.
 - **AC-2.** One row opens a file in the arm, reads it, and writes after it is closed;
   another runs the shape on each turn of a recursive function. Each resource is
   released once, before what follows it runs.

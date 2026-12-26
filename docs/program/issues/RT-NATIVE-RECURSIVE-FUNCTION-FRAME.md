@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-RECURSIVE-FUNCTION-FRAME
 title: "The landed merge of stack slots does not cover slots that hold decoded integers, so a recursive function with several run-time branches keeps a large frame. Second step, only if one is still needed"
-status: ready
+status: closed
 owner: runtime
 size: S
 tier: T1
@@ -13,6 +13,12 @@ origin: "language-implementer evt_5xgvp2dr60d94 and Architect evt_173n5cdjtpm2a,
 ---
 
 # Slots for decoded integers are merged too
+
+## Closed without work (2026-12-26)
+
+`LANG-NATIVE-ARGUMENT-EVALUATED-ONCE` left nothing to do. Built with a compiler
+that contains it, on an 8 MiB stack: `enc.ken` is right at 15, 18, 1,000, 3,600
+and 5,000 octets, and `d6c4.ken` equals `ken run` at 500, 2,000 and 4,000.
 
 ## Before the kick
 

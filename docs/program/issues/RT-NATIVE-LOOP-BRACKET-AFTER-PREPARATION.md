@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LOOP-BRACKET-AFTER-PREPARATION
 title: "A program that performs a few steps and then loops over a resource is refused natively when its whole answer is bound: the loop's bracket cannot settle inside a frame that belongs to the steps before it"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1
