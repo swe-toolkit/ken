@@ -18,8 +18,9 @@
 //! first refusal of the others.
 //! CLAIMED: a join has its own let slot as its source when its arms build
 //! literals, primitive results, call results, variables with a source, or
-//! constructors of these. A record expression is not among them. No callable
-//! reaches the boundary through that slot.
+//! constructors of these, also when the arms return different variables. A
+//! record expression is not among them. No callable reaches the boundary
+//! through that slot.
 //! THE GAP: the rows do not observe which slot was read. The planner unit test
 //! `bracket_let_join_judges_each_constructor_field` pins the coordinate.
 
@@ -129,6 +130,14 @@ fn a_field_bound_by_the_branch_agrees() {
 #[test]
 fn a_literal_field_agrees() {
     agrees("w2_literal_field.ken", 5);
+}
+
+/// `v` is bound to a match whose arms return two different variables, and the
+/// continuation of the read captures it. Each turn takes another arm, and the
+/// answer counts both.
+#[test]
+fn a_bound_choice_between_two_variables_agrees() {
+    agrees("w5_bound_choice.ken", 52);
 }
 
 #[test]

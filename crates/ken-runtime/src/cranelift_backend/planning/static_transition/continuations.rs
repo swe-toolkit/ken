@@ -3358,7 +3358,7 @@ enum ProducerLocalKind {
     /// carrier seed, and referent lifetime.
     CallResult,
     /// A Let-bound join whose every result path is admitted: at least one
-    /// producer leaf, or all data over an Open walk authority.
+    /// producer leaf, or all data that is not one closed source.
     JoinedProducerResult,
 }
 
@@ -3777,9 +3777,13 @@ fn let_body_environment(
         && match joined_result_paths(plan, bound, env)? {
             Some(true) => true,
             // An admissible all-data join is the same Let-bound runtime value at
-            // the same locator as a mixed join. Mint only over an Open authority;
-            // any existing Closed authority is preserved.
-            Some(false) => matches!(value, ContinuationValueSourceAuthority::Open),
+            // the same locator as a mixed join. Mint unless the value already has
+            // one closed source, which is preserved. Arms that return different
+            // variables give several, and none of them is the value.
+            Some(false) => !matches!(
+                &value,
+                ContinuationValueSourceAuthority::Closed(sources) if sources.len() == 1
+            ),
             None => false,
         }
     {
@@ -4529,7 +4533,8 @@ pub(super) fn exact_continuation_source_environment(
     // one exact source declines as ambiguous. Those two clauses are precisely
     // the census's three non-closed positions — `OPEN[ih-binder]`,
     // `OPEN[let-value:Construct]` (a constructor that holds a function; one of
-    // data has its own slot), `AMBIG2[let-value:If]`. So admitting `V` is
+    // data has its own slot), `AMBIG2[let-value:ComputationalMatch]` (a fold; a
+    // match or an `if` of data has its own slot). So admitting `V` is
     // *removing* a filter, never adding a selector.
     //
     // ⛔ No corpus, closure identity, planned-member status, first-`Open`
@@ -11465,12 +11470,14 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         );
     }
 
-    /// MEASURED: placing an opaque value, or a join of two distinct parameter
+    /// MEASURED: placing an opaque value, or a fold over two distinct parameter
     /// sources, at required surrounding-environment ordinal 2 leaves the
     /// enclosing source program valid while producing no dormant continuation
     /// specialization. Ordinals 0 and 1 remain closed in both fixtures. The
     /// opaque value is a constructor that holds a function; a constructor of
-    /// data at the same ordinal is admitted, with all three inputs.
+    /// data at the same ordinal is admitted, with all three inputs. So is an
+    /// `if` between two variables, whose input is the `let` itself. An `if`
+    /// with the same variable in both arms keeps the source of that variable.
     ///
     /// CLAIMED: D1 refuses open and ambiguous source provenance at the
     /// candidate boundary; it neither invents a descriptor slot nor rejects
@@ -11531,13 +11538,48 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
             "the mutation must admit the candidate by discarding ordinal 2",
         );
 
-        let ambiguous_tail = RuntimeExpr::If {
-            scrutinee: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(true))),
-            then_expr: Box::new(RuntimeExpr::Var(0)),
-            else_expr: Box::new(RuntimeExpr::Var(1)),
+        let choice = |other| {
+            let tail = RuntimeExpr::If {
+                scrutinee: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(true))),
+                then_expr: Box::new(RuntimeExpr::Var(0)),
+                else_expr: Box::new(RuntimeExpr::Var(other)),
+            };
+            plan_static_transition_graph_with_symbols(
+                Box::leak(Box::new(contspec_required_tail_fixture(tail))),
+                &BTreeMap::new(),
+                &symbols,
+                AbiRootIngress::Process,
+                false,
+            )
+            .expect("a choice between variables has a source")
         };
+        let inputs = |plan: &StaticTransitionPlan<'_>| {
+            assert_eq!(plan.continuation_specializations.len(), 1);
+            let inputs = plan.continuation_specializations[0]
+                .key
+                .continuation_inputs
+                .clone();
+            assert_eq!(inputs.len(), 3);
+            inputs
+        };
+        let two = choice(1);
+        let ContinuationSourceCoordinate::ProducerLocal { binding, .. } =
+            inputs(&two)[2].coordinate
+        else {
+            panic!("a choice between two variables is its own source");
+        };
+        assert!(matches!(
+            two.planned_occurrence_expr(binding.binding_origin).unwrap(),
+            RuntimeExpr::If { .. }
+        ));
+        let same = inputs(&choice(0));
+        assert_eq!(
+            same[2].coordinate, same[0].coordinate,
+            "a choice of one variable keeps the source of that variable",
+        );
+
         let ambiguous = Box::leak(Box::new(contspec_required_tail_fixture(
-            ambiguous_tail,
+            contspec_two_source_tail(),
         )));
         let ambiguous_plan = plan_static_transition_graph_with_symbols(
             ambiguous,
