@@ -319,7 +319,6 @@ impl<'a> Lowering<'a> {
             builder: &mut FunctionBuilder<'_>,
             origin: StaticOriginId,
             lowered: LoweringOperand,
-            required_kind: Option<ScalarMergeKind>,
             join: &'static str,
         ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
             match lowered {
@@ -390,18 +389,12 @@ impl<'a> Lowering<'a> {
                 LoweringOperand::Specialized(lowered) => {
                     #[cfg(test)]
                     D8_SPECIALIZED_JOIN_PRODUCTIONS.with(|count| count.set(count.get() + 1));
+                    // An exit code is a value until the root returns it. The
+                    // join's planned kind does not say that: a join that ends an
+                    // inner recursion has the root's kind too.
                     let terminal_exit = self.process_object
-                        && (required_kind == Some(ScalarMergeKind::ExitCode)
-                            || self
-                                .function_local
-                                .terminal_result_origins
-                                .contains(&origin))
-                        && matches!(
-                            &lowered,
-                            Lowered::Constructor { constructor, .. }
-                                if constructor == &self.process_symbols.exit_success
-                                    || constructor == &self.process_symbols.exit_failure
-                        );
+                        && self.function_local.terminal_result_origins.contains(&origin)
+                        && self.is_exit_code(&lowered);
                     if terminal_exit {
                         let status = self.emit_process_exit_status(builder, lowered)?;
                         self.emit_carrier_immediate(builder, BoundaryTag::ImmediateExitStatus, status)
@@ -480,7 +473,7 @@ impl<'a> Lowering<'a> {
                         .jump(merge, &[value.tag.into(), value.payload.into()]);
                 }
                 JoinResultRepresentation::CarrierWord => {
-                    let word = self.carried_join_arm(builder, origin, lowered, None, join)?;
+                    let word = self.carried_join_arm(builder, origin, lowered, join)?;
                     builder.ins().jump(merge, &[word.word.into()]);
                 }
             }
@@ -1985,7 +1978,7 @@ impl<'a> Lowering<'a> {
                     }
                     JoinResultRepresentation::CarrierWord => {
                         let word =
-                            self.carried_join_arm(builder, body.static_origin, lowered, None, "Match")?;
+                            self.carried_join_arm(builder, body.static_origin, lowered, "Match")?;
                         builder.ins().jump(merge, &[word.word.into()]);
                     }
                 }
@@ -3315,6 +3308,13 @@ impl<'a> Lowering<'a> {
                 ));
             }
             let lowered = lowered.specialized_join_arm(construct)?;
+            // An exit code becomes the process status only where the root returns
+            // it. A status cannot be read back as the constructor: `Failure 0` and
+            // `Failure 1` have the same one. Anywhere else the scalar lanes refuse
+            // the code, and the join is planned again as a carrier word.
+            let terminal_join = join_origin.is_some_and(|origin| {
+                self.function_local.terminal_result_origins.contains(&origin)
+            });
             if required_kind == Some(ScalarMergeKind::ExitCode) {
                 let lowered = self.unwrap_terminal_ret(lowered);
                 let zero_tag = builder.ins().iconst(types::I64, 0);
@@ -3337,13 +3337,21 @@ impl<'a> Lowering<'a> {
                         construct,
                         "checked ExitCode join is unavailable outside process-object lowering",
                     )),
-                    lowered @ Lowered::Constructor { .. } if self.is_exit_code(&lowered) => Ok((
+                    lowered @ Lowered::Constructor { .. }
+                        if terminal_join && self.is_exit_code(&lowered) => Ok((
                         NativeScalarPairV1 {
                             tag: zero_tag,
                             payload: self.emit_process_exit_status(builder, lowered)?,
                         },
                         ScalarMergeKind::ExitCode,
                     )),
+                    lowered if self.is_exit_code(&lowered) => {
+                        self.scalar_operand_refused = true;
+                        Err(unsupported(LoweringCause::Fragment,
+                            construct,
+                            "an exit code reached a join whose value is not the root's answer",
+                        ))
+                    }
                     // The encoder would answer a malformed status for anything
                     // else, and the program would build and always fail here.
                     _ => {
@@ -3379,9 +3387,7 @@ impl<'a> Lowering<'a> {
             };
             let exit_terminal_join = self.has_checked_root_exit_representation()
                 && ret_carries_exit
-                && join_origin.is_some_and(|origin| {
-                    self.function_local.terminal_result_origins.contains(&origin)
-                });
+                && terminal_join;
             let checked_root_exit_representation = self.has_checked_root_exit_representation();
             let lowered = if exit_terminal_join {
                 self.unwrap_terminal_ret(lowered)
@@ -3455,12 +3461,8 @@ impl<'a> Lowering<'a> {
                 )),
                 lowered
                     if checked_root_exit_representation
-                        && matches!(
-                            &lowered,
-                            Lowered::Constructor { constructor, .. }
-                                if constructor == &self.process_symbols.exit_success
-                                    || constructor == &self.process_symbols.exit_failure
-                        ) =>
+                        && terminal_join
+                        && self.is_exit_code(&lowered) =>
                 {
                     Ok((
                         NativeScalarPairV1 {

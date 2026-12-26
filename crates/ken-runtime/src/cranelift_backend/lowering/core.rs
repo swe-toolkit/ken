@@ -11594,7 +11594,6 @@ impl<'a> Lowering<'a> {
             builder,
             payload_origin,
             answer,
-            None,
             "a composed-return Ret k-Match answer",
         )?;
         #[cfg(feature = "px8-ds-test-support")]
@@ -18341,7 +18340,6 @@ impl<'a> Lowering<'a> {
                     builder,
                     body_origin,
                     lowered,
-                    None,
                     "a carried `ComputationalMatch` arm",
                 )?;
                 builder.ins().jump(merge, &[word.word.into()]);
