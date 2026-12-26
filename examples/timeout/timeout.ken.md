@@ -910,6 +910,8 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
 - **An entry with an empty name in the environment,** such as `=x`. GNU passes
   it on to COMMAND. The spawn plan refuses an empty name, so this tool prints
   `timeout: failed to run command 'COMMAND': Invalid argument` and exits 126.
+- **An entry without `=` in the environment** does not reach the tool, so COMMAND
+  does not get it. GNU passes it on.
 - **A child that cannot be watched or waited for.** If the readiness set
   cannot be opened, the child cannot be registered, or a wait fails, the
   tool prints `timeout: cannot wait for 'COMMAND'` and exits 125. GNU has
