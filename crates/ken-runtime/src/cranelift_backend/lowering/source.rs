@@ -6113,30 +6113,42 @@ eliminated_origin: static_origin,
                                                 return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual",
                                                     "an exact labelled force has unexpected explicit ordinary arguments"));
                                             }
+                                            // A declaration that takes a function is emitted once per
+                                            // caller, and each copy holds a unit of its own for this
+                                            // source. The force reads only the constructor's fields
+                                            // here, which every copy must name alike. Which copy it
+                                            // calls is settled below, by the emission root of the
+                                            // function being emitted (`carried_invocation_context_in`).
                                             let units = this.static_transition_plan.continuation_units()?;
-                                            let mut matching = units.iter().filter(|unit|
+                                            let mut fields = None;
+                                            for unit in units.iter().filter(|unit|
                                                 unit.worker_body_origin() == body
                                                     && unit.continuation_origin() == coordinates.continuation_origin
-                                                    && unit.recursive_position() == coordinates.recursive_position);
-                                            let unit = matching.next().ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
+                                                    && unit.recursive_position() == coordinates.recursive_position)
+                                            {
+                                                let positions = unit.ordinary_envelope()?.into_iter()
+                                                    .filter_map(|role| match role {
+                                                        ContinuationOrdinaryEnvelopeRole::NonrecursiveConstructorField {
+                                                            source_position,
+                                                        } => Some(source_position as usize),
+                                                        ContinuationOrdinaryEnvelopeRole::WorkerCapture { .. } => None,
+                                                    }).collect::<Vec<_>>();
+                                                let own = (unit.recursive_positions().len(), positions);
+                                                if *fields.get_or_insert_with(|| own.clone()) != own {
+                                                    return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual",
+                                                        "the copies of an exact labelled force's unit disagree on its constructor fields"));
+                                                }
+                                            }
+                                            let (field_start, positions) = fields.ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
                                                 "RecursiveResidual", "an exact labelled force has no selected unit envelope",
                                             ))?;
-                                            if matching.next().is_some() {
-                                                return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual",
-                                                    "an exact labelled force has ambiguous selected unit envelopes"));
-                                            }
-                                            let field_start = unit.recursive_positions().len();
-                                            for role in unit.ordinary_envelope()? {
-                                                if let ContinuationOrdinaryEnvelopeRole::NonrecursiveConstructorField {
-                                                    source_position,
-                                                } = role {
-                                                    let index = field_start.checked_add(source_position as usize)
-                                                        .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual",
-                                                            "an exact force's ordinary source field exceeds the case environment"))?;
-                                                    inputs.push(env.get(index).ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
-                                                        "RecursiveResidual", "an exact force is missing its planned nonrecursive field",
-                                                    ))?.value_at("an exact labelled force ordinary field")?.clone());
-                                                }
+                                            for source_position in positions {
+                                                let index = field_start.checked_add(source_position)
+                                                    .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual",
+                                                        "an exact force's ordinary source field exceeds the case environment"))?;
+                                                inputs.push(env.get(index).ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
+                                                    "RecursiveResidual", "an exact force is missing its planned nonrecursive field",
+                                                ))?.value_at("an exact labelled force ordinary field")?.clone());
                                             }
                                             this.call_declared_recursive_position_unit(
                                                 builder, body, &inputs, Some(coordinates), carried_base,
