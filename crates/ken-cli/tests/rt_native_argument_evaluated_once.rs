@@ -515,7 +515,8 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
       (withBuffer AFull UInt8 Unit (16 : Int) (body arguments))
       (λanswer. match answer {{
         Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
-        _ ↦ host_pure AFull ExitCode (ExitCode.Failure (61 : UInt8))
+        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (61 : UInt8));
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (62 : UInt8))
       }})
   }}
 "
