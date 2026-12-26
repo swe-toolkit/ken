@@ -11,24 +11,25 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// `spaced` over `columns` nested uses of `column`. Normalization copies
-/// `later` into both arms of each use, so the joins double per column. A
-/// column shows its own letter when the first argument is at least its place
-/// long.
+/// `spaced` over a list of `columns` columns. A column is a match, and the
+/// columns after it are written out in both of its arms, so the joins double
+/// per column. The copies stand in the source because the compiler makes none:
+/// it binds an argument that computes once, however often it is used. A column
+/// shows its own letter when the first argument is at least its place long.
 fn columns_program(columns: usize) -> String {
     let mut nested = "(Nil Bytes)".to_owned();
     for place in (1..=columns).rev() {
         let letter = char::from(b'a' + u8::try_from(place - 1).unwrap());
-        nested = format!("(column (leq_int {place} (bytes_length first)) b\"{letter}\" {nested})");
+        nested = format!(
+            "(match leq_int {place} (bytes_length first) {{ \
+               False ↦ {nested}; True ↦ Cons Bytes b\"{letter}\" {nested} }})"
+        );
     }
     format!(
         r#"program capabilities FS AFull, RootExecution Allow
 
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-
-fn column (wanted : Bool) (text : Bytes) (later : List Bytes) : List Bytes =
-  match wanted {{ False ↦ later; True ↦ Cons Bytes text later }}
 
 fn spaced (parts : List Bytes) : Bytes =
   match parts {{ Nil ↦ b""; Cons part rest ↦ bytes_concat part (spaced rest) }}
