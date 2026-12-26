@@ -19,6 +19,7 @@ pub use eval::{
     Publication, Resolution, ResolveError, RunIoError, SlotId, VfsNodeId, VirtualFsNode,
     INTERPRETER_TARGET_ABI_MANIFEST_HASH,
 };
+pub use ken_host::environment_pairs_v1;
 pub use proof_erasure_checker::{
     ken_check_proof_erasure_boundary_witness, KenProofErasureBoundaryCheckError,
     KenProofErasureBoundaryCheckStage, NC9_PROOF_ERASURE_BOUNDARY_CHECKER_SOURCE,

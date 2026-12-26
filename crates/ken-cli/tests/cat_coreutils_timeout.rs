@@ -7,6 +7,9 @@
 //! frame's D1 and D2.
 #![cfg(target_os = "linux")]
 
+#[path = "support/exact_environment.rs"]
+mod exact_environment;
+
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -180,6 +183,29 @@ fn a_command_that_cannot_run_exits_126() {
         &["5", "/etc/passwd"],
         126,
         "timeout: failed to run command '/etc/passwd': Permission denied\n",
+    );
+}
+
+/// Promise class: normative compatibility vector; the tool's own answer, a
+/// stated divergence. GNU starts the command, which gets the entry `=x`.
+#[test]
+fn an_entry_with_an_empty_name_exits_126() {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    let args = ["--", "5", "/usr/bin/env"];
+    command.arg("run").arg(tool()).args(args);
+    exact_environment::set_exact_environment(&mut command, &[b"=x", b"A=1"]);
+    let ran = command.output().unwrap();
+    assert_eq!(
+        (
+            ran.status.code(),
+            String::from_utf8_lossy(&ran.stdout).as_ref(),
+            String::from_utf8_lossy(&ran.stderr).as_ref(),
+        ),
+        (
+            Some(126),
+            "",
+            "timeout: failed to run command '/usr/bin/env': Invalid argument\n"
+        )
     );
 }
 

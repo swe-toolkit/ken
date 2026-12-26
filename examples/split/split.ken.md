@@ -1889,6 +1889,10 @@ suffix length, have test rows:
   input may be a pipe.
 - **A negative suffix length** is only `invalid suffix length: '-1'`. GNU adds
   `Value too large for defined data type`.
+- **An entry with an empty name in the environment,** such as `=x`, stops
+  `--filter`: the spawn plan refuses an empty name. The line is `split: failed to
+  run command: "/bin/sh -c cat": Invalid argument`, and the exit is 1. GNU runs
+  the command.
 - **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
   operand.
 - **A closed standard input** reads as empty and the exit is 0. GNU prints

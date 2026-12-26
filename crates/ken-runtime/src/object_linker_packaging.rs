@@ -2671,6 +2671,21 @@ static int arguments(
     return constructor(arena, value, KEN_NIL, 0);
 }
 
+/* The first `=` of an entry that gives the program a pair, or NULL. An entry
+   without `=` gives none, and the runtime keeps its own name back. `main`
+   counts and `environment` lists by this one answer: the arena must be filled
+   exactly. */
+static char *pair_separator(char *entry) {
+    char *separator = strchr(entry, '=');
+    if (separator == NULL) return NULL;
+    size_t key_len = (size_t)(separator - entry);
+    if (key_len == sizeof("KEN_HOST_OBSERVATION_PATH") - 1 &&
+        memcmp(entry, "KEN_HOST_OBSERVATION_PATH", key_len) == 0) {
+        return NULL;
+    }
+    return separator;
+}
+
 static int environment(
     struct KenArena *arena,
     struct KenBorrowedValue *value,
@@ -2679,13 +2694,8 @@ static int environment(
     char **envp
 ) {
     for (; index < count; ++index) {
-        char *separator = strchr(envp[index], '=');
-        if (separator == NULL) return 0;
-        size_t key_len = (size_t)(separator - envp[index]);
-        if (key_len == sizeof("KEN_HOST_OBSERVATION_PATH") - 1 &&
-            memcmp(envp[index], "KEN_HOST_OBSERVATION_PATH", key_len) == 0) {
-            continue;
-        }
+        char *separator = pair_separator(envp[index]);
+        if (separator == NULL) continue;
         if (!constructor(arena, value, KEN_CONS, 2)) return 0;
         struct KenBorrowedValue *fields = (struct KenBorrowedValue *)value->data;
         if (!constructor(arena, &fields[0], KEN_PROD, 2)) return 0;
@@ -2707,13 +2717,7 @@ int main(int argc, char **argv, char **envp) {
     size_t environment_count = 0;
     size_t process_environment_count = 0;
     while (envp[environment_count] != NULL) {
-        char *separator = strchr(envp[environment_count], '=');
-        if (separator == NULL) return 1;
-        size_t key_len = (size_t)(separator - envp[environment_count]);
-        if (key_len != sizeof("KEN_HOST_OBSERVATION_PATH") - 1 ||
-            memcmp(envp[environment_count], "KEN_HOST_OBSERVATION_PATH", key_len) != 0) {
-            ++process_environment_count;
-        }
+        if (pair_separator(envp[environment_count]) != NULL) ++process_environment_count;
         ++environment_count;
     }
     char *cwd = getcwd(NULL, 0);

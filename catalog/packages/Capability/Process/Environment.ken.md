@@ -11,6 +11,13 @@ The environment is captured once by the runner and stored as an ordered list of
 raw key/value pairs. Projection and replacement preserve argv and the working
 directory unchanged.
 
+An entry of the process's environment is split at its first `=`, also when that
+is its first octet: `=x=y` is the empty key with the value `x=y`. An entry
+without `=` gives no pair. So a key never holds `=`, and a program that prints
+key, `=` and value prints every entry that has an `=` as it was given. The rule
+is the runner's, the same under `ken run` and in a native program; each of the
+two also keeps back the one name that it uses itself.
+
 ```ken
 fn process_environment (input : ProcessInput) : List (Prod Bytes Bytes) =
   match input {
