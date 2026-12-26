@@ -3,15 +3,18 @@ import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow)
 import Capability.System.IO (readAt)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withBuffer, withResource)
+fn zero_from (input : ProcessInput) : Int =
+  match input { MkProcessInput arguments environment directory |-> sub_int (bytes_length directory) (bytes_length directory) }
+
 fn rt_branched_body (_buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) =
   host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 proc rt_branched_endpoint_buffer
-  (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+  (zero : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer
+    (readAt AFull file zero buffer
       (MkBufferWindow (8 : Int) (4 : Int)))
     (\outcome. match outcome {
       Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
@@ -26,11 +29,11 @@ proc rt_branched_after_buffer
     Ok bracket |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
-proc rt_branched_file (file : Resource ResourceKind.FsHandle)
+proc rt_branched_file (zero : Int) (file : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (8 : Int) (rt_branched_endpoint_buffer file))
+    (withBuffer AFull Unit Unit (8 : Int) (rt_branched_endpoint_buffer zero file))
     (\outcome. rt_branched_after_buffer outcome)
 
 proc rt_branched_done
@@ -41,15 +44,15 @@ proc rt_branched_done
     Ok bracket |-> host_pure AFull ExitCode (ExitCode.Failure 72)
   }
 
-proc rt_branched_stage (cap : Cap AFull)
+proc rt_branched_stage (zero : Int) (cap : Cap AFull)
   : HostIO AFull ExitCode visits [FS] =
   host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
     (withResource AFull Unit Unit cap (bytes_encode "source")
-      ResourceOpenMode.ResourceRead rt_branched_file)
+      ResourceOpenMode.ResourceRead (rt_branched_file zero))
     (\outcome. rt_branched_done outcome)
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   : HostIO AFull ExitCode visits [FS] =
   match caps {
-    ProgramCaps.MkProgramCaps cap |-> rt_branched_stage cap
+    ProgramCaps.MkProgramCaps cap |-> rt_branched_stage (zero_from input) cap
   }
