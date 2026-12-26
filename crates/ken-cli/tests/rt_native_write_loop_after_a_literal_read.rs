@@ -143,7 +143,10 @@ fn run(mut command: Command, input: Option<&[u8]>) -> (i32, Option<Vec<u8>>) {
 }
 
 /// Durable invariant: the build is accepted, and both runs give the stated
-/// status and file.
+/// status and file. The transfers are those of `spec/30-surface/38-ffi-io.md`
+/// sections 1.7.1 (`readAt`) and 1.7.3 (`writeAll`). The build belongs to
+/// RT-NATIVE-CLOSURE-NEST-WITH-A-DIRECT-HOST-CALL: a host call that stands
+/// directly in a bracket's body, once its offset check has reduced, builds.
 #[test]
 fn a_write_loop_after_a_read_at_a_literal_offset_matches_the_interpreter() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"));
