@@ -910,8 +910,7 @@ fn elim_step<'a>(
     match &scrut {
         EvalVal::Unknown => Ctl::Return(EvalVal::Unknown),
         EvalVal::Neutral => Ctl::Return(EvalVal::Neutral),
-        // `eq_int`/`leq_int`/`not_bool`/`and_bool`/`or_bool`/`eq_float(32)`
-        // return the interpreter's native `EvalVal::Bool` immediate, but
+        // `eq_int`/`leq_int`/`eq_float(32)` return the interpreter's native `EvalVal::Bool` immediate, but
         // `Bool` is a REAL inductive (`data Bool = True | False`) and
         // `Term::Elim` dispatches by constructor INDEX. `True`/`False` are
         // declared in that exact index order (0/1) with arity 0, so the

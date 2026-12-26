@@ -11,14 +11,15 @@
 -- funext-produced pointwise goal `Equal Bool x (idb x)` reduces to `Equal Bool
 -- x x` and a bare `\x. Refl` discharges it (no case-split). This is NOT the full
 -- OTT funext face: the harder *pointwise-equal-but-not-convertible* case (e.g.
--- `g x = and_bool x True`, which is STUCK on abstract `x` and needs a case-split
+-- `g x = bool_and x True`, which is STUCK on abstract `x` and needs a case-split
 -- to refine the goal) is a documented RESIDUAL — blocked by the dependent-
 -- `match`-into-`Equal`/Ω-goal gap (README §Known-frontier residuals), NOT by
 -- funext (funext itself works). "Equality that computes" is reachable here;
 -- "equality that computes *for non-convertible witnesses*" is the frontier.
-
 fn idb (y : Bool) : Bool = y
+
 fn f (x : Bool) : Bool = x
+
 fn g (x : Bool) : Bool = idb x
 
 -- f and g are pointwise-CONVERTIBLE (idb x β-reduces to x). funext reduces the

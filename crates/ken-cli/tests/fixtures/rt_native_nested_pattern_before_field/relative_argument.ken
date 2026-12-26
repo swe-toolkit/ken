@@ -1,0 +1,214 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (is_terminal, read, write)
+
+import Capability.Filesystem.Authority
+  (FS,
+    append_file,
+    change_mode,
+    create_directory,
+    file_metadata,
+    read_bytes,
+    remove_directory,
+    remove_file,
+    rename_file,
+    withDirectory,
+    write_file)
+
+import Capability.Filesystem.Path.Posix (MkPath, path_parse, path_render)
+
+import Capability.Filesystem.TreeMirror
+  (Entry,
+    EntryKind,
+    MkEntry,
+    EntryFile,
+    EntryDirectory,
+    EntryOther,
+    MirrorAction,
+    PruneFile,
+    PruneDirectory,
+    MakeDirectory,
+    CopyFile,
+    SetDirectoryMode,
+    RefuseEntry,
+    distinct_paths,
+    mirror_plan,
+    path_confined,
+    path_prefix,
+    target_clean)
+
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readDirectoryBatch,
+    readRange,
+    setLength,
+    sync,
+    writeAll,
+    writeBytesAt)
+
+import Capability.System.Mapping
+  (MappingHandle, MkMappingWindow, Anonymous, FileBacked, mapBytes, mapWrite)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    resourceMetadata,
+    withBuffer,
+    withMapping,
+    withResource)
+
+import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
+
+import Data.Collections.Derived (list_append, map)
+
+import Data.Filesystem.Metadata (metadata_kind, metadata_mode, metadata_size)
+
+import Data.Numeric.Nat.Arithmetic (mul)
+
+const Relative : Type = List (List UInt8)
+
+const Exclusions : Type = List Relative
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const four : Nat = Suc (Suc (Suc (Suc Zero)))
+
+const walk_depth_budget : Nat = mul four (mul four four)
+
+const walk_batch_budget : Nat = mul four (mul four four)
+
+const exclusion_read_budget : Nat =
+  Suc (mul four (mul four (mul four (mul four (mul four four)))))
+
+fn reverse_into
+      (element : Type) (items : List element) (reversed : List element)
+    : List element =
+  match items {
+    Nil ↦ reversed;
+    Cons item rest ↦ reverse_into element rest (Cons element item reversed)
+  }
+
+fn reverse (element : Type) (items : List element) : List element =
+  reverse_into element items (Nil element)
+
+fn text (value : String) : Bytes = bytes_encode value
+
+fn rooted (root : Relative) (relative : Relative) : Bytes =
+  path_render (MkPath False (list_append (List UInt8) root relative))
+
+fn relative_argument (raw : Bytes) : Option Relative =
+  match path_parse raw {
+    MkPath True _ ↦ None Relative;
+    MkPath False path ↦
+      match path_confined path {
+        True ↦ Some Relative path;
+        False ↦ None Relative
+      }
+  }
+
+fn unrelated (left : Relative) (right : Relative) : Bool =
+  bool_not (bool_or (path_prefix left right) (path_prefix right left))
+
+data Roots = MkRoots Relative Relative Relative
+
+fn validate_roots
+      (source : Option Relative) (target : Option Relative) (work : Option Relative)
+    : Option Roots =
+  match source {
+    None ↦ None Roots;
+    Some from ↦
+      match target {
+        None ↦ None Roots;
+        Some to ↦
+          match work {
+            None ↦ None Roots;
+            Some scratch ↦
+              match bool_and
+                (unrelated from to)
+                (bool_and (unrelated from scratch) (unrelated to scratch)) {
+                True ↦ Some Roots (MkRoots from to scratch);
+                False ↦ None Roots
+              }
+          }
+      }
+  }
+
+fn arguments (args : List Bytes) : Option Roots =
+  match args {
+    Nil ↦ None Roots;
+    Cons source rest ↦
+      match rest {
+        Nil ↦ None Roots;
+        Cons target rest ↦
+          match rest {
+            Nil ↦ None Roots;
+            Cons work rest ↦
+              match rest {
+                Nil ↦
+                  validate_roots
+                    (relative_argument source)
+                    (relative_argument target)
+                    (relative_argument work);
+                Cons _ _ ↦ None Roots
+              }
+          }
+      }
+  }
+
+fn exclusion_lines (input : List UInt8) (line : List UInt8) : Option Exclusions =
+  match input {
+    Nil ↦
+      match line {
+        Nil ↦ Some Exclusions (Nil Relative);
+        Cons _ _ ↦
+          match relative_argument (list_to_bytes (reverse UInt8 line)) {
+            None ↦ None Exclusions;
+            Some path ↦ Some Exclusions (Cons Relative path (Nil Relative))
+          }
+      };
+    Cons byte rest ↦
+      match eq_int (uint8_to_int byte) (10 : Int) {
+        False ↦ exclusion_lines rest (Cons UInt8 byte line);
+        True ↦
+          match relative_argument (list_to_bytes (reverse UInt8 line)) {
+            None ↦ None Exclusions;
+            Some path ↦
+              match exclusion_lines rest (Nil UInt8) {
+                None ↦ None Exclusions;
+                Some paths ↦ Some Exclusions (Cons Relative path paths)
+              }
+          }
+      }
+  }
+
+fn bracket_value
+      (value : Type) (outcome : ResourceBracketResult Bytes value)
+    : Result Bytes value =
+  match outcome {
+    ResourceBracketOk answer ↦ Ok Bytes value answer;
+    ResourceBracketBodyError error ↦ Err Bytes value error;
+    ResourceBracketReleaseError _ ↦ Err Bytes value (text "resource release failed");
+    ResourceBracketBodyAndReleaseError error _ ↦ Err Bytes value error
+  }
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result IOError ReadResult) ExitCode (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (16 : Int))) (λf. match f {
+    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
+    Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8));
+    Ok (ReadResult.Chunk g) ↦ host_pure AFull ExitCode (match relative_argument g { None ↦ ExitCode.Failure (73 : UInt8); Some _ ↦ ExitCode.Failure (7 : UInt8) }) })

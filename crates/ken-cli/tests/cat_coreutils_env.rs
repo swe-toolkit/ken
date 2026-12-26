@@ -143,7 +143,11 @@ fn run_fed(
 }
 
 fn fixed<'a>(args: &'a [&'a str]) -> impl Fn(&Path) -> Vec<String> + 'a {
-    move |_| args.iter().map(|arg| arg.to_string()).collect()
+    move |_| shown(args)
+}
+
+fn shown(args: &[&str]) -> Vec<String> {
+    args.iter().map(|arg| arg.to_string()).collect()
 }
 
 /// Asserts the exit code, stdout and stderr of one run.
@@ -173,6 +177,19 @@ fn runs(args: &[&str], code: i32, stdout: &[u8], stderr: &[u8]) {
     check(&args, &ran, code, stdout, stderr);
 }
 
+/// A run started with exactly `entries` as its environment.
+fn run_from(entries: &[&[u8]], args: &[&str]) -> Ran {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    command.arg("run").arg(source()).arg("--").args(args);
+    exact_environment::set_exact_environment(&mut command, entries);
+    let output = command.output().unwrap();
+    Ran {
+        code: output.status.code().unwrap(),
+        stdout: output.stdout,
+        stderr: output.stderr,
+    }
+}
+
 /// The fixture's `bin` directory as a PATH value.
 fn bin(root: &Path) -> String {
     format!("PATH={}", root.join("bin").display())
@@ -189,18 +206,26 @@ fn assignments_print_in_order() {
 #[test]
 fn the_starting_environment_keeps_its_order_and_repeated_names() {
     for args in [&[][..], &["/usr/bin/env"]] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
-        command.arg("run").arg(source()).arg("--").args(args);
-        exact_environment::set_exact_environment(&mut command, &[b"Z=1", b"A=2", b"B=", b"A=3"]);
-        let output = command.output().unwrap();
-        let ran = Ran {
-            code: output.status.code().unwrap(),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        };
-        let args = args.iter().map(|arg| arg.to_string());
-        let args: Vec<String> = args.collect();
-        check(&args, &ran, 0, b"Z=1\nA=2\nB=\nA=3\n", b"");
+        let ran = run_from(&[b"Z=1", b"A=2", b"B=", b"A=3"], args);
+        check(&shown(args), &ran, 0, b"Z=1\nA=2\nB=\nA=3\n", b"");
+    }
+}
+
+/// Promise class: normative compatibility vector. GNU prints the entry `=x` of
+/// the starting environment, an assignment `=y` replaces it, and one without `=`
+/// is only in GNU's output. The refusal with a COMMAND is the tool's own answer,
+/// a stated divergence: GNU starts it, and it gets `=x`.
+#[test]
+fn an_entry_with_an_empty_name_is_printed_and_refused_for_a_command() {
+    let refused = b"env: '/usr/bin/env': Invalid argument\n";
+    let rows: [(&[&str], i32, &[u8], &[u8]); 3] = [
+        (&[], 0, b"=x\nA=1\n", b""),
+        (&["=y"], 0, b"=y\nA=1\n", b""),
+        (&["/usr/bin/env"], 126, b"", refused),
+    ];
+    for (args, code, stdout, stderr) in rows {
+        let ran = run_from(&[b"=x", b"NOEQ", b"A=1"], args);
+        check(&shown(args), &ran, code, stdout, stderr);
     }
 }
 

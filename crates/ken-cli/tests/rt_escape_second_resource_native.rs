@@ -508,7 +508,9 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 // a *second* `readAt` on the escaped file. The Nat match fans out (Zero/Suc off
 // one `brif`) and the second read's checked frame lives in its shared tail, so
 // pre-fix it tripped the identical "consumed more than once" on the Nat lane
-// (verified by reverting only the Nat-lane fork). The current compiler retries
+// (verified then by reverting only the Nat-lane fork; that no longer reddens
+// this row, because a carried Nat takes its arm in
+// `emit_carried_nat_immediate_selector`). The current compiler retries
 // unclaimed scalar joins, emits the native artifact, and matches interpreter
 // stdout, full effects, and terminal observations in the active Nat row on its
 // explicitly provisioned 256 MiB thread; no default-stack claim is made.
@@ -1008,10 +1010,10 @@ fn reached_nat_arm_variant(arm: &str) -> String {
     };
     let replacement = match arm {
         "zero" => {
-            "Zero |-> readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (6 : Int));"
+            "Zero |-> readAt AFull file zero buffer (MkBufferWindow (0 : Int) (6 : Int));"
         }
         "suc" => {
-            "Suc m |-> readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (6 : Int))"
+            "Suc m |-> readAt AFull file zero buffer (MkBufferWindow (0 : Int) (6 : Int))"
         }
         _ => unreachable!(),
     };
@@ -1098,7 +1100,7 @@ enum CarriedNatArm {
 
 #[cfg(target_os = "linux")]
 fn carried_nat_predecessor_source(offset: i64, scrutinee: &str, arm: CarriedNatArm) -> String {
-    let read = "readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (6 : Int))";
+    let read = "readAt AFull file zero buffer (MkBufferWindow (0 : Int) (6 : Int))";
     let eof = "host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof)";
     let suc = match arm {
         CarriedNatArm::OneDeep => format!("Suc m |-> match m {{ Zero |-> {read}; Suc q |-> {eof} }}"),
@@ -1113,15 +1115,15 @@ fn carried_nat_predecessor_source(offset: i64, scrutinee: &str, arm: CarriedNatA
     // These are exactly the read-body offset, Nat arm and returned-tree
     // continuation of the live-file fixture. Every substitution must land
     // exactly once; the initial read in second_read is not this read_body.
-    let original_read = "(readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (6 : Int)))\n    (\\outcome. after_read file buffer outcome)";
+    let original_read = "(readAt AFull file zero buffer (MkBufferWindow (0 : Int) (6 : Int)))\n    (\\outcome. after_read zero file buffer outcome)";
     let replacement_read = format!(
-        "(readAt AFull file ({offset} : Int) buffer (MkBufferWindow (0 : Int) (6 : Int)))\n    (\\outcome. after_read file buffer outcome)"
+        "(readAt AFull file (add_int zero ({offset} : Int)) buffer (MkBufferWindow (0 : Int) (6 : Int)))\n    (\\outcome. after_read zero file buffer outcome)"
     );
     let original_nat = "match buffer_span_budget span {\n            Zero |-> host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof);\n            Suc m |-> host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof)\n          }";
     let replacement_nat = format!(
         "match {scrutinee} {{\n            Zero |-> {eof};\n            {suc}\n          }}"
     );
-    let original_cont = "(\\_ignored. second_read file buffer)";
+    let original_cont = "(\\_ignored. second_read zero file buffer)";
     let replacement_cont = "(\\_ignored. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))";
     let source = match scrutinee {
         "transfer_count_remaining count" => Some("transfer_count_remaining"),

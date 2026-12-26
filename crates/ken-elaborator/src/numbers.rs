@@ -702,22 +702,6 @@ pub fn register_numeric_env(
     let add_float32_id = reg_binop!("add_float32", float32_id);
     let eq_float32_id = reg_cmpop!("eq_float32", float32_id, bool_id);
 
-    // ---- Bool ops ----
-    {
-        let bool_ty = Term::indformer(bool_id, vec![]);
-        let not_ty  = Term::pi(bool_ty.clone(), bool_ty.clone());
-        let _not_id = declare_primitive(env, vec![], not_ty, PrimReduction::Op { symbol: "not_bool" })
-            .map_err(|e| ElabError::Internal(format!("prim not_bool failed: {}", e)))?;
-        globals.insert("not_bool".to_string(), _not_id);
-        let and_ty = Term::pi(bool_ty.clone(), Term::pi(bool_ty.clone(), bool_ty.clone()));
-        let _and_id = declare_primitive(env, vec![], and_ty.clone(), PrimReduction::Op { symbol: "and_bool" })
-            .map_err(|e| ElabError::Internal(format!("prim and_bool failed: {}", e)))?;
-        globals.insert("and_bool".to_string(), _and_id);
-        let _or_id = declare_primitive(env, vec![], and_ty, PrimReduction::Op { symbol: "or_bool" })
-            .map_err(|e| ElabError::Internal(format!("prim or_bool failed: {}", e)))?;
-        globals.insert("or_bool".to_string(), _or_id);
-    }
-
     // ── build dispatch tables ───────────────────────────────────────────────
 
     let mut add_table = HashMap::new();

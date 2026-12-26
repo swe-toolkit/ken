@@ -1,0 +1,14 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure, host_bind, host_console)
+import Capability.Console.Text (write)
+
+data T3 = Ta | Tb | Tc
+data R = MkR T3 Int
+fn pick (n : Int) : T3 = match eq_int n 1 { True ↦ Ta; False ↦ match eq_int n 2 { True ↦ Tb; False ↦ Tc } }
+fn rel (p : R) : Int = match p { MkR Ta _ ↦ 7; MkR Tb y ↦ y; MkR Tc y ↦ add_int y 1 }
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match input { MkProcessInput arguments _ _ ↦ match arguments { Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9); Cons first _ ↦
+      let n : Int = bytes_length first in
+      match eq_int (rel (MkR (pick n) n)) 7 { True ↦ host_pure AFull ExitCode ExitCode.Success; False ↦ host_pure AFull ExitCode (ExitCode.Failure 5) } } }

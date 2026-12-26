@@ -1,0 +1,4 @@
+crates/ken-cli/tests/cat_coreutils_basenc.rs	catalog/packages/	ken-cli::cat_coreutils_basenc
+crates/ken-cli/tests/cat_coreutils_basenc.rs	examples/basenc/basenc.ken.md	ken-cli::cat_coreutils_basenc
+crates/ken-cli/tests/cat_coreutils_basenc.rs	membership:examples	ken-cli::cat_coreutils_basenc
+crates/ken-cli/tests/cat_coreutils_basenc.rs	membership:examples/basenc	ken-cli::cat_coreutils_basenc

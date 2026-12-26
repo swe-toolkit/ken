@@ -117,6 +117,9 @@ struct Row {
     posix: bool,
     /// Where the row runs, if not in its own folder.
     at: Option<&'static str>,
+    /// The mode that a new terminal has before the row and after it. `T` in the
+    /// arguments and the streams stands for its name.
+    terminal: Option<[u32; 2]>,
     walks: bool,
     code: i32,
     stdout: String,
@@ -133,6 +136,7 @@ fn words(args: &[&str]) -> Row {
         output: Kept,
         posix: false,
         at: None,
+        terminal: None,
         walks: false,
         code: 0,
         stdout: String::new(),
@@ -186,6 +190,14 @@ impl Row {
         self
     }
 
+    /// Runs in `/dev/pts`, where `T` is a terminal that the row opens itself, with
+    /// the first mode. It must end with the second.
+    fn on_terminal(mut self, before: u32, after: u32) -> Row {
+        self.at = Some("/dev/pts");
+        self.terminal = Some([before, after]);
+        self
+    }
+
     /// The modes that change, and what they become.
     fn sets(mut self, modes: &[(&'static str, u32)]) -> Row {
         self.sets = modes.to_vec();
@@ -230,6 +242,12 @@ impl Row {
             .iter()
             .map(|text| format!("chmod: {text}\n"))
             .collect();
+        self
+    }
+
+    /// Exit 0, with `chmod: ` and this message.
+    fn warns(mut self, message: &str) -> Row {
+        self.stderr = format!("chmod: {message}\n");
         self
     }
 
@@ -387,6 +405,63 @@ fn checked_tool() -> Program {
     (env, results)
 }
 
+/// A terminal that this process has just opened.
+struct Terminal {
+    _controller: OwnedFd,
+    device: File,
+    name: String,
+}
+
+impl Terminal {
+    /// Its group must be one that the user is not in, so that the kernel drops the
+    /// set-group-ID bit. Without such a group the row cannot be run.
+    fn open(mode: u32) -> Terminal {
+        let mut ends = [0; 2];
+        let none = std::ptr::null_mut();
+        // SAFETY: `ends` has room for the two descriptors, and the call may be told
+        // nothing else. Each descriptor then has one owner.
+        let [controller, device] = unsafe {
+            let made = libc::openpty(&mut ends[0], &mut ends[1], none, none.cast(), none.cast());
+            assert_eq!(made, 0, "openpty: {}", std::io::Error::last_os_error());
+            ends.map(|end| OwnedFd::from_raw_fd(end))
+        };
+        let device = File::from(device);
+        let path = std::fs::read_link(format!("/proc/self/fd/{}", device.as_raw_fd())).unwrap();
+        let name = path.strip_prefix("/dev/pts").expect("a terminal device");
+        let group = device.metadata().unwrap().gid();
+        let mut groups = vec![0; 65536];
+        // SAFETY: `groups` has room for the number of groups that the call is told,
+        // and the other two calls take nothing.
+        let (count, own, user) = unsafe {
+            let count = libc::getgroups(groups.len() as i32, groups.as_mut_ptr());
+            (count, libc::getegid(), libc::geteuid())
+        };
+        groups.truncate(usize::try_from(count).expect("getgroups"));
+        assert!(
+            user != 0 && group != own && !groups.contains(&group),
+            "NOT RUN: the user may set the set-group-ID bit of a new terminal \
+             (user {user}, group {group})"
+        );
+        device
+            .set_permissions(Permissions::from_mode(mode))
+            .unwrap();
+        Terminal {
+            _controller: controller,
+            name: name.to_str().unwrap().to_owned(),
+            device,
+        }
+    }
+
+    /// The text with the name in the place of `T`.
+    fn named(&self, text: &str) -> String {
+        text.replace("'T'", &format!("'{}'", self.name))
+    }
+
+    fn mode(&self) -> String {
+        octal(self.device.metadata().unwrap().mode())
+    }
+}
+
 /// The writing end of a new pipe that nobody reads.
 fn unread_pipe() -> std::io::Result<OwnedFd> {
     let mut ends = [0; 2];
@@ -402,7 +477,13 @@ fn unread_pipe() -> std::io::Result<OwnedFd> {
 
 /// Runs `main` of the checked program for `row` in this forked child, whose
 /// standard streams and working directory it replaces.
-fn run_row(program: Program, row: &Row, root: &Path, out: &Path) -> Result<i32, String> {
+fn run_row(
+    program: Program,
+    row: &Row,
+    args: &[String],
+    root: &Path,
+    out: &Path,
+) -> Result<i32, String> {
     let (env, results) = program;
     let text = |error: std::io::Error| error.to_string();
     let stdin: OwnedFd = File::open("/dev/null").map_err(text)?.into();
@@ -428,7 +509,7 @@ fn run_row(program: Program, row: &Row, root: &Path, out: &Path) -> Result<i32, 
     if row.posix {
         environment.push((b"POSIXLY_CORRECT".to_vec(), b"1".to_vec()));
     }
-    let arguments: Vec<Vec<u8>> = row.args.iter().map(|arg| arg.clone().into()).collect();
+    let arguments: Vec<Vec<u8>> = args.iter().map(|arg| arg.clone().into()).collect();
     let seen = ken_cli::run_elaborated_program_effect_observation(
         env,
         results,
@@ -471,6 +552,14 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         make(&root, &row.setup);
         set_mode(&root, 0o755);
         let expected_tree = expected_tree(&row.setup, &row.sets);
+        let terminal = row.terminal.map(|[before, _]| Terminal::open(before));
+        let mut args = row.args.clone();
+        if let Some(terminal) = &terminal {
+            for arg in args.iter_mut().filter(|arg| *arg == "T") {
+                arg.clone_from(&terminal.name);
+            }
+        }
+        let args = &args;
         let begun = Instant::now();
         // The child writes through its copy of this process's standard
         // streams. Holding both locks across the fork, with nothing buffered,
@@ -487,7 +576,7 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
         if child == 0 {
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_row(program, row, &root, out.path())
+                run_row(program, row, args, &root, out.path())
             }));
             let (name, text) = match ran {
                 Ok(Ok(code)) => ("code", code.to_string()),
@@ -508,13 +597,18 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default()
         };
-        let args = &row.args;
         if ended != Some(0) || !read("error").is_empty() {
             failures.push(format!("{args:?}: {ended:?}: {}", read("error")));
             continue;
         }
         let expected = (row.code.to_string(), row.stdout.clone(), row.stderr.clone());
-        let expected = if row.walks {
+        let expected = if let (Some(terminal), Some([_, after])) = (&terminal, row.terminal) {
+            if terminal.mode() != octal(after) {
+                failures.push(format!("{args:?}\n  left mode {}", terminal.mode()));
+            }
+            let named = |text: &str| terminal.named(text);
+            (expected.0, named(&expected.1), named(&expected.2))
+        } else if row.walks {
             // `tree` has opened every directory.
             let ordered = |text: &str| in_host_order(text, args, &root);
             (expected.0, ordered(&expected.1), ordered(&expected.2))
@@ -681,6 +775,128 @@ fn modes_match_gnu() {
                 .with(&[Fifo("p", 0o644)]),
         ],
     );
+}
+
+/// APP-COREUTILS-CHMOD-TWO-DIFFERENCES AC-1. Promise class: normative compatibility
+/// vector. The kernel drops the set-group-ID bit of a file in a group that the user
+/// is not in, and GNU looks at the file again to see whether anything changed. The
+/// file is a terminal of the row's own.
+#[test]
+fn a_bit_that_the_kernel_drops_is_reported_as_gnu_does() {
+    let changed = |change: &str| format!("mode of 'T' changed from {change}");
+    check_rows(
+        "dropped bits",
+        vec![
+            row("-c 2620 T").on_terminal(0o620, 0o620),
+            row("-v 2620 T")
+                .on_terminal(0o620, 0o620)
+                .prints(&["mode of 'T' retained as 2620 (rw--wS---)"]),
+            row("2620 T").on_terminal(0o620, 0o620),
+            row("-v +s T")
+                .on_terminal(0o620, 0o4620)
+                .prints(&[&changed("0620 (rw--w----) to 6620 (rwS-wS---)")]),
+            row("-c 2640 T")
+                .on_terminal(0o620, 0o640)
+                .prints(&[&changed("0620 (rw--w----) to 2640 (rw-r-S---)")]),
+            row("-c 2620 T")
+                .on_terminal(0o4620, 0o620)
+                .prints(&[&changed("4620 (rwS-w----) to 2620 (rw--wS---)")]),
+            row("-c 6620 T").on_terminal(0o4620, 0o4620),
+            row("-v 620 T")
+                .on_terminal(0o620, 0o620)
+                .prints(&["mode of 'T' retained as 0620 (rw--w----)"]),
+        ],
+    );
+}
+
+/// APP-COREUTILS-CHMOD-TWO-DIFFERENCES. Promise class: normative compatibility
+/// vector. `d/here` leads to `d`, so nobody can go through it once `d` may not be
+/// searched, and GNU's second look at it fails. GNU looks again only where it has
+/// something to say, and only after a change to one of the first three bits.
+#[test]
+fn a_second_look_that_fails_is_reported_as_gnu_does() {
+    let here = [Link(".", "d/here")];
+    let unseen = "getting new attributes of 'd/here': Permission denied";
+    let retained = "mode of 'd/here' retained as 1600 (rw------T)";
+    let closed = [("d", 0o1600)];
+    check_rows(
+        "second looks",
+        vec![
+            row("-v 1600 d/here")
+                .given(&here)
+                .sets(&closed)
+                .prints(&[retained])
+                .warns(unseen),
+            row("-c 1600 d/here")
+                .given(&here)
+                .sets(&closed)
+                .warns(unseen),
+            row("-fv 1600 d/here")
+                .given(&here)
+                .sets(&closed)
+                .prints(&[retained]),
+            row("1600 d/here").given(&here).sets(&closed),
+            row("-v 600 d/here")
+                .given(&here)
+                .sets(&[("d", 0o600)])
+                .prints(&["mode of 'd/here' changed from 0755 (rwxr-xr-x) to 0600 (rw-------)"]),
+            row("-v 1600 l")
+                .sets(&[("f", 0o1600)])
+                .prints(&["mode of 'l' changed from 0644 (rw-r--r--) to 1600 (rw------T)"]),
+            // The message comes after the last lost line, so its reason is gone.
+            row("-c 1600 f d/here")
+                .given(&here)
+                .into(Full)
+                .sets(&[("f", 0o1600), ("d", 0o1600)])
+                .fails(&[unseen, "write error"]),
+        ],
+    );
+}
+
+/// The first row is GNU's answer. The second is the tool's own: the host drops the
+/// `/.`, so it must say of `d/.` what the first row says of `d/`. GNU cannot look at
+/// `d/.` again, prints `getting new attributes of 'd/.': Permission denied` and says
+/// `retained`; the mode and the exit code are the same. Promise class: normative
+/// compatibility vector for the first row, transition sentinel for the second. It
+/// retires when the host keeps a last `/.`.
+#[test]
+fn a_dot_below_a_directory_that_closes_is_the_directory_itself() {
+    let closes = |name: &str| {
+        row(&format!("-v 1600 {name}"))
+            .sets(&[("d", 0o1600)])
+            .prints(&[&format!(
+                "mode of '{name}' changed from 0755 (rwxr-xr-x) to 1600 (rw------T)"
+            )])
+    };
+    check_rows("a last dot", vec![closes("d/"), closes("d/.")]);
+}
+
+/// APP-COREUTILS-CHMOD-TWO-DIFFERENCES AC-2. Promise class: normative compatibility
+/// vector. GNU gives these modes under each of the umasks 022, 077 and 777. `f` has
+/// 6755 before, and `d` 3755.
+#[test]
+fn clauses_that_the_umask_cannot_change_match_gnu() {
+    let rows = [
+        ("+t f d", 0o7755, 0o3755),
+        ("-t f d", 0o6755, 0o2755),
+        ("+s f d", 0o6755, 0o7755),
+        ("-s f d", 0o755, 0o1755),
+        ("+st f d", 0o7755, 0o7755),
+        ("= f d", 0o0, 0o2000),
+        ("=s f d", 0o6000, 0o6000),
+        ("=t f d", 0o1000, 0o3000),
+        ("+ f d", 0o6755, 0o3755),
+        ("- f d", 0o6755, 0o3755),
+        ("-- -t f d", 0o6755, 0o2755),
+        ("+t+s f d", 0o7755, 0o7755),
+        ("=st,u+x f d", 0o7100, 0o7100),
+    ];
+    let row = |(args, file, directory)| {
+        row(args)
+            .with(&[Setup::File("f", 0o6755), Dir("d", 0o3755)])
+            .sets(&[("f", file), ("d", directory)])
+    };
+    check_rows("without a class", rows.map(row).into());
 }
 
 /// AC-1. Promise class: normative compatibility vector (the modes GNU refuses).
@@ -1283,13 +1499,14 @@ fn each_divergence_is_as_stated() {
             .fails(&[&root_itself(".")]),
     ];
     // Without `u`, `g`, `o` or `a`, GNU leaves the bits of the umask alone. The
-    // tool names the first action of the kind, and changes nothing.
+    // tool names the first action that depends on them, and changes nothing.
     for (args, action) in [
         ("+x f", "+x"),
         ("=r f", "=r"),
-        ("+ f", "+"),
+        ("=X f", "=X"),
         ("+u f", "+u"),
-        ("+st f", "+st"),
+        ("+xt f", "+xt"),
+        ("+t-w f", "-w"),
         ("u+r,+x f", "+x"),
         ("+x-w,=r f", "+x"),
         ("+X+7 f", "+X"),
@@ -1298,7 +1515,6 @@ fn each_divergence_is_as_stated() {
         ("-v -rwx f nope", "-rwx"),
         ("-7 -w f", "-w"),
         ("-- -w f", "-w"),
-        ("- f", "-"),
     ] {
         rows.push(row(args).fails(&[&format!(
             "'{action}' depends on the umask, which is unknown here; \
@@ -1353,13 +1569,14 @@ fn each_divergence_is_as_stated() {
 /// 0644, 0755 and 7777 become, for a file and then for a directory, and the
 /// clauses that do it. A clause has any of `u`, `g` and `o`, or `a`; a sign; and
 /// any of `rwxXst`, in this order, or one of `u`, `g` and `o`. GNU gave the same
-/// for `a` with any other letters beside it as for `a` alone.
+/// for `a` with any other letters beside it as for `a` alone, and for `s` and `t`
+/// without a letter before the sign.
 const MODES: &str = include_str!("fixtures/chmod_modes.tsv");
 
 /// The clause that `MODES` has in the place of this one.
 fn listed(clause: &str) -> String {
     let (who, action) = clause.split_at(clause.find(['+', '-', '=']).unwrap());
-    let who = if who.contains('a') || who == "ugo" {
+    let who = if who.is_empty() || who.contains('a') || who == "ugo" {
         "a"
     } else {
         who
@@ -1416,7 +1633,8 @@ fn one_mode (directory : Bool) (actions : List Action) (mode : ModeBits) : Bytes
 "#;
 
 /// AC-2 for `+`. Promise class: normative compatibility vector. The mode reader is
-/// asked without a host, about every clause and each of the eight files. There is
+/// asked without a host, about every clause and each of the eight files. For a
+/// clause that depends on the umask it must say so, which is the tool's own. There is
 /// one test for each sign, since all clauses in one took 276 s, and CI stops a
 /// test at 360 s.
 #[test]
@@ -1462,7 +1680,7 @@ fn differing_clauses(sign: &str) -> Vec<String> {
         }
     }
     let mut clauses = Vec::new();
-    for who in subsets("ugoa").iter().skip(1) {
+    for who in subsets("ugoa") {
         for gift in subsets("rwxXst")
             .iter()
             .map(String::as_str)
@@ -1471,7 +1689,7 @@ fn differing_clauses(sign: &str) -> Vec<String> {
             clauses.push(format!("{who}{sign}{gift}"));
         }
     }
-    assert_eq!(clauses.len(), 15 * 67);
+    assert_eq!(clauses.len(), 16 * 67);
     let (mut env, _) = checked_tool();
     let mut source = READER.to_owned();
     for (at, chunk) in clauses.chunks(CHUNK).enumerate() {
@@ -1500,7 +1718,13 @@ fn differing_clauses(sign: &str) -> Vec<String> {
         assert_eq!(answer.lines().count(), chunk.len());
         for (clause, seen) in chunk.iter().zip(answer.lines()) {
             let modes = &gnu[listed(clause).as_str()];
-            let expected: String = modes.iter().map(|mode| format!("{mode:o} ")).collect();
+            let depends =
+                clause.starts_with(sign) && clause.contains(['r', 'w', 'x', 'X', 'u', 'g', 'o']);
+            let expected = if depends {
+                "needs the umask".to_owned()
+            } else {
+                modes.iter().map(|mode| format!("{mode:o} ")).collect()
+            };
             if seen != expected {
                 wrong.push(format!("{clause}: gave {seen}, expected {expected}"));
             }

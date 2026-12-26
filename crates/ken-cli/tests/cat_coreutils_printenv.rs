@@ -297,12 +297,12 @@ const PLAIN: [Entry; 4] = [
     (b"A.x", b"dot"),
 ];
 
-/// `A` stands three times, one name starts with `=`, and one name and one value
-/// are not UTF-8.
+/// `A` stands three times, one name is empty, as that of the entry `=x=y` is, and
+/// one name and one value are not UTF-8.
 const ODD: [Entry; 7] = [
     (b"A", b"1"),
     (b"A", b"2"),
-    (b"=x", b"y"),
+    (b"", b"x=y"),
     (b"A", b""),
     (b"V", b"=a=b="),
     (b"W", b"\xff\n\x01z"),
@@ -344,6 +344,8 @@ fn values_are_printed_as_by_gnu() {
         (&[b"V"], 0, b"=a=b=\n", ""),
         (&[b"V="], 1, b"", ""),
         (&[b"\xfe"], 0, b"q\n", ""),
+        (&[b""], 1, b"", ""),
+        (&[b"", b"V"], 1, b"=a=b=\n", ""),
         (&[b"=x"], 1, b"", ""),
         (&[b"="], 1, b"", ""),
         (&[b"=x="], 1, b"", ""),
@@ -513,7 +515,7 @@ fn every_entry_of_a_name_reaches_the_tool() {
 #[test]
 fn entries_that_are_not_name_and_value_are_as_stated() {
     let environment: &[&[u8]] = &[b"NOEQ", b"=x", b"=x=y", b"", b"A=1"];
-    check_command(environment, Stdout::Kept, &(&[], 0, b"=x=y\nA=1\n", ""));
+    check_command(environment, Stdout::Kept, &(&[], 0, b"=x\n=x=y\nA=1\n", ""));
 }
 
 /// Promise class: normative compatibility vector; the tool's own answer, a

@@ -583,41 +583,22 @@ fn go (left : List UInt8) (f : Int → Int) (a : Int) : Int =
 
 #[test]
 fn an_unknown_function_reached_through_a_value_still_faults() {
-    for call in ["f a", "same f a", "(f, a).1 a"] {
+    for (call, next) in [
+        ("f a", "a"),
+        ("same f a", "a"),
+        ("(f, a).1 a", "a"),
+        // A `match` chooses between a lambda and the function. The second row
+        // also reads what the call gives.
+        ("pick a f a", "a"),
+        ("pick a f a", "u"),
+    ] {
         let source = program(
             Place::Procedure,
-            &calls_through(call, "a"),
+            &calls_through(call, next),
             "let q : Int = go text (λv. div_int (6 : Int) v) d in after (leave (5 : Int))",
         );
         assert_faults_after("", &source, "x", 5);
     }
-}
-
-/// Transition sentinel. A `match` chooses between a lambda and the function
-/// parameter. Native lowering does not admit that choice once it has to keep the
-/// call, and before this row's change it dropped the call and lost the fault.
-/// Retired by the change that lowers such a choice; the program is then a row of
-/// the test above. The control has no division, and reads what the call gives, so
-/// that the call is not dropped there either.
-#[test]
-fn an_unknown_function_chosen_by_a_match_is_refused_not_dropped() {
-    let row = |function: &str, next: &str| {
-        program(
-            Place::Procedure,
-            &calls_through("pick a f a", next),
-            &format!("let q : Int = go text ({function}) d in after (leave (5 : Int))"),
-        )
-    };
-    let control = row("λv. add_int (6 : Int) v", "u");
-    assert_rows(&control, &[("", "z", "x", End::Exit(5))]);
-    let refusal = build(&row("λv. div_int (6 : Int) v", "a"))
-        .err()
-        .expect("the program is refused, or its row needs promoting");
-    assert!(
-        refusal.contains("error[N0001]")
-            && refusal.contains("is captured by a closure and also used as a value"),
-        "{refusal}"
-    );
 }
 
 // A division that a program only reaches later is not a fault now.
