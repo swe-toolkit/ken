@@ -24,6 +24,13 @@ use std::time::{Duration, Instant};
 use ken_elaborator::modules::{discover_source_path, SourcePathKind};
 use ken_elaborator::{ElabEnv, ElabResult};
 
+#[path = "support/open_refusals.rs"]
+mod open_refusals;
+
+#[cfg(target_arch = "x86_64")]
+#[path = "support/name_swap.rs"]
+mod name_swap;
+
 // One run of `ken run`, checking included. The watchdog leaves room for a shared
 // CI runner.
 const RUN: Duration = Duration::from_secs(240);
@@ -146,6 +153,10 @@ struct Row {
     posix: bool,
     /// Somebody has the pipe `p` open for reading.
     pipe_is_read: bool,
+    /// Every open that may create a file is refused.
+    refuses_to_create: bool,
+    /// Another process holds a lease on `f`.
+    f_is_leased: bool,
     stderr: String,
     left: Vec<(String, Contents)>,
 }
@@ -157,6 +168,8 @@ fn row(args: &[&str]) -> Row {
         args: args.iter().map(|arg| arg.to_string()).collect(),
         posix: false,
         pipe_is_read: false,
+        refuses_to_create: false,
+        f_is_leased: false,
         stderr: String::new(),
         left: Vec::new(),
     }
@@ -175,6 +188,16 @@ impl Row {
 
     fn with_a_reader(mut self) -> Row {
         self.pipe_is_read = true;
+        self
+    }
+
+    fn refusing_to_create(mut self) -> Row {
+        self.refuses_to_create = true;
+        self
+    }
+
+    fn with_f_leased(mut self) -> Row {
+        self.f_is_leased = true;
         self
     }
 
@@ -234,6 +257,9 @@ fn run_row(program: Program, row: &Row, dir: &Path, streams: [File; 3]) -> Resul
     std::env::set_current_dir(dir).map_err(|error| error.to_string())?;
     // SAFETY: `umask` only sets the mask of this process.
     unsafe { libc::umask(0o022) };
+    if row.refuses_to_create {
+        open_refusals::refuse_to_create().map_err(|error| error.to_string())?;
+    }
     let mut environment: Vec<(Vec<u8>, Vec<u8>)> = vec![(b"LC_ALL".into(), b"C".into())];
     if row.posix {
         environment.push((b"POSIXLY_CORRECT".into(), Vec::new()));
@@ -283,8 +309,15 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
             options.read(true).custom_flags(libc::O_NONBLOCK);
             options.open(dir.join("p")).unwrap()
         });
+        let lease = row
+            .f_is_leased
+            .then(|| open_refusals::lease(&dir.join("f")));
         let out = tempfile::tempdir_in("/tmp").unwrap();
         let at = |name: &str| out.path().join(name);
+        // The child may not be able to create its answer.
+        for name in ["code", "error"] {
+            File::create(at(name)).unwrap();
+        }
         let streams = [
             File::open("/dev/null").unwrap(),
             File::create(at("stdout")).unwrap(),
@@ -312,13 +345,14 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
                 Ok(Err(error)) => ("error", error),
                 Err(_) => ("error", "panic".to_owned()),
             };
-            let _ = std::fs::write(at(name), text);
+            let answer = File::options().write(true).open(at(name));
+            let _ = answer.and_then(|mut file| file.write_all(text.as_bytes()));
             // SAFETY: `_exit` ends the child at once, without unwinding.
             unsafe { libc::_exit(0) };
         }
         drop((stdout, stderr));
         let ended = wait_for(child);
-        drop(reader);
+        drop((reader, lease));
         longest = longest.max(begun.elapsed());
         let read = |name: &str| {
             let octets = std::fs::read(at(name)).unwrap_or_default();
@@ -798,6 +832,44 @@ fn units_match_gnu() {
     check_rows("units_match_gnu", rows);
 }
 
+/// RT-FS-OPEN-AN-EXISTING-FILE-TO-WRITE AC-5. Promise class: normative
+/// compatibility vector (what GNU says and leaves).
+///
+/// MEASURED: the messages and the files where every open that may create is
+/// refused, for a pipe that somebody reads, and for a file under a lease.
+/// CLAIMED: with `-c` the tool never asks to create a file, so it cannot create
+/// one that went away, and it does not wait. The row without `-c` shows that the
+/// refusal is there. THE GAP: the refusal is a filter on `openat` and not a real
+/// folder of `fs.protected_regular`, which takes a second user.
+#[test]
+fn an_existing_file_is_opened_without_creating() {
+    let unwritable = |why| format!("cannot open 'f' for writing: {why}");
+    let rows = vec![
+        of("-c -s 4 f new dl")
+            .refusing_to_create()
+            .leaves(&[("f", 4, 0o644, "abcd")]),
+        of("-c -s +2 g l")
+            .refusing_to_create()
+            .leaves(&[("f", 12, 0o644, "abcdefghij"), ("g", 5, 0o644, "xyz")]),
+        of("-s 4 f")
+            .refusing_to_create()
+            .reports(&[&unwritable("Permission denied")]),
+        of("-c -s 4 p")
+            .with_a_reader()
+            .reports(&["failed to truncate 'p' at 4 bytes: Invalid argument"]),
+        of("-c -r f p")
+            .with_a_reader()
+            .reports(&["failed to truncate 'p' at 10 bytes: Invalid argument"]),
+        of("-c -s +4 p")
+            .with_a_reader()
+            .reports(&["cannot get the size of 'p': Illegal seek"]),
+        of("-c -s 1 f")
+            .with_f_leased()
+            .reports(&[&unwritable("Resource temporarily unavailable")]),
+    ];
+    check_rows("an_existing_file_is_opened_without_creating", rows);
+}
+
 /// Promise class: transition sentinel. Each row is a difference from GNU that the
 /// tool's text states, and goes when the tool can do what GNU does.
 #[test]
@@ -822,7 +894,8 @@ fn each_divergence_is_as_stated() {
         of("-r d -s <4 f").reports(&["cannot get the size of 'd': Invalid argument"]),
         // GNU waits for a writer before it says so.
         of("-r p f").reports(&["cannot get the size of 'p': Illegal seek"]),
-        // GNU opens the pipe and fails with `Invalid argument`.
+        // GNU opens the pipe and fails with `Invalid argument`, as the tool does
+        // with `-c`.
         of("-s 4 p g")
             .with_a_reader()
             .reports(&["cannot open 'p' for writing: No such device or address"])
@@ -831,19 +904,22 @@ fn each_divergence_is_as_stated() {
     check_rows("each_divergence_is_as_stated", rows);
 }
 
-/// Promise class: normative compatibility vector. The same through `ken run`.
-#[test]
-fn ken_run_changes_files_and_reports() {
-    let base = tempfile::tempdir_in("/tmp").unwrap();
-    fill(base.path());
+/// Runs the tool through `ken run` in the folder `t` of `base`, with `library`
+/// loaded before all others. The answer is its exit code, stdout and stderr.
+fn ken_run(base: &Path, args: &[&str], library: Option<&Path>) -> (Option<i32>, String, String) {
     let out = tempfile::tempdir_in("/tmp").unwrap();
     let output = |name: &str| File::create(out.path().join(name)).unwrap();
     let started = Instant::now();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ken"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    if let Some(library) = library {
+        command.env("LD_PRELOAD", library);
+    }
+    let mut child = command
         .arg("run")
         .arg(tool())
-        .args(["--", "-s", "+4", "f", "d", "l", "new"])
-        .current_dir(base.path().join("t"))
+        .arg("--")
+        .args(args)
+        .current_dir(base.join("t"))
         .env_remove("RUST_MIN_STACK")
         .env_remove("POSIXLY_CORRECT")
         .stdin(Stdio::null())
@@ -864,13 +940,52 @@ fn ken_run_changes_files_and_reports() {
     };
     eprintln!("ken run: {:?} (watchdog {RUN:?})", started.elapsed());
     let read = |name: &str| std::fs::read_to_string(out.path().join(name)).unwrap();
+    (status.code(), read("stdout"), read("stderr"))
+}
+
+/// Promise class: normative compatibility vector. The same through `ken run`.
+#[test]
+fn ken_run_changes_files_and_reports() {
+    let base = tempfile::tempdir_in("/tmp").unwrap();
+    fill(base.path());
     let directory = "truncate: cannot open 'd' for writing: Is a directory\n";
     assert_eq!(
-        (status.code(), read("stdout"), read("stderr")),
+        ken_run(base.path(), &["-s", "+4", "f", "d", "l", "new"], None),
         (Some(1), String::new(), directory.to_owned())
     );
     let left = files(base.path());
     let about = |name: &str| (left[name].0, left[name].2.as_str());
     assert_eq!(about("f"), (18, "abcdefghij"));
     assert_eq!(about("new"), (4, ""));
+}
+
+/// RT-FS-OPEN-AN-EXISTING-FILE-TO-WRITE AC-5. Promise class: durable invariant.
+///
+/// MEASURED: the length of both files when `f` and `g` exchange their names right
+/// before the tool opens `f` to write. CLAIMED: a relative SIZE starts from the
+/// length of the file that is open, and not from what a look at the name gave.
+/// THE GAP: a file that grows between the question and the change is not seen,
+/// with GNU neither.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_relative_size_starts_from_the_open_file() {
+    let base = tempfile::tempdir_in("/tmp").unwrap();
+    fill(base.path());
+    let source = base.path().join("swap.c");
+    let built = base.path().join("swap.so");
+    let functions = name_swap::functions(r#"if (opens("f", O_WRONLY)) swap("f", "g");"#, "");
+    let start = "#define _GNU_SOURCE\n#include <errno.h>\n#include <fcntl.h>\n\
+                 #include <stdio.h>\n#include <unistd.h>\n";
+    std::fs::write(&source, format!("{start}{functions}")).unwrap();
+    let mut cc = Command::new("cc");
+    cc.args(["-shared", "-fPIC", "-o"]).arg(&built).arg(&source);
+    assert!(cc.status().unwrap().success(), "compile swap.c");
+    assert_eq!(
+        ken_run(base.path(), &["-s", "+1", "f"], Some(&built)),
+        (Some(0), String::new(), String::new())
+    );
+    let left = files(base.path());
+    let about = |name: &str| (left[name].0, left[name].2.as_str());
+    // `f` is the file that was `g`.
+    assert_eq!((about("f"), about("g")), ((4, "xyz"), (10, "abcdefghij")));
 }

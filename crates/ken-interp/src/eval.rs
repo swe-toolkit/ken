@@ -6008,6 +6008,7 @@ pub struct FSIds {
     pub resource_read_id: GlobalId,
     pub resource_metadata_mode_id: GlobalId,
     pub resource_write_create_id: GlobalId,
+    pub resource_write_existing_id: GlobalId,
     pub resource_host_io_id: GlobalId,
     pub closed_id: GlobalId,
     pub malformed_resource_id: GlobalId,
@@ -6142,6 +6143,7 @@ impl FSIds {
             resource_read_id: roles.resource_open_read,
             resource_metadata_mode_id: roles.resource_open_metadata,
             resource_write_create_id: roles.resource_open_write_create,
+            resource_write_existing_id: roles.resource_open_write_existing,
             resource_host_io_id: prelude.resource_host_io_id,
             closed_id: prelude.closed_id,
             malformed_resource_id: prelude.malformed_resource_id,
@@ -6586,6 +6588,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
                 | ken_host::OpenRequest::CreateNew
                 | ken_host::OpenRequest::CreateOrTruncate
                 | ken_host::OpenRequest::CreateOrKeep
+                | ken_host::OpenRequest::WriteExisting
                 | ken_host::OpenRequest::AppendOrCreate => {
                     return Err(match ken_host::probe_directory_at(&parent, &leaf) {
                         Ok(()) => {
@@ -6643,6 +6646,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
             | ken_host::OpenRequest::CreateNew
             | ken_host::OpenRequest::CreateOrTruncate
             | ken_host::OpenRequest::CreateOrKeep
+            | ken_host::OpenRequest::WriteExisting
             | ken_host::OpenRequest::AppendOrCreate => {
                 return Err(ken_host::FileErrorCauseV1::Io(
                     ken_host::IoErrorIdentityV1::IsDirectory,
@@ -6725,6 +6729,7 @@ fn map_denial_v1(error: CapabilityDenied) -> ken_host::CapabilityDeniedV1 {
                     FsOpKind::SetLength => ken_host::FsCapabilityOperationV1::SetLength,
                     FsOpKind::Sync => ken_host::FsCapabilityOperationV1::Sync,
                     FsOpKind::Spawn => ken_host::FsCapabilityOperationV1::Spawn,
+                    FsOpKind::WriteExisting => ken_host::FsCapabilityOperationV1::WriteExisting,
                 },
                 held_rights,
             }
@@ -6759,6 +6764,7 @@ fn from_denial_v1(error: &ken_host::CapabilityDeniedV1) -> CapabilityDenied {
                 ken_host::FsCapabilityOperationV1::SetLength => FsOpKind::SetLength,
                 ken_host::FsCapabilityOperationV1::Sync => FsOpKind::Sync,
                 ken_host::FsCapabilityOperationV1::Spawn => FsOpKind::Spawn,
+                ken_host::FsCapabilityOperationV1::WriteExisting => FsOpKind::WriteExisting,
             },
             held_rights: *held_rights,
         },
@@ -7034,6 +7040,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
             ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateOrKeep) => {
                 ken_host::OpenRequest::CreateOrKeep
             }
+            ken_host::FsOpenModeV1::WriteExisting => ken_host::OpenRequest::WriteExisting,
         };
         self.open_resource_at(grant, path, request)
     }
@@ -7464,6 +7471,9 @@ fn fs_dispatch<H: HostHandler>(
                     _ => return Some(Err(())),
                 };
                 ken_host::FsOpenModeV1::WriteCreate(policy)
+            }
+            Some(EvalVal::Ctor { id, .. }) if *id == fs.resource_write_existing_id => {
+                ken_host::FsOpenModeV1::WriteExisting
             }
             _ => return Some(Err(())),
         };
@@ -9952,6 +9962,7 @@ mod px5b_effect_observation_tests {
             resource_read_id: id(),
             resource_metadata_mode_id: id(),
             resource_write_create_id: id(),
+            resource_write_existing_id: id(),
             resource_host_io_id: id(),
             closed_id: id(),
             malformed_resource_id: id(),
@@ -13807,7 +13818,7 @@ mod trailing_slash_directory_leaf_tests {
     /// PermissionDenied (asserted first, so a run whose credentials can read
     /// `u` fails instead of passing vacuously): FsWriteFile
     /// (CreateOrTruncate, CreateNew), FsAppendFile, and FsOpen in each
-    /// WriteCreate policy, of `u/` and `u/.`, fail with Io(IsDirectory).
+    /// WriteCreate policy and in WriteExisting, of `u/` and `u/.`, fail with Io(IsDirectory).
     /// With `p` a directory at mode 0600 holding the regular file `x`, the
     /// same writes of `p/x/` fail with Io(PermissionDenied), the
     /// parent-search refusal. Every row leaves the scope's byte state
@@ -13838,16 +13849,17 @@ mod trailing_slash_directory_leaf_tests {
         );
         let open_writes = |path: &[u8]| {
             [
-                ken_host::CreatePolicyV1::CreateNew,
-                ken_host::CreatePolicyV1::CreateOrTruncate,
-                ken_host::CreatePolicyV1::CreateOrKeep,
+                ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateNew),
+                ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateOrTruncate),
+                ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateOrKeep),
+                ken_host::FsOpenModeV1::WriteExisting,
             ]
-            .map(|policy| {
+            .map(|mode| {
                 (
                     ken_host::HostOpV1::FsOpen,
                     ken_host::CanonicalRequestV1::FsOpen {
                         path: path.to_vec(),
-                        mode: ken_host::FsOpenModeV1::WriteCreate(policy),
+                        mode,
                     },
                 )
             })
@@ -14156,7 +14168,7 @@ mod trailing_slash_directory_leaf_tests {
     /// production backend, FsOpen in the Read and Metadata modes of `one/`
     /// and `one/.` fails with Io(NotDirectory), and of `d/` succeeds as `d`
     /// does. FsOpen in each WriteCreate policy (CreateNew,
-    /// CreateOrTruncate, CreateOrKeep) of `x/` and `x/.` fails with
+    /// CreateOrTruncate, CreateOrKeep) and in WriteExisting, of `x/` and `x/.` fails with
     /// Io(NotDirectory), of the missing `absent/` with Io(NotFound), and of
     /// `d/` with Io(IsDirectory); the scope's byte state, recorded before
     /// and after each row, is identical. The same CreateOrTruncate open of
@@ -14185,6 +14197,7 @@ mod trailing_slash_directory_leaf_tests {
             ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateNew),
             ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateOrTruncate),
             ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateOrKeep),
+            ken_host::FsOpenModeV1::WriteExisting,
         ];
         let not_directory = ken_host::IoErrorIdentityV1::NotDirectory;
         let mut rows = Vec::new();
@@ -14202,8 +14215,9 @@ mod trailing_slash_directory_leaf_tests {
         ] {
             for mode in modes {
                 let expected = match mode {
-                    ken_host::FsOpenModeV1::WriteCreate(_) => Some(write_cause),
-                    _ => read_cause,
+                    ken_host::FsOpenModeV1::WriteCreate(_)
+                    | ken_host::FsOpenModeV1::WriteExisting => Some(write_cause),
+                    ken_host::FsOpenModeV1::Read | ken_host::FsOpenModeV1::Metadata => read_cause,
                 };
                 rows.push((path, mode, expected));
             }

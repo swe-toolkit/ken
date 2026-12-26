@@ -108,7 +108,7 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_or, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or, bytes_deceq_eq)
 
 import Data.Filesystem.Metadata
   (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind, metadata_mode)
@@ -1662,7 +1662,17 @@ file after all, every octet is replaced by itself, and the length stays.
 After opening, the tool asks the open file which one it is. If it is not the file
 that was looked at before, nothing is written.
 
-If the file does not open for writing, `-f` removes it and makes a new one.
+It is opened with `ResourceWriteExisting`, which never creates a file. In a folder
+like `/tmp`, Linux can refuse an open that may create when the file is another
+user's, although the file itself may be written.
+
+If the file does not open for writing, `-f` removes it and makes a new one. There
+are two exceptions:
+
+- **The file has gone.** Then there is nothing to remove, and the tool makes a new
+  one, with `-f` and without.
+- **The file is only in use**: another process holds a lease on it, or a pipe
+  without a reader has taken its place. That is an error, and nothing is removed.
 
 ```ken
 proc to_existing_file
@@ -1679,11 +1689,12 @@ proc to_existing_file
       with_file
         cap
         name
-        (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrKeep)
+        ResourceOpenMode.ResourceWriteExisting
         (λcause.
-          match is_forced tools {
-            True ↦ after_removal tools source entry input name;
-            False ↦ host_pure AFull Outcome (trouble (cannot_create name cause))
+          match unopened_step (is_forced tools) cause {
+            MakeNew ↦ to_new_file tools source entry input name;
+            RemoveFirst ↦ after_removal tools source entry input name;
+            GiveUp ↦ host_pure AFull Outcome (trouble (cannot_create name cause))
           })
         (error_writing name)
         (λoutput.
@@ -1696,6 +1707,22 @@ proc to_existing_file
                 True ↦ copy_octets tools source input name output True
               }))
   }
+
+-- What to do about an existing file that does not open for writing.
+data UnopenedStep = MakeNew | RemoveFirst | GiveUp
+
+fn unopened_step (forced : Bool) (cause : IOError) : UnopenedStep =
+  match is_errno 2 cause {
+    True ↦ MakeNew;
+    False ↦
+      match bool_and forced (bool_not (is_in_use cause)) {
+        True ↦ RemoveFirst;
+        False ↦ GiveUp
+      }
+  }
+
+-- ENXIO for a pipe that nobody reads, and EAGAIN for a file under a lease.
+fn is_in_use (cause : IOError) : Bool = bool_or (is_errno 6 cause) (is_errno 11 cause)
 
 proc after_removal
       (tools : Tools)
@@ -2717,6 +2744,8 @@ it says otherwise:
   `write error: Broken pipe` and exits 1.
 - **A closed standard output** takes every `-v` line, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
+- **A file under a lease** of another process is not written, with the message
+  `Resource temporarily unavailable`. GNU waits until the lease ends.
 - **Holes in a sparse file** are written as zeros. GNU leaves them out. The contents
   are equal, and only the space on the disk differs.
 

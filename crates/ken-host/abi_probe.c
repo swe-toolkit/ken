@@ -32,6 +32,7 @@ int main(void) {
     printf("O_CREAT=%lld\n", (long long)O_CREAT);
     printf("O_EXCL=%lld\n", (long long)O_EXCL);
     printf("O_TRUNC=%lld\n", (long long)O_TRUNC);
+    printf("O_NONBLOCK=%lld\n", (long long)O_NONBLOCK);
     printf("O_DIRECTORY=%lld\n", (long long)O_DIRECTORY);
     printf("O_NOFOLLOW=%lld\n", (long long)O_NOFOLLOW);
     printf("O_PATH=%lld\n", (long long)O_PATH);

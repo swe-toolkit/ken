@@ -105,7 +105,7 @@ data ShadowClock = MkMonotonicInstant | MkDeadline
 data ShadowReadResult = Chunk | Eof
 data ShadowIoErrors = NotFound | PermissionDenied | CapabilityDenied | BrokenPipe | Interrupted | AlreadyExists | InvalidInput | IsDirectory | NotDirectory | NotEmpty | Unsupported | Revoked | Other
 data ShadowResource = ResourceKindMismatch | BufferLimit | AllocationFailed | InvalidOffset | InvalidBounds | NoProgress | MappingLimit
-data ShadowResourceOpen = ResourceRead | ResourceMetadata | ResourceWriteCreate
+data ShadowResourceOpen = ResourceRead | ResourceMetadata | ResourceWriteCreate | ResourceWriteExisting
 data ShadowMappingProtection = ReadOnly | ReadWrite
 data ShadowCreatePolicy = CreateNew | CreateOrTruncate | CreateOrKeep
 data ShadowProgress = ReadSome | ReadEof | Wrote
@@ -165,6 +165,7 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowResourceOpen", "ResourceRead"),
     ("ShadowResourceOpen", "ResourceMetadata"),
     ("ShadowResourceOpen", "ResourceWriteCreate"),
+    ("ShadowResourceOpen", "ResourceWriteExisting"),
     ("ShadowMappingProtection", "ReadOnly"),
     ("ShadowMappingProtection", "ReadWrite"),
     ("ShadowCreatePolicy", "CreateNew"),

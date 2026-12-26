@@ -29,6 +29,9 @@ use ken_elaborator::{ElabEnv, ElabResult};
 #[path = "support/name_swap.rs"]
 mod name_swap;
 
+#[path = "support/open_refusals.rs"]
+mod open_refusals;
+
 // One run of `ken run`, checking included. The watchdog leaves room for a shared
 // CI runner.
 const RUN: Duration = Duration::from_secs(300);
@@ -191,6 +194,10 @@ struct Row {
     mask: libc::mode_t,
     posix: bool,
     stdout_is: Stdout,
+    /// Every open that may create a file is refused.
+    refuses_to_create: bool,
+    /// Another process holds a lease on `b`.
+    b_is_leased: bool,
     code: i32,
     /// The lines on stdout and stderr, in any order. The order of a folder's
     /// entries has a test of its own.
@@ -214,6 +221,8 @@ fn row(args: &[&str], stdout: &str, messages: &[&str], changes: &[&str]) -> Row 
         mask: 0o022,
         posix: false,
         stdout_is: Stdout::Kept,
+        refuses_to_create: false,
+        b_is_leased: false,
         code: (failures.count() > 0).into(),
         stdout: sorted(stdout.lines()),
         stderr: {
@@ -284,6 +293,9 @@ fn run_row(program: Program, row: &Row, dir: &Path, streams: [File; 3]) -> Resul
     std::env::set_current_dir(dir).map_err(|error| error.to_string())?;
     // SAFETY: `umask` only sets the mask of this process.
     unsafe { libc::umask(row.mask) };
+    if row.refuses_to_create {
+        open_refusals::refuse_to_create().map_err(|error| error.to_string())?;
+    }
     let mut environment: Vec<(Vec<u8>, Vec<u8>)> = vec![(b"LC_ALL".into(), b"C".into())];
     if row.posix {
         environment.push((b"POSIXLY_CORRECT".into(), Vec::new()));
@@ -329,7 +341,14 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         let out = tempfile::tempdir_in("/tmp").unwrap();
         fill(dir.path());
         let before = left(dir.path());
+        let lease = row
+            .b_is_leased
+            .then(|| open_refusals::lease(&dir.path().join("b")));
         let at = |name: &str| out.path().join(name);
+        // The child may not be able to create its answer.
+        for name in ["code", "error"] {
+            File::create(at(name)).unwrap();
+        }
         let stdout = match row.stdout_is {
             Stdout::Kept => File::create(at("stdout")).unwrap(),
             Stdout::Full => File::options().write(true).open("/dev/full").unwrap(),
@@ -363,12 +382,14 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
             // The mask of the row may not keep the harness from reading this.
             // SAFETY: `umask` only sets the mask of this process.
             unsafe { libc::umask(0o022) };
-            let _ = std::fs::write(at(name), text);
+            let answer = File::options().write(true).open(at(name));
+            let _ = answer.and_then(|mut file| file.write_all(text.as_bytes()));
             // SAFETY: `_exit` ends the child at once, without unwinding.
             unsafe { libc::_exit(0) };
         }
         drop((stdout, stderr));
         let ended = wait_for(child);
+        drop(lease);
         longest = longest.max(begun.elapsed());
         let read = |name: &str| std::fs::read_to_string(at(name)).unwrap_or_default();
         let args = &row.args;
@@ -2321,6 +2342,91 @@ fn a_file_that_was_replaced_is_not_read_or_written() {
             ran.code,
             ran.stderr
         );
+    }
+}
+
+/// RT-FS-OPEN-AN-EXISTING-FILE-TO-WRITE AC-4. Promise class: normative
+/// compatibility vector for the first rows (GNU writes into the file), and
+/// durable invariant for the lease.
+///
+/// MEASURED: the messages and all files where every open that may create is
+/// refused, and where another process holds a lease on the copy. `h` and `g/a`
+/// are other names of `a`, so they change with it only if the tool writes into
+/// the same file. CLAIMED: an existing file is written where Linux lets it be
+/// written, `-f` removes nothing then, and it does not remove a file that is only
+/// in use. The row for a new file shows that the refusal is there. THE GAP: the
+/// refusal is a filter on `openat` and not a real folder of
+/// `fs.protected_regular`, which takes a second user.
+#[test]
+fn an_existing_file_is_written_where_none_may_be_created() {
+    let into_a = ["a 644 B\n", "g/a 644 B\n", "h 644 B\n"];
+    let none_new = "cannot create regular file 'n': Permission denied";
+    let in_use = "cannot create regular file 'b': Resource temporarily unavailable";
+    let mut rows = Vec::new();
+    for (args, stdout, why, changes) in [
+        ("b a", "", &[][..], &into_a[..]),
+        ("-f b a", "", &[], &into_a),
+        ("-fv b a", "'b' -> 'a'\n", &[], &into_a),
+        ("a n", "", &[none_new], &[]),
+    ] {
+        rows.push(Row {
+            refuses_to_create: true,
+            ..row(&words(args), stdout, why, changes)
+        });
+    }
+    for args in ["a b", "-f a b"] {
+        rows.push(Row {
+            b_is_leased: true,
+            ..row(&words(args), "", &[in_use], &[])
+        });
+    }
+    check_rows(
+        "an_existing_file_is_written_where_none_may_be_created",
+        rows,
+    );
+}
+
+/// RT-FS-OPEN-AN-EXISTING-FILE-TO-WRITE AC-4. Promise class: durable invariant.
+///
+/// MEASURED: the exit code, the message and what has the name of the copy when
+/// the old copy goes away, or a pipe that nobody reads takes its place, right
+/// before the tool opens it. CLAIMED: a file that has gone is made again, with
+/// `-f` and without, and a pipe is not waited for and not removed. THE GAP: the
+/// host's answer decides, so another reason with the same number would be taken
+/// the same way.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn an_old_copy_that_goes_away_is_made_again() {
+    let gone = r#"if (opens("old", O_WRONLY)) syscall(SYS_unlinkat, AT_FDCWD, "old", 0);"#;
+    let piped = r#"if (opens("old", O_WRONLY)) swap("old", "pipe");"#;
+    let no_reader = "cp: cannot create regular file 'old': No such device or address\n";
+    for (before, args, code, message, mode) in [
+        (gone, &["s", "old"][..], 0, "", Some(0o600)),
+        (gone, &["-f", "s", "old"], 0, "", Some(0o600)),
+        (piped, &["-f", "s", "old"], 1, no_reader, None),
+    ] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        for (name, mode, text) in [("s", 0o600, "S"), ("old", 0o644, "O")] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(mode)).unwrap();
+        }
+        let made = Command::new("mkfifo").arg(dir.path().join("pipe")).status();
+        assert!(made.unwrap().success(), "mkfifo");
+        let library = name_swap::functions(before, "");
+        let ran = ken_run(dir.path(), args, Some(&library), "");
+        let old = dir.path().join("old");
+        let about = std::fs::symlink_metadata(&old).unwrap();
+        let file = about.file_type().is_file().then(|| {
+            assert_eq!(std::fs::read_to_string(&old).unwrap(), "S", "{args:?}");
+            about.mode() & 0o7777
+        });
+        assert_eq!(
+            (ran.code, ran.stderr.as_str(), file),
+            (Some(code), message, mode),
+            "{args:?} {before}"
+        );
+        assert_eq!(about.file_type().is_fifo(), mode.is_none(), "{args:?}");
     }
 }
 

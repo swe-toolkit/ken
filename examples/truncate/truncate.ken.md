@@ -69,7 +69,7 @@ import Capability.System.Resource
     withResource)
 
 import Core.Classes.LawfulClasses
-  (IsTrue, Ord, Ord_instance_Int, and_true, bool_and, bool_not, bytes_deceq_eq)
+  (IsTrue, Ord, Ord_instance_Int, and_true, bool_and, bytes_deceq_eq)
 
 import Data.Filesystem.Metadata (metadata_kind, metadata_size)
 
@@ -735,32 +735,21 @@ theorem larger_is_no_less
 
 ## Changing a file
 
-`CreateOrKeep` opens a file for writing, creates it if it is missing, and keeps the
-octets of one that is there. **No other way of opening will do:**
-`CreateOrTruncate` empties a file before its length is set, so `-s 4` would leave
-four zeros.
+Opening a file leaves its octets as they are, with `-c` and without. **Emptying it
+first will not do:** `-s 4` would then leave four zeros.
 
-**The tool looks at a name before it opens it**, for two reasons:
+- **With `-c`** the file is opened with `ResourceWriteExisting`, which never creates
+  one. If there is none, nothing is to be done.
+- **Without `-c`** it is opened with `CreateOrKeep`, which creates one that is
+  missing. Such an open waits if the name leads to a pipe that nobody reads, and
+  GNU refuses that at once. So the tool looks at the name first.
 
-- With `-c` nothing may be created, and the host has no way to open for writing
-  that only takes what is there.
-- A pipe that nobody reads would keep the tool waiting. GNU refuses it at once.
-
-Most kinds of SIZE start from the present length, and the tool takes it from the
-same look.
-
-**What another process can change** between the look and the end is therefore more
-than with GNU, which asks the open file:
-
-- If it writes to the file, or puts another one in its place, SIZE starts from a
-  length that is out of date. `-s +1` can then cut off what was added.
-- If it removes the file, the tool creates it again, with `-c` too.
-- If it puts a pipe there, the tool waits for a reader.
+Between that look and the opening, another process can put a pipe there. The tool
+then waits for a reader.
 
 ```ken
--- What a look at the name leads to: open it, with its present length, or leave
--- it and give the reason.
-data Decision = Open Int | Leave IOError
+-- What a look at the name leads to.
+data Decision = Open | Leave IOError
 
 -- The message, if something went wrong.
 proc change_file (change : Change) (name : Bytes) : HostIO AFull (Option Bytes) visits [FS] =
@@ -774,7 +763,7 @@ proc change_file (change : Change) (name : Bytes) : HostIO AFull (Option Bytes) 
         (λdecision.
           match decision {
             Leave cause ↦ host_pure AFull (Option Bytes) (not_opened existing_only name cause);
-            Open present ↦ open_file change name present
+            Open ↦ open_file change name
           })
   }
 
@@ -785,37 +774,41 @@ proc decide
   match name {
     b"" ↦ host_pure AFull Decision (Leave IOError.NotFound);
     _ ↦
-      match bool_and (bool_not existing_only) (ends_in_slash (bytes_to_list name)) {
-        True ↦ decide_directory cap name;
+      match existing_only {
+        True ↦ host_pure AFull Decision Open;
         False ↦
-          host_bind
-            AFull
-            (Result IOError FileMetadata)
-            Decision
-            (look cap name)
-            (λfound.
-              host_pure
+          match ends_in_slash (bytes_to_list name) {
+            True ↦ decide_directory cap name;
+            False ↦
+              host_bind
                 AFull
+                (Result IOError FileMetadata)
                 Decision
-                (match found {
-                  Ok metadata ↦ decide_kind metadata;
-                  Err cause ↦
-                    match bool_and (bool_not existing_only) (is_missing cause) {
-                      True ↦ Open 0;
-                      False ↦ Leave cause
-                    }
-                }))
+                (look cap name)
+                (λfound.
+                  host_pure
+                    AFull
+                    Decision
+                    (match found {
+                      Ok metadata ↦ decide_kind (metadata_kind metadata);
+                      Err cause ↦
+                        match is_missing cause {
+                          True ↦ Open;
+                          False ↦ Leave cause
+                        }
+                    }))
+          }
       }
   }
 
-fn decide_kind (metadata : FileMetadata) : Decision =
-  match metadata_kind metadata {
-    FileKind.KFile ↦ Open (metadata_size metadata);
+fn decide_kind (kind : FileKind) : Decision =
+  match kind {
+    FileKind.KFile ↦ Open;
     FileKind.KDirectory ↦ Leave IOError.IsDirectory;
     FileKind.KFifo ↦ Leave no_such_device;
     FileKind.KSocket ↦ Leave no_such_device;
-    FileKind.KBlockDevice ↦ Open (metadata_size metadata);
-    FileKind.KCharDevice ↦ Open (metadata_size metadata);
+    FileKind.KBlockDevice ↦ Open;
+    FileKind.KCharDevice ↦ Open;
     FileKind.KSymlink ↦ Leave input_output;
     FileKind.KOther ↦ Leave input_output
   }
@@ -937,49 +930,108 @@ fn ends_in_slash (octets : List UInt8) : Bool =
 fn is_slash (octet : UInt8) : Bool = eq_int (uint8_to_int octet) 47
 ```
 
+**The length that SIZE starts from is that of the open file**, so it is never the
+length of another one. A SIZE that starts from nothing, as in `-s 4`, does not need
+it, and with `-r` it is the length of RFILE.
+
 If the new length would be too large, the file has been opened by then, so a missing
 one has been created. GNU leaves it empty too.
 
 ```ken
-proc open_file
-      (change : Change) (name : Bytes) (present : Int)
-    : HostIO AFull (Option Bytes)
-    visits [FS] =
+proc open_file (change : Change) (name : Bytes) : HostIO AFull (Option Bytes) visits [FS] =
   match change {
     MkChange cap existing_only size reference ↦
-      let start : Int =
-        match reference {
-          None ↦ present;
-          Some length ↦ length
-        }
-      in
-        host_bind
+      host_bind
+        AFull
+        (Result FileError (ResourceBracketResult (Option Bytes) (Option Bytes)))
+        (Option Bytes)
+        (withResource
           AFull
-          (Result FileError (ResourceBracketResult (Option Bytes) (Option Bytes)))
           (Option Bytes)
-          (withResource
+          (Option Bytes)
+          cap
+          name
+          (open_mode existing_only)
+          (λfile. as_error (Option Bytes) (resize size reference name file)))
+        (λdone.
+          host_pure
             AFull
             (Option Bytes)
-            (Option Bytes)
-            cap
-            name
-            (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrKeep)
-            (λfile. as_error (Option Bytes) (set_length name file (new_length size start))))
-          (λdone.
-            host_pure
-              AFull
-              (Option Bytes)
-              (match done {
-                Err failure ↦ not_opened existing_only name (cause_of failure);
-                Ok bracket ↦
-                  match bracket_end (Option Bytes) bracket {
-                    MkEnd problem unclosed ↦
-                      match problem {
-                        Some message ↦ message_or_unclosed name message unclosed;
-                        None ↦ message_or_unclosed name (None Bytes) unclosed
+            (match done {
+              Err failure ↦ not_opened existing_only name (opening_error (cause_of failure));
+              Ok bracket ↦
+                match bracket_end (Option Bytes) bracket {
+                  MkEnd problem unclosed ↦
+                    match problem {
+                      Some message ↦ message_or_unclosed name message unclosed;
+                      None ↦ message_or_unclosed name (None Bytes) unclosed
+                    }
+                }
+            }))
+  }
+
+-- The host has no name to open for the working directory itself and answers
+-- `InvalidInput`.
+fn opening_error (cause : IOError) : IOError =
+  match has_errno 22 cause {
+    True ↦ IOError.IsDirectory;
+    False ↦ cause
+  }
+
+fn open_mode (existing_only : Bool) : ResourceOpenMode =
+  match existing_only {
+    True ↦ ResourceOpenMode.ResourceWriteExisting;
+    False ↦ ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrKeep
+  }
+
+proc resize
+      (size : Size)
+      (reference : Option Int)
+      (name : Bytes)
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  match reference {
+    Some length ↦ set_length name file (new_length size length);
+    None ↦
+      match size {
+        MkSize kind _ ↦
+          match is_relative kind {
+            False ↦ set_length name file (new_length size 0);
+            True ↦
+              host_bind
+                AFull
+                (Result IOError FileMetadata)
+                (Option Bytes)
+                (describe file)
+                (λfound.
+                  match found {
+                    Err cause ↦
+                      host_pure
+                        AFull
+                        (Option Bytes)
+                        (Some Bytes (about b"cannot fstat " name (io_error_text cause)));
+                    Ok metadata ↦
+                      match present_length name metadata {
+                        Err problem ↦ host_pure AFull (Option Bytes) (Some Bytes problem);
+                        Ok present ↦ set_length name file (new_length size present)
                       }
-                  }
-              }))
+                  })
+          }
+      }
+  }
+
+-- The host tells no length of a device, and gives 0.
+fn present_length (name : Bytes) (metadata : FileMetadata) : Result Bytes Int =
+  match metadata_kind metadata {
+    FileKind.KBlockDevice ↦ Ok Bytes Int (metadata_size metadata);
+    FileKind.KCharDevice ↦ Ok Bytes Int (metadata_size metadata);
+    FileKind.KFile ↦ length_of name metadata;
+    FileKind.KDirectory ↦ length_of name metadata;
+    FileKind.KFifo ↦ length_of name metadata;
+    FileKind.KSocket ↦ length_of name metadata;
+    FileKind.KSymlink ↦ length_of name metadata;
+    FileKind.KOther ↦ length_of name metadata
   }
 
 -- An earlier failure is the one that is reported.
@@ -1243,23 +1295,19 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 - **A named pipe as RFILE** fails with `cannot get the size of 'p': Illegal seek`.
   GNU says so too once the pipe has a writer, and waits for one until then.
 - **A named pipe as FILE** fails with `No such device or address`, as in GNU. If
-  somebody reads the pipe, GNU opens it and then fails with `Invalid argument`.
+  somebody reads the pipe, GNU opens it and then fails with `Invalid argument` or
+  `Illegal seek`. With `-c` the tool does so too.
 
-The present length is read before the file is opened, and GNU reads it after.
-[Changing a file](#changing-a-file) says what another process can do in between.
-That has no row.
+One difference has no row. If another process holds a lease on the file, GNU says
+`Resource temporarily unavailable`, and so does the tool with `-c`. Without `-c` it
+waits until the lease ends. Linux ends a lease itself, after 45 s unless it is set
+otherwise.
 
 ## Authoring findings
 
-- **The host cannot open a file for writing only if it is there.** Every policy of
-  `ResourceWriteCreate` creates, or fails if the name is taken. With such a policy
-  `-c` would not depend on what the tool saw a moment before.
-- **SIZE could start from the length of the very file that is changed.**
-  `resourceMetadata` tells the length of a file that is open for writing. The tool
-  does not ask it yet, and takes the length from its look at the name.
-- **Opening a pipe for writing waits for a reader.** GNU opens without waiting and
-  gets an error. Ken has no such way to open, so a tool that writes to a FILE has to
-  look at it first.
+- **An open that creates cannot be told not to wait.** Without `-c` the tool has to
+  look at a FILE first, to refuse a pipe that nobody reads. GNU opens it without
+  waiting and gets an error, as the tool does with `-c`.
 - **The native build is refused.** `ken native-build` ends with `E0079` at
   `change_files`: `computational IH call slot/arity binding is stale`. The tool runs
   in the interpreter and makes no native claim.

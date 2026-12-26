@@ -181,7 +181,8 @@ fn scoped_family_and_state_bindings_are_checked_and_non_generic() {
          fn open_mode (p : ResourceOpenMode) : Bool =\n\
            match p { ResourceOpenMode.ResourceRead ↦ True;\n\
                      ResourceOpenMode.ResourceMetadata ↦ False;\n\
-                     ResourceOpenMode.ResourceWriteCreate _ ↦ False }\n\
+                     ResourceOpenMode.ResourceWriteCreate _ ↦ False;\n\
+                     ResourceOpenMode.ResourceWriteExisting ↦ False }\n\
          fn mapping (p : MappingProt) : Bool =\n\
            match p { MappingProt.ReadOnly ↦ True; MappingProt.ReadWrite ↦ False }\n\
          fn child (p : ChildExit) : Bool =\n\

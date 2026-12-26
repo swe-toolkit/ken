@@ -256,6 +256,7 @@ canonical_runtime_roles! {
     resource_open_read => "ResourceRead",
     resource_open_metadata => "ResourceMetadata",
     resource_open_write_create => "ResourceWriteCreate",
+    resource_open_write_existing => "ResourceWriteExisting",
     mapping_read_only => "ReadOnly",
     mapping_read_write => "ReadWrite",
     create_new => "CreateNew",
@@ -2299,7 +2300,7 @@ fn register_prelude_resource_seed(elab: &mut ElabEnv, type0: &Term) -> Result<Pr
     elab.elaborate_decl("data SocketTarget = ListeningSocket (Resource ResourceKind.SocketListener) | ConnectedSocket (Resource ResourceKind.SocketStream)")
         .map_err(|e| ElabError::Internal(format!("prelude SocketTarget failed: {e}")))?;
     elab.elaborate_decl(
-        "data ResourceOpenMode = ResourceRead | ResourceMetadata | ResourceWriteCreate CreatePolicy",
+        "data ResourceOpenMode = ResourceRead | ResourceMetadata | ResourceWriteCreate CreatePolicy | ResourceWriteExisting",
     )
         .map_err(|e| ElabError::Internal(format!("prelude ResourceOpenMode failed: {e}")))?;
     if elab.globals.contains_key("ResourceHostIO") {

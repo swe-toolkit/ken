@@ -11012,6 +11012,8 @@ fn resource_open_mode_tag(value: &Lowered) -> Option<i64> {
         // caller treats it as unrecognized rather than as a known tag.
         create_policy_tag(args[0].specialized_at("a resource open mode field").ok()?)
             .map(|tag| tag + 2)
+    } else if constructor.ends_with("::ResourceWriteExisting") && args.is_empty() {
+        Some(5)
     } else {
         None
     }

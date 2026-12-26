@@ -258,6 +258,7 @@ enum EffectSeatConstructorRole {
     ResourceRead,
     ResourceMetadata,
     ResourceWriteCreate,
+    ResourceWriteExisting,
     MappingReadOnly,
     MappingWritable,
     SocketIPv4,
@@ -292,6 +293,7 @@ impl EffectSeatConstructorRole {
             Self::ResourceRead => "::ResourceOpenMode::ResourceRead",
             Self::ResourceMetadata => "::ResourceOpenMode::ResourceMetadata",
             Self::ResourceWriteCreate => "::ResourceOpenMode::ResourceWriteCreate",
+            Self::ResourceWriteExisting => "::ResourceOpenMode::ResourceWriteExisting",
             Self::MappingReadOnly => "::MappingProt::ReadOnly",
             Self::MappingWritable => "::MappingProt::ReadWrite",
             Self::SocketIPv4 => "::SocketAddress::PrivateSocketIPv4",
@@ -1365,7 +1367,11 @@ impl<'src> StaticTransitionPlan<'src> {
                 (Role::CreateOrKeep, 2),
             ])?,
             (Op::FsOpen, EffectSeatSlot::Argument(1)) => {
-                let mut paths = roots(&[(Role::ResourceRead, 0), (Role::ResourceMetadata, 1)])?;
+                let mut paths = roots(&[
+                    (Role::ResourceRead, 0),
+                    (Role::ResourceMetadata, 1),
+                    (Role::ResourceWriteExisting, 5),
+                ])?;
                 if let Some(root_identity) = identity(Role::ResourceWriteCreate)? {
                     for (role, wire_tag) in [
                         (Role::CreateNew, 2),

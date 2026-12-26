@@ -553,6 +553,7 @@ fn linux_raw_facts() -> Vec<(&'static str, u64)> {
         ("O_CREAT", general::O_CREAT.into()),
         ("O_EXCL", general::O_EXCL.into()),
         ("O_TRUNC", general::O_TRUNC.into()),
+        ("O_NONBLOCK", general::O_NONBLOCK.into()),
         ("O_DIRECTORY", general::O_DIRECTORY.into()),
         ("O_NOFOLLOW", general::O_NOFOLLOW.into()),
         ("O_PATH", general::O_PATH.into()),

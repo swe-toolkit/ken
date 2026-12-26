@@ -351,6 +351,8 @@ pub enum FsCapabilityOperation {
     SetLength,
     Sync,
     Spawn,
+    /// Open a file that is there for writing.
+    WriteExisting,
 }
 
 impl FsCapabilityOperation {
@@ -364,7 +366,7 @@ impl FsCapabilityOperation {
             Self::RemoveFile | Self::RemoveDirectory => RightSet::DELETE,
             Self::RenameSource | Self::RenameDestination => RightSet::WRITE.union(RightSet::DELETE),
             Self::ChangeMode => RightSet::CHANGE_MODE,
-            Self::SetLength | Self::Sync => RightSet::WRITE,
+            Self::SetLength | Self::Sync | Self::WriteExisting => RightSet::WRITE,
             Self::Spawn => RightSet::EXECUTE,
         }
     }

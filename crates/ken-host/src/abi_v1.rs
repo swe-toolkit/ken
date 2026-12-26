@@ -1181,6 +1181,7 @@ impl HostEffectBackendV1 for ProcessHost {
             crate::FsOpenModeV1::WriteCreate(policy) => {
                 Self::leaf(grant, path, Self::write_rule(policy))?
             }
+            crate::FsOpenModeV1::WriteExisting => Self::leaf(grant, path, LastLinkV1::Open)?,
             crate::FsOpenModeV1::Read => match Self::target(grant, path, LastLinkV1::Open)? {
                 ScopedTarget::Root(held) | ScopedTarget::Held(held) => {
                     return crate::reopen_directory_resource_v1(&held).map_err(host_error);
@@ -1199,7 +1200,9 @@ impl HostEffectBackendV1 for ProcessHost {
         let request = match mode {
             crate::FsOpenModeV1::Read => Self::read_request(&target, OpenRequest::Read),
             crate::FsOpenModeV1::Metadata => Self::metadata_request(&target),
-            crate::FsOpenModeV1::WriteCreate(_) if target.directory_leaf => {
+            crate::FsOpenModeV1::WriteCreate(_) | crate::FsOpenModeV1::WriteExisting
+                if target.directory_leaf =>
+            {
                 return Err(Self::directory_leaf_write_refusal(&target));
             }
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew) => OpenRequest::CreateNew,
@@ -1209,6 +1212,7 @@ impl HostEffectBackendV1 for ProcessHost {
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep) => {
                 OpenRequest::CreateOrKeep
             }
+            crate::FsOpenModeV1::WriteExisting => OpenRequest::WriteExisting,
         };
         let held = crate::open_resource_at_v1(&target.parent, &target.leaf, request)
             .map_err(host_error)?;
@@ -2620,6 +2624,7 @@ unsafe fn decode_native_request_v1(
                 2 => crate::FsOpenModeV1::WriteCreate(crate::CreatePolicyV1::CreateNew),
                 3 => crate::FsOpenModeV1::WriteCreate(crate::CreatePolicyV1::CreateOrTruncate),
                 4 => crate::FsOpenModeV1::WriteCreate(crate::CreatePolicyV1::CreateOrKeep),
+                5 => crate::FsOpenModeV1::WriteExisting,
                 _ => return Err(-1),
             };
             (
@@ -6392,7 +6397,7 @@ mod tests {
     /// PermissionDenied (asserted first, so a run whose credentials can read
     /// `u` fails instead of passing vacuously): FsWriteFile
     /// (CreateOrTruncate, CreateNew), FsAppendFile, and FsOpen in each
-    /// WriteCreate policy, of `u/` and `u/.`, fail with Io(IsDirectory).
+    /// WriteCreate policy and in WriteExisting, of `u/` and `u/.`, fail with Io(IsDirectory).
     /// With `p` a directory at mode 0600 holding the regular file `x`, the
     /// same writes of `p/x/` fail with Io(PermissionDenied), the
     /// parent-search refusal. Every row leaves the scope's byte state
@@ -6425,16 +6430,17 @@ mod tests {
         let initialized = context(&directory);
         let open_writes = |path: &[u8]| {
             [
-                CreatePolicyV1::CreateNew,
-                CreatePolicyV1::CreateOrTruncate,
-                CreatePolicyV1::CreateOrKeep,
+                crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew),
+                crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate),
+                crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep),
+                crate::FsOpenModeV1::WriteExisting,
             ]
-            .map(|policy| {
+            .map(|mode| {
                 (
                     HostOpV1::FsOpen,
                     CanonicalRequestV1::FsOpen {
                         path: path.to_vec(),
-                        mode: crate::FsOpenModeV1::WriteCreate(policy),
+                        mode,
                     },
                 )
             })
@@ -6477,7 +6483,8 @@ mod tests {
     /// MEASURED: through the typed dispatcher into `ProcessHost`, FsOpen in
     /// the Read and Metadata modes of `one/` and `one/.` fails with
     /// Io(NotDirectory), and of `d/` succeeds as `d` does. FsOpen in each
-    /// WriteCreate policy (CreateNew, CreateOrTruncate, CreateOrKeep) of
+    /// WriteCreate policy (CreateNew, CreateOrTruncate, CreateOrKeep) and in
+    /// WriteExisting, of
     /// `x/` and `x/.` fails with Io(NotDirectory), of the missing `absent/`
     /// with Io(NotFound), and of `d/` with Io(IsDirectory); the scope's byte
     /// state, recorded before and after each row, is identical. The same
@@ -6508,6 +6515,7 @@ mod tests {
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew),
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate),
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep),
+            crate::FsOpenModeV1::WriteExisting,
         ];
         for (path, read_cause, write_cause) in [
             (
@@ -6544,8 +6552,10 @@ mod tests {
                 eprintln!("native FsOpen {path:?} {mode:?}: {outcome:?}");
                 assert_eq!(before, after, "FsOpen {path:?} {mode:?} changed the scope");
                 let expected = match mode {
-                    crate::FsOpenModeV1::WriteCreate(_) => Some(write_cause),
-                    _ => read_cause,
+                    crate::FsOpenModeV1::WriteCreate(_) | crate::FsOpenModeV1::WriteExisting => {
+                        Some(write_cause)
+                    }
+                    crate::FsOpenModeV1::Read | crate::FsOpenModeV1::Metadata => read_cause,
                 };
                 assert_eq!(
                     file_error_cause(&outcome),
