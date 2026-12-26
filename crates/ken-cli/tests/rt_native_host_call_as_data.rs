@@ -156,6 +156,8 @@ rows! {
     loop_keeps a_step_handed_on_under_an_alias_type: "handed_on_alias_type.ken", [("", 40), ("", 41)];
     loop_keeps a_step_handed_on_under_a_computed_type: "handed_on_computed_type.ken", [("", 40), ("", 41)];
     loop_keeps a_step_handed_on_in_an_operand: "handed_on_in_operand.ken", [("s\n", 8), ("p\n", 4)];
+    loop_keeps a_step_handed_on_in_an_operand_of_a_condition: "handed_on_in_condition_operand.ken", [("s\n", 8), ("p\n", 3)];
+    loop_keeps the_call_of_a_step_handed_on: "handed_on_call_as_argument.ken", [("s\n", 8), ("p\n", 3)];
     loop_keeps a_step_handed_on_in_an_answer: "handed_on_in_answer.ken", [("s\n", 8), ("p\n", 3)];
     loop_keeps a_step_handed_on_in_a_write: "handed_on_in_write.ken", [("s\n", 8), ("p\n", 1)];
     tally_keeps a_step_handed_on_by_a_pure_function: "handed_on_by_pure.ken", [("s\n", 8), ("p\n", 3)];
