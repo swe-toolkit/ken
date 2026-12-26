@@ -1,4 +1,4 @@
-//! Interpreter-only coverage of both Bool representations at remove_directory.
+//! Interpreter-only coverage of computed and written Bools at remove_directory.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -62,7 +62,7 @@ fn computed_true_removes_nonempty_directory() {
 
 /// MEASURED: a computed False preserves the child and matches the literal's
 /// NotEmpty status and output. This distinguishes decoding the flag's value
-/// from merely accepting immediates and treating them all as True.
+/// from treating every Bool as True.
 #[test]
 fn computed_false_refuses_nonempty_directory() {
     assert_computed_matches_literal("F", "f", false);

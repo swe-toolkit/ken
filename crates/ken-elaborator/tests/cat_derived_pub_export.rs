@@ -75,9 +75,10 @@ fn assert_transparent_body_mentions(env: &ElabEnv, wrapper: &str, provider: Glob
 }
 
 /// MEASURED: real selective imports accept the public collection operations, and
-/// each consumer wrapper retains its checked provider identity, including the
-/// base List length re-export. CLAIMED: visibility changes only the interface, never identity or
-/// computation. THE GAP: existing package tests own the operations' behavior.
+/// each consumer wrapper retains its checked provider identity, including
+/// `length` and `foldl`, which the base List package owns. CLAIMED: visibility
+/// changes only the interface, never identity or computation. THE GAP: existing
+/// package tests own the operations' behavior.
 #[test]
 fn derived_exports_all_authorized_operation_identities() {
     let mut env = load_derived();
@@ -94,6 +95,7 @@ fn derived_exports_all_authorized_operation_identities() {
         ("nth", "cat_derived_pub_nth"),
         ("take", "cat_derived_pub_take"),
         ("length", "cat_derived_pub_length"),
+        ("foldl", "cat_derived_pub_foldl"),
         ("reverse", "cat_derived_pub_reverse"),
         ("concat_map", "cat_derived_pub_concat_map"),
         ("eq_from_ord", "cat_derived_pub_eq_from_ord"),
@@ -104,8 +106,8 @@ fn derived_exports_all_authorized_operation_identities() {
         ("bytes_nat_length", "cat_derived_pub_bytes_nat_length"),
     ]
     .map(|(name, wrapper)| {
-        let qualified = if name == "length" {
-            "Data.Collections.List.length".to_owned()
+        let qualified = if matches!(name, "length" | "foldl") {
+            format!("Data.Collections.List.{name}")
         } else {
             format!("{DERIVED}.{name}")
         };
@@ -124,7 +126,7 @@ fn derived_exports_all_authorized_operation_identities() {
     );
     env.elaborate_file(
         "import Data.Collections.Derived \
-           (map, filter, is_sorted as catalog_is_sorted, list_append, list_concat, list_all, nth, take, length, reverse, concat_map, eq_from_ord, count, Perm, insert, sort, bytes_nat_length)\n\
+           (map, filter, is_sorted as catalog_is_sorted, list_append, list_concat, list_all, nth, take, length, foldl, reverse, concat_map, eq_from_ord, count, Perm, insert, sort, bytes_nat_length)\n\
          import Core.Function.Combinators (comp, idf)\n\
          fn cat_derived_pub_map (xs : List Bool) : List Bool = \
            map Bool Bool (\\x. x) xs\n\
@@ -153,6 +155,8 @@ fn derived_exports_all_authorized_operation_identities() {
          fn cat_derived_pub_nth (n : Nat) (xs : List Bool) : Option Bool = nth Bool n xs\n\
          fn cat_derived_pub_take (n : Nat) (xs : List Bool) : List Bool = take Bool n xs\n\
          fn cat_derived_pub_length (xs : List Bool) : Nat = length Bool xs\n\
+         fn cat_derived_pub_foldl (xs : List Bool) : Bool = \
+           foldl Bool Bool (\\seen x. x) True xs\n\
          fn cat_derived_pub_reverse (xs : List Bool) : List Bool = reverse Bool xs\n\
          fn cat_derived_pub_singleton (x : Bool) : List Bool = Cons Bool x (Nil Bool)\n\
          fn cat_derived_pub_concat_map (xs : List Bool) : List Bool = \

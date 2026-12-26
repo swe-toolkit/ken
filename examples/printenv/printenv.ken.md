@@ -132,8 +132,9 @@ Names and values are octets and need not be UTF-8.
 program that starts another with `execve` can pass several. `printenv NAME`
 prints the value of each, in order, so `values` does not stop at the first.
 
-A NAME that holds `=` is never set. The test is needed because the host passes
-on an entry such as `=x=y` as the name `=x` with the value `y`.
+A NAME that holds `=` is never set, because no entry's name holds one. An empty
+NAME is never set either, as for GNU, but an entry can have an empty name: `=x`
+is the empty name with the value `x`. So the tool does not look for it.
 
 ```ken
 -- The lines to write, and whether every name was set.
@@ -174,9 +175,9 @@ fn values_first (found : List Bytes) (later : Report) : Report =
   }
 
 fn values_of (end : Bytes) (name : Bytes) (env : Env) : List Bytes =
-  match holds_equals (bytes_to_list name) {
-    True ↦ Nil Bytes;
-    False ↦ values end name env
+  match bytes_to_list name {
+    Nil ↦ Nil Bytes;
+    Cons _ _ ↦ values end name env
   }
 
 fn values (end : Bytes) (name : Bytes) (env : Env) : List Bytes =
@@ -189,16 +190,6 @@ fn values (end : Bytes) (name : Bytes) (env : Env) : List Bytes =
             True ↦ Cons Bytes (bytes_concat value end) (values end name rest);
             False ↦ values end name rest
           }
-      }
-  }
-
-fn holds_equals (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons octet more ↦
-      match octet {
-        61 ↦ True;
-        _ ↦ holds_equals more
       }
   }
 ```
@@ -305,9 +296,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 - **Long options** are refused like unknown ones, with exit 2. GNU has `--null`
   for `-0`, `--help` and `--version`.
-- **An entry without `=`, or whose only `=` comes first,** such as `=x`, does not
-  reach the tool. GNU prints it when no NAME is given. Neither finds it by a
-  NAME.
+- **An entry without `=`** does not reach the tool. GNU prints it when no NAME is
+  given. Neither finds it by a NAME.
 - **An entry named `KEN_CLI_WORKER_CHILD_FAULT_FD`** does not reach the tool
   under `ken run`, which uses that name for its own worker process. GNU has no
   such name.

@@ -121,7 +121,6 @@ fn small_int(value: &EvalVal) -> i64 {
 
 fn bool_value(env: &ElabEnv, value: &EvalVal) -> bool {
     match value {
-        EvalVal::Bool(value) => *value,
         EvalVal::Ctor { id, args, .. } if *id == env.globals["True"] && args.is_empty() => true,
         EvalVal::Ctor { id, args, .. } if *id == env.globals["False"] && args.is_empty() => false,
         other => panic!("expected a Bool, got {other:?}"),
@@ -537,17 +536,17 @@ fn located_numeric_discriminators_and_codec_boundary_are_checked() {
     }
 
     let ascii = eval_global(&env, &mut store, "ascii_a_view");
-    assert_eq!(
-        ctor_args(&env, &ascii, "Some").last(),
-        Some(&EvalVal::Bool(true))
-    );
+    assert!(bool_value(
+        &env,
+        ctor_args(&env, &ascii, "Some").last().unwrap()
+    ));
     let missing = eval_global(&env, &mut store, "ascii_a_missing_view");
     ctor_args(&env, &missing, "None");
     let non_ascii = eval_global(&env, &mut store, "utf8_lead_view");
-    assert_eq!(
-        ctor_args(&env, &non_ascii, "Some").last(),
-        Some(&EvalVal::Bool(false))
-    );
+    assert!(!bool_value(
+        &env,
+        ctor_args(&env, &non_ascii, "Some").last().unwrap()
+    ));
 }
 
 /// Promise class: normative compatibility vector (§59.10, from the seed's

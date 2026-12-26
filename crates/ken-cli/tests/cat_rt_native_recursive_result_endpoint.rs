@@ -2,33 +2,22 @@
 //! result endpoint is encoded relative to its owner's parameters, and the
 //! final frame every call to one callee shares is bound once.
 //!
-//! Promise classes, per row:
-//! - `plain_read_range_builds_past_the_recursive_endpoint_refusals`:
-//!   transition sentinel. It pins the next first refusal of a plain
-//!   `readRange` program, and is retired or retargeted when that refusal is
-//!   closed. Since RT-NATIVE-READ-RANGE-SPENT-CONTINUATION-ARGUMENT Step 1
-//!   admits `spent` (parameter 10) as a closure-argument flow,
-//!   RT-NATIVE-CLOSURE-ARGUMENT-STATIC-RUN-ASSEMBLY runs a flow member that
-//!   captures another static closure argument, and
-//!   RT-NATIVE-RUNTIME-STRING-FROM-CHARS lowers the fixture's own `decimal`,
-//!   that refusal was `spent`'s curried application. Since
-//!   RT-NATIVE-CLOSURE-ARGUMENT-FLOW-CURRIED-APPLICATION applies `spent` to
-//!   all its arguments at once, it was a call of a carried recursive
-//!   hypothesis with an argument. Now erasure refuses first: `readRange`'s bind
-//!   on `step` is lowered as data, where the call would run as it is built.
-//! - `call_local_result_at_a_framed_callee_refuses` and
-//!   `disagreeing_results_at_one_framed_callee_refuse`: durable invariants.
-//!   Each pins one fail-closed refusal on a program authored to reach it.
+//! Two rows are durable invariants. Each pins one fail-closed refusal on a
+//! program authored to reach it. Both programs keep the function that they
+//! choose in a constructor. A function that is chosen by a `match` and applied
+//! at once is given its arguments in each arm before erasure, so such a program
+//! does not reach these refusals (RT-NATIVE-NESTED-PATTERN-BEFORE-A-FIELD). The
+//! third row is the second program written that way.
 //!
-//! MEASURED: the first native-build refusal of three programs.
-//! CLAIMED: `read_range_doubling`'s two self-calls, two binders apart, now
-//! agree on one shared endpoint (not observed while erasure refuses the
-//! `readRange` program before it closes the plan); a framed callee's
-//! call-local result, and two unequal results for one framed callee, each
-//! refuse with their own reason.
-//! THE GAP: the readRange row observes that neither endpoint refusal fires,
-//! not that the endpoint bytes are equal; equality is what lets the build
-//! pass `finish`, whose disagreement refusal is pinned separately below.
+//! MEASURED: the first native-build refusal of two programs, and the output and
+//! exit code of a third against `ken run`.
+//! CLAIMED: a framed callee's call-local result, and two unequal results for
+//! one framed callee, each refuse with their own reason. Without a frame, two
+//! unequal results do not conflict.
+//! THE GAP: that `read_range_doubling`'s two self-calls, two binders apart,
+//! agree on one shared endpoint is not observed here. A plain `readRange`
+//! program builds and runs in `cat_system_io_read_range`, which it could not if
+//! they disagreed.
 
 use ken_elaborator::checked_core::StableSymbol;
 use ken_elaborator::compiler_driver::NativeProgramBuildError;
@@ -38,6 +27,7 @@ use ken_runtime::boundary_resource_profile::{
     RuntimeResourceLimitsV2,
 };
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -51,34 +41,36 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 ///
 /// | row | overflows at | passes at |
 /// |---|---|---|
-/// | `plain_read_range_builds_past_the_recursive_endpoint_refusals` | 2256 KiB | 2312 KiB |
-/// | `call_local_result_at_a_framed_callee_refuses` | 1528 KiB | 1584 KiB |
-/// | `disagreeing_results_at_one_framed_callee_refuse` | 1528 KiB | 1584 KiB |
+/// | `call_local_result_at_a_framed_callee_refuses` | 1576 KiB | 1632 KiB |
+/// | `disagreeing_results_at_one_framed_callee_refuse` | 1576 KiB | 1632 KiB |
 ///
-/// The deepest row needs about 2.3 MiB, more than the 2 MiB libtest default,
-/// so the override is required rather than incidental. 32 MiB is 14x that
-/// peak and 20x the other two; the margin covers a different compiler or
-/// codegen on CI.
+/// Both need about 1.6 MiB, close to the 2 MiB libtest default. 32 MiB is 20x
+/// that peak; the margin covers a different compiler or codegen on CI.
 const NATIVE_BUILD_STACK: usize = 32 * 1024 * 1024;
+
+const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
 const HEADER: &str = r#"program capabilities FS APartial
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
 "#;
 
-/// `keep` owns an oriented frame (the stuck `f` binds its variable `h`). The
-/// stuck `g` calls `keep` under its own type binder `t`, so that call's
-/// result `HostIO APartial t` mentions a call-local binder.
-const CALL_LOCAL: &str = r#"proc keep (s : Type) (x : s) (n : Nat) : HostIO APartial s visits [Console] =
+/// `keep` owns an oriented frame (the function in `f` binds its variable `h`).
+/// The function in `g` calls `keep` under its own type binder `t`, so that
+/// call's result `HostIO APartial t` mentions a call-local binder.
+const CALL_LOCAL: &str = r#"data Step (s : Type) : Type where { MkStep : (HostIO APartial s → HostIO APartial s) → Step s }
+data Any : Type 1 where { MkAny : ((t : Type) → t → HostIO APartial t) → Any }
+
+proc keep (s : Type) (x : s) (n : Nat) : HostIO APartial s visits [Console] =
   match n {
     Zero ↦ host_pure APartial s x ;
-    Suc m ↦ let f : HostIO APartial s → HostIO APartial s = match m {
-        Zero ↦ \h. host_bind APartial s s h (\y. host_pure APartial s y) ;
-        Suc k ↦ \h. h
-      } in let g : (t : Type) → t → HostIO APartial t = match m {
-        Zero ↦ \t. \y. keep t y m ;
-        Suc k ↦ \t. \y. keep t y k
-      } in f (g s x)
+    Suc m ↦ let f : Step s = match m {
+        Zero ↦ MkStep s (\h. host_bind APartial s s h (\y. host_pure APartial s y)) ;
+        Suc k ↦ MkStep s (\h. h)
+      } in let g : Any = match m {
+        Zero ↦ MkAny (\t. \y. keep t y m) ;
+        Suc k ↦ MkAny (\t. \y. keep t y k)
+      } in match f { MkStep step ↦ match g { MkAny any ↦ step (any s x) } }
   }
 
 proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
@@ -89,9 +81,29 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 
 /// `twice` owns an oriented frame and calls itself at `Bool` and at its own
 /// `s`: two owner-relative results that differ, for one shared endpoint.
-const DISAGREEING: &str = r#"proc twice (s : Type) (x : s) (n : Nat) : HostIO APartial s visits [Console] =
+const DISAGREEING: &str = r#"data Step (s : Type) : Type where { MkStep : (HostIO APartial Bool → HostIO APartial s) → Step s }
+
+proc twice (s : Type) (x : s) (n : Nat) : HostIO APartial s visits [Console] =
   match n {
     Zero ↦ host_pure APartial s x ;
+    Suc m ↦ let f : Step s = match m {
+        Zero ↦ MkStep s (\h. host_bind APartial Bool s h (\b. twice s x m)) ;
+        Suc k ↦ MkStep s (\h. twice s x k)
+      } in match f { MkStep step ↦ step (twice Bool True m) }
+  }
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode visits [Console] =
+  host_bind APartial Unit ExitCode (twice Unit MkUnit (Suc (Suc Zero)))
+    (\done. host_program APartial (print_line "b"))
+"#;
+
+/// The same calls, with `f` applied where it is chosen: `twice` owns no frame.
+/// Its `Zero` arm prints, so a lost or repeated call changes the output.
+const DISAGREEING_WITHOUT_A_FRAME: &str = r#"proc twice (s : Type) (x : s) (n : Nat) : HostIO APartial s visits [Console] =
+  match n {
+    Zero ↦ host_bind APartial Unit s (host_console APartial Unit (print_line "z"))
+      (\u. host_pure APartial s x) ;
     Suc m ↦ let f : HostIO APartial Bool → HostIO APartial s = match m {
         Zero ↦ \h. host_bind APartial Bool s h (\b. twice s x m) ;
         Suc k ↦ \h. twice s x k
@@ -100,7 +112,7 @@ const DISAGREEING: &str = r#"proc twice (s : Type) (x : s) (n : Nat) : HostIO AP
 
 proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
   : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (twice Unit MkUnit (Suc (Suc Zero)))
+  host_bind APartial Unit ExitCode (twice Unit MkUnit (Suc (Suc (Suc Zero))))
     (\done. host_program APartial (print_line "b"))
 "#;
 
@@ -163,34 +175,6 @@ fn program_symbol(name: &str) -> StableSymbol {
 }
 
 #[test]
-fn plain_read_range_builds_past_the_recursive_endpoint_refusals() {
-    let source = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/read_range_window.ken"),
-    )
-    .expect("read the plain readRange program");
-    let error = native_build(source).expect_err(
-        "a plain readRange program now native-builds; retire this sentinel into parity rows",
-    );
-    assert_eq!(
-        oriented_refusal(&error),
-        None,
-        "no oriented-plan refusal may remain: {error:?}"
-    );
-    // LANG-NATIVE-BIND-FUNCTION-PARAMETER-CALL is the package that moves this
-    // refusal next.
-    assert!(
-        matches!(
-            &error,
-            NativeProgramBuildError::Erasure(ErasureError::ExpressionLowering {
-                lane: "host_computation_as_data",
-                ..
-            })
-        ),
-        "first native build refusal changed: {error:?}"
-    );
-}
-
-#[test]
 fn call_local_result_at_a_framed_callee_refuses() {
     let error = native_build(format!("{HEADER}{CALL_LOCAL}"))
         .expect_err("a call-local result at a framed callee has no shared endpoint");
@@ -218,4 +202,36 @@ fn disagreeing_results_at_one_framed_callee_refuse() {
         )),
         "{error:?}"
     );
+}
+
+#[test]
+fn disagreeing_results_without_a_frame_run_as_in_ken_run() {
+    // An isolated source finds the catalog by searching its ancestors, so the
+    // program lies under this checkout's target directory.
+    let scratch = Path::new(REPO).join("target/tmp");
+    std::fs::create_dir_all(&scratch).expect("create the scratch directory");
+    let scratch = tempfile::tempdir_in(&scratch).expect("isolated native fixture");
+    let path = |name: &str| scratch.path().join(name);
+    let (source, profile, artifact) = (path("main.ken"), path("profile.json"), path("native"));
+    std::fs::write(&source, format!("{HEADER}{DISAGREEING_WITHOUT_A_FRAME}")).unwrap();
+    std::fs::write(&profile, PROFILE).unwrap();
+    let ken = |command: &str, arguments: &[&Path]| {
+        let mut ken = Command::new("timeout");
+        ken.args(["300s", env!("CARGO_BIN_EXE_ken"), command])
+            .args(arguments);
+        ken.output().expect("run ken")
+    };
+    let build = ken("native-build", &[&source, &artifact, &profile]);
+    let errors = String::from_utf8_lossy(&build.stderr);
+    assert_eq!(build.status.code(), Some(0), "native-build: {errors}");
+    let native = Command::new("timeout")
+        .arg("60s")
+        .arg(artifact.join("ken-starter"))
+        .output()
+        .expect("run the native program");
+    let interpreted = ken("run", &[&source]);
+    for (route, run) in [("ken run", interpreted), ("native", native)] {
+        assert_eq!(run.status.code(), Some(0), "{route}: {run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "z\nz\nb\n", "{route}");
+    }
 }

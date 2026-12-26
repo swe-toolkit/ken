@@ -9,22 +9,33 @@
 //! identifies a marker's call from the Runtime program alone: its callee,
 //! and the de Bruijn index of its argument.
 //!
+//! The programs keep the function that they choose in a constructor. A
+//! function that is chosen by a `match` and applied at once is given its
+//! operands in each arm before erasure, so its recursive calls are performed
+//! there and carry no marker (RT-NATIVE-NESTED-PATTERN-BEFORE-A-FIELD).
+//!
 //! `repro_c_binds_and_is_refused_as_kept_data`. Promise class: transition
 //! sentinel, retired when native code can keep a HostIO computation as data.
-//! MEASURED: the `ping` of the Adversary's repro c prepares beside a `pong`
-//! that owns an oriented frame, and every marker carries the template stamped
-//! for its callee. Repro c itself, whose `pong` owns none, is then refused by
-//! `native-build` because `f (pong m)` keeps a performing call as data, not
-//! by `checked_recursive_invocation_mismatch`. CLAIMED: binding is not the
-//! first refusal of either program. THE GAP: the refusal as data is not a
-//! binding property; when it lifts, this row goes red and its new first
-//! refusal is to be pinned.
+//! MEASURED: the `ping` of the Adversary's repro c, with its function kept in a
+//! constructor, prepares beside a `pong` that owns an oriented frame, and every
+//! marker carries the template stamped for its callee. Beside a `pong` that
+//! owns none, `native-build` refuses the program because `g (pong m)` keeps a
+//! performing call as data, not by `checked_recursive_invocation_mismatch`.
+//! CLAIMED: binding is not the first refusal of either program. THE GAP: the
+//! refusal as data is not a binding property; when it lifts, this row goes red
+//! and its new first refusal is to be pinned.
+//!
+//! `repro_c_as_written_runs_as_in_ken_run`. Promise class: durable invariant.
+//! MEASURED: output and exit code of repro c itself, native and in `ken run`.
+//! CLAIMED: no call is lost or repeated. THE GAP: the lines that `pong` prints
+//! are alike, so their order is not seen, and the program holds no marker, so
+//! this row says nothing about binding.
 //!
 //! `same_callee_twin_binds_each_occurrence_to_its_node_template`. Promise
-//! class: durable invariant. MEASURED: `g (ping m) (ping k)`, with `g` a
-//! stuck local function so the generic application arm lowers the operands
-//! right to left. Both calls have one callee and one arity, so a swapped
-//! binding passes every callee, group, SCC and arity check. The marker
+//! class: durable invariant. MEASURED: `join (ping m) (ping k)`, with `join` a
+//! function matched out of a constructor, so the generic application arm lowers
+//! the operands right to left. Both calls have one callee and one arity, so a
+//! swapped binding passes every callee, group, SCC and arity check. The marker
 //! wrapping `ping m` (the outer binder, the larger index) carries the
 //! template stamped at the earlier preorder node, and `ping k` the later
 //! one. `pong` has a frame, so it returns its computation as data, as `ping`
@@ -69,11 +80,13 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 const HEADER: &str = r#"program capabilities FS APartial
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
+data Step = MkStep (HostIO APartial Unit → HostIO APartial Unit)
 "#;
 
+/// The plain `pong` of repro c prints only when `ping` starts at an odd depth.
 const MAIN: &str = r#"proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
   : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (ping (Suc (Suc (Suc (Suc Zero)))))
+  host_bind APartial Unit ExitCode (ping (Suc (Suc (Suc (Suc (Suc Zero))))))
     (\done. host_program APartial (print_line "b"))
 "#;
 
@@ -82,10 +95,10 @@ const MAIN: &str = r#"proc main (_input : ProcessInput) (_caps : ProgramCaps APa
 const PONG_WITH_FRAME: &str = r#"proc pong (n : Nat) : HostIO APartial Unit visits [Console] =
   match n {
     Zero ↦ host_console APartial Unit (print_line "pong") ;
-    Suc m ↦ let f : HostIO APartial Unit → HostIO APartial Unit = match m {
-        Zero ↦ \h. h ;
-        Suc k ↦ \h. host_bind APartial Unit Unit h (\done. ping k)
-      } in f (ping m)
+    Suc m ↦ let f : Step = match m {
+        Zero ↦ MkStep (\h. h) ;
+        Suc k ↦ MkStep (\h. host_bind APartial Unit Unit h (\done. ping k))
+      } in match f { MkStep g ↦ g (ping m) }
   }
 "#;
 
@@ -107,31 +120,46 @@ const REPRO_C_PING: &str = r#"proc ping (n : Nat) : HostIO APartial Unit visits 
   }
 "#;
 
-/// `g` is stuck on `k`, so `g (ping m) (ping k)` takes the generic
-/// application arm. The `Zero` arm of `g` gives `ping` its oriented frame.
-const TWIN_PING: &str = r#"proc ping (n : Nat) : HostIO APartial Unit visits [Console] =
+/// Repro c with its function kept in a constructor: `g`'s operand is lowered
+/// before `g` itself.
+const KEPT_REPRO_C_PING: &str = r#"proc ping (n : Nat) : HostIO APartial Unit visits [Console] =
   match n {
     Zero ↦ host_pure APartial Unit MkUnit ;
-    Suc m ↦ match m {
-      Zero ↦ pong m ;
-      Suc k ↦ let g : HostIO APartial Unit → HostIO APartial Unit → HostIO APartial Unit = match k {
-          Zero ↦ \x. \y. host_bind APartial Unit Unit x (\done. y) ;
-          Suc j ↦ \x. \y. y
-        } in g (ping m) (ping k)
-    }
+    Suc m ↦ let f : Step = match m {
+        Zero ↦ MkStep (\h. h) ;
+        Suc k ↦ MkStep (\h. host_bind APartial Unit Unit h (\done. ping k))
+      } in match f { MkStep g ↦ g (pong m) }
   }
 "#;
 
-const CONSTRUCTOR_PING: &str = r#"data Two = MkTwo (HostIO APartial Unit) (HostIO APartial Unit)
+/// `join` is a field of the stuck `g`, so `join (ping m) (ping k)` takes the
+/// generic application arm. The `Zero` arm of `g` gives `ping` its oriented
+/// frame.
+const TWIN_PING: &str = r#"data Join = MkJoin (HostIO APartial Unit → HostIO APartial Unit → HostIO APartial Unit)
 proc ping (n : Nat) : HostIO APartial Unit visits [Console] =
   match n {
     Zero ↦ host_pure APartial Unit MkUnit ;
     Suc m ↦ match m {
       Zero ↦ pong m ;
-      Suc k ↦ let g : Two → HostIO APartial Unit = match k {
-          Zero ↦ \t. match t { MkTwo x y ↦ host_bind APartial Unit Unit x (\done. y) } ;
-          Suc j ↦ \t. match t { MkTwo x y ↦ y }
-        } in g (MkTwo (ping m) (pong k))
+      Suc k ↦ let g : Join = match k {
+          Zero ↦ MkJoin (\x. \y. host_bind APartial Unit Unit x (\done. y)) ;
+          Suc j ↦ MkJoin (\x. \y. y)
+        } in match g { MkJoin join ↦ join (ping m) (ping k) }
+    }
+  }
+"#;
+
+const CONSTRUCTOR_PING: &str = r#"data Two = MkTwo (HostIO APartial Unit) (HostIO APartial Unit)
+data Use = MkUse (Two → HostIO APartial Unit)
+proc ping (n : Nat) : HostIO APartial Unit visits [Console] =
+  match n {
+    Zero ↦ host_pure APartial Unit MkUnit ;
+    Suc m ↦ match m {
+      Zero ↦ pong m ;
+      Suc k ↦ let g : Use = match k {
+          Zero ↦ MkUse (\t. match t { MkTwo x y ↦ host_bind APartial Unit Unit x (\done. y) }) ;
+          Suc j ↦ MkUse (\t. match t { MkTwo x y ↦ y })
+        } in match g { MkUse use_two ↦ use_two (MkTwo (ping m) (pong k)) }
     }
   }
 "#;
@@ -264,9 +292,32 @@ fn invoke(command: &str, source: &Path, rest: &[&Path]) -> Output {
     process.output().expect("run ken")
 }
 
+/// Run `source` with `ken run`, build it with `native-build`, and run what that
+/// made, if it made anything.
+fn run_and_build(source: &str) -> (Output, Output, Option<Output>) {
+    // Isolated sources find their catalog root by ancestor discovery, so the
+    // fixture lives under this checkout's target directory.
+    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+    std::fs::create_dir_all(&scratch).expect("create fixture scratch directory");
+    let dir = tempfile::tempdir_in(&scratch).expect("isolated native fixture");
+    let source_path = dir.path().join("program.ken");
+    std::fs::write(&source_path, source).expect("write Ken fixture");
+    let run = invoke("run", &source_path, &[]);
+    let artifact = dir.path().join("artifact");
+    let profile = dir.path().join("profile.json");
+    std::fs::write(&profile, RESOURCE_PROFILE).expect("write native profile");
+    let build = invoke("native-build", &source_path, &[&artifact, &profile]);
+    let native = build.status.success().then(|| {
+        let mut native = Command::new("timeout");
+        native.arg("60s").arg(artifact.join("ken-starter"));
+        native.output().expect("run the native program")
+    });
+    (run, build, native)
+}
+
 #[test]
 fn repro_c_binds_and_is_refused_as_kept_data() {
-    let prepared = prepare("reproc", program(REPRO_C_PING, PONG_WITH_FRAME), |_| false);
+    let prepared = prepare("reproc", program(KEPT_REPRO_C_PING, PONG_WITH_FRAME), |_| false);
     let markers = prepared
         .result
         .expect("repro c binds every recursive call it consumes");
@@ -283,20 +334,8 @@ fn repro_c_binds_and_is_refused_as_kept_data() {
         assert_eq!(node.callee.as_deref(), Some(marker.callee.as_str()));
     }
 
-    let source = program(REPRO_C_PING, PLAIN_PONG);
-    // Isolated sources find their catalog root by ancestor discovery, so the
-    // fixture lives under this checkout's target directory.
-    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
-    std::fs::create_dir_all(&scratch).expect("create fixture scratch directory");
-    let dir = tempfile::tempdir_in(&scratch).expect("isolated native fixture");
-    let source_path = dir.path().join("program.ken");
-    std::fs::write(&source_path, &source).expect("write Ken fixture");
-    let run = invoke("run", &source_path, &[]);
+    let (run, build, _) = run_and_build(&program(KEPT_REPRO_C_PING, PLAIN_PONG));
     assert_eq!(run.status.code(), Some(0), "{}", String::from_utf8_lossy(&run.stderr));
-    let artifact = dir.path().join("artifact");
-    let profile = dir.path().join("profile.json");
-    std::fs::write(&profile, RESOURCE_PROFILE).expect("write native profile");
-    let build = invoke("native-build", &source_path, &[&artifact, &profile]);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert_ne!(build.status.code(), Some(0), "the refusal as data is the pinned boundary");
     assert!(
@@ -305,9 +344,25 @@ fn repro_c_binds_and_is_refused_as_kept_data() {
     );
     assert!(
         stderr.contains("::ping [host_computation_as_data]")
-            && stderr.contains("the call at checked path [14, 20, 1, 16] performs"),
+            && stderr.contains("the call at checked path [14, 20, 1, 20, 0, 16] performs"),
         "the first refusal is the operand `pong m`: {stderr}"
     );
+}
+
+#[test]
+fn repro_c_as_written_runs_as_in_ken_run() {
+    let (run, build, native) = run_and_build(&program(REPRO_C_PING, PLAIN_PONG));
+    let native = native.unwrap_or_else(|| {
+        panic!("native-build: {}", String::from_utf8_lossy(&build.stderr))
+    });
+    for (route, output) in [("ken run", run), ("native", native)] {
+        assert_eq!(output.status.code(), Some(0), "{route}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "pong\npong\npong\npong\nb\n",
+            "{route}"
+        );
+    }
 }
 
 #[test]

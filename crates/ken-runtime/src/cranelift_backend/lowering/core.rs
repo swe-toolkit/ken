@@ -7173,13 +7173,10 @@ impl<'a> Lowering<'a> {
         }
         self.function_local.driven_deferred_response_effect = prior_driven_effect;
         let response = response?;
-        if !matches!(
-            response,
-            LoweringOperand::Specialized(Lowered::HostResult { .. })
-        ) {
+        if !super::units::static_response_shape_matches(self, *operation, &response)? {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "StaticResponseDeferred",
-                "a handler-owned response effect did not produce a HostResult",
+                "a handler-owned response effect did not produce its operation's response shape",
             ));
         }
         let mut k_env = Vec::with_capacity(captures.len() + 1);
@@ -17439,14 +17436,7 @@ impl<'a> Lowering<'a> {
         // its IH over the carried child, still puts it in `case_env`, and still
         // eliminates — everything below runs. Only re-entering *this same*
         // eliminator refuses.
-        if let Some(active) = self
-            .active_carried_computational_eliminations
-            .iter()
-            .rev()
-            .find(|active| active.active_frame_origin == eliminator.static_origin
-                && active.checked_frame_id == eliminator.checked_frame_id)
-        {
-            let header = active.header;
+        if let Some((header, entry_pending)) = self.reenter_active_carried_match(eliminator) {
             const CARRIED_BINDER_FIELD_TRAP_CODE: u8 = 77;
             match self_resumption {
                 CarriedSelfResumption::LiveSuffix { frame } => {
@@ -17508,7 +17498,7 @@ impl<'a> Lowering<'a> {
             let returns = self.has_carried_recursor(eliminator)
                 && (matches!(self_resumption,
                     CarriedSelfResumption::LiveSuffix { .. } | CarriedSelfResumption::BinderField { .. })
-                    || carried_entry_pending(remaining_eliminators, source_pending)? != active.entry_pending);
+                    || carried_entry_pending(remaining_eliminators, source_pending)? != entry_pending);
             #[cfg(feature = "px8-ds-test-support")]
             if !returns {
                 record_checked_ih_fresh_result_route_active_edge(
@@ -17576,6 +17566,46 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    /// The `Ret` case of a match over `scrutinee`, when this Function built that
+    /// word as an `ITree::Ret`. It is the case the match takes on entry; whether
+    /// the match can be entered again is asked while its cases are lowered.
+    fn built_ret_case(
+        &self,
+        scrutinee: CarriedBoundaryWord,
+        eliminator: ComputationalEliminatorFrame<'_>,
+    ) -> Result<Option<usize>, CraneliftBackendError> {
+        let Some(authority) = self
+            .function_local
+            .generated_constructor_authorities
+            .get(&scrutinee.word)
+        else {
+            return Ok(None);
+        };
+        let Some(ret) = eliminator.cases.iter().position(|case| {
+            case.constructor == self.process_symbols.itree_ret
+                && case.recursive_positions.is_empty()
+        }) else {
+            return Ok(None);
+        };
+        let identity = self
+            .static_transition_plan
+            .case_constructor_identity(eliminator.static_origin, ret)?;
+        Ok((identity == authority.identity).then_some(ret))
+    }
+
+    /// The active carried match that `eliminator` names, marked as entered
+    /// again. Every edge back to a carried header is issued from here.
+    fn reenter_active_carried_match(
+        &mut self,
+        eliminator: ComputationalEliminatorFrame<'_>,
+    ) -> Option<(Block, Vec<PendingFrameKey>)> {
+        let active = self.active_carried_computational_eliminations.iter_mut().rev()
+            .find(|active| active.active_frame_origin == eliminator.static_origin
+                && active.checked_frame_id == eliminator.checked_frame_id)?;
+        active.reentered = true;
+        Some((active.header, active.entry_pending.clone()))
+    }
+
     fn lower_carried_computational_header(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -17597,6 +17627,7 @@ impl<'a> Lowering<'a> {
         } else {
             carried_entry_pending(remaining_eliminators, source_pending)?
         };
+        let built = self.built_ret_case(scrutinee, eliminator)?;
         let header = builder.create_block();
         builder.append_block_param(header, types::I64);
         builder.append_block_param(header, types::I64);
@@ -17609,11 +17640,13 @@ impl<'a> Lowering<'a> {
             checked_frame_id: eliminator.checked_frame_id,
             entry_pending,
             header,
+            reentered: false,
             ret_sink: None,
             resume_sites: stack_controlled.then(Vec::new),
         });
         let lowered = self.lower_carried_computational_match_inner(
             builder, scrutinee, route_control, eliminator, remaining_eliminators, sink_authority,
+            built,
         );
         let active = self.active_carried_computational_eliminations.pop()
             .expect("the carried header installed its active frame");
@@ -17643,13 +17676,9 @@ impl<'a> Lowering<'a> {
         remaining_eliminators: &[EliminatorFrame<'_>],
         sink_authority: CarriedRetSinkAuthority,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let active = self.active_carried_computational_eliminations.iter().rev().find(|active|
-            active.active_frame_origin == eliminator.static_origin
-                && active.checked_frame_id == eliminator.checked_frame_id);
-        if let Some(active) = active {
-            let header = active.header;
+        if let Some((header, entry_pending)) = self.reenter_active_carried_match(eliminator) {
             if self.has_carried_recursor(eliminator)
-                && carried_entry_pending(remaining_eliminators, &[])? != active.entry_pending
+                && carried_entry_pending(remaining_eliminators, &[])? != entry_pending
             {
                 let returned = self.lower_carried_resume_site(builder, header, scrutinee, route_control)?;
                 return self.resume_carried_recursor_result(builder, returned, remaining_eliminators);
@@ -17800,6 +17829,7 @@ impl<'a> Lowering<'a> {
         eliminator: ComputationalEliminatorFrame<'_>,
         remaining_eliminators: &[EliminatorFrame<'_>],
         sink_authority: CarriedRetSinkAuthority,
+        built: Option<usize>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         #[cfg(test)]
         record_d6a_route_event(D6aRouteEvent::CarriedEliminationEntered {
@@ -17894,7 +17924,12 @@ impl<'a> Lowering<'a> {
         let pending_owner_ret_only = self.static_transition_plan
             .owner_fed_match_population(eliminator.static_origin, self.defining_emission_owner)?
             .is_some();
-        for (index, case) in eliminator.cases.iter().enumerate() {
+        // A `Ret` this Function built is lowered first: its body decides whether
+        // the match is entered again, and so whether another case can run.
+        let order = built.into_iter()
+            .chain((0..eliminator.cases.len()).filter(|index| Some(*index) != built));
+        for index in order {
+            let case = &eliminator.cases[index];
             // ⛔ Malformed recursive positions are rejected before any code is
             // emitted for this case, exactly as the specialized composed path
             // rejects them. ⚠ The bound is `argument_binders` — the case's own
@@ -17947,6 +17982,22 @@ impl<'a> Lowering<'a> {
                         crate::cranelift_backend::planning::SelectedPendingMatchEmissionKind::ValidatedOwnerVisTrap,
                     );
                 }
+                builder.switch_to_block(next);
+                continue;
+            }
+            if built.is_some_and(|built| built != index)
+                && !self.active_carried_computational_eliminations.last()
+                    .expect("the carried header installed its active frame")
+                    .reentered
+            {
+                // Internal: the header has one predecessor, and it brings the
+                // `Ret` built here. The tag test above stays, so a wrong
+                // authority stops here and cannot run another case.
+                builder.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(74));
+                self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
+                self.disposition_statically_unselected_match_cases(
+                    eliminator.static_origin, built,
+                )?;
                 builder.switch_to_block(next);
                 continue;
             }

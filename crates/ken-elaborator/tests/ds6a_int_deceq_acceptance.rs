@@ -74,7 +74,11 @@ fn deceq_char_transports_from_deceq_int_not_a_fresh_postulate() {
                 &mut EvalStore::for_prelude(&env.prelude_env)
             )
             .unwrap(),
-            EvalVal::Bool(expected),
+            ken_interp::bool_value(
+                env.numeric_env.bool_true_id,
+                env.numeric_env.bool_false_id,
+                expected
+            ),
         );
     }
 

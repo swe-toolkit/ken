@@ -1,0 +1,50 @@
+-- The step goes to a pure `count`, which stands as an operand of `add_int`.
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+fn leave (n : Int) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+
+proc say
+      (text : Bytes) (m : HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    ExitCode
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. m)
+
+proc act (k : Nat) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  match k {
+    Zero ↦ say b"s\n" (leave (add_int n (div_int 12 n)));
+    Suc j ↦ act j n
+  }
+
+fn count (e : Type) (turns : List UInt8) (n : Int) (step : Int → e) : Int =
+  match turns {
+    Nil ↦ match (match eq_int n (7 : Int) { True ↦ None e; False ↦ Some e (step n) }) { Some _ ↦ 3; None ↦ 4 };
+    Cons _ rest ↦ count e rest n step
+  }
+
+proc loop (turns : List UInt8) (n : Int) (step : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
+  match turns {
+    Nil ↦ match eq_int n (2 : Int) { True ↦ step n; False ↦ say b"p\n" (leave (add_int (count (HostIO AFull ExitCode) (Nil UInt8) n step) 1)) };
+    Cons _ rest ↦ loop rest n step
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ leave 99;
+        Cons argument _ ↦ loop (bytes_to_list argument) (bytes_length argument) (λv. act (Suc Zero) v)
+      }
+  }

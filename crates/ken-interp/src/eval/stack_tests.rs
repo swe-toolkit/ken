@@ -57,7 +57,7 @@ fn spine_over(cells: usize, label: i64, base: EvalVal) -> EvalVal {
         value = EvalVal::Ctor {
             id: GlobalId(2),
             args: Fields::new(vec![
-                EvalVal::Bool(false),
+                EvalVal::Int(0),
                 EvalVal::Int(label + cell as i64 % 7),
                 value,
             ]),
@@ -67,7 +67,7 @@ fn spine_over(cells: usize, label: i64, base: EvalVal) -> EvalVal {
 }
 
 fn spine(cells: usize, label: i64) -> EvalVal {
-    spine_over(cells, label, EvalVal::Bool(false))
+    spine_over(cells, label, EvalVal::Int(0))
 }
 
 /// A spine whose every cell is a pair `(cell, rest)`.
@@ -135,11 +135,11 @@ fn debug_printing_a_million_cell_spine_fits_a_small_stated_stack() {
         let small = spine(1, 3);
         assert_eq!(
             format!("{small:?}"),
-            "Ctor { id: g2, args: [Bool(false), Int(3), Ctor { id: g1, args: [Bool(false)] }] }"
+            "Ctor { id: g2, args: [Int(0), Int(3), Ctor { id: g1, args: [Int(0)] }] }"
         );
         assert_eq!(
             format!("{small:#?}"),
-            "Ctor {\n    id: g2,\n    args: [\n        Bool(\n            false,\n        ),\n        Int(\n            3,\n        ),\n        Ctor {\n            id: g1,\n            args: [\n                Bool(\n                    false,\n                ),\n            ],\n        },\n    ],\n}"
+            "Ctor {\n    id: g2,\n    args: [\n        Int(\n            0,\n        ),\n        Int(\n            3,\n        ),\n        Ctor {\n            id: g1,\n            args: [\n                Int(\n                    0,\n                ),\n            ],\n        },\n    ],\n}"
         );
     });
 }

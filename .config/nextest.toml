@@ -73,6 +73,14 @@ priority = 100
 filter = 'package(=ken-cli) & kind(=test) & test(=supervisor_native_twin_without_the_claim_dies_by_the_signal)'
 priority = 100
 
+# tree_mirror's native row builds the program up to its first refusal. Each
+# repair moves that refusal further, and the row takes longer without a new
+# record in the timing table. The row's name also changes with the refusal, so
+# the filter reads only the part that stays.
+[[profile.default.overrides]]
+filter = 'package(=ken-cli) & kind(=test) & test(/^tree_mirror_native_/)'
+priority = 100
+
 # Run 47472736028 timed out this row at 360.082 s. Give it the runner's
 # full test-thread budget; remove this override after THAW-FIXTURE-COST lands.
 [[profile.default.overrides]]

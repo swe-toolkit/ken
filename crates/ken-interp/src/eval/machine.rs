@@ -5,7 +5,9 @@
 //! depth of the object-level computation. Each pending piece of work that the
 //! recursive evaluator kept in a Rust frame is a [`Kont`] on the heap instead.
 //! A tail position (a β-reduced body, a selected method, the last argument
-//! applied to an eliminator method) pushes nothing.
+//! applied to an eliminator method) pushes nothing. Unfolding a constant
+//! pushes one entry, popped when its body has a value; a function's body has
+//! one at once.
 //!
 //! Evaluation order is unchanged: call-by-value, operator before argument,
 //! left to right, the selected method before its constructor arguments and
@@ -163,6 +165,14 @@ impl<'a> WrittenType<'a> {
             ty = ty.part(Step::Ascribed);
         }
         ty
+    }
+
+    pub(super) fn same_environment(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.1, &other.1)
+    }
+
+    pub(super) fn same_term(&self, other: &Self) -> bool {
+        self.0.get() == other.0.get()
     }
 
     pub(super) fn is_pair_type(&self) -> bool {
@@ -323,8 +333,9 @@ struct FormerLift<'a> {
 /// The machine's control: what to do next.
 pub(super) enum Ctl<'a> {
     Eval(Rc<Env>, TermRef<'a>),
-    /// Evaluate a term and project the result along a non-empty path,
-    /// evaluating only the selected component of a literal pair.
+    /// Evaluate a term and project the result along a non-empty path. Both
+    /// halves of a written pair are evaluated, but they are not joined, so an
+    /// unknown half does not make the one that is read unknown.
     Project(Rc<Env>, TermRef<'a>, Vec<Projection>),
     Apply(EvalVal, EvalVal),
     Elim(ElimCx<'a>, EvalVal),
@@ -335,6 +346,14 @@ pub(super) enum Ctl<'a> {
         Option<AllSupportSort>,
     ),
     Return(EvalVal),
+}
+
+/// A half of a written pair that nothing reads, and where to keep its value
+/// if it belongs to a constant.
+struct PairHalf<'a> {
+    env: Rc<Env>,
+    term: TermRef<'a>,
+    keep: Option<(GlobalId, Vec<Projection>)>,
 }
 
 /// A pending continuation. Each receives the value of the computation that
@@ -353,10 +372,25 @@ enum Kont<'a> {
     PairSnd(Rc<Env>, TermRef<'a>),
     PairMake(EvalVal),
     Project(Vec<Projection>),
+    /// The value is this constant's, at this projection path: keep it. With it,
+    /// how many divisors were stuck before it was evaluated.
+    Keep(GlobalId, Vec<Projection>, u64),
+    /// Every half that a projection of this constant passes is evaluated. With
+    /// it, how many divisors were stuck before the first one.
+    Settle(GlobalId, u64),
+    /// The value is the first half of a written pair, and nothing reads it. It
+    /// had to be evaluated because it can fault: drop it and go on.
+    Then(Box<Ctl<'a>>),
+    /// The value is the half that is read. Evaluate the second half as well,
+    /// for its fault, and return this value.
+    Beside(Box<PairHalf<'a>>),
     LetBody(Rc<Env>, TermRef<'a>),
     /// The value is the scrutinee of this eliminator.
     Elim(ElimCx<'a>),
     Refl,
+    /// The value is a type. With it, whether a type was being evaluated
+    /// around it.
+    Type(bool),
     /// Operands of `Term::Cast` (the node) or `Term::Eq` evaluated so far.
     /// With it, whether a type was being evaluated around it.
     Cast(Rc<Env>, TermRef<'a>, Vec<EvalVal>, bool),
@@ -534,8 +568,14 @@ fn eval_step<'a>(
             return Ctl::Eval(env, tref.sub(Step::LetVal));
         }
 
-        // --- Ascription: erased at runtime ---
-        Term::Ascript(..) => return Ctl::Eval(env, tref.sub(Step::Ascribed)),
+        // --- Ascription: erased at runtime. To a sort, it marks a type. ---
+        Term::Ascript(_, ty) => {
+            if matches!(**ty, Term::Type(_) | Term::Omega(_)) {
+                let outside = std::mem::replace(&mut store.in_type, true);
+                stack.push(Kont::Type(outside));
+            }
+            return Ctl::Eval(env, tref.sub(Step::Ascribed));
+        }
 
         // --- Const: δ-unfold transparent; postulate → Unknown; prim → pending ---
         Term::Const { id, .. } => {
@@ -558,7 +598,11 @@ fn eval_step<'a>(
             } else {
                 match globals.lookup(*id) {
                     Some(Decl::Transparent { body, ty, .. }) => {
+                        if let Some(value) = kept_value(*id, &[], globals, store) {
+                            return Ctl::Return(value);
+                        }
                         let computational = erased_transparent_body(*id, body, ty, globals, store);
+                        stack.push(Kont::Keep(*id, Vec::new(), store.stuck_divisors));
                         return Ctl::Eval(Rc::new(Env::new()), TermRef::owned(computational));
                     }
                     Some(Decl::Primitive { reduction, .. }) => match reduction {
@@ -659,8 +703,9 @@ fn eval_step<'a>(
     Ctl::Return(value)
 }
 
-/// The projection fast path (`eval_projection_path`): walk syntax that
-/// selects a component without evaluating the other one.
+/// Follow a projection path into a term. A written pair is strict (`42 §3.2`):
+/// both halves are evaluated, left to right, so a fault in either one counts.
+/// They are not joined into a pair, which would be unknown if one half is.
 fn project_step<'a>(
     env: Rc<Env>,
     tref: TermRef<'a>,
@@ -686,21 +731,32 @@ fn project_step<'a>(
             Ctl::Project(env, tref.sub(Step::ProjInner), inner_path)
         }
         Term::Pair(..) => {
-            let side = path[0];
-            let selected = tref.sub(match side {
-                Projection::Fst => Step::PairFst,
-                Projection::Snd => Step::PairSnd,
-            });
-            if path.len() == 1 {
-                Ctl::Eval(env, selected)
-            } else {
-                Ctl::Project(env, selected, path[1..].to_vec())
+            let (first, second) = (tref.sub(Step::PairFst), tref.sub(Step::PairSnd));
+            let rest = path[1..].to_vec();
+            match path[0] {
+                Projection::Fst => {
+                    stack.push(Kont::Beside(Box::new(PairHalf {
+                        env: env.clone(),
+                        term: second,
+                        keep: None,
+                    })));
+                    Ctl::Project(env, first, rest)
+                }
+                Projection::Snd => {
+                    let read = Ctl::Project(env.clone(), second, rest);
+                    stack.push(Kont::Then(Box::new(read)));
+                    Ctl::Eval(env, first)
+                }
             }
         }
         Term::Const { id, .. } => {
             if let Some(Decl::Transparent { body, ty, .. }) = globals.lookup(*id) {
+                if let Some(value) = kept_value(*id, &path, globals, store) {
+                    return Ctl::Return(value);
+                }
                 let computational = erased_transparent_body(*id, body, ty, globals, store);
-                Ctl::Project(Rc::new(Env::new()), TermRef::owned(computational), path)
+                let body = TermRef::owned(computational);
+                project_constant(*id, body, path, stack, globals, store)
             } else {
                 stack.push(Kont::Project(path));
                 Ctl::Eval(env, tref)
@@ -711,6 +767,87 @@ fn project_step<'a>(
             Ctl::Eval(env, tref)
         }
     }
+}
+
+/// Evaluate the component of constant `id` at the non-empty `path`, and keep
+/// the value at the point where the body stops being a written-out pair. A
+/// computed record is then evaluated once for all its fields.
+///
+/// The other half of each written-out pair on the way is evaluated too, as in
+/// [`project_step`], and kept at its own path. A later projection finds it
+/// there, so each half that is passed is evaluated once.
+fn project_constant<'a>(
+    id: GlobalId,
+    body: TermRef<'a>,
+    mut path: Vec<Projection>,
+    stack: &mut Vec<Kont<'a>>,
+    globals: &GlobalEnv,
+    store: &EvalStore,
+) -> Ctl<'a> {
+    // Halves are kept one by one. If any of them has a stuck divisor, none may
+    // stay: a kept half answers without a look at the others.
+    let stuck = store.stuck_divisors;
+    stack.push(Kont::Settle(id, stuck));
+    let env = Rc::new(Env::new());
+    let mut node = body;
+    let mut used = 0;
+    let mut firsts = Vec::new();
+    loop {
+        let side = match (node.get(), path.get(used)) {
+            // At the end of the path an ascription stays: it can mark a type.
+            (Term::Ascript(..), Some(_)) => {
+                node = node.sub(Step::Ascribed);
+                continue;
+            }
+            (Term::Pair(..), Some(side)) => *side,
+            _ => break,
+        };
+        let (read, passed, other) = match side {
+            Projection::Fst => (Step::PairFst, Step::PairSnd, Projection::Snd),
+            Projection::Snd => (Step::PairSnd, Step::PairFst, Projection::Fst),
+        };
+        let mut at = path[..used].to_vec();
+        at.push(other);
+        if kept_value(id, &at, globals, store).is_none() {
+            let term = node.sub(passed);
+            match side {
+                // An outer second half runs after the inner ones.
+                Projection::Fst => stack.push(Kont::Beside(Box::new(PairHalf {
+                    env: env.clone(),
+                    term,
+                    keep: Some((id, at)),
+                }))),
+                Projection::Snd => firsts.push((term, at)),
+            }
+        }
+        node = node.sub(read);
+        used += 1;
+    }
+    let rest = path[used..].to_vec();
+    let projects = matches!(
+        node.get(),
+        Term::Proj1(_) | Term::Proj2(_) | Term::Const { .. }
+    );
+    let mut next = if !rest.is_empty() && projects {
+        // The rest of the path goes on into these: their own whole value can be
+        // unknown where the component is not.
+        stack.push(Kont::Keep(id, path, stuck));
+        Ctl::Project(env.clone(), node, rest)
+    } else {
+        if !rest.is_empty() {
+            path.truncate(used);
+            stack.push(Kont::Project(rest));
+        }
+        stack.push(Kont::Keep(id, path, stuck));
+        Ctl::Eval(env.clone(), node)
+    };
+    // The outermost first half runs first.
+    for (term, at) in firsts.into_iter().rev() {
+        stack.push(Kont::Then(Box::new(next)));
+        stack.push(Kont::Keep(id, at, stuck));
+        next = Ctl::Eval(env.clone(), term);
+    }
+    next
 }
 
 /// `apply f u` (`42 §3.2`).
@@ -888,7 +1025,11 @@ fn saturate(
             && matches!(*symbol, "div_int" | "mod_int")
             && matches!(&args[..], [_, by] if eval_to_bigint(by) == Some(BigInt::from(0u8)))
         {
+            store.stuck_divisors += 1;
             return EvalVal::Neutral;
+        }
+        if let Some(answer) = prim_decide(symbol, &args) {
+            return decided_bool(id, symbol, answer, globals);
         }
         return prim_reduce_inner(symbol, &args);
     }
@@ -910,17 +1051,6 @@ fn elim_step<'a>(
     match &scrut {
         EvalVal::Unknown => Ctl::Return(EvalVal::Unknown),
         EvalVal::Neutral => Ctl::Return(EvalVal::Neutral),
-        // `eq_int`/`leq_int`/`not_bool`/`and_bool`/`or_bool`/`eq_float(32)`
-        // return the interpreter's native `EvalVal::Bool` immediate, but
-        // `Bool` is a REAL inductive (`data Bool = True | False`) and
-        // `Term::Elim` dispatches by constructor INDEX. `True`/`False` are
-        // declared in that exact index order (0/1) with arity 0, so the
-        // selected method needs no argument application: this is the zero-arg
-        // `Ctor` case reached from the other value representation of `Bool`.
-        EvalVal::Bool(b) => {
-            let k = if *b { 0 } else { 1 };
-            Ctl::Eval(cx.env.clone(), cx.method(k))
-        }
         _ => {
             let Some((ctor_id, view)) = ctor_view(&scrut, store.checked_nat_ids()) else {
                 return Ctl::Return(EvalVal::Neutral);
@@ -1309,12 +1439,40 @@ fn resume<'a>(
             Ctl::Return(make_pair(fst, value, store))
         }
         Kont::Project(path) => Ctl::Return(project_value(value, &path)),
+        Kont::Keep(id, path, stuck) => {
+            keep_value(id, path, &value, stuck, globals, store);
+            Ctl::Return(value)
+        }
+        Kont::Settle(id, stuck) => {
+            if store.stuck_divisors != stuck {
+                forget_values(id, globals, store);
+            }
+            Ctl::Return(value)
+        }
+        Kont::Then(next) => *next,
+        Kont::Beside(half) => {
+            let PairHalf { env, term, keep } = *half;
+            stack.push(Kont::Replace(value));
+            if let Some((id, path)) = keep {
+                stack.push(Kont::Keep(id, path, store.stuck_divisors));
+            }
+            Ctl::Eval(env, term)
+        }
         Kont::LetBody(env, body) => Ctl::Eval(extend(&env, value), body),
         Kont::Elim(cx) => Ctl::Elim(cx, value),
         Kont::Refl => Ctl::Return(EvalVal::ReflVal {
             ty: Rc::new(value.clone()),
             val: Rc::new(value),
         }),
+        Kont::Type(outside) => {
+            store.in_type = outside;
+            // No program step reads a type, so one without a value is only
+            // stuck.
+            Ctl::Return(match value {
+                EvalVal::Unknown => EvalVal::Neutral,
+                value => value,
+            })
+        }
         Kont::Cast(env, node, mut done, outside) => {
             done.push(value);
             // The first two operands are types.

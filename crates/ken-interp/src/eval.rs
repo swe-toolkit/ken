@@ -7,10 +7,10 @@
 //! selected method (ι) fires.
 //!
 //! # EvalVal variants
-//! - Scalar immediates (`Bool`, `Int`, `Float`, `Float32`) — not K3-interned
-//!   (they are K3 immediates: `RtValue::Bool`/`SmallInt`/…). `Decimal` is
-//!   DEMOTE→derived (`18a §5.6.1`) — a `Ctor` over two `Int` fields, not a
-//!   scalar immediate of its own.
+//! - Scalar immediates (`Int`, `Float`, `Float32`) — not K3-interned (they are
+//!   K3 immediates: `RtValue::SmallInt`/…). `Decimal` is DEMOTE→derived
+//!   (`18a §5.6.1`) — a `Ctor` over two `Int` fields, not a scalar immediate of
+//!   its own. A `Bool` is its constructor node, computed or written.
 //! - `BigInt` — an eval-level immediate (arbitrary-precision, `18a §5.2.1`),
 //!   but its store image (`Value::BigInt { sign, limbs }`) is a K3-interned
 //!   compound (content-addressed like `Ctor`/`Pair`), not an immediate; `to_rt`
@@ -103,16 +103,25 @@ pub enum Publication {
     CapacityExhausted { limit: u64, current: u64 },
 }
 
-/// Erased transparent bodies classified during one outermost [`eval`].
+/// Erased transparent bodies and finished constants of one program run or one
+/// outermost [`eval`] ([`with_program_scope`]).
 ///
 /// A `GlobalId` names a declaration only for one allocation prefix: rollback
-/// can free it and a later declaration can reuse it. The outermost call holds
-/// `&GlobalEnv` for its whole duration, so no rollback can happen while this
-/// scope is live; the scope is dropped when that call returns or unwinds, and
-/// it is consulted only for the environment it was opened on.
+/// can free it and a later declaration can reuse it. The call that opens the
+/// scope holds `&GlobalEnv` for its whole duration, so no rollback can happen
+/// while this scope is live; the scope is dropped when that call returns or
+/// unwinds, and it is consulted only for the environment it was opened on.
 struct ErasureScope {
     env: usize,
     bodies: HashMap<GlobalId, Rc<Term>>,
+    /// The finished value of each transparent constant used so far, or of the
+    /// component at a projection path into its written-out pairs. The scope
+    /// owns a clone, so no use is ever the last owner that a drop would empty.
+    ///
+    /// A constant has one value whatever its level arguments: evaluation
+    /// ignores them and leaves the body's level variables in place. Were they
+    /// ever substituted, they would belong in this key.
+    values: HashMap<GlobalId, HashMap<Vec<Projection>, EvalVal>>,
     /// Each constructor's erased type, or `None` where erasure refuses it.
     constructors: HashMap<GlobalId, Option<Rc<Term>>>,
 }
@@ -136,7 +145,7 @@ pub struct EvalStore {
     /// code_id; distinct bodies → distinct ids, no collisions.
     code_ids: HashMap<Rc<Term>, u64>,
     next_code_id: u64,
-    /// Checked erased bodies, live only inside one outermost [`eval`].
+    /// Live only inside one [`with_program_scope`].
     erasure_scope: Option<ErasureScope>,
     #[cfg(test)]
     watched_term: Option<(Term, usize)>,
@@ -158,9 +167,13 @@ pub struct EvalStore {
     checked_nat: Option<CheckedNatIds>,
     /// Placeholders held by the type comparisons now running (`types_equal`).
     placeholders: u32,
-    /// A type is being evaluated for a cast. There a zero divisor is stuck, as
-    /// in the kernel (`18a §5.2`), and no program step reads the result.
+    /// A type is being evaluated: one that a cast compares, or one that a
+    /// program names or passes on. There a zero divisor is stuck, as in the
+    /// kernel (`18a §5.2`), and no program step reads the result.
     in_type: bool,
+    /// How many zero divisors were stuck so far because of `in_type`. It changes no
+    /// other answer.
+    stuck_divisors: u64,
 }
 
 impl EvalStore {
@@ -193,6 +206,7 @@ impl EvalStore {
             checked_nat,
             placeholders: 0,
             in_type: false,
+            stuck_divisors: 0,
         }
     }
 
@@ -206,11 +220,21 @@ impl EvalStore {
         watched: &Term,
         globals: &GlobalEnv,
     ) -> (EvalVal, usize) {
+        self.counting_entries(watched, |store| eval(&[], term, globals, store))
+    }
+
+    /// As [`Self::eval_counting_entries`], for any `work` on this store.
+    #[cfg(test)]
+    pub(super) fn counting_entries<R>(
+        &mut self,
+        watched: &Term,
+        work: impl FnOnce(&mut Self) -> R,
+    ) -> (R, usize) {
         assert!(self.watched_term.is_none());
         self.watched_term = Some((watched.clone(), 0));
-        let value = eval(&[], term, globals, self);
+        let result = work(self);
         let (_, visits) = self.watched_term.take().unwrap();
-        (value, visits)
+        (result, visits)
     }
 
     /// How many terms this evaluation enters.
@@ -335,7 +359,6 @@ impl NatVal {
 #[derive(Clone, PartialEq)]
 pub enum EvalVal {
     // --- Scalar immediates (K3 stores these without interning) ---
-    Bool(bool),
     Int(i64),
     Nat(NatVal),
     /// Immutable byte sequence (Bytes primitive, `38 §1.1`). Treated as a
@@ -548,7 +571,6 @@ fn to_rt_with_nat(val: &EvalVal, checked_nat: Option<&CheckedNatIds>) -> Option<
 /// The K3 image of a value with no `Ctor`/`Pair` structure of its own.
 fn leaf_to_rt(val: &EvalVal) -> Option<RtValue> {
     match val {
-        EvalVal::Bool(b) => Some(RtValue::Bool(*b)),
         EvalVal::Int(n) => Some(RtValue::SmallInt(*n)),
         EvalVal::BigInt(n) => Some(bigint_to_rt(n)),
         // ⛔ **A closure is REFUSED, transitively and unconditionally.**
@@ -819,7 +841,7 @@ fn make_closure(body: &Term, captured: Rc<Env>, store: &mut EvalStore) -> EvalVa
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Projection {
     Fst,
     Snd,
@@ -867,6 +889,66 @@ fn erased_transparent_body(
         scope.bodies.insert(id, erased.clone());
     }
     erased
+}
+
+/// The value of `path` into constant `id`, if a value is kept at `path` or at a
+/// prefix of it.
+fn kept_value(
+    id: GlobalId,
+    path: &[Projection],
+    globals: &GlobalEnv,
+    store: &EvalStore,
+) -> Option<EvalVal> {
+    let env = globals as *const GlobalEnv as usize;
+    let scope = store
+        .erasure_scope
+        .as_ref()
+        .filter(|scope| scope.env == env)?;
+    let kept = scope.values.get(&id)?;
+    (0..=path.len()).find_map(|used| {
+        let value = kept.get(&path[..used])?;
+        Some(project_value(value.clone(), &path[used..]))
+    })
+}
+
+/// Keep a constant's value for later uses, if it is finished. `stuck` is the
+/// store's count of stuck divisors from before the constant was evaluated. If one
+/// was added, the same constant may fault where no type is being evaluated.
+fn keep_value(
+    id: GlobalId,
+    path: Vec<Projection>,
+    value: &EvalVal,
+    stuck: u64,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) {
+    if matches!(value, EvalVal::Unknown | EvalVal::Neutral) || store.stuck_divisors != stuck {
+        return;
+    }
+    let env = globals as *const GlobalEnv as usize;
+    if let Some(scope) = store
+        .erasure_scope
+        .as_mut()
+        .filter(|scope| scope.env == env)
+    {
+        scope
+            .values
+            .entry(id)
+            .or_default()
+            .insert(path, value.clone());
+    }
+}
+
+/// Drop what is kept of constant `id`. Later uses evaluate it again.
+fn forget_values(id: GlobalId, globals: &GlobalEnv, store: &mut EvalStore) {
+    let env = globals as *const GlobalEnv as usize;
+    if let Some(scope) = store
+        .erasure_scope
+        .as_mut()
+        .filter(|scope| scope.env == env)
+    {
+        scope.values.remove(&id);
+    }
 }
 
 /// A constructor's type with its proofs and refinements erased as its fields'
@@ -1655,7 +1737,6 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
             (EvalVal::BigInt(x), EvalVal::BigInt(y)) => x == y,
             (EvalVal::Int(x), EvalVal::BigInt(y)) => BigInt::from(*x) == *y,
             (EvalVal::BigInt(x), EvalVal::Int(y)) => *x == BigInt::from(*y),
-            (EvalVal::Bool(x), EvalVal::Bool(y)) => x == y,
             (EvalVal::Bytes(x), EvalVal::Bytes(y)) => x == y,
             (EvalVal::Nat(x), EvalVal::Nat(y)) => x == y,
             (EvalVal::Str(x), EvalVal::Str(y)) => x == y,
@@ -1903,6 +1984,9 @@ fn push_type_values<'a>(
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) -> bool {
+    // Then every pair below is read in one environment too: a binder's two
+    // sides get the same placeholder.
+    let one_environment = a.same_environment(&b);
     let mut terms = vec![(a, b)];
     while let Some((a, b)) = terms.pop() {
         #[cfg(test)]
@@ -1920,6 +2004,9 @@ fn push_type_values<'a>(
         let y = b.value(globals, store);
         if !is_stuck(&x) && !is_stuck(&y) {
             work.push((x, y));
+            continue;
+        }
+        if one_environment && a.same_term(&b) {
             continue;
         }
         let ((f, xs), (g, ys)) = (a.named_spine(), b.named_spine());
@@ -2346,21 +2433,12 @@ mod primitive_type_cast_tests {
     }
 
     #[test]
-    fn closed_bool_indices_cast_only_in_the_same_representation() {
-        assert_eq!(
-            cast_index(EvalVal::Bool(true), EvalVal::Bool(true)),
-            EvalVal::Int(41)
-        );
-        assert_eq!(
-            cast_index(EvalVal::Bool(true), EvalVal::Bool(false)),
-            EvalVal::Unknown
-        );
-        // Bool immediates and constructor values are deliberately not equated.
-        let true_ctor = EvalVal::Ctor {
-            id: GlobalId(504),
-            args: Fields::new(vec![]),
-        };
-        assert_eq!(cast_index(EvalVal::Bool(true), true_ctor), EvalVal::Unknown);
+    fn closed_bool_indices_cast_only_at_the_same_constructor() {
+        let [yes, no] = [true, false].map(|b| bool_value(GlobalId(504), GlobalId(505), b));
+        assert_eq!(cast_index(yes.clone(), yes.clone()), EvalVal::Int(41));
+        assert_eq!(cast_index(no.clone(), no.clone()), EvalVal::Int(41));
+        assert_eq!(cast_index(yes.clone(), no.clone()), EvalVal::Unknown);
+        assert_eq!(cast_index(no, yes), EvalVal::Unknown);
     }
 
     #[test]
@@ -2813,6 +2891,12 @@ pub fn decimal_value(mkdecimalpair_id: GlobalId, coeff: BigInt, exp: i32) -> Eva
     )
 }
 
+/// Build a `Bool` value from the ids of its two constructors. For callers
+/// outside this crate that state the value a program must produce.
+pub fn bool_value(true_id: GlobalId, false_id: GlobalId, answer: bool) -> EvalVal {
+    ordinary_ctor(if answer { true_id } else { false_id }, vec![])
+}
+
 fn eval_to_bigint(v: &EvalVal) -> Option<BigInt> {
     match v {
         EvalVal::Int(n) => Some(BigInt::from(*n)),
@@ -3098,7 +3182,6 @@ fn checked_neg_i64(a: &EvalVal) -> EvalVal {
 /// Structural equality on `EvalVal` for equality-testing contexts (`L1 §4`).
 pub fn eval_vals_eq(a: &EvalVal, b: &EvalVal) -> bool {
     match (a, b) {
-        (EvalVal::Bool(x), EvalVal::Bool(y)) => x == y,
         (EvalVal::Int(x), EvalVal::Int(y)) => x == y,
         (EvalVal::BigInt(x), EvalVal::BigInt(y)) => x == y,
         (EvalVal::Int(x), EvalVal::BigInt(y)) => BigInt::from(*x) == *y,
@@ -3124,9 +3207,46 @@ pub fn eval_vals_eq(a: &EvalVal, b: &EvalVal) -> bool {
 /// `div_int` and `mod_int` fault on a zero divisor (`18a §5.2`); other
 /// fault-triggering operations remain outside this registry (`43 §2.2`).
 /// Exposed `pub` for conformance tests in `ken-elaborator`.
+///
+/// A settled comparison answers a `Bool`, whose constructors need the global
+/// environment. Asking for one here is a caller's mistake and panics.
 pub fn prim_reduce(symbol: &str, args: &[EvalVal]) -> EvalVal {
     require_primitive_nat_identity(args, None);
+    assert!(
+        prim_decide(symbol, args).is_none(),
+        "{symbol} answers a Bool: use prim_decide or prim_reduce_elaborated"
+    );
     prim_reduce_inner(symbol, args)
+}
+
+/// The answer of a primitive that returns `Bool`, once its operands settle it.
+/// `None` for every other primitive, and for an unknown or stuck operand.
+/// `eq_int` and `leq_int` compare integers of any size (`18a §5.2.1`,
+/// `§5.2.2`); the float comparisons are IEEE equality.
+pub fn prim_decide(symbol: &str, args: &[EvalVal]) -> Option<bool> {
+    match (symbol, args) {
+        ("eq_int", [a, b]) => Some(eval_to_bigint(a)? == eval_to_bigint(b)?),
+        ("leq_int", [a, b]) => Some(eval_to_bigint(a)? <= eval_to_bigint(b)?),
+        ("eq_float", [EvalVal::Float(a), EvalVal::Float(b)]) => Some(a == b),
+        ("eq_float32", [EvalVal::Float32(a), EvalVal::Float32(b)]) => Some(a == b),
+        _ => None,
+    }
+}
+
+/// The constructor for a primitive's `Bool` answer, taken from its checked
+/// result type: constructor 0 is `True`, constructor 1 is `False`. A program
+/// cannot declare a primitive, so another result type is a broken environment.
+fn decided_bool(id: GlobalId, symbol: &str, answer: bool, globals: &GlobalEnv) -> EvalVal {
+    let family = primitive_result_type(id, globals)
+        .and_then(type_application)
+        .and_then(|(family, _)| globals.inductive(family))
+        .filter(|decl| {
+            decl.params.is_empty()
+                && decl.constructors.len() == 2
+                && decl.constructors.iter().all(|ctor| ctor.args.is_empty())
+        })
+        .unwrap_or_else(|| panic!("{symbol}: its checked result type is not Bool"));
+    ordinary_ctor(family.constructors[usize::from(!answer)].id, vec![])
 }
 
 fn require_primitive_nat_identity(args: &[EvalVal], checked_nat: Option<&CheckedNatIds>) {
@@ -3153,17 +3273,6 @@ fn prim_reduce_inner(symbol: &str, args: &[EvalVal]) -> EvalVal {
         ("mul_int", [a, b]) => exact_int_binop(a, b, |x, y| x * y),
         ("div_int", [a, b]) => exact_int_divmod("div_int", a, b, |x, y| x / y),
         ("mod_int", [a, b]) => exact_int_divmod("mod_int", a, b, |x, y| x % y),
-        ("eq_int", [a, b]) => match (eval_to_bigint(a), eval_to_bigint(b)) {
-            (Some(av), Some(bv)) => EvalVal::Bool(av == bv),
-            _ => EvalVal::Neutral,
-        },
-        // `leq_int` (`18a §5.2.2`) — bignum-correct total order, mirroring
-        // `eq_int`'s non-circularity discipline. Already-registered symbol
-        // (`numbers.rs:233`); this arm only wires its reduction.
-        ("leq_int", [a, b]) => match (eval_to_bigint(a), eval_to_bigint(b)) {
-            (Some(av), Some(bv)) => EvalVal::Bool(av <= bv),
-            _ => EvalVal::Neutral,
-        },
 
         // ---- Fixed-width (checked, degrade-not-wrap: `18a §5 F2`, `35 §3`) ----
         // Bare arms are the no-overflow obligation's RUNTIME face: on overflow
@@ -3247,16 +3356,9 @@ fn prim_reduce_inner(symbol: &str, args: &[EvalVal]) -> EvalVal {
         ("sub_float", [EvalVal::Float(a), EvalVal::Float(b)]) => EvalVal::Float(a - b),
         ("mul_float", [EvalVal::Float(a), EvalVal::Float(b)]) => EvalVal::Float(a * b),
         ("div_float", [EvalVal::Float(a), EvalVal::Float(b)]) => EvalVal::Float(a / b),
-        ("eq_float", [EvalVal::Float(a), EvalVal::Float(b)]) => EvalVal::Bool(a == b),
 
         // ---- Float32 (IEEE 754 f32) ----
         ("add_float32", [EvalVal::Float32(a), EvalVal::Float32(b)]) => EvalVal::Float32(a + b),
-        ("eq_float32", [EvalVal::Float32(a), EvalVal::Float32(b)]) => EvalVal::Bool(a == b),
-
-        // ---- Bool ----
-        ("not_bool", [EvalVal::Bool(b)]) => EvalVal::Bool(!b),
-        ("and_bool", [EvalVal::Bool(a), EvalVal::Bool(b)]) => EvalVal::Bool(*a && *b),
-        ("or_bool", [EvalVal::Bool(a), EvalVal::Bool(b)]) => EvalVal::Bool(*a || *b),
 
         // Legacy `add`/`sub`/`mul` (wrapping i64) retired (`18a §5 F3`):
         // unregistered (no `reg_binop!`/`declare_primitive` in
@@ -3303,16 +3405,6 @@ fn prim_reduce_inner(symbol: &str, args: &[EvalVal]) -> EvalVal {
     }
 }
 
-/// Derived strict order (`18a §5.2.2(2)`): `lt a b := ¬(leq_int b a)` —
-/// Steward's locked minimal form (pure `leq`, no `eq`). No `lt_int` primitive
-/// is registered; this composes the two already-reducing prims via
-/// `prim_reduce` itself, so the composition is exercised end-to-end rather
-/// than shortcut with a raw Rust `!`.
-pub fn derived_lt_int(a: &EvalVal, b: &EvalVal) -> EvalVal {
-    let leq_b_a = prim_reduce("leq_int", &[b.clone(), a.clone()]);
-    prim_reduce("not_bool", std::slice::from_ref(&leq_b_a))
-}
-
 // ── eval / apply ─────────────────────────────────────────────────────────────
 
 /// Evaluate an admitted closed body after the elaborator's kernel-classified
@@ -3339,7 +3431,7 @@ pub fn eval(env: &[EvalVal], term: &Term, globals: &GlobalEnv, store: &mut EvalS
     )
 }
 
-/// `eval` of a type that a cast reads.
+/// `eval` of a type.
 fn eval_type(env: &[EvalVal], ty: &Term, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
     let outside = std::mem::replace(&mut store.in_type, true);
     let value = eval(env, ty, globals, store);
@@ -3347,11 +3439,31 @@ fn eval_type(env: &[EvalVal], ty: &Term, globals: &GlobalEnv, store: &mut EvalSt
     value
 }
 
-/// Run the evaluator loop, opening the erasure scope if no outer call has.
+/// Run the evaluator loop, in a scope of its own if none is open.
 fn run_scoped(ctl: machine::Ctl<'_>, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
     if store.erasure_scope.is_some() {
         return machine::run(ctl, globals, store);
     }
+    with_program_scope(globals, store, |store| machine::run(ctl, globals, store))
+}
+
+/// Do `work` in one scope: a constant that it evaluates more than once, in any
+/// number of [`eval`], [`apply`] and [`run_io`] calls, is evaluated at the first
+/// use and its value kept until `work` ends.
+///
+/// # Panics
+///
+/// If a scope is already open on `store`, or if `store`'s checked `Nat` is not
+/// one of `globals`.
+pub fn with_program_scope<R>(
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+    work: impl FnOnce(&mut EvalStore) -> R,
+) -> R {
+    assert!(
+        store.erasure_scope.is_none(),
+        "an evaluation scope is already open"
+    );
     if let Some(ids) = store.checked_nat {
         let parent = |id| globals.constructor(id).map(|(ind, _)| ind.id);
         assert!(
@@ -3363,11 +3475,10 @@ fn run_scoped(ctl: machine::Ctl<'_>, globals: &GlobalEnv, store: &mut EvalStore)
     store.erasure_scope = Some(ErasureScope {
         env: globals as *const GlobalEnv as usize,
         bodies: HashMap::new(),
+        values: HashMap::new(),
         constructors: HashMap::new(),
     });
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        machine::run(ctl, globals, store)
-    }));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(store)));
     store.erasure_scope = None;
     store.in_type = false;
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
@@ -3387,7 +3498,7 @@ fn checked_codomain(mut ty: &Term) -> &Term {
 
 /// Evaluate a checked type by the same interpreter path as a source type term.
 pub fn checked_type_value(ty: &Term, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
-    eval(&[], ty, globals, store)
+    eval_type(&[], ty, globals, store)
 }
 
 /// Extract exactly the parameter slots of an unindexed checked family.
@@ -3611,8 +3722,9 @@ fn reduce_safe_bytes_primitive(
 
 /// Reduce a registered primitive with access to its elaborated result type.
 /// Safe Bytes primitives need that type to construct real `Option`/`Result`
-/// values; the legacy pure `prim_reduce` helper deliberately has no global
-/// environment and therefore cannot manufacture constructor identities.
+/// values, and comparisons to construct a `Bool`; the legacy pure `prim_reduce`
+/// helper deliberately has no global environment and therefore cannot
+/// manufacture constructor identities.
 pub fn prim_reduce_elaborated(
     symbol: &str,
     args: &[EvalVal],
@@ -3620,7 +3732,8 @@ pub fn prim_reduce_elaborated(
     store: &mut EvalStore,
 ) -> EvalVal {
     require_primitive_nat_identity(args, store.checked_nat_ids());
-    if is_safe_constructor_primitive(symbol) {
+    let answer = prim_decide(symbol, args);
+    if answer.is_some() || is_safe_constructor_primitive(symbol) {
         // A same-spelled source declaration can replace `elab.globals[symbol]`.
         // The checked kernel primitive retains its registry identity instead.
         let mut ids = elab.env.decls().filter_map(|decl| match decl {
@@ -3634,7 +3747,10 @@ pub fn prim_reduce_elaborated(
         let (Some(id), None) = (ids.next(), ids.next()) else {
             return EvalVal::Neutral;
         };
-        reduce_safe_bytes_primitive(id, symbol, args, &elab.env, store)
+        match answer {
+            Some(answer) => decided_bool(id, symbol, answer, &elab.env),
+            None => reduce_safe_bytes_primitive(id, symbol, args, &elab.env, store),
+        }
     } else {
         prim_reduce_inner(symbol, args)
     }
@@ -6281,13 +6397,11 @@ fn decode_stream(value: &EvalVal, ids: &ConsoleIds) -> Option<ConsoleStream> {
     }
 }
 
-/// Decode a host `Bool` operand. A literal `True` or `False` arrives as its
-/// constructor node and a primitive's result (`eq_int`, `not_bool`, ...) as
-/// the `EvalVal::Bool` immediate; both are the same `Bool`. Every other value
-/// is a malformed request.
+/// Decode a host `Bool` operand: one of the two constructors, whether the
+/// program wrote it or a primitive computed it. Every other value is a
+/// malformed request.
 fn decode_bool(value: &EvalVal, ids: &ConsoleIds) -> Option<bool> {
     match value {
-        EvalVal::Bool(b) => Some(*b),
         EvalVal::Ctor { id, .. } if *id == ids.true_id => Some(true),
         EvalVal::Ctor { id, .. } if *id == ids.false_id => Some(false),
         _ => None,
@@ -9325,8 +9439,6 @@ fn ctor_arity(id: GlobalId, globals: &GlobalEnv) -> usize {
 /// Arity of a known primitive operation.
 fn prim_arity(symbol: &str) -> usize {
     match symbol {
-        "not_bool" => 1,
-        "and_bool" | "or_bool" => 2,
         "add_int" | "sub_int" | "mul_int" | "div_int" | "mod_int" | "eq_int" | "leq_int" => 2,
         "add_float" | "sub_float" | "mul_float" | "div_float" | "eq_float" => 2,
         "add_float32" | "eq_float32" => 2,
@@ -9759,17 +9871,15 @@ mod px5b_effect_observation_tests {
         }
     }
 
-    // Promise class: durable invariant. MEASURED: immediate and constructor
-    // Bools decode to their values; an Int and a different constructor refuse.
-    // CLAIMED: the host Bool decoder accepts both Bool representations but
-    // does not coerce non-Bools. THE GAP: synthetic IDs, no dispatch or I/O.
+    // Promise class: durable invariant. MEASURED: each Bool constructor decodes
+    // to its value; an Int and a different constructor refuse. CLAIMED: the
+    // host Bool decoder reads a Bool and does not coerce non-Bools. THE GAP:
+    // synthetic IDs, no dispatch or I/O.
     #[test]
-    fn host_bool_operand_accepts_both_representations_and_refuses_non_bools() {
+    fn host_bool_operand_accepts_its_constructors_and_refuses_non_bools() {
         let ids = console_ids();
         let mut store = EvalStore::without_checked_nat();
         let cases = [
-            (EvalVal::Bool(true), Some(true)),
-            (EvalVal::Bool(false), Some(false)),
             (make_ctor(ids.true_id, vec![], &mut store), Some(true)),
             (make_ctor(ids.false_id, vec![], &mut store), Some(false)),
             (EvalVal::Int(1), None),
@@ -10991,11 +11101,11 @@ mod px5b_effect_observation_tests {
             let inode = &args[1];
             assert_eq!(eval_to_bigint(inode), Some(BigInt::from(value)));
             assert_eq!(
-                prim_reduce(
+                prim_decide(
                     "eq_int",
                     &[inode.clone(), EvalVal::BigInt(BigInt::from(EDGE))],
                 ),
-                EvalVal::Bool(expected),
+                Some(expected),
             );
         }
     }
@@ -12798,10 +12908,7 @@ mod f1_bignum_tests {
         // "reduces identically": the reconstructed value behaves like the
         // original under further reduction.
         assert!(eval_vals_eq(&result, &reconstructed));
-        assert_eq!(
-            prim_reduce("eq_int", &[result, reconstructed]),
-            EvalVal::Bool(true)
-        );
+        assert_eq!(prim_decide("eq_int", &[result, reconstructed]), Some(true));
     }
 
     // Exercises content-address dedup stability across arithmetic paths.

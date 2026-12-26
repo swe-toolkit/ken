@@ -70,6 +70,9 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 //   - Removing the filter CONSISTENTLY from both loops leaves the row GREEN.
 //     Nothing here reads the Ken program's view of its environment.
 //
+// Both loops have since come to ask one function, `pair_separator`, and
+// `cat_cli_run_environment` reads the program's view.
+//
 // The first mutation is what makes the second conclusive: deleting a branch
 // that is never taken cannot change the arena accounting, so the red proves the
 // filter branch is TAKEN on this row's path. The second green is therefore

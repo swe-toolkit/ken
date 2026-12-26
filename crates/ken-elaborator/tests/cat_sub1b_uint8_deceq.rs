@@ -100,7 +100,6 @@ fn eval_bytes_deceq(
         store,
     );
     match value {
-        EvalVal::Bool(value) => value,
         EvalVal::Ctor { id, .. } if id == env.globals["True"] => true,
         EvalVal::Ctor { id, .. } if id == env.globals["False"] => false,
         other => panic!("expected Bool decision, got {other:?}"),

@@ -59,6 +59,78 @@ fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial
   The twin separates a defect that discards unread computation from a defect
   in division itself.
 
+## runtime/evaluation/bool-and-evaluates-unneeded-right
+
+- spec: `42 §2`, `18a §5.4`, `33 §6.1`, `45 §4`.
+- promise class: durable invariant.
+- given: run this program in the interpreter and as a native executable. The
+  first argument `x` makes the divisor zero; the control argument `xxx` makes
+  it two.
+
+```ken
+program capabilities FS APartial
+
+import Capability.Process.Exit (host_pure)
+import Core.Classes.LawfulClasses (bool_and)
+
+proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode visits [FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 255);
+        Cons first _ ↦
+          let divisor = sub_int (bytes_length first) 1 in
+          match bool_and False (eq_int (div_int 14 divisor) 7) {
+            True ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+            False ↦ host_pure APartial ExitCode ExitCode.Success
+          }
+      }
+  }
+```
+
+- expect: with `x`, both lanes fault at runtime while evaluating the right
+  operand. With `xxx`, the right operand is `True`, `bool_and` returns `False`,
+  and both lanes complete normally.
+- why: a short-circuiting call would skip the faulting right operand and
+  complete the `x` row as `False`.
+
+## runtime/evaluation/bool-or-evaluates-unneeded-right
+
+- spec: `42 §2`, `18a §5.4`, `33 §6.1`, `45 §4`.
+- promise class: durable invariant.
+- given: run this program in the interpreter and as a native executable. The
+  first argument `x` makes the divisor zero; the control argument `xxx` makes
+  it two.
+
+```ken
+program capabilities FS APartial
+
+import Capability.Process.Exit (host_pure)
+import Core.Classes.LawfulClasses (bool_or)
+
+proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode visits [FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 255);
+        Cons first _ ↦
+          let divisor = sub_int (bytes_length first) 1 in
+          match bool_or True (eq_int (div_int 14 divisor) 7) {
+            True ↦ host_pure APartial ExitCode ExitCode.Success;
+            False ↦ host_pure APartial ExitCode (ExitCode.Failure 2)
+          }
+      }
+  }
+```
+
+- expect: with `x`, both lanes fault at runtime while evaluating the right
+  operand. With `xxx`, the right operand is `True`, `bool_or` returns `True`,
+  and both lanes complete normally.
+- why: a short-circuiting call would skip the faulting right operand and
+  complete the `x` row as `True`.
+
 ## runtime/evaluation/strict-fault-precedes-later-effect
 
 - spec: `42 §2` and `§6.4`, `45 §4`, `18a §5.2` (`div_int`), `§5.7`
@@ -148,6 +220,60 @@ proc main
   status 3. The same effects are reachable, and the control fixes their order.
 - why: this pins a nonempty prefix independently of the terminal fault. A
   backend that moves the fault before `p` or after `x` fails the same test.
+
+## runtime/evaluation/type-argument-does-not-fault-but-adjacent-value-does
+
+- spec: `42 §2` and `§3.2`; `18a §5.2` (`div_int`).
+- given: a type argument contains a division by zero. The adjacent value
+  argument also uses `div_int`, but its divisor is `2` in the first run.
+  Use writable stdout and capture its bytes in both lanes.
+
+```ken
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+data Indexed : Int → Type where {
+  MkIndexed : (index : Int) → Indexed index
+}
+
+fn pick (_t : Type) (_n : Int) : Int = 1
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  let answer =
+    pick (Indexed (div_int 6 0)) (div_int 6 2)
+  in
+    host_bind
+      APartial
+      (Result IOError Unit)
+      ExitCode
+      (host_console
+        APartial
+        (Result IOError Unit)
+        (write
+          ConsoleStream.Stdout
+          (bytes_encode
+            (match eq_int answer 1 {
+              True ↦ "1";
+              False ↦ "wrong"
+            }))))
+      (λ_. host_pure APartial ExitCode ExitCode.Success)
+```
+
+- expect: both lanes complete normally and write exactly `1` (no newline).
+- control: change only the adjacent value argument to `div_int 6 0`, leaving
+  the type argument unchanged. Both lanes fault on the zero divisor before
+  writing the result. A build refusal or unrelated trap does not count.
+- why: neither argument is read by `pick`, but only the type is outside
+  the strict fault rule. Forcing the type would fail the first run; ignoring
+  the fault in the adjacent value would fail the control.
+- clean-room record: `42 §2`, `§3.2`, and ruling `evt_aqrdt8jcz3tr`;
+  no reference implementations consulted.
 
 ## Coverage boundary
 

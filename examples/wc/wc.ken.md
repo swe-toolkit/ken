@@ -56,6 +56,8 @@ import Capability.Filesystem.Authority (file_metadata)
 
 import Capability.Parsing.Numeric (render_decimal)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.ErrorText (io_error_errno, io_error_text, resource_io_error)
@@ -83,6 +85,8 @@ import Data.Collections.Derived (filter, list_append)
 
 import Data.Filesystem.Metadata (metadata_kind, metadata_size)
 
+import Data.Sums.Combinators (is_some)
+
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
@@ -96,25 +100,12 @@ proc main
       match input {
         MkProcessInput argv env _ ↦
           let posix : Bool =
-            is_set b"POSIXLY_CORRECT" env
+            is_some Bytes (environment_value b"POSIXLY_CORRECT" env)
           in
             match read_options posix no_settings argv {
               Err ending ↦ finish_early ending;
               Ok settings ↦ wc_settled cap posix settings
             }
-      }
-  }
-
-fn is_set (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦
-          match bytes_deceq_eq key name {
-            True ↦ True;
-            False ↦ is_set name rest
-          }
       }
   }
 ```
@@ -1577,12 +1568,9 @@ ms with `-l`, 0.32 ms with `-w` or `-L`, and 0.39 ms with no option.
 - **`Data.Text.Lines.Counts` does not fit.** Its separators do not include 0xA0
   and it has no line width, so the scans are written here. For
   `POSIXLY_CORRECT` they count what `count_bytes` counts.
-- **One pattern in each `match` for a lookup.** In `is_set`, the arm
-  `Cons (MkProd key _) rest` would double the time of a `ken run` for each
-  further entry of the environment.
 - **`ken fmt` refuses a `match` on a `match` in parentheses.** The program
   checks, but the formatter stops with
   `formatter output does not parse: expected RParen, found RBrace`.
   `words_after` and `widths_after` are functions of their own for that reason.
-- **Copied code.** The option loop follows `examples/cat`, and `is_set` follows
-  `examples/env`. No catalog package holds an option parser.
+- **Copied code.** The option loop follows `examples/cat`. No catalog package holds
+  an option parser.

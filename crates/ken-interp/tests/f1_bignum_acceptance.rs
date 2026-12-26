@@ -7,7 +7,7 @@
 //! AC3 (store round-trip) needs the crate-private
 //! `to_rt`/`intern` producer and lives in `src/eval.rs`'s own test module.
 
-use ken_interp::eval::{prim_reduce, EvalVal};
+use ken_interp::eval::{prim_decide, prim_reduce, EvalVal};
 use num_bigint::BigInt;
 
 /// Construct `2^n` as an `EvalVal` via `Shl` — a test-input constructor,
@@ -175,8 +175,8 @@ fn f1_oracle_eq_int_boundary() {
     let a = pow2(128);
     let b = pow2(128);
     assert_eq!(
-        prim_reduce("eq_int", &[a, b]),
-        EvalVal::Bool(true),
+        prim_decide("eq_int", &[a, b]),
+        Some(true),
         "eq_int (2^128) (2^128) must be true"
     );
 
@@ -186,8 +186,8 @@ fn f1_oracle_eq_int_boundary() {
         other => panic!("expected BigInt, got {:?}", other),
     };
     assert_eq!(
-        prim_reduce("eq_int", &[a, b]),
-        EvalVal::Bool(false),
+        prim_decide("eq_int", &[a, b]),
+        Some(false),
         "eq_int (2^128) (2^128 + 1) must be false — no truncated-residue collapse"
     );
 }

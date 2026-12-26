@@ -756,6 +756,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **Other options** print the usage line and exit 1, where GNU names an
   unknown option and exits 1. GNU accepts `--tabs N` with a space, shortened
   long names such as `--tab=4`, `--help` and `--version`; the tool does not.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `unexpand f -a` looks for a file `-a`.
 - **Large sizes.** A size below 2^63 that is too large to build as a `Nat`
   does not finish. GNU stops with `memory exhausted`.
 - **A failed write** exits 3 without a message for stdout. GNU exits 1 and

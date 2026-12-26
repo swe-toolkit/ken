@@ -238,7 +238,6 @@ fn same_ground(globals: &GlobalEnv, nat: &CheckedNatIds, lhs: &EvalVal, rhs: &Ev
                 .all(|(x, y)| same_ground(globals, nat, x, y));
     }
     match (lhs, rhs) {
-        (EvalVal::Bool(a), EvalVal::Bool(b)) => a == b,
         (EvalVal::Pair { fst: a, snd: b, .. }, EvalVal::Pair { fst: x, snd: y, .. }) => {
             same_ground(globals, nat, a, x) && same_ground(globals, nat, b, y)
         }
@@ -272,7 +271,7 @@ fn observe(env: &mut ElabEnv, label: &str, ty: &str, observed: &str, expected: &
     let mut store = EvalStore::for_prelude(&env.prelude_env);
     store
         .num_values
-        .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));
+        .insert(env.class_env.record_nil_val_id, EvalVal::Int(0));
     let lhs = eval(&[], &lhs, &env.env, &mut store);
     let rhs = eval(&[], &rhs, &env.env, &mut store);
     assert!(

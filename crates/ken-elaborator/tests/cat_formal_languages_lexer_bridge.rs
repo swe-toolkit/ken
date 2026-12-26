@@ -241,7 +241,6 @@ fn bool_value(env: &ElabEnv, value: &EvalVal) -> bool {
         {
             false
         }
-        EvalVal::Bool(value) => *value,
         other => panic!("expected Bool constructor, got {other:?}"),
     }
 }

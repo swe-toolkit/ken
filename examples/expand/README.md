@@ -71,6 +71,8 @@ more. Those bullets say so.
 - GNU accepts a tab size as an option of its own, `-N`: on `a` HT `b` LF,
   `-4` prints `a   b` LF and exits 0, as `-t 4` does. The tool refuses `-N`
   with the usage line and exit 2.
+- The tool ignores `POSIXLY_CORRECT`. With it GNU ends the options at the first
+  operand, so `expand FILE -t4` looks for a file `-t4`.
 - GNU exits 1 for `-t 0`, a size that is not a number, a missing size and
   any unknown option. The tool exits 2 with the usage line, keeping head's
   scheme. GNU also accepts `-t +4` and an empty `-t ''`, which the tool

@@ -102,7 +102,7 @@ base-ten accumulator.
 
 ```ken
 pub fn char_to_digit (c : Char) : Option Int =
-  match and_bool (leq_int (48 : Int) (charToInt c)) (leq_int (charToInt c) (57 : Int)) {
+  match bool_and (leq_int (48 : Int) (charToInt c)) (leq_int (charToInt c) (57 : Int)) {
     True ↦ Some Int (sub_int (charToInt c) (48 : Int));
     False ↦ None Int
   }

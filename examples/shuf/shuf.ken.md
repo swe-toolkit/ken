@@ -62,6 +62,8 @@ import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_console, host_entropy, host_pure)
 
 import Capability.System.Buffer (BufferHandle)
@@ -100,6 +102,8 @@ import Data.Collections.Derived (count, count_cons, map, Perm, sort)
 
 import Data.Numeric.Nat.Arithmetic (add, mul)
 
+import Data.Sums.Combinators (is_some)
+
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
@@ -112,22 +116,13 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match settled (read_options (has_name b"POSIXLY_CORRECT" env) no_settings argv) {
+          match settled
+            (read_options
+              (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
+              no_settings
+              argv) {
             Err problem ↦ complain problem;
             Ok job ↦ run_job cap job
-          }
-      }
-  }
-
-fn has_name (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦
-          match bytes_deceq_eq key name {
-            True ↦ True;
-            False ↦ has_name name rest
           }
       }
   }

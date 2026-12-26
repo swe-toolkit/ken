@@ -335,7 +335,6 @@ fn same_ground(globals: &GlobalEnv, lhs: &EvalVal, rhs: &EvalVal) -> bool {
                     .zip(&ys[params..])
                     .all(|(x, y)| same_ground(globals, x, y))
         }
-        (EvalVal::Bool(a), EvalVal::Bool(b)) => a == b,
         (EvalVal::Pair { fst: a, snd: b, .. }, EvalVal::Pair { fst: x, snd: y, .. }) => {
             same_ground(globals, a, x) && same_ground(globals, b, y)
         }
@@ -360,7 +359,7 @@ fn eval_row(env: &mut ElabEnv, label: &str, ty: &str, lhs: &str, rhs: &str) {
             .stack_size(EVAL_STACK_BYTES)
             .spawn_scoped(scope, move || {
                 let mut store = EvalStore::for_prelude(prelude);
-                store.num_values.insert(nil_record, EvalVal::Bool(false));
+                store.num_values.insert(nil_record, EvalVal::Int(0));
                 let lhs = eval(&[], &lhs, globals, &mut store);
                 let rhs = eval(&[], &rhs, globals, &mut store);
                 assert!(

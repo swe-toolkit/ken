@@ -320,7 +320,7 @@ fn make_store(env: &ElabEnv) -> EvalStore {
     }
     store
         .num_values
-        .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));
+        .insert(env.class_env.record_nil_val_id, EvalVal::Int(0));
     store.list_char_ids = Some(ListCharIds {
         nil_id: env.prelude_env.nil_id,
         cons_id: env.prelude_env.cons_id,
@@ -328,9 +328,8 @@ fn make_store(env: &ElabEnv) -> EvalStore {
     store
 }
 
-/// The checked `True` and `False` constructor identities. A primitive such as
-/// `eq_int` returns an immediate `Bool`, a source constructor a `Ctor`; both
-/// denote the same Boolean.
+/// The checked `True` and `False` constructor identities, which computed and
+/// written Booleans share.
 #[derive(Clone, Copy)]
 struct Booleans {
     true_id: GlobalId,
@@ -339,7 +338,6 @@ struct Booleans {
 
 fn as_bool(booleans: Booleans, value: &EvalVal) -> Option<bool> {
     match value {
-        EvalVal::Bool(b) => Some(*b),
         EvalVal::Ctor { id, args, .. } if args.is_empty() && *id == booleans.true_id => Some(true),
         EvalVal::Ctor { id, args, .. } if args.is_empty() && *id == booleans.false_id => {
             Some(false)

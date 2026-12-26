@@ -59,6 +59,8 @@ import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle)
@@ -118,11 +120,11 @@ data Rules = MkRules Bool Bool
 
 fn rules_of (env : List (Prod Bytes Bytes)) : Rules =
   MkRules
-    (match variable b"POSIXLY_CORRECT" env {
+    (match environment_value b"POSIXLY_CORRECT" env {
       None ↦ False;
       Some _ ↦ True
     })
-    (match variable b"_POSIX2_VERSION" env {
+    (match environment_value b"_POSIX2_VERSION" env {
       None ↦ True;
       Some text ↦
         match number_of text {
@@ -134,19 +136,6 @@ fn rules_of (env : List (Prod Bytes Bytes)) : Rules =
             }
         }
     })
-
-fn variable (name : Bytes) (env : List (Prod Bytes Bytes)) : Option Bytes =
-  match env {
-    Nil ↦ None Bytes;
-    Cons entry rest ↦
-      match entry {
-        MkProd key value ↦
-          match bytes_deceq_eq key name {
-            True ↦ Some Bytes value;
-            False ↦ variable name rest
-          }
-      }
-  }
 ```
 
 ## Options and operands

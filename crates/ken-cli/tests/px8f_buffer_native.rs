@@ -340,8 +340,10 @@ fn assert_retained_result_closure_population(stderr: &str, mode: &str) {
             RetainedResultClosureOwner::Specialization(owner) => Some((owner, row)),
         })
         .collect::<Vec<_>>();
-    assert_eq!(predeclared, 4, "{mode}: fixed fixture predeclared rows");
-    assert_eq!(specialized.len(), 2, "{mode}: fixed fixture nested rows");
+    // The read is at a literal offset, whose check reduces while compiling, so
+    // each of the fixture's three predeclared rows has one row nested in it.
+    assert_eq!(predeclared, 3, "{mode}: fixed fixture predeclared rows");
+    assert_eq!(specialized.len(), 3, "{mode}: fixed fixture nested rows");
     for (source_target, child) in specialized {
         let parents = rows
             .iter()
@@ -618,7 +620,12 @@ fn retained_unit_call_target_mutations_are_inert_without_graph_claims() {
 /// Promise class: durable invariant. The admitted proof population is exactly
 /// the planner's typed continuation-result relation for this occurrence, and
 /// its capture run is positional (`spec/40-runtime/45-native-backend.md`
-/// sections 3.2 and 7).
+/// sections 3.2 and 7). Each of the nine faults below is refused.
+///
+/// The number of rows, three predeclared with one nested row each, is a
+/// transition sentinel for this fixture only. Revisit it when a lawful change
+/// moves code of WRITE_ALL between functions. It was four and two before the
+/// check of a literal read offset reduced while compiling.
 ///
 /// MEASURED: the same real px8f compile accepts the exact population, while
 /// dropping, duplicating, substituting real owner/body/field/target rows,
@@ -629,14 +636,14 @@ fn retained_unit_call_target_mutations_are_inert_without_graph_claims() {
 /// original neighbors descended from retired WRITE_ALL slot 7). Scratch
 /// M-B1A restores 42 applications and the original proof-widening refusal.
 /// Each malformed child still reports the fixture's six unique proof rows,
-/// exact descending capture runs, and both nested parent-target/body joins.
+/// exact descending capture runs, and all three nested parent-target/body joins.
 /// CLAIMED: only the exact result/constructor/field/closure/body/capture/target
 /// tuple and its joined static call edge may acquire the existing M4 environment
 /// representation. Handler-owned Deferred continuations no longer cross this
 /// boundary; their replacement control is
 /// `handler_owned_deferred_response_controls_are_load_bearing`.
-/// THE GAP: the fixed fixture supplies four predeclared and two nested rows,
-/// but no captured neighbor for the widening mutation under B1a. Its guard
+/// THE GAP: the fixed fixture supplies three predeclared rows with one nested
+/// row each, but no captured neighbor for the widening mutation under B1a. Its guard
 /// has no known B1a population; Steward decides deletion versus a witness.
 /// Other assertions identify typed relations, never planner allocation ids.
 #[test]

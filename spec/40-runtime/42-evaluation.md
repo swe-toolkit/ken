@@ -129,7 +129,8 @@ position raises a runtime fault, it propagates even when the position's
 value would be unread. An unhandled fault ends execution without a result
 in every lane. A specified handler still applies; `unknown` and ordinary
 error values such as `Result` constructors are not runtime faults. This rule
-does not force erased positions, untaken branches, or unforced thunks.
+does not force erased positions, types (§3.2), untaken branches, or
+unforced thunks.
 
 Resource exhaustion (`43 §2`, case 5) is outside this rule. Conforming
 runtimes may use different amounts of storage (`44 §2`), so lanes need not
@@ -221,6 +222,13 @@ follows the same rule. Classification never follows the term's `Eq`/`refl` spell
 The runtime erasure rule and plan are **deferred — W3**
 (`LANG-REFINEMENT-PROOF-ERASURE`); missing classification refuses, not
 falling back to relevant CBV.
+
+A term whose checked type reduces to a sort, or to a function type ending
+in a sort, is a type, not a computation. The interpreter evaluates such a
+term only to let casts compare types. A partial primitive applied outside
+its domain during that evaluation is stuck and raises no runtime fault.
+A type that has no value does not make its containing value `unknown`.
+A value argument passed alongside a type argument remains strict.
 
 A refinement `{x:A|φ}` is a checked kernel `Σ(x:A).φ x : Type`, with
 `φ x : Ω` (`../20-verification/21 §2`, `13 §4`). Its pair is the

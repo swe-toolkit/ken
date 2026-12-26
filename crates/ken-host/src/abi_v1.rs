@@ -645,6 +645,7 @@ struct ProcessContext {
     capabilities: CapabilityTableV1,
     resources: crate::ResourceTableV1,
     response_arena: Vec<Box<[u8]>>,
+    /// The host calls so far, for `observation`. Empty if there is none.
     effect_trace: Vec<EffectEvent>,
     observation: Option<std::fs::File>,
     plan_hash: u64,
@@ -1784,8 +1785,19 @@ impl ProcessContext {
         &mut self,
         settlements: Vec<crate::ResourceSettlementObservationV1>,
     ) {
-        for settlement in &settlements {
-            crate::append_settlement_event(&mut self.effect_trace, settlement);
+        self.record(|trace| {
+            for settlement in &settlements {
+                crate::append_settlement_event(trace, settlement);
+            }
+        });
+    }
+
+    /// Lets `append` add to the trace, if an observation was asked for. An event
+    /// holds a copy of all that a call wrote or read, so without this condition a
+    /// run would grow by what it writes.
+    fn record(&mut self, append: impl FnOnce(&mut Vec<EffectEvent>)) {
+        if self.observation.is_some() {
+            append(&mut self.effect_trace);
         }
     }
 }
@@ -3469,7 +3481,7 @@ pub unsafe extern "C" fn ken_host_dispatch_v1(
     let Ok(result) = result else {
         return -3;
     };
-    crate::append_dispatch_events(&mut context.effect_trace, op, request, &result);
+    context.record(|trace| crate::append_dispatch_events(trace, op, request, &result));
     // SAFETY: generated code supplies an aligned writable HostReplyV1 slot.
     let token = result.resource_token;
     set_reply(
@@ -3559,7 +3571,7 @@ mod tests {
             resources: crate::ResourceTableV1::default(),
             response_arena: Vec::new(),
             effect_trace: Vec::new(),
-            observation: None,
+            observation: Some(std::fs::File::create("/dev/null").unwrap()),
             plan_hash: 7,
             capability: CapabilityTokenV1::from_erased_identity(0),
             region_end: None,
@@ -4446,7 +4458,7 @@ mod tests {
         std::os::unix::fs::symlink("file.bin", directory.join("listing/link")).unwrap();
         std::fs::write(directory.join("remove.bin"), b"remove").unwrap();
         std::fs::create_dir(directory.join("empty-dir")).unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
 
         let reply = || HostReplyV1 {
             tag: u64::MAX,
@@ -5194,7 +5206,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("data.bin"), b"before").unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
         let path = b"data.bin";
         let bytes = [0xff, 0, b'x'];
         let request = FsAppendFileRequestV1 {
@@ -5277,7 +5289,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(directory.join("known-dir")).unwrap();
         std::fs::write(directory.join("known.bin"), b"five!").unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
 
         for (index, (path, expected_kind)) in [
             (b"known.bin".as_slice(), crate::FsNodeKindV1::File),
@@ -5372,7 +5384,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("known.bin"), b"five!").unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
         let path = b"known.bin".as_slice();
         let request = FsPathRequestV1 {
             capability: initialized.capability,
@@ -6571,7 +6583,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("a.bin"), b"original").unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
         let source = b"a.bin";
         let destination = b"b.bin";
         let request = FsRenameRequestV1 {
@@ -6691,7 +6703,7 @@ mod tests {
             std::env::temp_dir().join(format!("ken-clock-wall-native-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
         let request = UnitRequestV1 { reserved: 0 };
         let mut reply = HostReplyV1 {
             tag: u64::MAX,
@@ -6744,6 +6756,55 @@ mod tests {
         );
 
         unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Promise class: durable invariant. An event keeps a copy of what its call
+    /// wrote or read, so a run that nobody observes keeps none: not of a call, and
+    /// not of a release at the end.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn calls_and_releases_are_recorded_only_for_an_observation() {
+        let directory =
+            std::env::temp_dir().join(format!("ken-record-only-observed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("held"), b"held").unwrap();
+        let root = crate::open_root(&crate::RootPath::new(&directory).unwrap()).unwrap();
+        let leaf = crate::PathComponent::new(b"held").unwrap();
+        for (initialized, expected) in [
+            (context(&directory), &[][..]),
+            (
+                observed_context(&directory),
+                &[HostOpV1::ClockWallNow, HostOpV1::ResourceRelease][..],
+            ),
+        ] {
+            let request = UnitRequestV1 { reserved: 0 };
+            let mut reply = std::mem::MaybeUninit::<HostReplyV1>::zeroed();
+            let status = unsafe {
+                ken_host_dispatch_v1(
+                    initialized.context,
+                    u64::from(HostOpV1::ClockWallNow as u16),
+                    std::ptr::from_ref(&request).cast(),
+                    std::mem::size_of::<UnitRequestV1>(),
+                    reply.as_mut_ptr().cast(),
+                )
+            };
+            assert_eq!(status, 0);
+            let context = unsafe { &mut *initialized.context.cast::<ProcessContext>() };
+            let owner = crate::open_resource_at_v1(&root, &leaf, crate::OpenRequest::Read).unwrap();
+            context
+                .resources
+                .insert_fs_handle_without_provenance_for_test(owner, crate::RightSet::METADATA);
+            context.finalize_resources(false);
+            let recorded: Vec<HostOpV1> = context
+                .effect_trace
+                .iter()
+                .map(|event| event.operation)
+                .collect();
+            assert_eq!(recorded, expected);
+            unsafe { ken_host_invocation_v1_destroy(initialized.context) };
+        }
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -7093,6 +7154,18 @@ mod tests {
     }
 
     fn context(directory: &std::path::Path) -> HostInitResultV1 {
+        context_with_observation(directory, b"")
+    }
+
+    /// A context that records its calls. The observation itself goes nowhere.
+    fn observed_context(directory: &std::path::Path) -> HostInitResultV1 {
+        context_with_observation(directory, b"/dev/null")
+    }
+
+    fn context_with_observation(
+        directory: &std::path::Path,
+        observation_path: &[u8],
+    ) -> HostInitResultV1 {
         #[cfg(target_os = "linux")]
         let cwd = {
             use std::os::unix::ffi::OsStrExt;
@@ -7125,8 +7198,8 @@ mod tests {
                 1,
                 crate::TARGET_ABI_MANIFEST_HASH.as_ptr(),
                 crate::HOST_EFFECT_ABI_V1_HASH.as_ptr(),
-                std::ptr::null(),
-                0,
+                observation_path.as_ptr(),
+                observation_path.len(),
                 &mut result,
             )
         };
@@ -7510,7 +7583,7 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("ken-px5-malformed-token-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
         assert!(!initialized.context.is_null());
         let path = b"must-not-be-read";
         let request = FsReadFileRequestV1 {
@@ -7581,7 +7654,7 @@ mod tests {
             std::process::id()
         ));
         std::fs::create_dir_all(&directory).unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
 
         let allocate = BufferAllocateRequestV1 { capacity: 1 };
         let mut reply = HostReplyV1 {
@@ -7671,7 +7744,7 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("ken-mapping-malformed-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
         let mut reply = HostReplyV1 {
             tag: u64::MAX,
             detail: u64::MAX,
@@ -7771,7 +7844,7 @@ mod tests {
             std::env::temp_dir().join(format!("ken-px13-invalid-mode-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("mode.bin"), b"retained").unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
         assert!(!initialized.context.is_null());
         let path = b"mode.bin";
         let request = FsChangeModeRequestV1 {
@@ -7878,7 +7951,7 @@ mod tests {
             std::process::id()
         ));
         std::fs::create_dir_all(&directory).unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
         let mut reply = HostReplyV1 {
             tag: u64::MAX,
             detail: u64::MAX,
@@ -8139,7 +8212,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("held.bin"), b"held-resource").unwrap();
-        let initialized = context(&directory);
+        let initialized = observed_context(&directory);
         let path = b"held.bin";
         let open = FsOpenRequestV1 {
             capability: initialized.capability,

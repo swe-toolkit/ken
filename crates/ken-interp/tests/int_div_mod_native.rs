@@ -172,7 +172,7 @@ fn nonzero_core_calls_evaluate_and_wrong_operand_shapes_do_not_fabricate_ints() 
             BigInt::from(expected)
         );
         assert_eq!(
-            prim_reduce(symbol, &[EvalVal::Bool(true), EvalVal::Int(2)]),
+            prim_reduce(symbol, &[EvalVal::Float(1.0), EvalVal::Int(2)]),
             EvalVal::Neutral,
             "wrongly typed raw primitive operands stay stuck"
         );

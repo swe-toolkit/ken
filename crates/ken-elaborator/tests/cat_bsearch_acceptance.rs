@@ -79,7 +79,7 @@ fn evaluate_bool(env: &ElabEnv, name: &str) -> bool {
     let mut store = EvalStore::for_prelude(&env.prelude_env);
     store
         .num_values
-        .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));
+        .insert(env.class_env.record_nil_val_id, EvalVal::Int(0));
     match eval(&[], body, &env.env, &mut store) {
         EvalVal::Ctor { id, .. } if id == env.numeric_env.bool_true_id => true,
         EvalVal::Ctor { id, .. } if id == env.numeric_env.bool_false_id => false,

@@ -316,9 +316,12 @@ fn px10_live_alternative_writer_returns_through_host_binder_fields() {
     assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 795, 801);
 }
 
-/// Transition sentinel for the BC host-route population: four emitted copies
+/// Transition sentinel for the BC host-route population: three emitted copies
 /// of the checked field site must return, not seal. Revisit on a lawful
-/// change to the specialization population. The recorder observes successful
+/// change to the specialization population. The match around the site is
+/// lowered four times in one specialization. The fourth is over a `Ret` which
+/// that function just built, so its `Vis` case, where the fourth copy stood,
+/// is never lowered. The recorder observes successful
 /// lowering through the resume site, not execution of the generated edge.
 fn assert_returning_binder_fields(
     name: &'static str, source: &'static str, match_origin: u32, construct_origin: u32,
@@ -330,7 +333,7 @@ fn assert_returning_binder_fields(
         assert!(observed.seals.is_empty(), "{name}: {observed:?}");
         assert_eq!(observed.returns, [ken_runtime::CarriedBinderFieldSite {
             match_origin, construct_origin, field: 1,
-        }; 4]);
+        }; 3]);
     });
 }
 

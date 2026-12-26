@@ -310,14 +310,63 @@ pub(super) fn oriented_subcontinuation_plan_for_program(
         .collect::<Vec<_>>();
     match candidates.as_slice() {
         [] => Ok(None),
-        [bytes] => crate::OrientedSubcontinuationPlanV1::decode(bytes)
-            .map(Some)
-            .map_err(|reason| unsupported(LoweringCause::Admission, "OrientedSubcontinuationPlanV1", reason)),
+        [bytes] => {
+            let plan = crate::OrientedSubcontinuationPlanV1::decode(bytes).map_err(|reason| {
+                unsupported(LoweringCause::Admission, "OrientedSubcontinuationPlanV1", reason)
+            })?;
+            require_recursion_groups(program, &plan)?;
+            Ok(Some(plan))
+        }
         _ => Err(unsupported(LoweringCause::Admission,
             "OrientedSubcontinuationPlanV1",
             "checked package contains multiple oriented subcontinuation plans",
         )),
     }
+}
+
+/// Every recursive call that the plan checks names a group of the program, and
+/// its callee is a member of that group. The program's own record lists every
+/// member. The plan's rows do not: a member whose calls all go to functions
+/// without an oriented frame has none.
+///
+/// The caller is not checked. A row names the declaration that holds the
+/// marker, and a lifted thunk body is no member.
+fn require_recursion_groups(
+    program: &RuntimeProgram,
+    plan: &crate::OrientedSubcontinuationPlanV1,
+) -> Result<(), CraneliftBackendError> {
+    let refuse = |reason| {
+        unsupported(LoweringCause::PlannerInvariant, "OrientedSubcontinuationPlanV1", reason)
+    };
+    let groups = &program.erased_core.metadata.checked_core.recursion_metadata;
+    for call in &plan.recursive_calls {
+        let Some(group) = groups.get(&call.recursion_group) else {
+            return Err(refuse(
+                "checked recursive invocation names a recursion group the program does not have",
+            ));
+        };
+        if !group.group_members.contains(&call.callee) {
+            return Err(refuse(
+                "checked recursive invocation's callee is not a recursive member of its own \
+                 recursion group",
+            ));
+        }
+        if call.scc_index != group.scc_index as u64 {
+            return Err(refuse("checked recursion group disagrees about its scc index"));
+        }
+        // The codes erasure's caller gives a row
+        // (`CheckedRecursiveInvocationSeed`).
+        let admission = match group.admission {
+            crate::RuntimeRecursionAdmission::AcceptedStructural => Some(1),
+            crate::RuntimeRecursionAdmission::AcceptedSizeChange => Some(2),
+            crate::RuntimeRecursionAdmission::NonRecursive
+            | crate::RuntimeRecursionAdmission::Rejected => None,
+        };
+        if admission != Some(call.admission) {
+            return Err(refuse("checked recursion group disagrees about its admission"));
+        }
+    }
+    Ok(())
 }
 
 /// Coverage for the two plan extractors that bridge checked-package metadata
@@ -511,6 +560,173 @@ mod plan_extraction_tests {
             matches!(&err, CraneliftBackendError::Unsupported(u) if u.construct == "OrientedSubcontinuationPlanV1"),
             "expected an Unsupported(OrientedSubcontinuationPlanV1) decode failure, got {err:?}"
         );
+    }
+
+    // The recursion groups of a plan against the program's own record.
+    //
+    // Promise class: durable invariant.
+    // MEASURED: a plan with one checked call loads when the record lists the
+    // callee, also when the callee has no row of its own. It is refused, each
+    // time by the text of that fact, when the call names a group without a
+    // record, when the record leaves the callee out, and when index or
+    // admission differ. CLAIMED: a plan altered on its way to the backend does
+    // not reach lowering with a callee outside its group. THE GAP: the compiler
+    // makes the plan's group name and the record from one source, so a wrong
+    // group from the compiler is not seen here.
+
+    const A: &str = "decl:fixture::planning::a";
+    const B: &str = "decl:fixture::planning::b";
+    const GROUP: &str = "meta:fixture::planning::group";
+
+    fn answer() -> crate::CheckedAnswerInterfaceV1 {
+        let mut bytes = crate::CHECKED_ANSWER_INTERFACE_V1_HEADER.to_vec();
+        bytes.push(1);
+        crate::CheckedAnswerInterfaceV1::new(bytes).unwrap()
+    }
+
+    /// A plan in which only `a` has an oriented frame. `callers` each call `a`,
+    /// and nothing that `a` itself calls has a row.
+    fn plan_of_calls_to_a(callers: &[&str]) -> crate::OrientedSubcontinuationPlanV1 {
+        let mut frame = crate::OrientedSubcontinuationFramePlanV1 {
+            frame_id: 5,
+            segment_site_id: 5,
+            declaration: A.to_string(),
+            checked_occurrence_path: vec![0],
+            semantic_position: 5,
+            host_match_ordinal: None,
+            input_interface: answer(),
+            output_interface: answer(),
+            runtime_frame_fingerprint: 17,
+            occurrence_binding_fingerprint: 0,
+            control_witness: crate::OrientedControlWitnessV1::DistinguishedRoot,
+        };
+        frame.occurrence_binding_fingerprint =
+            crate::compiler_private_oriented_occurrence_binding_fingerprint(&frame);
+        let recursive_calls = callers
+            .iter()
+            .enumerate()
+            .map(|(id, caller)| {
+                let mut call = crate::CheckedRecursiveInvocationTemplateV1 {
+                    call_template_id: id as u64,
+                    declaration: caller.to_string(),
+                    checked_occurrence_path: vec![1, id as u64],
+                    callee: A.to_string(),
+                    level_instantiation: Vec::new(),
+                    recursion_group: GROUP.to_string(),
+                    scc_index: 3,
+                    admission: 2,
+                    arity: 1,
+                    local_telescope: Vec::new(),
+                    result_interface: answer(),
+                    callee_segments: vec![crate::CheckedCalleeSegmentV1 {
+                        segment_site_id: 5,
+                        frame_templates: vec![5],
+                    }],
+                    caller_interface: answer(),
+                    runtime_marker_locations: vec![crate::CheckedRuntimeMarkerLocationV1 {
+                        declaration: caller.to_string(),
+                        runtime_path: vec![1, id as u64],
+                    }],
+                    occurrence_binding_fingerprint: 0,
+                };
+                call.occurrence_binding_fingerprint =
+                    crate::compiler_private_recursive_call_binding_fingerprint(&call);
+                call
+            })
+            .collect();
+        crate::OrientedSubcontinuationPlanV1 {
+            frames: vec![frame],
+            recursive_calls,
+            ..oriented_plan()
+        }
+    }
+
+    /// `plan` with its first call edited and bound again, so that only the
+    /// comparison with the program can refuse it.
+    fn edited(
+        mut plan: crate::OrientedSubcontinuationPlanV1,
+        edit: fn(&mut crate::CheckedRecursiveInvocationTemplateV1),
+    ) -> crate::OrientedSubcontinuationPlanV1 {
+        let call = &mut plan.recursive_calls[0];
+        edit(call);
+        call.occurrence_binding_fingerprint =
+            crate::compiler_private_recursive_call_binding_fingerprint(call);
+        plan
+    }
+
+    /// The program's record of one group holds `members`, at index 3, accepted
+    /// by size change.
+    fn load(
+        plan: &crate::OrientedSubcontinuationPlanV1,
+        members: &[&str],
+    ) -> Result<Option<crate::OrientedSubcontinuationPlanV1>, CraneliftBackendError> {
+        let mut program =
+            program_with_checked_metadata(&[("decl:fixture::Main", plan.canonical_bytes())]);
+        program.erased_core.metadata.checked_core.recursion_metadata.insert(
+            GROUP.to_string(),
+            crate::RuntimeRecursionAuditMetadata {
+                group_members: members.iter().map(|member| member.to_string()).collect(),
+                admission: crate::RuntimeRecursionAdmission::AcceptedSizeChange,
+                scc_index: 3,
+                lowerability: crate::RuntimeLowerabilityStatus::Supported,
+            },
+        );
+        oriented_subcontinuation_plan_for_program(&program)
+    }
+
+    #[test]
+    fn a_member_without_a_row_of_its_own_is_a_member() {
+        let plan = plan_of_calls_to_a(&[B]);
+        assert!(plan.recursive_calls.iter().all(|call| call.declaration != A));
+        assert_eq!(load(&plan, &[A, B]).unwrap(), Some(plan));
+    }
+
+    #[test]
+    fn a_call_that_disagrees_with_the_programs_group_is_refused() {
+        type Edit = fn(&mut crate::CheckedRecursiveInvocationTemplateV1);
+        let rename: Edit = |call| call.recursion_group = "meta:fixture::elsewhere".to_string();
+        let keep: Edit = |_| {};
+        let no_group =
+            "checked recursive invocation names a recursion group the program does not have";
+        let rows: [(&str, &[&str], Edit, &[&str], &str); 5] = [
+            ("group renamed, called by the other member", &[B, A], rename, &[A, B], no_group),
+            ("group renamed, called by itself", &[A], rename, &[A], no_group),
+            (
+                "callee left out of the record",
+                &[B, A],
+                keep,
+                &[B],
+                "checked recursive invocation's callee is not a recursive member of its own \
+                 recursion group",
+            ),
+            (
+                "index",
+                &[B, A],
+                |call| call.scc_index = 7,
+                &[A, B],
+                "checked recursion group disagrees about its scc index",
+            ),
+            (
+                "admission",
+                &[B, A],
+                |call| call.admission = 9,
+                &[A, B],
+                "checked recursion group disagrees about its admission",
+            ),
+        ];
+        for (label, callers, edit, members, reason) in rows {
+            let exact = plan_of_calls_to_a(callers);
+            assert_eq!(load(&exact, &[A, B]).unwrap(), Some(exact.clone()), "{label}: unaltered");
+            assert_eq!(
+                load(&edited(exact, edit), members).unwrap_err(),
+                unsupported(
+                    LoweringCause::PlannerInvariant,
+                    "OrientedSubcontinuationPlanV1",
+                    reason
+                ),
+                "{label}"
+            );
+        }
     }
 }
 

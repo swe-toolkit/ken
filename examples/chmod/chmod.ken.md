@@ -18,8 +18,8 @@ ken run examples/chmod/chmod.ken.md -- [-R] [-v] [-c] [-f] [--] MODE FILE...
 **A link is followed only if it is itself a FILE.** `chmod -R` changes nothing
 that a link inside the tree leads to.
 
-**`+x` is refused, and `a+x` is not.** Without `u`, `g`, `o` or `a`, a clause
-depends on the umask, which a Ken program cannot read.
+**`+x` is refused, and `a+x` is not.** Without `u`, `g`, `o` or `a`, permission to
+read, write or execute depends on the umask, which a Ken program cannot read.
 
 ## Contents
 
@@ -222,6 +222,17 @@ fn verbose (options : Options) : Bool =
       match report {
         Silent ↦ False;
         Changes ↦ False;
+        Everything ↦ True
+      }
+  }
+
+-- Whether a change is told, under -v or -c.
+fn reports (options : Options) : Bool =
+  match options {
+    MkOptions _ report _ _ ↦
+      match report {
+        Silent ↦ False;
+        Changes ↦ True;
         Everything ↦ True
       }
   }
@@ -681,9 +692,11 @@ GNU has two forms of a mode, and `644,u+x` mixes them, so it is invalid:
   any number of the letters `rwxXst`, or one of `u`, `g` and `o`.
 
 A clause without `u`, `g`, `o` or `a` stands for everybody, but the bits of the
-umask are left alone. `NeedsUmask` holds the first such action, which the message
-names. The whole mode is read even so, since GNU's answer to a mistake further on
-is that the mode is invalid.
+umask are left alone. The umask has no other bits than those of `r`, `w` and `x`.
+So an action that names only `s` and `t`, or nothing, means what it means with
+`a`: `+t` is `a+t`, and `=` is `a=`. For any other action, `NeedsUmask` holds the
+first one, which the message names. The whole mode is read even so, since GNU's
+answer to a mistake further on is that the mode is invalid.
 
 **A number after the sign** ends such a clause, as in `+111` or `=644`. It does
 not depend on the umask, so it is carried out.
@@ -763,6 +776,8 @@ fn all_digits (octets : List UInt8) : Bool =
 data Who = MkWho Bool Bool Bool
 
 const nobody : Who = MkWho False False False
+
+const everybody : Who = MkWho True True True
 
 fn touched_by (who : Who) : ModeBits =
   match who {
@@ -905,12 +920,35 @@ fn end_action
     match is_nobody who {
       False ↦ preceded action later;
       True ↦
-        match later {
-          Invalid ↦ Invalid;
-          NeedsUmask _ ↦ NeedsUmask (list_to_bytes text);
-          Actions _ ↦ NeedsUmask (list_to_bytes text)
+        match action {
+          MkAction operator _ gift ↦
+            match gives_no_permission gift {
+              True ↦ preceded (MkAction operator (touched_by everybody) gift) later;
+              False ↦
+                match later {
+                  Invalid ↦ Invalid;
+                  NeedsUmask _ ↦ NeedsUmask (list_to_bytes text);
+                  Actions _ ↦ NeedsUmask (list_to_bytes text)
+                }
+            }
         }
     }
+
+-- Whether an action names none of `r`, `w`, `x` and `X`, and no class.
+fn gives_no_permission (gift : Gift) : Bool =
+  match gift {
+    CopyOf _ ↦ False;
+    Fixed bits conditional ↦
+      match bits {
+        MkModeBits _ u g o ↦
+          bool_not (bool_or conditional (bool_or (has_any u) (bool_or (has_any g) (has_any o))))
+      }
+  }
+
+fn has_any (three : ModeTriple) : Bool =
+  match three {
+    MkModeTriple first second last ↦ bool_or first (bool_or second last)
+  }
 ```
 
 ## Operands
@@ -949,7 +987,7 @@ proc change_operand
                 Ok entry ↦
                   match entry {
                     File directory mode ↦
-                      change_entry job limit limit name directory mode status;
+                      change_entry job limit limit name False directory mode status;
                     Link ↦
                       host_bind
                         AFull
@@ -984,7 +1022,7 @@ proc change_target
         Link ↦ inaccessible job name input_output status;
         File directory mode ↦
           match job {
-            MkJob _ _ _ limit ↦ change_entry job limit limit name directory mode status
+            MkJob _ _ _ limit ↦ change_entry job limit limit name True directory mode status
           }
       }
   }
@@ -1142,12 +1180,33 @@ therefore open a closed tree from the top down, and `chmod -R u-rx d` stops at
 `d`, which nobody can read any more. A directory that could not be changed is
 still walked.
 
+**The host may leave a bit out.** If the group of a file is not one of the user's,
+the host drops the set-group-ID bit without an error. So after a change to a mode
+with one of the first three bits, `-v` and `-c` look at the file again, as GNU
+does. The mode found then decides whether anything changed. The line still names
+the mode that was asked for:
+
+    mode of 't' retained as 2620 (rw--wS---)
+
+A second look that fails is reported, and the mode counts as retained. The exit
+code stays 0. This happens to a name that goes through the directory it changes,
+such as a link `d/s` to `.`, when the new mode of `d` closes it:
+
+    chmod: getting new attributes of 'd/s': Permission denied
+
+The second look goes by the name again. If another process has put another file in
+its place, the line is about the change and the mode of the other file. If that is a
+link, in a tree or where a file was an operand, the second look counts as failed,
+with `Too many levels of symbolic links`. GNU looks at what the link leads to.
+
 ```ken
+-- `led` says that the name is a link and the change is to what it leads to.
 proc change_entry
       (job : Job)
       (rounds : Nat)
       (levels : Nat)
       (name : Bytes)
+      (led : Bool)
       (directory : Bool)
       (before : ModeBits)
       (status : Status)
@@ -1171,7 +1230,20 @@ proc change_entry
             (host_fs AFull (Result FileError Unit) (change_mode AFull cap name number))
             (λdone.
               match done {
-                Ok _ ↦ tell_change job name same before after status;
+                Ok _ ↦
+                  match bool_and (reports options) (has_first_bits after) {
+                    False ↦ tell_change job name same before after status;
+                    True ↦
+                      host_bind
+                        AFull
+                        (Result IOError Entry)
+                        Status
+                        (match led {
+                          False ↦ look cap name;
+                          True ↦ follow cap name
+                        })
+                        (λseen. tell_seen job name before after seen status)
+                  };
                 Err problem ↦
                   match bool_and same (is_invalid (cause problem)) {
                     True ↦ tell_change job name same before after status;
@@ -1184,6 +1256,52 @@ proc change_entry
               True ↦ walk job rounds levels name next
             })
   }
+
+fn has_first_bits (mode : ModeBits) : Bool =
+  match mode {
+    MkModeBits s _ _ _ ↦ has_any s
+  }
+
+proc tell_seen
+      (job : Job)
+      (name : Bytes)
+      (before : ModeBits)
+      (after : ModeBits)
+      (seen : Result IOError Entry)
+      (status : Status)
+    : HostIO AFull Status
+    visits [Console] =
+  match seen {
+    Err reason ↦ tell_unseen job name before after (io_error_text reason) status;
+    Ok entry ↦
+      match entry {
+        Link ↦ tell_unseen job name before after (errno_text 40) status;
+        File _ found ↦
+          tell_change
+            job
+            name
+            (eq_int (mode_number found) (mode_number before))
+            before
+            after
+            status
+      }
+  }
+
+proc tell_unseen
+      (job : Job)
+      (name : Bytes)
+      (before : ModeBits)
+      (after : ModeBits)
+      (reason : Bytes)
+      (status : Status)
+    : HostIO AFull Status
+    visits [Console] =
+  host_bind
+    AFull
+    Status
+    Status
+    (warn job (because b"getting new attributes of " name reason) status)
+    (λnext. tell_change job name True before after next)
 
 fn is_invalid (reason : IOError) : Bool =
   match io_error_errno reason {
@@ -1289,7 +1407,7 @@ proc change_entries
                     Ok entry ↦
                       match entry {
                         File is_directory mode ↦
-                          change_entry job rounds levels name is_directory mode status;
+                          change_entry job rounds levels name False is_directory mode status;
                         Link ↦
                           match verbose options {
                             False ↦ host_pure AFull Status status;
@@ -1525,6 +1643,31 @@ proc fail
     (bytes_concat (shell_escape_always_bytes name) b" could not be accessed\n")
     status
 
+-- The message for stderr, but not under -f.
+proc warn
+      (job : Job) (message : Bytes) (status : Status)
+    : HostIO AFull Status
+    visits [Console] =
+  match job {
+    MkJob _ options _ _ ↦
+      match quiet options {
+        True ↦ host_pure AFull Status status;
+        False ↦
+          host_bind
+            AFull
+            (Result IOError Unit)
+            Status
+            (report_problem (around b"chmod: " message b"\n"))
+            (λ_.
+              host_pure
+                AFull
+                Status
+                (match status {
+                  MkStatus failed output ↦ MkStatus failed (after_message output)
+                }))
+      }
+  }
+
 -- The message for stderr, and the line for stdout under -v.
 proc fail_with
       (job : Job) (message : Bytes) (line : Bytes) (status : Status)
@@ -1536,19 +1679,12 @@ proc fail_with
         AFull
         Status
         Status
-        (match status {
-          MkStatus _ output ↦
-            match quiet options {
-              True ↦ host_pure AFull Status (MkStatus True output);
-              False ↦
-                host_bind
-                  AFull
-                  (Result IOError Unit)
-                  Status
-                  (report_problem (around b"chmod: " message b"\n"))
-                  (λ_. host_pure AFull Status (MkStatus True (after_message output)))
-            }
-        })
+        (warn
+          job
+          message
+          (match status {
+            MkStatus _ output ↦ MkStatus True output
+          }))
         (λnext.
           match verbose options {
             False ↦ host_pure AFull Status next;
@@ -1582,8 +1718,9 @@ fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
 
 ## Exit codes
 
-- **0:** Every FILE, and under `-R` everything in it but the links, has the mode
-  that was asked for.
+- **0:** The host carried out every change, to every FILE and under `-R` to
+  everything in it but the links. It may still have [left a set-group-ID bit
+  out](#changing-an-entry).
 - **1:** Something could not be changed, looked at or read, and stderr says so
   unless `-f` was given; the rest was still changed. Or an option or the mode was
   refused, or there was no FILE, and nothing was changed. Or a line could not be
@@ -1628,9 +1765,9 @@ proc say (text : Bytes) : HostIO AFull ExitCode visits [Console] =
 
 Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row.
 
-- **A clause without `u`, `g`, `o` or `a`**, such as `+x` or `-w`, is refused, and
-  nothing is changed. GNU leaves the bits of the umask alone. A Ken program cannot
-  read the umask, and the tool does not guess it:
+- **`r`, `w`, `x`, `X` or a class without `u`, `g`, `o` or `a` before it**, such as
+  `+x`, `-w` or `=u`, is refused, and nothing is changed. GNU leaves the bits of the
+  umask alone. A Ken program cannot read the umask, and the tool does not guess it:
 
       chmod: '+x' depends on the umask, which is unknown here; write 'a+x' to ignore it
 
@@ -1641,6 +1778,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
   are changed all the same. Run the tool one directory higher to change it.
 - **Only paths under the working directory.** An absolute operand, one with a `..`,
   and one that a link leads out of the directory fail with `Capability denied`.
+- **`d/.` for a directory `d` that the change closes.** After `chmod -v 1600 d/.`
+  GNU cannot look at `d/.` again, prints `getting new attributes of 'd/.':
+  Permission denied` and says `retained`. The host drops the `/.`, so the tool does
+  what both do for `d`: it says `changed`. The mode and the exit code are the same.
 - **Other options.** `-h`, `-H`, `-L`, `-P` and every long option, `--reference` and
   `--help` included, are refused in the words GNU has for an option that it does
   not know. `-H` is how `-R` works here and in GNU without it.
@@ -1655,11 +1796,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
   are the same, and only the order of the messages differs. There is no row: an
   entry takes the tool 0.13 seconds, so one would take 22 minutes.
 
-**A dropped set-group-ID bit** was not compared with GNU. When the file's group is
-not one of the user's, the kernel may drop that bit without an error. `-v` then names
-the mode that was asked for, and the exit code is 0. `-c` does the same if that mode
-differs from the one before, and otherwise says nothing.
-
 ## Authoring findings
 
 - **The umask is out of reach.** A tool that makes a file can learn it from the
@@ -1669,5 +1805,8 @@ differs from the one before, and otherwise says nothing.
   `chmod 600 l` cannot work at all. A program declares one of the two for all it
   does. An operation on an open file, or one that leaves a link alone, would close
   the gap that [the walk](#walking-a-tree) describes.
+- **The native build.** `ken native-build` was stopped after 20 minutes, with no
+  program and no refusal, as with `examples/head` and `examples/wc`. The cause is
+  not known. The tool runs under `ken run` and makes no native claim.
 - **Reading a directory is written here again.** `du`, `ls` and `rm` have the same
   loop.

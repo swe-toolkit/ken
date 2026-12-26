@@ -70,7 +70,7 @@ import Capability.Process.Child
     with_stdin,
     with_stdout)
 
-import Capability.Process.Environment (process_environment)
+import Capability.Process.Environment (environment_value, process_environment)
 
 import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
 
@@ -99,8 +99,6 @@ import Capability.System.Resource
     ResourceBracketBodyAndReleaseError)
 
 import Capability.Time.Monotonic (monotonic_now)
-
-import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Data.Collections.Derived (list_append, reverse)
 
@@ -449,7 +447,7 @@ fn candidates (name : Bytes) (env : Env) : List Bytes =
             name
             (path_elements
               (bytes_to_list
-                (match lookup (t "PATH") env {
+                (match environment_value (t "PATH") env {
                   None ↦ t "/bin:/usr/bin";
                   Some path ↦ path
                 }))
@@ -482,19 +480,6 @@ fn in_directories (name : Bytes) (directories : List (List UInt8)) : List Bytes 
               (list_append UInt8 directory (Cons UInt8 (47 : UInt8) (bytes_to_list name)))
         })
         (in_directories name rest)
-  }
-
-fn lookup (name : Bytes) (env : Env) : Option Bytes =
-  match env {
-    Nil ↦ None Bytes;
-    Cons entry rest ↦
-      match entry {
-        MkProd key value ↦
-          match bytes_deceq_eq key name {
-            True ↦ Some Bytes value;
-            False ↦ lookup name rest
-          }
-      }
   }
 
 proc try_candidates
@@ -922,6 +907,11 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
   core` when COMMAND dumps core, as `timeout 5 sh -c 'kill -SEGV $$'`
   does where core dumps are enabled. `ChildExit` does not say whether a
   core was dumped, so this tool prints nothing. Both exit 139 there.
+- **An entry with an empty name in the environment,** such as `=x`. GNU passes
+  it on to COMMAND. The spawn plan refuses an empty name, so this tool prints
+  `timeout: failed to run command 'COMMAND': Invalid argument` and exits 126.
+- **An entry without `=` in the environment** does not reach the tool, so COMMAND
+  does not get it. GNU passes it on.
 - **A child that cannot be watched or waited for.** If the readiness set
   cannot be opened, the child cannot be registered, or a wait fails, the
   tool prints `timeout: cannot wait for 'COMMAND'` and exits 125. GNU has

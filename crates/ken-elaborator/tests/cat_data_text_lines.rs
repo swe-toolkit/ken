@@ -194,7 +194,6 @@ impl Decoder<'_> {
 
     fn bool(&self, value: &EvalVal) -> bool {
         match value {
-            EvalVal::Bool(value) => *value,
             EvalVal::Ctor { id, args } if *id == self.env.globals["True"] && args.is_empty() => {
                 true
             }

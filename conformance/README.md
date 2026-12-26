@@ -105,7 +105,8 @@ claim with no conformance case is a claim no one can rely on
   countermodel, an incomplete one with a hole, and the soundness regression (Z3
   cannot force a false `proved`).
 - `surface/seed-surface.md` — elaboration invariants (well-typed output,
-  ambiguity-is-an-error); the `data`/`match`/refinement cases are homed in
+  ambiguity-is-an-error), retired Bool primitive-name refusals, and matching
+  derived-operation values; the `data`/`match`/refinement cases are homed in
   `data-match/` (below).
 - `surface/seed-parser-nesting-limit.md` — parser-stage acceptance at level
   65536 and the E0001 message/span at level 65537; red until the parser nesting
@@ -409,8 +410,9 @@ claim with no conformance case is a claim no one can rely on
   corpus: the interpreter half is landed (`crates/ken-interp`), the backend half
   is `(oracle)`/X3-build-deferred; target-agnostic (`OQ-backend-target` stays
   operator-open).
-- `runtime/evaluation/seed-strict-faults.md` — unread and read strict
-  zero-divisor faults and the fault-before-effect observation (`42 §2`).
+- `runtime/evaluation/seed-strict-faults.md` — unread/read strict
+  zero-divisor faults, strict `bool_and`/`bool_or` argument faults, and the
+  fault-before-effect observation (`42 §2`).
 - `stdlib/mirror-verification/seed-mirror-verification.md` — APP-TREE-VERIFY
   checksum folding, exact manifest-line prefixes and separator parsing, and
   strict display-path escape behavior. The seed does not assert the
@@ -504,7 +506,8 @@ claim with no conformance case is a claim no one can rely on
   the **enumerable TCB** (empty ⟺ verified — the no-phantom `[landed producer]`
   `trusted_base()` pair, plus the completeness omission-net `[by construction]`:
   a real `foreign`/hole surfaces via the `declare_postulate`→`Opaque`
-  choke-point, a checked def never does), **authorship-independence** (the
+  choke-point, a checked def never does, and the named retired Bool primitive
+  IDs are absent from `trusted_base()`), **authorship-independence** (the
   de-Bruijn security reading `[structural]` — a false-proposition cert is
   rejected regardless of any author framing; `check` exposes no provenance
   channel), the **trusting-trust invariant** (`ken-kernel`'s dependency closure

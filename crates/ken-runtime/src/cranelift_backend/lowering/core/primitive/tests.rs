@@ -104,10 +104,6 @@ fn malformed_primitive_arity_is_a_planner_invariant_at_each_guard() {
                 .map(|_| ()),
         ),
         (
-            "not_bool",
-            lowering.lower_bool_not(&mut builder, vec![]).map(|_| ()),
-        ),
-        (
             "bytes_length",
             lowering
                 .lower_bytes_length(&mut builder, vec![])

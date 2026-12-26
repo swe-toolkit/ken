@@ -143,7 +143,7 @@ fn evaluate_boolean_list(env: &ElabEnv, id: GlobalId) -> Vec<bool> {
     // the computational `leq` field; no program projection observes the tail.
     store
         .num_values
-        .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));
+        .insert(env.class_env.record_nil_val_id, EvalVal::Int(0));
     boolean_list(env, eval(&[], body, &env.env, &mut store))
 }
 
@@ -164,7 +164,7 @@ fn evaluate_nat(env: &ElabEnv, id: GlobalId) -> usize {
     let mut store = EvalStore::for_prelude(&env.prelude_env);
     store
         .num_values
-        .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));
+        .insert(env.class_env.record_nil_val_id, EvalVal::Int(0));
     nat_value(env, eval(&[], body, &env.env, &mut store))
 }
 

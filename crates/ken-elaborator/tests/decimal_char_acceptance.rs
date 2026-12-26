@@ -63,6 +63,17 @@ fn eval_view_with_import(src: &str, imported: Option<&str>) -> EvalVal {
     }
 }
 
+/// The value of `True` or `False`. Every `ElabEnv` registers the prelude in
+/// the same order, so the constructor ids of one hold in the next.
+fn bool_value(answer: bool) -> EvalVal {
+    static IDS: std::sync::OnceLock<[ken_kernel::GlobalId; 2]> = std::sync::OnceLock::new();
+    let [true_id, false_id] = *IDS.get_or_init(|| {
+        let env = ElabEnv::new().expect("prelude init");
+        [env.numeric_env.bool_true_id, env.numeric_env.bool_false_id]
+    });
+    ken_interp::bool_value(true_id, false_id, answer)
+}
+
 // Decimal's internal producer and non-canonical pair have no source route.
 // Keep the exact checked operation by reading its pre-source ID before any
 // package load, then kernel-check the operation on two representation pairs.
@@ -163,7 +174,7 @@ fn decimal_eq_distinct_flips_vs_false_true() {
     );
     assert_eq!(
         result,
-        EvalVal::Bool(false),
+        bool_value(false),
         "distinct decimals must compare unequal — the F4 saturating false-True hole must not recur"
     );
 }
@@ -179,7 +190,7 @@ fn decimal_eq_same_value_both_alignments_true() {
     );
     assert_eq!(
         result,
-        EvalVal::Bool(true),
+        bool_value(true),
         "9223372036854775807 * 10^1 (as coeff 9223372036854775807, exp 1) \
          must equal the same value spelled as (coeff 92233720368547758070, exp 0)"
     );
@@ -341,12 +352,12 @@ fn char_is_isscalar_refinement() {
 /// surface/numbers/char-eq-and-ord-on-projection (soundness)
 #[test]
 fn char_eq_and_ord_on_projection() {
-    assert_eq!(eval_view("const t = eqChar 65 65"), EvalVal::Bool(true));
-    assert_eq!(eval_view("const t = eqChar 65 66"), EvalVal::Bool(false));
+    assert_eq!(eval_view("const t = eqChar 65 65"), bool_value(true));
+    assert_eq!(eval_view("const t = eqChar 65 66"), bool_value(false));
     // The order PAIR (accept a<=b while reject b<=a) — a single accept is
     // green-vs-green under an orientation flip.
-    assert_eq!(eval_view_with_import("const t = leqChar 65 66", Some("leqChar")), EvalVal::Bool(true));
-    assert_eq!(eval_view_with_import("const t = leqChar 66 65", Some("leqChar")), EvalVal::Bool(false));
+    assert_eq!(eval_view_with_import("const t = leqChar 65 66", Some("leqChar")), bool_value(true));
+    assert_eq!(eval_view_with_import("const t = leqChar 66 65", Some("leqChar")), bool_value(false));
     assert_eq!(eval_view_with_import("const t = charToInt 65", Some("charToInt")), EvalVal::Int(65));
 }
 
@@ -458,5 +469,5 @@ fn is_scalar_proofs_are_irrelevant() {
 /// scalar-proof component can desync the comparison.
 #[test]
 fn char_deceq_pin1_value_consequence() {
-    assert_eq!(eval_view("const t = eqChar 97 97"), EvalVal::Bool(true));
+    assert_eq!(eval_view("const t = eqChar 97 97"), bool_value(true));
 }

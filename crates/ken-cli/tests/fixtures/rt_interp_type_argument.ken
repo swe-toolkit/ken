@@ -1,0 +1,284 @@
+-- In the answers down to `variable_field` a type mentions a division by zero,
+-- or is a proposition whose value the evaluator does not compute. Nothing that
+-- the program computes divides by zero. The type stands where a program
+-- evaluates its parts: as an argument, a field, a part of a pair or a name. The
+-- theorem beside each answer states the value the kernel computes.
+data Fin : Nat → Type where {
+  FZero : (n : Nat) → Fin (Suc n);
+  FSuc : (n : Nat) → Fin n → Fin (Suc n)
+}
+
+data Whole : Int → Type where {
+  MkWhole : (k : Int) → Whole k
+}
+
+data Quotient : Int → Type where {
+  MkQuotient : (k : Int) → Quotient (six_over k)
+}
+
+data Kept a = MkKept Nat
+
+data Cell (t : Type) : Nat → Type where {
+  MkCell : (n : Nat) → t → Cell t n
+}
+
+data Named : Type 1 where {
+  MkNamed : (t : Type) → Nat → Named
+}
+
+data Claimed : Type 1 where {
+  MkClaimed : (p : Prop) → Nat → Claimed
+}
+
+fn six_over (k : Int) : Int = div_int 6 k
+
+fn less_two (n : Nat) : Int = sub_int (number n) 2
+
+fn number (n : Nat) : Int =
+  match n {
+    Zero ↦ 0;
+    Suc k ↦ add_int (number k) 1
+  }
+
+const one : Nat = Suc Zero
+
+const two : Nat = Suc one
+
+const at0 : Fin two = FZero one
+
+const at1 : Fin two = FSuc one (FZero Zero)
+
+fn kept (t : Type) (k : Kept t) : Nat =
+  match k {
+    MkKept n ↦ n
+  }
+
+-- The type is an argument of a constructor.
+fn made (n : Nat) : Kept (Whole (six_over (less_two n))) =
+  MkKept (Whole (six_over (less_two n))) one
+
+const of_constructor : Nat =
+  match made two {
+    MkKept n ↦ n
+  }
+
+theorem of_constructor_is : Equal Nat of_constructor one = Proved
+
+fn under_cast_at (n : Nat) (x : Fin n) (y : Fin n) : Kept (Whole (six_over (less_two n))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ MkKept (Whole (six_over (less_two (Suc m)))) one;
+        FSuc _ j ↦ MkKept (Whole (six_over (less_two (Suc m)))) one
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ MkKept (Whole (six_over (less_two (Suc m)))) one;
+        FSuc _ j ↦ MkKept (Whole (six_over (less_two (Suc m)))) one
+      }
+  }
+
+const under_cast : Nat =
+  match under_cast_at two at0 at1 {
+    MkKept n ↦ n
+  }
+
+theorem under_cast_is : Equal Nat under_cast one = Proved
+
+fn in_pair_at
+      (n : Nat) (x : Fin n) (y : Fin n)
+    : ((a : Nat) × Kept (Whole (six_over (less_two n)))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ (one, MkKept (Whole (six_over (less_two (Suc m)))) one);
+        FSuc _ j ↦ (one, MkKept (Whole (six_over (less_two (Suc m)))) one)
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ (one, MkKept (Whole (six_over (less_two (Suc m)))) one);
+        FSuc _ j ↦ (one, MkKept (Whole (six_over (less_two (Suc m)))) one)
+      }
+  }
+
+const in_pair : Nat = (in_pair_at two at0 at1).1
+
+theorem in_pair_is : Equal Nat in_pair one = Proved
+
+fn in_list_at (n : Nat) (x : Fin n) (y : Fin n) : List (Quotient (six_over (less_two n))) =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ quotients (less_two (Suc m));
+        FSuc _ j ↦ quotients (less_two (Suc m))
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ quotients (less_two (Suc m));
+        FSuc _ j ↦ quotients (less_two (Suc m))
+      }
+  }
+
+fn quotients (k : Int) : List (Quotient (six_over k)) =
+  Cons (Quotient (six_over k)) (MkQuotient k) (Nil (Quotient (six_over k)))
+
+const in_list : Nat =
+  match in_list_at two at0 at1 {
+    Nil ↦ Zero;
+    Cons h t ↦ one
+  }
+
+theorem in_list_is : Equal Nat in_list one = Proved
+
+-- The type is a field that the constructor declares itself.
+const named_type : Nat =
+  match MkNamed (Whole (six_over (less_two two))) one {
+    MkNamed _ n ↦ n
+  }
+
+theorem named_type_is : Equal Nat named_type one = Proved
+
+const claimed : Nat =
+  match MkClaimed (Equal Int 1 1) one {
+    MkClaimed _ n ↦ n
+  }
+
+theorem claimed_is : Equal Nat claimed one = Proved
+
+-- The type, a type family or a proposition is an argument of a function.
+fn after_type (t : Type) (n : Nat) : Nat = n
+
+const of_function : Nat = after_type (Whole (six_over (less_two two))) one
+
+theorem of_function_is : Equal Nat of_function one = Proved
+
+fn shifted (d : Int) (k : Int) : Type = Whole (add_int d k)
+
+fn after_family (t : Int → Type) (n : Nat) : Nat = n
+
+const family : Nat = after_family (shifted (six_over (less_two two))) one
+
+theorem family_is : Equal Nat family one = Proved
+
+fn after_claim (p : Prop) (n : Nat) : Nat = n
+
+const proposition : Nat = after_claim (Equal Int (six_over (less_two two)) 0) one
+
+theorem proposition_is : Equal Nat proposition one = Proved
+
+fn chosen (n : Nat) : Nat =
+  after_type
+    (match n {
+      Zero ↦ Nat;
+      Suc _ ↦ Whole (six_over (less_two two))
+    })
+    one
+
+const matched : Nat = chosen two
+
+theorem matched_is : Equal Nat matched one = Proved
+
+-- The type has a name, or is a part of a pair.
+fn with_name (n : Nat) : Nat = let t : Type = Whole (six_over (less_two n)) in n
+
+const let_name : Nat = with_name two
+
+theorem let_name_is : Equal Nat let_name two = Proved
+
+fn with_pair (n : Nat) : Nat =
+  let q : (t : Type) × Nat = (Whole (six_over (less_two n)), n) in q.2
+
+const pair_part : Nat = with_pair two
+
+theorem pair_part_is : Equal Nat pair_part two = Proved
+
+-- Below a `let`, the type of an argument mentions a parameter.
+fn beside (t : Type) (v : t) (n : Nat) : Nat = n
+
+fn with_parameter (t : Type) (v : t) (n : Nat) : Nat = let m : Nat = Suc n in beside t v m
+
+const below_let : Nat = with_parameter (Kept (Whole (six_over (less_two two)))) (made two) one
+
+theorem below_let_is : Equal Nat below_let two = Proved
+
+-- A family is called where its result is not written as a type.
+fn calls (b : Type 1) (f : Int → b) (n : Nat) : Nat = let z : b = f 0 in n
+
+const generic_body : Nat = calls Type (λk. Whole (six_over k)) one
+
+theorem generic_body_is : Equal Nat generic_body one = Proved
+
+fn compose (b : Type 1) (f : Int → b) (g : Int → Int) (x : Int) : b = f (g x)
+
+const composed : Nat = calls Type (compose Type (λk. Whole (six_over k)) (λz. z)) one
+
+theorem composed_is : Equal Nat composed one = Proved
+
+-- The second match makes a cast, which reads the type that was passed on.
+fn cell_at (t : Type) (v : t) (n : Nat) (x : Fin n) (y : Fin n) : Cell t n =
+  match x {
+    FZero m ↦
+      match y {
+        FZero _ ↦ MkCell t (Suc m) v;
+        FSuc _ j ↦ MkCell t (Suc m) v
+      };
+    FSuc m i ↦
+      match y {
+        FZero _ ↦ MkCell t (Suc m) v;
+        FSuc _ j ↦ MkCell t (Suc m) v
+      }
+  }
+
+const variable_field : Nat =
+  match cell_at (Kept (Whole (six_over (less_two two)))) (made two) two at0 at1 {
+    MkCell _ v ↦ kept (Whole (six_over (less_two two))) v
+  }
+
+theorem variable_field_is : Equal Nat variable_field one = Proved
+
+-- A value beside such a type is computed. In each `_fault` it divides by zero.
+fn both (t : Type) (i : Int) (n : Nat) : Nat = n
+
+const beside_a_value : Nat = both (Whole (six_over (less_two two))) (six_over 2) one
+
+const beside_a_fault : Nat = both (Whole (six_over (less_two two))) (six_over 0) one
+
+fn after_value (i : Int) (n : Nat) : Nat = n
+
+const value_fault : Nat = after_value (six_over (less_two two)) one
+
+const field_fault : Nat =
+  match MkWhole (six_over (less_two two)) {
+    MkWhole _ ↦ one
+  }
+
+const sixth : Int = six_over 0
+
+const second_use_fault : Nat = both (Whole sixth) sixth one
+
+-- The type is the first to use the constant. Its value then holds a stuck number.
+data Held = MkHeld Int
+
+data Holds : Held → Type where {
+  MkHolds : (h : Held) → Holds h
+}
+
+fn both_held (t : Type) (h : Held) (n : Nat) : Nat = n
+
+const held_sixth : Held = MkHeld (six_over 0)
+
+const second_use_inside_fault : Nat = both_held (Holds held_sixth) held_sixth one
+
+-- The type is the first to read one half of a pair. A half beside it divides by
+-- zero, and the value then reads a half that does not.
+const second_divides : (a : Int) × Int = (5, six_over 0)
+
+const second_half_fault : Nat = both (Whole second_divides.1) second_divides.1 one
+
+const first_pair_divides : (p : (a : Int) × Int) × Int = ((5, six_over 0), 7)
+
+const outer_half_fault : Nat = both (Whole first_pair_divides.1.1) first_pair_divides.2 one
+
+const second_pair_divides : (a : Int) × ((b : Int) × Int) = (7, (5, six_over 0))
+
+const inner_half_fault : Nat = both (Whole second_pair_divides.2.1) second_pair_divides.1 one

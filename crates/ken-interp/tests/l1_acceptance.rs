@@ -344,6 +344,11 @@ fn ac5_explicit_conversion_is_partial_option() {
 
 // ── AC6: Decimal exact / Float honest ────────────────────────────────────────
 
+fn bool_value(env: &ElabEnv, answer: bool) -> EvalVal {
+    let ids = &env.numeric_env;
+    ken_interp::bool_value(ids.bool_true_id, ids.bool_false_id, answer)
+}
+
 /// surface/numbers/decimal-exact-while-float-honest
 /// `0.1d + 0.2d == 0.3d` is `true`; `0.1 + 0.2 == 0.3` (Float) is `false`.
 #[test]
@@ -354,7 +359,7 @@ fn ac6_decimal_exact() {
     ).unwrap();
     let mut store = make_store(&env);
     let val = eval_def(&env, &mut store, dec_eq.def_id);
-    assert_eq!(val, EvalVal::Bool(true), "0.1d + 0.2d == 0.3d must be true (exact)");
+    assert_eq!(val, bool_value(&env, true), "0.1d + 0.2d == 0.3d must be true (exact)");
 }
 
 #[test]
@@ -367,7 +372,7 @@ fn ac6_float_not_exact() {
     let val = eval_def(&env, &mut store, float_eq.def_id);
     assert_eq!(
         val,
-        EvalVal::Bool(false),
+        bool_value(&env, false),
         "0.1 + 0.2 == 0.3 (Float) must be false (IEEE binary64 rounding)"
     );
 }

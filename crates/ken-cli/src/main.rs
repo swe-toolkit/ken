@@ -817,9 +817,9 @@ fn run_file(
     } else {
         ken_cli::SourceFormat::Ken
     };
-    let environment: Vec<_> = std::env::vars_os()
-        .map(|(key, value)| (os_bytes(&key), os_bytes(&value)))
-        .collect();
+    // SAFETY: no thread of this process changes the environment. `role` and
+    // `run_parent` do, both on the main thread before any other is started.
+    let environment = unsafe { ken_interp::environment_pairs_v1() };
     let cwd = std::env::current_dir().unwrap_or_else(|error| {
         emit_cli_error(CliError::RunWorkingDirectoryRead(error));
         if let Some(report) = &mut report {

@@ -1,0 +1,46 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Arguments (process_arguments)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle)
+
+import Capability.System.Resource
+  (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withBuffer)
+
+-- Asks for 2^n octets while a buffer is open, where n is the number of
+-- arguments. A native program whose memory runs out stops there, and the buffer
+-- is left to the end of the run.
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    ExitCode
+    (withBuffer AFull Unit Unit (16 : Int) (write_many (process_arguments input)))
+    (λdone. host_pure AFull ExitCode ExitCode.Success)
+
+proc write_many
+      (arguments : List Bytes) (_buffer : BufferHandle)
+    : HostIO AFull (ResourceBodyResult Unit Unit)
+    visits [Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    (ResourceBodyResult Unit Unit)
+    (host_console
+      AFull
+      (Result IOError Unit)
+      (write ConsoleStream.Stdout (doubled arguments b"y")))
+    (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))
+
+fn doubled (arguments : List Bytes) (octets : Bytes) : Bytes =
+  match arguments {
+    Nil ↦ octets;
+    Cons _ fewer ↦ doubled fewer (bytes_concat octets octets)
+  }

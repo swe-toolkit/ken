@@ -1,9 +1,12 @@
 //! I-7 pure `ProcessInput` environment and working-directory projectors.
 
+#[path = "support/catalog_or.rs"]
+mod catalog_or;
+
 use std::collections::BTreeSet;
 
 use ken_elaborator::{ElabEnv, NumericLitVal};
-use ken_interp::eval::{apply, eval, EvalStore, EvalVal};
+use ken_interp::eval::{apply, eval, EvalStore, EvalVal, ListCharIds};
 use ken_kernel::{Decl, GlobalId};
 
 const ENVIRONMENT_KEN_MD: &str =
@@ -11,10 +14,20 @@ const ENVIRONMENT_KEN_MD: &str =
 const WORKING_DIRECTORY_KEN_MD: &str =
     include_str!("../../../catalog/packages/Capability/Process/WorkingDirectory.ken.md");
 
-fn full_env() -> ElabEnv {
+/// The prelude and the modules that Environment imports.
+fn provider_env() -> ElabEnv {
     let mut env = ElabEnv::empty().expect("prelude bootstrap");
+    for provider in ["Core.Classes.LawfulClasses", "Core.Logic.Transport"] {
+        env.elaborate_module_from_roots(&[catalog_or::catalog_root()], provider)
+            .unwrap_or_else(|error| panic!("{provider} must roots-load: {error:?}"));
+    }
+    env
+}
+
+fn full_env() -> ElabEnv {
+    let mut env = provider_env();
     env.elaborate_ken_md_file(ENVIRONMENT_KEN_MD)
-        .expect("Capability.Process.Environment must elaborate over the prelude");
+        .expect("Capability.Process.Environment must elaborate over its imports");
     env.elaborate_ken_md_file(WORKING_DIRECTORY_KEN_MD)
         .expect("Capability.Process.WorkingDirectory must elaborate over the prelude");
     env
@@ -41,6 +54,10 @@ fn make_store(env: &ElabEnv) -> EvalStore {
             .num_values
             .insert(*id, lit_to_eval(value, mkdecimalpair_id));
     }
+    store.list_char_ids = Some(ListCharIds {
+        nil_id: env.prelude_env.nil_id,
+        cons_id: env.prelude_env.cons_id,
+    });
     store
 }
 
@@ -80,7 +97,7 @@ fn list_value(env: &ElabEnv, values: impl IntoIterator<Item = EvalVal>) -> EvalV
     )
 }
 
-fn environment_value(
+fn environment_entries(
     env: &ElabEnv,
     pairs: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>,
 ) -> EvalVal {
@@ -110,7 +127,7 @@ fn process_input(
         env.globals["MkProcessInput"],
         vec![
             list_value(env, arguments.into_iter().map(EvalVal::Bytes)),
-            environment_value(env, environment),
+            environment_entries(env, environment),
             EvalVal::Bytes(working_directory),
         ],
     )
@@ -179,6 +196,10 @@ fn both_packages_elaborate_as_transparent_structural_projectors() {
         "process_environment",
         "replace_process_environment",
         "process_environment::round_trip",
+        "environment_value",
+        "environment_value::no_entries",
+        "environment_value::first_has_name",
+        "environment_value::first_has_another_name",
         "process_working_directory",
         "replace_process_working_directory",
         "process_working_directory::round_trip",
@@ -232,6 +253,52 @@ fn invalid_environment_bytes_round_trip_and_preserve_argv_and_cwd() {
     let fields = process_input_fields(&env, &replaced);
     assert_eq!(list_bytes(&env, &fields[0]), target_argv);
     assert_eq!(fields[2], EvalVal::Bytes(target_cwd));
+}
+
+/// Promise class: normative compatibility vector. The answers are those of the C
+/// library's `getenv`, as GNU `env`, `split` and `timeout` 9.7 show them for a
+/// name that stands twice, for an empty value, and for a name that is the
+/// beginning of another one or the other way round.
+#[test]
+fn a_name_stands_for_the_value_of_its_first_entry() {
+    let env = full_env();
+    let mut store = make_store(&env);
+    let raw = [0xff, 0x80];
+    let rows: [(&[u8], &[(&[u8], &[u8])], Option<&[u8]>); 8] = [
+        (b"A", &[], None),
+        (b"A", &[(b"A", b"1"), (b"A", b"2")], Some(b"1")),
+        (
+            b"A",
+            &[(b"B", b"0"), (b"A", b"1"), (b"A", b"2")],
+            Some(b"1"),
+        ),
+        (b"A", &[(b"A", b""), (b"A", b"2")], Some(b"")),
+        (b"A", &[(b"AB", b"1"), (b"A", b"2")], Some(b"2")),
+        (b"AB", &[(b"A", b"1"), (b"AB", b"2")], Some(b"2")),
+        (b"A", &[(b"AB", b"1"), (b"a", b"2"), (b"", b"3")], None),
+        (&raw, &[(&raw[..1], b"1"), (&raw, &raw)], Some(&raw)),
+    ];
+    for (name, entries, expected) in rows {
+        let pairs = entries
+            .iter()
+            .map(|(key, value)| (key.to_vec(), value.to_vec()));
+        let entries = environment_entries(&env, pairs);
+        let found = call_global(
+            &env,
+            &mut store,
+            "environment_value",
+            [EvalVal::Bytes(name.to_vec()), entries],
+        );
+        let found = match &found {
+            EvalVal::Ctor { id, .. } if *id == env.globals["None"] => None,
+            EvalVal::Ctor { id, args, .. } if *id == env.globals["Some"] => match &args[1] {
+                EvalVal::Bytes(value) => Some(value.clone()),
+                other => panic!("expected Bytes, got {other:?}"),
+            },
+            other => panic!("expected Option Bytes, got {other:?}"),
+        };
+        assert_eq!(found.as_deref(), expected, "{}", name.escape_ascii());
+    }
 }
 
 #[test]
@@ -297,7 +364,7 @@ fn i7_adds_zero_trusted_base_and_no_forbidden_mechanism() {
         assert!(!extracted.source.contains("data ProcessInput"));
     }
 
-    let mut env = ElabEnv::empty().expect("prelude bootstrap");
+    let mut env = provider_env();
     let before: BTreeSet<_> = env.env.trusted_base().into_iter().collect();
     env.elaborate_ken_md_file(ENVIRONMENT_KEN_MD)
         .expect("Capability.Process.Environment must elaborate");

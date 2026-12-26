@@ -28,7 +28,7 @@ impl Fixture {
             "axiom axOp : Eq Type (CFn idN) (CFn wrapOp)",
             "axiom axDep : Eq Type (CDep idN) (CDep succN)",
             "axiom axSuc : Eq Type (CFn idN) (CFn Suc)",
-            "data CB (g : Bool -> Bool) : Type where { MkCB : CB g }",
+            "data CB (g : Int -> UInt8) : Type where { MkCB : CB g }",
             "data N2 : Type where { Z2 : N2; S2 : N2 -> N2; T2 : N2 -> N2 }",
             "data CN (g : N2 -> N2) : Type where { MkCN : CN g }",
             "axiom axST : Eq Type (CN S2) (CN T2)",
@@ -472,20 +472,18 @@ fn nonclosure_same_representation_controls_compute() {
 }
 
 /// Promise: durable invariant. MEASURED: a partially applied primitive
-/// parameter (not_bool) and its eta-expansion re-head in both directions,
-/// and the rebuilt parameter has the target's representation. CLAIMED: a
-/// primitive CtorPending is a function value. THE GAP: the parameter is
-/// not applied here, since not_bool on the Bool constructors is Neutral at
-/// this layer on the base.
+/// parameter (int_to_uint8_raw) and its eta-expansion re-head in both
+/// directions, and the rebuilt parameter has the target's representation.
+/// CLAIMED: a primitive CtorPending is a function value. THE GAP: the
+/// parameter is not applied here.
 #[test]
 fn nonclosure_refl_primitive_parameter_computes() {
     let mut f = Fixture::new();
-    let bool_ty = Term::indformer(f.id("Bool"), vec![]);
-    let not = f.constant("not_bool");
-    let eta = Term::lam(bool_ty, Term::app(not.clone(), Term::var(0)));
+    let primitive = f.constant("int_to_uint8_raw");
+    let eta = Term::lam(f.constant("Int"), Term::app(primitive.clone(), Term::var(0)));
     for (label, source, target) in [
-        ("prim->closure", not.clone(), eta.clone()),
-        ("closure->prim", eta.clone(), not.clone()),
+        ("prim->closure", primitive.clone(), eta.clone()),
+        ("closure->prim", eta.clone(), primitive.clone()),
     ] {
         let a = f.family("CB", source.clone());
         let b = f.family("CB", target.clone());

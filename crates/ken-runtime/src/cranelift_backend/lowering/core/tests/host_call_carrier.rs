@@ -3797,13 +3797,12 @@ fn d5_planned_callable_declaration_origins(
 
 // ── The MUTUAL same-SCC fixture ───────────────────────────────────────────
 //
-// ⭐⭐ **A self-call fixture cannot discriminate `recursion_group`, and this is
-// why the ruling forbids a self-call-only shortcut.** D5's same-SCC check asks
-// whether the callee is itself a recursive member of the caller's group. With
-// one template, renaming its `recursion_group` moves the template AND its own
-// witness together, so the check still passes and the mutation is inert. Two
-// templates in one group make the witness a DIFFERENT template, and the rename
-// then separates them.
+// The controls below need two callees. A template that is moved to another
+// callee, or a frame binding that names the other declaration, can only be told
+// from the lawful one when the plan holds both. Which members a recursion group
+// has is not read here: this fixture has no program, and the plan's groups are
+// compared with the program's record where the plan is loaded
+// (`planning::require_recursion_groups`).
 //
 // ⚠ Two declarations, two call templates (A→B and B→A), two frames in two
 // segments. `mutual_a` and `mutual_b` differ in arity so a control cannot
@@ -4183,33 +4182,6 @@ fn d5_c4_checked_plan_mutations_each_reach_their_own_authority() {
         &mut crate::CheckedRecursiveInvocationTemplateV1,
     );
     let rows: Vec<(&str, Edit, bool, &str, &str)> = vec![
-        // ── D5-local: the same-SCC facts nothing upstream closes ──────────
-        //
-        // ⭐⭐ This row is the whole reason the mutual fixture exists. On a
-        // self-call fixture the template is its OWN group witness, so renaming
-        // the group moves both together and the mutation is inert. Here the
-        // witness is the other template, and the rename separates them.
-        (
-            "recursion_group (needs the mutual fixture)",
-            |a, _b| a.recursion_group = "scc:fixture::d5::elsewhere".to_string(),
-            true,
-            "callee is not a recursive member of its own recursion group",
-            "D5",
-        ),
-        (
-            "scc_index",
-            |a, _b| a.scc_index = 7,
-            true,
-            "disagrees about its scc index",
-            "D5",
-        ),
-        (
-            "admission",
-            |a, _b| a.admission = 9,
-            true,
-            "disagrees about its admission",
-            "D5",
-        ),
         (
             "arity",
             |a, _b| a.arity = 2,
@@ -4343,52 +4315,6 @@ impl D5UnwrapErr for Result<(), String> {
             Err(reason) => reason,
         }
     }
-}
-
-/// **The mutual fixture is LOAD-BEARING, and this is the proof rather than the
-/// claim.**
-///
-/// ⭐⭐ The `recursion_group` row above is the one the ruling's "no
-/// self-call-only shortcut" clause exists for. Its comment says a self-call
-/// fixture cannot discriminate that axis; a comment is
-/// [structurally exempt from execution][[a-mechanism-claim-in-a-comment-is-structurally-exempt-from-execution]],
-/// so the same mutation is run on BOTH fixtures here and the difference is
-/// asserted.
-///
-/// ⛔ If this ever goes green in both directions, the `recursion_group` row is
-/// no longer measuring anything and the mutual fixture has stopped earning its
-/// keep.
-#[test]
-fn d5_the_recursion_group_axis_is_inert_on_a_self_call_and_causal_on_the_mutual_pair() {
-    let rename = |group: &mut String| *group = "scc:fixture::d5::elsewhere".to_string();
-
-    // Self-call: the template is its OWN group witness, so renaming the group
-    // moves the template and its witness together and nothing disagrees.
-    let (self_outcome, self_emitted) = d5_compile(d5_plan_with(|call| rename(&mut call.recursion_group)), None);
-    assert!(
-        self_outcome.is_ok() && self_emitted.len() == 2,
-        "the self-call fixture must be INERT under the rename — that is the \
-         gap the mutual fixture closes, and if this fixture caught it the \
-         mutual one would be redundant: {self_outcome:?} {self_emitted:?}"
-    );
-
-    // Mutual: the witness is the OTHER template, and the rename separates them.
-    let (mutual_outcome, mutual_emitted) = d5_mutual_compile(d5_mutual_plan_with(
-        |a, _b| rename(&mut a.recursion_group),
-        true,
-    ));
-    let reason = mutual_outcome.expect_err(
-        "the mutual fixture must CATCH the rename the self-call fixture misses",
-    );
-    assert!(
-        reason.contains("callee is not a recursive member of its own recursion group"),
-        "the mutual fixture must catch it for the same-SCC reason, not some \
-         incidental one: {reason}"
-    );
-    assert!(
-        mutual_emitted.len() <= 1,
-        "no checked cross-call may be emitted: {mutual_emitted:?}"
-    );
 }
 
 /// **Duplicate — one checked template consumed by two occurrences.**

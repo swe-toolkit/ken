@@ -55,6 +55,8 @@ import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
 
 import Capability.Time.WallClock (wall_now)
@@ -409,16 +411,9 @@ fn named_zone_refusal (name : Bytes) : Option Bytes =
 
 -- The value of TZ, or no octets when it is unset.
 fn zone (environment : List (Prod Bytes Bytes)) : Bytes =
-  match environment {
-    Nil ↦ b"";
-    Cons entry rest ↦
-      match entry {
-        MkProd name value ↦
-          match name {
-            b"TZ" ↦ value;
-            _ ↦ zone rest
-          }
-      }
+  match environment_value b"TZ" environment {
+    None ↦ b"";
+    Some value ↦ value
   }
 ```
 
@@ -1238,6 +1233,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   long names such as `--ut`, and an operand that sets the clock. For an
   unknown option, a missing operand of `-d` or an unknown FMT, GNU also exits
   1 but names the mistake.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `date +%Y -u` is refused.
 - **Write errors.** GNU adds the C library's reason to `date: write error`
   and exits 1.
 

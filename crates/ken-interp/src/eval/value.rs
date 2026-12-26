@@ -349,7 +349,6 @@ fn push_struct<'v>(
 fn push_value<'v>(stack: &mut Vec<Task<'v>>, value: &'v EvalVal, pretty: bool) {
     use Item::{Leaf, List, Value};
     match value {
-        EvalVal::Bool(x) => push_tuple(stack, "Bool", Leaf(x), pretty),
         EvalVal::Int(x) => push_tuple(stack, "Int", Leaf(x), pretty),
         EvalVal::Nat(x) => push_tuple(stack, "Nat", Leaf(x), pretty),
         EvalVal::Bytes(x) => push_tuple(stack, "Bytes", Leaf(x), pretty),
