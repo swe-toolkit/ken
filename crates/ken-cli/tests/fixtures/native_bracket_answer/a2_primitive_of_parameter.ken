@@ -4,13 +4,14 @@ import Capability.Filesystem.Authority (FS, create_directory)
 
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
+import Capability.System.IO (setLength)
+
 import Capability.System.Resource
   (ResourceBodyResult,
     ResourceBodyOk,
     ResourceBodyErr,
     ResourceBracketResult,
     ResourceBracketOk,
-    resourceMetadata,
     withResource)
 
 const File : Type = Resource ResourceKind.FsHandle
@@ -19,7 +20,7 @@ const B : Type = ResourceBodyResult Bytes Int
 
 const BB : Type = ResourceBracketResult Bytes Int
 
-const M : Type = Result ResourceError FileMetadata
+const M : Type = Result ResourceError Unit
 
 const R : Type = Result Bytes Int
 
@@ -29,6 +30,7 @@ fn yes (n : Int) : R = Ok Bytes Int n
 
 fn no (s : String) : R = Err Bytes Int (t s)
 
+-- A handle that is open to read refuses the first call, so `copy` takes its error arm.
 proc loop (file : File) (n : Nat) (acc : Int) : HostIO AFull R visits [FS] =
   match n {
     Zero ↦ host_pure AFull R (yes acc);
@@ -37,7 +39,7 @@ proc loop (file : File) (n : Nat) (acc : Int) : HostIO AFull R visits [FS] =
         AFull
         M
         R
-        (resourceMetadata AFull file)
+        (setLength AFull file (0 : Int))
         (λo.
           match o {
             Err _ ↦ host_pure AFull R (no "m");
