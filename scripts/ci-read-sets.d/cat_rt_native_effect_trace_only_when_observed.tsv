@@ -1,0 +1,2 @@
+crates/ken-cli/tests/cat_rt_native_effect_trace_only_when_observed.rs	catalog/packages/	ken-cli::cat_rt_native_effect_trace_only_when_observed
+crates/ken-cli/tests/cat_rt_native_effect_trace_only_when_observed.rs	crates/ken-cli/tests/fixtures/native_effect_trace/	ken-cli::cat_rt_native_effect_trace_only_when_observed

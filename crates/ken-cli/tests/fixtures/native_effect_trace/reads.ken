@@ -1,0 +1,45 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (read)
+
+import Capability.Process.Arguments (process_arguments)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Data.Numeric.Nat.Arithmetic (add)
+
+-- Reads standard input in blocks of 64 KiB, and drops them. It exits 2 if there
+-- are 2^n blocks or more, where n is the number of arguments.
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [Console] =
+  read_blocks (turns (process_arguments input))
+
+proc read_blocks (left : Nat) : HostIO AFull ExitCode visits [Console] =
+  match left {
+    Zero ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+    Suc fewer ↦
+      host_bind
+        AFull
+        (Result IOError ReadResult)
+        ExitCode
+        (host_console
+          AFull
+          (Result IOError ReadResult)
+          (read ConsoleStream.Stdin (65536 : Int)))
+        (λanswer.
+          match answer {
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+            Ok ReadResult.Eof ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok (ReadResult.Chunk _) ↦ read_blocks fewer
+          })
+  }
+
+fn turns (arguments : List Bytes) : Nat =
+  match arguments {
+    Nil ↦ Suc Zero;
+    Cons _ more ↦ twice (turns more)
+  }
+
+fn twice (n : Nat) : Nat = add n n

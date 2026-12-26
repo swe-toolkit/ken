@@ -1,0 +1,48 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Arguments (process_arguments)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Data.Numeric.Nat.Arithmetic (add)
+
+-- Writes a block of 64 KiB 2^n times, where n is the number of arguments.
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [Console] =
+  write_blocks (doubled sixteen b"y") (turns (process_arguments input))
+
+proc write_blocks (block : Bytes) (left : Nat) : HostIO AFull ExitCode visits [Console] =
+  match left {
+    Zero ↦ host_pure AFull ExitCode ExitCode.Success;
+    Suc fewer ↦
+      host_bind
+        AFull
+        (Result IOError Unit)
+        ExitCode
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout block))
+        (λwritten.
+          match written {
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+            Ok _ ↦ write_blocks block fewer
+          })
+  }
+
+fn turns (arguments : List Bytes) : Nat =
+  match arguments {
+    Nil ↦ Suc Zero;
+    Cons _ more ↦ twice (turns more)
+  }
+
+fn twice (n : Nat) : Nat = add n n
+
+fn doubled (times : Nat) (octets : Bytes) : Bytes =
+  match times {
+    Zero ↦ octets;
+    Suc fewer ↦ doubled fewer (bytes_concat octets octets)
+  }
+
+const sixteen : Nat = twice (twice (twice (twice (Suc Zero))))
