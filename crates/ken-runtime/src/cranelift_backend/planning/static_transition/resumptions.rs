@@ -138,6 +138,18 @@ impl StaticTransitionPlan<'_> {
         } else {
             return Err(planner_error("a planned resumption's K performs a handler-owned response that neither its target context nor its handler owns"));
         };
+        // A drive hands K's answer to its eliminators and resumes nothing. A K
+        // that is itself the next step would hand them a step nobody performs.
+        if execution == PlannedResumptionExecution::Transfer
+            && matches!(self.planned_occurrence_expr(route.worker_body_origin)?,
+                RuntimeExpr::Construct { constructor, .. }
+                    if *constructor == self.process_symbols.itree_vis)
+            && !self.is_marked_bracket_settlement(route.worker_body_origin)
+        {
+            return Err(planner_error(
+                "a driven response's K returns a step that its handler does not perform",
+            ));
+        }
         Ok(PlannedHandlerResumptionCall {
             id, row: (row.vis_origin(), row.operation_root_origin(), row.effect_origin()),
             emission_owner: owner, route, parameters, execution,

@@ -5088,7 +5088,7 @@ impl StaticTransitionPlan<'_> {
     /// A bracket ledger settles this marked S under its checked region row.
     /// The S is an existing owner boundary, not a Deferred suffix member and
     /// not an opaque Vis that invalidates the enclosing owner's suffix.
-    fn is_marked_bracket_settlement(&self, vis: StaticOriginId) -> bool {
+    pub(super) fn is_marked_bracket_settlement(&self, vis: StaticOriginId) -> bool {
         self.bracket_settlements
             .regions
             .iter()
