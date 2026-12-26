@@ -18919,6 +18919,71 @@ impl<'a> Lowering<'a> {
         Ok(ControlFlow::Continue(lowered_args))
     }
 
+    /// Builds a source record in the boundary carrier when at least one field
+    /// arrives as a carried word. The twin of
+    /// [`Self::transfer_constructor_operands`] for records. Everything that can
+    /// be refused is refused before the record is allocated.
+    #[inline(never)]
+    fn transfer_record_operands(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        parent: SourceParent,
+        fields: Vec<LoweringOperand>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        let origin = parent.static_origin;
+        let producer = self.static_transition_plan.source_aggregate_occurrence_in_body(
+            parent.body_owner,
+            origin,
+            PlannedAggregateShape::Record,
+        )?;
+        let (occurrence, class) = self.aggregate_carrier_authority(
+            origin,
+            &Lowered::Record { occurrence: Some(producer), fields: Vec::new() },
+            PlannedAggregateShape::Record,
+        )?;
+        let mut planned = Vec::with_capacity(fields.len());
+        for (position, value) in fields.into_iter().enumerate() {
+            match &value {
+                LoweringOperand::Carried(_) => {}
+                LoweringOperand::Specialized(value) => {
+                    value.boundary_transfer_admissibility()?;
+                    self.source_aggregate_preflight(value)?;
+                }
+                LoweringOperand::Residual(_) => {
+                    return Err(CraneliftBackendError::ResidualRepresentationRequired {
+                        site: "a record field's value",
+                    });
+                }
+            }
+            let name = self
+                .static_transition_plan
+                .record_field_identity(origin, position)?
+                .name_abi_word()?;
+            let child = self.static_transition_plan.child_static_origin(origin, position)?;
+            planned.push((name, child, value));
+        }
+        let word = self.emit_checked_aggregate_alloc(
+            builder,
+            GovernedAllocationSite::CarriedRecord,
+            occurrence,
+            PlannedAggregateShape::Record,
+            class,
+            planned.len(),
+        )?;
+        for (position, (name, origin, value)) in planned.into_iter().enumerate() {
+            self.emit_carrier_store_name(builder, word, position, name)?;
+            let child = match value {
+                LoweringOperand::Carried(child) => child,
+                value => {
+                    let value = value.specialized_at("a record field's value")?;
+                    self.transfer_into_carrier(builder, origin, &value)?
+                }
+            };
+            self.emit_carrier_store_field(builder, word, position, child)?;
+        }
+        Ok(word)
+    }
+
     /// Keep the record field collection out of the recursive dispatcher.
     #[inline(never)]
     fn lower_record_expr(
@@ -18937,6 +19002,15 @@ impl<'a> Lowering<'a> {
                 Ok((position, name.clone(), self.lower_expr(builder, expr, env)?))
             })
             .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+        if lowered_fields
+            .iter()
+            .any(|(_, _, value)| matches!(value, LoweringOperand::Carried(_)))
+        {
+            let fields = lowered_fields.into_iter().map(|(_, _, value)| value).collect();
+            return Ok(LoweringOperand::Carried(
+                self.transfer_record_operands(builder, parent, fields)?,
+            ));
+        }
         let lowered_fields = lowered_fields
             .into_iter()
             .map(|(position, name, value)| {
