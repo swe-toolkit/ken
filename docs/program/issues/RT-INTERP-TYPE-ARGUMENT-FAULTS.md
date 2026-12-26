@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-TYPE-ARGUMENT-FAULTS
 title: "ken run stops with 'zero divisor' when the division stands only in a type that a program passes as an argument. Native prints the proved answer. A type passed as an argument must not fault"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1

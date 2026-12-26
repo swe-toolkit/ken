@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-PWD
 title: "The pwd client: print the working directory as GNU pwd 9.7 does, and refuse -L when the tool cannot tell whether PWD names that directory"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

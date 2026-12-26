@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-NEST-WITH-A-DIRECT-HOST-CALL
 title: "A recursive function with a function parameter opens one resource inside another, and the inner body makes its host call directly: the native build is refused. Keep the certificate of the answer's constructor"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

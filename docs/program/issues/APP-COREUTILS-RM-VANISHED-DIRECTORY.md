@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-RM-VANISHED-DIRECTORY
 title: "Two rm -rf on one tree fail and can leave it behind, and with POSIXLY_CORRECT set rm d -r removes a tree that GNU keeps"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

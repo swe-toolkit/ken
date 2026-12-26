@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CARRIED-ANSWER-AT-A-RESPONSE-OWNER
 title: "A native build refuses a program that reads a directory once, or looks up one name, directly in a bracket body. Accept the carried answer that these two operations give"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1

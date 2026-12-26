@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-HANDED-ON-STEP-PERFORMED-EARLY
 title: "A loop that hands its own step on to a function that keeps the answer writes early in the native build: the output is wrong and the exit code does not show it. Refuse or build it right"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

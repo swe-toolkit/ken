@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-CONSTANT-EVALUATED-ONCE
 title: "ken run evaluates a constant's body again at every use, so a tool that names a large bound pays for it each time: du spends about 1.8 s on every directory. Evaluate it once and keep the value"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1

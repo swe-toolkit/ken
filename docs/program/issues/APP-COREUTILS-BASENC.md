@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-BASENC
 title: "The basenc client: encode and decode base64, base64url, base32, base32hex, base16, base2 in both bit orders and z85, as GNU basenc 9.7 does"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

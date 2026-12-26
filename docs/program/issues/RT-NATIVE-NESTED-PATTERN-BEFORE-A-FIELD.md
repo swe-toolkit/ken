@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-NESTED-PATTERN-BEFORE-A-FIELD
 title: "native-build refuses match p { MkP True _ ↦ ...; MkP False path ↦ ... } when p is known only at run time; the same program as two matches builds. tree_mirror stops there"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T1

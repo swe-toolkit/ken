@@ -3,10 +3,10 @@ id: RT-FS-OPEN-AN-EXISTING-FILE-TO-WRITE
 title: "A program cannot open a file for writing without permission to create it. In a shared sticky folder Linux then refuses a file that may be written, so cp fails where GNU writes, and truncate -c can create the file it must not create"
 status: ready
 owner: foundation
-size: S
+size: M
 tier: T1
 gate: architect
-depends_on: [RT-FS-WRITE-OPEN-LEAST-MODE]
+depends_on: [RT-FS-WRITE-OPEN-LEAST-MODE, RT-FS-METADATA-OF-AN-OPEN-FILE]
 blocks: []
 github: null
 origin: "Adversary evt_wt1h9xwjd4pf, hunt of 67d5a525f; truncate.ken.md states the same gap. Steward-framed 2026-12-25."
@@ -41,26 +41,28 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** The form of the new open: one constructor
-  beside `ResourceWriteCreate`, or another shape. Which rights it asks for: a
-  capability that may write but not create should be enough. Whether it empties the
-  file, or the program sets the length itself afterwards. What it does with a pipe
-  that has no reader. The sentence in `38-ffi-io.md` and the seed go to the spec
-  enclave.
+- **AC-0 (Architect): ruled, `evt_1a3kv51w90e7c`.** A constructor without fields,
+  `ResourceOpenMode.ResourceWriteExisting`. It asks for `WRITE` alone, keeps the
+  octets, and never waits: `O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC`. A pipe
+  without a reader gives `Other 6`. The ruling names the one flag table to make
+  first, and the two places that the compiler does not point out.
 - **AC-1.** In both lanes: an existing file is opened and keeps its octets, owner
-  and mode; a missing one gives `NotFound` and is not created; a directory and a
-  link give what the other write opens give.
+  and mode. A missing one, and a link that leads nowhere, give `NotFound` and
+  nothing is created. A directory, `f/`, and a pipe without a reader are refused as
+  ruled.
 - **AC-2.** A file of mode 200 can be opened, and one of mode 400 gives
-  `PermissionDenied`, for a user who is not root.
-- **AC-3.** The sticky folder is measured in both lanes with that script,
-  and the handoff gives the result. It needs a second user, so it is no CI row. The
-  CI row checks the open flags instead: it reddens when `O_CREAT` is added.
-- **AC-4.** `cp` writes to an existing file through the new open. Under `-f` it
-  removes nothing when that open succeeds, and still replaces a file that cannot be
-  opened to write. A row for each; the first is red with `CreateOrKeep`.
-- **AC-5.** `truncate -c` uses the new open, if the tool is on `main` by then. A
-  row takes the file away between the look and the open, without timing, and finds
-  nothing created. Its text drops the divergence.
+  `PermissionDenied`, for a user who is not root. In the host: a grant with `WRITE`
+  and without `CREATE` opens with the new mode and is refused `CreateOrKeep`.
+- **AC-3.** The sticky folder is measured in both lanes with that script, and the
+  handoff gives the result. It needs a second user, so it is no CI row.
+- **AC-4.** `cp` writes to an existing file through the new open, with the answers
+  as ruled: a file that has gone is made anew, one that is in use is reported and
+  not removed. CI runs the tool under a filter that answers `EACCES` to every open
+  with `O_CREAT`; `cp` and `cp -f` then write into the same inode, and owner and
+  mode stay. The row is red with `CreateOrKeep`.
+- **AC-5.** `truncate -c` uses the new open and needs no look first; its row runs
+  under the same filter. The present length comes from the open file, with and
+  without `-c`. The text drops the divergence.
 
 ## Stop
 

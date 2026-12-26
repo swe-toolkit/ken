@@ -1,7 +1,7 @@
 ---
 id: LANG-PRELUDE-BOOL-OPERATIONS-DERIVED
 title: "ken run stops on and_bool, or_bool and not_bool when an operand is a written True or False. Make the three derived, as the registry has ruled, and drop them from the trusted primitives"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T1
