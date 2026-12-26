@@ -259,17 +259,6 @@ pub(super) fn validate_occurrence_authority_plan(
     Ok(())
 }
 
-/// Whether `needle` lies in the occurrence subtree rooted at `root`.
-///
-/// Bounded by the occurrence population rather than by a depth budget: the
-/// walk visits each origin at most once, so a malformed cyclic child relation
-/// terminates instead of recurring.
-/// Does this literal value carry `constructor` anywhere inside it?
-///
-/// Recurses through every nesting a `RuntimeValue` admits, because a census
-/// that stopped at the outermost value would miss a constructor buried in an
-/// argument, a record field, or a closure capture -- and missing one is the
-/// unsound direction for a deadness proof.
 /// What the whole occurrence table says, for the readers that would otherwise
 /// scan it once per function unit or once per constructor. [`Self::of`] is the
 /// only writer, run once when scheduling is over and the owners are known.
@@ -339,6 +328,12 @@ pub(super) struct DeadArms {
     body_containing: BTreeMap<StaticOriginId, StaticOriginId>,
 }
 
+/// Adds every constructor that this literal value carries, at any depth.
+///
+/// Recurses through every nesting a `RuntimeValue` admits, because a census
+/// that stopped at the outermost value would miss a constructor buried in an
+/// argument, a record field, or a closure capture -- and missing one is the
+/// unsound direction for a deadness proof.
 fn constructors_in_value(value: &crate::RuntimeValue, found: &mut BTreeSet<crate::RuntimeSymbol>) {
     match value {
         crate::RuntimeValue::Constructor { constructor, args } => {
@@ -361,6 +356,11 @@ fn constructors_in_value(value: &crate::RuntimeValue, found: &mut BTreeSet<crate
     }
 }
 
+/// Whether `needle` lies in the occurrence subtree rooted at `root`.
+///
+/// Bounded by the occurrence population rather than by a depth budget: the
+/// walk visits each origin at most once, so a malformed cyclic child relation
+/// terminates instead of recurring.
 pub(super) fn occurrence_subtree_contains(
     plan: &StaticTransitionPlan<'_>,
     root: StaticOriginId,
