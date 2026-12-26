@@ -9,7 +9,7 @@
 //! Most of the time of a `ken run` of this tool goes to checking the proofs of
 //! the packages it imports. So a test here checks the tool once, forks, and
 //! runs the checked program in one child for each row, on the real host, with
-//! the library function behind `ken run`. The last test goes through `ken run`
+//! the library function behind `ken run`. The last tests go through `ken run`
 //! itself.
 #![cfg(target_os = "linux")]
 
@@ -24,6 +24,10 @@ use std::time::{Duration, Instant};
 
 use ken_elaborator::modules::{discover_source_path, SourcePathKind};
 use ken_elaborator::{ElabEnv, ElabResult};
+
+#[cfg(target_arch = "x86_64")]
+#[path = "support/name_swap.rs"]
+mod name_swap;
 
 // A whole `ken run` took 184 s with the other tests of this file beside it, on
 // a busy shared machine. The watchdog leaves room for a shared CI runner.
@@ -681,8 +685,13 @@ fn each_divergence_is_as_stated() {
 
 /// `ken run` of the tool in `dir`. The caller gives it standard input.
 fn ken_run(dir: &Path, args: &[&str]) -> std::process::Child {
+    ken_run_command(dir, args).spawn().expect("spawn ken run")
+}
+
+fn ken_run_command(dir: &Path, args: &[&str]) -> Command {
     let create = |name: &str| File::create(dir.join(name)).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_ken"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    command
         .arg("run")
         .arg(tool())
         .arg("--")
@@ -693,9 +702,8 @@ fn ken_run(dir: &Path, args: &[&str]) -> std::process::Child {
         .env("SHELL", "/bin/sh")
         .stdin(Stdio::piped())
         .stdout(create("stdout"))
-        .stderr(create("stderr"))
-        .spawn()
-        .expect("spawn ken run")
+        .stderr(create("stderr"));
+    command
 }
 
 fn within_run(started: Instant, child: &mut std::process::Child, what: &str) {
@@ -757,5 +765,51 @@ fn ken_run_passes_on_a_commands_failure() {
     assert_eq!(
         read("stderr"),
         "split: with FILE=xab, exit 1 from command: cat; test $FILE = xaa\n"
+    );
+}
+
+/// RT-FS-METADATA-OF-AN-OPEN-FILE AC-4. Promise class: durable invariant.
+///
+/// MEASURED: the exit code, the message and both files, when the names `f` and
+/// `xaa` are exchanged only while the tool opens its input `f`. So it holds the
+/// file that is `xaa` before and after. CLAIMED: the tool asks the input that it
+/// holds which file it is, and not the name. By the names the two differ, and
+/// the tool would write the first piece over its input. THE GAP: a piece's name
+/// that changes between its look-up and its opening; the tool's text states it.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn the_input_is_known_by_the_open_file() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let files = [("f", "by name\n"), ("xaa", "held\n")];
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let opened = r#"if (opens("f", O_RDONLY)) swap("f", "xaa");"#;
+    let built = tempfile::tempdir_in("/tmp").unwrap();
+    let (source, library) = (built.path().join("lib.c"), built.path().join("lib.so"));
+    let functions = name_swap::functions(opened, opened);
+    let start = "#define _GNU_SOURCE\n#include <errno.h>\n#include <fcntl.h>\n\
+                 #include <stdio.h>\n#include <unistd.h>\n";
+    std::fs::write(&source, [start, &functions].concat()).unwrap();
+    let mut cc = Command::new("cc");
+    cc.args(["-shared", "-fPIC", "-o"])
+        .arg(&library)
+        .arg(&source);
+    assert!(cc.status().unwrap().success(), "compile lib.c");
+    let started = Instant::now();
+    let child = ken_run_command(dir.path(), &["f"])
+        .env("LD_PRELOAD", library)
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("spawn ken run");
+    let code = exit_code(started, child);
+    let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+    assert_eq!(
+        (code, read("stderr").as_str()),
+        (Some(1), "split: 'xaa' would overwrite input; aborting\n")
+    );
+    assert_eq!(
+        files.map(|(name, _)| read(name)),
+        files.map(|(_, text)| text)
     );
 }

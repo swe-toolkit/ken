@@ -5230,14 +5230,28 @@ impl<'a> Lowering<'a> {
                             ),
                         ));
                     }
-                    if frame.deferred_constructor_case.is_some() {
-                        return Err(unsupported(LoweringCause::PlannerInvariant,
-                            "BoundaryCarrier",
-                            "a carried producer-call scrutinee reached an ordinary eliminator \
-                             carrying a deferred constructor case, whose fields are selected \
-                             from a compile-time shape the carrier does not have",
-                        ));
-                    }
+                    // The scrutinee is one field of a constructor whose case is
+                    // still open. That case's binders surround this match, so
+                    // they are built around the word, once, before it branches.
+                    let deferred_env = match frame.deferred_constructor_case {
+                        None => None,
+                        Some(_) => match this.materialize_frame_env_around(
+                            builder,
+                            eliminator,
+                            Some(&LoweringOperand::Carried(word)),
+                        )? {
+                            Ok(env) => Some(env),
+                            Err(trap) => {
+                                this.disposition_statically_unselected_match_cases(
+                                    frame.static_origin,
+                                    None,
+                                )?;
+                                return Ok(ProducerTrampolineStep::ordinary(
+                                    LoweringOperand::Specialized(Lowered::Trap(trap)),
+                                ));
+                            }
+                        },
+                    };
                     // **`RT-CARRIED-ORDINARY-COMPOSITION` `D2` — CONTINUE THE
                     // SUFFIX INSTEAD OF REFUSING IT.**
                     //
@@ -5298,7 +5312,7 @@ impl<'a> Lowering<'a> {
                         frame.borrowed_lane,
                         frame.default,
                         frame.parent(),
-                        frame.env,
+                        deferred_env.as_deref().unwrap_or(frame.env),
                         Some(suffix),
                     );
                     #[cfg(test)]
@@ -9425,6 +9439,29 @@ impl<'a> Lowering<'a> {
         eliminator: EliminatorFrame<'_>,
         retained_scrutinee: &Lowered,
     ) -> Result<Result<Vec<LoweringEnvironmentBinding>, RuntimeTrap>, CraneliftBackendError> {
+        self.materialize_frame_env_around(
+            builder,
+            eliminator,
+            Some(&LoweringOperand::Specialized(retained_scrutinee.clone())),
+        )
+    }
+
+    /// The environment of `eliminator`'s case bodies, around the value it
+    /// eliminates. `None` stands for a value that was not built: a frame that
+    /// reads it is refused.
+    fn materialize_frame_env_around(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        eliminator: EliminatorFrame<'_>,
+        scrutinee: Option<&LoweringOperand>,
+    ) -> Result<Result<Vec<LoweringEnvironmentBinding>, RuntimeTrap>, CraneliftBackendError> {
+        let read = || {
+            scrutinee.cloned().ok_or_else(|| unsupported(LoweringCause::Fragment,
+                "BoundaryCarrier",
+                "the frame outside a deferred constructor case reads the constructor itself, \
+                 which was not built because its selected field is a carried word",
+            ))
+        };
         let (env, retained_index, deferred, construct) = match eliminator {
             EliminatorFrame::Computational(frame) => (
                 frame.env,
@@ -9457,15 +9494,11 @@ impl<'a> Lowering<'a> {
                         "retained scrutinee index exceeds the frame environment",
                     ));
                 }
-                env.insert(
-                    index,
-                    LoweringEnvironmentBinding::Value(LoweringOperand::Specialized(
-                        retained_scrutinee.clone(),
-                    )),
-                );
+                env.insert(index, LoweringEnvironmentBinding::Value(read()?));
             }
             return Ok(Ok(env));
         };
+        let selected = read()?;
         if deferred.lowered_prefix.len() != deferred.selected_field {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "Construct",
@@ -9473,8 +9506,13 @@ impl<'a> Lowering<'a> {
             ));
         }
 
-        let mut constructor_args = deferred.lowered_prefix.to_vec();
-        constructor_args.push(retained_scrutinee.clone());
+        let mut constructor_args = deferred
+            .lowered_prefix
+            .iter()
+            .cloned()
+            .map(LoweringOperand::Specialized)
+            .collect::<Vec<_>>();
+        constructor_args.push(selected.clone());
         // The trailing fields are the constructor's own children, continuing
         // past the selected one: `child(construct_origin, selected_field + 1 + j)`.
         for (offset, field) in deferred.trailing_fields.iter().enumerate() {
@@ -9489,34 +9527,44 @@ impl<'a> Lowering<'a> {
             }
             // ⭐ These become `outer_scrutinee`'s constructor **template** below,
             // so this is a specialized-only surface, not a spine edge.
-            constructor_args.push(lowered.specialized_at("a deferred constructor field")?);
+            constructor_args.push(LoweringOperand::Specialized(
+                lowered.specialized_at("a deferred constructor field")?,
+            ));
         }
-        let outer_scrutinee = Lowered::Constructor {
-            constructor: deferred.constructor.to_string(),
-            synthesized_identity: Some(
-                self.static_transition_plan
-                    .constructor_symbol_identity(deferred.construct_origin)?,
-            ),
-            // `D7` -- the allocation lane is the second fact resolved
-            // at the producer and carried with the template.
-            occurrence: Some(self.static_transition_plan.source_aggregate_occurrence_in_body(
-                deferred.construct_body_owner,
-                deferred.construct_origin,
-                PlannedAggregateShape::Constructor,
-            )?),
-            // `constructor_args` stays `Vec<Lowered>` because it is also the
-            // case operand list below. Only the template it feeds carries the
-            // closed field kind, and every field it builds is ordinary.
-            args: constructor_args
-                .iter()
-                .cloned()
-                .map(ConstructorField::specialized)
-                .collect(),
+        // The constructor is a template of compile-time fields. Around a carried
+        // field there is none, and only an outer frame that reads it needs one.
+        let outer_scrutinee = match &selected {
+            LoweringOperand::Specialized(_) => {
+                Some(LoweringOperand::Specialized(Lowered::Constructor {
+                    constructor: deferred.constructor.to_string(),
+                    synthesized_identity: Some(
+                        self.static_transition_plan
+                            .constructor_symbol_identity(deferred.construct_origin)?,
+                    ),
+                    // `D7` -- the allocation lane is the second fact resolved
+                    // at the producer and carried with the template.
+                    occurrence: Some(
+                        self.static_transition_plan.source_aggregate_occurrence_in_body(
+                            deferred.construct_body_owner,
+                            deferred.construct_origin,
+                            PlannedAggregateShape::Constructor,
+                        )?,
+                    ),
+                    args: specialized_operands_at(
+                        &constructor_args,
+                        "a deferred constructor's template",
+                    )?
+                    .into_iter()
+                    .map(ConstructorField::specialized)
+                    .collect(),
+                }))
+            }
+            LoweringOperand::Carried(_) | LoweringOperand::Residual(_) => None,
         };
-        let outer_tail = match self.materialize_eliminator_frame_env(
+        let outer_tail = match self.materialize_frame_env_around(
             builder,
             deferred.outer_eliminator,
-            &outer_scrutinee,
+            outer_scrutinee.as_ref(),
         )? {
             Ok(env) => env,
             Err(trap) => return Ok(Err(trap)),
@@ -9555,6 +9603,15 @@ impl<'a> Lowering<'a> {
                         ));
                     }
                 }
+                if outer_scrutinee.is_none()
+                    && case.ih_positions().any(|position| position == deferred.selected_field)
+                {
+                    return Err(unsupported(LoweringCause::Fragment,
+                        "BoundaryCarrier",
+                        "a carried word reached a deferred constructor case at a recursive \
+                         position, whose induction hypothesis needs a compile-time shape",
+                    ));
+                }
                 let mut induction_hypotheses = Vec::with_capacity(case.ih_binder_count());
                 let ih_slots =
                     self.computational_ih_slots_for_case(case, frame.checked_frame_id)?;
@@ -9573,7 +9630,7 @@ impl<'a> Lowering<'a> {
                 for (slot_index, position) in (0..case.ih_binder_count()).rev().zip(case.ih_positions().rev()) {
                     let slot_template_id = ih_slots[slot_index];
                     let induction_hypothesis = self.make_computational_recursor(
-                        LoweringOperand::Specialized(constructor_args[position].clone()),
+                        constructor_args[position].clone(),
                         frame.cases.to_vec(),
                         frame.default.clone(),
                         outer_tail.clone(),
@@ -9621,14 +9678,21 @@ impl<'a> Lowering<'a> {
                     // authorizes, leaving the candidate itself untouched.
                     let suppress_binding = super::units::d3_mutation()
                         == super::units::D3Mutation::SuppressBindingInstallation;
-                    let binding = match self.composed_recursive_argument_binding(
-                        case,
-                        deferred.construct_origin,
-                        frame.static_origin,
-                        alternative,
-                        position,
-                        &lowered,
-                    )? {
+                    // A carried field stands at no recursive position, as checked
+                    // above, so it has no worker target.
+                    let worker = match &lowered {
+                        LoweringOperand::Specialized(value) => self
+                            .composed_recursive_argument_binding(
+                                case,
+                                deferred.construct_origin,
+                                frame.static_origin,
+                                alternative,
+                                position,
+                                value,
+                            )?,
+                        LoweringOperand::Carried(_) | LoweringOperand::Residual(_) => None,
+                    };
+                    let binding = match worker {
                         Some(worker) if !suppress_binding => {
                             // `D3` — the binding seat, keyed by the identity
                             // this target's own coordinate selects. Only a
@@ -9658,11 +9722,9 @@ impl<'a> Lowering<'a> {
                                 });
                             }
                             let _ = &worker;
-                            LoweringEnvironmentBinding::Value(LoweringOperand::Specialized(lowered))
+                            LoweringEnvironmentBinding::Value(lowered)
                         }
-                        None => {
-                            LoweringEnvironmentBinding::Value(LoweringOperand::Specialized(lowered))
-                        }
+                        None => LoweringEnvironmentBinding::Value(lowered),
                     };
                     induction_hypotheses.push(binding);
                 }
@@ -9685,15 +9747,15 @@ impl<'a> Lowering<'a> {
                         ),
                     ));
                 }
-                constructor_args.extend(specialized_bindings_at(
-                    &outer_tail,
-                    "a deferred constructor's trailing field",
-                )?);
-                Ok(Ok(bound_values(
-                    constructor_args
-                        .into_iter()
-                        .map(LoweringOperand::Specialized),
-                )))
+                constructor_args.extend(
+                    specialized_bindings_at(
+                        &outer_tail,
+                        "a deferred constructor's trailing field",
+                    )?
+                    .into_iter()
+                    .map(LoweringOperand::Specialized),
+                );
+                Ok(Ok(bound_values(constructor_args)))
             }
             EliminatorFrame::PendingLet(_) => {
                 unreachable!("pending Let continuations cannot be deferred constructor frames")
@@ -18919,6 +18981,71 @@ impl<'a> Lowering<'a> {
         Ok(ControlFlow::Continue(lowered_args))
     }
 
+    /// Builds a source record in the boundary carrier when at least one field
+    /// arrives as a carried word. The twin of
+    /// [`Self::transfer_constructor_operands`] for records. Everything that can
+    /// be refused is refused before the record is allocated.
+    #[inline(never)]
+    fn transfer_record_operands(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        parent: SourceParent,
+        fields: Vec<LoweringOperand>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        let origin = parent.static_origin;
+        let producer = self.static_transition_plan.source_aggregate_occurrence_in_body(
+            parent.body_owner,
+            origin,
+            PlannedAggregateShape::Record,
+        )?;
+        let (occurrence, class) = self.aggregate_carrier_authority(
+            origin,
+            &Lowered::Record { occurrence: Some(producer), fields: Vec::new() },
+            PlannedAggregateShape::Record,
+        )?;
+        let mut planned = Vec::with_capacity(fields.len());
+        for (position, value) in fields.into_iter().enumerate() {
+            match &value {
+                LoweringOperand::Carried(_) => {}
+                LoweringOperand::Specialized(value) => {
+                    value.boundary_transfer_admissibility()?;
+                    self.source_aggregate_preflight(value)?;
+                }
+                LoweringOperand::Residual(_) => {
+                    return Err(CraneliftBackendError::ResidualRepresentationRequired {
+                        site: "a record field's value",
+                    });
+                }
+            }
+            let name = self
+                .static_transition_plan
+                .record_field_identity(origin, position)?
+                .name_abi_word()?;
+            let child = self.static_transition_plan.child_static_origin(origin, position)?;
+            planned.push((name, child, value));
+        }
+        let word = self.emit_checked_aggregate_alloc(
+            builder,
+            GovernedAllocationSite::CarriedRecord,
+            occurrence,
+            PlannedAggregateShape::Record,
+            class,
+            planned.len(),
+        )?;
+        for (position, (name, origin, value)) in planned.into_iter().enumerate() {
+            self.emit_carrier_store_name(builder, word, position, name)?;
+            let child = match value {
+                LoweringOperand::Carried(child) => child,
+                value => {
+                    let value = value.specialized_at("a record field's value")?;
+                    self.transfer_into_carrier(builder, origin, &value)?
+                }
+            };
+            self.emit_carrier_store_field(builder, word, position, child)?;
+        }
+        Ok(word)
+    }
+
     /// Keep the record field collection out of the recursive dispatcher.
     #[inline(never)]
     fn lower_record_expr(
@@ -18937,6 +19064,15 @@ impl<'a> Lowering<'a> {
                 Ok((position, name.clone(), self.lower_expr(builder, expr, env)?))
             })
             .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+        if lowered_fields
+            .iter()
+            .any(|(_, _, value)| matches!(value, LoweringOperand::Carried(_)))
+        {
+            let fields = lowered_fields.into_iter().map(|(_, _, value)| value).collect();
+            return Ok(LoweringOperand::Carried(
+                self.transfer_record_operands(builder, parent, fields)?,
+            ));
+        }
         let lowered_fields = lowered_fields
             .into_iter()
             .map(|(position, name, value)| {

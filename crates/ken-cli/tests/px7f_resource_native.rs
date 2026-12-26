@@ -139,20 +139,21 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 
 const RIGHT_NOT_HELD: &str = r#"program capabilities FS AFull
 import Capability.Process.Exit (host_bind, host_pure)
-import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, resourceMetadata, withResource)
-fn metadata_after (outcome : Result ResourceError FileMetadata)
+import Capability.System.IO (setLength)
+import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, withResource)
+fn length_after (outcome : Result ResourceError Unit)
   : HostIO AFull (ResourceBodyResult ResourceError Unit) =
   match outcome {
     Err error |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
       (ResourceBodyErr ResourceError Unit error);
-    Ok metadata |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+    Ok unit |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
       (ResourceBodyOk ResourceError Unit MkUnit)
   }
 
-proc metadata_body (resource : Resource ResourceKind.FsHandle)
+proc length_body (resource : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult ResourceError Unit) visits [FS] =
-  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult ResourceError Unit)
-    (resourceMetadata AFull resource) (\outcome. metadata_after outcome)
+  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult ResourceError Unit)
+    (setLength AFull resource 0) (\outcome. length_after outcome)
 
 fn right_masks (error : ResourceError) : Bool =
   match error {
@@ -160,8 +161,8 @@ fn right_masks (error : ResourceError) : Bool =
     ResourceError.Closed |-> False;
     ResourceError.MalformedResource |-> False;
     ResourceError.RightNotHeld required held |->
-      match eq_int required 32 {
-        True |-> eq_int held 1;
+      match eq_int required 2 {
+        True |-> eq_int held 33;
         False |-> False
       };
     ResourceError.ReleaseFailed kind identity io |-> False;
@@ -199,7 +200,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
     ProgramCaps.MkProgramCaps cap |->
       host_bind AFull (Result FileError (ResourceBracketResult ResourceError Unit)) ExitCode
         (withResource AFull ResourceError Unit
-          cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead metadata_body)
+          cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead length_body)
         (\outcome. after_right_outer outcome)
   }
 "#;
@@ -467,8 +468,8 @@ fn linked_public_right_denial_preserves_exact_masks() {
         event.outcome,
         ken_runtime::CanonicalOutcomeV1::Error(ken_runtime::SemanticErrorV1::Resource(
             ken_runtime::ResourceErrorV1::RightNotHeld {
-                required: 32,
-                held: 1
+                required: 2,
+                held: 33
             }
         ))
     )));

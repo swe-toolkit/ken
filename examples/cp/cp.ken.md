@@ -1286,17 +1286,34 @@ proc from_source
                 (io_error_text cause))))
         (error_reading source)
         (λinput.
-          host_bind
-            AFull
-            (Result IOError Entry)
-            Outcome
-            (resolve cap source)
-            (λfound.
-              match is_still (entry_identity entry) found {
-                None ↦ host_pure AFull Outcome (trouble (was_replaced source));
-                Some now ↦ to_name tools source now input name plan
+          with_entry
+            input
+            source
+            (λnow.
+              match same_file (entry_identity entry) (entry_identity now) {
+                False ↦ host_pure AFull Outcome (trouble (was_replaced source));
+                True ↦ to_name tools source now input name plan
               }))
   }
+
+-- Goes on with what an open file is. `name` is for the message if that is not
+-- known.
+proc with_entry
+      (file : Resource ResourceKind.FsHandle)
+      (name : Bytes)
+      (go_on : Entry → HostIO AFull Outcome)
+    : HostIO AFull Outcome
+    visits [FS] =
+  host_bind
+    AFull
+    (Result Bytes Entry)
+    Outcome
+    (describe file)
+    (λdescribed.
+      match described {
+        Err why ↦ host_pure AFull Outcome (trouble (cannot_examine name why));
+        Ok entry ↦ go_on entry
+      })
 
 -- The entry that a name has now, if it is still the same file.
 fn is_still (identity : Identity) (found : Result IOError Entry) : Option Entry =
@@ -1383,8 +1400,11 @@ fn or_else (outcome : Outcome) (message : Bytes) : Outcome =
 Ken cannot create a file with a mode of its choice: the host uses 666 without the
 bits of the mask. So a copy of a private file would be open to others at first.
 Therefore the file is created empty, and only if the name is still free. Then it
-gets its mode. The tool looks at the name again, and only if the same file is
-there with the right mode do the first octets go in.
+gets its mode, and that goes by name, which can lead to another file by then. So
+the tool asks the file that it holds open. Only if that file has the right mode,
+and the name still leads to it, do the first octets go in. The mode alone would
+not show that the name leads elsewhere. The name alone would not show that the
+mode went to this file.
 
 ```ken
 proc to_new_file
@@ -1404,76 +1424,83 @@ proc to_new_file
         (λcause. not_created cap name cause)
         (error_writing name)
         (λoutput.
-          host_bind
-            AFull
-            (Option Bytes)
-            Outcome
-            (give_mode cap entry name)
-            (λproblem.
-              match problem {
-                Some message ↦ host_pure AFull Outcome (trouble message);
-                None ↦ copy_octets tools source input name output False
-              }))
-  }
-
--- Gives the empty file its mode, and says what is wrong if it does not have it.
-proc give_mode
-      (cap : Cap AFull) (source : Entry) (name : Bytes)
-    : HostIO AFull (Option Bytes)
-    visits [FS] =
-  host_bind
-    AFull
-    (Result IOError Entry)
-    (Option Bytes)
-    (look cap name)
-    (λcreated.
-      match created {
-        Err _ ↦ host_pure AFull (Option Bytes) (Some Bytes (was_replaced name));
-        Ok empty ↦
-          let mode : Int =
-            file_mode (entry_mode source) (entry_mode empty)
-          in
-            match eq_int mode (entry_mode empty) {
-              True ↦ host_pure AFull (Option Bytes) (None Bytes);
-              False ↦
+          with_entry
+            output
+            name
+            (λempty.
+              let mode : Int =
+                file_mode (entry_mode entry) (entry_mode empty)
+              in
                 host_bind
                   AFull
-                  (Result FileError Unit)
                   (Option Bytes)
-                  (host_fs AFull (Result FileError Unit) (change_mode AFull cap name mode))
-                  (λchanged.
-                    match changed {
-                      Err failure ↦
-                        host_pure
-                          AFull
-                          (Option Bytes)
-                          (Some Bytes (cannot_set_mode name (cause_of failure)));
-                      Ok _ ↦ has_mode cap name (entry_identity empty) mode
-                    })
-            }
-      })
+                  Outcome
+                  (give_mode cap name (entry_mode empty) mode)
+                  (λproblem.
+                    match problem {
+                      Some message ↦ host_pure AFull Outcome (trouble message);
+                      None ↦
+                        when_ready
+                          cap
+                          name
+                          output
+                          (entry_identity empty)
+                          mode
+                          (copy_octets tools source input name output False)
+                    })))
+  }
 
-proc has_mode
-      (cap : Cap AFull) (name : Bytes) (identity : Identity) (mode : Int)
+-- Gives the mode to whatever has the name, and says why if that fails.
+proc give_mode
+      (cap : Cap AFull) (name : Bytes) (now : Int) (wanted : Int)
     : HostIO AFull (Option Bytes)
     visits [FS] =
-  host_bind
-    AFull
-    (Result IOError Entry)
-    (Option Bytes)
-    (look cap name)
-    (λfound.
-      host_pure
+  match eq_int now wanted {
+    True ↦ host_pure AFull (Option Bytes) (None Bytes);
+    False ↦
+      host_bind
         AFull
+        (Result FileError Unit)
         (Option Bytes)
-        (match is_still identity found {
-          None ↦ Some Bytes (was_replaced name);
-          Some now ↦
-            match eq_int (entry_mode now) mode {
-              True ↦ None Bytes;
-              False ↦ Some Bytes (was_replaced name)
-            }
-        }))
+        (host_fs AFull (Result FileError Unit) (change_mode AFull cap name wanted))
+        (λchanged.
+          host_pure
+            AFull
+            (Option Bytes)
+            (match changed {
+              Ok _ ↦ None Bytes;
+              Err failure ↦ Some Bytes (cannot_set_mode name (cause_of failure))
+            }))
+  }
+
+-- Goes on only if the open file has the mode and the name leads to it.
+proc when_ready
+      (cap : Cap AFull)
+      (name : Bytes)
+      (output : Resource ResourceKind.FsHandle)
+      (identity : Identity)
+      (mode : Int)
+      (next : HostIO AFull Outcome)
+    : HostIO AFull Outcome
+    visits [FS] =
+  with_entry
+    output
+    name
+    (λnow.
+      match eq_int (entry_mode now) mode {
+        False ↦ host_pure AFull Outcome (trouble (was_replaced name));
+        True ↦
+          host_bind
+            AFull
+            (Result IOError Entry)
+            Outcome
+            (look cap name)
+            (λfound.
+              match is_still identity found {
+                None ↦ host_pure AFull Outcome (trouble (was_replaced name));
+                Some _ ↦ next
+              })
+      })
 
 -- The host's reason, but for two spellings of a name that is free. `n/` asks for
 -- a directory, and `n/.` for one that is there.
@@ -1632,8 +1659,8 @@ file.** It writes over the old contents from the start, each part at the offset 
 was read from, and cuts off what is left at the end. If both names lead to one
 file after all, every octet is replaced by itself, and the length stays.
 
-An open file cannot be asked which one it is, so the tool looks at the name once
-more after opening. If another file is there, nothing is written.
+After opening, the tool asks the open file which one it is. If it is not the file
+that was looked at before, nothing is written.
 
 If the file does not open for writing, `-f` removes it and makes a new one.
 
@@ -1660,15 +1687,13 @@ proc to_existing_file
           })
         (error_writing name)
         (λoutput.
-          host_bind
-            AFull
-            (Result IOError Entry)
-            Outcome
-            (resolve cap name)
-            (λfound.
-              match is_still expected found {
-                None ↦ host_pure AFull Outcome (trouble (was_replaced name));
-                Some _ ↦ copy_octets tools source input name output True
+          with_entry
+            output
+            name
+            (λnow.
+              match same_file expected (entry_identity now) {
+                False ↦ host_pure AFull Outcome (trouble (was_replaced name));
+                True ↦ copy_octets tools source input name output True
               }))
   }
 
@@ -2544,6 +2569,9 @@ fn cannot_create (name : Bytes) (cause : IOError) : Bytes =
 fn cannot_set_mode (name : Bytes) (cause : IOError) : Bytes =
   bytes_concat b"cannot set the mode of " (because name cause)
 
+fn cannot_examine (name : Bytes) (why : Bytes) : Bytes =
+  bytes_concat (around b"cannot fstat " (shell_escape_always_bytes name) b": ") why
+
 fn was_replaced (name : Bytes) : Bytes =
   around
     b"skipping file "
@@ -2634,15 +2662,17 @@ proc complain (message : Bytes) : HostIO AFull ExitCode visits [Console] =
 ## What another process can change
 
 The tool looks at a name and then opens it, and another process can change the
-name in between. The host has no operation that asks an open file for its mode or
-its identity, so the tool can only look at the name again. What remains:
+name in between. So the tool asks each file that it opened which one it is, and it
+reads or writes only the one that it looked at. What remains:
 
 - **The source cannot be lost.** That does not rest on looking, as [shown
   above](#a-file-that-exists).
-- **A new file can be open to others** if another process moves it away and puts
-  a second file under its name, before the tool first looks at the new name. The
-  second file then gets the mode, and the octets go into the first, which has 666
-  without the mask. This takes the right to write to the directory of the copy.
+- **Another file can get the mode of the source** if another process puts it under
+  the new name just before the mode is given, since Ken changes a mode by name. No
+  octet is written then: the new file does not have the mode, and the tool stops.
+  This takes the right to write to the directory of the copy.
+- **A new file can be moved** after the tool has looked at its name for the last
+  time. The octets go into the file wherever it is. It has its mode by then.
 - **Someone who opened the new file while it was empty** can read what is written
   later. GNU creates the file with its final mode, so nobody can.
 - **`-f`** removes whatever has the name at that moment.
@@ -2708,11 +2738,9 @@ of a buffer. It belongs to the runtime.
 
 ## Authoring findings
 
-- **An open file does not say which one it is.** `resourceMetadata` works on a file
-  that was opened for metadata. One that was opened to read or write lacks the
-  right, and the answer is `RightNotHeld`. With it, the tool could check the mode
-  and the identity of the very file that it writes, and most of what another
-  process can change would be closed.
+- **An open file cannot be given a mode.** `change_mode` takes a path, so another
+  file can get the mode. The tool can only find out afterwards, from the file that
+  it holds.
 - **No file can be created with a mode.** That is why the empty file gets its mode
   in a second step.
 - **The native build.** `ken native-build` was stopped after 25 minutes, with no

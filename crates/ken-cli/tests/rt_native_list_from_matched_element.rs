@@ -4,13 +4,14 @@
 //! Durable invariant for every row here. MEASURED: the interpreter and the
 //! linked native binary both print the stated bytes and exit 0, for each of
 //! four arguments. CLAIMED: both primitives accept a list whatever part of it
-//! came out of a matched list. THE GAP: a match on such a list also gets an arm
-//! for lists of the process input, which hold no bytes or characters. That arm
-//! now ends in an abort. No row reaches it, since every row's output is
-//! compared; that it cannot be reached rests on the type of `ProcessInput`.
+//! came out of a matched list. THE GAP: a match on a list of characters also
+//! gets an arm for lists of the process input, which hold no characters. That
+//! arm ends in an abort. No row reaches it, since every row's output is
+//! compared; that it cannot be reached rests on the type of `ProcessInput`. A
+//! match on a list of bytes has no such arm.
 //!
-//! Without the check for borrowed parts, every row but the controls is refused
-//! at build with "list_to_bytes requires a statically shaped List UInt8" or
+//! Without the check for borrowed parts, `the_first_character` and
+//! `characters_in_a_recursive_fold` are refused at build with
 //! "list_char_to_string requires a List Char".
 
 #![cfg(target_os = "linux")]

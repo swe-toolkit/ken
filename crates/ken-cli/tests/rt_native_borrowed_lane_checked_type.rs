@@ -3,7 +3,7 @@
 
 #[path = "support/borrowed_lane_parity.rs"]
 mod borrowed_lane_parity;
-use borrowed_lane_parity::parity;
+use borrowed_lane_parity::{parity, parity_runs, Run};
 
 #[test]
 fn list_of_user_data_matches_interpreter() {
@@ -54,5 +54,90 @@ fn custom_list_non_tail_element_match_matches_interpreter() {
         12,
         &[],
         &[],
+    );
+}
+
+/// Runs without an environment.
+fn runs<'a, const N: usize>(cases: [(&'a [&'a str], &'a str, i32); N]) -> [Run<'a>; N] {
+    cases.map(|(args, stdout, exit)| Run {
+        args,
+        env: &[],
+        stdout,
+        exit,
+    })
+}
+
+// The text programs digest the texts of a list into the exit code: of a list
+// written in the program when there is no argument, else of the arguments
+// decoded at run time. The expected codes were computed apart from Ken.
+const TEXTS: &[&str] = &["", "ab", "\u{e9}", "\u{20ac}", "\u{1d11e}\u{e9}\u{20ac}z"];
+
+#[test]
+fn string_to_list_char_of_a_list_element_matches_interpreter() {
+    parity_runs(
+        include_str!("fixtures/borrowed_lane_checked_type/text_chars.ken"),
+        &runs([(&[], "", 223), (TEXTS, "", 139)]),
+    );
+}
+
+#[test]
+fn bytes_encode_of_a_list_element_matches_interpreter() {
+    parity_runs(
+        include_str!("fixtures/borrowed_lane_checked_type/text_octets.ken"),
+        &runs([(&[], "", 32), (TEXTS, "", 219)]),
+    );
+}
+
+#[test]
+fn joined_list_of_texts_matches_interpreter() {
+    parity_runs(
+        include_str!("fixtures/borrowed_lane_checked_type/text_join.ken"),
+        &runs([(&[], "", 29), (TEXTS, "", 148)]),
+    );
+}
+
+#[test]
+fn text_in_a_listed_pair_matches_interpreter() {
+    parity(
+        include_str!("fixtures/borrowed_lane_checked_type/text_in_pair.ken"),
+        13,
+        &["a", "bc"],
+        &[],
+    );
+}
+
+#[test]
+fn list_of_an_alias_of_string_matches_interpreter() {
+    parity(
+        include_str!("fixtures/borrowed_lane_checked_type/text_alias.ken"),
+        10,
+        &["a", "bc"],
+        &[],
+    );
+}
+
+// A `List UInt8` read before a host call: with an input lane, the code after
+// the call was lowered into a dead block and the build stopped.
+#[test]
+fn first_octet_used_after_a_host_call_in_a_bracket_matches_interpreter() {
+    parity_runs(
+        include_str!("fixtures/borrowed_lane_checked_type/octet_first.ken"),
+        &runs([(&["3"], "x", 0), (&["4"], "x", 20)]),
+    );
+}
+
+#[test]
+fn number_from_octets_used_after_a_host_call_in_a_bracket_matches_interpreter() {
+    parity_runs(
+        include_str!("fixtures/borrowed_lane_checked_type/octet_number.ken"),
+        &runs([(&["03"], "x", 0), (&["04"], "x", 20), (&["-3"], "x", 20)]),
+    );
+}
+
+#[test]
+fn octets_matched_after_a_clock_read_in_a_bracket_match_interpreter() {
+    parity_runs(
+        include_str!("fixtures/borrowed_lane_checked_type/octet_after_clock.ken"),
+        &runs([(&["a"], "", 0), (&["b"], "", 5)]),
     );
 }

@@ -222,10 +222,39 @@ fn sync_after_write_confirms_full_mode_and_requires_observation() {
     assert_eq!(confirm(&run), Ok(HostOpAvailabilityV1::NativeTested));
 }
 
+/// The lane refuses `operation` once, with these two rights, before it has a
+/// target.
+fn assert_one_denial(
+    lane: &EffectObservation,
+    operation: HostOpV1,
+    request: &CanonicalRequestV1,
+    [required, held]: [u8; 2],
+) {
+    let events: Vec<_> = lane
+        .effect_trace
+        .iter()
+        .filter(|e| e.operation == operation)
+        .collect();
+    let [event] = events.as_slice() else {
+        panic!("exactly one {operation:?} denial")
+    };
+    assert_eq!(&event.request, request);
+    assert_eq!(
+        event.outcome,
+        CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(ResourceErrorV1::RightNotHeld {
+            required,
+            held
+        }))
+    );
+    assert!(event.resource_bindings.is_empty());
+    assert_eq!(event.capability, None);
+}
+
 // Durable invariant. MEASURED: checked Result selects RightNotHeld, the
 // recorded denial has no admitted Target, and the real roots are unchanged.
-// CLAIMED: admission refuses before backend I/O; THE GAP: sync has no state
-// witness, so this row checks exact denial, not physical persistence.
+// The handle holds READ and, from its grant, METADATA. CLAIMED: admission
+// refuses before backend I/O; THE GAP: sync has no state witness, so this row
+// checks exact denial, not physical persistence.
 #[test]
 fn readonly_descriptor_operations_record_exact_denials() {
     for (operation, request, body) in [
@@ -246,31 +275,34 @@ fn readonly_descriptor_operations_record_exact_denials() {
         assert_exit_success(&run);
         run.compare_exact().unwrap();
         for lane in [&run.interpreter, &run.native] {
-            let events: Vec<_> = lane
-                .effect_trace
-                .iter()
-                .filter(|e| e.operation == operation)
-                .collect();
-            let [event] = events.as_slice() else {
-                panic!("exactly one {operation:?} denial")
-            };
-            assert_eq!(event.request, request);
-            assert_eq!(
-                event.outcome,
-                CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(
-                    ResourceErrorV1::RightNotHeld {
-                        required: 2,
-                        held: 1
-                    }
-                ))
-            );
-            assert!(event.resource_bindings.is_empty());
-            assert_eq!(event.capability, None);
+            assert_one_denial(lane, operation, &request, [2, 33]);
         }
         if operation == HostOpV1::FsSetLength {
             assert_eq!(subject(&run), [BEFORE, BEFORE]);
         }
     }
+}
+
+// Durable invariant (spec 38 §1.3.1). MEASURED: under a capability with only
+// READ, a file opened to read refuses resourceMetadata with both rights, in the
+// interpreter. The native lane is the control: a scenario cannot narrow its
+// capability, which has every right of the declaration, and there the same
+// program gets the record and exits 73. CLAIMED: an open file says nothing that
+// the capability could not ask of its path. THE GAP: no native program can hold
+// such a capability; both lanes use the one dispatcher that refuses here.
+#[test]
+fn a_capability_without_the_metadata_right_cannot_describe_an_open_file() {
+    let mut scenario = descriptor_scenario(READ, "denied_metadata", "(sub_int 0 1)");
+    scenario.program_caps.rights = RightSet::READ;
+    let run = execute_scenario(&scenario).expect("the narrowed scenario runs in both real roots");
+    assert_eq!(run.interpreter.exit_status, 0);
+    assert_one_denial(
+        &run.interpreter,
+        HostOpV1::FsHandleMetadata,
+        &CanonicalRequestV1::FsHandleMetadata,
+        [32, 1],
+    );
+    assert_eq!(run.native.exit_status, 73);
 }
 
 // Durable invariant. MEASURED: a live WRITE handle's negative length yields

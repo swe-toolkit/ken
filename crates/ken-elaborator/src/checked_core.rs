@@ -6347,6 +6347,63 @@ fn unfold_bare_type_alias(
     Ok(delivered_transparent_body(semantic, &symbol)?.map(|body| (symbol, body)))
 }
 
+/// Whether the checked package declares `symbol` as a primitive type. Read from
+/// the declaration itself: `primitive_metadata` has no entry for a type.
+fn delivered_primitive_type(
+    semantic: &CheckedCoreSemanticInputs,
+    symbol: &StableSymbol,
+) -> Result<bool, String> {
+    let Some(bytes) = semantic.declarations.get(symbol) else {
+        return Ok(false);
+    };
+    let mut cursor = CanonicalCursor::new(bytes);
+    if cursor.read_tag()? != "primitive" || decode_stable_symbol(&mut cursor)? != *symbol {
+        return Ok(false);
+    }
+    decode_level_params(&mut cursor)?;
+    skip_term(&mut cursor)?; // declared type
+    Ok(cursor.read_tag()? == "opaque_type")
+}
+
+/// The former at the head of a checked type and its arguments, with bare aliases
+/// unfolded first. None unless that head is an inductive former, `keep` or a
+/// primitive type: any other head may still become a different type. `keep` is
+/// never unfolded.
+pub(crate) fn checked_type_rigid_former(
+    semantic: &CheckedCoreSemanticInputs,
+    checked_type: &[u8],
+    keep: &StableSymbol,
+) -> Result<Option<(StableSymbol, Vec<Vec<u8>>)>, String> {
+    let mut current = checked_type.to_vec();
+    let mut unfolded = BTreeSet::new();
+    while let Some((symbol, body)) = unfold_bare_type_alias(semantic, &current, keep)? {
+        if !unfolded.insert(symbol) {
+            return Ok(None);
+        }
+        current = body;
+    }
+    let mut cursor = CanonicalCursor::new(&current);
+    let mut applied = 0usize;
+    let mut tag = cursor.read_tag()?;
+    while tag == "app" {
+        applied += 1;
+        tag = cursor.read_tag()?;
+    }
+    if tag != "ind_former" && tag != "const" {
+        return Ok(None);
+    }
+    let symbol = decode_stable_symbol(&mut cursor)?;
+    if tag == "const" && symbol != *keep && !delivered_primitive_type(semantic, &symbol)? {
+        return Ok(None);
+    }
+    skip_levels(&mut cursor)?;
+    let mut arguments = Vec::with_capacity(applied);
+    for _ in 0..applied {
+        arguments.push(capture_canonical_term(&mut cursor)?);
+    }
+    Ok(Some((symbol, arguments)))
+}
+
 /// `checked_pi_codomain`, seeing through bare transparent type aliases where a
 /// Pi binder or the result is expected. `keep` is never unfolded. A repeated
 /// alias (a cycle) fails closed.

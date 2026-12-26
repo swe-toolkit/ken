@@ -6623,7 +6623,7 @@ fn lower_body_term_with_plans(
                         })
                         .collect(),
                     default,
-                    borrowed_lane: checked_match_borrowed_lane(view, &owner)?,
+                    borrowed_lane: checked_match_borrowed_lane(view, semantic, &owner)?,
                 }
             };
             let join_site = native_plans
@@ -8052,7 +8052,7 @@ fn lower_checked_host_match(
                 })
                 .collect(),
             default,
-            borrowed_lane: checked_match_borrowed_lane(view, root)?,
+            borrowed_lane: checked_match_borrowed_lane(view, semantic, root)?,
         }
     };
     let join_site = native_plans
@@ -10966,8 +10966,12 @@ fn lower_constructor_application(
     })
 }
 
+/// The lists in the process input are `List Bytes` and `List (Prod Bytes Bytes)`,
+/// and its pairs are `Prod Bytes Bytes`. A match on any other list or pair never
+/// meets one of them. A type whose head may still unfold keeps the lane.
 fn checked_match_borrowed_lane(
     view: &checked_core::CheckedCoreMatchView,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
     owner: &StableSymbol,
 ) -> Result<BorrowedLaneAdmission, ErasureError> {
     let Some(package) = owner.components.first() else {
@@ -10983,16 +10987,29 @@ fn checked_match_borrowed_lane(
         return Ok(BorrowedLaneAdmission::ByCaseFamily);
     };
     let bytes = StableSymbol::declaration(package, &[], "Bytes");
-    for parameter in view.parameters.iter().take(parameter_count) {
-        let head = checked_core::checked_type_rigid_family_head(parameter).map_err(|reason| {
+    let former = |checked_type: &[u8]| {
+        checked_core::checked_type_rigid_former(semantic, checked_type, &bytes).map_err(|reason| {
             ErasureError::ExpressionLowering {
                 symbol: owner.clone(),
                 lane: "malformed_checked_declaration_body",
                 reason,
             }
-        })?;
-        if head.is_some_and(|family| family != bytes && family != prod) {
+        })
+    };
+    for parameter in view.parameters.iter().take(parameter_count) {
+        let Some((head, fields)) = former(parameter)? else {
+            continue;
+        };
+        if head == bytes {
+            continue;
+        }
+        if view.family_symbol != list || head != prod {
             return Ok(BorrowedLaneAdmission::ExcludedByCheckedType);
+        }
+        for field in &fields {
+            if former(field)?.is_some_and(|(head, _)| head != bytes) {
+                return Ok(BorrowedLaneAdmission::ExcludedByCheckedType);
+            }
         }
     }
     Ok(BorrowedLaneAdmission::ByCaseFamily)
@@ -11116,7 +11133,7 @@ fn lower_match_view(
                 })
                 .collect(),
             default,
-            borrowed_lane: checked_match_borrowed_lane(view, root_symbol)?,
+            borrowed_lane: checked_match_borrowed_lane(view, semantic, root_symbol)?,
         })
     }
 }

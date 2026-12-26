@@ -740,13 +740,14 @@ octets of one that is there. **No other way of opening will do:**
 `CreateOrTruncate` empties a file before its length is set, so `-s 4` would leave
 four zeros.
 
-**The tool looks at a name before it opens it**, for three reasons:
+**The tool looks at a name before it opens it**, for two reasons:
 
 - With `-c` nothing may be created, and the host has no way to open for writing
   that only takes what is there.
 - A pipe that nobody reads would keep the tool waiting. GNU refuses it at once.
-- A file that is open for writing does not tell its length in Ken, and most kinds
-  of SIZE start from that length.
+
+Most kinds of SIZE start from the present length, and the tool takes it from the
+same look.
 
 **What another process can change** between the look and the end is therefore more
 than with GNU, which asks the open file:
@@ -1253,9 +1254,9 @@ That has no row.
 - **The host cannot open a file for writing only if it is there.** Every policy of
   `ResourceWriteCreate` creates, or fails if the name is taken. With such a policy
   `-c` would not depend on what the tool saw a moment before.
-- **A file that is open for writing does not tell its length.** `resourceMetadata`
-  answers `RightNotHeld` for it. If it answered, SIZE could start from the length of
-  the very file that is changed.
+- **SIZE could start from the length of the very file that is changed.**
+  `resourceMetadata` tells the length of a file that is open for writing. The tool
+  does not ask it yet, and takes the length from its look at the name.
 - **Opening a pipe for writing waits for a reader.** GNU opens without waiting and
   gets an error. Ken has no such way to open, so a tool that writes to a FILE has to
   look at it first.

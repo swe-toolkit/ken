@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use ken_elaborator::capabilities::AUTH_FULL;
+use ken_elaborator::capabilities::{Cap, RightSet, SymlinkPolicy, AUTH_FULL};
 use ken_interp::{apply, eval, ConsoleIds, CoproductIds, EvalStore, EvalVal, FSIds, PosixHost};
 use ken_kernel::{Decl, Term};
 
@@ -114,6 +114,17 @@ fn with_resource(
     mode: &str,
     body: &str,
 ) -> EvalVal {
+    let cap = PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL);
+    with_resource_under(env, store, cap, mode, body)
+}
+
+fn with_resource_under(
+    env: &ken_elaborator::ElabEnv,
+    store: &mut EvalStore,
+    cap: Cap,
+    mode: &str,
+    body: &str,
+) -> EvalVal {
     let mut function = eval_global(env, store, "withResource");
     function = apply(function, ctor(env, store, "AFull"), &env.env, store);
     let unit_type = eval(
@@ -135,7 +146,6 @@ fn with_resource(
     };
     function = apply(function, error_type, &env.env, store);
     function = apply(function, result_type, &env.env, store);
-    let cap = PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL);
     function = apply(function, EvalVal::Cap(cap), &env.env, store);
     function = apply(
         function,
@@ -279,19 +289,41 @@ fn public_bracket_success_and_early_release_settle_once() {
     }
 }
 
+/// Opens a file to read under a grant with these rights, asks for its metadata,
+/// and returns how the bracket ended.
+fn metadata_of_a_file_opened_to_read(
+    env: &ken_elaborator::ElabEnv,
+    store: &mut EvalStore,
+    rights: RightSet,
+) -> EvalVal {
+    let cap = PosixHost::new_at(repo_root())
+        .mint_scoped_fs_cap(AUTH_FULL, b"", rights, SymlinkPolicy::NoFollow)
+        .expect("the repository root opens");
+    let tree = with_resource_under(
+        env,
+        store,
+        cap,
+        "ResourceOpenMode.ResourceRead",
+        "px7f_metadata_body",
+    );
+    let value = drive(env, store, tree);
+    result_payload(env, &value).clone()
+}
+
+/// The rights of the grant in both rows on metadata, but for the metadata right.
+const READ_AND_ENUMERATE: RightSet = RightSet::READ.union(RightSet::ENUMERATE);
+
+/// Promise class: durable invariant (spec 38 §1.3.1). MEASURED: both numbers of
+/// the refusal when a file is opened to read under a grant without the metadata
+/// right and is then asked for its metadata. CLAIMED: such a handle holds the
+/// read right alone, and nothing else that the grant has. THE GAP: a file that
+/// is open to write is not tried here.
 #[test]
 fn read_only_handle_metadata_surfaces_exact_right_not_held_masks() {
     let env = env();
     let mut store = EvalStore::for_prelude(&env.prelude_env);
-    let tree = with_resource(
-        &env,
-        &mut store,
-        "ResourceOpenMode.ResourceRead",
-        "px7f_metadata_body",
-    );
-    let value = drive(&env, &mut store, tree);
-    let bracket = result_payload(&env, &value);
-    let EvalVal::Ctor { id, args, .. } = bracket else {
+    let bracket = metadata_of_a_file_opened_to_read(&env, &mut store, READ_AND_ENUMERATE);
+    let EvalVal::Ctor { id, args, .. } = &bracket else {
         panic!("expected bracket constructor, got {bracket:?}");
     };
     assert_eq!(*id, env.globals["ResourceBracketBodyError"]);
@@ -305,6 +337,26 @@ fn read_only_handle_metadata_surfaces_exact_right_not_held_masks() {
     };
     assert_eq!(*error_id, env.globals["ResourceError.RightNotHeld"]);
     assert_eq!(error_args.as_ref(), &[EvalVal::Int(32), EvalVal::Int(1)]);
+}
+
+/// Promise class: durable invariant (spec 38 §1.3.1). MEASURED: the same open and
+/// the same question end with an answer when the grant has the metadata right too,
+/// and no other right more. CLAIMED: a handle keeps the metadata right of its
+/// grant, and that right alone decides. THE GAP: the record itself is compared in
+/// `ken-cli`'s `rt_fs_metadata_of_an_open_file`.
+#[test]
+fn read_only_handle_metadata_answers_when_the_grant_has_the_right() {
+    let env = env();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
+    let rights = READ_AND_ENUMERATE.union(RightSet::METADATA);
+    let bracket = metadata_of_a_file_opened_to_read(&env, &mut store, rights);
+    assert!(
+        matches!(
+            &bracket,
+            EvalVal::Ctor { id, .. } if *id == env.globals["ResourceBracketOk"]
+        ),
+        "{bracket:?}"
+    );
 }
 
 #[test]

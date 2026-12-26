@@ -1,0 +1,25 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+
+const Word : Type = String
+
+const Label : Type = Word
+
+fn total (words : List Label) : Int =
+  match words {
+    Nil ↦ (0 : Int);
+    Cons word rest ↦ add_int (bytes_length (bytes_encode word)) (total rest)
+  }
+
+fn labels (keys : List Bytes) : List Label =
+  match keys {
+    Nil ↦ Nil Label;
+    Cons _ rest ↦ Cons Label "é€" (labels rest)
+  }
+
+fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+  match input {
+    MkProcessInput arguments _ directory ↦
+      host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (total (labels arguments))))
+  }

@@ -25,6 +25,10 @@ use std::time::{Duration, Instant};
 use ken_elaborator::modules::{discover_source_path, SourcePathKind};
 use ken_elaborator::{ElabEnv, ElabResult};
 
+#[cfg(target_arch = "x86_64")]
+#[path = "support/name_swap.rs"]
+mod name_swap;
+
 // One run of `ken run`, checking included. The watchdog leaves room for a shared
 // CI runner.
 const RUN: Duration = Duration::from_secs(300);
@@ -2235,6 +2239,89 @@ fn a_copy_has_its_mode_before_its_first_octet() {
         metadata.mode() & 0o7777
     };
     assert_eq!((mode("new"), mode("old")), (0o600, 0o640));
+}
+
+/// RT-FS-METADATA-OF-AN-OPEN-FILE AC-4. Promise class: durable invariant.
+///
+/// MEASURED: the exit code, the message and all files, when a second file `z`
+/// has the name of the new copy, of an old copy or of the source at one exact
+/// point of the run and not before. The swap is made at a system call of the
+/// host, so no row depends on time. CLAIMED: the tool reads and writes only the
+/// file that it looked at, and no octet goes into a new file without its mode.
+/// Each comparison has a row that needs it: the mode of the new file, its
+/// identity, the identity of an old copy, and that of the source. THE GAP: a
+/// swap after the last look cannot be seen; a new file has its mode by then.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_file_that_was_replaced_is_not_read_or_written() {
+    let made = r#"if (call == SYS_openat && (flags & O_EXCL)) swap("n", "z");"#;
+    let mode_given = r#"if (gives_mode) swap("n", "z");"#;
+    let around_mode = [made, mode_given].concat();
+    let old_opened = r#"if (opens("old", O_WRONLY)) swap("old", "z");"#;
+    let source_opened = r#"if (opens("s", O_RDONLY)) swap("s", "z");"#;
+    let (s, old, z) = (("s", 0o600, "S"), ("old", 0o644, "O"), ("z", 0o644, "Z"));
+    for (before, after, name, skipped, left) in [
+        // Between the making of the copy and its mode: `z` gets the mode, and the
+        // new file is open to others.
+        (
+            "",
+            made,
+            "n",
+            "n",
+            vec![("n", 0o600, "Z"), old, s, ("z", 0o644, "")],
+        ),
+        // After the mode, which the new file has.
+        (
+            "",
+            mode_given,
+            "n",
+            "n",
+            vec![("n", 0o644, "Z"), old, s, ("z", 0o600, "")],
+        ),
+        // Only while the mode is given. The name leads to the new file again.
+        (
+            "",
+            &around_mode,
+            "n",
+            "n",
+            vec![("n", 0o644, ""), old, s, ("z", 0o600, "Z")],
+        ),
+        // Only while the file is opened. Its name leads to it again.
+        (old_opened, old_opened, "old", "old", vec![old, s, z]),
+        (source_opened, source_opened, "n", "s", vec![old, s, z]),
+    ] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        for (name, mode, text) in [s, old, z] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(mode)).unwrap();
+        }
+        let library = name_swap::functions(before, after);
+        let ran = ken_run(dir.path(), &["s", name], Some(&library), "");
+        let message =
+            format!("cp: skipping file '{skipped}', as it was replaced while being copied\n");
+        let expected: Vec<_> = left
+            .into_iter()
+            .map(|(name, mode, text)| (name.to_owned(), format!("{mode:o} {text}")))
+            .collect();
+        let mut seen: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let mode = entry.metadata().unwrap().mode() & 0o7777;
+                let text = std::fs::read_to_string(entry.path()).unwrap();
+                let name = entry.file_name().into_string().unwrap();
+                (name, format!("{mode:o} {text}"))
+            })
+            .collect();
+        seen.sort();
+        assert!(
+            (ran.code, &ran.stderr, &seen) == (Some(1), &message, &expected),
+            "before: {before}\nafter: {after}\ngave {:?}\n{}{seen:#?}\nnot {expected:#?}",
+            ran.code,
+            ran.stderr
+        );
+    }
 }
 
 /// Fails the call of `name` at the offset of the second piece with `errno`.

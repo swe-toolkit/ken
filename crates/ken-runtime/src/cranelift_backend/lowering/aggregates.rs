@@ -47,13 +47,13 @@ use super::effects::{
     effect_seat_dispatch_mutation, EffectSeatDispatchMutation, SITE_OPERAND_SUBSTITUTION_HITS,
 };
 
-/// **`RT-DECL-CLOSURE-PORT` `D7` — the four sites that construct a governed
+/// **`RT-DECL-CLOSURE-PORT` `D7` — the five sites that construct a governed
 /// allocation request.**
 ///
 /// ⭐ Named in production, not only under test. The domain is a real fact about
-/// the emitter — these four are exactly the places an aggregate governed by a
+/// the emitter — these five are exactly the places an aggregate governed by a
 /// planned record is allocated — and naming them is what lets a control act at
-/// ONE of them while the other three stay honest.
+/// ONE of them while the other four stay honest.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum GovernedAllocationSite {
     /// A source `Construct`, carried through `emit_carrier_transfer`.
@@ -66,6 +66,9 @@ pub(super) enum GovernedAllocationSite {
     /// A constructor built from already-lowered operands at the process
     /// boundary (`transfer_constructor_operands`).
     CarriedConstructor,
+    /// A source `Record` with a field that arrives as a carried word
+    /// (`transfer_record_operands`).
+    CarriedRecord,
 }
 
 /// **`D7` — the closed mutation surface for the governed-allocation controls.**
@@ -2560,7 +2563,7 @@ impl<'a> Lowering<'a> {
         /// so a control can perturb ONE named site's request, which is the only way
         /// to show that site reaches the choke GOVERNED. Asserting the choke's
         /// refusal on a hand-built request proves the choke; it says nothing about
-        /// whether the emitter's four real sites arrive there.
+        /// whether the emitter's five real sites arrive there.
         fn governed_request(
             site: GovernedAllocationSite,
             occurrence: AggregateOccurrenceId,
@@ -3470,7 +3473,7 @@ impl<'a> Lowering<'a> {
 
 impl<'a> Lowering<'a> {
         /// `store_name(arena, word, index, name_id) -> status`.
-        fn emit_carrier_store_name(
+        pub(super) fn emit_carrier_store_name(
             &mut self,
             builder: &mut FunctionBuilder<'_>,
             target: CarriedBoundaryWord,
@@ -5051,8 +5054,9 @@ pub(in crate::cranelift_backend::lowering) mod tests {
     /// refusal, and the row would no longer be about the arguments.
     const D7_PAIR_CALLEE: &str = "fixture::d7::pair";
 
-    /// A program that reaches all four governed allocation sites, and that carries
-    /// TWO live effect seats of the same operation for the A/B row.
+    /// A program that reaches the governed allocation sites without a driver of
+    /// their own, and that carries TWO live effect seats of the same operation for
+    /// the A/B row.
     ///
     /// ⚠ One fixture rather than four, deliberately. Four fixtures would let a row
     /// pass because its own fixture happened to avoid the other three sites, and
@@ -5137,6 +5141,13 @@ pub(in crate::cranelift_backend::lowering) mod tests {
     /// fields are interchangeable cannot show that the right field identities
     /// travelled; this one can.
     fn d7_record_as_call_argument() -> RuntimeExpr {
+        d7_record_call_with_first_field(RuntimeExpr::Construct {
+            constructor: "ctor:fixture::CallInput::First".to_string(),
+            args: Vec::new(),
+        })
+    }
+
+    fn d7_record_call_with_first_field(first: RuntimeExpr) -> RuntimeExpr {
         RuntimeExpr::Call {
             callee: Box::new(RuntimeExpr::LexicalClosure {
                 captures: Vec::new(),
@@ -5148,13 +5159,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
             }),
             args: vec![RuntimeExpr::Record {
                 fields: vec![
-                    (
-                        "first".to_string(),
-                        RuntimeExpr::Construct {
-                            constructor: "ctor:fixture::CallInput::First".to_string(),
-                            args: Vec::new(),
-                        },
-                    ),
+                    ("first".to_string(), first),
                     (
                         "second".to_string(),
                         RuntimeExpr::Construct {
@@ -5250,6 +5255,30 @@ pub(in crate::cranelift_backend::lowering) mod tests {
                 false,
             ),
             "ken_d7_carried_constructor_operands",
+        )
+        .map(|_| ())
+    }
+
+    /// The carried-record site: the record call argument again, with its first
+    /// field taken from the inner call of the heterogeneous eliminator, whose
+    /// answer arrives as a carried word.
+    fn d7_transfer_carried_record_operands() -> Result<(), CraneliftBackendError> {
+        let outer = heterogeneous_eliminator_fixture(
+            crate::EXIT_FAILURE_CONSTRUCTOR,
+            crate::EXIT_FAILURE_CONSTRUCTOR,
+            "ctor:fixture::Outer::Hit",
+            "ctor:fixture::Outer::Hit",
+            1,
+            1,
+            true,
+            false,
+        );
+        let RuntimeExpr::Call { mut args, .. } = outer else {
+            panic!("the heterogeneous fixture must retain its outer call")
+        };
+        emit_process_entrypoint_object_with_cranelift(
+            &d7_record_call_with_first_field(args.remove(0)),
+            "ken_d7_carried_record_operands",
         )
         .map(|_| ())
     }
@@ -5368,7 +5397,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
         );
     }
 
-    /// **`D7` — each of the four governed sites reaches the choke, and cannot
+    /// **`D7` — each of the five governed sites reaches the choke, and cannot
     /// bypass it.**
     ///
     /// MEASURED, one fixture, one variant installed at a time:
@@ -5379,8 +5408,9 @@ pub(in crate::cranelift_backend::lowering) mod tests {
     /// | source `Record` | record-as-call-argument | > 0 | refused at the choke's non-aggregate check |
     /// | selected dynamic alternative | host-effect object | > 0 | refused at the choke's non-aggregate check |
     /// | carried `transfer_constructor_operands` | heterogeneous eliminator | > 0 | refused at the choke's non-aggregate check |
+    /// | carried `transfer_record_operands` | record-as-call-argument with a carried field | > 0 | refused at the choke's non-aggregate check |
     ///
-    /// ⚠ **Three drivers, not one, and that is measured rather than chosen.** I
+    /// ⚠ **Four drivers, not one, and that is measured rather than chosen.** I
     /// wrote this as a single fixture first, on the argument that one emission
     /// makes the counter the only thing separating the rows. The counter falsified
     /// the argument twice, and both findings turned out to be about the emitter
@@ -5399,10 +5429,10 @@ pub(in crate::cranelift_backend::lowering) mod tests {
     /// three sites and silently skipped the fourth.
     ///
     /// ⭐ Each unmutated baseline runs first for the same reason in the other
-    /// direction: without it, four refusals could all be some unrelated defect in
+    /// direction: without it, five refusals could all be some unrelated defect in
     /// the driver rather than the perturbation.
     ///
-    /// CLAIMED: the emitter's four governed allocation sites all arrive at
+    /// CLAIMED: the emitter's five governed allocation sites all arrive at
     /// `emit_carrier_alloc` carrying a `PlannedAggregate` request, and a
     /// `NonAggregate` one substituted at any of them is refused **before the raw
     /// allocation and before any artifact is defined** — the compile returns `Err`,
@@ -5416,18 +5446,25 @@ pub(in crate::cranelift_backend::lowering) mod tests {
     fn each_governed_site_reaches_the_choke_and_cannot_bypass_it() {
         let symbols = crate::NativeProcessSymbols::legacy_prelude();
         let program = d7_governed_sites_program(&symbols);
+        // Neither match has a catch-all: a new site does not compile until it has
+        // a driver and a place in the walk below.
         let drive = |site| match site {
+            GovernedAllocationSite::SourceConstructor | GovernedAllocationSite::DynamicAlternative => {
+                d7_compile_governed_sites(&program)
+            }
             GovernedAllocationSite::SourceRecord => d7_transfer_a_carried_record(),
             GovernedAllocationSite::CarriedConstructor => d7_transfer_carried_constructor_operands(),
-            _ => d7_compile_governed_sites(&program),
+            GovernedAllocationSite::CarriedRecord => d7_transfer_carried_record_operands(),
+        };
+        let after = |site: &GovernedAllocationSite| match site {
+            GovernedAllocationSite::SourceConstructor => Some(GovernedAllocationSite::SourceRecord),
+            GovernedAllocationSite::SourceRecord => Some(GovernedAllocationSite::DynamicAlternative),
+            GovernedAllocationSite::DynamicAlternative => Some(GovernedAllocationSite::CarriedConstructor),
+            GovernedAllocationSite::CarriedConstructor => Some(GovernedAllocationSite::CarriedRecord),
+            GovernedAllocationSite::CarriedRecord => None,
         };
 
-        for site in [
-            GovernedAllocationSite::SourceConstructor,
-            GovernedAllocationSite::SourceRecord,
-            GovernedAllocationSite::DynamicAlternative,
-            GovernedAllocationSite::CarriedConstructor,
-        ] {
+        for site in std::iter::successors(Some(GovernedAllocationSite::SourceConstructor), after) {
             drive(site).unwrap_or_else(|error| {
                 panic!("{site:?}: this row's driver must compile unmutated, got {error:?}")
             });
@@ -5548,7 +5585,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
     /// not authorize. Neither refusal can be reached after the arena has moved.
     ///
     /// THE GAP: this row is about the CHOKE, on hand-built requests. That the
-    /// emitter's four governed sites actually ARRIVE here carrying a
+    /// emitter's five governed sites actually ARRIVE here carrying a
     /// `PlannedAggregate` request is a different claim, and nothing below asserts
     /// it — it is held by
     /// `each_governed_site_reaches_the_choke_and_cannot_bypass_it`.

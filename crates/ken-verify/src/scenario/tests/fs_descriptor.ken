@@ -2,7 +2,7 @@ program capabilities FS AFull
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow)
 import Capability.System.IO (readAt, setLength, spanBytes, sync, writeAt)
-import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, withBuffer, withResource)
+import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, resourceMetadata, withBuffer, withResource)
 
 fn body_result (ok : Bool) : HostIO AFull (ResourceBodyResult Unit Unit) =
   host_pure AFull (ResourceBodyResult Unit Unit)
@@ -135,6 +135,16 @@ proc denied_sync (file : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
   host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
     (sync AFull file) expect_denied
+
+proc denied_metadata (file : Resource ResourceKind.FsHandle)
+  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
+    (resourceMetadata AFull file)
+    (\outcome. match outcome {
+      Err (ResourceError.RightNotHeld required held) |-> body_result True;
+      Err other |-> body_result False;
+      Ok metadata |-> body_result False
+    })
 
 proc invalid_length (file : Resource ResourceKind.FsHandle)
   : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
