@@ -508,7 +508,9 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 // a *second* `readAt` on the escaped file. The Nat match fans out (Zero/Suc off
 // one `brif`) and the second read's checked frame lives in its shared tail, so
 // pre-fix it tripped the identical "consumed more than once" on the Nat lane
-// (verified by reverting only the Nat-lane fork). The current compiler retries
+// (verified then by reverting only the Nat-lane fork; that no longer reddens
+// this row, because a carried Nat takes its arm in
+// `emit_carried_nat_immediate_selector`). The current compiler retries
 // unclaimed scalar joins, emits the native artifact, and matches interpreter
 // stdout, full effects, and terminal observations in the active Nat row on its
 // explicitly provisioned 256 MiB thread; no default-stack claim is made.
