@@ -6,7 +6,7 @@ mod catalog_or;
 use std::collections::BTreeSet;
 
 use ken_elaborator::{ElabEnv, NumericLitVal};
-use ken_interp::eval::{apply, eval, EvalStore, EvalVal};
+use ken_interp::eval::{apply, eval, EvalStore, EvalVal, ListCharIds};
 use ken_kernel::{Decl, GlobalId};
 
 const ENVIRONMENT_KEN_MD: &str =
@@ -54,6 +54,10 @@ fn make_store(env: &ElabEnv) -> EvalStore {
             .num_values
             .insert(*id, lit_to_eval(value, mkdecimalpair_id));
     }
+    store.list_char_ids = Some(ListCharIds {
+        nil_id: env.prelude_env.nil_id,
+        cons_id: env.prelude_env.cons_id,
+    });
     store
 }
 
