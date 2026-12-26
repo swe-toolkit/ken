@@ -1,7 +1,7 @@
 ---
 id: CI-READ-AUDIT-HELD-QUEUE-QUADRATIC
 title: "One CI shard spends 30 minutes in the read audit after its tests have passed, because each path comparison builds every parent folder. Compare paths as text, and drain held records in linear time"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T2

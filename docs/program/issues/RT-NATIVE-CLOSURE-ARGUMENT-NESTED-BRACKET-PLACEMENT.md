@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-NESTED-BRACKET-PLACEMENT
 title: "A recursive function with a static function parameter cannot build natively when it opens one resource inside another. Place the nested bracket's response, and carry the parameter through it"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

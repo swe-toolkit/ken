@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-THREE-DIFFERENCES
 title: "cp lets a second source with the same last name pass with a warning when both are one file, and -v differs from GNU twice"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-HEAD-DROP-IN
 title: "The head tool reads one file with -n up to 100000 and nothing else. Bring it to parity with GNU head 9.7: every option, any count, standard input, several files, GNU's messages"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-IDENTICAL-TRANSFER-HELPERS
 title: "Native lowering emits the same transfer helper many times, because its key includes the place in the source. In a program with five brackets 61 % of the code repeats another function. Emit each identical helper once"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1

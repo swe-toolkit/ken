@@ -1,7 +1,7 @@
 ---
 id: LANG-ERASURE-PLAN-LET-DEFINITION
 title: "ken run panics on a checked program whose let-bound value appears both by name and written out in a later type. The erasure plan enters the let without its definition"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1

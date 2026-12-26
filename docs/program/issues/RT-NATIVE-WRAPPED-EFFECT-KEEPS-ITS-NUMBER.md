@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-WRAPPED-EFFECT-KEEPS-ITS-NUMBER
 title: "A native program stops with 'malformed borrowed process input' after it writes, opens a file in a bracket inside a buffer bracket, and writes again: one pending effect has two numbers, and the wrong one is written"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-WC-BUILD-DOES-NOT-FINISH
 title: "ken native-build on examples/wc neither builds nor refuses: 51 minutes of processor time with no answer. Find the cause and make the build finish, with a program or a refusal"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

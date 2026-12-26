@@ -1,7 +1,7 @@
 ---
 id: RT-CONSOLE-STDIN-WRITE-AND-FLUSH-ANSWER
 title: "A write or a flush of standard input has one answer in ken run and another in a native program: give both Unsupported, and say so in the spec"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T2

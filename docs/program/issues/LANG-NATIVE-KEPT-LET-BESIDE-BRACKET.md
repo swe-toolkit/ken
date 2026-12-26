@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-KEPT-LET-BESIDE-BRACKET
 title: "Regression: a native build refuses a loop that keeps the result of its function parameter in a let and opens a resource bracket. The same programs built before SERIAL-BATCH-NATIVE-ERASURE"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1
