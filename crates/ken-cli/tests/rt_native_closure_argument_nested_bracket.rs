@@ -280,7 +280,11 @@ fn an_inner_body_with_one_direct_host_call_answers_the_outer_bracket() {
 /// proves a constructor.
 #[test]
 fn a_result_without_its_workers_constructor_is_refused() {
-    for name in ["direct_console_write.ken", "direct_clock_read.ken"] {
+    for name in [
+        "direct_console_write.ken",
+        "direct_clock_read.ken",
+        "direct_console_write_two_functions.ken",
+    ] {
         let output = tempfile::tempdir().expect("isolated artifact directory");
         let (built, hidden) = ken_runtime::with_result_contract_layer_mutation(
             ResultContractLayerMutation::ForgetWorkerConstructor,
