@@ -3017,8 +3017,11 @@ fn checked_ih_fresh_result_live_routes_require_positive_classification() {
             // KERNEL-UINT8: closed Int arithmetic is kernel-computed; one route
             // is decided before native lowering (was 10). The two arms of a
             // bracket's acquire join before what follows the bracket, so a
-            // route is no longer emitted once per arm (was 9).
-            (0, 0, 3),
+            // route is no longer emitted once per arm (was 9). One of two
+            // copies of a route stood in the `Vis` case of a match over a
+            // `Ret` just built, which is not lowered (was 3). The distinct
+            // routes are the same two.
+            (0, 0, 2),
             "fs-write's governed routes must positively return through the host route"
         );
         let (controlled_result, suppressed) = run(Mutation::ReturnSuppressed);
@@ -3583,8 +3586,9 @@ macro_rules! d1_route_case {
                     let markers: Vec<_> = stderr.lines().filter(|line| {
                         line.starts_with(D1_APPLIED_PREFIX) || line.starts_with(D1_SEALED_PREFIX)
                     }).collect();
-                    let expected: Vec<_> = marker.as_deref().into_iter()
-                        .flat_map(|marker| [marker; 2]).collect();
+                    // One emitted edge. A second copy stood in the `Vis` case
+                    // of a match over a `Ret` just built, which is not lowered.
+                    let expected: Vec<_> = marker.as_deref().into_iter().collect();
                     assert_eq!(markers, expected, "{}: route-control producer population changed", $mode);
                     if let Some(recursor) = recursor { assert!(stderr.contains(&format!("RT_ITREE_D1_RECURSOR_APPLIED mode={recursor}")), "{}: the recursor-route mutation did not reach its real producer: {}", $mode, stderr); }
                 }
@@ -4339,14 +4343,17 @@ fn assert_execute_then_resume_rekey_child() {
         // distinct events: a source that is gone is not a copy that is gone.
         // The arms of an acquire join before what follows the bracket, so the
         // Tail and the sources around it are lowered once where they were
-        // lowered seven times. The distinct events did not change.
+        // lowered seven times. The distinct events did not change. The second
+        // copies of Arrival(2) and Route(3) stood in the `Vis` case of a match
+        // over a `Ret` just built, which is not lowered. Again no distinct
+        // event is gone: three arrival and four route sources, as above.
         assert_eq!(segments.len(), 2, "one authenticated capsule Tail consumption");
         assert_eq!(segments[0], BTreeMap::from([
             (Role::Route(0), 2), (Role::Arrival(0), 1), (Role::Route(1), 1),
         ]), "what is lowered before the capsule Tail changed");
         assert_eq!(segments[1], BTreeMap::from([
             (Role::Consumed, 1), (Role::Arrival(1), 1), (Role::Route(2), 1),
-            (Role::Arrival(2), 2), (Role::Route(3), 2),
+            (Role::Arrival(2), 1), (Role::Route(3), 1),
         ]), "the capsule Tail's segment changed from its full measured multiset");
         // F is the whole measured counterfactual delta, not only site A.
         for footprint in [Role::Arrival(1), Role::Route(2)] {
@@ -4354,8 +4361,8 @@ fn assert_execute_then_resume_rekey_child() {
                 "capsule measured footprint member changed: {footprint:?}");
         }
         let ordinary = BTreeMap::from([
-            (Role::Arrival(2), 2), (Role::Arrival(0), 1),
-            (Role::Route(0), 2), (Role::Route(1), 1), (Role::Route(3), 2),
+            (Role::Arrival(2), 1), (Role::Arrival(0), 1),
+            (Role::Route(0), 2), (Role::Route(1), 1), (Role::Route(3), 1),
         ]);
         assert_eq!(non_consumed, ordinary,
             "all non-footprint capsule entries must equal the complete ordinary population");
@@ -4363,7 +4370,7 @@ fn assert_execute_then_resume_rekey_child() {
             if let Role::Arrival(origin) = event { Some((*origin, *count)) }
             else { None }
         }).collect::<BTreeMap<_, _>>();
-        assert_eq!(ordinary_site_a, BTreeMap::from([(0, 1), (2, 2)]),
+        assert_eq!(ordinary_site_a, BTreeMap::from([(0, 1), (2, 1)]),
             "ordinary site-A arrivals must independently reproduce the control");
         eprintln!("RT_RESIDUAL_LOWERING_COUNTERS {residual_counters:?}");
         assert_eq!(arrivals, residual_counters.site_a_none_arrivals,
@@ -5620,12 +5627,12 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
                 assert!(format!("{error:?}").contains(
                     "validated Tail producer-to-Ret route has no exact post-selection authority"),
                     "{} removal {target} reached the wrong refusal: {error:?}", $side);
-                assert!(applications > 0 && applications < $applications,
-                    "{} removal did not interrupt real proof consumption", $side);
-                let exact_set = $actual.iter().cloned().collect::<std::collections::BTreeSet<_>>();
-                let removed_set = removed_actual.iter().cloned()
-                    .collect::<std::collections::BTreeSet<_>>();
-                assert!(removed_set.is_subset(&exact_set) && removed_set != exact_set,
+                // The refusal comes at the first reach of the ordinary source.
+                // That may be the last proof the build applies, so the count
+                // need not be smaller. No ordinary authority may have formed.
+                assert!(applications > 0 && applications <= $applications,
+                    "{} removal added a proof application", $side);
+                assert!(!$actual.is_empty() && removed_actual.is_empty(),
                     "{} removal did not take the one ordinary authority", $side);
             } else {
                 // The other planned member is settlement-consumed ahead of the
