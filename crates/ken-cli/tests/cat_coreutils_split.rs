@@ -420,6 +420,9 @@ fn pieces_and_names_match_gnu() {
             .makes("p/aab", b"\nd\ne"),
         // Opening a piece's file empties it.
         by_two(&["-l", "2"]).given("xac", b"longer than the piece"),
+        by_two(&["-l", "2", "f"])
+            .given("f", LETTERS)
+            .given("xab", b"longer than the piece"),
     ];
     // A piece that is one unit long shows how long the unit is.
     let long = vec![b'a'; 2001];
@@ -768,48 +771,81 @@ fn ken_run_passes_on_a_commands_failure() {
     );
 }
 
-/// RT-FS-METADATA-OF-AN-OPEN-FILE AC-4. Promise class: durable invariant.
+/// RT-FS-METADATA-OF-AN-OPEN-FILE AC-4 and APP-COREUTILS-SPLIT-PIECE-IS-THE-INPUT
+/// AC-2. Promise class: durable invariant.
 ///
 /// MEASURED: the exit code, the message and both files, when the names `f` and
-/// `xaa` are exchanged only while the tool opens its input `f`. So it holds the
-/// file that is `xaa` before and after. CLAIMED: the tool asks the input that it
-/// holds which file it is, and not the name. By the names the two differ, and
-/// the tool would write the first piece over its input. THE GAP: a piece's name
-/// that changes between its look-up and its opening; the tool's text states it.
+/// `xaa` are exchanged only while the tool opens its input `f`, and when they are
+/// exchanged only while it opens its first piece `xaa`. Both times it holds one
+/// file as input and as piece, although the names before and after lead to two.
+/// CLAIMED: the tool asks the files that it holds which ones they are, and not the
+/// names, and it empties a piece only after that. THE GAP: standard input, which
+/// cannot be asked; the tool's text states it.
 #[cfg(target_arch = "x86_64")]
 #[test]
-fn the_input_is_known_by_the_open_file() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
-    let files = [("f", "by name\n"), ("xaa", "held\n")];
-    for (name, text) in files {
-        std::fs::write(dir.path().join(name), text).unwrap();
+fn input_and_piece_are_known_by_the_open_files() {
+    let input = r#"if (opens("f", O_RDONLY)) swap("f", "xaa");"#;
+    let piece = r#"if (opens("xaa", O_WRONLY)) swap("f", "xaa");"#;
+    for opened in [input, piece] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let files = [("f", "by name\n"), ("xaa", "held\n")];
+        for (name, text) in files {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let built = tempfile::tempdir_in("/tmp").unwrap();
+        let (source, library) = (built.path().join("lib.c"), built.path().join("lib.so"));
+        let functions = name_swap::functions(opened, opened);
+        let start = "#define _GNU_SOURCE\n#include <errno.h>\n#include <fcntl.h>\n\
+                     #include <stdio.h>\n#include <unistd.h>\n";
+        std::fs::write(&source, [start, &functions].concat()).unwrap();
+        let mut cc = Command::new("cc");
+        cc.args(["-shared", "-fPIC", "-o"])
+            .arg(&library)
+            .arg(&source);
+        assert!(cc.status().unwrap().success(), "compile lib.c");
+        let started = Instant::now();
+        let child = ken_run_command(dir.path(), &["f"])
+            .env("LD_PRELOAD", library)
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("spawn ken run");
+        let code = exit_code(started, child);
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(
+            (code, read("stderr").as_str()),
+            (Some(1), "split: 'xaa' would overwrite input; aborting\n"),
+            "{opened}"
+        );
+        assert_eq!(
+            files.map(|(name, _)| read(name)),
+            files.map(|(_, text)| text),
+            "{opened}"
+        );
     }
-    let opened = r#"if (opens("f", O_RDONLY)) swap("f", "xaa");"#;
-    let built = tempfile::tempdir_in("/tmp").unwrap();
-    let (source, library) = (built.path().join("lib.c"), built.path().join("lib.so"));
-    let functions = name_swap::functions(opened, opened);
-    let start = "#define _GNU_SOURCE\n#include <errno.h>\n#include <fcntl.h>\n\
-                 #include <stdio.h>\n#include <unistd.h>\n";
-    std::fs::write(&source, [start, &functions].concat()).unwrap();
-    let mut cc = Command::new("cc");
-    cc.args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(&source);
-    assert!(cc.status().unwrap().success(), "compile lib.c");
+}
+
+/// Promise class: transition sentinel for a divergence in the tool's text. GNU
+/// writes the piece into the pipe and goes on. The row retires when a file can be
+/// written without an offset.
+#[test]
+fn a_piece_that_is_a_pipe_is_refused_as_stated() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    std::fs::write(dir.path().join("f"), LETTERS).unwrap();
+    let pipe = dir.path().join("xaa");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success(), "mkfifo");
+    // Without another end the tool would wait for one when it opens the pipe.
+    let _both_ends = File::options().read(true).write(true).open(&pipe).unwrap();
     let started = Instant::now();
-    let child = ken_run_command(dir.path(), &["f"])
-        .env("LD_PRELOAD", library)
+    let child = ken_run_command(dir.path(), &["-l", "2", "f"])
         .stdin(Stdio::null())
         .spawn()
         .expect("spawn ken run");
     let code = exit_code(started, child);
-    let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+    let stderr = std::fs::read_to_string(dir.path().join("stderr")).unwrap();
     assert_eq!(
-        (code, read("stderr").as_str()),
-        (Some(1), "split: 'xaa' would overwrite input; aborting\n")
+        (code, stderr.as_str()),
+        (Some(1), "split: xaa: Illegal seek\n")
     );
-    assert_eq!(
-        files.map(|(name, _)| read(name)),
-        files.map(|(_, text)| text)
-    );
+    assert!(!dir.path().join("xab").exists());
 }
