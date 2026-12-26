@@ -1335,6 +1335,8 @@ entries (`spec/50-stdlib/91-apparent-usage.md` section 5). `-l` skips it.
 - **No other options.** Every option that is not listed above, including
   GNU's long names for `-h`, `-a`, `-s`, `-c` and `-l` and its shortened long
   names, prints the usage line and exits 1.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `du d -b` looks for a file `-b`.
 - **Only paths under the working directory.** An absolute operand, and one
   with a `..` anywhere in it, prints `du: cannot access NAME: Capability
   denied`, where GNU reports it.

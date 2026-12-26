@@ -344,6 +344,8 @@ fn t (text : String) : Bytes = bytes_encode text
   past 2^64 nanoseconds on the monotonic clock, about 584 years after its
   baseline, exits 1 with `sleep: time interval too long for the clock`.
   GNU clamps such a total and waits for a very long time.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `sleep 0 -x` reports `-x` as an invalid time interval.
 - **Long options.** GNU takes `--help` and `--version`, and any
   abbreviation of them. The tool refuses them as GNU refuses an unknown
   long option, with `unrecognized option '--help'`, the `Try` line, and

@@ -100,6 +100,8 @@ native parity claim.
   exit 1 with the usage line. Without `--to`, or with `--to=none`, GNU prints
   the numbers unscaled. GNU's list of valid arguments for an unknown `SCALE`
   is printed whole, so it names `none`.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `numfmt 1000 --to=si` takes `--to=si` for a number.
 - **Abbreviated scales.** GNU accepts `--to=s` and `--to=iec-`, and calls
   `--to=ie` ambiguous. The tool refuses each as an invalid argument.
 - **Write errors.** GNU prints `numfmt: write error: REASON` and exits 1. The

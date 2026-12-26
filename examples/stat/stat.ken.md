@@ -999,6 +999,8 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
   `--printf`, `--cached`, `--help` and `--version` are refused by name. GNU
   also accepts the start of a long option's name, such as `--form`, which the
   tool reports as unrecognized.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `stat f -c %s` looks for files `-c` and `%s`.
 - **The operand `-`** is a file named `-`. GNU reads standard input.
 - **A width or precision above 65535** is refused before any output. GNU
   writes the columns.

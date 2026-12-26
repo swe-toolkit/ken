@@ -45,6 +45,8 @@ import Capability.Filesystem.Authority
 
 import Capability.Filesystem.Path.Posix (Path, MkPath, path_parse, path_render)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.ErrorText
@@ -81,6 +83,8 @@ import Data.Filesystem.Metadata (metadata_kind)
 
 import Data.Numeric.Nat.Arithmetic (mul)
 
+import Data.Sums.Combinators (is_some)
+
 import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 proc main
@@ -90,8 +94,11 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv _ _ ↦
-          match parse (MkOptions False False False False) argv {
+        MkProcessInput argv env _ ↦
+          match parse
+            (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
+            (MkOptions False False False False)
+            argv {
             Refused problem ↦
               host_bind AFull Bytes ExitCode (hint cap argv) (λadvice. refuse problem advice);
             Parsed options operands ↦
@@ -139,10 +146,12 @@ proc remove_operands
 ## Options
 
 GNU reads options anywhere among the operands, until `--`; every argument after
-`--` is an operand. Letters may share a cluster (`-rf`). A lone dash and an
-empty argument are operands. Any other option letter, and any long option, ends
-the run with GNU's message and its `Try` line. The first refused option in
-argument order is the one named.
+`--` is an operand. With `POSIXLY_CORRECT` in the environment, even empty, the
+first operand ends the options too: `rm d -r` then keeps the directory `d`, and
+looks for a file `-r`. A `--` after that operand is an operand itself. Letters
+may share a cluster (`-rf`). A lone dash and an empty argument are operands. Any
+other option letter, and any long option, ends the run with GNU's message and
+its `Try` line. The first refused option in argument order is the one named.
 
 A refused option is often a file whose name starts with a dash. GNU then says
 how to remove it. It looks at every argument that starts with a dash and has
@@ -223,15 +232,20 @@ fn letters (options : Options) (cluster : List UInt8) : Letters =
 
 data Parse = Parsed Options (List Bytes) | Refused Bytes
 
-fn parse (options : Options) (args : List Bytes) : Parse =
+-- `posix` says whether the first operand ends the options.
+fn parse (posix : Bool) (options : Options) (args : List Bytes) : Parse =
   match args {
     Nil ↦ Parsed options (Nil Bytes);
     Cons argument rest ↦
       match argument_kind argument {
         Operand ↦
-          match parse options rest {
-            Refused problem ↦ Refused problem;
-            Parsed later operands ↦ Parsed later (Cons Bytes argument operands)
+          match posix {
+            True ↦ Parsed options args;
+            False ↦
+              match parse posix options rest {
+                Refused problem ↦ Refused problem;
+                Parsed later operands ↦ Parsed later (Cons Bytes argument operands)
+              }
           };
         EndOfOptions ↦ Parsed options rest;
         LongOption ↦ Refused (around b"unrecognized option '" argument b"'");
@@ -243,7 +257,7 @@ fn parse (options : Options) (args : List Bytes) : Parse =
                   b"invalid option -- '"
                   (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
                   b"'");
-            Flags now ↦ parse now rest
+            Flags now ↦ parse posix now rest
           }
       }
   }
@@ -493,8 +507,8 @@ host and `label` into the messages.
 - `file_metadata` describes a link itself, so a link is never taken for a
   directory, and goes to `remove_file`, which removes the link.
 - The host opens no link as a directory, and refuses a path that goes through
-  one. If an entry becomes a link after it was looked at, the run reports
-  `Capability denied` and does not go in.
+  one. If a directory becomes a link after it was looked at, the run does not go
+  in, and the link stays.
 - `remove_directory` is called without its recursive form, so nothing is removed
   that this walk has not looked at.
 
@@ -502,6 +516,13 @@ A directory goes after its contents. If something in it stays, the directory
 stays too, and GNU says nothing more about it. An unreadable directory may still
 be empty, so its removal is tried, and the report is the reason it could not be
 read.
+
+Another program may remove the same tree at the same time. A directory that has
+gone when it is opened counts as an empty one, as it does when it is read. Its
+removal then says that it is not there, and `-f` keeps quiet about that, as about
+every entry that is not there. So two `rm -rf` of one tree both succeed. `-f`
+never decides by the open: a directory that is there and may not be read is
+reported, unless its removal succeeds.
 
 The walk is a recursion on a count of levels: 4096 times 4098 of them, or
 16,785,408. A deeper directory that is not empty would be reported with `File
@@ -625,7 +646,13 @@ proc remove_tree
         (λlisting.
           match listing {
             Unread reason ↦
-              remove_emptied cap options path label (λ_. report label reason status) status;
+              remove_emptied
+                cap
+                options
+                path
+                label
+                (λanswer. fail_unread options label reason answer status)
+                status;
             Names names ↦
               match names {
                 Nil ↦
@@ -673,6 +700,23 @@ proc remove_tree
                   }
               }
           })
+  }
+
+-- `reason` is why the directory could not be read, and `answer` why it could
+-- not be removed then. Only `answer` says that it is not there any more.
+proc fail_unread
+      (options : Options) (label : Bytes) (reason : Bytes) (answer : IOError) (status : Status)
+    : HostIO AFull Status
+    visits [Console] =
+  match finding answer {
+    Missing ↦ fail options label answer status;
+    NoDirectory ↦
+      match forced options {
+        True ↦ host_pure AFull Status status;
+        False ↦ report label reason status
+      };
+    Barred ↦ report label reason status;
+    Unsaid ↦ report label reason status
   }
 
 proc remove_emptied
@@ -813,7 +857,7 @@ proc list_directory (cap : Cap AFull) (path : Bytes) : HostIO AFull Listing visi
         AFull
         Listing
         (match opened {
-          Err problem ↦ Unread (io_error_text (cause problem));
+          Err problem ↦ unopened (cause problem);
           Ok bracket ↦
             match bracket {
               ResourceBracketOk listing ↦ listing;
@@ -822,6 +866,16 @@ proc list_directory (cap : Cap AFull) (path : Bytes) : HostIO AFull Listing visi
               ResourceBracketBodyAndReleaseError listing _ ↦ listing
             }
         }))
+
+-- Where there is no directory any more, there are no names. An entry that has
+-- become a link is `Barred`.
+fn unopened (reason : IOError) : Listing =
+  match finding reason {
+    Missing ↦ Names (Nil Bytes);
+    NoDirectory ↦ Names (Nil Bytes);
+    Barred ↦ Names (Nil Bytes);
+    Unsaid ↦ Unread (io_error_text reason)
+  }
 
 proc read_names
       (dir : DirectoryHandle)
@@ -911,20 +965,32 @@ proc fail
   }
 
 fn is_absence (reason : IOError) : Bool =
+  match finding reason {
+    Missing ↦ True;
+    NoDirectory ↦ True;
+    Barred ↦ False;
+    Unsaid ↦ False
+  }
+
+-- What a reason says of the entry: that there is none, that it is no directory,
+-- that the host does not go there, or nothing.
+data Finding = Missing | NoDirectory | Barred | Unsaid
+
+fn finding (reason : IOError) : Finding =
   match reason {
-    IOError.NotFound ↦ True;
-    IOError.NotDirectory ↦ True;
-    IOError.PermissionDenied ↦ False;
-    IOError.CapabilityDenied ↦ False;
-    IOError.BrokenPipe ↦ False;
-    IOError.Interrupted ↦ False;
-    IOError.AlreadyExists ↦ False;
-    IOError.InvalidInput ↦ False;
-    IOError.IsDirectory ↦ False;
-    IOError.NotEmpty ↦ False;
-    IOError.Unsupported ↦ False;
-    IOError.Revoked ↦ False;
-    IOError.Other _ ↦ False
+    IOError.NotFound ↦ Missing;
+    IOError.NotDirectory ↦ NoDirectory;
+    IOError.CapabilityDenied ↦ Barred;
+    IOError.PermissionDenied ↦ Unsaid;
+    IOError.BrokenPipe ↦ Unsaid;
+    IOError.Interrupted ↦ Unsaid;
+    IOError.AlreadyExists ↦ Unsaid;
+    IOError.InvalidInput ↦ Unsaid;
+    IOError.IsDirectory ↦ Unsaid;
+    IOError.NotEmpty ↦ Unsaid;
+    IOError.Unsupported ↦ Unsaid;
+    IOError.Revoked ↦ Unsaid;
+    IOError.Other _ ↦ Unsaid
   }
 
 proc report
@@ -1044,6 +1110,12 @@ refusal is reported under `-f` too.
   `ld` leads to. The tool prints this for every link with a slash. GNU gives
   another reason without `-r` if the link leads to a directory, and says nothing
   under `-f` in most cases.
+- **`d/.` and `d/..` for a directory `d` with restricted permissions.** GNU looks
+  through `d`, and prints `Permission denied` if `d` may not be searched. The tool
+  looks at `d` itself, so `rm -r d/.` prints `refusing to remove`, and `rm d/.`
+  prints `Is a directory`. If `d` may be searched but not read, `rm -d d/.` prints
+  `Permission denied`, and GNU `refusing to remove`. Both exit 1 and remove
+  nothing.
 - **No question.** At a terminal GNU asks before it removes a write-protected
   file. The tool never asks. It removes the file, as GNU does when standard
   input is not a terminal.

@@ -1233,6 +1233,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   long names such as `--ut`, and an operand that sets the clock. For an
   unknown option, a missing operand of `-d` or an unknown FMT, GNU also exits
   1 but names the mistake.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `date +%Y -u` is refused.
 - **Write errors.** GNU adds the C library's reason to `date: write error`
   and exits 1.
 

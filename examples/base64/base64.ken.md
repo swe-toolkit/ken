@@ -555,6 +555,8 @@ failed release. Those bullets say so.
   FILE. This tool exits 2 with its usage line for each. For an extra
   operand, a missing COLS and an invalid COLS GNU exits 1 with its own
   message, and this tool exits 2 with the usage line, keeping head's scheme.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `base64 FILE -d` is refused.
 - **COLS spelling and overflow.** GNU reads COLS as a signed decimal: it
   accepts leading blanks and a sign, so `-w +5`, `-w ' 5'` and `-w -0` work,
   and a COLS above 2^63 - 1 is treated as 0, one line with no LF. This tool

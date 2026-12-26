@@ -14,6 +14,10 @@
 //! child for each row, on the real host, with the library function behind
 //! `ken run`, as `cat_coreutils_mv.rs` does. The last tests go through `ken run`
 //! itself.
+//!
+//! Some rows change the tree while the tool works. The kernel stops the child at
+//! the system call that the row names, and the test makes the change before it
+//! lets the call go on. So no row depends on time.
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
@@ -21,7 +25,7 @@ use std::fs::{File, Permissions};
 use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{symlink, FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -84,6 +88,45 @@ enum Output {
     Gone,
 }
 
+/// The directory that a row's `Change` is about.
+const CHANGED: &str = "w/x";
+
+/// What the tool is about to do with `CHANGED`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Call {
+    /// Look it up, by an open that only holds it. The tool does so once to see
+    /// what it is, and again on its way to `Open`.
+    LookUp,
+    /// Open it, to read its entries.
+    Open,
+    Read,
+    Remove,
+}
+
+/// What another program puts in the place of `CHANGED`, which is empty.
+#[derive(Clone, Copy)]
+enum Change {
+    Nothing,
+    AFile,
+    ALink,
+    AFullDirectory,
+}
+
+impl Change {
+    fn make(self, root: &Path) {
+        std::fs::remove_dir(root.join(CHANGED)).unwrap();
+        match self {
+            Change::Nothing => {}
+            Change::AFile => make(root, &Setup::File(CHANGED, "")),
+            Change::ALink => make(root, &Link("../e", CHANGED)),
+            Change::AFullDirectory => {
+                make(root, &Dir(CHANGED));
+                make(root, &Setup::File("w/x/new", ""));
+            }
+        }
+    }
+}
+
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/rm/rm.ken.md")
 }
@@ -96,6 +139,11 @@ struct Row {
     terminal: bool,
     /// Where the row runs, if not in its own folder.
     at: Option<&'static str>,
+    /// The value of `POSIXLY_CORRECT`, if it is set.
+    posix: Option<&'static str>,
+    /// What happens to `CHANGED` just before the tool's first such call, or its
+    /// second `LookUp`.
+    change: Option<(Call, Change)>,
     walks: bool,
     code: i32,
     stdout: String,
@@ -112,6 +160,8 @@ fn row(args: &[&str]) -> Row {
         output: Kept,
         terminal: false,
         at: None,
+        posix: None,
+        change: None,
         walks: false,
         code: 0,
         stdout: String::new(),
@@ -143,7 +193,20 @@ impl Row {
         self
     }
 
-    /// These names go, each with everything below it.
+    fn posix(mut self, value: &'static str) -> Row {
+        self.posix = Some(value);
+        self
+    }
+
+    /// Has the empty directory `CHANGED`, and `change` just before `call`.
+    fn before(mut self, call: Call, change: Change) -> Row {
+        self.setup.push(Dir(CHANGED));
+        self.change = Some((call, change));
+        self
+    }
+
+    /// These names go, each with everything below it. In a row with a `Change`,
+    /// the names that go after it.
     fn removes(mut self, names: &[&'static str]) -> Row {
         self.removes = names.to_vec();
         self
@@ -347,8 +410,14 @@ fn run_row(program: Program, row: &Row, root: &Path, out: &Path) -> Result<i32, 
     }
     let root = row.at.map_or(root, Path::new);
     std::env::set_current_dir(root).map_err(text)?;
-    let environment = vec![(b"LC_ALL".to_vec(), b"C".to_vec())];
+    let mut environment = vec![(b"LC_ALL".to_vec(), b"C".to_vec())];
+    if let Some(value) = row.posix {
+        environment.push((b"POSIXLY_CORRECT".to_vec(), value.into()));
+    }
     let arguments: Vec<Vec<u8>> = row.args.iter().map(|arg| arg.clone().into()).collect();
+    if row.change.is_some() {
+        stop_at_calls().map_err(text)?;
+    }
     let seen = ken_cli::run_elaborated_program_effect_observation(
         env,
         results,
@@ -364,6 +433,105 @@ fn run_row(program: Program, row: &Row, root: &Path, out: &Path) -> Result<i32, 
     // As the exit of `ken run` does.
     let _ = std::io::stdout().flush();
     Ok(seen.exit_status)
+}
+
+/// Has this process stopped, for its parent, at each system call that `Call` may
+/// be about.
+fn stop_at_calls() -> std::io::Result<()> {
+    let step = |code: u32, k: u32, jt: u8| libc::sock_filter {
+        code: code as u16,
+        jt,
+        jf: 0,
+        k,
+    };
+    let equal = |call: libc::c_long, jt: u8| {
+        step(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, call as u32, jt)
+    };
+    let load = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
+    let answer = libc::BPF_RET | libc::BPF_K;
+    let mut filter = [
+        step(load, std::mem::offset_of!(libc::seccomp_data, nr) as u32, 0),
+        equal(libc::SYS_openat, 3),
+        equal(libc::SYS_getdents64, 2),
+        equal(libc::SYS_unlinkat, 1),
+        step(answer, libc::SECCOMP_RET_ALLOW, 0),
+        step(answer, libc::SECCOMP_RET_TRACE, 0),
+    ];
+    let program = libc::sock_fprog {
+        len: filter.len() as u16,
+        filter: filter.as_mut_ptr(),
+    };
+    let (none, one): (libc::c_ulong, libc::c_ulong) = (0, 1);
+    let mode = libc::c_ulong::from(libc::SECCOMP_MODE_FILTER);
+    // SAFETY: the parent waits for this process and lets it go on from the stop.
+    // The kernel copies the filter, which outlives the call.
+    let made = unsafe {
+        libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) == 0
+            && libc::raise(libc::SIGSTOP) == 0
+            && libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, none, none, none) == 0
+            && libc::prctl(libc::PR_SET_SECCOMP, mode, &raw const program) == 0
+    };
+    made.then_some(()).ok_or_else(std::io::Error::last_os_error)
+}
+
+/// Which call on `CHANGED` the child has stopped at, if it is one.
+fn call_at_stop(child: libc::pid_t) -> Option<Call> {
+    // SAFETY: the structure is plain data, and the kernel writes at most the
+    // size that it is given.
+    let info = unsafe {
+        let mut info: libc::ptrace_syscall_info = std::mem::zeroed();
+        let size = std::mem::size_of_val(&info);
+        let got = libc::ptrace(libc::PTRACE_GET_SYSCALL_INFO, child, size, &raw mut info);
+        assert!(got > 0, "ptrace: {}", std::io::Error::last_os_error());
+        assert_eq!(info.op, libc::PTRACE_SYSCALL_INFO_SECCOMP);
+        info.u.seccomp
+    };
+    let name = Path::new(CHANGED).file_name().unwrap();
+    let names_it = || {
+        let mut text = vec![0; name.len() + 1];
+        let memory = File::open(format!("/proc/{child}/mem")).unwrap();
+        let read = memory.read_exact_at(&mut text, info.args[1]);
+        read.is_ok() && text.strip_suffix(b"\0") == Some(name.as_bytes())
+    };
+    let flags = info.args[2] as libc::c_int;
+    match info.nr as libc::c_long {
+        libc::SYS_openat => {
+            let call = if flags & libc::O_PATH != 0 {
+                Call::LookUp
+            } else {
+                Call::Open
+            };
+            names_it().then_some(call)
+        }
+        libc::SYS_getdents64 => {
+            let opened = format!("/proc/{child}/fd/{}", info.args[0]);
+            std::fs::read_link(opened)
+                .unwrap()
+                .ends_with(CHANGED)
+                .then_some(Call::Read)
+        }
+        _ => (flags & libc::AT_REMOVEDIR != 0 && names_it()).then_some(Call::Remove),
+    }
+}
+
+/// Lets a stopped child go on, after `at_call` if it stopped at such a call.
+fn go_on(child: libc::pid_t, status: libc::c_int, at_call: &mut impl FnMut(Call)) {
+    let mut signal = libc::WSTOPSIG(status);
+    if status >> 8 == libc::SIGTRAP | libc::PTRACE_EVENT_SECCOMP << 8 {
+        signal = 0;
+        if let Some(call) = call_at_stop(child) {
+            at_call(call);
+        }
+    } else if signal == libc::SIGSTOP {
+        signal = 0;
+        let options = libc::PTRACE_O_TRACESECCOMP | libc::PTRACE_O_EXITKILL;
+        // SAFETY: the child is stopped, and this thread traces it.
+        let set = unsafe { libc::ptrace(libc::PTRACE_SETOPTIONS, child, 0, options) };
+        assert_eq!(set, 0, "ptrace: {}", std::io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    let went = unsafe { libc::ptrace(libc::PTRACE_CONT, child, 0, signal) };
+    assert_eq!(went, 0, "ptrace: {}", std::io::Error::last_os_error());
 }
 
 /// Checks the tool once, runs every row in its own child process, and fails
@@ -393,7 +561,14 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         let root = dir.path().join("root");
         std::fs::create_dir(&root).unwrap();
         others.iter().for_each(|setup| make(&root, setup));
-        let expected_tree = after_removal(tree(dir.path()), &row.removes);
+        let after = |removed: &[&str]| after_removal(tree(dir.path()), removed);
+        // A row with a `Change` has its own answer as soon as that is made.
+        let mut expected_tree = after(match row.change {
+            Some(_) => &[],
+            None => &row.removes,
+        });
+        let mut to_come = row.change;
+        let mut looked = false;
         modes.iter().for_each(|setup| make(&root, setup));
         let begun = Instant::now();
         // The child writes through its copy of this process's standard
@@ -423,7 +598,15 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
             unsafe { libc::_exit(0) };
         }
         drop((stdout, stderr));
-        let ended = wait_for(child);
+        let ended = wait_for(child, |call| {
+            if call == Call::LookUp && !std::mem::replace(&mut looked, true) {
+                return;
+            }
+            if let Some((_, change)) = to_come.take_if(|(before, _)| *before == call) {
+                change.make(&root);
+                expected_tree = after(&row.removes);
+            }
+        });
         longest = longest.max(begun.elapsed());
         // Read first, so that the folder can be removed whatever the row left.
         let seen_tree = tree(dir.path());
@@ -436,6 +619,9 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         if ended != Some(0) || !read("error").is_empty() {
             failures.push(format!("{args:?}: {ended:?}: {}", read("error")));
             continue;
+        }
+        if let Some((call, _)) = to_come {
+            failures.push(format!("{args:?}: no {call:?} of {CHANGED}"));
         }
         let expected = (row.code.to_string(), row.stdout.clone(), row.stderr.clone());
         let (mut stdout, mut stderr) = (read("stdout"), read("stderr"));
@@ -472,14 +658,18 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
 }
 
 /// The child's exit code, or None if it was killed, by this watchdog or
-/// otherwise.
-fn wait_for(child: libc::pid_t) -> Option<i32> {
+/// otherwise. A child that called `stop_at_calls` stands still during `at_call`.
+fn wait_for(child: libc::pid_t, mut at_call: impl FnMut(Call)) -> Option<i32> {
     let started = Instant::now();
     let mut status: libc::c_int = 0;
     loop {
         // SAFETY: `child` is this process's own child and is waited for only
         // here; `status` is a valid out-pointer.
         let waited = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
+        if waited == child && libc::WIFSTOPPED(status) {
+            go_on(child, status, &mut at_call);
+            continue;
+        }
         if waited == child {
             return libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status));
         }
@@ -881,6 +1071,128 @@ fn a_tree_that_cannot_all_go_matches_gnu() {
     );
 }
 
+/// AC-1. Promise class: normative compatibility vector (what GNU says and leaves
+/// when another program takes a directory away, or puts something in its place).
+///
+/// MEASURED: the tool's answers when the change comes after it has looked at the
+/// directory: just before it looks it up again, opens it, reads it or removes
+/// it. CLAIMED: `-f` keeps quiet about a directory that has gone, and never about
+/// one that is there. THE GAP: a change at any other moment.
+#[test]
+fn a_directory_that_changes_meanwhile_matches_gnu() {
+    use Change::{AFile, AFullDirectory, ALink, Nothing};
+    let unreadable = [Mode(CHANGED, 0o000)];
+    let missing = "cannot remove 'w/x': No such file or directory";
+    let no_directory = "cannot remove 'w/x': Not a directory";
+    let refilled = "cannot remove 'w/x': Directory not empty";
+    let kept = "cannot remove 'w': Directory not empty";
+    let unread = "cannot remove 'w/x': Permission denied";
+    let dot = "refusing to remove '.' or '..' directory: skipping 'w/x/.'";
+    let mut rows = vec![
+        row(&["-rfv", "w/x", "e"])
+            .before(Call::Open, Nothing)
+            .removes(&["e"])
+            .prints(&["removed directory 'e'"]),
+        row(&["-d", "w/x"])
+            .before(Call::Open, Nothing)
+            .fails(&[missing]),
+        row(&["-df", "w/x"]).before(Call::Open, Nothing),
+        // Under `-f` GNU says nothing about the file that it leaves here.
+        row(&["-rf", "w/x"]).before(Call::Open, AFile),
+        // The directory may not be read, and goes before it can be removed.
+        row(&["-rv", "w"])
+            .before(Call::Remove, Nothing)
+            .given(&unreadable)
+            .fails(&[missing]),
+        row(&["-rfv", "w"])
+            .before(Call::Remove, Nothing)
+            .given(&unreadable)
+            .removes(&["w"])
+            .prints(&["removed directory 'w'"]),
+        row(&["-rv", "w"])
+            .before(Call::Remove, AFile)
+            .given(&unreadable)
+            .fails(&[unread]),
+        row(&["-rfv", "w"])
+            .before(Call::Remove, AFile)
+            .given(&unreadable)
+            .fails(&[kept]),
+        // Nothing changes, and `-f` does not hide what may not be read.
+        row(&["-rfv", "w"])
+            .given(&[Dir(CHANGED), Setup::File("w/x/y", "")])
+            .given(&unreadable)
+            .fails(&[unread]),
+        row(&["-d", "w/x/."])
+            .before(Call::Open, Nothing)
+            .fails(&[dot]),
+        row(&["-df", "w/x/."])
+            .before(Call::Open, AFile)
+            .fails(&[dot]),
+    ];
+    for call in [Call::LookUp, Call::Open, Call::Read, Call::Remove] {
+        rows.push(row(&["-rv", "w"]).before(call, Nothing).fails(&[missing]));
+        rows.push(
+            row(&["-rfv", "w"])
+                .before(call, Nothing)
+                .removes(&["w"])
+                .prints(&["removed directory 'w'"]),
+        );
+    }
+    for (call, change) in [
+        (Call::LookUp, AFile),
+        (Call::LookUp, ALink),
+        (Call::Open, AFile),
+        (Call::Open, ALink),
+    ] {
+        let before = |options: &str| row(&[options, "w"]).before(call, change);
+        rows.push(before("-rv").fails(&[no_directory]));
+        rows.push(before("-rfv").fails(&[kept]));
+    }
+    for options in ["-rv", "-rfv"] {
+        let changed = row(&[options, "w"]).before(Call::Read, AFullDirectory);
+        rows.push(changed.fails(&[refilled]));
+    }
+    check_rows("changes", rows);
+}
+
+/// AC-3. Promise class: normative compatibility vector (with `POSIXLY_CORRECT`,
+/// even empty, GNU takes every argument after the first operand as an operand).
+#[test]
+fn the_first_operand_ends_the_options_as_in_gnu() {
+    let is_directory = "cannot remove 'd': Is a directory";
+    let no = |name: &str| format!("cannot remove '{name}': No such file or directory");
+    let mut rows = vec![
+        row(&["d", "--", "-r"]).fails(&[is_directory, &no("-r")]),
+        row(&["-r", "f", "-x", "e"])
+            .posix("")
+            .removes(&["f", "e"])
+            .fails(&[&no("-x")]),
+        row(&["f", "-r"])
+            .posix("")
+            .given(&[Setup::File("-r", "")])
+            .removes(&["f", "-r"]),
+        // The advice still looks at every argument.
+        row(&["-x", "f", "-y"])
+            .posix("")
+            .given(&[Setup::File("-y", "")])
+            .misused("invalid option -- 'x'\nTry 'rm ./-y' to remove the file '-y'."),
+    ];
+    for value in ["", "1"] {
+        rows.push(
+            row(&["d", "-r"])
+                .posix(value)
+                .fails(&[is_directory, &no("-r")]),
+        );
+        rows.push(row(&["-r", "d"]).posix(value).removes(&["d"]));
+        rows.push(row(&["d", "--", "-r"]).posix(value).fails(&[
+            is_directory,
+            &no("--"),
+            &no("-r"),
+        ]));
+    }
+    check_rows("the first operand", rows);
+}
+
 /// Promise class: normative compatibility vector (GNU removes everything, and
 /// knows why a write failed only if no message followed the last lost line).
 #[test]
@@ -921,6 +1233,8 @@ fn a_lost_line_is_reported_as_gnu_does() {
 #[test]
 fn each_divergence_is_as_stated() {
     let denied = |name: &str| format!("cannot remove '{name}': Capability denied");
+    let skipping =
+        |name: &str| format!("refusing to remove '.' or '..' directory: skipping '{name}'");
     let mut rows = vec![
         // GNU empties `d` before it reports this. Under -f it reports nothing.
         row(&["-r", "ld/"]).fails(&["cannot remove 'ld/': Not a directory"]),
@@ -930,6 +1244,26 @@ fn each_divergence_is_as_stated() {
         row(&["-f", "ld/"]).fails(&["cannot remove 'ld/': Not a directory"]),
         row(&["-d", "ld/"]).fails(&["cannot remove 'ld/': Not a directory"]),
         row(&["-f", "l/"]).fails(&["cannot remove 'l/': Not a directory"]),
+        // GNU looks through `d`, and removes nothing either. It says `Permission
+        // denied` for the first five, and `refusing to remove` for the last.
+        row(&["-r", "d/."])
+            .given(&[Mode("d", 0o000)])
+            .fails(&[&skipping("d/.")]),
+        row(&["-rf", "d/.."])
+            .given(&[Mode("d", 0o000)])
+            .fails(&[&skipping("d/..")]),
+        row(&["d/."])
+            .given(&[Mode("d", 0o000)])
+            .fails(&["cannot remove 'd/.': Is a directory"]),
+        row(&["-r", "d/."])
+            .given(&[Mode("d", 0o444)])
+            .fails(&[&skipping("d/.")]),
+        row(&["-d", "d/."])
+            .given(&[Mode("d", 0o444)])
+            .fails(&["cannot remove 'd/.': Directory not empty"]),
+        row(&["-d", "d/."])
+            .given(&[Mode("d", 0o111)])
+            .fails(&["cannot remove 'd/.': Permission denied"]),
         // GNU asks first: `rm: remove write-protected regular file 'f'?`.
         row(&["-v", "f"])
             .given(&[Mode("f", 0o444)])
@@ -983,6 +1317,7 @@ fn ken_run(dir: &Path, redirection: &str, args: &[&str]) -> (Option<i32>, String
         .args(args)
         .current_dir(dir)
         .env_remove("RUST_MIN_STACK")
+        .env_remove("POSIXLY_CORRECT")
         .stdin(Stdio::null())
         .stdout(create("stdout"))
         .stderr(create("stderr"))
