@@ -1,8 +1,7 @@
 # `Data.Binary.BytesJoin` — join byte strings
 
-`bytes_join` joins a list of byte strings into one, in order. The law
-`bytes_join_octets` states that the octets of the result are the octets of the
-parts.
+`bytes_join` joins a list of byte strings into one, in order. Its law `octets`
+states that the octets of the result are the octets of the parts.
 
 ## Contents
 
@@ -82,7 +81,7 @@ the function it is about. `join_rounds_octets` holds for any number of rounds, s
 the law needs no count of them.
 
 ```ken
-pub theorem bytes_join_octets
+pub proof octets for bytes_join
       (parts : List Bytes)
     : Equal
         (List UInt8)
@@ -203,9 +202,9 @@ theorem join_pairs_octets
 
 ## 5. Design notes
 
-A list of more than 2^32 parts would not fit in memory, so `bytes_join` never runs
-out of rounds. If it did, the rest would be joined one by one. So the law holds for
-any number of rounds, and no proof has to count them.
+No program here comes near 2^32 parts. If the rounds did run out, the rest would be
+joined one by one. So the law holds for any number of rounds, and no proof has to
+count them.
 
 The limit is a number and not the list itself, which would also be long enough. In a
 native program the list would then stay in memory for as long as the join runs.

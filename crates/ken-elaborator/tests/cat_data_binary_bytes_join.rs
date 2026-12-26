@@ -20,11 +20,11 @@ fn load(env: &mut ElabEnv, module: &str) {
 /// AC-1. Promise class: durable invariant.
 ///
 /// MEASURED: a client that states the law for every list of parts, with nothing but
-/// public names, checks by `bytes_join_octets`; the postulates that the law reaches;
-/// and the trusted base before and after the module loads. CLAIMED: the law holds
-/// for every list, by the two named facts about primitives and no other, and the
-/// module declares no axiom. THE GAP: that the primitives do what those two facts
-/// say is not proved here.
+/// public names, checks by the law `octets` of `bytes_join`; the postulates that
+/// the law reaches; and the trusted base before and after the module loads.
+/// CLAIMED: the law holds for every list, by the two named facts about primitives
+/// and no other, and the module declares no axiom. THE GAP: that the primitives do
+/// what those two facts say is not proved here.
 #[test]
 fn the_octets_of_a_join_are_the_octets_of_its_parts() {
     let mut env = ElabEnv::new().expect("prelude");
@@ -43,12 +43,12 @@ fn the_octets_of_a_join_are_the_octets_of_its_parts() {
     assert_eq!(after, before, "the module adds no trust");
 
     env.elaborate_file(
-        "import Data.Binary.BytesJoin (bytes_join, bytes_join_octets)\n\
+        "import Data.Binary.BytesJoin (bytes_join)\n\
          import Data.Collections.Derived (list_concat, map)\n\
          theorem client (parts : List Bytes)\n\
              : Equal (List UInt8) (bytes_to_list (bytes_join parts))\n\
                  (list_concat UInt8 (map Bytes (List UInt8) bytes_to_list parts)) =\n\
-           bytes_join_octets parts",
+           (proof octets for bytes_join) parts",
     )
     .expect("a client gets the law as AC-1 states it");
 
@@ -60,7 +60,7 @@ fn the_octets_of_a_join_are_the_octets_of_its_parts() {
     allowed.extend(postulates("list_bytes_roundtrip"));
     assert_eq!(allowed.len(), 2, "each fact is one postulate");
     assert_eq!(
-        postulates(&format!("{MODULE}.bytes_join_octets")),
+        postulates(&format!("{MODULE}.bytes_join::octets")),
         allowed,
         "what the law trusts"
     );
