@@ -643,6 +643,8 @@ proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] 
   options, exits 2 with the usage line, where GNU accepts them. There is no
   column output; the tool prints what GNU prints when stdout is not a
   terminal.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `ls d -a` lists `d` and looks for a file `-a`.
 - **A directory that fails part way through reading** prints `ls: reading
   directory NAME` and nothing of its listing.
 

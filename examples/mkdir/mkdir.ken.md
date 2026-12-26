@@ -564,6 +564,8 @@ fn t (text : String) : Bytes = bytes_encode text
   `-m` and `-Z` print `invalid option -- 'm'` and `-- 'Z'`, and every long
   option prints `unrecognized option '--parents'` and so on, then the `Try`
   line.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `mkdir a -p` makes two directories, `a` and `-p`.
 - **Permission bits.** A new directory gets the host's mode. The tool
   passes no mode and does not apply GNU's `-p` rule for the parents it
   makes.

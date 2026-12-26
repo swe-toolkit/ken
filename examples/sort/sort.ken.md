@@ -1096,6 +1096,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   the usage line, among them `-k`, `-t`, `-o` and the long names such as
   `--reverse`. GNU prints `sort: invalid option -- 'x'` for one it does not
   know, and also exits 2.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `sort f -r` looks for a file `-r`.
 - **Paths outside the grant.** The host refuses an absolute path, one that goes
   through `..` and one with a symbolic link that leaves the working directory,
   and the tool prints `sort: cannot read: /tmp: Capability denied`. GNU opens

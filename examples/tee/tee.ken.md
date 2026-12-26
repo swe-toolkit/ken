@@ -705,6 +705,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **Other options** print the usage line and exit 1, where GNU names an
   unknown option and exits 1. GNU accepts `-i`, `--output-error`, shortened
   long names such as `--app`, `--help` and `--version`; the tool does not.
+- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
+  operand, so `tee f -a` replaces `f` and writes a file `-a`, where the tool adds
+  to `f`.
 - **Paths outside the grant.** The host refuses an absolute path, such as
   `/dev/null`, or one that leaves the working directory through `..` or a
   symbolic link. The tool prints `tee: /dev/null: Capability denied`. GNU writes
