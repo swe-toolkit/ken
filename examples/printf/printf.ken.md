@@ -47,6 +47,8 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Capability.System.ErrorText
   (LostOutput, NoneLost, after_message, after_write, write_error_text)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Collections.Derived (list_append, take)
 
 import Data.Collections.List (length)
@@ -709,9 +711,7 @@ fn message (problem : Bytes) : Bytes =
 ## Writing
 
 `sorted_events` puts output and messages apart and notes whether there was a
-failure. Each stream then gets one write. `all_of` joins neighbours in pairs,
-round after round, so an octet is copied once in each round and not once for
-every piece after it.
+failure. Each stream then gets one write.
 
 ```ken
 -- Standard output, standard error, and whether a message was a failure.
@@ -732,38 +732,6 @@ fn reported (event : Event) (later : Report) : Report =
         Failure text ↦ MkReport output (Cons Bytes text messages) True
       }
   }
-
-fn all_of (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ t "";
-    Cons first more ↦ joined more (Cons Bytes first more)
-  }
-
--- `rounds` only bounds the recursion. It has one element fewer than `parts`,
--- which is never too few.
-fn joined (rounds : List Bytes) (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ t "";
-    Cons first more ↦
-      match more {
-        Nil ↦ first;
-        Cons _ _ ↦
-          match rounds {
-            Nil ↦ first;
-            Cons _ fewer ↦ joined fewer (paired parts)
-          }
-      }
-  }
-
-fn paired (parts : List Bytes) : List Bytes =
-  match parts {
-    Nil ↦ Nil Bytes;
-    Cons first more ↦
-      match more {
-        Nil ↦ parts;
-        Cons second rest ↦ Cons Bytes (bytes_concat first second) (paired rest)
-      }
-  }
 ```
 
 A message that cannot be written is dropped.
@@ -780,14 +748,14 @@ proc emit (all : List Event) : HostIO APartial ExitCode visits [Console] =
         APartial
         (Result IOError Unit)
         ExitCode
-        (write_output (all_of output))
+        (write_output (bytes_join output))
         (λwritten.
           match written {
-            Ok _ ↦ finish (all_of messages) failed;
+            Ok _ ↦ finish (bytes_join messages) failed;
             Err _ ↦
               finish
                 (bytes_concat
-                  (all_of messages)
+                  (bytes_join messages)
                   (match write_error_text (lost_output written all NoneLost) {
                     Some problem ↦ message problem;
                     None ↦ t ""

@@ -90,6 +90,8 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Collections.Derived (filter, list_append)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
@@ -316,7 +318,7 @@ fn long_option (text : List UInt8) : LongAction =
                 Nil ↦ chosen only has_value;
                 Cons _ _ ↦
                   LongRefused
-                    (joined
+                    (bytes_join
                       (Cons Bytes (t "option ")
                       (Cons Bytes (ticked (dashed text))
                       (Cons Bytes (t " is ambiguous; possibilities:")
@@ -334,7 +336,7 @@ fn chosen (found : LongName) (has_value : Bool) : LongAction =
         False ↦ action;
         True ↦
           LongRefused
-            (joined
+            (bytes_join
               (Cons Bytes (t "option ")
               (Cons Bytes (ticked (bytes_concat (t "--") name))
               (Cons Bytes (t " doesn't allow an argument")
@@ -410,7 +412,7 @@ fn dashed (text : List UInt8) : Bytes = bytes_concat (t "--") (list_to_bytes tex
 fn ticked (text : Bytes) : Bytes = bytes_concat (t "'") (bytes_concat text (t "'"))
 
 const help_text : Bytes =
-  joined
+  bytes_join
     (Cons Bytes (t "usage: cat [OPTION]... [FILE]...\n")
     (Cons Bytes (t "Write each FILE, or standard input for - or no FILE, to standard output.\n")
     (Cons Bytes (t "\n")
@@ -427,12 +429,6 @@ const help_text : Bytes =
     (Cons Bytes (t "      --help              print this text\n")
     (Cons Bytes (t "      --version           print the tool's name\n")
     (Nil Bytes))))))))))))))))
-
-fn joined (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ t "";
-    Cons first more ↦ bytes_concat first (joined more)
-  }
 ```
 
 ## Numbering and squeezing

@@ -63,6 +63,8 @@ import Capability.Time.WallClock (wall_now)
 
 import Core.Classes.LawfulClasses (bool_or)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Collections.Derived (list_append)
 
 import Data.Numeric.Binary (nat_of_bin)
@@ -987,7 +989,7 @@ fn full_date (style : Style) (at : Moment) : Bytes =
     })
     b""
     (year at)
-    (joined
+    (bytes_join
       (Cons Bytes b"-"
       (Cons Bytes (two_digits plain (month at))
       (Cons Bytes b"-"
@@ -995,7 +997,7 @@ fn full_date (style : Style) (at : Moment) : Bytes =
       (Nil Bytes))))))
 
 fn slashed_date (year_style : Style) (at : Moment) : Bytes =
-  joined
+  bytes_join
     (Cons Bytes (two_digits plain (month at))
     (Cons Bytes b"/"
     (Cons Bytes (two_digits plain (day at))
@@ -1006,7 +1008,7 @@ fn slashed_date (year_style : Style) (at : Moment) : Bytes =
 fn fill_only (style : Style) : Style = MkStyle (style_fill style) (None Int) False False
 
 fn date_and_time (at : Moment) : Bytes =
-  joined
+  bytes_join
     (Cons Bytes (shortened (weekday_name at))
     (Cons Bytes b" "
     (Cons Bytes (shortened (month_name at))
@@ -1021,14 +1023,14 @@ fn date_and_time (at : Moment) : Bytes =
 fn time_text (at : Moment) : Bytes = utc_clock_text (utc_clock (utc_of at))
 
 fn hour_and_minute (at : Moment) : Bytes =
-  joined
+  bytes_join
     (Cons Bytes (two_digits plain (hour at))
     (Cons Bytes b":"
     (Cons Bytes (two_digits plain (minute at))
     (Nil Bytes))))
 
 fn twelve_hour_time (at : Moment) : Bytes =
-  joined
+  bytes_join
     (Cons Bytes (two_digits plain (hour_of_twelve at))
     (Cons Bytes b":"
     (Cons Bytes (two_digits plain (minute at))
@@ -1037,12 +1039,6 @@ fn twelve_hour_time (at : Moment) : Bytes =
     (Cons Bytes b" "
     (Cons Bytes (half_of_day at)
     (Nil Bytes))))))))
-
-fn joined (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ b"";
-    Cons first rest ↦ bytes_concat first (joined rest)
-  }
 ```
 
 The fields come from the calendar package as `BinNat` and `Nat`, and every

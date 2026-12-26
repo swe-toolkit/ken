@@ -44,6 +44,8 @@ import Capability.System.ErrorText (io_error_text)
 
 import Capability.System.IO (Again, Done, Turn, loop_doublings, repeat_turns)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Sums.Combinators (is_some)
 
 proc main
@@ -127,10 +129,6 @@ fn quoted (before : Bytes) (text : Bytes) : Bytes = bytes_concat before (bytes_c
 
 The STRINGs are octets and are written as they are, a newline inside one too.
 
-Putting each STRING in front of the text already joined would copy every octet again
-for each STRING before it. `joined` puts neighbours together in pairs instead, round
-after round, and each round halves the number of parts.
-
 A turn of the loop costs about the same whatever it writes. So the line is doubled
 until it has at least 64 KiB, which is what a pipe holds on Linux, and each turn
 writes that block. A line that is longer is a block by itself. A line has at least
@@ -141,39 +139,13 @@ a bound for them.
 fn line_of (strings : List Bytes) : Bytes =
   match strings {
     Nil ↦ b"y\n";
-    Cons first rest ↦ bytes_concat (joined rest (Cons Bytes first (spaced rest))) b"\n"
+    Cons first rest ↦ bytes_concat (bytes_join (Cons Bytes first (spaced rest))) b"\n"
   }
 
 fn spaced (strings : List Bytes) : List Bytes =
   match strings {
     Nil ↦ Nil Bytes;
     Cons next more ↦ Cons Bytes (bytes_concat b" " next) (spaced more)
-  }
-
--- `rounds` only bounds the recursion. It has one element fewer than `parts`,
--- which is never too few.
-fn joined (rounds : List Bytes) (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ b"";
-    Cons first more ↦
-      match more {
-        Nil ↦ first;
-        Cons _ _ ↦
-          match rounds {
-            Nil ↦ first;
-            Cons _ fewer ↦ joined fewer (paired parts)
-          }
-      }
-  }
-
-fn paired (parts : List Bytes) : List Bytes =
-  match parts {
-    Nil ↦ Nil Bytes;
-    Cons first more ↦
-      match more {
-        Nil ↦ parts;
-        Cons second rest ↦ Cons Bytes (bytes_concat first second) (paired rest)
-      }
   }
 
 const block_size : Int = 65536
@@ -267,7 +239,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   `yes: standard output: Bad file descriptor` and exits 1.
 - **Many STRINGs in a native run.** The resource profile that `ken native-build` is
   given fixes the memory for them. When it runs out, the program exits 1 without a
-  message. With the profile of this tool's test it took 11,376 STRINGs of two octets,
+  message. With the profile of this tool's test it took 11,371 STRINGs of two octets,
   and not one more. This one has no row, since it depends on the profile. The
   interpreter has no such limit.
 

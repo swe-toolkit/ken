@@ -134,15 +134,16 @@ fn carried_pending_keys_distinguish_copied_and_fresh_return_boundaries() {
 
 /// Promise class: durable invariant. The real producer-Match consumer is
 /// called on a planned Match whose scrutinee is bound to a carried word, with
-/// one pending invocation-return frame. MEASURED: empty preloaded depth and
-/// observed depths 15/16 enter the declared trap; observed depths 17/18 refuse.
-/// CLAIMED: the producer route admits the limit and fails closed on the first
-/// excess. THE GAP: depth is preloaded in a test Lowering, not constructed
-/// from sixteen nested source Matches. The empty-case default shows guard
+/// one pending invocation-return frame. MEASURED: with this Match already on
+/// the way, an empty way and depths 15/16 enter the declared trap, and depths
+/// 17/18 refuse; with another origin on the way, depths 17, 18 and 161 enter it.
+/// CLAIMED: past the limit the producer route refuses a Match that comes back,
+/// and no other. THE GAP: the way is preloaded in a test Lowering, not
+/// constructed from nested source Matches. The empty-case default shows guard
 /// admission, not actual suffix continuation; the Option parity row exercises
 /// a nonempty producer suffix at its naturally reached depth of one.
 #[test]
-fn carried_producer_match_reentry_admits_limit_and_refuses_first_excess() {
+fn carried_producer_match_reentry_refuses_only_a_match_that_comes_back() {
     let source = RuntimeExpr::Match {
         scrutinee: Box::new(RuntimeExpr::Var(0)),
         cases: Vec::new(),
@@ -159,18 +160,23 @@ fn carried_producer_match_reentry_admits_limit_and_refuses_first_excess() {
     let seed_env = NativeSeedEnvironment::empty(
         crate::boundary_resource_profile::starter_smoke_profile(),
     );
-    // One invocation increases the observed depth before the guard: preloaded
-    // 0 is the empty input, L-2 observes L-1, L-1 observes L, and L/L+1
-    // observe the first and a farther excess, respectively.
-    for (depth, rejected) in [
-        (0, false),
-        (CARRIED_SUFFIX_REENTRY_LIMIT - 2, false),
-        (CARRIED_SUFFIX_REENTRY_LIMIT - 1, false),
-        (CARRIED_SUFFIX_REENTRY_LIMIT, true),
-        (CARRIED_SUFFIX_REENTRY_LIMIT + 1, true),
+    // One invocation is one step deeper than what is preloaded: 0 is the empty
+    // input, L-2 stands at L-1, L-1 at L, and L/L+1 at the first and a farther
+    // excess, respectively.
+    // An origin of the plan that is not the Match itself.
+    let other = plan.child_static_origin(origin, 0).expect("the Match has a scrutinee");
+    for (on_the_way, depth, rejected) in [
+        (origin, 0, false),
+        (origin, CARRIED_SUFFIX_REENTRY_LIMIT - 2, false),
+        (origin, CARRIED_SUFFIX_REENTRY_LIMIT - 1, false),
+        (origin, CARRIED_SUFFIX_REENTRY_LIMIT, true),
+        (origin, CARRIED_SUFFIX_REENTRY_LIMIT + 1, true),
+        (other, CARRIED_SUFFIX_REENTRY_LIMIT, false),
+        (other, CARRIED_SUFFIX_REENTRY_LIMIT + 1, false),
+        (other, 10 * CARRIED_SUFFIX_REENTRY_LIMIT, false),
     ] {
         let mut lowering = super::constructors::bare_carrier_test_lowering(&seed_env, plan.clone());
-        lowering.carried_suffix_reentries = depth;
+        lowering.carried_suffix_origins = vec![on_the_way; depth];
         let mut function = Function::new();
         let mut context = FunctionBuilderContext::new();
         let mut builder = FunctionBuilder::new(&mut function, &mut context);
@@ -186,31 +192,32 @@ fn carried_producer_match_reentry_admits_limit_and_refuses_first_excess() {
             &mut builder, lowering.test_parent(origin), scrutinee, cases, crate::BorrowedLaneAdmission::ByCaseFamily, default, &env,
             &[EliminatorFrame::InvocationReturn(boundary)],
         );
-        assert_eq!(lowering.carried_suffix_reentries, depth, "balanced R6 guard");
+        assert_eq!(lowering.carried_suffix_origins, vec![on_the_way; depth], "balanced R6 guard");
         if rejected {
             if let Err(error) = &result {
                 assert_eq!(error.code().as_str(), "N0002", "depth {depth}: {error:?}");
             }
             assert!(matches!(result,
                 Err(CraneliftBackendError::Unsupported(UnsupportedLowering {
-                    construct: "BoundaryCarrier", cause: LoweringCause::Capacity, reason, .. })) if reason == "a carried producer match's pending eliminators exceeded the bounded re-entry depth"
-            ), "the first excess must refuse at the producer guard");
+                    construct: "BoundaryCarrier", cause: LoweringCause::Capacity, reason, .. })) if reason == "a carried producer match's pending eliminators came back to a match they are already inside, past the bounded re-entry depth"
+            ), "a Match that comes back must refuse at the producer guard");
         } else {
             assert!(matches!(result,
                 Ok(LoweringOperand::Specialized(Lowered::Trap(trap)))
                     if trap.message == default.message
-            ), "at-limit producer Match must enter its declared case/default path");
+            ), "an admitted producer Match must enter its declared case/default path");
         }
     }
 }
 
 /// Promise class: durable invariant. The same planned carried Match is
 /// consumed through the *ordinary* producer-stack arm, with one nonempty
-/// composed suffix. An empty preload and observed depths 15/16 enter its
-/// default; observed depths 17/18 return only that arm's refusal. The test
-/// preloads nesting depth rather than constructing sixteen source frames.
+/// composed suffix. With this Match already on the way, an empty way and depths
+/// 15/16 enter its default, and depths 17/18 return only that arm's refusal.
+/// With another origin on the way, depths 17, 18 and 161 enter it. The test
+/// preloads the way rather than constructing nested source frames.
 #[test]
-fn carried_ordinary_suffix_reentry_admits_limit_and_refuses_first_excess() {
+fn carried_ordinary_suffix_reentry_refuses_only_a_match_that_comes_back() {
     let source = RuntimeExpr::Match {
         scrutinee: Box::new(RuntimeExpr::Var(0)),
         cases: Vec::new(),
@@ -227,15 +234,20 @@ fn carried_ordinary_suffix_reentry_admits_limit_and_refuses_first_excess() {
     let seed_env = NativeSeedEnvironment::empty(
         crate::boundary_resource_profile::starter_smoke_profile(),
     );
-    for (depth, rejected) in [
-        (0, false),
-        (CARRIED_SUFFIX_REENTRY_LIMIT - 2, false),
-        (CARRIED_SUFFIX_REENTRY_LIMIT - 1, false),
-        (CARRIED_SUFFIX_REENTRY_LIMIT, true),
-        (CARRIED_SUFFIX_REENTRY_LIMIT + 1, true),
+    // An origin of the plan that is not the Match itself.
+    let other = plan.child_static_origin(origin, 0).expect("the Match has a scrutinee");
+    for (on_the_way, depth, rejected) in [
+        (origin, 0, false),
+        (origin, CARRIED_SUFFIX_REENTRY_LIMIT - 2, false),
+        (origin, CARRIED_SUFFIX_REENTRY_LIMIT - 1, false),
+        (origin, CARRIED_SUFFIX_REENTRY_LIMIT, true),
+        (origin, CARRIED_SUFFIX_REENTRY_LIMIT + 1, true),
+        (other, CARRIED_SUFFIX_REENTRY_LIMIT, false),
+        (other, CARRIED_SUFFIX_REENTRY_LIMIT + 1, false),
+        (other, 10 * CARRIED_SUFFIX_REENTRY_LIMIT, false),
     ] {
         let mut lowering = super::constructors::bare_carrier_test_lowering(&seed_env, plan.clone());
-        lowering.carried_suffix_reentries = depth;
+        lowering.carried_suffix_origins = vec![on_the_way; depth];
         let mut function = Function::new();
         let mut context = FunctionBuilderContext::new();
         let mut builder = FunctionBuilder::new(&mut function, &mut context);
@@ -264,20 +276,20 @@ fn carried_ordinary_suffix_reentry_admits_limit_and_refuses_first_excess() {
             RoutedAnswer::direct(LoweringOperand::Carried(CarriedBoundaryWord { word: value })),
             &frames,
         );
-        assert_eq!(lowering.carried_suffix_reentries, depth, "balanced D2 guard");
+        assert_eq!(lowering.carried_suffix_origins, vec![on_the_way; depth], "balanced D2 guard");
         if rejected {
             if let Err(error) = &result {
                 assert_eq!(error.code().as_str(), "N0002", "depth {depth}: {error:?}");
             }
             assert!(matches!(result,
                 Err(CraneliftBackendError::Unsupported(UnsupportedLowering {
-                    construct: "BoundaryCarrier", cause: LoweringCause::Capacity, reason, .. })) if reason.contains("a carried ordinary elimination's composed suffix exceeded")
-            ), "the first excess must refuse at the ordinary guard");
+                    construct: "BoundaryCarrier", cause: LoweringCause::Capacity, reason, .. })) if reason == "a carried ordinary elimination's composed suffix came back to a match it is already inside, past the bounded re-entry depth"
+            ), "a Match that comes back must refuse at the ordinary guard");
         } else {
             assert!(matches!(result,
                 Ok(LoweringOperand::Specialized(Lowered::Trap(trap)))
                     if trap.message == default.message
-            ), "at-limit ordinary Match must enter its declared case/default path");
+            ), "an admitted ordinary Match must enter its declared case/default path");
         }
     }
 }
@@ -608,7 +620,7 @@ pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(s
         next_source_join: 0,
         next_source_predecessor: 0,
         live_source_continuations: 0,
-        carried_suffix_reentries: 0,
+        carried_suffix_origins: Vec::new(),
         source_control_root: None,
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
@@ -841,7 +853,7 @@ fn run_px8j_malformed_recursor_consumer(
         next_source_join: 0,
         next_source_predecessor: 0,
         live_source_continuations: 0,
-        carried_suffix_reentries: 0,
+        carried_suffix_origins: Vec::new(),
         source_control_root: None,
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
@@ -2955,7 +2967,7 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
         next_source_join: 0,
         next_source_predecessor: 0,
         live_source_continuations: 0,
-        carried_suffix_reentries: 0,
+        carried_suffix_origins: Vec::new(),
         source_control_root: None,
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),

@@ -444,12 +444,14 @@ fn is_dot_name (name : Bytes) : Bool =
 
 ## Output
 
-The file operands print first, sorted, one per line, as given. Then each
-directory section, sorted by operand: a blank line if anything was printed
-before it, the `NAME:` header when there are headers, and the names. An
-empty directory under a header prints the header alone. A directory that
-could not be listed prints nothing on stdout; its stderr line takes its
-place. Each section is one console write.
+The file operands print first, sorted, one per line, as given, and a blank line
+if any operand is a directory. Then each directory section, sorted by operand: a
+blank line if another section came before it, the `NAME:` header when there are
+headers, and the names. An empty directory under a header prints the header
+alone. A directory that could not be listed has no section; its stderr line takes
+its place. But the blank line after the files comes for it too, so `ls f shut`
+prints `f` and a blank line if `shut` may not be read. The file operands are one
+console write, and so is each section.
 
 ```ken
 proc report (headers : Bool) (found : Survey) : HostIO APartial ExitCode visits [Console] =
@@ -459,16 +461,11 @@ proc report (headers : Bool) (found : Survey) : HostIO APartial ExitCode visits 
         APartial
         (Result IOError Unit)
         ExitCode
-        (put (lines (merge_sort Bytes bytes_ord_leq files)))
+        (put (file_lines (merge_sort Bytes bytes_ord_leq files) sections))
         (λwritten.
           match written {
             Err cause ↦ write_failed cause;
-            Ok _ ↦
-              list_sections
-                headers
-                (is_nonempty files)
-                (merge_sort Section section_leq sections)
-                failed
+            Ok _ ↦ list_sections headers False (merge_sort Section section_leq sections) failed
           })
   }
 
@@ -516,6 +513,17 @@ fn section_text
       })
       (lines names))
 
+-- The file operands, and the blank line between them and the directories.
+fn file_lines (files : List Bytes) (sections : List Section) : Bytes =
+  match files {
+    Nil ↦ t "";
+    Cons _ _ ↦
+      match sections {
+        Nil ↦ lines files;
+        Cons _ _ ↦ bytes_concat (lines files) (t "\n")
+      }
+  }
+
 -- Each name followed by one LF.
 fn lines (names : List Bytes) : Bytes = list_to_bytes (lines_into names (Nil UInt8))
 
@@ -534,12 +542,6 @@ fn section_operand (section : Section) : Bytes =
 
 fn section_leq (left : Section) (right : Section) : Bool =
   bytes_ord_leq (section_operand left) (section_operand right)
-
-fn is_nonempty (names : List Bytes) : Bool =
-  match names {
-    Nil ↦ False;
-    Cons _ _ ↦ True
-  }
 
 -- Writes to stdout and returns the result of the write. Empty output is not
 -- written.

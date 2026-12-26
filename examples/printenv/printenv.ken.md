@@ -41,6 +41,8 @@ import Capability.System.ErrorText (NoneLost, after_write, write_error_text)
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Collections.Derived (list_append)
 
 const Env : Type = List (Prod Bytes Bytes)
@@ -196,48 +198,16 @@ fn values (end : Bytes) (name : Bytes) (env : Env) : List Bytes =
 
 ## Writing
 
-All lines go to one write, after they are joined. Joining each line to all the
-text before it would copy every octet again for each line. `joined` puts
-neighbours together in pairs, round after round, so an octet is copied once in
-each round, and each round halves the number of pieces. `echo` joins its
-arguments in the same way.
-
-With nothing to print there is no write, so a standard output that takes no
-data is not an error then.
+All lines go to one write, after they are joined. With nothing to print there
+is no write, so a standard output that takes no data is not an error then.
 
 ```ken
-fn joined (rounds : List Bytes) (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ b"";
-    Cons first more ↦
-      match more {
-        Nil ↦ first;
-        Cons _ _ ↦
-          match rounds {
-            Nil ↦ first;
-            Cons _ fewer ↦ joined fewer (paired parts)
-          }
-      }
-  }
-
-fn paired (parts : List Bytes) : List Bytes =
-  match parts {
-    Nil ↦ Nil Bytes;
-    Cons first more ↦
-      match more {
-        Nil ↦ parts;
-        Cons second rest ↦ Cons Bytes (bytes_concat first second) (paired rest)
-      }
-  }
-
 proc emit (found : Report) : HostIO APartial ExitCode visits [Console] =
   match found {
     MkReport lines all_set ↦
       match lines {
         Nil ↦ host_pure APartial ExitCode (exit_for all_set);
-        -- `more` only bounds the rounds: one fewer than there are lines, which
-        -- is never too few.
-        Cons first more ↦ emit_text (joined more (Cons Bytes first more)) all_set
+        Cons _ _ ↦ emit_text (bytes_join lines) all_set
       }
   }
 

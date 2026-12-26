@@ -81,6 +81,8 @@ import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Core.Logic.Transport (cong)
 
+import Data.Binary.BytesJoin (bytes_join)
+
 import Data.Collections.Derived (filter, list_append)
 
 import Data.Filesystem.Metadata (metadata_kind, metadata_size)
@@ -420,7 +422,7 @@ fn refusal_text (ending : Ending) : Bytes =
   }
 
 const help_text : Bytes =
-  joined
+  bytes_join
     (Cons Bytes b"usage: wc [OPTION]... [FILE]...\n"
     (Cons Bytes b"       wc [OPTION]... --files0-from=F\n"
     (Cons Bytes b"Count each FILE, or standard input for - or no FILE. The default is -lwc.\n"
@@ -439,12 +441,6 @@ const help_text : Bytes =
     (Cons Bytes b"      --help             print this text\n"
     (Cons Bytes b"      --version          print the tool's name\n"
     (Nil Bytes))))))))))))))))
-
-fn joined (parts : List Bytes) : Bytes =
-  match parts {
-    Nil ↦ b"";
-    Cons first more ↦ bytes_concat first (joined more)
-  }
 ```
 
 ## Counting
@@ -702,7 +698,7 @@ fn listed_source (origin : Bytes) (place : Int) (name : Bytes) : Source =
   match name {
     b"" ↦
       Reported
-        (joined
+        (bytes_join
           (Cons Bytes (shell_escape_bytes origin)
           (Cons Bytes b":"
           (Cons Bytes (decimal place)
