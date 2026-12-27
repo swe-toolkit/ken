@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-SERVICE-LOOP-THROUGH-A-STEP-CONSTANT-STACK
 title: "The native datagram_probe responder keeps 87 KiB of stack for every datagram it answers, so it dies with SIGSEGV after about 90 answers. Run its event loop in constant stack and a bounded number of nodes"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-CONTAINER-FIELD-WRAPS-THE-CHILD
 title: "ken run ends with H0003 when a fold reads the result of a child that stands in a wrapped field of a container, as in MkSection Nat (List a); native code gives the right value"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1

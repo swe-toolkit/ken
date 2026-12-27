@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TAIL-DROP-IN
 title: "tail prints what GNU tail prints for every option except those that follow a growing file, and reads only the end of a large file"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2

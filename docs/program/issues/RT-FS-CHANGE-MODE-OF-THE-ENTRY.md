@@ -1,7 +1,7 @@
 ---
 id: RT-FS-CHANGE-MODE-OF-THE-ENTRY
 title: "A program that may follow links cannot change a mode without following one: change_mode goes through the last link, so another process can redirect chmod -R by swapping a link in after the tool looked"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1
