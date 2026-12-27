@@ -2220,15 +2220,6 @@ impl PerformedScrutinee<'_> {
         )
     }
 
-    /// The static-Vis-arm admission is scoped to a self-recursive performing
-    /// member's own body; other owners keep their existing route.
-    fn owner_is_performing_member(&self) -> bool {
-        match &self.plans.performed_members {
-            Some(authority) => authority.members.contains(self.owner),
-            None => emitted_member(self.semantic, self.owner),
-        }
-    }
-
     /// Whether a choice between plain host operations is performed in direct
     /// style by itself, without a performing call in one of its arms. Other
     /// host routes keep their selected-pending rows.
@@ -2332,7 +2323,7 @@ impl PerformedScrutinee<'_> {
     /// D0 classification. `performed` is set by a performing-member call leaf
     /// on an accepted path, and by a static Vis arm where
     /// [`Self::performs_chosen_steps`] holds; elsewhere such an arm is not a
-    /// witness.
+    /// witness. An arm is read through its `let`s.
     /// `depth` counts the binders between the owner's formals and `term`.
     /// `under_split` is true beneath an arm of a non-computational Match.
     fn direct(
@@ -2364,16 +2355,20 @@ impl PerformedScrutinee<'_> {
                     for branch in &view.branches {
                         // An arm that stops at a nested pattern is not a direct arm.
                         let Some(arm) = self.branch_body(view, branch)? else { return Ok(false) };
+                        // A `let` in an arm runs before the computation it
+                        // scopes (`42 §2`).
+                        let mut leaf = arm;
+                        while let CheckedCoreBodyTerm::Let { body, .. } = leaf {
+                            leaf = body;
+                        }
                         // A static non-bracket Vis arm is a host computation;
                         // rule two lowers the whole split once and joins the
                         // following frame after it, so no arm copies it.
-                        let chosen = self.performs_chosen_steps();
-                        let static_vis = (chosen || self.owner_is_performing_member())
-                            && self
-                                .static_vis_operation(arm)
-                                .is_some_and(|op| !self.bracket_node(op.constructor));
-                        *performed |= chosen && static_vis;
-                        if !self.pure_ret(arm)
+                        let static_vis = self
+                            .static_vis_operation(leaf)
+                            .is_some_and(|op| !self.bracket_node(op.constructor));
+                        *performed |= static_vis && self.performs_chosen_steps();
+                        if !self.pure_ret(leaf)
                             && !static_vis
                             && !self.direct(arm, inside(branch), true, performed)?
                         {
