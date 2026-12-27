@@ -1,0 +1,619 @@
+# What GNU uname 9.7 gave with LC_ALL=C where the system says <s>, <n>, <r>, <v> and <m>.
+# `refused N`: the system refuses the call with the error N.
+== letters
+$ 
+out <s>\n
+exit 0
+$ -a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -s
+out <s>\n
+exit 0
+$ -n
+out <n>\n
+exit 0
+$ -r
+out <r>\n
+exit 0
+$ -v
+out <v>\n
+exit 0
+$ -m
+out <m>\n
+exit 0
+$ -p
+out unknown\n
+exit 0
+$ -i
+out unknown\n
+exit 0
+$ -o
+out GNU/Linux\n
+exit 0
+$ -as
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -s -a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -an
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -n -a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -ar
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -r -a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -av
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -v -a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -am
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -m -a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -ap
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -p -a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -ai
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -i -a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -ao
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -o -a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -sn
+out <s> <n>\n
+exit 0
+$ -n -s
+out <s> <n>\n
+exit 0
+$ -sr
+out <s> <r>\n
+exit 0
+$ -r -s
+out <s> <r>\n
+exit 0
+$ -sv
+out <s> <v>\n
+exit 0
+$ -v -s
+out <s> <v>\n
+exit 0
+$ -sm
+out <s> <m>\n
+exit 0
+$ -m -s
+out <s> <m>\n
+exit 0
+$ -sp
+out <s> unknown\n
+exit 0
+$ -p -s
+out <s> unknown\n
+exit 0
+$ -si
+out <s> unknown\n
+exit 0
+$ -i -s
+out <s> unknown\n
+exit 0
+$ -so
+out <s> GNU/Linux\n
+exit 0
+$ -o -s
+out <s> GNU/Linux\n
+exit 0
+$ -nr
+out <n> <r>\n
+exit 0
+$ -r -n
+out <n> <r>\n
+exit 0
+$ -nv
+out <n> <v>\n
+exit 0
+$ -v -n
+out <n> <v>\n
+exit 0
+$ -nm
+out <n> <m>\n
+exit 0
+$ -m -n
+out <n> <m>\n
+exit 0
+$ -np
+out <n> unknown\n
+exit 0
+$ -p -n
+out <n> unknown\n
+exit 0
+$ -ni
+out <n> unknown\n
+exit 0
+$ -i -n
+out <n> unknown\n
+exit 0
+$ -no
+out <n> GNU/Linux\n
+exit 0
+$ -o -n
+out <n> GNU/Linux\n
+exit 0
+$ -rv
+out <r> <v>\n
+exit 0
+$ -v -r
+out <r> <v>\n
+exit 0
+$ -rm
+out <r> <m>\n
+exit 0
+$ -m -r
+out <r> <m>\n
+exit 0
+$ -rp
+out <r> unknown\n
+exit 0
+$ -p -r
+out <r> unknown\n
+exit 0
+$ -ri
+out <r> unknown\n
+exit 0
+$ -i -r
+out <r> unknown\n
+exit 0
+$ -ro
+out <r> GNU/Linux\n
+exit 0
+$ -o -r
+out <r> GNU/Linux\n
+exit 0
+$ -vm
+out <v> <m>\n
+exit 0
+$ -m -v
+out <v> <m>\n
+exit 0
+$ -vp
+out <v> unknown\n
+exit 0
+$ -p -v
+out <v> unknown\n
+exit 0
+$ -vi
+out <v> unknown\n
+exit 0
+$ -i -v
+out <v> unknown\n
+exit 0
+$ -vo
+out <v> GNU/Linux\n
+exit 0
+$ -o -v
+out <v> GNU/Linux\n
+exit 0
+$ -mp
+out <m> unknown\n
+exit 0
+$ -p -m
+out <m> unknown\n
+exit 0
+$ -mi
+out <m> unknown\n
+exit 0
+$ -i -m
+out <m> unknown\n
+exit 0
+$ -mo
+out <m> GNU/Linux\n
+exit 0
+$ -o -m
+out <m> GNU/Linux\n
+exit 0
+$ -pi
+out unknown unknown\n
+exit 0
+$ -i -p
+out unknown unknown\n
+exit 0
+$ -po
+out unknown GNU/Linux\n
+exit 0
+$ -o -p
+out unknown GNU/Linux\n
+exit 0
+$ -io
+out unknown GNU/Linux\n
+exit 0
+$ -o -i
+out unknown GNU/Linux\n
+exit 0
+$ -rs
+out <s> <r>\n
+exit 0
+$ -ss
+out <s>\n
+exit 0
+$ -s -s
+out <s>\n
+exit 0
+$ -aa
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -a -a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -pp
+out unknown\n
+exit 0
+$ -ii -p
+out unknown unknown\n
+exit 0
+$ -snrvmpio
+out <s> <n> <r> <v> <m> unknown unknown GNU/Linux\n
+exit 0
+$ -oipmvrns
+out <s> <n> <r> <v> <m> unknown unknown GNU/Linux\n
+exit 0
+$ -mvrns
+out <s> <n> <r> <v> <m>\n
+exit 0
+$ -o -i -p -m -v -r -n -s
+out <s> <n> <r> <v> <m> unknown unknown GNU/Linux\n
+exit 0
+$ -api
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -pia
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -sasa
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ -rsrs
+out <s> <r>\n
+exit 0
+== long
+$ --all
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ --kernel-name
+out <s>\n
+exit 0
+$ --sysname
+out <s>\n
+exit 0
+$ --nodename
+out <n>\n
+exit 0
+$ --kernel-release
+out <r>\n
+exit 0
+$ --release
+out <r>\n
+exit 0
+$ --kernel-version
+out <v>\n
+exit 0
+$ --machine
+out <m>\n
+exit 0
+$ --processor
+out unknown\n
+exit 0
+$ --hardware-platform
+out unknown\n
+exit 0
+$ --operating-system
+out GNU/Linux\n
+exit 0
+$ --a
+out <s> <n> <r> <v> <m> GNU/Linux\n
+exit 0
+$ --s
+out <s>\n
+exit 0
+$ --n
+out <n>\n
+exit 0
+$ --r
+out <r>\n
+exit 0
+$ --m
+out <m>\n
+exit 0
+$ --p
+out unknown\n
+exit 0
+$ --o
+out GNU/Linux\n
+exit 0
+$ --ha
+out unknown\n
+exit 0
+$ --kernel-n
+out <s>\n
+exit 0
+$ --kernel-r
+out <r>\n
+exit 0
+$ --kernel-v
+out <v>\n
+exit 0
+$ --rel --sys
+out <s> <r>\n
+exit 0
+$ --kernel
+! uname: option '--kernel' is ambiguous; possibilities: '--kernel-name' '--kernel-release' '--kernel-version'
+! Try 'uname --help' for more information.
+exit 1
+$ --k
+! uname: option '--k' is ambiguous; possibilities: '--kernel-name' '--kernel-release' '--kernel-version'
+! Try 'uname --help' for more information.
+exit 1
+$ --kernel-
+! uname: option '--kernel-' is ambiguous; possibilities: '--kernel-name' '--kernel-release' '--kernel-version'
+! Try 'uname --help' for more information.
+exit 1
+$ --h
+! uname: option '--h' is ambiguous; possibilities: '--hardware-platform' '--help'
+! Try 'uname --help' for more information.
+exit 1
+$ --=
+! uname: option '--=' is ambiguous; possibilities: '--all' '--kernel-name' '--sysname' '--nodename' '--kernel-release' '--release' '--kernel-version' '--machine' '--processor' '--hardware-platform' '--operating-system' '--help' '--version'
+! Try 'uname --help' for more information.
+exit 1
+$ --all=1
+! uname: option '--all' doesn't allow an argument
+! Try 'uname --help' for more information.
+exit 1
+$ --sysname=
+! uname: option '--sysname' doesn't allow an argument
+! Try 'uname --help' for more information.
+exit 1
+$ --version=1
+! uname: option '--version' doesn't allow an argument
+! Try 'uname --help' for more information.
+exit 1
+$ --help=
+! uname: option '--help' doesn't allow an argument
+! Try 'uname --help' for more information.
+exit 1
+$ --x
+! uname: unrecognized option '--x'
+! Try 'uname --help' for more information.
+exit 1
+$ ---
+! uname: unrecognized option '---'
+! Try 'uname --help' for more information.
+exit 1
+$ --allx
+! uname: unrecognized option '--allx'
+! Try 'uname --help' for more information.
+exit 1
+$ --x\ny
+! uname: unrecognized option '--x
+! y'
+! Try 'uname --help' for more information.
+exit 1
+$ --kernel=1
+! uname: option '--kernel=1' is ambiguous; possibilities: '--kernel-name' '--kernel-release' '--kernel-version'
+! Try 'uname --help' for more information.
+exit 1
+== operands
+$ --
+out <s>\n
+exit 0
+$ -- -s
+! uname: extra operand '-s'
+! Try 'uname --help' for more information.
+exit 1
+$ -- x
+! uname: extra operand 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ -
+! uname: extra operand '-'
+! Try 'uname --help' for more information.
+exit 1
+$ ""
+! uname: extra operand ''
+! Try 'uname --help' for more information.
+exit 1
+$ x
+! uname: extra operand 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ -s x
+! uname: extra operand 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ x -s
+! uname: extra operand 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ -s x y
+! uname: extra operand 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ x -x
+! uname: invalid option -- 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ -x x
+! uname: invalid option -- 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ -x
+! uname: invalid option -- 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ -S
+! uname: invalid option -- 'S'
+! Try 'uname --help' for more information.
+exit 1
+$ -ax
+! uname: invalid option -- 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ -xa
+! uname: invalid option -- 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ -aA
+! uname: invalid option -- 'A'
+! Try 'uname --help' for more information.
+exit 1
+$ -s-
+! uname: invalid option -- '-'
+! Try 'uname --help' for more information.
+exit 1
+$ -\xc3\xa9
+! uname: invalid option -- '\xc3'
+! Try 'uname --help' for more information.
+exit 1
+$ a\sb
+! uname: extra operand 'a b'
+! Try 'uname --help' for more information.
+exit 1
+$ it's
+! uname: extra operand 'it\\'s'
+! Try 'uname --help' for more information.
+exit 1
+$ n\nl
+! uname: extra operand 'n\\nl'
+! Try 'uname --help' for more information.
+exit 1
+$ \xff
+! uname: extra operand '\\377'
+! Try 'uname --help' for more information.
+exit 1
+$ a\\b
+! uname: extra operand 'a\\\\b'
+! Try 'uname --help' for more information.
+exit 1
+$ -s --
+out <s>\n
+exit 0
+$ -- --
+! uname: extra operand '--'
+! Try 'uname --help' for more information.
+exit 1
+$ -s -- -n
+! uname: extra operand '-n'
+! Try 'uname --help' for more information.
+exit 1
+$ -s x -n
+posix
+! uname: extra operand 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ x -s
+posix
+! uname: extra operand 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ x -x
+posix
+! uname: extra operand 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ -s -n
+posix
+out <s> <n>\n
+exit 0
+$ -- -x
+posix
+! uname: extra operand '-x'
+! Try 'uname --help' for more information.
+exit 1
+== streams
+$ 
+full
+! uname: write error: No space left on device
+exit 1
+$ -a
+full
+! uname: write error: No space left on device
+exit 1
+$ -p
+full
+! uname: write error: No space left on device
+exit 1
+$ 
+refused 1
+! uname: cannot get system name: Operation not permitted
+exit 1
+$ -a
+refused 1
+! uname: cannot get system name: Operation not permitted
+exit 1
+$ -n
+refused 1
+! uname: cannot get system name: Operation not permitted
+exit 1
+$ -p
+refused 1
+out unknown\n
+exit 0
+$ -oi
+refused 1
+out unknown GNU/Linux\n
+exit 0
+$ -pm
+refused 1
+! uname: cannot get system name: Operation not permitted
+exit 1
+$ x
+refused 1
+! uname: extra operand 'x'
+! Try 'uname --help' for more information.
+exit 1
+$ 
+refused 13
+! uname: cannot get system name: Permission denied
+exit 1
+$ -a
+refused 13
+! uname: cannot get system name: Permission denied
+exit 1
+$ -n
+refused 13
+! uname: cannot get system name: Permission denied
+exit 1
+$ -p
+refused 13
+out unknown\n
+exit 0
+$ -oi
+refused 13
+out unknown GNU/Linux\n
+exit 0
+$ -pm
+refused 13
+! uname: cannot get system name: Permission denied
+exit 1
+$ x
+refused 13
+! uname: extra operand 'x'
+! Try 'uname --help' for more information.
+exit 1
