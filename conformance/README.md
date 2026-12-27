@@ -268,7 +268,11 @@ claim with no conformance case is a claim no one can rely on
   injected `EIO` during component inspection and `ENOENT` from an identified
   link-text read preserve their exact `FileError` causes under both policies;
   the latter is distinguished from ordinary missing-entry lookup by the
-  fixture's failure-site witness.
+  fixture's failure-site witness, with direct `read_link` errors distinguished
+  from intermediate inspection.
+- `surface/ffi-io/seed-filesystem-link-text.md` — RT-FS-TEXT-OF-A-LINK
+  `38 §1.12`: raw, complete and fresh link text; suffix and error behavior
+  under both policies; and the metadata-right boundary at dispatch.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.

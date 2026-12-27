@@ -15,9 +15,14 @@ Spec: `spec/30-surface/38-ffi-io.md` §1.12.
   skipping. Resolve relative FS paths under `/proc`. In both the interpreted
   and native lanes, and under both `NoFollow` and `FollowWithinScope`, read
   `1/exe`, read `1/cwd/ken-row-names-nothing`, and open that latter path for
-  `ResourceMetadata`.
-- expect: Each listed read and open returns `PermissionDenied`, not
-  `CapabilityDenied` or `NotFound`. Under either policy, `file_metadata` on
+  `ResourceMetadata`. Also import `read_link` from
+  `Capability.Filesystem.Authority` and call it directly on each of `1/exe`,
+  `1/cwd`, `1/root` and `1/ns/net`, without a suffix.
+- expect: Each direct `read_link` returns `MkFileError` with
+  `FileOperation.OpReadLink`, `Some` of the original operand, and
+  `IOError.PermissionDenied`. The other reads and open also return
+  `PermissionDenied`, not `CapabilityDenied` or `NotFound`. Under either
+  policy, `file_metadata` on
   each of the four links still reports `FileKind.KSymlink`. A
   `ResourceMetadata` open of each link reports `FileKind.KSymlink` under
   `NoFollow` and `PermissionDenied` under `FollowWithinScope`.

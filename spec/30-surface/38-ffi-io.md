@@ -1646,22 +1646,23 @@ also enter the scoped floor. Native metadata and directory replies select
 their checked constructors; source uses only `FileKind.KFile` and its seven
 sibling qualified cases, `FileMetadata.MkFileMetadata` and
 `DirEntry.MkDirEntry`.
-`FileOperation` has ten exact checked path-operation cases and is named
+`FileOperation` has eleven exact checked path-operation cases and is named
 by source in `Capability.System.Error` (§33 §3.3). It moved from that
 package home to the scoped floor in Increment 3a. Its complete cases
 are available as `FileOperation.OpReadFile`, `FileOperation.OpWriteFile`,
 `FileOperation.OpAppendFile`, `FileOperation.OpMetadata`,
 `FileOperation.OpReadDirectory`, `FileOperation.OpCreateDirectory`,
 `FileOperation.OpRemoveFile`, `FileOperation.OpRemoveDirectory`,
-`FileOperation.OpRename`, and `FileOperation.OpChangeMode`.
+`FileOperation.OpRename`, `FileOperation.OpChangeMode`, and
+`FileOperation.OpReadLink`.
 `FileOperation` names only path operations; handle operations report through
 `ResourceError` and have no `FileOperation` case.
 Only these five I/O family names enter the counted floor from this
 paragraph; none of their constructor leaves joins bare protected B.
 `StateOp.Get` and `StateOp.Put` are likewise scoped (§36 §4.2).
-Native stable-symbol leaves and runtime IDs do not change for the cases
-that remain, including all ten `FileOperation` cases. The six retired
-leaves have no stable symbol or runtime ID.
+The ten prior path-operation cases keep their native stable-symbol leaves
+and runtime IDs. `FileOperation.OpReadLink` is appended last. The six
+retired leaves have no stable symbol or runtime ID.
 
 `FileMetadata` grows in place, retaining its scoped-floor family and the
 qualified `FileMetadata.MkFileMetadata` constructor. The complete
@@ -1736,8 +1737,9 @@ The grant's symlink policy (`33 §3.2.1`) applies to every earlier component,
 including for `CreatePolicy.CreateNew`. It also applies to a final symlink
 when the operation opens what the path names: reads, directory opens,
 `change_mode`, `append_file`, writes other than `CreatePolicy.CreateNew`,
-and the metadata cases just listed. Where such an open has a trailing `/`
-or `/.`, the result must be a directory.
+the metadata cases just listed, and `read_link` with a trailing `/` or
+`/.`. Where such an operand has either suffix, the result of resolution
+must be a directory.
 
 - Under `NoFollow` the operation returns `CapabilityDenied`.
 - Under `FollowWithinScope` the symlink's text is resolved from the
@@ -1777,10 +1779,32 @@ alone; and `remove_directory` on one is `NotDirectory`, recursive or not.
 a symlink gives `IOError.Unsupported`, or `NotDirectory` with a trailing `/`
 or `/.`, and the FS root gives `InvalidInput`.
 
-Eight checked FS wrappers (`append_file`, `change_mode`, `change_entry_mode`,
-`create_directory`, `remove_directory`, `remove_file`, `rename_file` and
-`file_metadata`) are homed in `Capability.Filesystem.Authority`; `writeAt`
-and `writeAll` in `Capability.System.IO`; `freeze` in
+`read_link (a : Auth) (cap : Cap a) (path : Bytes) : FS a (Result FileError
+Bytes)` visits `FS` and answers with every octet of the symlink's text,
+neither decoded nor resolved. It requires at least `APartial` authority and
+the metadata right, not the read right or any other right. On an operand
+without a trailing `/` or `/.`, it reads the final entry itself under either
+policy without looking at what the text names. A dangling symlink or one
+leading out of the FS root is read like any other. Earlier components obey
+the same rules as for `file_metadata`.
+
+With either suffix, `read_link` follows a final symlink as `file_metadata`
+does, including the search requirement for `/.`. An entry that is not a
+symlink, including the FS root, gives `InvalidInput`; a non-directory with
+such a suffix gives `NotDirectory`. A missing entry gives `NotFound`. If
+the host cannot give the whole text, it returns an error, never a prefix.
+Errors carry `FileOperation.OpReadLink` and `Some path` with the original
+operand; `Capability.System.Error` classifies this operation as `Idempotent`.
+
+The returned text is data and carries no authority: used as an operand,
+it is resolved under the grant like any other path. A program that follows
+links by hand this way does not get the sticky-directory owner check for
+the link whose text it read.
+
+Nine checked FS wrappers (`append_file`, `change_mode`, `change_entry_mode`,
+`create_directory`, `remove_directory`, `remove_file`, `rename_file`,
+`file_metadata` and `read_link`) are homed in `Capability.Filesystem.Authority`;
+`writeAt` and `writeAll` in `Capability.System.IO`; `freeze` in
 `Capability.System.Buffer`;
 `resourceMetadata` in `Capability.System.Resource`; `flush` and
 `is_terminal` in `Capability.Console.Text`; and `intToChar` beside
