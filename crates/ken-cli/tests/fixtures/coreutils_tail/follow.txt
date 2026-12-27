@@ -1,0 +1,1912 @@
+# What GNU tail 9.7 gave with LC_ALL=C and ---disable-inotify, on ext4.
+# Each was run three times, and this came at least twice. "+" makes the files, and each ">" is a step while the tool runs.
+== follow descriptor
+$ -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo d >>f
+| a
+| b
+| c
+| d
+runs
+$ -f f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo y >>g
+> echo z >>g
+> echo d >>f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| c
+|
+| ==> g <==
+| y
+| z
+|
+| ==> f <==
+| d
+runs
+$ -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> : >f
+> echo n >>f
+| a
+| b
+| n
+! tail: f: file truncated
+runs
+$ -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo q >f
+| a
+| b
+| q
+! tail: f: file truncated
+runs
+$ -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "c\nd\n" >f
+> echo e >>f
+| a
+| b
+| e
+runs
+$ -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "1\n2\n3\n" >h; mv h f
+> echo 4 >>f
+| a
+| b
+runs
+$ -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+| a
+| b
+runs
+$ -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> printf "n1\nn2\n" >f
+> echo n3 >>f
+| a
+| b
+runs
+$ -f no
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "n1\nn2\n" >no
+> echo n3 >>no
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: no files remaining
+exit 1
+$ -f no f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+| c
+! tail: cannot open 'no' for reading: No such file or directory
+runs
+$ -f d
++ mkdir d
+> :
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file; giving up on this name
+! tail: no files remaining
+exit 1
+$ -f d f
++ printf "a\nb\n" >f; printf "x\n" >g; mkdir d
+> echo c >>f
+| ==> d <==
+|
+| ==> f <==
+| a
+| b
+| c
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file; giving up on this name
+runs
+$ -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f; mkdir f
+> rmdir f; echo k >f
+| a
+| b
+runs
+$ -f f g
++ printf ab >f; printf x >g
+> printf cd >>f
+> printf y >>g
+| ==> f <==
+| ab
+| ==> g <==
+| x
+| ==> f <==
+| cd
+| ==> g <==
+|- y
+runs
+$ -f u
++ echo a >u; chmod 000 u
+> chmod 600 u
+! tail: cannot open 'u' for reading: Permission denied
+! tail: no files remaining
+exit 1
+$ -f -q f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo y >>g
+| a
+| b
+| x
+| c
+| y
+runs
+$ -f -v f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+| c
+runs
+$ -f -n +2 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| b
+| c
+runs
+$ -f -n 0 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| c
+runs
+$ -f -c 1 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+|
+| c
+runs
+$ -f f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+|
+| ==> f <==
+| a
+| b
+|
+| ==> f <==
+| c
+|
+| ==> f <==
+| c
+runs
+$ -f l
++ printf "a\nb\n" >f; printf "x\n" >g; ln -s f l
+> ln -sfn g l
+> echo y >>g; echo c >>f
+| a
+| b
+| c
+runs
+== follow name-and-retry
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo d >>f
+| a
+| b
+| c
+| d
+runs
+$ -F f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo y >>g
+> echo z >>g
+> echo d >>f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| c
+|
+| ==> g <==
+| y
+| z
+|
+| ==> f <==
+| d
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> : >f
+> echo n >>f
+| a
+| b
+| n
+! tail: f: file truncated
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo q >f
+| a
+| b
+| q
+! tail: f: file truncated
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "c\nd\n" >f
+> echo e >>f
+| a
+| b
+| e
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "1\n2\n3\n" >h; mv h f
+> echo 4 >>f
+| a
+| b
+| 1
+| 2
+| 3
+| 4
+! tail: 'f' has been replaced;  following new file
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+| a
+| b
+! tail: 'f' has become inaccessible: No such file or directory
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> printf "n1\nn2\n" >f
+> echo n3 >>f
+| a
+| b
+| n1
+| n2
+| n3
+! tail: 'f' has become inaccessible: No such file or directory
+! tail: 'f' has appeared;  following new file
+runs
+$ -F no
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "n1\nn2\n" >no
+> echo n3 >>no
+| n1
+| n2
+| n3
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: 'no' has appeared;  following new file
+runs
+$ -F no f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+| c
+! tail: cannot open 'no' for reading: No such file or directory
+runs
+$ -F d
++ mkdir d
+> :
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file
+runs
+$ -F d f
++ printf "a\nb\n" >f; printf "x\n" >g; mkdir d
+> echo c >>f
+| ==> d <==
+|
+| ==> f <==
+| a
+| b
+| c
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f; mkdir f
+> rmdir f; echo k >f
+| a
+| b
+| k
+! tail: 'f' has been replaced with an untailable file
+! tail: 'f' has become accessible
+runs
+$ -F f g
++ printf ab >f; printf x >g
+> printf cd >>f
+> printf y >>g
+| ==> f <==
+| ab
+| ==> g <==
+| x
+| ==> f <==
+| cd
+| ==> g <==
+|- y
+runs
+$ -F u
++ echo a >u; chmod 000 u
+> chmod 600 u
+| a
+! tail: cannot open 'u' for reading: Permission denied
+! tail: 'u' has become accessible
+runs
+$ -F -q f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo y >>g
+| a
+| b
+| x
+| c
+| y
+runs
+$ -F -v f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+| c
+runs
+$ -F -n +2 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| b
+| c
+runs
+$ -F -n 0 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| c
+runs
+$ -F -c 1 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+|
+| c
+runs
+$ -F f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+|
+| ==> f <==
+| a
+| b
+|
+| ==> f <==
+| c
+|
+| ==> f <==
+| c
+runs
+$ -F l
++ printf "a\nb\n" >f; printf "x\n" >g; ln -s f l
+> ln -sfn g l
+> echo y >>g; echo c >>f
+| a
+| b
+| x
+| y
+! tail: 'l' has been replaced;  following new file
+runs
+== follow name
+$ --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo d >>f
+| a
+| b
+| c
+| d
+runs
+$ --follow=name f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo y >>g
+> echo z >>g
+> echo d >>f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| c
+|
+| ==> g <==
+| y
+| z
+|
+| ==> f <==
+| d
+runs
+$ --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> : >f
+> echo n >>f
+| a
+| b
+| n
+! tail: f: file truncated
+runs
+$ --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo q >f
+| a
+| b
+| q
+! tail: f: file truncated
+runs
+$ --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "c\nd\n" >f
+> echo e >>f
+| a
+| b
+| e
+runs
+$ --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "1\n2\n3\n" >h; mv h f
+> echo 4 >>f
+| a
+| b
+| 1
+| 2
+| 3
+| 4
+! tail: 'f' has been replaced;  following new file
+runs
+$ --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+| a
+| b
+! tail: f: No such file or directory
+! tail: no files remaining
+exit 1
+$ --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> printf "n1\nn2\n" >f
+> echo n3 >>f
+| a
+| b
+! tail: f: No such file or directory
+! tail: no files remaining
+exit 1
+$ --follow=name no
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "n1\nn2\n" >no
+> echo n3 >>no
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: no files remaining
+exit 1
+$ --follow=name no f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+| c
+! tail: cannot open 'no' for reading: No such file or directory
+runs
+$ --follow=name d
++ mkdir d
+> :
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file; giving up on this name
+! tail: no files remaining
+exit 1
+$ --follow=name d f
++ printf "a\nb\n" >f; printf "x\n" >g; mkdir d
+> echo c >>f
+| ==> d <==
+|
+| ==> f <==
+| a
+| b
+| c
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file; giving up on this name
+runs
+$ --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f; mkdir f
+> rmdir f; echo k >f
+| a
+| b
+! tail: 'f' has been replaced with an untailable file; giving up on this name
+! tail: no files remaining
+exit 1
+$ --follow=name f g
++ printf ab >f; printf x >g
+> printf cd >>f
+> printf y >>g
+| ==> f <==
+| ab
+| ==> g <==
+| x
+| ==> f <==
+| cd
+| ==> g <==
+|- y
+runs
+$ --follow=name u
++ echo a >u; chmod 000 u
+> chmod 600 u
+! tail: cannot open 'u' for reading: Permission denied
+! tail: no files remaining
+exit 1
+$ --follow=name -q f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo y >>g
+| a
+| b
+| x
+| c
+| y
+runs
+$ --follow=name -v f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+| c
+runs
+$ --follow=name -n +2 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| b
+| c
+runs
+$ --follow=name -n 0 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| c
+runs
+$ --follow=name -c 1 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+|
+| c
+runs
+$ --follow=name f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+|
+| ==> f <==
+| a
+| b
+|
+| ==> f <==
+| c
+|
+| ==> f <==
+| c
+runs
+$ --follow=name l
++ printf "a\nb\n" >f; printf "x\n" >g; ln -s f l
+> ln -sfn g l
+> echo y >>g; echo c >>f
+| a
+| b
+| x
+| y
+! tail: 'l' has been replaced;  following new file
+runs
+== follow descriptor-and-retry
+$ --follow=descriptor --retry f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo d >>f
+| a
+| b
+| c
+| d
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo y >>g
+> echo z >>g
+> echo d >>f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| c
+|
+| ==> g <==
+| y
+| z
+|
+| ==> f <==
+| d
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry f
++ printf "a\nb\n" >f; printf "x\n" >g
+> : >f
+> echo n >>f
+| a
+| b
+| n
+! tail: warning: --retry only effective for the initial open
+! tail: f: file truncated
+runs
+$ --follow=descriptor --retry f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo q >f
+| a
+| b
+| q
+! tail: warning: --retry only effective for the initial open
+! tail: f: file truncated
+runs
+$ --follow=descriptor --retry f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "c\nd\n" >f
+> echo e >>f
+| a
+| b
+| e
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "1\n2\n3\n" >h; mv h f
+> echo 4 >>f
+| a
+| b
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+| a
+| b
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> printf "n1\nn2\n" >f
+> echo n3 >>f
+| a
+| b
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry no
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "n1\nn2\n" >no
+> echo n3 >>no
+| n1
+| n2
+| n3
+! tail: warning: --retry only effective for the initial open
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: 'no' has appeared;  following new file
+runs
+$ --follow=descriptor --retry no f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+| c
+! tail: warning: --retry only effective for the initial open
+! tail: cannot open 'no' for reading: No such file or directory
+runs
+$ --follow=descriptor --retry d
++ mkdir d
+> :
+! tail: warning: --retry only effective for the initial open
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file
+! tail: no files remaining
+exit 1
+$ --follow=descriptor --retry d f
++ printf "a\nb\n" >f; printf "x\n" >g; mkdir d
+> echo c >>f
+| ==> d <==
+|
+| ==> f <==
+| a
+| b
+| c
+! tail: warning: --retry only effective for the initial open
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file
+runs
+$ --follow=descriptor --retry f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f; mkdir f
+> rmdir f; echo k >f
+| a
+| b
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry f g
++ printf ab >f; printf x >g
+> printf cd >>f
+> printf y >>g
+| ==> f <==
+| ab
+| ==> g <==
+| x
+| ==> f <==
+| cd
+| ==> g <==
+|- y
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry u
++ echo a >u; chmod 000 u
+> chmod 600 u
+| a
+! tail: warning: --retry only effective for the initial open
+! tail: cannot open 'u' for reading: Permission denied
+! tail: 'u' has become accessible
+runs
+$ --follow=descriptor --retry -q f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo y >>g
+| a
+| b
+| x
+| c
+| y
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry -v f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+| c
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry -n +2 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| b
+| c
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry -n 0 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| c
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry -c 1 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+|
+| c
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+|
+| ==> f <==
+| a
+| b
+|
+| ==> f <==
+| c
+|
+| ==> f <==
+| c
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=descriptor --retry l
++ printf "a\nb\n" >f; printf "x\n" >g; ln -s f l
+> ln -sfn g l
+> echo y >>g; echo c >>f
+| a
+| b
+| c
+! tail: warning: --retry only effective for the initial open
+runs
+== follow more
+$ -f --retry f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| a
+| b
+| c
+! tail: warning: --retry only effective for the initial open
+runs
+$ --retry f
++ printf "a\nb\n" >f; printf "x\n" >g
+| a
+| b
+! tail: warning: --retry ignored; --retry is useful only when following
+exit 0
+$ --follow=name --max-unchanged-stats=1 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "1\n2\n3\n" >h; mv h f
+> echo 4 >>f
+| a
+| b
+| 1
+| 2
+| 3
+| 4
+! tail: 'f' has been replaced;  following new file
+runs
+$ -1f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| b
+| c
+runs
+$ -f1 f
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: option used in invalid context -- 1
+exit 1
+$ +2f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| b
+| c
+runs
+$ -1cf f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+|
+| c
+runs
+$ --follow=descriptor f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+| a
+| b
+runs
+$ --follow=n f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+| a
+| b
+! tail: f: No such file or directory
+! tail: no files remaining
+exit 1
+$ --follow f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| a
+| b
+| c
+runs
+$ --follow=x f
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: invalid argument 'x' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ --follow= f
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: ambiguous argument '' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ -F -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> echo k >f
+| a
+| b
+! tail: warning: --retry only effective for the initial open
+runs
+$ --follow=name -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> echo k >f
+| a
+| b
+runs
+$ -F --follow=descriptor f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> echo k >f
+| a
+| b
+! tail: warning: --retry only effective for the initial open
+runs
+$ -f --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+| a
+| b
+! tail: f: No such file or directory
+! tail: no files remaining
+exit 1
+$ --follow=name -
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: cannot follow '-' by name
+exit 1
+$ --follow=name - f
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: cannot follow '-' by name
+exit 1
+$ --follow=name --retry --pid=1 -
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: cannot follow '-' by name
+exit 1
+$ -f --pid=0 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| a
+| b
+| c
+runs
+$ -f --pid=0 --pid=999999999 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| a
+| b
+| c
+runs
+$ -f --pid=999999999 --pid=0 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| a
+| b
+| c
+runs
+== follow both scripts
+$ -f f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f; echo y >>g
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| c
+|
+| ==> g <==
+| y
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g; ln f k
+> echo o1 >>f; mv g f; echo o2 >>k
+| a
+| b
+| o1
+| o2
+| x
+! tail: 'f' has been replaced;  following new file
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> mv f z
+> echo o2 >>z
+| a
+| b
+! tail: 'f' has become inaccessible: No such file or directory
+runs
+$ -f f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> : >f
+> echo n >>f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| n
+! tail: f: file truncated
+runs
+$ -f f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo y >>g
+> : >f
+> echo n >>f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+| y
+|
+| ==> f <==
+| n
+! tail: f: file truncated
+runs
+$ -F no f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo n >no
+> echo c >>f
+| ==> f <==
+| a
+| b
+|
+| ==> no <==
+| n
+|
+| ==> f <==
+| c
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: 'no' has appeared;  following new file
+runs
+$ -F f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "1\n" >h; mv h f
+> echo y >>g
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| 1
+|
+| ==> g <==
+| y
+! tail: 'f' has been replaced;  following new file
+runs
+$ --follow=name f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> rm g
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+! tail: f: No such file or directory
+! tail: g: No such file or directory
+! tail: no files remaining
+exit 1
+$ --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> echo k >f
+| a
+| b
+! tail: f: No such file or directory
+! tail: no files remaining
+exit 1
+$ -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "1\n2\n3\n" >f
+| a
+| b
+| 3
+runs
+$ -F l
++ printf "a\nb\n" >f; printf "x\n" >g; ln -s nowhere l
+> echo k >nowhere
+| k
+! tail: cannot open 'l' for reading: No such file or directory
+! tail: 'l' has appeared;  following new file
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> chmod 000 f
+> chmod 600 f; echo k >>f
+| a
+| b
+| a
+| b
+| k
+! tail: 'f' has become inaccessible: Permission denied
+! tail: 'f' has become accessible
+runs
+== follow names
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> chmod 000 f
+> chmod 600 f
+> echo k >>f
+| a
+| b
+| a
+| b
+| k
+! tail: 'f' has become inaccessible: Permission denied
+! tail: 'f' has become accessible
+runs
+$ --follow=name f
++ printf "a\nb\n" >f; printf "x\n" >g
+> chmod 000 f
+| a
+| b
+! tail: f: Permission denied
+! tail: no files remaining
+exit 1
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> mv f z
+> mv z f
+> echo k >>f
+| a
+| b
+| a
+| b
+| k
+! tail: 'f' has become inaccessible: No such file or directory
+! tail: 'f' has appeared;  following new file
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> mv f z
+> echo k >>z; mv z f
+> echo m >>f
+| a
+| b
+| a
+| b
+| k
+| m
+! tail: 'f' has become inaccessible: No such file or directory
+! tail: 'f' has appeared;  following new file
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f; mkdir f
+> rmdir f
+> echo k >f
+| a
+| b
+| k
+! tail: 'f' has been replaced with an untailable file
+! tail: 'f' has appeared;  following new file
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> mv f z; mkdir f
+> rmdir f; mv z f
+> echo k >>f
+| a
+| b
+| a
+| b
+| k
+! tail: 'f' has been replaced with an untailable file
+! tail: 'f' has become accessible
+runs
+$ -F d
++ mkdir d
+> rmdir d
+> echo k >d
+| k
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file
+! tail: 'd' has appeared;  following new file
+runs
+$ -F d
++ mkdir d
+> rmdir d; echo k >d
+| k
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file
+! tail: 'd' has become accessible
+runs
+$ --follow=descriptor --retry d
++ mkdir d
+> rmdir d; echo k >d
+! tail: warning: --retry only effective for the initial open
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file
+! tail: no files remaining
+exit 1
+$ --follow=descriptor --retry d g
++ printf "a\nb\n" >f; printf "x\n" >g; mkdir d
+> rmdir d; echo k >d
+> echo y >>g
+| ==> d <==
+|
+| ==> g <==
+| x
+| y
+! tail: warning: --retry only effective for the initial open
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file
+runs
+$ -F u
++ echo a >u; chmod 000 u
+> rm -f u
+> echo k >u
+| k
+! tail: cannot open 'u' for reading: Permission denied
+! tail: 'u' has appeared;  following new file
+runs
+$ -F u
++ :
+> echo a >u; chmod 000 u
+> chmod 600 u
+| a
+! tail: cannot open 'u' for reading: No such file or directory
+! tail: 'u' has become accessible
+runs
+$ -F u
++ :
+> mkdir u
+> rmdir u; echo k >u
+| k
+! tail: cannot open 'u' for reading: No such file or directory
+! tail: 'u' has been replaced with an untailable file
+! tail: 'u' has become accessible
+runs
+$ --follow=name u g
++ printf "a\nb\n" >f; printf "x\n" >g
+> mkdir u
+> rmdir u; echo k >u
+> echo y >>g
+| ==> g <==
+| x
+| y
+! tail: cannot open 'u' for reading: No such file or directory
+runs
+$ --follow=descriptor --retry u
++ :
+> mkdir u
+! tail: warning: --retry only effective for the initial open
+! tail: cannot open 'u' for reading: No such file or directory
+! tail: 'u' has been replaced with an untailable file; giving up on this name
+! tail: no files remaining
+exit 1
+$ --follow=descriptor --retry u
++ :
+> echo a >u
+> echo b >v; mv v u; echo c >>u
+| a
+! tail: warning: --retry only effective for the initial open
+! tail: cannot open 'u' for reading: No such file or directory
+! tail: 'u' has appeared;  following new file
+runs
+$ -F u
++ echo a >u; chmod 000 u
+> rm -f u; mkdir u
+> rmdir u; echo k >u
+| k
+! tail: cannot open 'u' for reading: Permission denied
+! tail: 'u' has been replaced with an untailable file
+! tail: 'u' has become accessible
+runs
+$ -F u
++ mkdir u
+> rmdir u; echo a >u; chmod 000 u
+> rm -f u; mkdir u
+> rmdir u
+! tail: error reading 'u': Is a directory
+! tail: u: cannot follow end of this type of file
+! tail: 'u' has been replaced with an untailable file
+runs
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo n >h; chmod 000 h; mv h f
+> chmod 600 f
+| a
+| b
+| n
+! tail: 'f' has become inaccessible: Permission denied
+! tail: 'f' has become accessible
+runs
+$ --follow=name f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo n >h; chmod 000 h; mv h f
+> chmod 600 f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| n
+! tail: f: Permission denied
+! tail: 'f' has become accessible
+runs
+$ -F f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> : >h; mv h f
+> echo n >>f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| n
+! tail: 'f' has been replaced;  following new file
+runs
+$ -F no g
++ printf "a\nb\n" >f; printf "x\n" >g
+> : >no
+> echo n >>no
+| ==> g <==
+| x
+|
+| ==> no <==
+| n
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: 'no' has appeared;  following new file
+runs
+$ -F f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo y >>g
+> echo q >f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+| y
+|
+| ==> f <==
+| q
+! tail: f: file truncated
+runs
+$ -F f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo y >>g; echo q >f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| q
+|
+| ==> g <==
+| y
+! tail: f: file truncated
+runs
+$ -F f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f g
+> echo k >g
+> echo l >f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+| k
+|
+| ==> f <==
+| l
+! tail: 'f' has become inaccessible: No such file or directory
+! tail: 'g' has become inaccessible: No such file or directory
+! tail: 'g' has appeared;  following new file
+! tail: 'f' has appeared;  following new file
+runs
+$ --follow=name f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> echo y >>g
+> echo k >f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+| y
+|
+| ==> f <==
+| k
+! tail: f: No such file or directory
+! tail: 'f' has appeared;  following new file
+runs
+$ --follow=name f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f; mkdir f
+> rmdir f; echo k >f
+> echo y >>g
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+| y
+! tail: 'f' has been replaced with an untailable file; giving up on this name
+runs
+$ --follow=name f g f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> echo y >>g
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| y
+! tail: f: No such file or directory
+! tail: f: No such file or directory
+runs
+$ -F l
++ printf "a\nb\n" >f; printf "x\n" >g; ln -s f l
+> rm f
+> echo k >f
+| a
+| b
+| k
+! tail: 'l' has become inaccessible: No such file or directory
+! tail: 'l' has appeared;  following new file
+runs
+$ -F l
++ printf "a\nb\n" >f; printf "x\n" >g; ln -s f l; ln f h
+> ln -sfn h l
+> echo y >>f
+| a
+| b
+| y
+runs
+$ -F q/f
++ printf "a\nb\n" >f; printf "x\n" >g
+> mkdir q; echo k >q/f
+> echo l >>q/f
+| k
+| l
+! tail: cannot open 'q/f' for reading: No such file or directory
+! tail: 'q/f' has appeared;  following new file
+runs
+$ -F f/x
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f; mkdir f; echo k >f/x
+| k
+! tail: cannot open 'f/x' for reading: Not a directory
+! tail: 'f/x' has become accessible
+runs
+$ -F l
++ ln -s l l
+> rm l; echo k >l
+| k
+! tail: cannot open 'l' for reading: Too many levels of symbolic links
+! tail: 'l' has become accessible
+runs
+$ -F a\sb
++ echo x >"a b"
+> rm "a b"
+> echo y >"a b"
+> : >"a b"
+| x
+| y
+! tail: 'a b' has become inaccessible: No such file or directory
+! tail: 'a b' has appeared;  following new file
+! tail: 'a b': file truncated
+runs
+$ --follow=name a\sb
++ echo x >"a b"
+> : >"a b"
+> rm "a b"
+| x
+! tail: 'a b': file truncated
+! tail: 'a b': No such file or directory
+! tail: no files remaining
+exit 1
+$ -F ""
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: cannot open '' for reading: No such file or directory
+runs
+$ -f "" f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| a
+| b
+| c
+! tail: cannot open '' for reading: No such file or directory
+runs
+$ -f no no2
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: cannot open 'no2' for reading: No such file or directory
+! tail: no files remaining
+exit 1
+$ --follow=name no f
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+| ==> f <==
+| a
+| b
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: f: No such file or directory
+! tail: no files remaining
+exit 1
+== follow parts
+$ -F f
++ printf "a\nb\n" >f; printf "x\n" >g
+> printf "c\nd\ne\n" >f
+| a
+| b
+| e
+runs
+$ -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> seq 1 3000 >>f
+> echo end >>f
+| a
+| b
+# 1 3000
+| end
+runs
+$ -n 3 -f big
++ seq 1 3000 >big
+> echo end >>big
+| 2998
+| 2999
+| 3000
+| end
+runs
+$ -z -n 1 -f f
++ printf "a\0b\0" >f
+> printf "c\0" >>f
+|- b\x00c\x00
+runs
+$ -n +9 -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f; echo d >>f
+| c
+| d
+runs
+$ -c +9 -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo cccc >>f
+> echo d >>f
+| a
+| b
+| cccc
+| d
+! tail: f: file truncated
+runs
+$ -n +9 -F no
++ printf "a\nb\n" >f; printf "x\n" >g
+> seq 1 12 >no
+# 1 12
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: 'no' has appeared;  following new file
+runs
+$ -n 1 -F no
++ printf "a\nb\n" >f; printf "x\n" >g
+> seq 1 12 >no
+# 1 12
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: 'no' has appeared;  following new file
+runs
+$ -n 0 -f f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo y >>g
+> echo c >>f
+| ==> f <==
+|
+| ==> g <==
+| y
+|
+| ==> f <==
+| c
+runs
+$ -n 0 -f d
++ mkdir d
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file; giving up on this name
+! tail: no files remaining
+exit 1
+$ -n 0 -f no f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+| c
+! tail: cannot open 'no' for reading: No such file or directory
+runs
+$ -c 0 -F no
++ :
+> echo a >no
+| a
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: 'no' has appeared;  following new file
+runs
+$ -c 0 -F d
++ mkdir d
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c 1 -f d g
++ printf "a\nb\n" >f; printf "x\n" >g; mkdir d
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c 1 -f g d
++ printf "a\nb\n" >f; printf "x\n" >g; mkdir d
+| ==> g <==
+|
+|
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n +1 -F d g
++ printf "a\nb\n" >f; printf "x\n" >g; mkdir d
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n +2 -f d g
++ printf "a\nb\n" >f; printf "x\n" >g; mkdir d
+> echo y >>g
+| ==> d <==
+|
+| ==> g <==
+| y
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file; giving up on this name
+runs
+$ -n 0 -f big f
++ printf "a\nb\n" >f; printf "x\n" >g; seq 1 3000 >big
+> echo end >>big
+| ==> big <==
+|
+| ==> f <==
+|
+| ==> big <==
+| end
+runs
+== follow headers
+$ -F -v f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo n >h; mv h f
+| ==> f <==
+| a
+| b
+| n
+! tail: 'f' has been replaced;  following new file
+runs
+$ -F -v no
++ :
+> echo a >no
+| a
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: 'no' has appeared;  following new file
+runs
+$ -F -q f g
++ printf "a\nb\n" >f; printf "x\n" >g
+> rm f
+> echo k >f
+| a
+| b
+| x
+| k
+! tail: 'f' has become inaccessible: No such file or directory
+! tail: 'f' has appeared;  following new file
+runs
+$ -F f no
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+> echo n >no
+> echo d >>f
+| ==> f <==
+| a
+| b
+|
+| ==> f <==
+| c
+|
+| ==> no <==
+| n
+|
+| ==> f <==
+| d
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: 'no' has appeared;  following new file
+runs
+$ -F f no
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo n >no
+> echo c >>f
+| ==> f <==
+| a
+| b
+| n
+|
+| ==> f <==
+| c
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: 'no' has appeared;  following new file
+runs
+$ -F p q
++ :
+> echo 1 >q
+> echo 2 >p
+> echo 3 >>q
+| 1
+| ==> p <==
+| 2
+|
+| ==> q <==
+| 3
+! tail: cannot open 'p' for reading: No such file or directory
+! tail: cannot open 'q' for reading: No such file or directory
+! tail: 'q' has appeared;  following new file
+! tail: 'p' has appeared;  following new file
+runs
+$ -F p q
++ :
+> echo 1 >p
+> echo 2 >q
+| ==> p <==
+| 1
+|
+| ==> q <==
+| 2
+! tail: cannot open 'p' for reading: No such file or directory
+! tail: cannot open 'q' for reading: No such file or directory
+! tail: 'p' has appeared;  following new file
+! tail: 'q' has appeared;  following new file
+runs
+$ -F f d
++ printf "a\nb\n" >f; printf "x\n" >g; mkdir d
+> echo c >>f
+| ==> f <==
+| a
+| b
+|
+| ==> d <==
+|
+| ==> f <==
+| c
+! tail: error reading 'd': Is a directory
+! tail: d: cannot follow end of this type of file
+runs
+$ -n 0 -F f no
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| ==> f <==
+|
+| ==> f <==
+| c
+! tail: cannot open 'no' for reading: No such file or directory
+runs
+$ -f f g no
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo y >>g
+> echo c >>f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> g <==
+| y
+|
+| ==> f <==
+| c
+! tail: cannot open 'no' for reading: No such file or directory
+runs
+$ -F f g h
++ printf "a\nb\n" >f; printf "x\n" >g; echo h >h
+> echo 1 >i; mv i f
+> echo 2 >i; mv i g
+> echo 3 >i; mv i h
+> echo 4 >>f; echo 5 >>g; echo 6 >>h
+> echo 7 >i; mv i g
+> echo 8 >>f
+| ==> f <==
+| a
+| b
+|
+| ==> g <==
+| x
+|
+| ==> h <==
+| h
+|
+| ==> f <==
+| 1
+|
+| ==> g <==
+| 2
+|
+| ==> h <==
+| 3
+|
+| ==> f <==
+| 4
+|
+| ==> g <==
+| 5
+|
+| ==> h <==
+| 6
+|
+| ==> g <==
+| 7
+|
+| ==> f <==
+| 8
+! tail: 'f' has been replaced;  following new file
+! tail: 'g' has been replaced;  following new file
+! tail: 'h' has been replaced;  following new file
+! tail: 'g' has been replaced;  following new file
+runs
+== follow lost
+$ -f f
+full
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: write error: No space left on device
+exit 1
+$ -n 0 -f f
+full
++ printf "a\nb\n" >f; printf "x\n" >g
+runs
