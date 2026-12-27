@@ -1,6 +1,6 @@
 # Linux ABI completion — the work Linux ABI II presumes
 
-**Status:** planning document. Nothing here is released, framed, or kicked.
+**Status:** complete. The exit was met on 2026-12-27 (§6).
 **Supersedes:** nothing. It sits between
 [`09-posix-linux-abi-campaign.md`][charter] (the first campaign) and
 `research/linux-abi-ii-work-program-proposal.md` (the L2 advisory).
@@ -318,14 +318,39 @@ interpreter, and run native with identical observations:
 | `examples/tree_mirror` | LINUX-ABI-EXIT-TREE-MIRROR | filesystem paths, descriptors, directories, mappings, buffers, console |
 | `examples/datagram_probe` | LINUX-ABI-EXIT-DATAGRAM-PROBE | datagrams, resolver, options, nonblocking sockets, clocks, entropy, event counters, timers, rearm |
 
-`LINUX-ABI-EXIT-SERVICE-SUPERVISOR` closes the exit when all four run
-native. The native prerequisites not yet landed are
-RT-NATIVE-SUPERVISOR-PERFORMED-SCRUTINEE-DIRECT,
-RT-NATIVE-SELF-RECURSIVE-PERFORMED-BRACKET-BODY,
-RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE,
-PX12-NATIVE-REARM-NONBLOCKING-PARITY and
-RT-NATIVE-EVENT-COUNTER-TIMER-PARITY. Linux ABI II (L2-4 … L2-8) starts
-from there.
+### The exit is met
+
+UNION-24 (`5fb93405b`) closed the program with
+`LINUX-ABI-EXIT-SERVICE-SUPERVISOR`. All four programs run native in CI with the
+interpreter's observations. Each condition above has a test with a name, and a
+change that turns it red (`evt_71w1rnb6dhcwn`, row 3 as corrected in
+`evt_2q0ksm14nmdwh`):
+
+| | Condition | Tests |
+|---|---|---|
+| 1 | service and supervisor native, single-threaded, event-driven | `line_service_`, `supervisor_`, `datagram_probe_` and `tree_mirror_native_build_matches_the_interpreter`; the first three also check that a waiting program has one thread and uses no processor time |
+| 2 | no unsafe pointer in application Ken | `lang_qualified_constructor_privacy`, `hidden_roster_sweeps_all_kernel_constructor_identities`, `a_c_function_that_takes_a_pointer_is_never_called` |
+| 3 | state machines and path policy proved | next table |
+| 4 | every operation native, or its absence explained | `imported_catalog_partition_is_exact_and_closed`, `cat_every_host_operation_runs_natively` |
+| 5 | a new operation without evidence breaks the build | the `match` in `cat_every_host_operation_runs_natively`: `E0004` |
+| 6 | both lanes agree for every operation | the 16 tests of the same file; for `FsSync` also `sync_after_write_confirms_full_mode_and_requires_observation` and `resource_sync_full_refuses_a_pipe` |
+| 7 | `System.Error` keeps its context | `w1_carried_wrong_grant_takes_denied_arm`, `px9_system_error_classification`, and in `cat_linux_abi_exit_conditions` the rows for a file error and a process error |
+| 8 | lifetime enforced and tested, never proved | `the_exit_programs_delegate_the_lifetime_of_their_resources`, `linked_public_escape_is_exact_closed`, `linked_public_second_release_is_closed_and_the_handle_closes_once`, `ac1_native_process_smoke_matches_fresh_interpreter` |
+
+Condition 3 in parts:
+
+| Part | Laws stated | Nothing assumed |
+|---|---|---|
+| state machine of `line_service` | `line_service_proves_its_public_laws` | `line_service_preserves_the_preloaded_trusted_identity_set` |
+| state machine of `supervisor` | `supervisor_proves_its_public_laws` | `supervisor_package_adds_no_trusted_identities` |
+| state machine of `datagram_probe` | `datagram_probe_interpreter_trace_r1_through_r4`, by its `trust_gate` | the same |
+| path policy of `tree_mirror` | `mirror_paths_confined_checks_without_new_trust` | the same |
+| manifest of `tree_mirror` | `split_packages_export_checked_open_laws_without_new_trust` | the same |
+
+**What is not claimed:** the loops of the example programs are not part of the laws,
+and what counts as a request in the octets received is looked at for no octets only.
+
+Linux ABI II (L2-4 … L2-8) starts from here.
 
 ## 7. Token efficiency — the Steward's concern
 

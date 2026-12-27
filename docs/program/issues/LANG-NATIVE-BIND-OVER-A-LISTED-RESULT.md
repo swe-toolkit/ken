@@ -52,6 +52,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   `ken run`. `b1` has the shape that gave a wrong number before
   `RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE`, so this package may not land before it
   (`evt_x94t23meqccb`).
+- **AC-1c.** `two_nested` in `/workspaces/ken/.scratch/arch-tree/v/`, where a match
+  on a second list, inside an arm of the match on the first, reads the first list's
+  result for the rest, equals `ken run` for 0 to 3 arguments (`evt_365jkxhq8f21a`).
 - **AC-2.** The repair undone brings back the panic on `c3`. CI is green.
 
 ## Stop
