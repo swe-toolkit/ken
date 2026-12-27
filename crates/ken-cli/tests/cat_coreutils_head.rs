@@ -14,7 +14,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::fs::File;
 use std::io::{Seek, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -128,7 +128,7 @@ enum Stdin {
     Regular(Vec<u8>),
     /// The folder `d`.
     Folder,
-    /// Each read gets one of these texts, and then the end of the input.
+    /// Each read gets one of these texts or a part of it, and then the end of the input.
     Pieces(Vec<Vec<u8>>),
     /// The same, but the input does not end: a read after the last text waits
     /// for ever.
@@ -237,23 +237,47 @@ fn shown(octets: &[u8]) -> String {
     format!("{} octets \"{start}\"", octets.len())
 }
 
-/// A packet socket that holds `texts`, and its other end. A read takes one
-/// packet at most, so the texts are the pieces in which the input arrives.
-fn packets(texts: &[Vec<u8>]) -> (File, File) {
-    let mut ends = [0; 2];
-    // SAFETY: `ends` has room for the two descriptors, and each then has one
-    // owner.
-    let (reader, mut writer) = unsafe {
-        let made = libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0, ends.as_mut_ptr());
-        assert_eq!(made, 0, "{}", std::io::Error::last_os_error());
-        let own = |end| File::from(OwnedFd::from_raw_fd(end));
-        (own(ends[0]), own(ends[1]))
-    };
-    for text in texts {
-        assert!(!text.is_empty() && text.len() <= CHUNK);
-        assert_eq!(writer.write(text).unwrap(), text.len());
+/// Standard input that arrives in pieces. The next text is sent when the tool has read all
+/// that is there, so no read gets octets of two texts, and a shorter read leaves the rest.
+struct Feed {
+    writer: File,
+    texts: std::collections::VecDeque<Vec<u8>>,
+    /// Whether the input ends after the last text. Without that a read then waits for ever.
+    ends: bool,
+}
+
+impl Feed {
+    /// A stream socket and not a pipe: its end can be sent although another child has a
+    /// copy of the writer.
+    fn new(texts: &[Vec<u8>], ends: bool) -> (File, Feed) {
+        let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut feed = Feed {
+            writer: File::from(OwnedFd::from(writer)),
+            texts: texts.iter().cloned().collect(),
+            ends,
+        };
+        let reader = File::from(OwnedFd::from(reader));
+        feed.go_on(&reader);
+        (reader, feed)
     }
-    (reader, writer)
+
+    /// Sends the next text, or the end, if nothing is left to read at `reader`.
+    fn go_on(&mut self, reader: &File) {
+        let mut left: libc::c_int = 0;
+        // SAFETY: the descriptor is open, and `left` is a valid out-pointer.
+        let asked = unsafe { libc::ioctl(reader.as_raw_fd(), libc::FIONREAD, &mut left) };
+        assert_eq!(asked, 0, "{}", std::io::Error::last_os_error());
+        if left > 0 {
+            return;
+        }
+        if let Some(text) = self.texts.pop_front() {
+            assert!(!text.is_empty() && text.len() <= CHUNK);
+            assert_eq!(self.writer.write(&text).unwrap(), text.len());
+        } else if self.ends {
+            // SAFETY: the descriptor is open.
+            unsafe { libc::shutdown(self.writer.as_raw_fd(), libc::SHUT_WR) };
+        }
+    }
 }
 
 type Program = (ElabEnv, Vec<ElabResult>);
@@ -381,17 +405,16 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         both_ends.read(true).write(true);
         let _pipe = both_ends.open(dir.path().join("pipe")).unwrap();
         let at = |name: &str| out.path().join(name);
-        let mut other_end = None;
+        let mut feed = None;
         let stdin = match &row.stdin {
             Regular(text) => {
                 std::fs::write(at("stdin"), text).unwrap();
                 File::open(at("stdin")).unwrap()
             }
             Folder => File::open(dir.path().join("d")).unwrap(),
-            Pieces(texts) => packets(texts).0,
-            Endless(texts) => {
-                let (reader, writer) = packets(texts);
-                other_end = Some(writer);
+            Pieces(texts) | Endless(texts) => {
+                let (reader, sender) = Feed::new(texts, matches!(row.stdin, Pieces(_)));
+                feed = Some((sender, reader.try_clone().unwrap()));
                 reader
             }
         };
@@ -429,8 +452,11 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
             unsafe { libc::_exit(0) };
         }
         drop((stdout, stderr));
-        let ended = wait_for(child, row.limit);
-        drop(other_end);
+        let ended = wait_for(child, row.limit, || {
+            if let Some((sender, reader)) = &mut feed {
+                sender.go_on(reader);
+            }
+        });
         longest = longest.max(begun.elapsed());
         let read = |name: &str| std::fs::read(at(name)).unwrap_or_default();
         let lossy = |name: &str| String::from_utf8_lossy(&read(name)).into_owned();
@@ -475,8 +501,8 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
 }
 
 /// The child's exit code, or None if it was killed, by this watchdog or
-/// otherwise.
-fn wait_for(child: libc::pid_t, limit: Duration) -> Option<i32> {
+/// otherwise. `meanwhile` is called again and again until then.
+fn wait_for(child: libc::pid_t, limit: Duration, mut meanwhile: impl FnMut()) -> Option<i32> {
     let started = Instant::now();
     let mut status: libc::c_int = 0;
     loop {
@@ -495,7 +521,8 @@ fn wait_for(child: libc::pid_t, limit: Duration) -> Option<i32> {
             // SAFETY: the child has not been reaped, so the id is still its own.
             unsafe { libc::kill(child, libc::SIGKILL) };
         }
-        std::thread::sleep(Duration::from_millis(5));
+        meanwhile();
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
@@ -1151,6 +1178,37 @@ With more than one FILE, a header with its name comes before each.\n\
 N may end in b (512), K (1024), KB (1000), M, MB, and so on for G T P E Z Y R Q.\n\
 ";
 
+/// Promise class: normative compatibility vector.
+///
+/// MEASURED: where `-c` leaves a file that is its standard input, which the next command
+/// shares, and what is written. CLAIMED: `-c N` takes no octet that it does not write, as
+/// GNU 9.7. THE GAP: `-n` and `-c -N` leave the file elsewhere, and have their rows among the
+/// divergences.
+#[test]
+fn a_number_of_octets_leaves_the_rest_of_the_input() {
+    let text = numbers(3000);
+    let cases = [
+        ("-c 7", 7),
+        ("-c 0", 0),
+        ("-c 4096", 4096),
+        ("-c 4097", 4097),
+        ("-c 5000", 5000),
+        ("-c 1M", text.len()),
+    ];
+    let row = |args: &str, written: &[u8], position: usize| {
+        let written = std::str::from_utf8(written).unwrap();
+        let mut row = of(args, written).reads(Regular(text.clone()));
+        row.position = Some(position as u64);
+        row
+    };
+    let mut rows: Vec<Row> = cases
+        .iter()
+        .map(|(args, count)| row(args, &text[..*count], *count))
+        .collect();
+    rows.push(row("-q -c 7 - -", &text[..14], 14));
+    check_rows("a_number_of_octets_leaves_the_rest_of_the_input", rows);
+}
+
 /// Promise class: transition sentinel for the divergences in the tool's text.
 /// Each row says what GNU does. A row retires when the host gains what it
 /// lacks here.
@@ -1162,6 +1220,11 @@ fn each_divergence_is_as_stated() {
     let mut left = of("-n 1", "1\n").reads(Regular(numbers(3000)));
     // GNU leaves it at 2, after the line.
     left.position = Some(4096);
+    let text = numbers(3000);
+    let written = std::str::from_utf8(&text[..text.len() - 7]).unwrap();
+    let mut all_but = of("-c -7", written).reads(Regular(text.clone()));
+    // GNU leaves it after what it has written, 7 octets before the end.
+    all_but.position = Some(text.len() as u64);
     let rows = vec![
         // GNU prints its own texts.
         of("--version", "head (Ken examples)\n"),
@@ -1175,6 +1238,7 @@ fn each_divergence_is_as_stated() {
         // GNU reads a named pipe.
         of("pipe", "").reports(&["error reading 'pipe': Illegal seek"]),
         left,
+        all_but,
         // GNU drops what it read from a pipe after the last owed line, here
         // `b`, so its second header has nothing under it.
         whole(

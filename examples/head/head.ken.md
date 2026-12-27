@@ -77,7 +77,7 @@ import Capability.System.IO
     Turn,
     loop_doublings,
     readFileChunk,
-    readStdinChunk,
+    readStdinUpTo,
     repeat_turns)
 
 import Capability.System.Resource
@@ -1147,7 +1147,7 @@ proc head_operand
         MkProgress headed fine output unused ↦
           head_source
             plan
-            (λ_. readStdinChunk APartial)
+            (λ_ most. readStdinUpTo APartial most)
             b"standard input"
             unused
             (MkProgress headed fine output b"")
@@ -1169,7 +1169,11 @@ proc head_operand
             resource_as_error
               APartial
               Went
-              (head_file plan name progress (readFileChunk APartial file buffer))))
+              (head_file
+                plan
+                name
+                progress
+                (λoffset _. readFileChunk APartial file buffer offset))))
         (λdone.
           match done {
             Err (MkFileError _ _ cause) ↦ failed (cannot_open name cause) progress;
@@ -1294,7 +1298,8 @@ fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
 
 A chunk is at most 4096 octets. What `select` gives of it is written before the
 next is read, and no read follows the last octet that is owed. So `head -n 1` of
-an input that never ends does end.
+an input that never ends does end. `-c N` asks standard input for no more than is
+still owed, so the next command goes on just after it.
 
 If the last octet that is owed is not the last of its chunk, the rest of the chunk
 is kept, and a second `-` starts with it, as GNU does for a regular file.
@@ -1306,8 +1311,9 @@ its value, so every body here returns its result with `resource_as_error`.
 ```ken
 const chunk_capacity : Int = 4096
 
--- Reads the chunk at an offset. Standard input ignores the offset.
-const Source : Type = Int → HostIO APartial InputChunk
+-- Reads the chunk at an offset, of so many octets at most. Standard input ignores the
+-- offset, and a file the number.
+const Source : Type = Int → Int → HostIO APartial InputChunk
 
 -- What is owed, octets that were read and not used yet, the offset of the next
 -- read, and the record of standard output.
@@ -1363,7 +1369,7 @@ proc copy_chunk
         InputChunk
         (Turn Copying Copied)
         (match held {
-          b"" ↦ source offset;
+          b"" ↦ source offset (most_wanted item owed);
           _ ↦ host_pure APartial InputChunk (InputOctets held)
         })
         (λobserved.
@@ -1396,6 +1402,23 @@ proc copy_chunk
                       })
               }
           })
+  }
+
+-- The octets to ask for. Only if so many octets are owed is it known how many are wanted.
+fn most_wanted (item : Item) (owed : Owed) : Int =
+  match item {
+    Through _ ↦ chunk_capacity;
+    EachOctet ↦
+      match owed {
+        First count ↦
+          match leq_int count chunk_capacity {
+            True ↦ count;
+            False ↦ chunk_capacity
+          };
+        Nothing ↦ chunk_capacity;
+        Everything ↦ chunk_capacity;
+        AllBut _ _ _ ↦ chunk_capacity
+      }
   }
 
 -- When nothing more is owed, what was written is the start of the chunk.
@@ -1573,11 +1596,12 @@ These are GNU's codes.
 
 Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
 
-- **What is left on standard input.** `(head -n 1; cat) < f` prints only the
-  first line if `f` has up to 8192 octets. GNU sets a regular file back to the end
-  of what it used, so there the second command goes on at line 2. Ken has no
-  operation for that, and the host takes up to 8192 octets at a time from standard
-  input. Within one run nothing is lost: `head -n 1 - -` prints two lines.
+- **What `-n` and `-c -N` leave on standard input.** `(head -n 1; cat) < f` prints
+  only the first line if `f` has up to 4096 octets. GNU sets a regular file back to
+  the end of what it used, so there the second command goes on at line 2, and after
+  `-c -N` at the last N octets. Ken has no operation for that;
+  `RT-CONSOLE-STANDARD-INPUT-METADATA` may bring one. Within one run nothing is
+  lost: `head -n 1 - -` prints two lines.
 - **`head -n N - -` of a pipe** prints the next lines under the second header. GNU
   drops the rest of what it read last, so how much is missing depends on how the
   pipe was filled.

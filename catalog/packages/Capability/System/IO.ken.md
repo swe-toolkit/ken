@@ -94,6 +94,7 @@ export write_all_exact_prefix_prop,
   InputOctets,
   InputFailed,
   readStdinChunk,
+  readStdinUpTo,
   readFileChunk,
   FileFold,
   FileFolded,
@@ -614,20 +615,26 @@ pub fn turn_onward
 reason. A console error is given as `ResourceError.ResourceHostIO`, so a
 program can take its input from either and need not know which.
 
-`readStdinChunk` asks for 4096 octets. `readFileChunk` reads at the offset it is
-given and asks for as many as `buffer` holds. It copies them out before it returns,
-so the buffer can be used again at once. A read may give fewer octets than were
-asked for. That is not the end of the input.
+`readStdinChunk` asks for 4096 octets, and `readStdinUpTo` for `limit`, which must
+be at least 1. What a read takes from standard input it returns, so a program that
+wants only a part of it leaves the rest to the next command by asking for no more.
+`readFileChunk` reads at the offset it is given and asks for as many as `buffer`
+holds. It copies them out before it returns, so the buffer can be used again at
+once. A read may give fewer octets than were asked for. That is not the end of the
+input.
 
 ```ken
 pub data InputChunk = InputEnd | InputOctets Bytes | InputFailed ResourceError
 
 pub proc readStdinChunk (a : Auth) : HostIO a InputChunk visits [Console] =
+  readStdinUpTo a chunk_capacity
+
+pub proc readStdinUpTo (a : Auth) (limit : Int) : HostIO a InputChunk visits [Console] =
   host_bind
     a
     (Result IOError ReadResult)
     InputChunk
-    (host_console a (Result IOError ReadResult) (read ConsoleStream.Stdin chunk_capacity))
+    (host_console a (Result IOError ReadResult) (read ConsoleStream.Stdin limit))
     (λobserved.
       host_pure
         a
