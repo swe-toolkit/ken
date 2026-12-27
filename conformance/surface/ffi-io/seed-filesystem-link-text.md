@@ -53,6 +53,32 @@ fabricated capability.
 - why: allowing an unsuffixed final-link read does not exempt an earlier
   symlink from the grant's policy.
 
+## surface/ffi-io/filesystem-link-text-dotdot-search-precedes-scope-escape
+
+- promise class: durable host-behavior invariant.
+- spec: §1.12 (`read_link`, followed-link text).
+- given: Use an ordinary user without permission bypass. Under searchable
+  root `R`, create `R/blocked` owned by that user and symlink
+  `R/alias -> b"blocked/../.."`. Keep the parent of `R` searchable and place
+  `final -> b"outside"` there, outside the grant root. With the same
+  `FollowWithinScope` grant rooted at `R`, call `read_link` on
+  `b"alias/final"` twice. Between calls, change only `R/blocked`'s mode:
+  `0000` for the first call, `0100` for the second. Keep the symlink text,
+  root, operand, and all other permissions fixed.
+- expect: With mode `0000`, the error cause is `IOError.PermissionDenied`.
+  With mode `0100`, search permits the first `..`, and the next `..` that
+  would leave `R` gives `IOError.CapabilityDenied`. Both errors retain
+  `FileOperation.OpReadLink` and `Some b"alias/final"`.
+- controls: The two calls differ only in search permission on the directory
+  left by the first `..`; read permission is absent in both. If scope escape
+  is checked first, mode `0000` can incorrectly return the same
+  `CapabilityDenied` as mode `0100`. Without the scope check, the second call
+  could incorrectly return `Ok b"outside"`. The existing
+  `surface/ffi-io/filesystem-link-text-suffix-and-path-errors` case supplies
+  the final-`/.` `PermissionDenied` comparison.
+- why: A followed link's `..` is checked step by step: search permission on
+  the directory it leaves is required before a later scope-escape refusal.
+
 ## surface/ffi-io/filesystem-link-text-is-complete-and-fresh
 
 - promise class: durable host-behavior invariant.
