@@ -3,18 +3,20 @@
 > Status: **DRAFT (SPEC-NATIVE-LIBRARY-CONTRACT); profile 1 = v0.**
 > Stage 1 specifies the contract. Stage 2 must implement and validate the
 > first separately compiled import. The `Library` target kind exists, but
-> native preparation on `82739fc79` refuses it. No library emitter,
-> companion reader, or kernel re-check from serialized package bytes is
-> claimed to be available on that base.
+> native preparation on `82739fc79` refuses it. The saved-export reader
+> in [46 §1.3](46-checked-core-package.md#13-saved-export-version-0) is
+> separate from Stage 2; it does not implement library emission or
+> companion consumption.
 
 ## 1. Boundary
 
-A library build produces a Linux static archive and a semantic companion.
-A consumer builds against the companion and links that archive only after
-validating the pair. It does not need the provider's source. The provider's
-checked-core package supplies meaning and proof terms; the archive supplies
-executable code. Linking neither checks a theorem nor makes a native
-realization equivalent to its checked definition.
+A library build produces a Linux static archive and a semantic companion
+with the bound saved exports. A consumer builds against the companion and
+links that archive only after validating these inputs. It does not need the
+provider's source. The provider's package records its identities and metadata;
+the bound saved exports supply declarations and proof terms for kernel
+re-admission. The archive supplies executable code. Linking neither checks
+a theorem nor makes a native realization equivalent to its checked definition.
 
 This chapter is for Ken-to-Ken static linkage on the same bound Linux target
 ABI. The adapter uses the platform calling convention internally; that does
@@ -40,20 +42,21 @@ A companion supplies the following required fields:
 | `companion_kind`, `version`, `producer`, `spec_ref`, `companion_hash` | Kind, major version, producer, specification reference, and fingerprint of this envelope excluding its own fingerprint slot |
 | Provider binding | The unchanged provider `CheckedCorePackage`, with `package_identity`, `core_semantic_hash`, and `artifact_hash` bound to it |
 | `library_abi_profile_id` | Identity of the selected library calling convention and import profile |
-| Export table | One entry per exported checked declaration: stable symbol, admitted shape, and derived native name |
+| Export table | One entry per exported checked declaration: stable symbol, admitted shape, derived native name, and `saved_export_digest` |
 | `native_archive_digest` | Exact native archive identity, not an object-only, extracted-content, or executable identity |
 | `runtime_support_abi_identity` | Identity covering the activation services layout, `NativeIntV1`, and its arena layout |
 | `target_abi_identity` | The bound target's 32-byte `TARGET_ABI_MANIFEST_HASH` value |
 | `import_set` | The undefined-symbol allowlist of the bound library ABI profile |
 
-The checked closure for each export and its dependency semantic hashes,
-obligations, assumptions, and `trusted_base_delta` come from the provider
-package. The three imported identity values keep their chapter 46 profile-1
-types and are compared exactly. Do not assign the imported fingerprints a
-new algorithm or use them as authentication. Dependency hash strings retain
-the exact-equality, opaque interpretation from 46 §3.1. The consumer's kernel
-re-checks the supplied checked closure, rather than taking the fingerprint
-as evidence of its meaning.
+Supply a version-0 saved-export file for each imported export. The entry's
+`saved_export_digest` binds that file, not just its root. The package still
+records dependency semantic hashes, obligations, assumptions, and
+`trusted_base_delta`. The three imported package identity values retain
+their chapter 46 profile-1 types and are compared exactly. Do not assign
+those fingerprints a new algorithm or use them as authentication.
+Dependency hash strings retain the exact-equality, opaque interpretation
+from 46 §3.1. The consumer re-admits the bound file and audits the resulting
+assumption report; package metadata does not replace that report.
 
 Reject an unknown kind or major version, a malformed or missing required
 field, and an unknown field outside `annotations`. Under a known profile,
@@ -68,6 +71,7 @@ make an artifact under an unsupported profile admissible.
 
 | Slot | Algorithm | Exact preimage | Binding |
 |---|---|---|---|
+| `saved_export_digest` | SHA-256 | Every octet of the saved-export file (46 §1.3) | From each export entry to the complete file to re-admit |
 | `native_archive_digest` | SHA-256 | All bytes of the archive file, unchanged | From the companion to the archive that the consumer will link |
 | Native-name digest | SHA-256 | Canonical export-name preimage in §3 | From provider identity, export, and ABI shape to the native symbol |
 | `companion_hash` | SHA-256 | Canonical companion fields below, excluding `companion_hash` | From the envelope to its provider, export, ABI, and archive bindings |
@@ -75,8 +79,10 @@ make an artifact under an unsupported profile admissible.
 Kind, version, and slot fix the algorithm. There is no per-value algorithm
 identifier. The digest value has 32 bytes. Matching archive bytes relies on
 collision resistance; matching the envelope digest is not a signature or
-a substitute for provenance and policy checks under 63. Neither value
-certifies the archive's behavior.
+a substitute for provenance and policy checks under 63. These digests do
+not certify the archive's behavior. The saved-export slot uses the reader's
+existing digest rather than a package fingerprint or a root-only digest:
+the reader needs an independently expected value for the whole closure.
 
 ### 2.2 Canonical companion fields
 
@@ -98,8 +104,9 @@ For `companion_hash`, concatenate these fields in order:
    its `u64be` entry count followed by entries sorted by the byte order of
    their canonical stable-symbol encodings. Each entry contains that
    encoding, then the declared shape as an argument count and encoded type
-   strings (the grammar of §3 steps 7–9), then `enc` of the recorded name.
-   A claimed shape can be encoded before its admission is decided at step 5.
+   strings (the grammar of §3 steps 7–9), then `enc` of the recorded name
+   and the 32 raw bytes of `saved_export_digest`. A claimed shape can be
+   encoded before its admission is decided at step 5.
 4. The 32 raw bytes of `native_archive_digest`, then `enc` of the runtime
    support ABI identity string and the 32 raw bytes of `target_abi_identity`.
 5. The `u64be` import count followed by each symbol name as `enc`, in
@@ -139,7 +146,9 @@ Each type string is exactly `Int` or `Bool`. The symbol is the ASCII prefix
 `ken_lib_v0_` followed by 64 lowercase hex digits of the SHA-256 digest of
 those bytes, for 75 bytes in total. The consumer recomputes it. A different
 provider semantic fingerprint changes the input to this derivation; neither
-a matching name nor linker resolution replaces pre-link validation.
+a matching name nor linker resolution replaces pre-link validation. The
+saved-export digest binds the file for re-admission; it does not change
+this native-name preimage.
 
 Each library object defines the Global adapter for its export. That adapter
 calls the export's checked target lowered within that object. The target's
@@ -211,16 +220,19 @@ shared checked dependency; matching dependency identities is still required.
 ## 6. Consume before link
 
 The build request supplies the expected provider `package_identity` and
-`core_semantic_hash` explicitly. A self-consistent pair is not a pin to
-itself. Missing pin, missing companion or archive, and any failed check
-below refuse before linking; they do not cause source fallback or local
-recompilation of the export. Apply the checks in this order:
+`core_semantic_hash` explicitly. For each imported export it also supplies
+the expected `saved_export_digest`, keyed by the provider's export symbol
+and obtained independently of the supplied companion and saved file.
+A self-consistent pair is not a pin to itself. A missing pin, companion,
+saved export, or archive, and any failed check below, refuse before
+linking; they do not cause source fallback or local recompilation of the
+export. Apply the checks in this order:
 
 | Step | Check | Refusal class |
 |---|---|---|
 | 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require the supported library profile | Invalid companion/profile |
-| 2 | Compare the companion's provider identity with the independently supplied pin | Provider identity mismatch |
-| 3 | Bind the supplied provider package to its identities and have the consumer kernel re-check each imported export's checked closure; audit its `trusted_base_delta` and governing policy under 63 §3 | Package, closure, or trust refusal |
+| 2 | Compare the companion's provider identity and each imported export's saved-export digest to the independent pins | Provider or export identity mismatch |
+| 3 | Bind the supplied provider package to its identities, read each imported export using 46 §1.3 and the expected digest from step 2, verify its root, and audit the package trust metadata and the reader's actual assumption report under 63 §3 | Package, saved-export, root, or trust refusal |
 | 4 | Compare every imported dependency's recorded semantic hash to the consumer's corresponding dependency identity | Dependency mismatch |
 | 5 | Verify that every declared export has an admitted shape matching the checked declaration | Unsupported export shape or shape mismatch |
 | 6 | Recompute SHA-256 over the exact archive bytes to be linked and compare to the companion | Archive digest mismatch |
@@ -229,11 +241,14 @@ recompilation of the export. Apply the checks in this order:
 A format check at step 1 can encode any well-formed declared shape; it
 must not decide whether a type spelling or arity is admitted. That decision
 belongs to step 5. Name derivation applies only to an admitted shape.
-Re-check at step 3 uses the checked package, not archive bytes or a decoded
-body view alone. Keep admission provisional until all checks
-and applicable provenance and policy checks under 63 §3 succeed. The link
-uses the same archive bytes checked at step 6. Kernel admission from the
-companion and multi-object linking are Stage 2 work, not present behavior.
+At step 3, the expected root of the saved export is the export entry's
+`decl` symbol with its package component replaced by `source`. Check that
+root after re-admission. The consumer uses the checked saved root and its
+closure, not archive bytes or a decoded body view alone. Keep admission
+provisional until all checks and applicable provenance and policy checks
+under 63 §3 succeed. The link uses the same archive bytes checked at step 6.
+Using saved-export admission at the companion boundary and linking the
+library objects are Stage 2 work, not present behavior.
 
 ## 7. Acceptance observations for the first import
 
@@ -241,7 +256,8 @@ companion and multi-object linking are Stage 2 work, not present behavior.
 
 Use a library L exporting `f : Int → Int` with meaning `f(x) = x + 1` and a
 consumer C returning `f` of its input. Compare C built with only L's
-archive and companion (L's source absent) against the single-graph build.
+archive, companion, and bound saved export (L's source absent) against the
+single-graph build.
 Both must return `42` for `41` and `9223372036854775809` for
 `9223372036854775808`. The latter input and result exceed `i64`, exercising
 the shared arena. These are required observations, not measurements.
@@ -276,6 +292,7 @@ specified check, not an earlier malformed header or stale envelope digest.
 | Difference from the corresponding valid fixture | Required refusal |
 |---|---|
 | Supply a coherent archive and companion from another build of L with different checked meaning, while retaining C's original provider pin | Step 2: provider identity mismatch |
+| Supply a different saved export of valid kind and version for the same root symbol, leaving the companion and pins unchanged | Step 3: saved-export digest mismatch |
 | Change one archive byte, leaving the companion unchanged | Step 6: archive digest mismatch |
 | The companion's recorded semantic hash for dependency D differs from C's D, with the provider pin and re-check valid | Step 4: dependency mismatch |
 | The companion declares an otherwise well-formed checked export of shape `List Int → Int` | Step 5: unsupported export shape |
@@ -287,12 +304,12 @@ consumer reports the refusal before invoking the linker.
 
 The first import requires only the narrow checks from the seven work areas
 of the compiler continuation plan (08 §5): context-sensitive companion
-binding validation (§6), the trust report below, and the four negative rows
-in §7.2. It does not require the broader validation campaign.
+binding validation (§6), the trust report below, and the negative rows in
+§7.2. It does not require the broader validation campaign.
 
 | Lane | Report contents |
 |---|---|
-| Checked package facts | Consumer-re-checked provider closure and its audited, listed `trusted_base_delta` |
+| Checked package facts | Consumer-re-admitted saved closure, its audited assumption report, and the provider package's listed `trusted_base_delta` |
 | Tested native behavior | The exact AC-1 observations for the linked run and its single-graph control |
 | Unavailable | Lowering pass certificates, Ken-checked validators, runtime-IR to Cranelift translation validation of the library object, native reproducibility checks, and whole-compiler proof |
 
