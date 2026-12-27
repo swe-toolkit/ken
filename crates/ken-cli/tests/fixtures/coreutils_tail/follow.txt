@@ -1008,6 +1008,49 @@ $ -f --pid=999999999 --pid=0 f
 | b
 | c
 runs
+$ --follow=descriptor f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| a
+| b
+| c
+runs
+$ --follow=n f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| a
+| b
+| c
+runs
+$ --follow=name --max-unchanged-stats=0 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| a
+| b
+| c
+runs
+$ -f --max-unchanged-stats=2 f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| a
+| b
+| c
+runs
+$ -s 0 -f f
++ printf "a\nb\n" >f; printf "x\n" >g
+> echo c >>f
+| a
+| b
+| c
+runs
+$ -F
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: cannot follow '-' by name
+exit 1
+$ -F - f
++ printf "a\nb\n" >f; printf "x\n" >g
+! tail: cannot follow '-' by name
+exit 1
 == follow both scripts
 $ -f f g
 + printf "a\nb\n" >f; printf "x\n" >g
