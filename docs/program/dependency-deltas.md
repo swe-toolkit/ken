@@ -292,3 +292,24 @@ silent one.
 workspace's dependency graph from `ken-kernel`'s and `ken-elaborator`'s own
 prior dev-dependency use, so promoting it to a regular dependency changes
 no resolved version).
+
+## Digest of a saved export (`ken-elaborator`)
+
+`saved_export.rs` hashes the octets of a saved export, and of each prelude
+declaration that it names, with SHA-256. `sha2` becomes a direct dependency of
+`ken-elaborator`:
+
+| crate | version (pinned) | license |
+|---|---|---|
+| [`sha2`](https://crates.io/crates/sha2) | `=0.10.9` | MIT OR Apache-2.0 |
+
+It is the pin that `ken-host` uses for its build (PX2 above), so the lockfile
+gains no package, only the edge from `ken-elaborator`. What is new is the
+place: `sha2` and its closure (`digest`, `block-buffer`, `crypto-common`,
+`generic-array`, `typenum`, `cpufeatures`) are now linked into the `ken` tool,
+not only used while it is built. `cpufeatures` and `sha2` use `unsafe` to
+select and run the processor's SHA instructions.
+
+**Trust.** Nothing is added to `ken-kernel` or to `trusted_base()`. The kernel
+checks every declaration that is read. The digest says that the file is the one
+that the caller asked for; it does not make a declaration true.

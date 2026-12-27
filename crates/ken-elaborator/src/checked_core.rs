@@ -99,7 +99,7 @@ impl StableSymbol {
         Self::new(SymbolNamespace::Assumption, components)
     }
 
-    fn encode(&self, out: &mut CanonicalSink) {
+    pub(crate) fn encode(&self, out: &mut CanonicalSink) {
         out.tag("symbol");
         out.str(self.namespace.as_str());
         out.seq_len(self.components.len());
@@ -3425,53 +3425,53 @@ fn fingerprint(bytes: &[u8]) -> u64 {
     hash
 }
 
-struct CanonicalSink {
+pub(crate) struct CanonicalSink {
     bytes: Vec<u8>,
 }
 
 impl CanonicalSink {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { bytes: Vec::new() }
     }
 
-    fn finish(self) -> Vec<u8> {
+    pub(crate) fn finish(self) -> Vec<u8> {
         self.bytes
     }
 
-    fn tag(&mut self, tag: &'static str) {
+    pub(crate) fn tag(&mut self, tag: &'static str) {
         self.str(tag);
     }
 
-    fn str(&mut self, value: &str) {
+    pub(crate) fn str(&mut self, value: &str) {
         self.bytes
             .extend_from_slice(&(value.len() as u64).to_be_bytes());
         self.bytes.extend_from_slice(value.as_bytes());
     }
 
-    fn bytes(&mut self, value: &[u8]) {
+    pub(crate) fn bytes(&mut self, value: &[u8]) {
         self.bytes
             .extend_from_slice(&(value.len() as u64).to_be_bytes());
         self.bytes.extend_from_slice(value);
     }
 
-    fn seq_len(&mut self, len: usize) {
+    pub(crate) fn seq_len(&mut self, len: usize) {
         self.u64(len as u64);
     }
 
-    fn u64(&mut self, value: u64) {
+    pub(crate) fn u64(&mut self, value: u64) {
         self.bytes.extend_from_slice(&value.to_be_bytes());
     }
 }
 
 #[derive(Clone, Copy)]
-struct CanonicalCursor<'a> {
+pub(crate) struct CanonicalCursor<'a> {
     bytes: &'a [u8],
     pos: usize,
     body_type_arguments: BodyTypeArguments,
 }
 
 impl<'a> CanonicalCursor<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
             pos: 0,
@@ -3479,7 +3479,7 @@ impl<'a> CanonicalCursor<'a> {
         }
     }
 
-    fn remaining(&self) -> usize {
+    pub(crate) fn remaining(&self) -> usize {
         self.bytes.len().saturating_sub(self.pos)
     }
 
@@ -3487,7 +3487,7 @@ impl<'a> CanonicalCursor<'a> {
         self.read_str()
     }
 
-    fn read_tag_ref(&mut self) -> Result<&'a str, String> {
+    pub(crate) fn read_tag_ref(&mut self) -> Result<&'a str, String> {
         self.read_str_ref()
     }
 
@@ -3497,7 +3497,7 @@ impl<'a> CanonicalCursor<'a> {
             .map_err(|err| format!("invalid UTF-8 string: {err}"))
     }
 
-    fn expect_tag(&mut self, expected: &'static str) -> Result<(), String> {
+    pub(crate) fn expect_tag(&mut self, expected: &'static str) -> Result<(), String> {
         let found = self.read_tag()?;
         if found == expected {
             Ok(())
@@ -3506,7 +3506,7 @@ impl<'a> CanonicalCursor<'a> {
         }
     }
 
-    fn read_str(&mut self) -> Result<String, String> {
+    pub(crate) fn read_str(&mut self) -> Result<String, String> {
         let len = self.read_len()?;
         let bytes = self.read_exact(len)?;
         let value =
@@ -3514,19 +3514,33 @@ impl<'a> CanonicalCursor<'a> {
         Ok(value.to_string())
     }
 
-    fn read_u64(&mut self) -> Result<u64, String> {
+    pub(crate) fn read_u64(&mut self) -> Result<u64, String> {
         let bytes = self.read_exact(8)?;
         let mut value = [0_u8; 8];
         value.copy_from_slice(bytes);
         Ok(u64::from_be_bytes(value))
     }
 
-    fn read_len(&mut self) -> Result<usize, String> {
+    pub(crate) fn read_len(&mut self) -> Result<usize, String> {
         let raw = self.read_u64()?;
         usize::try_from(raw).map_err(|_| format!("length {raw} does not fit usize"))
     }
 
-    fn read_exact(&mut self, len: usize) -> Result<&'a [u8], String> {
+    /// The number of entries that follow. Each takes at least one octet, so a
+    /// larger number than the octets that remain is refused before anything is
+    /// reserved for it.
+    pub(crate) fn read_count(&mut self) -> Result<usize, String> {
+        let count = self.read_len()?;
+        if count > self.remaining() {
+            return Err(format!(
+                "{count} entries cannot stand in the {} octets that remain",
+                self.remaining()
+            ));
+        }
+        Ok(count)
+    }
+
+    pub(crate) fn read_exact(&mut self, len: usize) -> Result<&'a [u8], String> {
         let end = self
             .pos
             .checked_add(len)
@@ -3543,7 +3557,7 @@ impl<'a> CanonicalCursor<'a> {
     }
 }
 
-fn decode_stable_symbol(cursor: &mut CanonicalCursor<'_>) -> Result<StableSymbol, String> {
+pub(crate) fn decode_stable_symbol(cursor: &mut CanonicalCursor<'_>) -> Result<StableSymbol, String> {
     cursor.expect_tag("symbol")?;
     let namespace = match cursor.read_str()?.as_str() {
         "decl" => SymbolNamespace::Declaration,
@@ -3557,7 +3571,7 @@ fn decode_stable_symbol(cursor: &mut CanonicalCursor<'_>) -> Result<StableSymbol
         "unsupported" => SymbolNamespace::Unsupported,
         other => return Err(format!("unknown stable symbol namespace {other:?}")),
     };
-    let len = cursor.read_len()?;
+    let len = cursor.read_count()?;
     let mut components = Vec::with_capacity(len);
     for _ in 0..len {
         components.push(cursor.read_str()?);
@@ -3570,7 +3584,7 @@ fn decode_stable_symbol(cursor: &mut CanonicalCursor<'_>) -> Result<StableSymbol
 
 fn decode_level_params(cursor: &mut CanonicalCursor<'_>) -> Result<Vec<u64>, String> {
     cursor.expect_tag("level_params")?;
-    let len = cursor.read_len()?;
+    let len = cursor.read_count()?;
     let mut params = Vec::with_capacity(len);
     for _ in 0..len {
         params.push(cursor.read_u64()?);
@@ -6873,7 +6887,7 @@ fn terms_contain_free_var(cursor: &mut CanonicalCursor<'_>, target: usize) -> Re
 }
 
 fn decode_levels(cursor: &mut CanonicalCursor<'_>) -> Result<Vec<CheckedCoreLevelView>, String> {
-    let len = cursor.read_len()?;
+    let len = cursor.read_count()?;
     let mut levels = Vec::with_capacity(len);
     for _ in 0..len {
         levels.push(decode_level_view(cursor)?);
@@ -7147,7 +7161,7 @@ fn skip_terms(cursor: &mut CanonicalCursor<'_>) -> Result<(), String> {
 }
 
 fn capture_canonical_terms(cursor: &mut CanonicalCursor<'_>) -> Result<Vec<Vec<u8>>, String> {
-    let len = cursor.read_len()?;
+    let len = cursor.read_count()?;
     let mut terms = Vec::with_capacity(len);
     for _ in 0..len {
         terms.push(capture_canonical_term(cursor)?);

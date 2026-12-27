@@ -5539,7 +5539,7 @@ fn canonical_native_entrypoint_plan_bytes(plan: &NativeEntrypointPlanV1) -> Vec<
     out
 }
 
-fn stable_symbols_for_env(
+pub(crate) fn stable_symbols_for_env(
     package_name: &str,
     env: &ElabEnv,
     native_primitives: bool,

@@ -52,6 +52,7 @@ pub mod protocol;
 pub mod prover;
 pub mod resolve;
 pub mod resolution_report;
+pub mod saved_export;
 mod standard_operators;
 pub mod strings;
 pub mod temporal;
