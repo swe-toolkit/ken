@@ -57,6 +57,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   `with_recursion_barriers` loses one condition; its view then only reduces less,
   and nothing is admitted through it. The ruling lists three measurements to make
   before the rows, and when to come back.
+- **Added by `evt_7stngxd837js7`: callees first.** A function counts as large by what
+  is left when its kept callees are calls. Two rows more: a thin wrapper over a large
+  function is written out, and a large caller of a kept function is kept. The
+  ruling's limit of 5% on the time of the selection holds only for programs that
+  lower.
 - **AC-1.** For `a` at n = 1 to 5, each arm adds less than 1,000 instructions. A row
   compares the steps, not the totals. All equal `ken run`.
 - **AC-2.** `env` builds and equals `ken run` on the 14 command lines that research

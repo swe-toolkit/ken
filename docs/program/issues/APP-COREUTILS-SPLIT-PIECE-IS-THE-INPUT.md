@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-SPLIT-PIECE-IS-THE-INPUT
 title: "split compares its input with a piece by name before it opens the piece. If the names change in between, the piece can go over the input"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

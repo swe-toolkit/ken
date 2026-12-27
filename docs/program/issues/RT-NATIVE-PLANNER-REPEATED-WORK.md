@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PLANNER-REPEATED-WORK
 title: "The native planner derives the same tables again for each closure-argument specialization and scans every occurrence for each worker, so wc takes minutes to plan. Derive each table once per plan"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T2

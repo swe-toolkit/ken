@@ -85,7 +85,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   the old file, all between two looks. Every octet of the old file comes before
   the message.
 - **AC-3.** 2,000 turns at `-s 0` with no change take no more memory than 200,
-  and 2,000 turns in which the file grows take no more than 200.
+  and 2,000 turns in which the file grows take no more than 200. **Amended**
+  (`evt_2s07a20kh3cea`): this holds as it stands for `-f`. With `-F` each look opens
+  a name, and `ken run` keeps 32 octets for every such operation until
+  `RT-INTERP-ONE-ROOT-PER-CAPABILITY` lands. The row for `-F` allows exactly that,
+  as a bound computed from the number of looks, and names the package.
 - **AC-4.** Mutations, each red on a named row: the identity is not compared;
   the old file is not finished; a shorter file keeps its offset; the header is
   printed on every turn.
