@@ -27,7 +27,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, IsTerminal, Write};
 use std::rc::Rc;
 
 use machine::WrittenType;
@@ -4690,7 +4690,7 @@ impl HostHandler for PosixHost {
             return Ok(HostRead::Chunk(Vec::new()));
         }
         let mut bytes = vec![0; limit];
-        let count = io::stdin().lock().read(&mut bytes)?;
+        let count = ken_host::read_stdin_v1(&mut bytes)?;
         if count == 0 {
             Ok(HostRead::Eof)
         } else {

@@ -1161,7 +1161,7 @@ fn each_divergence_is_as_stated() {
     let whole = |args: &str, out: &str| of(args, out).reads(Pieces(vec![b"a\nb\nc".to_vec()]));
     let mut left = of("-n 1", "1\n").reads(Regular(numbers(3000)));
     // GNU leaves it at 2, after the line.
-    left.position = Some(8192);
+    left.position = Some(4096);
     let rows = vec![
         // GNU prints its own texts.
         of("--version", "head (Ken examples)\n"),
