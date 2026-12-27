@@ -1109,7 +1109,10 @@ fn after_0x (text : List UInt8) : Option (List UInt8) =
   }
 
 fn is_hex_digit (octet : UInt8) : Bool =
-  bool_or (is_digit octet) (has_octet octet (bytes_to_list b"abcdefABCDEF"))
+  match is_digit octet {
+    True ↦ True;
+    False ↦ has_octet octet (bytes_to_list b"abcdefABCDEF")
+  }
 
 -- The value of a digit of base 10 or 16.
 fn digit_value (octet : UInt8) : Int =
@@ -1213,9 +1216,9 @@ fn digits_as_number (number : Int) (text : List UInt8) : Int =
     Cons octet rest ↦ digits_as_number (add_int (mul_int number 10) (digit_value octet)) rest
   }
 
--- A number times a power of the base, rounded up. An argument has fewer than 2^18
--- octets, so a power outside that range makes any number but 0 endless, or next to
--- nothing.
+-- A number times a power of the base, rounded up. An argument has at most 2^17 octets,
+-- and a hexadecimal digit is worth 4 of base 2, so the digits come to less than 2^20. A
+-- power outside that range makes any number but 0 endless, or next to nothing.
 fn times_power (number : Int) (base : Int) (exponent : Int) : Int =
   match eq_int number 0 {
     True ↦ 0;
@@ -1234,11 +1237,11 @@ fn times_power (number : Int) (base : Int) (exponent : Int) : Int =
       }
   }
 
--- 2^18 - 1.
-const largest_exponent : Int = 262143
+-- 2^20 - 1.
+const largest_exponent : Int = 1048575
 
 const power_levels : Nat =
-  let six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero))))) in mul six (Suc (Suc (Suc Zero)))
+  let five : Nat = Suc (Suc (Suc (Suc (Suc Zero)))) in mul five (Suc (Suc (Suc (Suc Zero))))
 
 -- Each level halves the exponent.
 fn power (levels : Nat) (base : Int) (exponent : Int) : Int =
